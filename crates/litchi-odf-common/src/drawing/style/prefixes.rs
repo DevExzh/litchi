@@ -9,11 +9,7 @@ use litchi_core::{
     Error, Result,
     edit::{Refusal, RefusalKind},
 };
-use quick_xml::{
-    Reader,
-    events::Event,
-    name::{QName, ResolveResult},
-};
+use quick_xml::{Reader, events::Event};
 
 static URIS: [&str; 4] = [STYLENS, DRAWNS, FONS, PRESENTATIONNS];
 
@@ -40,33 +36,25 @@ impl StyleTags {
             let empty = matches!(event, Event::Empty(_));
             match event {
                 Event::Start(tag) | Event::Empty(tag) => {
-                    if root {
-                        root = false;
-                        // Usually the root binds every namespace exactly once.
-                        if !tag.attributes().with_checks(false).flatten().any(|attr| {
-                            attr.key
-                                .as_ref()
-                                .strip_prefix(b"xmlns:")
-                                .is_some_and(|key| {
-                                    attr.value.contains(&b'&')
-                                        || URIS.iter().zip(names).any(|(uri, name)| {
-                                            (attr.value.as_ref() == uri.as_bytes())
-                                                != (key == name.as_bytes())
-                                        })
-                                })
-                        }) && memchr::memmem::find(reader.get_ref(), b"xmlns:").is_none()
-                        {
-                            break;
-                        }
-                    }
                     if bindings.push(&tag).is_err() {
                         break;
                     }
-                    if tag.local_name().as_ref() == b"body"
-                        && matches!(
-                            bindings.resolve_element(tag.name()),
-                            Ok((ResolveResult::Bound(uri),_)) if uri.as_ref()==crate::namespace::OFFICENS.as_bytes()
-                        )
+                    if root {
+                        root = false;
+                        // Usually the root binds each style namespace once.
+                        if !bindings.named_bindings().any(|(key, value)| {
+                            URIS.iter().zip(names).any(|(uri, name)| {
+                                (value == uri.as_bytes()) != (key == name.as_bytes())
+                            })
+                        }) && !xml[xml.len() - reader.get_ref().len()..].contains("xmlns:")
+                        {
+                            break;
+                        }
+                    } else if tag.local_name().as_ref() == b"body"
+                        && namespace(
+                            &bindings,
+                            tag.name().prefix().map_or(&[], |p| p.into_inner()),
+                        ) == Some(crate::namespace::OFFICENS.as_bytes())
                     {
                         break;
                     } else if matches!(tag.local_name().as_ref(), b"style" | b"default-style")
@@ -116,6 +104,14 @@ pub fn unsupported_prefix() -> Error {
     ))
 }
 
+#[inline(never)]
+fn namespace<'a>(bindings: &'a BindingTracker, prefix: &[u8]) -> Option<&'a [u8]> {
+    bindings
+        .named_bindings()
+        .find(|(name, _)| *name == prefix)
+        .map(|(_, uri)| uri)
+}
+
 fn project(raw: &str, bindings: &BindingTracker, names: [&str; 4]) -> Option<String> {
     let tag = super::StartTag::parse(raw).ok()?;
     let mut out = String::new();
@@ -127,11 +123,10 @@ fn project(raw: &str, bindings: &BindingTracker, names: [&str; 4]) -> Option<Str
         if prefix == "xmlns" {
             continue;
         }
-        let Ok(ResolveResult::Bound(uri)) = bindings.resolve_prefix(QName(key.as_bytes()).prefix())
-        else {
+        let Some(uri) = namespace(bindings, prefix.as_bytes()) else {
             continue;
         };
-        let name = match URIS.iter().position(|u| u.as_bytes() == uri.as_ref()) {
+        let name = match URIS.iter().position(|u| u.as_bytes() == uri) {
             Some(i) => names[i],
             None if names.contains(&prefix) => "",
             None => continue,
@@ -153,8 +148,7 @@ fn project(raw: &str, bindings: &BindingTracker, names: [&str; 4]) -> Option<Str
         // Adding a new attribute must not pick up a different URI from
         // a nearer declaration of the writer's usual prefix.
         let shadowed = URIS.iter().zip(names).any(|(uri, name)| {
-            matches!(bindings.resolve_prefix(QName(format!("{name}:").as_bytes()).prefix()),
-                Ok(ResolveResult::Bound(bound)) if bound.as_ref()!=uri.as_bytes())
+            namespace(bindings, name.as_bytes()).is_some_and(|bound| bound != uri.as_bytes())
         });
         return shadowed.then(|| raw.to_owned());
     }

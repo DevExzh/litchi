@@ -506,33 +506,26 @@ impl TextPropertyUpdate {
             let value = if italic { "italic" } else { "normal" };
             set_script_property(&mut out, style, fo, "font-style", value);
         }
-        let mut set = |prefix: &str, local: &str, value: Option<String>| {
-            out.push((format!("{prefix}:{local}"), value));
-        };
+        let mut set = |key: &str, value| super::push_property(&mut out, style, key, Some(value));
         if let Some(strike) = self.strike {
-            let line = if strike == Strike::None {
-                "none"
-            } else {
-                "solid"
-            };
-            set(style, "text-line-through-style", Some(line.to_owned()));
             set(
-                style,
-                "text-line-through-type",
-                Some(strike.as_str().to_owned()),
+                "text-line-through-style",
+                if strike == Strike::None {
+                    "none"
+                } else {
+                    "solid"
+                },
             );
+            set("text-line-through-type", strike.as_str());
         }
         if let Some(underline) = self.underline {
+            set(
+                "text-underline-style",
+                if underline { "solid" } else { "none" },
+            );
             if underline {
-                set(style, "text-underline-style", Some("solid".to_string()));
-                set(style, "text-underline-width", Some("auto".to_string()));
-                set(
-                    style,
-                    "text-underline-color",
-                    Some("font-color".to_string()),
-                );
-            } else {
-                set(style, "text-underline-style", Some("none".to_string()));
+                set("text-underline-width", "auto");
+                set("text-underline-color", "font-color");
             }
         }
         if let Some(size) = self.size {
@@ -549,11 +542,11 @@ impl TextPropertyUpdate {
             };
             out.push((format!("{fo}:font-family"), Some(quoted)));
             // A font-face reference would win over the family.
-            out.push((format!("{style}:font-name"), None));
+            super::push_property(&mut out, style, "font-name", None);
         }
         let mut paragraph = Vec::new();
         if let Some(align) = self.align {
-            paragraph.push((format!("{fo}:text-align"), Some(align.as_str().to_owned())));
+            super::push_property(&mut paragraph, fo, "text-align", Some(align.as_str()));
         }
         for (key, value) in &self.attributes {
             let changes = if key.paragraph() {
@@ -570,14 +563,13 @@ impl TextPropertyUpdate {
                 Language if !self.attributes.iter().any(|(k, _)| *k == Script) => {
                     changes.push((Script.qualified(style, fo), None));
                 },
-                Indent => changes.push((format!("{style}:auto-text-indent"), Some("false".into()))),
-                WritingMode => changes.push((
-                    format!("{style}:writing-mode-automatic"),
-                    Some("false".into()),
-                )),
+                Indent => super::push_property(changes, style, "auto-text-indent", Some("false")),
+                WritingMode => {
+                    super::push_property(changes, style, "writing-mode-automatic", Some("false"))
+                },
                 LineHeight => {
-                    changes.push((format!("{style}:line-height-at-least"), None));
-                    changes.push((format!("{style}:line-spacing"), None));
+                    super::push_property(changes, style, "line-height-at-least", None);
+                    super::push_property(changes, style, "line-spacing", None);
                 },
                 _ => {},
             }

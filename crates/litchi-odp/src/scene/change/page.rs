@@ -1,8 +1,10 @@
 //! Direct drawing-page overrides. A shared style is copied before editing it.
-use super::{Change, Planner, Result, invalid};
+use super::{Change, Planner, Result, formatting::GraphicEdit, invalid};
+use crate::scene::styles::push_property;
 use crate::scene::{AutomaticStyle, AutomaticStyles, Page, Scene, parts::property_value};
 use litchi_core::RGBColor;
 use litchi_odf_common::{datatype::Duration, value::parse_color};
+use std::collections::HashMap;
 
 const FAMILY: &str = "drawing-page";
 const PROPS: &str = "drawing-page-properties";
@@ -129,29 +131,31 @@ impl Planner<'_> {
         old: PageSettings,
     ) -> Result<Vec<(String, Option<String>)>> {
         let prefixes = &self.scene.prefixes;
-        let draw = self.prefix(prefixes.draw.as_ref(), "drawing")?;
         let mut out = Vec::new();
         if let Some(fill) = new.background.filter(|_| new.background != old.background) {
+            let draw = self.prefix(prefixes.draw.as_ref(), "drawing")?;
             if let Some(p) = &prefixes.presentation {
-                out.push((format!("{p}:background-visible"), Some("true".into())));
+                push_property(&mut out, p, "background-visible", Some("true"));
             }
-            out.push((format!("{draw}:opacity"), None));
-            out.push((format!("{draw}:opacity-name"), None));
-            out.push((format!("{draw}:fill"), fill.map(|_| "solid".into())));
-            out.push((
-                format!("{draw}:fill-color"),
-                fill.map(|rgb| rgb.to_hex_string()),
-            ));
+            push_property(&mut out, draw, "opacity", None);
+            push_property(&mut out, draw, "opacity-name", None);
+            push_property(&mut out, draw, "fill", fill.map(|_| "solid"));
+            push_property(
+                &mut out,
+                draw,
+                "fill-color",
+                fill.map(|rgb| rgb.to_hex_string()).as_deref(),
+            );
         }
-        let mut set = |key: &str, value| -> Result<()> {
-            let p = self.prefix(prefixes.presentation.as_ref(), "presentation")?;
-            out.push((format!("{p}:{key}"), value));
+        let mut set = |key: &str, value: Option<&str>| -> Result<()> {
+            let prefix = self.prefix(prefixes.presentation.as_ref(), "presentation")?;
+            push_property(&mut out, prefix, key, value);
             Ok(())
         };
         if let Some(hidden) = new.hidden.filter(|_| new.hidden != old.hidden) {
             set(
                 "visibility",
-                Some(if hidden { "hidden" } else { "visible" }.into()),
+                Some(if hidden { "hidden" } else { "visible" }),
             )?;
         }
         // ODF has one advance mode. Compare both inputs to the same snapshot
@@ -166,12 +170,14 @@ impl Planner<'_> {
             let manual = new.advance_click.unwrap_or(time == Some(0));
             set(
                 "transition-type",
-                Some(if manual { "manual" } else { "automatic" }.into()),
+                Some(if manual { "manual" } else { "automatic" }),
             )?;
             let ms = time.unwrap_or_default();
             set(
                 "duration",
-                (!manual).then(|| format!("PT{}.{:03}S", ms / 1000, ms % 1000)),
+                (!manual)
+                    .then(|| format!("PT{}.{:03}S", ms / 1000, ms % 1000))
+                    .as_deref(),
             )?;
         }
         if let Some(name) = &new.transition
@@ -187,10 +193,7 @@ impl Planner<'_> {
                     ("direction", if reverse { "reverse" } else { "" }),
                     ("fadeColor", ""),
                 ] {
-                    out.push((
-                        format!("{smil}:{key}"),
-                        (!value.is_empty()).then(|| value.to_owned()),
-                    ));
+                    push_property(&mut out, smil, key, (!value.is_empty()).then_some(value));
                 }
             }
         }
@@ -207,11 +210,14 @@ type Edit<'a> = (
 #[derive(Default)]
 pub(super) struct Pages<'a> {
     edits: Vec<Edit<'a>>,
-    owners: std::collections::BTreeMap<&'a str, usize>,
 }
 
 impl<'a> Pages<'a> {
-    pub(super) fn plan(planner: &Planner<'a>, styles: &'a AutomaticStyles) -> Result<Self> {
+    pub(super) fn plan(
+        planner: &Planner<'a>,
+        styles: &'a AutomaticStyles,
+        owners: &mut HashMap<&'a str, GraphicEdit<'a>>,
+    ) -> Result<Self> {
         let mut pages = Self::default();
         for change in &planner.drawings {
             if let Change::SetPageSettings { page, settings } = change {
@@ -223,7 +229,7 @@ impl<'a> Pages<'a> {
                 }
                 let base = page.style_name().and_then(|n| styles.get(FAMILY, n));
                 if let Some(base) = base {
-                    pages.owners.entry(base.name()).or_default();
+                    owners.entry(base.name()).or_default();
                 }
                 pages.edits.push((page, base, changes));
             }
@@ -231,50 +237,51 @@ impl<'a> Pages<'a> {
         Ok(pages)
     }
 
-    pub(super) fn reference(&mut self, name: &str) {
-        if let Some(count) = self.owners.get_mut(name) {
-            *count += 1;
-        }
-    }
-
     pub(super) fn apply(
         self,
         planner: &mut Planner<'_>,
         styles: &AutomaticStyles,
         definitions: &mut String,
-        used: &[usize],
+        used: Vec<usize>,
+        owners: &mut HashMap<&str, GraphicEdit<'_>>,
     ) -> Result<()> {
         if self.edits.is_empty() {
             return Ok(());
         }
-        let mut owners = self.owners;
         let style = planner.prefix(planner.scene.prefixes.style.as_ref(), "style")?;
         let draw = planner.prefix(planner.scene.prefixes.draw.as_ref(), "drawing")?;
-        // Reserve identifiers once, even for a batch of distinct slide colours.
-        let mut taken = used.to_vec();
-        taken.extend(
+        // At most one reservation per style, prior reference or new
+        // page. Larger suffixes cannot be reached by this batch.
+        let count = styles.as_slice().len();
+        let mut reserved = vec![false; count + used.len() + self.edits.len()];
+        for number in used.into_iter().chain(
             styles
                 .as_slice()
                 .iter()
-                .filter_map(|s| s.name().strip_prefix('G')?.parse::<usize>().ok()),
-        );
-        taken.sort_unstable();
-        let mut next = styles.as_slice().len() + 1;
+                .filter_map(|s| s.name().strip_prefix('G')?.parse().ok()),
+        ) {
+            if number > count
+                && let Some(slot) = reserved.get_mut(number - count - 1)
+            {
+                *slot = true;
+            }
+        }
+        let mut next = 0;
         for (page, base, changes) in self.edits {
             if let Some(base) = base
-                && let Some(count) = owners.get_mut(base.name())
+                && let Some(owner) = owners.get_mut(base.name())
             {
-                if *count == 1 {
+                if owner.references == 1 {
                     planner.edit_properties(base, style, PROPS, changes)?;
                     continue;
                 }
-                *count = count.saturating_sub(1);
+                owner.references = owner.references.saturating_sub(1);
             }
-            while taken.binary_search(&next).is_ok() {
+            while reserved[next] {
                 next += 1;
             }
-            let name = format!("G{next}");
             next += 1;
+            let name = format!("G{}", count + next);
             definitions.push_str(&planner.derive_style(
                 base,
                 FAMILY,

@@ -8,15 +8,16 @@ use crate::scene::{
 };
 use litchi_core::Result;
 use litchi_odf_common::drawing::GraphicAttribute;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::ops::Range;
 
 /// Only owners requesting identical overrides can share an in-place edit.
-struct GraphicEdit<'a> {
+#[derive(Default)]
+pub(super) struct GraphicEdit<'a> {
     family: &'static str,
     properties: &'a [(GraphicAttribute, String)],
     targets: usize,
-    references: usize,
+    pub(super) references: usize,
     applied: bool,
 }
 
@@ -142,7 +143,6 @@ impl Planner<'_> {
             return Ok(());
         }
         let styles = self.scene.automatic_styles(self.xml)?;
-        let mut pages = super::page::Pages::plan(self, &styles)?;
         let mut definitions = String::new();
         let mut taken: Vec<String> = Vec::new();
         if !self.tables.is_empty() {
@@ -150,7 +150,7 @@ impl Planner<'_> {
         }
         // Edit a style in place only if every reference receives the same
         // overrides. A reference through a parent or hidden drawing also counts.
-        let mut targets = BTreeMap::new();
+        let mut targets = HashMap::new();
         for change in &self.drawings {
             if let Change::SetGraphicProperties { object, properties } = change {
                 let shape = self.object(object)?;
@@ -173,6 +173,8 @@ impl Planner<'_> {
                 }
             }
         }
+        // Pages and objects share the same XML style-name references.
+        let pages = super::page::Pages::plan(self, &styles, &mut targets)?;
         // Do not shadow common styles referenced from the content. Count
         // graphic references and reserve generated names in the same pass.
         let mut used: Vec<usize> = taken
@@ -180,7 +182,6 @@ impl Planner<'_> {
             .filter_map(|name| name[1..].parse().ok())
             .collect();
         crate::scene::parts::style_references(self.xml, |name| {
-            pages.reference(name);
             if let Some(edit) = targets.get_mut(name) {
                 edit.references += 1;
             }
@@ -389,7 +390,7 @@ impl Planner<'_> {
             definition.insert_str(at, &name);
             definitions.push_str(&definition);
         }
-        pages.apply(self, &styles, &mut definitions, &derived.used)?;
+        pages.apply(self, &styles, &mut definitions, derived.used, &mut targets)?;
         if definitions.is_empty() {
             return Ok(());
         }
@@ -426,7 +427,7 @@ impl Planner<'_> {
         properties: &[(GraphicAttribute, String)],
         style: &str,
         derived: &mut DerivedStyles<'_>,
-        targets: &BTreeMap<&str, GraphicEdit<'_>>,
+        targets: &HashMap<&str, GraphicEdit<'_>>,
     ) -> Result<()> {
         use crate::scene::parts::{paint, property_value};
         let Some(base) = shape
@@ -640,7 +641,7 @@ impl DerivedStyles<'_> {
         prefix: &str,
         family: &str,
         definition: String,
-        targets: &BTreeMap<&str, GraphicEdit<'_>>,
+        targets: &HashMap<&str, GraphicEdit<'_>>,
     ) -> Result<String> {
         if let Some((_, _, name)) = self
             .pending
