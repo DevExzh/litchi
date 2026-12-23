@@ -178,6 +178,20 @@ pub(super) fn set(
         .commit(super::native_edit(file, limits)?, |edit| {
             edit.commit_paragraph_appearance(positions, &patch)
         })
-        .map_err(|e| refusal(e, key(fields)))?;
+        .map_err(|e| {
+            let mut wire = key(fields);
+            if let litchi_rtf::edit::Error::Refused(r) = &e
+                && r.kind() == litchi_rtf::edit::RefusalKind::UnsupportedProperty
+                && let Some(&(_, name, _)) = fields.appearance.iter().find(|(i, _, _)| {
+                    spec::PARAGRAPH_PROPS
+                        .get(*i)
+                        .is_some_and(|p| p.name == r.operation())
+                        || *i == 20 && r.operation() == "shd"
+                })
+            {
+                wire = name;
+            }
+            refusal(e, wire)
+        })?;
     publish_format(file, native, limits)
 }

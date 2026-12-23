@@ -201,3 +201,19 @@ fn joined_changes_warn_at_the_failed_item_only() {
         1
     );
 }
+
+#[test]
+fn a_reset_refuses_only_the_property_that_needs_it() {
+    // The fill and the left border do not need the reset required to
+    // replace an existing tab stop or top border.
+    let source = br"{\rtf1\pard\hyphpar0\tx500\brdrt\brdrs\brdrw10 A\par B\par}";
+    for unsupported in [("TaBs", "720"), ("pBdr.TOP", "double")] {
+        for keep in [
+            ("fill", "123456"),
+            ("border.left", "single"),
+            ("lineSpacing", "1.5x"),
+        ] {
+            check(source, P, keep, unsupported);
+        }
+    }
+}

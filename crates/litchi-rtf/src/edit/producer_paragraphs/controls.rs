@@ -55,27 +55,52 @@ pub(super) fn controls(
     let mut delta = edit::paragraph_format::default_paragraph(source);
     // The default only belongs in the output after a reset.
     delta.widow_control = false;
-    let mut reset = before.paragraph_style != after.paragraph_style
-        || layout.iter().any(|c| c.control.is_empty())
-        || (before.direction.is_some() && after.direction.is_none())
-        || (before.tab_stops != after.tab_stops && !before.tab_stops.is_empty())
-        || (a != b
-            && (b.background_color.is_some() && a.background_color.is_none()
-                || b.foreground_color.is_some() && a.foreground_color.is_none()
-                || b.amount.is_some() && a.amount.is_none()
-                || b.pattern != a.pattern));
-    for ((target, old), new) in sides_mut(&mut delta)
+    // Keep the operation that needs the reset. Other assignments in
+    // the same call may be expressible without it.
+    let mut reset = if before.paragraph_style != after.paragraph_style {
+        Some("style")
+    } else if before.tab_stops != after.tab_stops && !before.tab_stops.is_empty() {
+        Some("tabs")
+    } else if before.direction.is_some() && after.direction.is_none() {
+        Some("direction")
+    } else if a != b
+        && (b.background_color.is_some() && a.background_color.is_none()
+            || b.foreground_color.is_some() && a.foreground_color.is_none()
+            || b.amount.is_some() && a.amount.is_none()
+            || b.pattern != a.pattern)
+    {
+        Some("shd")
+    } else {
+        layout
+            .iter()
+            .any(|c| c.control.is_empty())
+            .then_some("layout")
+    };
+    static EDGES: [&str; 6] = [
+        "border.top",
+        "border.left",
+        "border.bottom",
+        "border.right",
+        "border.between",
+        "border.bar",
+    ];
+    for (((target, old), new), &edge) in sides_mut(&mut delta)
         .into_iter()
         .zip(sides(before))
         .zip(sides(after))
+        .zip(&EDGES)
     {
-        reset |= change_side(target, old, new);
+        if change_side(target, old, new) {
+            reset.get_or_insert(edge);
+        }
     }
-    if reset {
+    if let Some(operation) = reset {
         if scope.active.unsafe_reset {
-            return Err(Error::unsupported_source(
+            return Err(Error::Refused(edit::Refusal::new(
+                edit::RefusalKind::UnsupportedProperty,
+                operation,
                 "RTF paragraph reset would discard unmodeled controls",
-            ));
+            )));
         }
         out.append(br"\pard")?;
         write_paragraph(
