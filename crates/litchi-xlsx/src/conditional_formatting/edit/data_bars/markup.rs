@@ -102,8 +102,6 @@ pub(super) fn splice(xml: &[u8], plan: &Plan, count: usize) -> Result<Vec<u8>> {
     let mut collections = Vec::new();
     let mut sheet_lists = Vec::new();
     let mut containers = 0;
-    let mut link_owner = None;
-    let mut linked = false;
     let mut pending = None;
     let mut update = None;
     let mut colors = None;
@@ -127,9 +125,6 @@ pub(super) fn splice(xml: &[u8], plan: &Plan, count: usize) -> Result<Vec<u8>> {
                             .and_then(|n| n.parse().ok())
                             .and_then(|n| plan.position(n));
                         pending = at.and_then(|n| links[n].take());
-                        link_owner = at
-                            .map(|n| &plan.bars[n])
-                            .filter(|b| b.original.is_some() && b.staged.is_some());
                         Rule
                     },
                     (Some(Rule), b"dataBar") if core && matches!(pending, Some((_, true))) => {
@@ -143,21 +138,6 @@ pub(super) fn splice(xml: &[u8], plan: &Plan, count: usize) -> Result<Vec<u8>> {
                     },
                     (Some(Root), b"extLst") if core => SheetList,
                     (Some(Rule), b"extLst") if core => RuleList,
-                    (Some(RuleList), b"ext")
-                        if core
-                            && link_owner.is_some()
-                            && attr(b"uri")?
-                                .is_some_and(|s| s.eq_ignore_ascii_case(super::LINK)) =>
-                    {
-                        Link
-                    },
-                    (Some(Link), b"id") if x14 => {
-                        if linked {
-                            return Err(unsupported());
-                        }
-                        linked = true;
-                        Other
-                    },
                     (Some(SheetList), b"ext")
                         if core
                             && attr(b"uri")?
@@ -221,9 +201,6 @@ pub(super) fn splice(xml: &[u8], plan: &Plan, count: usize) -> Result<Vec<u8>> {
                 }
             },
             Rule => {
-                if link_owner.take().is_some() && !std::mem::take(&mut linked) {
-                    return Err(unsupported());
-                }
                 if let Some((binding, _)) = pending.take() {
                     waiting -= 1;
                     slot.insert(list(prefix, &binding), &mut edits);
@@ -277,7 +254,6 @@ enum Owner {
     Group,
     Rule,
     RuleList,
-    Link,
     SheetList,
     Container,
     Collection,

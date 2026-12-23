@@ -1,9 +1,9 @@
 //! Project a linked data bar once, from its classic rule. The extension
 //! rule has no independently replayable priority.
-use super::{CfData, Data, Item, Kind, Node, SheetHandle, list, ranges};
-use crate::{Key, Props, Result};
+use super::{CfData, CfKey, Data, Item, Kind, Node, SheetHandle, Value, cf_value, list};
+use crate::{Key, PropValue, Props, Result};
 use litchi_xlsx::conditional_formatting::{
-    Association, Color, ColorRole, Payload, Source, ValueKind,
+    Association, Axis, ColorRole, NamedColor, Payload, Source, ValueKind,
 };
 
 impl Node<'_> {
@@ -78,11 +78,19 @@ impl Node<'_> {
     }
 }
 
-fn rgb(color: &Color) -> Option<String> {
-    let v = color.rgb?;
-    (v.alpha() == 255 && color.tint.is_none())
-        .then(|| format!("#{:02X}{:02X}{:02X}", v.red(), v.green(), v.blue()))
-}
+/// The properties a replay needs besides the two thresholds.
+static KEYS: [(&str, CfKey); 10] = [
+    ("ref", CfKey::Ref),
+    ("color", CfKey::Color),
+    ("minLength", CfKey::MinLength),
+    ("maxLength", CfKey::MaxLength),
+    ("showValue", CfKey::ShowValue),
+    ("stopIfTrue", CfKey::StopIfTrue),
+    ("direction", CfKey::Direction),
+    ("axisPosition", CfKey::AxisPosition),
+    ("negativeColor", CfKey::NegativeColor),
+    ("axisColor", CfKey::AxisColor),
+];
 
 fn replay(cf: &CfData) -> Option<Props<'static>> {
     let rule = cf.formatting.rules.first()?;
@@ -90,23 +98,24 @@ fn replay(cf: &CfData) -> Option<Props<'static>> {
         return None;
     };
     let ext = cf.bar.as_ref()?;
+    let hidden = ext.axis_position == Axis::None;
+    let plain = |colors: &[NamedColor], role| {
+        colors.iter().find(|c| c.role == role).is_some_and(|c| {
+            c.color.rgb.is_some_and(|rgb| rgb.alpha() == 255) && c.color.tint.is_none()
+        })
+    };
     if cf.formatting.pivot
         || rule.differential_format.is_some()
         || ext.border
         || !ext.gradient
         || base.show_value != ext.show_value
+        || !plain(&base.colors, ColorRole::Color)
+        || !plain(&ext.colors, ColorRole::NegativeFill)
+        || !(hidden || plain(&ext.colors, ColorRole::Axis))
     {
         return None;
     }
-    let mut props = Props::new()
-        .with(Key::wire("ref"), ranges(&cf.formatting))
-        .with(Key::wire("color"), rgb(&base.colors.first()?.color)?)
-        .with(Key::wire("minLength"), i64::from(ext.min_length))
-        .with(Key::wire("maxLength"), i64::from(ext.max_length))
-        .with(Key::wire("showValue"), base.show_value)
-        .with(Key::wire("stopIfTrue"), rule.stop_if_true)
-        .with(Key::wire("direction"), ext.direction.as_str())
-        .with(Key::wire("axisPosition"), ext.axis_position.as_str());
+    let mut props = Props::new();
     for (i, key) in ["min", "max"].into_iter().enumerate() {
         let v = base.thresholds.get(i)?;
         let other = ext.thresholds.get(i)?;
@@ -131,17 +140,17 @@ fn replay(cf: &CfData) -> Option<Props<'static>> {
             return None;
         }
     }
-    for (key, role) in [
-        ("negativeColor", ColorRole::NegativeFill),
-        ("axisColor", ColorRole::Axis),
-    ] {
-        if role == ColorRole::Axis
-            && ext.axis_position == litchi_xlsx::conditional_formatting::Axis::None
-        {
+    for (name, key) in &KEYS {
+        if hidden && *key == CfKey::AxisColor {
             continue;
         }
-        let color = &ext.colors.iter().find(|c| c.role == role)?.color;
-        props.push(Key::wire(key), rgb(color)?);
+        let value = match cf_value(cf, *key) {
+            None => continue,
+            Some(Value::Bool(on)) => PropValue::Bool(on),
+            Some(Value::Int(n)) => PropValue::Int(n),
+            Some(value) => PropValue::Text(value.to_string().into()),
+        };
+        props.push(Key::wire(*name), value);
     }
     Some(props)
 }
