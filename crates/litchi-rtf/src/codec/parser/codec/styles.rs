@@ -2609,7 +2609,17 @@ impl<'a> Parser<'a> {
                     _ => {
                         saw_content_before_selector = style_type.is_none();
                         Self::apply_style_property(&mut state, control)?;
-                        declared.mask |= style_declaration(control);
+                        let bit = style_declaration(control);
+                        declared.mask |= bit;
+                        if (bit == 0
+                            || matches!(
+                                control,
+                                ControlWord::BaselineUp(_) | ControlWord::BaselineDown(_)
+                            ))
+                            && declared.unsupported.is_none()
+                        {
+                            declared.unsupported = declarations::unsupported(control);
+                        }
                     },
                 },
                 Some(_) => {},

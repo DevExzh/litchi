@@ -171,6 +171,8 @@ pub enum StyleProperty {
 #[derive(Debug, Default, Clone)]
 pub(crate) struct StyleDeclarations {
     pub(crate) mask: u32,
+    /// First declaration that cannot accompany a paragraph style reference.
+    pub(crate) unsupported: Option<&'static str>,
     pub(crate) parent: std::sync::OnceLock<Option<u16>>,
 }
 

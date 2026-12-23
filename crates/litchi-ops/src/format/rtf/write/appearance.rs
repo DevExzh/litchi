@@ -111,6 +111,14 @@ pub(super) fn staged_bytes(patch: &ParagraphAppearance) -> usize {
 
 pub(super) fn refusal(error: litchi_rtf::edit::Error) -> Error {
     if let litchi_rtf::edit::Error::Refused(r) = &error {
+        if r.operation() == "apply paragraph style" {
+            return Error::new(
+                Code::UnsupportedCapability,
+                format!("cannot apply RTF style containing {}", r.reason()),
+            )
+            .with_property_wire("style")
+            .with_format(litchi_core::FileFormat::Rtf);
+        }
         return Error::new(Code::UnsupportedCapability, r.reason())
             .with_format(litchi_core::FileFormat::Rtf);
     }

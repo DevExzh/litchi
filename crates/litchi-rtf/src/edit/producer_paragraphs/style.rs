@@ -87,35 +87,34 @@ pub(super) fn apply(source: &Package, id: u16, p: &mut Paragraph) -> Result<Char
     let previous = p.paragraph_style.and_then(|n| position(source, n));
     let next =
         position(source, id).ok_or(Error::unsupported_source("unknown RTF paragraph style"))?;
-    for style in source
-        .model()
-        .stylesheet()
-        .inheritance_chain(crate::StyleType::Paragraph, id)?
-    {
-        let f = &style.formatting;
-        let reason = if style
-            .paragraph
-            .is_some_and(|p| p.list_override.is_some() || p.list_level.is_some())
-        {
-            "RTF list style (\\ls or \\ilvl) requires its numbering definition"
-        } else if f.kerning != 0 {
-            "unsupported RTF style kerning"
-        } else if f.outline {
-            "unsupported RTF style outline (\\outl)"
-        } else if f.highlight_color.is_some() {
-            "unsupported RTF style highlight"
-        } else if f.underline_color.is_some() {
-            "unsupported RTF style underline color (\\ulc)"
-        } else if f.char_scale != 100 {
-            "unsupported RTF style character scaling (\\charscalex)"
-        } else {
-            continue;
+    let mut ancestor = Some(next);
+    for _ in 0..source.styles().len() {
+        let Some(index) = ancestor else {
+            break;
         };
-        return Err(Error::unsupported_source(reason));
+        if let Some(name) = source
+            .model()
+            .style_declarations
+            .get(index.get())
+            .and_then(|d| d.unsupported)
+        {
+            return Err(Error::Refused(edit::Refusal::new(
+                edit::RefusalKind::UnsupportedContent,
+                "apply paragraph style",
+                name,
+            )));
+        }
+        ancestor = source
+            .styles()
+            .get(index.get())
+            .and_then(|s| s.based_on)
+            .and_then(|id| position(source, id));
     }
     let default = edit::paragraph_format::default_paragraph(source);
     let plain = Formatting::default();
     let mut runs = Characters::default();
+    let mut old_line = default.spacing;
+    let mut new_line = default.spacing;
     for &key in FIELDS {
         let before = previous.and_then(|i| source.style_property_source(i, key));
         let after = source.style_property_source(next, key);
@@ -164,12 +163,14 @@ pub(super) fn apply(source: &Package, id: u16, p: &mut Paragraph) -> Result<Char
                 a.indentation.first_line,
                 b.indentation.first_line,
             ),
-            P::LineSpacing => inherit(&mut p.spacing.line, a.spacing.line, b.spacing.line),
-            P::LineMultiple => inherit(
-                &mut p.spacing.line_multiple,
-                a.spacing.line_multiple,
-                b.spacing.line_multiple,
-            ),
+            P::LineSpacing => {
+                old_line.line = a.spacing.line;
+                new_line.line = b.spacing.line;
+            },
+            P::LineMultiple => {
+                old_line.line_multiple = a.spacing.line_multiple;
+                new_line.line_multiple = b.spacing.line_multiple;
+            },
             P::Direction => inherit(&mut p.direction, a.direction, b.direction),
             P::Shading => {
                 inherit(
@@ -212,6 +213,11 @@ pub(super) fn apply(source: &Package, id: u16, p: &mut Paragraph) -> Result<Char
                 character(key, &mut runs.new, after.map_or(&plain, |s| &s.formatting));
             },
         }
+    }
+    // A direct height and its units must survive together.
+    if (p.spacing.line, p.spacing.line_multiple) == (old_line.line, old_line.line_multiple) {
+        p.spacing.line = new_line.line;
+        p.spacing.line_multiple = new_line.line_multiple;
     }
     Ok(runs)
 }

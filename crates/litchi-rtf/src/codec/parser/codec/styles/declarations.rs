@@ -1,4 +1,4 @@
-use super::{ColorRef, ControlWord};
+use super::{ColorRef, ControlWord, Parser};
 
 // RTF 1.9.1, Style Sheet. Keep the presence of each property even
 // when its control explicitly sets the parser's initial value.
@@ -30,8 +30,8 @@ pub(super) fn style_declaration(control: &ControlWord<'_>) -> u32 {
         C::LeftAlign | C::Center | C::RightAlign | C::Justify => P::Alignment.bit(),
         C::SpaceBefore(_) => P::SpaceBefore.bit(),
         C::SpaceAfter(_) => P::SpaceAfter.bit(),
-        C::LeftIndent(_) => P::LeftIndent.bit(),
-        C::RightIndent(_) => P::RightIndent.bit(),
+        C::LeftIndent(_) | C::LogicalLeftIndent(_) => P::LeftIndent.bit(),
+        C::RightIndent(_) | C::LogicalRightIndent(_) => P::RightIndent.bit(),
         C::FirstLineIndent(_) => P::FirstLineIndent.bit(),
         C::SpaceBetween(_) => P::LineSpacing.bit(),
         C::LineMultiple(_) => P::LineMultiple.bit(),
@@ -91,5 +91,38 @@ pub(super) fn style_declaration(control: &ControlWord<'_>) -> u32 {
         C::CharSpacing(_) | C::CharSpacingTwips(_) => P::Expansion.bit(),
         C::ColorForeground(value) if ColorRef::try_from(*value).is_ok() => P::Color.bit(),
         _ => 0,
+    }
+}
+
+// Formatting which cannot be written as direct controls alongside the style.
+pub(super) fn unsupported(control: &ControlWord<'_>) -> Option<&'static str> {
+    match control {
+        ControlWord::UnderlineColor(_) => Some("underline color (\\ulc)"),
+        ControlWord::CharScale(_) => Some("character scale (\\charscalex)"),
+        ControlWord::ListOverrideIndex(_) => Some("list override (\\ls)"),
+        ControlWord::ListLevelIndex(_) => Some("list level (\\ilvl)"),
+        ControlWord::Outline(_) => Some("outline (\\outl)"),
+        ControlWord::FitText(_) => Some(r"fit text (\fittext)"),
+        ControlWord::ParagraphNoAutoTabIndent(_) => Some("automatic tab indent"),
+        ControlWord::ParagraphNoLineNumbering(_) => Some("line numbering"),
+        ControlWord::LowAnsiCharacter(_)
+        | ControlWord::HighAnsiCharacter(_)
+        | ControlWord::DoubleByteCharacter(_) => Some("character type"),
+        ControlWord::Unknown(name, _) => Some(match *name {
+            "qd" | "qt" | "qk" | "qnatural" => "paragraph alignment",
+            "collapsed" => "collapsed outline",
+            "level" => "outline level",
+            "spv" => "style visibility",
+            "subdocument" => "subdocument",
+            _ => "unrecognized style control",
+        }),
+        ControlWord::CharacterBorder(_) => Some("character border"),
+        ControlWord::CharacterShading(_)
+        | ControlWord::CharacterShadingPattern(..)
+        | ControlWord::CharacterBackgroundPattern(_)
+        | ControlWord::CharacterForegroundPattern(_) => Some("character shading"),
+        ControlWord::BaselineUp(_) | ControlWord::BaselineDown(_) => Some("baseline offset"),
+        _ => Parser::default_character_property_key(control)
+            .or_else(|| Parser::default_paragraph_property_key(control)),
     }
 }
