@@ -112,6 +112,9 @@ impl Doc {
                 let Some(setting) = super::edit::paragraph_value(key.as_str(), value)? else {
                     return Ok(None);
                 };
+                if super::edit::decoration::border_issue(setting).is_some() {
+                    return Ok(None);
+                }
                 // Let the ordinary parser reconcile repeated keys and aliases.
                 if layout.iter().any(|prior| {
                     matches!((prior, setting),
@@ -121,6 +124,7 @@ impl Doc {
                 }
                 layout.push(setting);
             }
+            super::edit::decoration::check_keys(props)?;
             let node = crate::path::resolve::get(&super::Nav::new(self), path)?;
             return Ok(node.paragraph_position().map(|position| Plan {
                 position,

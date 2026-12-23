@@ -282,3 +282,152 @@ fn replaced_text_and_its_mark_both_carry_the_new_layout() {
         Some("double;8;123456;0")
     );
 }
+
+#[test]
+fn batch_names_the_paragraph_without_private_layout_coverage() {
+    use litchi_ops::ItemResult;
+    let bytes =
+        include_bytes!("../../../../test-data/microsoft-office/word/word-master-native.doc");
+    for (key, value) in [("fill", "ABCDEF"), ("pbdr.top", "single;8;ABCDEF;0")] {
+        let file = super::open_bytes(bytes.to_vec()).unwrap();
+        let mut items = Vec::new();
+        for i in 1..=3 {
+            let mut item = BatchItem::new("set");
+            item.path = Some(format!("/body/p[{i}]").into());
+            item.props = Some(Props::new().with(Key::wire(key), value));
+            items.push(item);
+        }
+        let err = file.batch(&items, BatchMode::Atomic).unwrap_err();
+        assert_eq!(err.item(), Some(2), "{key}");
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+        let result = file.batch(&items, BatchMode::BestEffort).unwrap();
+        let [
+            ItemResult::Applied(_),
+            ItemResult::Applied(_),
+            ItemResult::Failed(error),
+        ] = result.value()
+        else {
+            panic!("unexpected results for {key}")
+        };
+        assert_eq!(error.item(), Some(2));
+        let path = "/body/p[3]";
+        assert_eq!(prop(result.file(), path, key), prop(&file, path, key));
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
+fn replay_keeps_the_lines_and_warns_once_for_unrepresented_border_effects() {
+    use litchi_doc::parts::pap::{Border, BorderStyle, Borders};
+    let mut builder = Builder::new();
+    for (shadow, frame) in [(true, false), (false, true)] {
+        let line = Border {
+            style: BorderStyle::Double,
+            width: 8,
+            color: Some((1, 2, 3)),
+            spacing: 2,
+            shadow,
+            frame,
+        };
+        builder
+            .add_paragraph_with_format(
+                "decorated",
+                Default::default(),
+                ParagraphFormatting {
+                    borders: Borders {
+                        top: Some(line),
+                        left: Some(line),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let doc = built(builder);
+    let dump = doc.dump().unwrap();
+    let mut effects = dump
+        .warnings()
+        .iter()
+        .filter(|w| w.message().contains("shadow") && w.message().contains("frame"));
+    assert_eq!(effects.next().unwrap().property_wire(), Some("pbdr.top"));
+    assert!(effects.next().is_none());
+    let saved = replay(&doc);
+    for path in ["/body/p[1]", SECOND] {
+        for key in ["pbdr.top", "pbdr.left"] {
+            assert_eq!(
+                prop(&saved, path, key).as_deref(),
+                Some("double;8;010203;2")
+            );
+        }
+    }
+}
+
+#[test]
+fn paragraph_fill_reports_the_background_of_a_pattern() {
+    let doc = layout_doc(1, ParagraphFormatting::default());
+    let shaded = doc
+        .set(SECOND, props! {Key::wire("shd")=>"pct25;AABBCC;112233"})
+        .unwrap();
+    let changed = reopen(
+        &shaded
+            .set(SECOND, props! {Key::wire("fill")=>"ABCDEF"})
+            .unwrap(),
+    );
+    assert_eq!(prop(&changed, SECOND, "fill").as_deref(), Some("#ABCDEF"));
+    assert_eq!(
+        prop(&changed, SECOND, "shd").as_deref(),
+        Some("pct25;ABCDEF;112233")
+    );
+    assert_eq!(
+        changed
+            .set(SECOND, props! {Key::wire("fill")=>"#ABCDEF"})
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        changed.to_bytes().unwrap()
+    );
+    assert_eq!(
+        prop(&replay(&changed), SECOND, "fill").as_deref(),
+        Some("#ABCDEF")
+    );
+}
+
+#[test]
+fn invalid_decoration_names_the_authored_property_and_reason() {
+    let file = layout_doc(1, ParagraphFormatting::default());
+    for (key, value, reason) in [
+        ("shd", "foo;AABBCC", "pattern"),
+        ("shd", "accent1", "RGB"),
+        ("shading.fill", "accent1", "RGB"),
+        ("pbdr.left", "inset;4", "Word 97"),
+        ("border.top", "outset;4", "Word 97"),
+        ("tabs", "720:bar:dot", "leader"),
+        ("tabs", "720,720", "distinct"),
+    ] {
+        let err = file
+            .set(SECOND, Props::from_wire([(key, value)]))
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some(key), "{err}");
+        assert!(err.message().contains(reason), "{err}");
+    }
+    for (first, other) in [
+        (("pbdr.top", "single"), ("border.top", "double")),
+        (("shd", "ABCDEF"), ("shading.fill", "FF0000")),
+    ] {
+        for pair in [[first, other], [other, first]] {
+            let err = file.set(SECOND, Props::from_wire(pair)).unwrap_err();
+            assert_eq!(err.property_wire(), Some(pair[1].0));
+            assert!(err.message().contains(pair[0].0), "{err}");
+        }
+    }
+}

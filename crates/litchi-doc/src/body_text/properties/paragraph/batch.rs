@@ -18,6 +18,9 @@ pub(crate) struct Layouts {
     sheet: StyleSheet,
     revisions: Vec<Revision>,
     changes: BTreeMap<usize, Vec<u8>>,
+    pieces: Vec<(u32, u32)>,
+    spans: Vec<(u32, u32, u32, usize)>,
+    appended_bytes: usize,
     operations: usize,
 }
 
@@ -28,6 +31,9 @@ impl Layouts {
             sheet: edit.editor.stylesheet().map_err(Error::Invalid)?,
             revisions: edit.editor.revisions().map_err(Error::Invalid)?,
             changes: BTreeMap::new(),
+            pieces: Vec::new(),
+            spans: Vec::new(),
+            appended_bytes: 0,
             operations: 0,
         })
     }
@@ -90,12 +96,42 @@ impl Layouts {
         if observed > limit {
             return Err(Error::Refused(Refusal::OperationLimit { observed, limit }));
         }
+        // The external PrcData length replaces the two-byte style index.
+        let stored = |n| if n > MAX_PAPX_BYTES { n } else { 0 };
+        if stored(after.len()) > 0
+            && (after[..2] != [0, 0] || after.len() - 2 > crate::writer::fkp::MAX_PRC_DATA_GRPPRL)
+        {
+            return Err(DEPENDENCY);
+        }
+        let prior = self.changes.get(&slot);
+        let bytes = (self.appended_bytes - prior.map_or(0, |v| stored(v.len())))
+            .checked_add(stored(after.len()))
+            .ok_or(DEPENDENCY)?;
+        if bytes > 0 && u32::try_from(edit.editor.data().len().saturating_add(bytes)).is_err() {
+            return Err(DEPENDENCY);
+        }
+        if prior.is_none() {
+            let count = self.spans.len();
+            let valid = edit.editor.plan_paragraph_layout(
+                slot,
+                start,
+                mark,
+                &mut self.pieces,
+                &mut self.spans,
+            );
+            if !matches!(valid, Ok(true)) {
+                self.spans.truncate(count);
+                valid.map_err(Error::Invalid)?;
+                return Err(DEPENDENCY);
+            }
+        }
+        self.appended_bytes = bytes;
         self.changes.insert(slot, after);
         self.operations += 1;
         Ok(true)
     }
 
-    pub(crate) fn apply(self, edit: &mut Edit) -> Result<()> {
+    pub(crate) fn apply(mut self, edit: &mut Edit) -> Result<()> {
         if self.changes.is_empty() {
             return Ok(());
         }
@@ -103,23 +139,22 @@ impl Layouts {
             source: edit.editor.data(),
             appended: Vec::new(),
         };
-        let mut entries = Vec::with_capacity(self.changes.len());
-        for (slot, mut after) in self.changes {
-            let (start, mark) = self.positions.range(slot).ok_or(DEPENDENCY)?;
+        for after in self.changes.values_mut() {
             if after.len() > MAX_PAPX_BYTES {
-                if after[..2] != [0, 0] {
-                    return Err(DEPENDENCY);
-                }
                 let offset = data.append(&after[2..]).map_err(|_error| DEPENDENCY)?;
                 after.truncate(2);
                 after.extend(SPRM_P_HUGE_PAPX.to_le_bytes());
                 after.extend(offset);
             }
-            entries.push((start, mark, after));
+        }
+        let mut entries = Vec::with_capacity(self.spans.len());
+        for (start, begin, limit, slot) in self.spans {
+            let after = self.changes.get(&slot).ok_or(DEPENDENCY)?;
+            entries.push((start, begin, limit, after.as_slice()));
         }
         if !edit
             .editor
-            .write_paragraphs(&entries, &data.appended)
+            .write_layouts(&entries, &data.appended)
             .map_err(Error::Invalid)?
         {
             return Err(DEPENDENCY);

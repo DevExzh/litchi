@@ -249,14 +249,15 @@ impl Assignment {
         edit: &mut litchi_doc::Edit<'static>,
         position: Position,
         style: Option<u16>,
+        props: &Props<'_>,
     ) -> Result<()> {
         match (style, self.layout.as_slice()) {
-            (Some(istd), []) => edit.set_paragraph_style(position, istd)?,
-            (Some(istd), values) => edit.set_paragraph_values_with_style(position, istd, values)?,
-            (None, []) => {},
-            (None, values) => edit.set_paragraph_values(position, values)?,
+            (Some(istd), []) => edit.set_paragraph_style(position, istd),
+            (Some(istd), values) => edit.set_paragraph_values_with_style(position, istd, values),
+            (None, []) => return Ok(()),
+            (None, values) => edit.set_paragraph_values(position, values),
         }
-        Ok(())
+        .map_err(|err| decoration::layout_error(err, props))
     }
 
     /// A mixed style assignment is accepted only if the serialized candidate
@@ -1115,16 +1116,7 @@ impl Doc {
                 !assignment.formats.is_empty() && paragraph_style.is_none(),
             )?;
             if matches!(targets.first(), Some(Target::Paragraph { .. })) {
-                if props
-                    .iter()
-                    .filter(|(k, _)| {
-                        k.eq_ignore_ascii_case("shading") || k.eq_ignore_ascii_case("fill")
-                    })
-                    .count()
-                    > 1
-                {
-                    return Err(conflict("shading", "fill"));
-                }
+                decoration::check_keys(&props)?;
                 assignment.paragraph_overrides();
             }
             let run_key = assignment.formats.iter().find_map(Format::run_only_key);
@@ -1211,7 +1203,7 @@ impl Doc {
                 let mut preview = self.native_edit(limits)?;
                 for target in &targets {
                     if let Target::Paragraph { position, .. } = target {
-                        assignment.stage_paragraph(&mut preview, *position, Some(style))?;
+                        assignment.stage_paragraph(&mut preview, *position, Some(style), &props)?;
                         for format in &assignment.formats {
                             if matches!(format, Format::Style(_)) {
                                 format.stage(&mut preview, target.leaf(), replay)?;
@@ -1284,7 +1276,7 @@ impl Doc {
                     operations += 1;
                 }
                 if let Target::Paragraph { position, .. } = target {
-                    assignment.stage_paragraph(&mut edit, *position, paragraph_style)?;
+                    assignment.stage_paragraph(&mut edit, *position, paragraph_style, &props)?;
                     operations += assignment.layout.len() + usize::from(paragraph_style.is_some());
                 }
                 if let Some(text) = &assignment.text {
@@ -1562,6 +1554,7 @@ impl Doc {
                 .with_format(FileFormat::Doc));
             }
         }
+        decoration::check_keys(props)?;
         let mut assignment = Assignment::parse(props, false)?;
         assignment.paragraph_overrides();
         let style = assignment.resolve_styles(self)?;
@@ -1588,7 +1581,7 @@ impl Doc {
             self.edit_position(view)?
         };
         edit.insert_paragraph(slot, text)?;
-        assignment.stage_paragraph(&mut edit, slot, style)?;
+        assignment.stage_paragraph(&mut edit, slot, style, props)?;
         if !assignment.formats.is_empty() {
             let span = TextTarget::BodySpan {
                 paragraph: slot,

@@ -127,6 +127,27 @@ impl RevisionEditor {
         Ok((first, last))
     }
 
+    // LibreOffice sometimes ends the CHPX table immediately before the
+    // final CR. Only that single uncovered mark has implicit default CHPX.
+    pub(super) fn implicit_final_mark(&self) -> Option<super::FcRun> {
+        let cp = self.main_ccp.checked_sub(1)?;
+        let (start, end) = self.character_interval(cp).ok()?;
+        if self.pieces.last()?.end != self.main_ccp
+            || self.chpx.last()?.end != start
+            || !matches!(
+                self.word.get(start as usize..end as usize),
+                Some([13] | [13, 0])
+            )
+        {
+            return None;
+        }
+        Some(super::FcRun {
+            start,
+            end,
+            grpprl: Vec::new(),
+        })
+    }
+
     /// A single cell delimiter. For a huge PAPX the caller checks the two
     /// table flags in the referenced list before editing it.
     pub(crate) fn row_mark_properties(&self, mark: u32) -> Result<Option<&[u8]>> {
@@ -170,49 +191,59 @@ impl RevisionEditor {
         self.write_layouts(&changes, appended)
     }
 
-    /// Check the shared piece map once, then repack all affected pages together.
-    pub(crate) fn write_paragraphs(
-        &mut self,
-        entries: &[(u32, u32, Vec<u8>)],
-        appended: &[u8],
+    /// Check ownership while the caller still knows the batch item. The
+    /// piece map stays valid until the group publishes its layout changes.
+    pub(crate) fn plan_paragraph_layout(
+        &self,
+        slot: usize,
+        start: u32,
+        mark: u32,
+        pieces: &mut Vec<(u32, u32)>,
+        spans: &mut Vec<(u32, u32, u32, usize)>,
     ) -> Result<bool> {
-        self.check_layout_bounds()?;
-        let Some(&(start, _, _)) = entries.first() else {
-            return Ok(true);
-        };
-        let Some(range) = self.private_text_range(start, start + 1)? else {
+        if pieces.is_empty() {
+            self.check_layout_bounds()?;
+            let Some(range) = self.private_text_range(start, start + 1)? else {
+                return Ok(false);
+            };
+            *pieces = range.pieces;
+        }
+        if self.cp_tables.iter().any(|t| {
+            t.index == super::PLCFSED
+                && t.cps
+                    .get(t.cps.partition_point(|&cp| cp <= start))
+                    .is_some_and(|&cp| cp <= mark)
+        }) {
             return Ok(false);
-        };
-        let mut changes = Vec::with_capacity(entries.len());
-        for (start, mark, after) in entries {
-            if self.cp_tables.iter().any(|t| {
-                t.index == super::PLCFSED && t.cps.iter().any(|&cp| *start < cp && cp <= *mark)
-            }) {
+        }
+        if let Some(previous) = start.checked_sub(1) {
+            let (first, last) = self.character_interval(previous)?;
+            if super::containing_papx(&self.papx, first).is_none_or(|r| r.end < last) {
                 return Ok(false);
             }
-            // Word takes the PAPX at the mark ([MS-DOC] 2.4.6.1), while
-            // LibreOffice also consumes the PAPX covering each text piece.
-            // Update all the private copies together, preserving piece ends.
-            let original = self.paragraph_papx_at(*mark)?;
-            let mut cp = *start;
-            while cp <= *mark {
-                let Some(piece) = super::containing_piece(&self.pieces, cp) else {
-                    return Ok(false);
-                };
-                let end = piece.end.min(mark + 1);
-                let begin = self.fc_at_cp(cp)?;
-                let (_, limit) = self.character_interval(end - 1)?;
-                let Some(run) = self.private_layout(begin, limit, &range.pieces) else {
-                    return Ok(false);
-                };
-                if run.grpprl != original.grpprl {
-                    return Ok(false);
-                }
-                changes.push((*start, begin, limit, after.as_slice()));
-                cp = end;
-            }
         }
-        self.write_layouts(&changes, appended)
+        // Word takes the PAPX at the mark ([MS-DOC] 2.4.6.1), while
+        // LibreOffice also consumes the PAPX covering each text piece.
+        // Update all the private copies together, preserving piece ends.
+        let original = self.paragraph_papx_at(mark)?;
+        let mut cp = start;
+        while cp <= mark {
+            let Some(piece) = super::containing_piece(&self.pieces, cp) else {
+                return Ok(false);
+            };
+            let end = piece.end.min(mark + 1);
+            let begin = self.fc_at_cp(cp)?;
+            let (_, limit) = self.character_interval(end - 1)?;
+            let Some(run) = self.private_layout(begin, limit, pieces) else {
+                return Ok(false);
+            };
+            if run.grpprl != original.grpprl {
+                return Ok(false);
+            }
+            spans.push((start, begin, limit, slot));
+            cp = end;
+        }
+        Ok(true)
     }
 
     /// Append only the pages intersecting the selected paragraph and a
@@ -249,7 +280,7 @@ impl RevisionEditor {
 
     /// Build one set of physical boundaries, then repack each affected
     /// page once, including when several row marks share the page.
-    fn write_layouts(
+    pub(crate) fn write_layouts(
         &mut self,
         changes: &[(u32, u32, u32, &[u8])],
         appended: &[u8],
@@ -377,6 +408,23 @@ mod tests {
         let mut bytes = std::io::Cursor::new(Vec::new());
         writer.build().unwrap().write_to(&mut bytes).unwrap();
         RevisionEditor::open(bytes.into_inner(), Limits::default()).unwrap()
+    }
+
+    #[test]
+    fn a_missing_final_mark_does_not_extend_the_last_text_effect() {
+        let mut edit = editor();
+        let end = edit.fc_at_cp(3).unwrap();
+        let last = edit.chpx.last_mut().unwrap();
+        last.end = end;
+        last.grpprl = vec![0x35, 0x08, 1];
+        let copy = edit
+            .template_paragraph(3, "two\r".encode_utf16().collect())
+            .unwrap();
+        edit.insert_paragraph_copy(4, &copy).unwrap();
+        let reopened = RevisionEditor::open(edit.finish().unwrap(), Limits::default()).unwrap();
+        assert_eq!(reopened.character_grpprl_at(2).unwrap(), [0x35, 0x08, 1]);
+        assert!(reopened.character_grpprl_at(3).unwrap().is_empty());
+        assert!(reopened.character_grpprl_at(4).unwrap().is_empty());
     }
 
     #[test]

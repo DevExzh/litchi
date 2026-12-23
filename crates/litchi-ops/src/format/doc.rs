@@ -41,7 +41,6 @@ mod spec;
 pub(crate) mod views;
 pub(crate) mod write;
 
-pub(crate) use edit::decoration::omit_from_dump;
 pub(crate) use edit::integral_distance;
 pub(crate) use marks_write::section::replay_section;
 pub(crate) use nav::Nav;

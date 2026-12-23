@@ -205,6 +205,16 @@ impl File {
         } {
             doc_fonts(&mut out, doc)?;
             doc::settings(&mut out, &root, doc)?;
+            if let Some(key) = out.doc_border_effect {
+                out.warnings.push(
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        "DOC paragraph borders replay without shadow or frame effects",
+                    )
+                    .with_format(FileFormat::Doc)
+                    .with_property_wire(key),
+                );
+            }
         }
         Ok(Dump {
             items: out.items,
@@ -329,6 +339,8 @@ struct Out {
     doc_font_indices: std::collections::BTreeSet<u16>,
     #[cfg(feature = "doc")]
     doc_inherited_slots: [bool; 4],
+    #[cfg(feature = "doc")]
+    doc_border_effect: Option<&'static str>,
     items: Vec<BatchItem<'static>>,
     warnings: Vec<Error>,
 }
@@ -367,6 +379,8 @@ impl Out {
             doc_font_indices: std::collections::BTreeSet::new(),
             #[cfg(feature = "doc")]
             doc_inherited_slots: [false; 4],
+            #[cfg(feature = "doc")]
+            doc_border_effect: None,
             items: Vec::new(),
             warnings: Vec::new(),
         }
@@ -453,6 +467,14 @@ impl Out {
         } else {
             format
         };
+        #[cfg(feature = "doc")]
+        let format = if element == ElementKind::Paragraph
+            && let Node::Doc(doc) = node
+        {
+            Some(doc.dump_paragraph(&mut dropped, &mut self.doc_border_effect)?)
+        } else {
+            format
+        };
         let format = match format {
             Some(format) => format,
             None => node.view().format()?,
@@ -468,13 +490,6 @@ impl Out {
                     &mut dropped,
                     &mut self.xlsb_styles.omitted_default_lock,
                 )?
-            {
-                continue;
-            }
-            #[cfg(feature = "doc")]
-            if self.format == FileFormat::Doc
-                && element == ElementKind::Paragraph
-                && crate::format::doc::omit_from_dump(key, prop.value(), &mut dropped)
             {
                 continue;
             }
@@ -1217,11 +1232,15 @@ fn paragraph(
     doc: &Doc,
 ) -> Result<bool> {
     let excluded = paragraph_excluded(out);
-    if node
-        .view()
-        .format()?
-        .any(|prop| matches!(prop.key(), "numId" | "listStyle" | "start"))
-    {
+    let numbered = match node {
+        #[cfg(feature = "doc")]
+        Node::Doc(p) => p.has_list_binding()?,
+        _ => node
+            .view()
+            .format()?
+            .any(|prop| matches!(prop.key(), "numId" | "listStyle" | "start")),
+    };
+    if numbered {
         out.warnings.push(Error::new(
             Code::UnsupportedProperty,
             format!(
