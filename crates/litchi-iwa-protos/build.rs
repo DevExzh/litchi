@@ -105,7 +105,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/pages_movie_caption_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_movie_caption_codec.rs");
     println!("cargo:rerun-if-changed=src/movie_playback_codec.rs");
-    println!("cargo:rerun-if-changed=src/image_adjustments_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_movie_geometry_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_media_properties_codec.rs");
     println!("cargo:rerun-if-changed=src/shape_properties_codec.rs");
@@ -2406,11 +2405,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_movie_playback_generated {",
         ),
         (
-            "src/image_adjustments_codec.rs",
-            "crate::buffa_image_adjustments_generated::",
-            "mod buffa_image_adjustments_generated {",
-        ),
-        (
             "src/keynote_movie_geometry_codec.rs",
             "crate::buffa_keynote_movie_geometry_generated::",
             "mod buffa_keynote_movie_geometry_generated {",
@@ -3954,24 +3948,13 @@ optional bool enhance = 13;\n\
 message ImageArchive {\n\
 optional ImageAdjustmentsArchive image_adjustments = 14;\n\
 }";
-    const ROUTER_DECLARATIONS: [&str; 7] = [
-        "const IMAGE_ADJUSTMENTS_FIELD: u32 = 14;",
-        "const EXPOSURE_FIELD: u32 = 1;",
-        "const SATURATION_FIELD: u32 = 2;",
-        "const ENHANCE_FIELD: u32 = 13;",
-        "pub fn decode_image_adjustments(",
-        "pub fn prepare_image_adjustments_rewrite<'source>(",
-        "pub fn rewrite_image_adjustments(",
-    ];
-    const PRIVATE_MODULE_DECLARATION: &str = "mod buffa_image_adjustments_generated {";
-    const PRIVATE_MODULE_PATH: &str =
+    const SHARED_MODULE_DECLARATION: &str = "mod buffa_image_adjustments_generated {";
+    const SHARED_MODULE_PATH: &str =
         "\"/buffa-image-adjustments/iwa_image_adjustments_buffa_protos.rs\"";
 
     let tsd = fs::read_to_string(proto_directory.join("TSDArchives.proto"))?;
     let projection =
         fs::read_to_string(projection_directory.join("TSDImageAdjustmentsArchive.proto"))?;
-    let codec = fs::read_to_string("src/image_adjustments_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     let normalize = |source: &str| {
         source
@@ -4002,24 +3985,8 @@ optional ImageAdjustmentsArchive image_adjustments = 14;\n\
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
         || projection_digest != "d6414c6f5a1259afa01e432865b1ac964ccc638c63d41b1f671827dd085a6136"
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| production_codec.matches(declaration).count() == 1)
-        || !has_exact_private_module_declaration(&lib, PRIVATE_MODULE_DECLARATION)
-        || lib.matches(PRIVATE_MODULE_PATH).count() != 1
-        || FORBIDDEN_MESSAGE_MARKERS
-            .iter()
-            .any(|fragment| production_codec.contains(fragment))
-        || FORBIDDEN_BUFFA_OWNERSHIP_MARKERS
-            .iter()
-            .any(|fragment| production_codec.contains(fragment))
-        || production_codec.contains("RepeatedView")
-        || production_codec.contains("LazyRepeatedView")
-        || production_codec.contains("prost")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
+        || !lib.contains(&format!("#[doc(hidden)]\npub {SHARED_MODULE_DECLARATION}"))
+        || lib.matches(SHARED_MODULE_PATH).count() != 1
     {
         return Err("image-adjustments projection/router drifted from canonical ImageArchive fields, lost its private lazy-view boundary, or introduced generated/encoding ownership".into());
     }

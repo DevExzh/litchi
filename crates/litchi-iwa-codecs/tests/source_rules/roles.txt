@@ -1,6 +1,8 @@
 fuzz/fuzz_targets/comment_storage_codec.rs fuzz
 fuzz/fuzz_targets/comment_storage_reply_codec.rs fuzz
 src/drawable/container.rs lazy buffa_drawable_container_generated
+src/drawable/image_adjustments.rs lazy buffa_image_adjustments_generated
+src/drawable/image_adjustments/parity_tests.rs test
 src/drawable/mod.rs structural
 src/drawable/parent.rs lazy buffa_drawable_parent_generated
 src/lib.rs structural

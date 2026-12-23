@@ -288,14 +288,14 @@ IWA_SHARED_IMAGE_ADJUSTMENTS_ROOT_MODULE = re.compile(
     r"(?:r#)?image_adjustments\b"
 )
 IWA_IMAGE_ADJUSTMENTS_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/image_adjustments_codec.rs"
+    "crates/litchi-iwa-codecs/src/drawable/image_adjustments.rs"
 )
 IWA_IMAGE_ADJUSTMENTS_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
+    "crates/litchi-iwa-codecs/src/drawable/mod.rs"
 )
 IWA_IMAGE_ADJUSTMENTS_CODEC_MODULE = re.compile(
     r"(?ms)^\s*#\s*\[\s*doc\s*\(\s*hidden\s*\)\s*\]\s*\n"
-    r"\s*pub\s+mod\s+(?:r#)?image_adjustments_codec\s*;"
+    r"\s*pub\s+mod\s+(?:r#)?image_adjustments\s*;"
 )
 IWA_IMAGE_ADJUSTMENTS_OWNER_SOURCES = {
     "Keynote": Path("crates/litchi-keynote/src/package/image_adjustments.rs"),

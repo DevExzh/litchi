@@ -11,6 +11,7 @@ use litchi_iwa_archive::{
     Limits,
     package::{Catalog, EntryEdit},
 };
+use litchi_iwa_codecs::drawable::image_adjustments as image_adjustments_codec;
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes,
     shape::image::{ImageAdjustment, ImageAdjustments, ImageEnhancement},
@@ -18,7 +19,7 @@ use litchi_iwa_common::{
 };
 use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
 use litchi_iwa_protos::Message as _;
-use litchi_iwa_protos::{image_adjustments_codec, tsd, tswp};
+use litchi_iwa_protos::{tsd, tswp};
 use litchi_pages::{
     ImageSelector, Package, PackageError, image::adjustments::Error as BodyImageAdjustmentsError,
 };

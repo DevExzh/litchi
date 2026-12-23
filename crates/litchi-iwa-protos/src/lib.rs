@@ -322,11 +322,9 @@ mod buffa_movie_playback_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the selected image-adjustment edge
-/// of one complete `TSD.ImageArchive`. The outer archive and advanced image
-/// controls remain source-owned by the strict handwritten codec.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_image_adjustments_generated {
+pub mod buffa_image_adjustments_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
@@ -1476,12 +1474,6 @@ pub mod keynote_movie_caption_codec;
 /// preservation authority.
 #[doc(hidden)]
 pub mod movie_playback_codec;
-
-/// Internal strict raw-preserving ImageArchive image-adjustments codec.
-/// Generated Buffa values remain private and complete caller-owned ImageArchive
-/// bytes remain the preservation authority.
-#[doc(hidden)]
-pub mod image_adjustments_codec;
 
 /// Internal strict raw-preserving Keynote MovieArchive geometry projection.
 /// Generated Buffa values remain private and the source payload is the

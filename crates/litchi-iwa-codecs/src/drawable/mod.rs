@@ -5,3 +5,6 @@ pub mod parent;
 
 #[doc(hidden)]
 pub mod container;
+
+#[doc(hidden)]
+pub mod image_adjustments;

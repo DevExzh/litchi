@@ -145,3 +145,20 @@ fn drawable_container_routing_and_encoding() {
     );
     assert_eq!(source.matches("decode_lazy_view(source)").count(), 2);
 }
+
+#[test]
+fn image_adjustments_routing_and_encoding() {
+    check_codec(
+        "drawable/image_adjustments",
+        &[
+            "const IMAGE_ADJUSTMENTS_FIELD: u32 = 14;",
+            "const EXPOSURE_FIELD: u32 = 1;",
+            "const SATURATION_FIELD: u32 = 2;",
+            "const ENHANCE_FIELD: u32 = 13;",
+            "pub fn decode_image_adjustments(",
+            "pub fn prepare_image_adjustments_rewrite<'source>(",
+            "pub fn rewrite_image_adjustments(",
+        ],
+        &["try_encode", ".encode(", "RepeatedView", "prost"],
+    );
+}

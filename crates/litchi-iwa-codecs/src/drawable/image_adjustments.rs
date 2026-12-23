@@ -10,7 +10,7 @@ use std::{fmt, mem::size_of};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_image_adjustments_generated::LitchiIwaImageAdjustmentsProjection as projection;
+use litchi_iwa_protos::buffa_image_adjustments_generated::LitchiIwaImageAdjustmentsProjection as projection;
 
 const IMAGE_ADJUSTMENTS_FIELD: u32 = 14;
 const EXPOSURE_FIELD: u32 = 1;
@@ -1884,7 +1884,6 @@ fn check_options_limits(
 }
 
 #[cfg(test)]
-#[path = "image_adjustments_codec/tests.rs"]
 mod parity_tests;
 
 #[cfg(test)]
