@@ -37,14 +37,18 @@ pub(crate) static SECTION_PROPS: &[PropSpec] = &[
     prop("paperSrc.other", ValueType::Int, READ_SET),
     prop("textDirection", ValueType::Token(&FLOW), READ_SET),
     prop("formProt", ValueType::Bool, READ_SET),
-    prop("footnotePr.numFmt", ValueType::Text, READ_SET),
+    prop(
+        "footnotePr.numFmt",
+        ValueType::Token(&NOTE_FORMAT),
+        READ_SET,
+    ),
     prop(
         "footnotePr.numRestart",
         ValueType::Token(&FOOT_RESTART),
         READ_SET,
     ),
     prop("footnotePr.pos", ValueType::Token(&FOOT_POS), READ_SET),
-    prop("endnotePr.numFmt", ValueType::Text, READ_SET),
+    prop("endnotePr.numFmt", ValueType::Token(&NOTE_FORMAT), READ_SET),
     prop(
         "endnotePr.numRestart",
         ValueType::Token(&END_RESTART),
@@ -69,3 +73,10 @@ static FOOT_RESTART: Tokens =
     Tokens::new("note restart", &["continuous", "eachSect", "eachPage"], &[]);
 static END_RESTART: Tokens = Tokens::new("note restart", &["continuous", "eachSect"], &[]);
 static FOOT_POS: Tokens = Tokens::new("foot position", &["pageBottom", "beneath"], &[]);
+
+// The last four entries have no corresponding binary Word number format.
+static NOTE_FORMAT: Tokens = Tokens::new(
+    "note format",
+    crate::format::word::NUMBER_FORMATS.split_at(60).0,
+    &[],
+);

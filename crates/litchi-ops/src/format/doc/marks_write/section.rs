@@ -55,14 +55,14 @@ pub(in crate::format::doc) fn read(
         34 if s.behavior.protection != Protection::DocumentDefault => {
             Value::Bool(s.behavior.protection == Protection::Protected)
         },
-        35 => Value::Text(parts::number_format(n.footnote_number_format).into()),
+        35 => Value::Token(parts::number_format(n.footnote_number_format)),
         36 => restart(n.footnote_restart),
         37 => Value::Token(if n.footnote_position == FootnotePosition::BeneathText {
             "beneath"
         } else {
             "pageBottom"
         }),
-        38 => Value::Text(parts::number_format(n.endnote_number_format).into()),
+        38 => Value::Token(parts::number_format(n.endnote_number_format)),
         39 => restart(n.endnote_restart),
         _ => return None,
     })
