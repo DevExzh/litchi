@@ -937,7 +937,10 @@ fn styled_text_filters_do_not_allocate_per_candidate_or_decode_unrelated_groups(
         // The leaf can allocate while probing alternative length units.
         // Exhaustion should add neither a cache box nor a lexical String.
         let leaf = node.as_odt().unwrap().leaf().unwrap();
-        let expected = allocations(|| leaf.paragraph_properties().indent());
+        // The view has already resolved this style. Reading local declarations
+        // again would include allocations for rebuilding the property slots.
+        let style = leaf.automatic_style().unwrap();
+        let expected = allocations(|| style.inherited_paragraph_properties().indent());
         assert_eq!(
             allocations(|| node.view().format().unwrap().count()),
             expected,
