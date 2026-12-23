@@ -3180,6 +3180,7 @@ PictureProps = TypedDict(
         "path": str,
         "relativeHeight": int,
         "rotation": Union[int, float],
+        "shadow": str,
         "src": str,
         "srcRect": str,
         "title": str,

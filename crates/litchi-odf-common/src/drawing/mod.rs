@@ -3,5 +3,6 @@
 pub mod authoring;
 mod model;
 pub mod resources;
+pub mod style;
 
 pub use model::{Frame, GraphicAttribute, Part};

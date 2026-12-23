@@ -101,9 +101,11 @@ ROWS=()   # "name<TAB>command" (command is run with bash -c)
 row() { ROWS+=("$1"$'\t'"$2"); }
 row fmt "cargo fmt --all --check && cargo sort --workspace --check"
 row clippy-all-features "cargo clippy -q ${GATE_EXTRA:-} -p litchi-cli -p litchi-ops -p litchi -p litchi-py --all-targets --all-features -- -D warnings"
-row clippy-ops-no-encryption "cargo clippy -q -p litchi-ops --features '$FEATURES' --all-targets -- -D warnings"
+# The narrow feature sets lint the library only; the all-features rows lint the
+# tests, benches and examples.
+row clippy-ops-no-encryption "cargo clippy -q -p litchi-ops --features '$FEATURES' --lib -- -D warnings"
 for f in "${SUBS[@]}"; do
-    row "clippy-ops-${f:-none}" "cargo clippy -q -p litchi-ops --no-default-features ${f:+--features $f} --all-targets -- -D warnings"
+    row "clippy-ops-${f:-none}" "cargo clippy -q -p litchi-ops --no-default-features ${f:+--features $f} --lib -- -D warnings"
 done
 row tests-ops "$CHUNKED -p litchi-ops --all-features"
 row tests-facade "$CHUNKED -p litchi --all-features && cargo test -q -p litchi --doc"

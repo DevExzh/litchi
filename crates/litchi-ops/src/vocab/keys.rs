@@ -12692,6 +12692,12 @@ pub mod ods {
         /// Declared by the format-qualified schema domain.
         pub const WIDTH: PropKey<Length> = PropKey::new("width");
     }
+    pub mod picture {
+        use super::super::*;
+        /// `opacity` in `ods`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const OPACITY: PropKey<f64> = PropKey::new("opacity");
+    }
     pub mod shape {
         use super::super::*;
         /// `align` in `ods`'s `shape` element.
