@@ -254,11 +254,10 @@ impl Fill {
             && (colors.len() < 2
                 || angle >= 21_600_000
                 || angle % 60_000 != 0
+                || crate::fill::only_attributes(&linear, &[b"ang", b"scaled"]).is_none()
                 || attribute(&linear, b"scaled", r.decoder())
                     .ok()?
-                    .as_deref()
-                    .and_then(crate::lexical::boolean)
-                    != Some(true))
+                    .is_some_and(|v| crate::lexical::boolean(&v).is_none()))
         {
             return None;
         }

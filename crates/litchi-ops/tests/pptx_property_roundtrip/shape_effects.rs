@@ -283,7 +283,7 @@ fn a_partial_shape_projection_never_proves_an_edit_is_done() {
             r#"val="accent1"><a:alpha val="20000"/></a:schemeClr>"#,
         ),
         gradient.replace("2700000", "2730000"),
-        gradient.replace(r#"scaled="1""#, r#"scaled="0""#),
+        gradient.replace(r#"scaled="1""#, r#"scaled="invalid""#),
         format!(r#"<a:gradFill>{stops}<a:path path="circle"/></a:gradFill>"#),
     ] {
         let file = painted_shape(&xml);
@@ -443,5 +443,43 @@ fn shape_opacity_survives_dump_without_rounding_to_an_alpha_byte() {
     for key in ["fill", "line", "opacity", "lineOpacity"] {
         let expected = value(&file, SHAPE, key).unwrap();
         assert_eq!(value(&replay, SHAPE, key), Some(expected), "{key}");
+    }
+}
+
+#[test]
+fn power_point_paint_mapping_survives_an_edit_and_warns_on_replay() {
+    let gradient = r#"<a:gradFill rotWithShape="0"><a:gsLst><a:gs pos="0"><a:schemeClr val="accent1"/></a:gs><a:gs pos="100000"><a:schemeClr val="accent2"/></a:gs></a:gsLst><a:lin ang="2700000" scaled="0"/></a:gradFill>"#;
+    let shadow = r#"<a:effectLst><a:outerShdw algn="bl" rotWithShape="0"><a:srgbClr val="000000"/></a:outerShdw></a:effectLst>"#;
+    let file = painted_shape(&format!("{gradient}<a:ln>{gradient}</a:ln>{shadow}"));
+    let replay = replay_paint(&file, true);
+    for (key, expected) in [
+        ("gradient", "linear;accent1;accent2;45"),
+        ("lineGradient", "linear;accent1;accent2;45"),
+        ("shadow", "#000000-0-0-0-100"),
+    ] {
+        assert_eq!(value(&file, SHAPE, key).as_deref(), Some(expected));
+        assert_eq!(value(&replay, SHAPE, key).as_deref(), Some(expected));
+        let same = file
+            .set(SHAPE, props! {Key::wire(key) => expected})
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+    }
+    let edited = file
+        .set(
+            SHAPE,
+            props! {
+                Key::wire("gradient") => "linear;FF0000;0000FF;30",
+                Key::wire("lineGradient") => "linear;000000;FFFFFF;60",
+                Key::wire("shadow") => "#112233-4-45-3-40"
+            },
+        )
+        .unwrap();
+    let xml = slide_xml(&edited);
+    assert_eq!(xml.matches(r#"scaled="0""#).count(), 2);
+    assert_eq!(xml.matches(r#"rotWithShape="0""#).count(), 3);
+    assert!(xml.contains(r#"algn="bl""#));
+    for attr in [r#"sx="50000""#, r#"ky="123""#, r#"algn="bad""#] {
+        let file = painted_shape(&shadow.replace(r#"algn="bl""#, attr));
+        assert_eq!(value(&file, SHAPE, "shadow"), None);
     }
 }

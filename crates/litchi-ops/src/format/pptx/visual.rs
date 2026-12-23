@@ -90,6 +90,7 @@ enum Part {
     LineFill,
     PictureFill,
     Effects,
+    Gradient,
     Other,
 }
 
@@ -151,6 +152,21 @@ impl Visual {
                         open,
                     )
                     .is_none();
+                    // The wire keys describe colors, stops and angle. A new
+                    // shape has no explicit rotation or shadow alignment.
+                    if local.as_ref() == b"gradFill" {
+                        result.omitted_paint |= attr(&tag, b"rotWithShape")?.is_some();
+                        Part::Gradient
+                    } else {
+                        if local.as_ref() == b"outerShdw" {
+                            result.omitted_paint |= attr(&tag, b"algn")?.is_some();
+                        }
+                        Part::Other
+                    }
+                },
+                (Some(Part::Gradient), b"lin") if dml => {
+                    result.omitted_paint |=
+                        attr(&tag, b"scaled")?.as_deref().and_then(lexical::boolean) != Some(true);
                     Part::Other
                 },
                 (Some(Part::ShapeProps), b"effectDag" | b"grpFill" | b"blipFill") if dml => {
@@ -481,7 +497,10 @@ fn read_style(
     let num = |k: &[u8]| get(k).as_deref().unwrap_or("0").parse::<u32>().ok();
     match tag.local_name().as_ref() {
         b"gradFill" if open => {
-            fill::only_attributes(tag, &[])?;
+            fill::only_attributes(tag, &[b"rotWithShape"])?;
+            if let Some(rotation) = get(b"rotWithShape") {
+                lexical::boolean(&rotation)?;
+            }
             let mut stops = Vec::new();
             let Fill::Linear(colors, angle) = Fill::read_linear(&mut r, Some((&mut stops, paint)))?
             else {
@@ -571,7 +590,46 @@ fn read_style(
                 fill::only_attributes(tag, &[b"rad"])?;
                 style.glow = Some(Some((c, num(b"rad")?, a)));
             } else {
-                fill::only_attributes(tag, &[b"blurRad", b"dist", b"dir", b"rotWithShape"])?;
+                if kind == b"outerShdw" {
+                    fill::only_attributes(
+                        tag,
+                        &[
+                            b"blurRad",
+                            b"dist",
+                            b"dir",
+                            b"rotWithShape",
+                            b"algn",
+                            b"sx",
+                            b"sy",
+                            b"kx",
+                            b"ky",
+                        ],
+                    )?;
+                    if let Some(a) = get(b"algn")
+                        && !matches!(
+                            a.as_str(),
+                            "tl" | "t" | "tr" | "l" | "ctr" | "r" | "bl" | "b" | "br"
+                        )
+                    {
+                        return None;
+                    }
+                    for key in [b"sx", b"sy"] {
+                        if let Some(value) = get(key)
+                            && lexical::percentage(&value).ok()? != 100_000
+                        {
+                            return None;
+                        }
+                    }
+                    for key in [b"kx", b"ky"] {
+                        if let Some(value) = get(key)
+                            && value.parse::<i32>().ok()? != 0
+                        {
+                            return None;
+                        }
+                    }
+                } else {
+                    fill::only_attributes(tag, &[b"blurRad", b"dist", b"dir", b"rotWithShape"])?;
+                }
                 let angle = num(b"dir")?;
                 if angle >= 21_600_000 {
                     return None;
