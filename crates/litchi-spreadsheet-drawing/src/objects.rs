@@ -13,7 +13,7 @@
 //! (`litchi_xlsx::Rgb`, or `0xRRGGBB` as a `u32` in XLSB).
 
 mod picture;
-pub use picture::{PictureFormat, format_picture};
+pub use picture::{Effects, Gradient, PictureFormat, format_picture, format_shape};
 
 use std::fmt::{self, Write as _};
 use std::ops::Range;
@@ -527,6 +527,8 @@ pub struct Element<C> {
     pub crop: Option<[i32; 4]>,
     /// Fixed alpha modulation in thousandths of a percent.
     pub opacity: Option<i32>,
+    /// Direct shape fill and drawing effects, when present.
+    pub effects: Option<Box<Effects>>,
     /// Clockwise rotation in degrees.
     pub rotation: Option<f64>,
     /// Horizontal flip.
@@ -581,6 +583,7 @@ impl<C> Element<C> {
             hyperlink: None,
             crop: None,
             opacity: None,
+            effects: None,
             rotation: None,
             flip_h: false,
             flip_v: false,
@@ -865,11 +868,21 @@ fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<C>>, usize,
                             max_id = max_id.max(id);
                         }
                     },
-                    b"hlinkClick" if depth == 5 && object.kind == ElementKind::Picture => {
+                    b"hlinkClick"
+                        if depth == 5
+                            && matches!(object.kind, ElementKind::Picture | ElementKind::Shape) =>
+                    {
                         object.link = picture::click_id(&element);
                     },
                     b"hlinkClick" if depth == 5 => {
                         object.link = relationship_attribute(&element, b"id");
+                    },
+                    b"effectLst" | b"gradFill"
+                        if depth == 4
+                            && stack[3] == b"spPr"
+                            && matches!(object.kind, ElementKind::Picture | ElementKind::Shape) =>
+                    {
+                        object.effects.get_or_insert_default();
                     },
                     b"decorative" => {
                         object.decorative = decorative(&element);
@@ -1789,6 +1802,7 @@ pub fn read<C: Color>(
 ) -> Result<Vec<Element<C>>> {
     let limits = limits.validate()?;
     let (mut elements, _, _) = scan(xml, limits)?;
+    picture::effects::project(xml, &mut elements);
     resolve(&mut elements, relationships, image, limits)?;
     Ok(elements)
 }

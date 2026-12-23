@@ -62,9 +62,9 @@ pub use litchi_drawingml::line::PresetDash;
 pub use litchi_drawingml::text::Underline;
 pub use litchi_spreadsheet_drawing::LimitKind;
 pub use objects::{
-    Align, COLUMN_EMU, Change, ElementKind, Image, Limits, MAX_DRAWING_BYTES, MAX_ELEMENTS,
-    MAX_IMAGE_BYTES, Marker, PictureFormat, PictureSpec, Placement, ROW_EMU, SCHEME_COLORS,
-    VerticalAlign, canonical,
+    Align, COLUMN_EMU, Change, Effects, ElementKind, Image, Limits, MAX_DRAWING_BYTES,
+    MAX_ELEMENTS, MAX_IMAGE_BYTES, Marker, PictureFormat, PictureSpec, Placement, ROW_EMU,
+    SCHEME_COLORS, VerticalAlign, canonical,
 };
 
 fn unsupported_drawing() -> Error {

@@ -1,6 +1,9 @@
 //! Source-preserving picture edits. Only the selected anchor's direct picture
 //! owns these properties. Other anchors can share its click relationship.
 
+pub(super) mod effects;
+pub use effects::{Effects, Gradient};
+
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -16,6 +19,8 @@ use quick_xml::{
 
 use super::{ElementKind, Error, Limits, Result, invalid, object_kind};
 
+const XDR: &str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
+const STRICT_XDR: &str = "http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing";
 const DML: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const STRICT_DML: &str = "http://purl.oclc.org/ooxml/drawingml/main";
 const STRICT_REL: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships";
@@ -32,6 +37,8 @@ pub struct PictureFormat {
     pub opacity: Option<i32>,
     /// Whether assistive technology should skip the picture.
     pub decorative: Option<bool>,
+    /// Individual entries of the direct effect list.
+    pub effects: Option<Box<Effects>>,
     /// External click target, or `Some(None)` to remove the link.
     pub hyperlink: Option<Option<String>>,
 }
@@ -123,18 +130,66 @@ pub fn format_picture(
     change: &PictureFormat,
     limits: &Limits,
 ) -> Result<Option<(Vec<u8>, Option<Relationships>)>> {
+    if change
+        .effects
+        .as_ref()
+        .is_some_and(|fx| fx.gradient.is_some())
+    {
+        return Err(invalid("a gradient fill requires a shape"));
+    }
+    format_object(xml, rels, ElementKind::Picture, index, change, limits)
+}
+
+/// Set the direct fill, effects or external click target on one top-level shape.
+///
+/// # Errors
+/// Refuses ambiguous markup, picture-only assignments or a drawing over its limits.
+pub fn format_shape(
+    xml: &[u8],
+    rels: &Relationships,
+    index: usize,
+    change: &PictureFormat,
+    limits: &Limits,
+) -> Result<Option<(Vec<u8>, Option<Relationships>)>> {
+    if change.crop.iter().any(Option::is_some)
+        || change.opacity.is_some()
+        || change.decorative.is_some()
+    {
+        return Err(ambiguous());
+    }
+    format_object(xml, rels, ElementKind::Shape, index, change, limits)
+}
+
+fn format_object(
+    xml: &[u8],
+    rels: &Relationships,
+    kind: ElementKind,
+    index: usize,
+    change: &PictureFormat,
+    limits: &Limits,
+) -> Result<Option<(Vec<u8>, Option<Relationships>)>> {
     let limits = limits.validate()?;
     limits.drawing_bytes(xml.len())?;
     let Picture {
         slots,
+        current,
         shared,
         dml,
         rel,
         link_type,
-    } = locate(xml, index, change.hyperlink.as_ref().map(|_| rels), limits)?;
+    } = locate(
+        xml,
+        kind,
+        index,
+        change.hyperlink.as_ref().map(|_| rels),
+        change.effects.is_some(),
+        limits,
+    )?;
     let get = |slot: usize| slots[slot].as_ref().ok_or_else(ambiguous);
 
-    let blip = get(BLIP)?;
+    if kind == ElementKind::Picture {
+        get(BLIP)?;
+    }
     let identity = get(IDENTITY)?;
     let mut edits = Vec::new();
     let percent = |v: i32| {
@@ -145,6 +200,7 @@ pub fn format_picture(
         }
     };
     if change.crop.iter().any(Option::is_some) {
+        let blip = get(BLIP)?;
         let current = match slots[CROP]
             .as_ref()
             .map(|rect| read_crop(&rect.tag))
@@ -194,12 +250,16 @@ pub fn format_picture(
         if let Some(tag) = &slots[ALPHA] {
             tag.set(&mut edits, "amt", percent(v))?;
         } else {
+            let blip = get(BLIP)?;
             blip.insert(
                 &mut edits,
                 blip.open,
                 format!("<a:alphaModFix xmlns:a=\"{dml}\" amt=\"{}\"/>", percent(v)),
             )?;
         }
+    }
+    if let Some(fx) = &change.effects {
+        fx.edit(&current, &slots, dml, &mut edits)?;
     }
     let mut relationships = None;
     let mut click = String::new();
@@ -329,10 +389,18 @@ const CLICK: usize = 7;
 const LIST: usize = 8;
 const FLAG: usize = 9;
 const EXTENSION: usize = 10;
-const OTHER: usize = 11;
+const PROPS: usize = 11;
+const PAINT: usize = 12;
+const LINE: usize = 13;
+const LIST_FX: usize = 14;
+const DAG: usize = 15;
+const SCENE: usize = 16;
+const FIRST_EFFECT: usize = 19;
+const OTHER: usize = FIRST_EFFECT + 8;
 
 struct Picture<'a> {
     slots: [Option<Tag<'a>>; OTHER],
+    current: Effects,
     shared: bool,
     dml: &'static str,
     rel: &'static str,
@@ -343,15 +411,18 @@ struct Picture<'a> {
 // the part, including extensions and objects that have no public projection.
 fn locate<'a>(
     xml: &'a [u8],
+    target: ElementKind,
     index: usize,
     links: Option<&Relationships>,
+    inspect: bool,
     limits: Limits,
 ) -> Result<Picture<'a>> {
     // Borrow IDs from the relationship table, keeping at most one per
     // hyperlink even when an extension repeats a reference many times.
     let mut other_links = HashSet::new();
     let mut anchors = 0;
-    let mut pictures = 0;
+    let mut matched = 0;
+    let mut current = Effects::default();
     let mut valid_anchor = false;
     let mut seen_object = false;
     let mut selected = false;
@@ -361,7 +432,7 @@ fn locate<'a>(
     let origin = ReaderOrigin::of(xml);
     let mut stack: Vec<usize> = Vec::new();
     let mut dml = DML;
-    let mut xdr = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
+    let mut xdr = XDR;
     let mut rel = super::RELATIONSHIP_NS;
     let mut link_type = rt::HYPERLINK;
     loop {
@@ -388,8 +459,8 @@ fn locate<'a>(
             ResolveResult::Bound(ns) => ns.into_inner(),
             _ => b"".as_slice(),
         };
-        if stack.is_empty() && uri == b"http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing" {
-            xdr = "http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing";
+        if stack.is_empty() && uri == STRICT_XDR.as_bytes() {
+            xdr = STRICT_XDR;
             dml = STRICT_DML;
             rel = STRICT_REL;
             link_type = rt::STRICT_HYPERLINK;
@@ -411,12 +482,14 @@ fn locate<'a>(
         } else if stack.len() == 2
             && let Some(kind) = object_kind(tag.local_name().as_ref())
         {
-            if !seen_object && kind == ElementKind::Picture {
-                selected = pictures == index;
-                pictures += 1;
+            if !seen_object && kind == target {
+                selected = matched == index;
+                matched += 1;
                 if selected && (!valid_anchor || uri != xdr.as_bytes()) {
                     return Err(ambiguous());
                 }
+            } else if selected && (inspect || target == ElementKind::Shape) {
+                return Err(ambiguous());
             }
             seen_object = true;
         }
@@ -424,8 +497,10 @@ fn locate<'a>(
             let parent = stack.last().copied().unwrap_or(OTHER);
             let local = tag.local_name();
             slot = match (parent, local.as_ref()) {
-                (_, b"pic") if stack.len() == 2 && uri == xdr.as_bytes() => PIC,
-                (PIC, b"nvPicPr") if uri == xdr.as_bytes() => NV,
+                (_, b"pic" | b"sp") if stack.len() == 2 && uri == xdr.as_bytes() => PIC,
+                (PIC, b"nvPicPr" | b"nvSpPr") if uri == xdr.as_bytes() => NV,
+                (PIC, b"spPr") if inspect && uri == xdr.as_bytes() => PROPS,
+                (PROPS | LIST_FX, name) if uri == dml.as_bytes() => effects::slot(parent, name),
                 (NV, b"cNvPr") if uri == xdr.as_bytes() => IDENTITY,
                 (PIC, b"blipFill") if uri == xdr.as_bytes() => FILL,
                 (FILL, b"blip") if uri == dml.as_bytes() => BLIP,
@@ -478,10 +553,16 @@ fn locate<'a>(
                 other_links.insert(link.r_id());
             }
         }
+        if slot == PAINT || (FIRST_EFFECT..OTHER).contains(&slot) {
+            current.read(&tag, &reader, empty);
+        }
         if let Some(entry) = slots.get_mut(slot) {
             let open = origin
                 .offset(reader.buffer_position())
                 .ok_or_else(ambiguous)?;
+            if slot == LIST_FX && entry.is_some() {
+                return Err(Error::UnsupportedEffect);
+            }
             if entry
                 .replace(Tag {
                     tag,
@@ -512,6 +593,7 @@ fn locate<'a>(
         .is_some_and(|id| other_links.contains(id.as_str()));
     Ok(Picture {
         slots,
+        current,
         shared,
         dml,
         rel,
