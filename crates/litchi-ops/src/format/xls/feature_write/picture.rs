@@ -1,6 +1,8 @@
 //! Worksheet picture assignments in the same units as XLSX.
 
-use super::{Arg, Operation, PictureKey, Props, Result, admit, features, invalid, link_target, sf};
+use super::{
+    Arg, Code, Error, Operation, PictureKey, Props, Result, admit, error, features, native, sf,
+};
 
 type Fields = Vec<(PictureKey, &'static str, Arg)>;
 
@@ -16,13 +18,18 @@ pub(super) fn parse(
     let mut args = admit(&features::PICTURE_TABLE, op, props)?;
     let mut format = sf::PictureFormat::default();
     let composite = args.iter().any(|(key, ..)| *key == PictureKey::Crop);
-    for (key, name, arg) in &args {
+    let mut first = None;
+    for ((key, _, arg), (wire, _)) in args.iter().zip(props.iter()) {
         if !key.formatting() {
             continue;
         }
+        let wire = wire.as_str();
+        first.get_or_insert(wire);
         let raw = arg.text().unwrap_or_default();
         let s = raw.trim();
-        let bad = || invalid(name, "invalid picture formatting value");
+        let bad = || {
+            error(Code::InvalidValue, "invalid picture formatting value").with_property_wire(wire)
+        };
         let edge = |s: &str| {
             let s = s.trim();
             let decimal = s.strip_suffix('%').unwrap_or(s).trim();
@@ -38,18 +45,15 @@ pub(super) fn parse(
         };
         match key {
             PictureKey::Hyperlink => {
-                if current == Some(&raw) {
-                    format.hyperlink = Some(raw);
-                } else if s.is_empty() || s.eq_ignore_ascii_case("none") {
-                    format.hyperlink = Some(String::new());
-                } else if link_target(name, s)?.0.is_some() || s.contains('\0') {
-                    return Err(invalid(
-                        name,
-                        "a picture hyperlink needs an external target",
-                    ));
+                format.hyperlink = Some(if current == Some(&raw) {
+                    raw
+                } else if raw.is_empty() || raw.eq_ignore_ascii_case("none") {
+                    String::new()
                 } else {
-                    format.hyperlink = Some(raw);
-                }
+                    sf::PictureFormat::validate_hyperlink(&raw)
+                        .map_err(|e| native(e).with_property_wire(wire))?;
+                    raw
+                });
             },
             PictureKey::Crop if s.contains('=') => {
                 for pair in s.split(',') {
@@ -59,7 +63,8 @@ pub(super) fn parse(
                         .position(|e| k.trim().eq_ignore_ascii_case(e))
                         .ok_or_else(bad)?;
                     if format.crop[i].is_some() {
-                        return Err(invalid(name, "a crop edge was assigned twice"));
+                        return Err(error(Code::InvalidValue, "a crop edge was assigned twice")
+                            .with_property_wire(wire));
                     }
                     format.crop[i] = edge(v)?;
                 }
@@ -77,10 +82,56 @@ pub(super) fn parse(
                     _ => return Err(bad()),
                 };
             },
-            _ if composite => return Err(invalid(name, "use crop or individual edges separately")),
-            _ => format.crop[key.side().ok_or_else(bad)?] = edge(s)?,
+            _ => {
+                let value = edge(s)?;
+                if composite {
+                    return Err(error(
+                        Code::UnsupportedProperty,
+                        "use crop or individual edges separately",
+                    )
+                    .with_property_wire(wire));
+                }
+                format.crop[key.side().ok_or_else(bad)?] = value;
+            },
         }
+    }
+    if let Some(wire) = first
+        && matches!(op, Operation::Set)
+        && args
+            .iter()
+            .any(|(k, ..)| matches!(k, PictureKey::Src | PictureKey::AnchorMode))
+    {
+        return Err(error(
+            Code::UnsupportedProperty,
+            "set picture formatting separately from src or anchorMode",
+        )
+        .with_property_wire(wire));
     }
     args.retain(|(key, ..)| !key.formatting());
     Ok((args, format))
+}
+
+// A target-specific refusal belongs to the first requested format key.
+// Preserve its spelling so warning mode can remove just that assignment.
+pub(super) fn failure(props: &Props<'_>, leaf: sf::edit::Error) -> Error {
+    let reason = native(leaf);
+    let invalid = reason.code() == Code::InvalidValue;
+    let Some(key) = props.iter().find_map(|(key, _)| {
+        let name = features::PICTURE_TABLE
+            .resolve(key.as_str())
+            .ok()?
+            .1
+            .spec
+            .name;
+        (name.starts_with("crop") || (!invalid && name == "hyperlink")).then_some(key.as_str())
+    }) else {
+        return reason;
+    };
+    if matches!(
+        reason.code(),
+        Code::UnsupportedType | Code::UnsupportedCapability | Code::DocumentProtected
+    ) {
+        return error(Code::UnsupportedProperty, reason.message()).with_property_wire(key);
+    }
+    reason.with_property_wire(key)
 }

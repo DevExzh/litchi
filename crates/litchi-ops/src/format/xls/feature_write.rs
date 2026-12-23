@@ -1268,7 +1268,7 @@ impl Xls {
             let index = edit.add_picture(parent.sheet, &spec).map_err(native)?;
             if format != sf::PictureFormat::default() {
                 edit.set_picture_format(parent.sheet, index, &DrawingChange::default(), &format)
-                    .map_err(native)?;
+                    .map_err(|e| picture::failure(props, e))?;
             }
             index
         });
@@ -1558,10 +1558,11 @@ impl Xls {
         let (commit, ()) = publish!(self, limits, |edit| {
             if format == sf::PictureFormat::default() {
                 edit.set_drawing(sheet, picture, index, &change)
+                    .map_err(native)?;
             } else {
                 edit.set_picture_format(sheet, index, &change, &format)
+                    .map_err(|e| picture::failure(props, e))?;
             }
-            .map_err(native)?;
         });
         Ok(commit)
     }
