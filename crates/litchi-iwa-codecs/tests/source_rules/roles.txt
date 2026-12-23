@@ -9,7 +9,12 @@ fuzz/fuzz_targets/keynote_chart_caption.rs fuzz
 fuzz/fuzz_targets/keynote_chart_legend_codec.rs fuzz
 fuzz/fuzz_targets/keynote_chart_title_codec.rs fuzz
 fuzz/fuzz_targets/movie_playback_codec.rs fuzz
-src/chart/arrangement.rs lazy buffa_chart_arrangement_generated
+src/chart/arrangement.rs wire
+src/chart/arrangement/limits.rs raw
+src/chart/arrangement/read.rs lazy buffa_chart_arrangement_generated
+src/chart/arrangement/rewrite.rs wire
+src/chart/arrangement/tests.rs test
+src/chart/arrangement/wire.rs wire
 src/chart/axis_title.rs lazy buffa_keynote_chart_axis_title_generated
 src/chart/axis_value_settings.rs eager buffa_keynote_chart_axis_value_settings_generated
 src/chart/caption.rs lazy buffa_keynote_chart_caption_generated
