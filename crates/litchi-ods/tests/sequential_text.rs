@@ -109,7 +109,7 @@ fn leading_middle_and_trailing_empty_sheets_keep_boundaries_and_can_be_omitted()
 }
 
 #[test]
-fn controls_and_utf8_cell_text_match_the_existing_projection() {
+fn controls_and_utf8_cell_text_reach_the_sequential_sink() {
     let document = spreadsheet(&format!(
         r#"<table:table table:name="Sheet">{}</table:table>"#,
         row(&cell(
@@ -120,7 +120,7 @@ fn controls_and_utf8_cell_text_match_the_existing_projection() {
     let (output, bytes, objects) = write_owned(&document, TextOutputOptions::default());
 
     assert_eq!(output, expected.as_bytes());
-    assert_eq!(expected, "lead尾");
+    assert_eq!(expected, "lead  \t\n尾");
     assert_eq!(bytes, expected.len() as u64);
     assert_eq!(objects, 1);
 }
@@ -656,4 +656,70 @@ fn source_backed_sink_does_not_change_existing_text_projection() {
         .unwrap();
     assert_eq!(output, before.as_bytes());
     assert_eq!(source_document.text().unwrap(), before);
+}
+
+#[test]
+fn whitespace_is_scoped_to_the_paragraph_and_controls_are_bounded() {
+    for (source, expected) in [
+        ("   a\t\t b  ", "a b"),
+        ("  a <text:span>  b </text:span> <![CDATA[c]]>  ", "a b c"),
+        ("a <text:s text:c=\"2\"/>b", "a   b"),
+        (
+            "<text:s/>a<text:tab></text:tab>b<text:line-break/>c<text:s/>",
+            " a\tb\nc ",
+        ),
+        ("a</text:p><text:p/><text:p> b ", "a\n\nb"),
+        ("\u{a0}x\u{a0}", "\u{a0}x\u{a0}"),
+        (
+            "<t:s xmlns:t=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" t:c=\"&#51;\"/>",
+            "   ",
+        ),
+    ] {
+        let doc = spreadsheet(&format!(
+            r#"<table:table table:name="S">{}</table:table>"#,
+            row(&cell(source))
+        ));
+        assert_eq!(doc.text().unwrap(), expected, "{source:?}");
+    }
+    let body = row(&cell(r#"<text:s text:c="18446744073709551616"/>"#));
+    let xml = content(&format!(
+        r#"<table:table table:name="S">{body}</table:table>"#
+    ));
+    assert!(litchi_ods::worksheet::display_sheets(&xml, Default::default()).is_err());
+}
+
+#[test]
+fn len_counts_the_displayed_whitespace() {
+    use litchi_core::{
+        Budget, CancellationSource, ExecutionContext, ExecutionLimits, Limits, Profile,
+    };
+    use litchi_ods::codec::formula::{
+        evaluation::value::{self, Context, Mode, Position, SheetExtent, Value},
+        expression::Expression,
+    };
+    use litchi_ods::worksheet::formula::Resolver;
+    let doc = spreadsheet(&format!(
+        r#"<table:table table:name="S">{}</table:table>"#,
+        row(&cell(
+            "a <text:s text:c=\"2\"/>b<text:tab/><text:line-break/>尾"
+        ))
+    ));
+    let (_cancel, token) = CancellationSource::pair();
+    let budget = Budget::root("cell text", Limits::for_profile(Profile::Server));
+    let execution = ExecutionContext::new(
+        budget,
+        token,
+        ExecutionLimits::new(
+            std::num::NonZeroUsize::MIN,
+            std::num::NonZeroUsize::MIN,
+            std::num::NonZeroU64::new(1024).unwrap(),
+            0,
+        )
+        .unwrap(),
+    );
+    let resolver = Resolver::new(doc.sheets(), SheetExtent::new(10, 10), &execution).unwrap();
+    let expression = Expression::parse("=LEN([.A1])", &Default::default()).unwrap();
+    let context = Context::new(&execution, Position::new("S", 0, 1)).with_mode(Mode::Scalar);
+    let result = value::evaluate(&expression, &resolver, &context, &Default::default()).unwrap();
+    assert!(matches!(result.value(), Value::Number(8.0)));
 }
