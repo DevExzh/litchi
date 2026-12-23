@@ -438,10 +438,7 @@ impl Xlsx {
         if let Some(commit) = self.try_set_dimensions(&target, &props, limits)? {
             return Ok(commit);
         }
-        if let Some(commit) = self
-            .try_set_sheet(&target, &props, limits)
-            .map_err(|error| classify_property_error(error, super::SHEET_CAPABILITY_PROPS))?
-        {
+        if let Some(commit) = self.try_set_sheet(&target, &props, limits)? {
             return Ok(commit);
         }
         // Even an empty property list must honor signed, retained-source and
