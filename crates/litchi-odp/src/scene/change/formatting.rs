@@ -316,6 +316,9 @@ impl Planner<'_> {
                         return Err(invalid("duplicate graphic attribute"));
                     }
                     changes.push((name, Some(value.clone())));
+                    if *key == GraphicAttribute::Opacity {
+                        changes.push((format!("{prefix}:opacity-name"), None));
+                    }
                 }
                 let base = parent.and_then(|name| styles.get(family, name));
                 if let Some(base) = base
@@ -443,6 +446,11 @@ impl Planner<'_> {
         let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
         let mut changes = Vec::new();
         for (key, value) in properties {
+            if *key == GraphicAttribute::Opacity
+                && crate::scene::parts::property_value(source, draw, "opacity-name").is_some()
+            {
+                changes.push((format!("{draw}:opacity-name"), None));
+            }
             if paint::area(*key)
                 && let Some((prefix, local)) = self.scene.prefixes.graphic_name(*key)
                 && let Some(old) = crate::scene::parts::property_value(source, prefix, local)

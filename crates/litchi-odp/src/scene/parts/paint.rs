@@ -57,6 +57,9 @@ impl<'a> GraphicProperties<'a> {
         let Some((prefix, local)) = self.prefixes.graphic_name(key) else {
             return false;
         };
+        if key == Attr::Opacity && property_value(self.tag, prefix, "opacity-name").is_some() {
+            return false;
+        }
         let explicit = property_value(self.tag, prefix, local).or_else(|| {
             area(key)
                 .then_some(self.paint)
@@ -103,8 +106,12 @@ impl Scene {
                 || self
                     .prefixes
                     .graphic_name(*key)
-                    .and_then(|(draw, local)| property_value(tag, draw, local))
-                    .is_none_or(|old| equal(*key, &old, value))
+                    .is_none_or(|(draw, local)| {
+                        (*key != Attr::Opacity
+                            || property_value(tag, draw, "opacity-name").is_none())
+                            && property_value(tag, draw, local)
+                                .is_none_or(|old| equal(*key, &old, value))
+                    })
         })
     }
 

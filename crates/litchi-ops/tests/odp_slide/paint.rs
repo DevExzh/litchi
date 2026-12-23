@@ -89,3 +89,22 @@ fn paragraph_paint_respects_local_extension_bindings() {
         );
     }
 }
+
+#[test]
+fn scalar_opacity_replaces_transparency_gradients_on_both_styles() {
+    let source = FLAT
+        .replace("</office:automatic-styles>", r#"
+          <style:style style:name="g" style:family="graphic"><style:graphic-properties d:opacity="100%" d:opacity-name="fade"/></style:style>
+          <style:style style:name="p" style:family="paragraph"><style:graphic-properties d:opacity-name="fade"/></style:style>
+          </office:automatic-styles>"#)
+        .replace(r#"<d:frame p:class="title">"#, r#"<d:rect d:style-name="g" d:text-style-name="p"/><d:frame d:style-name="g" d:text-style-name="p">"#);
+    for file in presentations(&source) {
+        let next = file.set(A, props! {Key::wire("opacity")=>1.0}).unwrap();
+        let content = xml(&next);
+        assert_eq!(content.matches("d:opacity-name=").count(), 2);
+        assert_eq!(content.matches("d:opacity=").count(), 2);
+        assert!(content.contains(r#"<d:frame d:style-name="g" d:text-style-name="p">"#));
+        let again = next.set(A, props! {Key::wire("opacity")=>1.0}).unwrap();
+        assert_eq!(next.to_bytes().unwrap(), again.to_bytes().unwrap());
+    }
+}
