@@ -246,16 +246,45 @@ impl Builder<'_> {
         if (ns, local) == (Ns::Table, b"table-header-rows".as_slice()) {
             return Ok(Open::HeaderRows);
         }
-        if !empty && ns == Ns::Text && local == b"numbered-paragraph" {
-            let i = self.numbered.len();
-            self.numbered.push(super::numbering::Wrapper {
-                node: self.nodes.len() as u32,
-                start,
-                open_end: end,
-                close: end,
-                end,
-            });
-            return Ok(Open::Numbered(i as u32));
+        if ns == Ns::Text && matches!(local, b"numbered-paragraph" | b"list" | b"list-item") {
+            // Keep an authored paragraph at its original address. A nested
+            // list below the paragraph itself is still indexed normally.
+            if self.numbered.last().is_some_and(|w| {
+                w.group != 0 && w.node as usize == self.nodes.len() && w.end == w.open_end
+            }) {
+                return Ok(Open::Plain);
+            }
+            let tag = &self.xml[start as usize..end as usize];
+            if empty
+                && local == b"list"
+                && tag.contains("xml:id=\"litchiList")
+                && tag.matches('=').count() == 1
+            {
+                return Ok(Open::Plain);
+            }
+            let group = if local == b"list"
+                && !empty
+                && tag.contains("litchiList")
+                && tag.contains("litchi_")
+            {
+                attribute(tag, &self.prefixes, Ns::Text, "continue-list")
+                    .and_then(|s| s.strip_prefix("litchiList")?.parse::<u32>().ok())
+                    .unwrap_or_default()
+            } else {
+                0
+            };
+            if group != 0 || (!empty && local == b"numbered-paragraph") {
+                let i = self.numbered.len();
+                self.numbered.push(super::numbering::Wrapper {
+                    node: self.nodes.len() as u32,
+                    group,
+                    start,
+                    open_end: end,
+                    close: end,
+                    end,
+                });
+                return Ok(Open::Numbered(i as u32));
+            }
         }
         let Some(kind) = self.kind(ns, local, start, end) else {
             return Ok(Open::Plain);

@@ -66,10 +66,10 @@ fn numbered_appends_match_single_edits_and_replay() {
         let template = litchi_ops::create(FileFormat::Odt).unwrap();
         let replay = template.batch(dump.items(), BatchMode::Atomic).unwrap();
         for doc in [&file, replay.file()] {
-            for (i, start) in [(1, "4"), (2, "5"), (4, "9"), (6, "1")] {
+            for (i, start) in [(1, Some("4")), (2, None), (4, Some("9")), (6, None)] {
                 assert_eq!(
                     prop(doc, &format!("/body/p[{i}]"), "start").as_deref(),
-                    Some(start)
+                    start
                 );
             }
             assert_eq!(
@@ -109,10 +109,10 @@ fn change_and_clear_numbering_on_existing_paragraphs() {
         )
         .unwrap();
     let path = "/body/p[2]";
-    assert_eq!(prop(&all, path, "start").as_deref(), Some("2"));
+    assert_eq!(prop(&all, path, "start"), None);
     for args in [
-        props! {Key::wire("start")=>2, Key::wire("listStyle")=>"ordered", Key::wire("numLevel")=>"0"},
-        props! {Key::wire("numLevel")=>0,Key::wire("listStyle")=>"ordered",Key::wire("start")=>2},
+        props! {Key::wire("listStyle")=>"ordered", Key::wire("numLevel")=>"0"},
+        props! {Key::wire("numLevel")=>0,Key::wire("listStyle")=>"ordered"},
     ] {
         assert_eq!(
             all.set(path, args).unwrap().to_bytes().unwrap(),
@@ -140,10 +140,10 @@ fn change_and_clear_numbering_on_existing_paragraphs() {
     );
     assert_eq!(prop(&cleared, path, "listStyle"), None);
     assert_eq!(text(&cleared, path), "two");
-    assert_eq!(prop(&cleared, "/body/p[3]", "start").as_deref(), Some("3"));
+    assert_eq!(prop(&cleared, "/body/p[3]", "start"), None);
     let removed = cleared.remove("/body/p[1]").unwrap();
     assert_eq!(text(&removed, "/body/p[1]"), "two");
-    assert_eq!(prop(&removed, "/body/p[2]", "start").as_deref(), Some("3"));
+    assert_eq!(prop(&removed, "/body/p[2]", "start"), None);
 }
 
 #[test]
@@ -252,7 +252,9 @@ fn implicit_numbering_uses_the_preceding_item_at_staging_time() {
             BatchMode::Atomic,
         )
         .unwrap();
-    assert_eq!(prop(joined.file(), b, "start").as_deref(), Some("1"));
+    let xml = String::from_utf8(joined.file().to_bytes().unwrap()).unwrap();
+    assert_eq!(xml.matches("xml:id=").count(), 2);
+    assert!(!xml.contains("start-value"));
     let interleaved = document(
         "",
         "<text:p>first</text:p><text:p>second</text:p><text:p>third</text:p>",
@@ -266,14 +268,13 @@ fn implicit_numbering_uses_the_preceding_item_at_staging_time() {
         BatchMode::Atomic,
     )
     .unwrap();
-    assert_eq!(prop(interleaved.file(), b, "start").as_deref(), Some("5"));
-    let error = file
-        .batch(
-            [set(a, "start", "32767"), set(b, "listStyle", "ordered")],
-            BatchMode::Atomic,
-        )
-        .unwrap_err();
-    assert_eq!(error.item(), Some(1));
+    assert_eq!(prop(interleaved.file(), b, "start"), None);
+    let xml = String::from_utf8(interleaved.file().to_bytes().unwrap()).unwrap();
+    assert_eq!(xml.matches("start-value").count(), 1);
+    assert_eq!(
+        xml.matches(r#"text:continue-list="litchiList1""#).count(),
+        2
+    );
 }
 
 #[test]
@@ -289,7 +290,7 @@ fn adjacent_numbers_preserve_unknown_markup_and_whitespace() {
         .unwrap();
     let out = String::from_utf8(file.to_bytes().unwrap()).unwrap();
     assert!(out.contains(raw.split_once("</text:p>").unwrap().0));
-    assert_eq!(prop(&file, "/body/p[2]", "start").as_deref(), Some("2"));
+    assert!(!out.contains("start-value"));
 }
 
 #[test]
@@ -330,10 +331,7 @@ fn inserting_before_a_list_does_not_continue_the_last_item() {
                 .at(Placement::Start),
         )
         .unwrap();
-    assert_eq!(
-        prop(&added.file, "/body/p[1]", "start").as_deref(),
-        Some("1")
-    );
+    assert_eq!(prop(&added.file, "/body/p[1]", "start"), None);
     assert_eq!(
         prop(&added.file, "/body/p[2]", "start").as_deref(),
         Some("7")

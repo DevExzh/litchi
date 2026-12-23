@@ -1,7 +1,5 @@
 //! Numbered paragraphs and shared automatic list styles.
-use super::{
-    Body, Kind, Node, NodeId, Ns, Result, Splice, StyleAllocator, invalid, layout, rewrite_tag, xml,
-};
+use super::{Body, Kind, Node, NodeId, Ns, Result, Splice, StyleAllocator, invalid, layout, xml};
 use crate::body::Numbering;
 use std::fmt::Write;
 
@@ -19,17 +17,18 @@ impl Numbering {
 #[derive(Default, Debug)]
 pub(super) struct Lists {
     names: [Option<String>; 2],
-    // Only a following sibling can consume a pending ordinal.
-    following: std::collections::HashMap<NodeId, Numbering>,
-    append: Option<Numbering>,
+    // A following sibling inherits only the identity of the list.
+    following: std::collections::HashMap<NodeId, u32>,
+    append: Option<u32>,
+    last_id: u32,
 }
 
 impl Lists {
     pub(super) fn break_sequence(&mut self) {
-        self.append = Some(Numbering::None);
+        self.append = Some(0);
     }
 
-    fn remember(&mut self, target: Option<Node<'_>>, n: Numbering) {
+    fn remember(&mut self, target: Option<Node<'_>>, n: u32) {
         if let Some(node) = target {
             let data = node.body().data(node.id());
             if data.next_sibling != super::super::NONE {
@@ -63,7 +62,7 @@ impl super::NodeEdit {
 }
 
 impl StyleAllocator {
-    // Resolve the ordinal while the originating batch item is still known.
+    // Check the source while the originating batch item is still known.
     pub(super) fn stage_numbering(
         &mut self,
         node: Node<'_>,
@@ -72,7 +71,7 @@ impl StyleAllocator {
         let Some(n) = numbering else {
             return Ok(None);
         };
-        check(node, n)?;
+        check(node)?;
         let label = self.label(node.body(), Some(node), n)?;
         Ok(Some(label.into_boxed_str()))
     }
@@ -134,65 +133,78 @@ impl StyleAllocator {
     ) -> Result<String> {
         let (bullet, level, start) = match numbering {
             Numbering::None => {
-                self.lists.remember(target, Numbering::None);
+                self.lists.remember(target, 0);
                 return Ok(String::new());
             },
             Numbering::Bullet(level) => (true, level, None),
             Numbering::Ordered(level, start) => (false, level, start),
         };
-        let mut value = start.unwrap_or(1);
-        if !bullet && start.is_none() {
-            let prior = match target {
-                Some(node) => self.lists.following.remove(&node.id()),
+        let mut group = target
+            .and_then(Node::wrapper)
+            .map(|w| w.group)
+            .or_else(|| match target {
+                Some(n) => self.lists.following.remove(&n.id()),
                 None => self.lists.append,
+            })
+            .or_else(|| super::super::numbering::preceding(body, target))
+            .or_else(|| {
+                // An insertion at the very start of an existing list is
+                // after its identity and before its first item.
+                let node = target?;
+                let next = node.next_sibling()?.wrapper()?;
+                (node.range().end == next.start as usize).then_some(next.group)
+            })
+            .unwrap_or_default();
+        let t = body.prefixes().prefix(Ns::Text);
+        let mut out = String::new();
+        if group == 0 {
+            // An empty list carries the identity independently of the first
+            // item, so moving or deleting that item leaves a valid reference.
+            if self.lists.last_id == 0 {
+                self.lists.last_id = body
+                    .content()
+                    .split("litchiList")
+                    .skip(1)
+                    .filter_map(|s| s.split(['"', '\'']).next()?.parse::<u32>().ok())
+                    .max()
+                    .unwrap_or_default();
             }
-            .or_else(|| super::super::numbering::preceding(body, target));
-            if let Some(Numbering::Ordered(depth, Some(n))) = prior
-                && depth == level
-            {
-                if n == 32767 {
-                    return Err(invalid("list numbering exceeds 32767"));
-                }
-                value = n + 1;
-            }
+            group = self
+                .lists
+                .last_id
+                .checked_add(1)
+                .ok_or_else(|| invalid("ODT list identifiers exhausted"))?;
+            self.lists.last_id = group;
+            let _ = write!(out, "<{t}:list xml:id=\"litchiList{group}\"/>");
         }
-        self.lists.remember(
-            target,
-            if bullet {
-                numbering
-            } else {
-                Numbering::Ordered(level, Some(value))
-            },
-        );
-        let p = body.prefixes();
-        let t = p.prefix(Ns::Text);
+        self.lists.remember(target, group);
         let name = self.list_name(body, bullet)?;
-        let fresh;
-        let tag = if let Some(w) = target.and_then(Node::wrapper) {
-            &body.content()[w.start as usize..w.open_end as usize]
-        } else {
-            fresh = format!("<{t}:numbered-paragraph>");
-            &fresh
-        };
-        Ok(rewrite_tag(
-            tag,
-            p,
-            &[
-                (Ns::Text, "list-id", Some(name.to_owned())),
-                (Ns::Text, "level", Some((level + 1).to_string())),
-                (Ns::Text, "style-name", Some(name.to_owned())),
-                (
-                    Ns::Text,
-                    "continue-numbering",
-                    Some(start.is_none().to_string()),
-                ),
-                (Ns::Text, "start-value", Some(value.to_string())),
-            ],
-        ))
+        open(&mut out, t, name, group, level, start);
+        Ok(out)
     }
 }
 
-fn check(node: Node<'_>, numbering: Numbering) -> Result<()> {
+fn open(out: &mut String, t: &str, name: &str, group: u32, level: u8, start: Option<u16>) {
+    let _ = write!(
+        out,
+        "<{t}:list {t}:style-name=\"{name}\" {t}:continue-list=\"litchiList{group}\">"
+    );
+    for _ in 0..level {
+        let _ = write!(out, "<{t}:list-item><{t}:list>");
+    }
+    if let Some(n) = start {
+        let _ = write!(out, "<{t}:list-item {t}:start-value=\"{n}\">");
+    } else {
+        let _ = write!(out, "<{t}:list-item>");
+    }
+}
+
+pub(super) fn close(body: Body<'_>, label: &str) -> String {
+    let t = body.prefixes().prefix(Ns::Text);
+    format!("</{t}:list-item></{t}:list>").repeat(label.matches(":list-item").count())
+}
+
+fn check(node: Node<'_>) -> Result<()> {
     if node.parent().is_some_and(|p| p.kind() == Kind::ListItem) {
         return Err(invalid(
             "a structured list item owns its paragraphs' numbering",
@@ -200,21 +212,46 @@ fn check(node: Node<'_>, numbering: Numbering) -> Result<()> {
     }
     if let Some(w) = node.wrapper() {
         let source = node.body().content();
-        if numbering == Numbering::None
-            && xml::attributes(&source[w.start as usize..w.open_end as usize]).any(|(k, _)| {
-                !matches!(
-                    node.body().prefixes().resolve(k.as_bytes()),
-                    Some((
-                        Ns::Text,
-                        b"style-name"
-                            | b"list-id"
-                            | b"level"
-                            | b"continue-numbering"
-                            | b"start-value"
-                    ))
-                )
-            })
-        {
+        if w.group != 0 {
+            let head = &source[w.start as usize..node.range().start];
+            let p = node.body().prefixes();
+            let (level, start) = match node.numbering() {
+                Some(Numbering::Ordered(level, start)) => (level, start),
+                Some(Numbering::Bullet(level)) => (level, None),
+                _ => return Err(invalid("unknown list style")),
+            };
+            let name = xml::attribute(
+                &source[w.start as usize..w.open_end as usize],
+                p,
+                Ns::Text,
+                "style-name",
+            )
+            .unwrap_or_default();
+            let mut expected = String::new();
+            open(
+                &mut expected,
+                p.prefix(Ns::Text),
+                &name,
+                w.group,
+                level,
+                start,
+            );
+            if head != expected
+                || source[node.range().end..w.end as usize] != close(node.body(), head)
+            {
+                return Err(invalid("the list has additional content"));
+            }
+            return Ok(());
+        }
+        if xml::attributes(&source[w.start as usize..w.open_end as usize]).any(|(k, _)| {
+            !matches!(
+                node.body().prefixes().resolve(k.as_bytes()),
+                Some((
+                    Ns::Text,
+                    b"style-name" | b"list-id" | b"level" | b"continue-numbering" | b"start-value"
+                ))
+            )
+        }) {
             return Err(invalid(
                 "clearing the numbered paragraph would discard additional attributes",
             ));
@@ -234,17 +271,15 @@ pub(super) fn wrap(target: Node<'_>, label: &str, splices: &mut Vec<Splice>, fir
     let range = target.range();
     if let Some(w) = target.wrapper() {
         splices.push(Splice {
-            range: w.start as usize..w.open_end as usize,
+            range: w.start as usize..range.start,
             start_tag: !label.is_empty(),
             bytes: label.to_owned(),
         });
-        if label.is_empty() {
-            splices.push(Splice {
-                range: w.close as usize..w.end as usize,
-                start_tag: false,
-                bytes: String::new(),
-            });
-        }
+        splices.push(Splice {
+            range: range.end..w.end as usize,
+            start_tag: false,
+            bytes: close(target.body(), label),
+        });
     } else if !label.is_empty() {
         // Keep the paragraph entirely source-owned. Joining adjacent label
         // boundaries avoids two insertions at a single source offset.
@@ -262,7 +297,7 @@ pub(super) fn wrap(target: Node<'_>, label: &str, splices: &mut Vec<Splice>, fir
         }
         splices.push(Splice {
             range: range.end..range.end,
-            bytes: super::end_tag(label),
+            bytes: close(target.body(), label),
             start_tag: false,
         });
     }

@@ -1,18 +1,26 @@
-//! A close and open at the same byte offset form a single insertion.
+//! Compact list tags around source-owned paragraphs.
 use super::AuthoredXmlFragment;
 use litchi_core::Result;
 
 impl AuthoredXmlFragment {
-    /// Audit an end tag followed by the next sibling's start tag.
-    /// The assembled document still undergoes the full well-formedness check.
+    /// Audit the tags at a boundary between linked list items.
+    /// The assembled part still undergoes the full well-formedness check.
     ///
     /// # Errors
     ///
-    /// Returns an error if either tag fails its compact fragment audit.
-    pub fn sibling_boundary(close: &str, open: &str) -> Result<Self> {
-        let mut end = Self::end_tag(close)?;
-        let start = Self::start_tag(open)?;
-        end.bytes.extend(start.bytes);
-        Ok(end)
+    /// Returns an error if a tag fails its compact fragment audit.
+    pub fn list_boundary(tags: &str) -> Result<Self> {
+        let mut bytes = Vec::with_capacity(tags.len());
+        for tag in tags.split_inclusive('>') {
+            let part = if tag.starts_with("</") {
+                Self::end_tag(tag)?
+            } else if tag.ends_with("/>") {
+                Self::markup(tag)?
+            } else {
+                Self::start_tag(tag)?
+            };
+            bytes.extend(part.bytes);
+        }
+        Ok(Self { bytes })
     }
 }

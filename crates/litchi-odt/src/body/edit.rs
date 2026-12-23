@@ -931,7 +931,7 @@ impl BodyEdits {
         let prefixes = body.prefixes();
         let t = prefixes.prefix(Ns::Text);
         let mut out = String::new();
-        if !matches!(new,NewNode::FormattedParagraph{properties,..} if properties.1.numbering.is_some())
+        if !matches!(new, NewNode::FormattedParagraph { properties, .. } if properties.1.numbering.is_some())
         {
             self.styles.lists.break_sequence();
         }
@@ -2238,12 +2238,11 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
 fn classify(bytes: String, start_tag: bool) -> Result<AuthoredXmlFragment> {
     if bytes.is_empty() {
         Ok(AuthoredXmlFragment::deletion())
+    } else if (start_tag || bytes.starts_with("</")) && bytes.contains("><") {
+        AuthoredXmlFragment::list_boundary(&bytes)
     } else if start_tag {
         AuthoredXmlFragment::start_tag(bytes.into_bytes())
     } else if bytes.starts_with("</") {
-        if let Some(i) = bytes.find("><") {
-            return AuthoredXmlFragment::sibling_boundary(&bytes[..=i], &bytes[i + 1..]);
-        }
         AuthoredXmlFragment::end_tag(bytes.into_bytes())
     } else if bytes.starts_with('<') {
         AuthoredXmlFragment::markup(bytes.into_bytes())

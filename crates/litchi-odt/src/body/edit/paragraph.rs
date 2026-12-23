@@ -52,7 +52,7 @@ impl BodyEdits {
         out.push_str(&label);
         render_paragraph(out, body.prefixes(), style, text);
         if !label.is_empty() {
-            out.push_str(&super::end_tag(&label));
+            out.push_str(&super::numbering::close(body, &label));
         }
         Ok(())
     }

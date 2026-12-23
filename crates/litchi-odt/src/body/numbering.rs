@@ -1,4 +1,4 @@
-//! Paragraph numbering. A text:numbered-paragraph keeps its inner paragraph's address.
+//! Paragraph labels, including one-item lists linked by text:continue-list.
 use super::{
     Body, Kind, Node, Parts, PartsView,
     parts::ListLevelKind,
@@ -20,6 +20,7 @@ pub enum Numbering {
 #[derive(Debug)]
 pub(super) struct Wrapper {
     pub node: u32,
+    pub group: u32,
     pub start: u32,
     pub open_end: u32,
     pub close: u32,
@@ -65,15 +66,26 @@ impl<'a> Node<'a> {
         let (name, level, start) = if let Some(w) = self.wrapper() {
             let tag = &self.body.content[w.start as usize..w.open_end as usize];
             let attr = |key| xml::attribute(tag, self.body.prefixes(), Ns::Text, key);
-            (
-                attr("style-name")?,
-                attr("level")
-                    .as_deref()
-                    .unwrap_or("1")
-                    .parse::<u16>()
-                    .ok()?,
-                attr("start-value"),
-            )
+            if w.group != 0 {
+                let head = &self.body.content[w.start as usize..self.range().start];
+                let item = &head[head.rfind('<')?..];
+                let level = head.matches(":list-item").count() as u16;
+                (
+                    attr("style-name")?,
+                    level,
+                    xml::attribute(item, self.body.prefixes(), Ns::Text, "start-value"),
+                )
+            } else {
+                (
+                    attr("style-name")?,
+                    attr("level")
+                        .as_deref()
+                        .unwrap_or("1")
+                        .parse::<u16>()
+                        .ok()?,
+                    attr("start-value"),
+                )
+            }
         } else {
             let item = self.parent()?;
             if item.kind() != Kind::ListItem
@@ -106,18 +118,18 @@ impl<'a> Node<'a> {
         match entry.kind() {
             ListLevelKind::Bullet => Some(Numbering::Bullet(depth)),
             ListLevelKind::Number if entry.num_format().as_deref() == Some("1") => {
-                let value = match start {
-                    Some(s) => s.parse().ok()?,
-                    None => entry.start_value().unwrap_or(1),
+                let restart = match start {
+                    Some(s) => Some(s.parse::<u16>().ok().filter(|v| *v <= 32767)?),
+                    None => None,
                 };
-                (value <= 32767).then_some(Numbering::Ordered(depth, Some(value as u16)))
+                Some(Numbering::Ordered(depth, restart))
             },
             _ => None,
         }
     }
 }
 
-pub(super) fn preceding(body: Body<'_>, target: Option<Node<'_>>) -> Option<Numbering> {
+pub(super) fn preceding(body: Body<'_>, target: Option<Node<'_>>) -> Option<u32> {
     let id = if let Some(target) = target {
         let rows = &body.tree.numbered;
         let i = rows.partition_point(|w| w.node < target.id.0);
@@ -129,5 +141,5 @@ pub(super) fn preceding(body: Body<'_>, target: Option<Node<'_>>) -> Option<Numb
     } else {
         super::NodeId(body.data(super::NodeId::BODY).last_child)
     };
-    body.node(id)?.numbering()
+    body.node(id)?.wrapper().map(|w| w.group)
 }
