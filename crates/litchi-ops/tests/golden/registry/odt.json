@@ -497,6 +497,68 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "font.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bold.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "italic.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "size.cs": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "charSpacing": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -741,6 +803,68 @@
           "set": true,
           "get": true
         },
+        "font.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bold.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "italic.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "size.cs": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "charSpacing": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "level": {
           "type": "int",
           "add": true,
@@ -864,6 +988,68 @@
         },
         "smallcaps": {
           "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bold.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "italic.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "size.cs": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "charSpacing": {
+          "type": "length",
+          "unit": "emu",
           "add": true,
           "set": true,
           "get": true
