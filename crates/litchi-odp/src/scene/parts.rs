@@ -708,15 +708,18 @@ impl super::Scene {
     pub fn graphic_properties<'a>(
         &'a self,
         xml: &'a str,
-        styles: &AutomaticStyles,
+        styles: &'a AutomaticStyles,
         object: &Object,
     ) -> Option<GraphicProperties<'a>> {
         let name = object.style_name()?;
         let style = styles.get(self.graphic_family(xml, object)?, name)?;
-        let range = self.graphic_tag(xml, style)?;
+        let tag = style
+            .projected
+            .as_deref()
+            .or_else(|| xml.get(self.graphic_tag(xml, style)?))?;
         Some(GraphicProperties {
             prefixes: &self.prefixes,
-            tag: xml.get(range)?,
+            tag,
         })
     }
 

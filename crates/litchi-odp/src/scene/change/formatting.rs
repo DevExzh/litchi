@@ -424,6 +424,9 @@ impl Planner<'_> {
         kind: &str,
         changes: Vec<(String, Option<String>)>,
     ) -> Result<()> {
+        if base.aliased {
+            return Err(litchi_odf_common::drawing::style::unsupported_prefix());
+        }
         if let Some(tag) =
             self.scene
                 .properties_tag(self.xml, base.start_tag.end..base.range.end, kind)
@@ -513,6 +516,9 @@ impl Planner<'_> {
         style: &str,
     ) -> Result<String> {
         use litchi_odf_common::drawing::style::{StyleSource, copy_style};
+        if base.is_some_and(|s| s.aliased) {
+            return Err(litchi_odf_common::drawing::style::unsupported_prefix());
+        }
         let base = base.map(|base| {
             let kind = match family {
                 "graphic" | "presentation" => Some("graphic-properties"),

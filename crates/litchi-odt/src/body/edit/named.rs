@@ -109,7 +109,11 @@ impl BodyEdits {
                 }
                 u
             },
-            (NamedStyleEdit::Set(u), Some(_)) => u,
+            (NamedStyleEdit::Set(u), Some(style)) => {
+                p.tags
+                    .check(style.data().start as usize, style.data().end as usize)?;
+                u
+            },
             (NamedStyleEdit::Remove, Some(style)) => {
                 if referenced(body.content, family, name, None)?
                     || referenced(body.styles, family, name, Some(style.data().start as usize))?
