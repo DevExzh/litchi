@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- ODS and FODS users can read, add, and format cell text runs across scripts, remove rich-text cells, and edit sheet autofilter ranges. Dumps warn when they omit run formatting.
+- ODS and FODS users can read, add, and format cell text runs, remove rich-text cells, and edit sheet autofilters. XLSX to ODS conversion preserves run fonts and sizes across scripts. Dumps warn when they omit run formatting.
 - ODS and FODS users can format shape text, alignment and margins, adjust picture opacity, and set shadows on shapes and pictures.
 - XLSX data bars can now use custom negative and axis colors, axis positions, and display directions.
 - ODS users can edit embedded chart titles across scripts, legends, axes, gridlines and bar spacing. Dumps warn when a sheet contains charts.
