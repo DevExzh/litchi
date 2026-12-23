@@ -13,6 +13,7 @@
 
 mod cell;
 pub(super) mod named;
+mod page;
 mod paragraph;
 pub(super) mod ruby;
 pub(super) mod table;
@@ -300,6 +301,7 @@ pub(crate) struct BodyEdits {
     /// Header and footer text and shared flat styles in `styles.xml`.
     regions: Vec<(Range<usize>, String)>,
     named_splices: Vec<Splice>,
+    flat_page: Vec<Splice>,
     named_inserts: String,
     pub(crate) named_style: bool,
     /// The part index, built on the first region edit.
@@ -590,7 +592,24 @@ impl BodyEdits {
                 "ODT {kind:?} nodes have no {attribute:?} attribute"
             ))
         })?;
+        if kind == Kind::Hyperlink
+            && attribute == Attribute::Href
+            && value.is_some()
+            && target.attribute(attribute).as_deref() == value.as_deref()
+        {
+            // A later assignment can undo an earlier one in this edit.
+            if let Some(edit) = self.nodes.get_mut(&id.0) {
+                edit.attributes.retain(|(n, k, _)| *n != ns || *k != local);
+            }
+            return Ok(());
+        }
         validate_attribute(body, attribute, value.as_deref())?;
+        if kind == Kind::Hyperlink && attribute == Attribute::Href && target.href_prefix().is_none()
+        {
+            return Err(Error::Unsupported(
+                "the hyperlink has no XLink namespace binding".into(),
+            ));
+        }
         if kind == Kind::Table
             && attribute == Attribute::StyleName
             && target.style_name().as_deref() == value.as_deref()
@@ -1264,16 +1283,7 @@ fn validate_attribute(body: Body<'_>, attribute: Attribute, value: Option<&str>)
         },
         Attribute::Href => {
             let value = value.ok_or_else(required)?;
-            if value.is_empty() || value.len() > 8192 {
-                return Err(invalid("ODT hyperlink targets hold 1 to 8192 bytes"));
-            }
-            xml::check_text(value, "hyperlink target")?;
-            let scheme = value.split(':').next().unwrap_or_default();
-            if value.contains(':') && scheme.eq_ignore_ascii_case("javascript") {
-                return Err(invalid(
-                    "ODT hyperlinks stay inert: script targets are refused",
-                ));
-            }
+            super::check_href(value)?;
         },
         Attribute::Title | Attribute::TargetFrame => {
             if let Some(value) = value {
@@ -2011,6 +2021,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     let mut edits = edits;
     let mut splices = std::mem::take(&mut edits.ruby_edits);
     let ruby_changed = !splices.is_empty();
+    splices.append(&mut edits.flat_page);
     edits.expand_cells(body)?;
     let node_edits = std::mem::take(&mut edits.nodes);
     for (id, edit) in &node_edits {
@@ -2364,6 +2375,11 @@ fn node_splices(
     let original = target.start_tag();
     let tag = if changes.is_empty() {
         normalize_tag(original)
+    } else if kind == Kind::Hyperlink
+        && let Some(prefix) = target.href_prefix()
+        && prefix != prefixes.prefix(Ns::Xlink)
+    {
+        rewrite_tag(original, &prefixes.with_xlink(prefix), &changes)
     } else {
         rewrite_tag(original, prefixes, &changes)
     };
