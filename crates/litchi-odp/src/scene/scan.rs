@@ -1,5 +1,7 @@
 //! The one-pass scanner behind [`Scene::parse`](super::Scene::parse).
 
+mod inline;
+
 use std::ops::Range;
 
 use litchi_core::{Error, Result};
@@ -11,7 +13,7 @@ use quick_xml::reader::NsReader;
 use super::styles::StylesInsertion;
 use super::{
     Cell, FrameContent, Notes, Object, ObjectKind, Page, Paragraph, Prefixes, Row, Run, RunKind,
-    Scene, Story, Table, WrappedField, Wrapper,
+    Scene, Story, Table, Wrapper,
 };
 
 pub(super) const DRAW_NS: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
@@ -214,6 +216,7 @@ struct RunBuilder {
     children: u8,
     child: Option<Child>,
     direct_text: bool,
+    inline_styles: Vec<String>,
 }
 
 /// The first direct child element of a run.
@@ -241,6 +244,7 @@ impl RunBuilder {
             children: 0,
             child: None,
             direct_text: false,
+            inline_styles: Vec::new(),
         }
     }
 
@@ -520,20 +524,7 @@ impl Scanner<'_> {
                 return self.open_inline(ns, local, element, start, end, empty);
             },
             Some(Frame::Run | Frame::InRun) => {
-                if parent == Some(Frame::Run) {
-                    self.note_run_child(ns, local, element, start, end)?;
-                }
-                if self.is_control(ns, local) {
-                    self.push_control(element, start, end, false)?;
-                    return Ok(Frame::InRun);
-                }
-                if !(ns == Some(TEXT_NS) && local == b"span") {
-                    self.note_object(element, start);
-                }
-                if is_opaque(ns, local) {
-                    return Ok(Frame::Opaque);
-                }
-                return Ok(Frame::InRun);
+                return self.open_run_child(ns, local, element, start, end);
             },
             Some(Frame::Opaque) => return Ok(Frame::Opaque),
             Some(Frame::Title | Frame::Description) => return Ok(Frame::Opaque),
@@ -974,168 +965,6 @@ impl Scanner<'_> {
     }
 
     /// Count a direct child element of the open run, remembering the first.
-    fn note_run_child(
-        &mut self,
-        ns: Option<&[u8]>,
-        local: &[u8],
-        element: &BytesStart<'_>,
-        start: usize,
-        end: usize,
-    ) -> Result<()> {
-        let span = ns == Some(TEXT_NS) && local == b"span";
-        let link = ns == Some(TEXT_NS) && local == b"a";
-        let field = !(span || link || self.is_control(ns, local) || is_opaque(ns, local));
-        let style_name = if span {
-            self.attribute(element, TEXT_NS, b"style-name")?
-        } else {
-            None
-        };
-        if let Some(run) = self
-            .paragraph
-            .as_mut()
-            .and_then(|paragraph| paragraph.run.as_mut())
-        {
-            if run.children == 0 {
-                run.child = Some(Child {
-                    field,
-                    span,
-                    start,
-                    tag_end: end,
-                    content_end: None,
-                    end: None,
-                    style_name,
-                });
-            }
-            run.children = run.children.saturating_add(1);
-        }
-        Ok(())
-    }
-
-    /// Record inline content of the open paragraph that is not text: a
-    /// frame, a note, an annotation, a field or a hyperlink.
-    fn note_object(&mut self, element: &BytesStart<'_>, start: usize) {
-        if let Some(paragraph) = &mut self.paragraph
-            && paragraph.objects.len() < 8
-        {
-            let name = String::from_utf8_lossy(element.name().as_ref()).into_owned();
-            paragraph.objects.push((start, name));
-        }
-    }
-
-    fn is_control(&self, ns: Option<&[u8]>, local: &[u8]) -> bool {
-        ns == Some(TEXT_NS) && matches!(local, b"s" | b"tab" | b"line-break")
-    }
-
-    fn push_control(
-        &mut self,
-        element: &BytesStart<'_>,
-        start: usize,
-        end: usize,
-        direct: bool,
-    ) -> Result<()> {
-        let local = element.local_name();
-        let (character, count) = match local.as_ref() {
-            b"tab" => ('\t', 1),
-            b"line-break" => ('\n', 1),
-            _ => {
-                let count = self
-                    .attribute(element, TEXT_NS, b"c")?
-                    .map(|value| {
-                        value
-                            .trim()
-                            .parse::<usize>()
-                            .map_err(|_| invalid(format!("invalid text:s count '{value}'")))
-                    })
-                    .transpose()?
-                    .unwrap_or(1);
-                if count > MAX_SPACES {
-                    return Err(invalid("text:s count exceeds the supported safety limit"));
-                }
-                (' ', count)
-            },
-        };
-        let Some(paragraph) = &mut self.paragraph else {
-            return Ok(());
-        };
-        paragraph.text.push_explicit(character, count);
-        if direct {
-            let plain = paragraph
-                .plain
-                .get_or_insert_with(|| RunBuilder::new(RunKind::Text, start, start, end));
-            plain.content_end = end;
-            plain.text.push_explicit(character, count);
-        } else if let Some(run) = &mut paragraph.run {
-            run.text.push_explicit(character, count);
-        }
-        Ok(())
-    }
-
-    fn open_inline(
-        &mut self,
-        ns: Option<&[u8]>,
-        local: &[u8],
-        element: &BytesStart<'_>,
-        start: usize,
-        end: usize,
-        empty: bool,
-    ) -> Result<Frame> {
-        if self.is_control(ns, local) {
-            self.push_control(element, start, end, true)?;
-            return Ok(Frame::InRun);
-        }
-        self.finish_plain();
-        if !(ns == Some(TEXT_NS) && local == b"span") {
-            self.note_object(element, start);
-        }
-        if is_opaque(ns, local) {
-            return Ok(Frame::Opaque);
-        }
-        let (kind, style_name, href) = if ns == Some(TEXT_NS) && local == b"span" {
-            (
-                RunKind::Span,
-                self.attribute(element, TEXT_NS, b"style-name")?,
-                None,
-            )
-        } else if ns == Some(TEXT_NS) && local == b"a" {
-            (
-                RunKind::Link,
-                self.attribute(element, TEXT_NS, b"style-name")?,
-                self.attribute(element, XLINK_NS, b"href")?,
-            )
-        } else {
-            (RunKind::Field, None, None)
-        };
-        if let Some(paragraph) = &mut self.paragraph {
-            let mut run = RunBuilder::new(kind, start, end, end);
-            run.style_name = style_name;
-            run.href = href;
-            paragraph.run = Some(run);
-        }
-        let _ = empty;
-        Ok(Frame::Run)
-    }
-
-    fn finish_plain(&mut self) {
-        if let Some(paragraph) = &mut self.paragraph
-            && let Some(plain) = paragraph.plain.take()
-        {
-            push_text_item(
-                &mut paragraph.runs,
-                Run {
-                    kind: RunKind::Text,
-                    range: plain.start..plain.content_end,
-                    content: plain.content_start..plain.content_end,
-                    start_tag: plain.start..plain.start,
-                    style_name: None,
-                    href: None,
-                    text: plain.text.finish(),
-                    field: None,
-                    inner_span: None,
-                },
-            );
-        }
-    }
-
     fn open_table_child(
         &mut self,
         ns: Option<&[u8]>,
@@ -1362,68 +1191,7 @@ impl Scanner<'_> {
                 }
             },
             Frame::Paragraph => self.close_paragraph(content_end, end, empty),
-            Frame::Run => {
-                if let Some(paragraph) = &mut self.paragraph
-                    && let Some(mut run) = paragraph.run.take()
-                {
-                    run.content_end = content_end;
-                    let sole = run.sole_child().map(|child| {
-                        let child_end = child.end.unwrap_or(child.tag_end);
-                        (
-                            child.field,
-                            child.span,
-                            child.start..child.tag_end,
-                            child.tag_end..child.content_end.unwrap_or(child_end),
-                            child.start..child_end,
-                            child.style_name.clone(),
-                        )
-                    });
-                    let text = run.text.finish();
-                    let mut kind = run.kind;
-                    let mut field = None;
-                    let mut inner_span = None;
-                    match sole {
-                        // A span holding one field is that field, formatted.
-                        Some((true, _, tag, content, range, _))
-                            if kind == RunKind::Span && !text.is_empty() =>
-                        {
-                            kind = RunKind::Field;
-                            field = Some(WrappedField {
-                                range,
-                                start_tag: tag,
-                                content,
-                            });
-                        },
-                        // A link holding one span carries that span's
-                        // formatting.
-                        Some((_, true, tag, _, _, style)) if kind == RunKind::Link => {
-                            inner_span = Some((tag, style));
-                        },
-                        _ => {},
-                    }
-                    let tag_end = if run.content_start > run.start {
-                        run.content_start
-                    } else {
-                        end
-                    };
-                    if kind != RunKind::Field || !text.is_empty() {
-                        push_text_item(
-                            &mut paragraph.runs,
-                            Run {
-                                kind,
-                                range: run.start..end,
-                                content: run.content_start..run.content_end.max(run.content_start),
-                                start_tag: run.start..tag_end,
-                                style_name: run.style_name,
-                                href: run.href,
-                                text,
-                                field,
-                                inner_span,
-                            },
-                        );
-                    }
-                }
-            },
+            Frame::Run => self.close_run(content_end, end),
             Frame::Title | Frame::Description => {
                 let text = self.alt.take().map(|text| text.trim().to_owned());
                 if let Some(object) = self.objects.last_mut() {
