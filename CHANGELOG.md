@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLSX data bars can now use custom negative and axis colors, axis positions, and display directions.
 - DOCX users can add and edit DrawingML shapes and text boxes directly in body paragraphs. Drawings Word wraps in alternate content, VML shapes, groups and drawings in tables, headers, hyperlinks or tracked insertions cannot yet be edited. Only shapes with a text box story now count toward `/body/textbox[N]`, so saved paths may shift.
 - Edit chart plot options in DOCX, PPTX, XLSX and XLSB, and position XLSX charts with cell ranges.
 - RTF edits can add fonts and colors, apply run effects and fills, and set paragraph spacing, hanging indents, outline levels and widow control. Dumps now replay fonts, colors and highlights. Paragraphs under a document-wide `\widowctrl` now report widow control, and DOCX and ODT exports keep it.
