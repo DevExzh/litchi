@@ -2,7 +2,7 @@
 
 use super::super::{marks, marks_write};
 use super::{ParagraphValue as V, PropValue, Result, boolean, color, invalid};
-use crate::format::word_shading::SHADING_PATTERNS;
+use crate::format::word::SHADING_PATTERNS;
 use crate::node::Value;
 use litchi_doc::parts::pap::{
     Border, BorderStyle as B, ParagraphProperties, Shading, ShadingPattern, TabLeader as L, TabStop,
