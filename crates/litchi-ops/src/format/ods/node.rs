@@ -843,12 +843,7 @@ impl<'f> Project<'f> for Node<'f> {
         match (&self.item, self.last_step()) {
             (_, None) => NodePath::ROOT,
             (Item::Sheet(_) | Item::NamedRange(_), Some(step)) => NodePath::short(step, None),
-            (Item::Run { at, .. }, Some(step)) => NodePath::inline(&[
-                PathStep::at("sheet", Position::new(self.sheet as usize)),
-                PathStep::cell(at.1, at.0),
-                step,
-            ])
-            .unwrap_or(NodePath::ROOT),
+            (Item::Run { at, .. }, Some(step)) => super::runs::path(self.sheet, *at, step),
             (Item::Feature(f), Some(step))
                 if let super::features::Data::Chart(_, Some(parent)) = f.data =>
             {

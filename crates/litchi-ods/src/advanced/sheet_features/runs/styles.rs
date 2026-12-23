@@ -3,7 +3,7 @@
 use super::super::{
     OFFICE, STYLE, SVG, Splice, append_automatic_styles, escape_xml, render_tag, tag_parts,
 };
-use super::{Result, Span, attribute, descendants, invalid_error, is_element};
+use super::{Result, Span, attribute, container, descendants, invalid_error, is_element};
 use crate::advanced::{invalid, scan_part, validate_token, write_style_open};
 use std::collections::BTreeMap;
 
@@ -13,57 +13,59 @@ use std::collections::BTreeMap;
 pub enum Property {
     Weight,
     Slant,
+    Size,
+    Family,
+    FontName,
     Strike,
     Underline,
     UnderlineType,
     Position,
-    Size,
     Color,
-    Family,
-    FontName,
     StrikeType,
     StrikeWidth,
     StrikeText,
     UnderlineWidth,
 }
 
-// The three script columns are Western, Asian and complex. All other
-// character properties apply to the entire span.
-static NAMES: &[&[&str]] = &[
-    &[
+// In Property order. The script columns are Western, Asian and complex.
+static SCRIPT_NAMES: [[&str; 3]; 5] = [
+    [
         "fo:font-weight",
         "style:font-weight-asian",
         "style:font-weight-complex",
     ],
-    &[
+    [
         "fo:font-style",
         "style:font-style-asian",
         "style:font-style-complex",
     ],
-    &["style:text-line-through-style"],
-    &["style:text-underline-style"],
-    &["style:text-underline-type"],
-    &["style:text-position"],
-    &[
+    [
         "fo:font-size",
         "style:font-size-asian",
         "style:font-size-complex",
     ],
-    &["fo:color"],
-    &[
+    [
         "fo:font-family",
         "style:font-family-asian",
         "style:font-family-complex",
     ],
-    &[
+    [
         "style:font-name",
         "style:font-name-asian",
         "style:font-name-complex",
     ],
-    &["style:text-line-through-type"],
-    &["style:text-line-through-width"],
-    &["style:text-line-through-text"],
-    &["style:text-underline-width"],
+];
+
+static COMMON_NAMES: [&str; 9] = [
+    "style:text-line-through-style",
+    "style:text-underline-style",
+    "style:text-underline-type",
+    "style:text-position",
+    "fo:color",
+    "style:text-line-through-type",
+    "style:text-line-through-width",
+    "style:text-line-through-text",
+    "style:text-underline-width",
 ];
 
 fn script(text: &str) -> usize {
@@ -91,7 +93,12 @@ fn script(text: &str) -> usize {
 
 impl Property {
     fn names(self) -> &'static [&'static str] {
-        NAMES[self as usize]
+        let i = self as usize;
+        if i < SCRIPT_NAMES.len() {
+            &SCRIPT_NAMES[i]
+        } else {
+            std::slice::from_ref(&COMMON_NAMES[i - SCRIPT_NAMES.len()])
+        }
     }
 
     fn replaces(self, name: &str) -> bool {
@@ -117,7 +124,12 @@ impl Property {
 // registry order. The same assignments in any order share an automatic style.
 fn canonicalize(attrs: &mut [(String, String)]) {
     let mut end = attrs.len();
-    for &key in NAMES.iter().flat_map(|group| group.iter()).rev() {
+    for &key in SCRIPT_NAMES
+        .as_flattened()
+        .iter()
+        .chain(&COMMON_NAMES)
+        .rev()
+    {
         if let Some(i) = attrs[..end].iter().position(|(k, _)| k == key) {
             attrs[i..end].rotate_left(1);
             end -= 1;
@@ -301,11 +313,8 @@ fn ensure_face(xml: &str, spans: &[Span], family: &str, edits: &mut Vec<Splice>)
     let face = format!(
         r#"<style:font-face xmlns:style="{STYLE}" xmlns:svg="{SVG}" style:name="{escaped}" svg:font-family="{escaped}"/>"#
     );
-    if let Some((i, owner)) = spans
-        .iter()
-        .enumerate()
-        .find(|(_, s)| s.parent == Some(0) && is_element(s, OFFICE, "font-face-decls"))
-    {
+    if let Some(i) = container(spans, "font-face-decls") {
+        let owner = &spans[i];
         for (_, s) in descendants(spans, i)
             .filter(|(_, s)| s.parent == Some(i) && is_element(s, STYLE, "font-face"))
         {
@@ -328,14 +337,10 @@ fn ensure_face(xml: &str, spans: &[Span], family: &str, edits: &mut Vec<Splice>)
             edits.push((owner.close_start..owner.close_start, face.into_bytes()));
         }
     } else {
-        let at = spans
-            .iter()
-            .find(|s| {
-                s.parent == Some(0)
-                    && (is_element(s, OFFICE, "automatic-styles") || is_element(s, OFFICE, "body"))
-            })
-            .ok_or_else(|| invalid_error("missing ODS body"))?
-            .start;
+        let i = container(spans, "automatic-styles")
+            .or_else(|| container(spans, "body"))
+            .ok_or_else(|| invalid_error("missing ODS body"))?;
+        let at = spans[i].start;
         edits.push((
             at..at,
             format!("<office:font-face-decls>{face}</office:font-face-decls>").into_bytes(),

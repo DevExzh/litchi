@@ -85,7 +85,6 @@ pub(crate) fn edit(
                 "office:value-type",
                 Some("string"),
             )?;
-            let (tag, mut body) = expand(xml, s, tag)?;
             let mut replacement = markup;
             let range = if let Some(range) = range {
                 if change.insert {
@@ -108,8 +107,7 @@ pub(crate) fn edit(
                 replacement = bind(format!("<text:p>{replacement}</text:p>"), xml, "text", TEXT);
                 s.close_start..s.close_start
             };
-            body.replace_range(range.start - s.tag_end..range.end - s.tag_end, &replacement);
-            (tag, body)
+            replace_child(xml, s, tag, range, &replacement)?
         };
         let cell = run_markup(
             xml,
@@ -147,8 +145,8 @@ pub(crate) fn edit(
         if r.repeat == 1 && s.tag_end != s.end {
             edits.push((range, cell.into_bytes()));
         } else {
-            let (tag, mut body) = expand(xml, s, xml[s.start..s.tag_end].to_owned())?;
-            body.replace_range(range.start - s.tag_end..range.end - s.tag_end, &cell);
+            let (tag, body) =
+                replace_child(xml, s, xml[s.start..s.tag_end].to_owned(), range, &cell)?;
             let part = Group {
                 first: row,
                 length: 1,
@@ -189,13 +187,20 @@ pub(crate) fn edit(
     Ok((splice_sheet(source, edits, limit)?, index))
 }
 
-fn expand(xml: &str, s: &Span, mut tag: String) -> Result<(String, String)> {
-    let body = if let Some(open) = tag.strip_suffix("/>") {
-        tag = format!("{open}>");
-        format!("</{}>", start_qname(xml, s)?)
-    } else {
-        xml[s.tag_end..s.end].to_owned()
-    };
+// Both a row and a cell can be self-closing before its first child is added.
+#[inline(never)]
+fn replace_child(
+    xml: &str,
+    s: &Span,
+    mut tag: String,
+    range: std::ops::Range<usize>,
+    child: &str,
+) -> Result<(String, String)> {
+    if tag.ends_with("/>") {
+        tag.remove(tag.len() - 2);
+        return Ok((tag, format!("{child}</{}>", start_qname(xml, s)?)));
+    }
+    let body = [&xml[s.tag_end..range.start], child, &xml[range.end..s.end]].concat();
     Ok((tag, body))
 }
 

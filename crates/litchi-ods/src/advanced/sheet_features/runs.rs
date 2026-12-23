@@ -159,27 +159,21 @@ fn characters(raw: &str, budget: &mut usize) -> Result<Arc<str>> {
             .map(|s| Arc::from(s.as_ref()))
             .map_err(|_| invalid_error("invalid ODS character reference"));
     }
+    inline_text(raw, budget).ok_or_else(|| invalid_error("invalid or oversized ODS run text"))
+}
+
+fn inline_text(raw: &str, budget: &mut usize) -> Option<Arc<str>> {
+    use quick_xml::events::Event;
     let mut reader = quick_xml::Reader::from_str(raw);
     let mut text = String::new();
     loop {
-        use quick_xml::events::Event;
-        match reader
-            .read_event()
-            .map_err(|_| invalid_error("invalid ODS run text"))?
-        {
-            Event::Eof => break,
-            Event::Text(t) => text.push_str(
-                &t.xml_content(quick_xml::XmlVersion::Explicit1_0)
-                    .map_err(|_| invalid_error("invalid ODS run text"))?,
-            ),
-            Event::CData(t) => text.push_str(
-                &t.decode()
-                    .map_err(|_| invalid_error("invalid ODS run data"))?,
-            ),
-            Event::GeneralRef(r) => text.push(
-                crate::xml_reference::decode(r.as_ref())
-                    .map_err(|_| invalid_error("invalid ODS run character"))?,
-            ),
+        match reader.read_event().ok()? {
+            Event::Eof => return Some(text.into()),
+            Event::Text(t) => {
+                text.push_str(&t.xml_content(quick_xml::XmlVersion::Explicit1_0).ok()?)
+            },
+            Event::CData(t) => text.push_str(&t.decode().ok()?),
+            Event::GeneralRef(r) => text.push(crate::xml_reference::decode(r.as_ref()).ok()?),
             Event::Empty(tag) | Event::Start(tag) => match tag.name().as_ref() {
                 b"text:line-break" => text.push('\n'),
                 b"text:tab" => text.push('\t'),
@@ -192,9 +186,7 @@ fn characters(raw: &str, budget: &mut usize) -> Result<Arc<str>> {
                         .unwrap_or(1);
                     // Character data is already bounded by the XML owner, but
                     // text:c may expand a few bytes to many megabytes.
-                    *budget = budget
-                        .checked_sub(n)
-                        .ok_or_else(|| invalid_error("ODS run spaces exceed the text limit"))?;
+                    *budget = budget.checked_sub(n)?;
                     text.extend(std::iter::repeat_n(' ', n));
                 },
                 _ => {},
@@ -202,7 +194,6 @@ fn characters(raw: &str, budget: &mut usize) -> Result<Arc<str>> {
             _ => {},
         }
     }
-    Ok(text.into())
 }
 
 /// Changes to one run. An insertion without a position appends a run.
@@ -233,12 +224,7 @@ impl Change {
         }
         let spans = scan(xml)?;
         check_prefix(xml, &spans)?;
-        let at = |local: &str| {
-            spans
-                .iter()
-                .find(|s| s.parent == Some(0) && is_element(s, super::OFFICE, local))
-                .map(|s| s.start)
-        };
+        let at = |local: &str| container(&spans, local).map(|i| spans[i].start);
         let body = at("body").ok_or_else(|| invalid_error("missing flat ODS body"))?;
         let styles = at("automatic-styles");
         let font = self
@@ -261,6 +247,13 @@ impl Change {
         }
         Ok(Some(prepared.into_bytes()))
     }
+}
+
+#[inline(never)]
+fn container(spans: &[Span], local: &str) -> Option<usize> {
+    spans
+        .iter()
+        .position(|s| s.parent == Some(0) && is_element(s, super::OFFICE, local))
 }
 
 fn unsupported(reason: &'static str) -> litchi_core::Error {

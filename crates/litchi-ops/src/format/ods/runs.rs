@@ -1,9 +1,6 @@
 //! Rich cell children. Only cells containing spans have run nodes.
 
-use litchi_core::{
-    Position,
-    selector::{Path, Predicate, Step},
-};
+use litchi_core::{Position, selector::Path};
 pub(super) use litchi_ods::advanced::sheet_features::runs::Run;
 use litchi_ods::advanced::sheet_features::runs::{Change, Index, Property as P};
 
@@ -12,13 +9,10 @@ use super::{
     write::{self, Commit, formatting},
 };
 pub(super) use crate::format::workbook::runs::RUN_PROPS;
-use crate::format::workbook::{
-    Label,
-    runs::{RUN_WRITE_TABLE, RunSetter as K},
-};
+use crate::format::workbook::runs::{RUN_WRITE_TABLE, RunSetter as K};
 use crate::{
     Code, Error, NewNode, Placement, Props, Result,
-    node::Value,
+    node::{NodePath, PathStep, Value},
     registry::{Access, Operation},
     transaction::SemanticLimits,
     value::{Base, Length, Scalar},
@@ -181,11 +175,6 @@ fn assign(change: &mut Change, key: K, scalar: Option<Scalar<'_>>) -> Result<()>
         },
         K::Bold => (P::Weight, flag("bold", "normal")),
         K::Italic => (P::Slant, flag("italic", "normal")),
-        K::Strike => {
-            attrs.push((P::Strike, flag("solid", "none")));
-            attrs.push((P::StrikeType, flag("single", "none")));
-            (P::StrikeWidth, scalar.map(|_| "auto".to_owned()))
-        },
         K::Superscript | K::Subscript => {
             let shift = if key == K::Subscript {
                 "sub 58%"
@@ -194,8 +183,14 @@ fn assign(change: &mut Change, key: K, scalar: Option<Scalar<'_>>) -> Result<()>
             };
             (P::Position, flag(shift, "0% 100%"))
         },
-        K::Underline => {
+        K::Strike | K::Underline => {
+            let (style, kind, width) = if key == K::Strike {
+                (P::Strike, P::StrikeType, P::StrikeWidth)
+            } else {
+                (P::Underline, P::UnderlineType, P::UnderlineWidth)
+            };
             let token = match scalar {
+                Some(Scalar::Bool(b)) => Some(if b { "single" } else { "none" }),
                 Some(Scalar::Token(s @ ("single" | "double" | "none"))) => Some(s),
                 None => None,
                 _ => {
@@ -206,11 +201,11 @@ fn assign(change: &mut Change, key: K, scalar: Option<Scalar<'_>>) -> Result<()>
                 },
             };
             attrs.push((
-                P::Underline,
+                style,
                 token.map(|s| if s == "none" { "none" } else { "solid" }.to_owned()),
             ));
-            attrs.push((P::UnderlineType, token.map(str::to_owned)));
-            (P::UnderlineWidth, token.map(|_| "auto".to_owned()))
+            attrs.push((kind, token.map(str::to_owned)));
+            (width, token.map(|_| "auto".to_owned()))
         },
         K::Size => (
             P::Size,
@@ -338,14 +333,17 @@ pub(super) fn add(
         },
     };
     let (commit, i) = apply(file, sheet, at, &change, limits)?;
-    Ok((
-        commit,
-        Path::from_steps([
-            Step::new("sheet").with(Predicate::Index(Position::new(sheet as usize))),
-            Step::new(Label::cell(at.1, at.0).as_str().to_owned()),
-            Step::new("run").with(Predicate::Index(Position::new(i))),
-        ]),
-    ))
+    let step = PathStep::at("run", Position::new(i));
+    Ok((commit, path(sheet, at, step).to_path()))
+}
+
+pub(super) fn path(sheet: u32, at: (u32, u32), step: PathStep<'static>) -> NodePath<'static> {
+    NodePath::inline(&[
+        PathStep::at("sheet", Position::new(sheet as usize)),
+        PathStep::cell(at.1, at.0),
+        step,
+    ])
+    .unwrap_or(NodePath::ROOT)
 }
 
 impl node::Node<'_> {
