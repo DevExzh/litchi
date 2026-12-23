@@ -513,6 +513,31 @@ impl File {
             .transpose()
     }
 
+    /// Replace literal text in a target and return the changed File.
+    #[pyo3(signature = (target, find, replacement, *, match_case=true, whole_word=false))]
+    fn replace(
+        &self,
+        py: Python<'_>,
+        target: TargetArg,
+        find: &str,
+        replacement: &str,
+        match_case: bool,
+        whole_word: bool,
+    ) -> PyResult<File> {
+        let file = self.handle()?;
+        let next = py.detach(|| {
+            file.set(
+                target.as_str(),
+                litchi::wire_props! {
+                    "find" => find, "replace" => replacement,
+                    "matchCase" => match_case, "wholeWord" => whole_word
+                },
+            )
+            .map_err(|error| Failure::read(&error))
+        })?;
+        Ok(Self::new(next))
+    }
+
     /// Set properties on the element(s) ``target`` names; return the
     /// changed File.
     ///
