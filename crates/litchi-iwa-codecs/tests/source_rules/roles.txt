@@ -19,10 +19,15 @@ src/chart/axis_title.rs lazy buffa_keynote_chart_axis_title_generated
 src/chart/axis_value_settings.rs eager buffa_keynote_chart_axis_value_settings_generated
 src/chart/caption.rs lazy buffa_keynote_chart_caption_generated
 src/chart/caption_graph.rs raw
-src/chart/data.rs lazy buffa_chart_data_generated
+src/chart/data.rs wire
+src/chart/data/read.rs lazy buffa_chart_data_generated
 src/chart/data/rewrite.rs raw
+src/chart/data/rewrite/emit.rs raw
+src/chart/data/rewrite/plan.rs raw
+src/chart/data/rewrite/wire.rs raw
 src/chart/data/rewrite_tests.rs test
 src/chart/data/tests.rs test
+src/chart/data/wire.rs wire
 src/chart/grid_creation.rs wire
 src/chart/grid_creation/emit.rs bounded buffa_chart_data_generated
 src/chart/grid_creation/parity_tests.rs test
