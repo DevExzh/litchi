@@ -131,7 +131,12 @@ impl DataBarMarkup {
             candidate |= on(tag, "gradient") != Some(false) && on(tag, "border") != Some(true);
             if on(tag, "negativeBarColorSameAsPositive") == Some(true)
                 && let Some(rule) = memchr::memmem::rfind(&xml[..start], b"cfRule")
-                && let Some(id) = value(&xml[rule..start], " id")
+                && let Some(attr) = xml[rule..start].windows(4).position(|w| {
+                    matches!(w[0], b' ' | b'\t' | b'\r' | b'\n')
+                        && &w[1..3] == b"id"
+                        && b"= \t\r\n".contains(&w[3])
+                })
+                && let Some(id) = value(&xml[rule + attr..start], "id")
             {
                 let id = id.split(|b| b"\"'".contains(b)).next().unwrap_or_default();
                 same_color.push(String::from_utf8_lossy(id).into_owned());

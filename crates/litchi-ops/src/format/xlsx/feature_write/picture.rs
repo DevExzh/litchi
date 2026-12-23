@@ -122,12 +122,13 @@ pub(super) fn picture_property(
 }
 
 impl Xlsx {
-    pub(super) fn add_picture(
+    pub(super) fn picture_spec(
         &self,
         parent: &Parent,
         props: &Props<'_>,
         limits: &SemanticLimits,
-    ) -> Result<(Commit, Path<'static>)> {
+        count: Option<usize>,
+    ) -> Result<(PictureSpec, PictureFormat)> {
         let mut src = None;
         let mut name = None;
         let mut description = None;
@@ -189,7 +190,10 @@ impl Xlsx {
             Some(name) => name,
             None => format!(
                 "Picture {}",
-                self.drawing_count(parent.sheet, Kind::Picture)? + 1
+                match count {
+                    Some(count) => count,
+                    None => self.drawing_count(parent.sheet, Kind::Picture)?,
+                } + 1
             ),
         };
         let spec = PictureSpec {
@@ -204,6 +208,16 @@ impl Xlsx {
             flip_h,
             flip_v,
         };
+        Ok((spec, format))
+    }
+
+    pub(super) fn add_picture(
+        &self,
+        parent: &Parent,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<(Commit, Path<'static>)> {
+        let (spec, format) = self.picture_spec(parent, props, limits, None)?;
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut edit = source
             .edit_drawings_with_options(part_edit_options(&source, limits.max_snapshot_bytes()))?;
