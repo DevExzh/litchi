@@ -17,6 +17,8 @@ use litchi_xls::sheet_features::{Area, edit::MergeChange};
 use std::collections::HashMap;
 use std::mem::size_of;
 
+mod payload;
+
 #[derive(Debug, Clone)]
 pub(crate) enum Action {
     Set(NativeValue),
@@ -32,6 +34,8 @@ pub(crate) struct Plan {
     target: CellTarget,
     action: Action,
     staged_bytes: usize,
+    /// The most this change adds to the payload of the native patch.
+    patch_bytes: usize,
     changed: bool,
     /// The authored cell before this run.  Retaining its scalar lets a
     /// signed run prove a cancellation without comparing reserialized
@@ -121,6 +125,7 @@ pub(crate) struct Run {
     /// For each staged cell, whether its latest operation inserted it.
     inserted: HashMap<CellIdentity, bool>,
     staged_bytes: usize,
+    patch_bytes: usize,
     max_staged_bytes: usize,
     limits: SemanticLimits,
     max_snapshot_bytes: usize,
@@ -238,6 +243,7 @@ impl Xls {
                     },
                     action: Action::NewRow(assignments),
                     staged_bytes: 16,
+                    patch_bytes: 0,
                     changed: false, // determined from the staged row
                     original: CellProofState::Absent,
                 }));
@@ -309,10 +315,18 @@ impl Xls {
                     return Ok(None);
                 },
             };
+            let patch_bytes = payload::change(
+                match &action {
+                    Action::Set(value) => Some(value),
+                    _ => None,
+                },
+                current.as_ref(),
+            );
             Ok(Some(Plan {
                 target,
                 action,
                 staged_bytes: admitted.staged_bytes,
+                patch_bytes,
                 changed,
                 original: CellProofState::original(signed, original_target.present, original),
             }))
@@ -397,6 +411,7 @@ impl Xls {
                 },
                 target,
                 staged_bytes: WRITE_ENTRY_OVERHEAD,
+                patch_bytes: payload::change(None, current.as_ref()),
                 changed: target.present,
                 original: CellProofState::original(signed, original_target.present, original),
             }))
@@ -430,6 +445,7 @@ impl Run {
             items: Vec::new(),
             inserted: HashMap::new(),
             staged_bytes: 0,
+            patch_bytes: 0,
             max_staged_bytes: limits.max_staged_bytes(),
             limits: *limits,
             max_snapshot_bytes: remaining_snapshot,
@@ -496,6 +512,8 @@ impl Run {
                 .staged_bytes
                 .checked_add(plan.charge())
                 .is_none_or(|bytes| bytes > limits.max_staged_bytes())
+            || (!self.items.is_empty()
+                && self.patch_bytes.saturating_add(plan.patch_bytes) > payload::MAX_RUN_BYTES)
     }
 
     pub(crate) fn stage(&mut self, mut plan: Plan, index: usize) -> Result<bool> {
@@ -580,6 +598,7 @@ impl Run {
             !plan.target.present && matches!(plan.action, Action::Set(_)),
         );
         self.staged_bytes = self.staged_bytes.saturating_add(plan.charge());
+        self.patch_bytes = self.patch_bytes.saturating_add(plan.patch_bytes);
         let changed = plan.changed;
         self.items.push(Item { plan, index });
         Ok(changed)
