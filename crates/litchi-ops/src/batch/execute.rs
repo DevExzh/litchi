@@ -1,6 +1,8 @@
 //! Strict command admission over the shared immutable coordinator.
 
 mod warnings;
+#[cfg(feature = "xlsx")]
+mod xlsx;
 use warnings::{apply_item, style_warning};
 
 use super::Command as BatchCommand;
@@ -373,6 +375,29 @@ impl File {
                     Error::from(TransactionError::Allocation { source }).with_item(index)
                 })?;
                 let verb = Verb::for_file(self, &item);
+                #[cfg(feature = "xlsx")]
+                if matches!(self, File::Xlsx(_))
+                    && let Some(run) = xlsx::Run::start(&item)
+                    && items
+                        .peek()
+                        .is_some_and(|(i, next)| *i < limits.max_operations() && run.accepts(next))
+                {
+                    edit.flush_pending()?;
+                    let mut group = vec![item];
+                    while let Some((_, next)) =
+                        items.next_if(|(i, next)| *i < limits.max_operations() && run.accepts(next))
+                    {
+                        group
+                            .try_reserve(1)
+                            .map_err(|source| TransactionError::Allocation { source })?;
+                        group.push(next);
+                    }
+                    results
+                        .try_reserve(group.len())
+                        .map_err(|source| TransactionError::Allocation { source })?;
+                    run.apply(edit, &group, options, &mut results)?;
+                    continue;
+                }
                 // Consecutive sets share style allocation. Keep such groups
                 // together even when an earlier run appended children.
                 if verb == Verb::Set

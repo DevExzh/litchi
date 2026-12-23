@@ -21,6 +21,8 @@ mod merge;
 mod options;
 mod refresh;
 mod steps;
+#[cfg(feature = "xlsx")]
+mod xlsx;
 pub use limits::{Error, LimitKind, SemanticLimits, SemanticLimitsBuilder};
 pub use options::EditOptions;
 #[allow(unused_imports, reason = "a build without formats has no edits")]
