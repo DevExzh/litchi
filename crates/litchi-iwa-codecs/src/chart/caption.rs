@@ -12,7 +12,7 @@ use std::cell::Cell;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_keynote_chart_caption_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_keynote_chart_caption_generated::LitchiIwaProjection as projection;
 
 const CHART_DRAWABLE_SUPER_FIELD: u32 = 1;
 const DRAWABLE_CAPTION_FIELD: u32 = 11;

@@ -3,15 +3,15 @@
 //! The native settings live in fields 4, 5, 6, 8, 17, and 18 of
 //! `TSCH.Generated.ChartAxisNonStyleArchive`.  This module owns no chart
 //! lookup or package transaction.  It first walks the complete protobuf wire
-//! tree with a finite, canonical policy, then forces a private borrowed Buffa
+//! tree with a finite, canonical policy, then forces a hidden borrowed Buffa
 //! view as an independent semantic cross-check.  Rewrites use the
 //! preflighted source spans as their preservation authority; generated Buffa
 //! values are never re-encoded and never escape this crate.
 
 use std::fmt;
 
-use crate::buffa_keynote_chart_axis_value_settings_generated::LitchiIwaProjection as projection;
 use buffa::DecodeOptions as BuffaDecodeOptions;
+use litchi_iwa_protos::buffa_keynote_chart_axis_value_settings_generated::LitchiIwaProjection as projection;
 
 const CHART_AXIS_VALUE_DECADES_FIELD: u32 = 4;
 const CHART_AXIS_VALUE_MAJOR_STEPS_FIELD: u32 = 5;

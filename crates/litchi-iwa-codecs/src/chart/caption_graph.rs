@@ -951,8 +951,8 @@ fn encode_placement(output: &mut Vec<u8>, kind: CaptionGraphKind, profile: Capti
 #[allow(deprecated)]
 mod tests {
     use super::*;
-    use crate::{tsa, tsd, tsp, tss, tswp};
     use buffa::Message;
+    use litchi_iwa_protos::{tsa, tsd, tsp, tss, tswp};
 
     fn reference(identifier: u64) -> tsp::Reference {
         tsp::Reference {

@@ -20,11 +20,6 @@
 | `numbers_table_header_settings_codec` | Read and rewrite table dimensions and header settings. |
 | `numbers_table_title_codec` | Read and rewrite table-title settings. |
 | `table_model_discovery_codec` | Locate the canonical table model. |
-| `keynote_chart_title_codec` | Read and rewrite Keynote chart titles. |
-| `keynote_chart_legend_codec` | Read and rewrite Keynote chart legend settings. |
-| `keynote_chart_axis_title_codec` | Read and rewrite Keynote chart axis titles. |
-| `keynote_chart_axis_value_settings_codec` | Read and rewrite Keynote value-axis settings. |
-| `keynote_chart_caption` | Read and rewrite Keynote chart captions. |
 | `keynote_movie_caption` | Read and rewrite Keynote movie captions. |
 | `numbers_table_cell_pop_up_menu_codec` | Read and rewrite interactive cell controls and pop-up menus. |
 | `numbers_table_cell_control_codec` | Read and rewrite interactive cell controls and pop-up menus. |

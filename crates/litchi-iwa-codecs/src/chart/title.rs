@@ -11,7 +11,7 @@ use std::{fmt, str};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_keynote_chart_title_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_keynote_chart_title_generated::LitchiIwaProjection as projection;
 
 const CHART_TITLE_VISIBLE_FIELD: u32 = 21;
 const CHART_TITLE_TEXT_FIELD: u32 = 23;

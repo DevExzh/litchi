@@ -13,7 +13,7 @@ use std::hint::black_box;
 use std::sync::OnceLock;
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::keynote_chart_axis_title_codec::{
+use litchi_iwa_codecs::chart::axis_title::{
     AxisTitleKind, AxisTitleSnapshot, AxisTitleWrite, DecodeLimit, DecodeOptions, DecodeReport,
     RewriteExecutionLimits, WireResourceLimit, decode_axis_title, decode_axis_title_extension,
     decode_axis_title_text, decode_axis_titles, decode_axis_titles_with_report,

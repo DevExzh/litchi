@@ -6,7 +6,7 @@ use std::hint::black_box;
 use std::sync::OnceLock;
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::keynote_chart_title_codec::{
+use litchi_iwa_codecs::chart::title::{
     ChartTitleWrite, DecodeLimit, DecodeOptions, DecodeReport, WireResourceLimit,
     decode_chart_title, decode_chart_title_extension, decode_chart_title_text,
     decode_visible_chart_title, rewrite_chart_title, rewrite_chart_title_extension,
@@ -242,10 +242,10 @@ fn decode_chart_title_with_report_checked<'source>(
     source: &'source [u8],
     options: DecodeOptions,
 ) -> (
-    litchi_iwa_protos::keynote_chart_title_codec::ChartTitleSnapshot<'source>,
+    litchi_iwa_codecs::chart::title::ChartTitleSnapshot<'source>,
     DecodeReport,
 ) {
-    litchi_iwa_protos::keynote_chart_title_codec::decode_chart_title_with_report(source, options)
+    litchi_iwa_codecs::chart::title::decode_chart_title_with_report(source, options)
         .unwrap_or_else(|error| panic!("strict read disagreed with prior successful read: {error}"))
 }
 

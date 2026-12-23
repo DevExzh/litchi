@@ -3,14 +3,24 @@ fuzz/fuzz_targets/chart_grid_creation_codec.rs fuzz
 fuzz/fuzz_targets/chart_metadata_codec.rs fuzz
 fuzz/fuzz_targets/comment_storage_codec.rs fuzz
 fuzz/fuzz_targets/comment_storage_reply_codec.rs fuzz
+fuzz/fuzz_targets/keynote_chart_axis_title_codec.rs fuzz
+fuzz/fuzz_targets/keynote_chart_axis_value_settings_codec.rs fuzz
+fuzz/fuzz_targets/keynote_chart_caption.rs fuzz
+fuzz/fuzz_targets/keynote_chart_legend_codec.rs fuzz
+fuzz/fuzz_targets/keynote_chart_title_codec.rs fuzz
 fuzz/fuzz_targets/movie_playback_codec.rs fuzz
 src/chart/arrangement.rs lazy buffa_chart_arrangement_generated
+src/chart/axis_title.rs lazy buffa_keynote_chart_axis_title_generated
+src/chart/axis_value_settings.rs eager buffa_keynote_chart_axis_value_settings_generated
+src/chart/caption.rs lazy buffa_keynote_chart_caption_generated
+src/chart/caption_graph.rs raw
 src/chart/data.rs lazy buffa_chart_data_generated
 src/chart/data/rewrite.rs raw
 src/chart/data/rewrite_tests.rs test
 src/chart/data/tests.rs test
 src/chart/grid_creation.rs bounded buffa_chart_data_generated
 src/chart/grid_creation/parity_tests.rs test
+src/chart/legend.rs lazy buffa_keynote_chart_legend_generated
 src/chart/metadata.rs lazy buffa_chart_metadata_generated
 src/chart/metadata/tests.rs test
 src/chart/mod.rs structural
@@ -21,6 +31,7 @@ src/chart/style/merge.rs raw
 src/chart/style/property.rs raw
 src/chart/style/tests.rs test
 src/chart/style/wire.rs raw
+src/chart/title.rs lazy buffa_keynote_chart_title_generated
 src/drawable/container.rs lazy buffa_drawable_container_generated
 src/drawable/container/tests.rs test
 src/drawable/image_adjustments.rs lazy buffa_image_adjustments_generated

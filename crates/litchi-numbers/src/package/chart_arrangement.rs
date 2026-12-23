@@ -1214,7 +1214,7 @@ impl ChartBudget {
     pub(super) fn title_codec_options(
         &self,
         source: &[u8],
-    ) -> Result<litchi_iwa_protos::keynote_chart_title_codec::DecodeOptions, Error> {
+    ) -> Result<litchi_iwa_codecs::chart::title::DecodeOptions, Error> {
         let limits = self.residual_wire_limits()?;
         Self::remaining_axis(
             self.max_allocations,
@@ -1233,19 +1233,17 @@ impl ChartBudget {
         let max_text =
             Self::remaining_axis(self.max_retained, self.retained, LimitKind::RetainedBytes)?
                 .min(MAX_CODEC_LIMIT);
-        Ok(
-            litchi_iwa_protos::keynote_chart_title_codec::DecodeOptions::new(
-                max_input, max_fields, max_work, depth,
-            )
-            .with_max_output_bytes(max_text)
-            .with_max_title_bytes(max_text),
+        Ok(litchi_iwa_codecs::chart::title::DecodeOptions::new(
+            max_input, max_fields, max_work, depth,
         )
+        .with_max_output_bytes(max_text)
+        .with_max_title_bytes(max_text))
     }
 
     /// Charge a successful title projection against the shared wire ledger.
     pub(super) fn title_codec_report(
         &mut self,
-        report: litchi_iwa_protos::keynote_chart_title_codec::DecodeReport,
+        report: litchi_iwa_codecs::chart::title::DecodeReport,
     ) -> Result<(), Error> {
         self.source(report.source_bytes())?;
         self.fields(report.fields())?;

@@ -41,12 +41,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/archive_codec.rs");
     println!("cargo:rerun-if-changed=src/group_node_category_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_document_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_chart_caption_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_chart_caption_graph_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_chart_title_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_chart_legend_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_chart_axis_title_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_chart_axis_value_settings_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_show_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_theme_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_placeholder_text_codec.rs");
@@ -2373,11 +2367,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_keynote_document_generated {",
         ),
         (
-            "src/keynote_chart_caption_codec.rs",
-            "crate::buffa_keynote_chart_caption_generated::",
-            "mod buffa_keynote_chart_caption_generated {",
-        ),
-        (
             "src/keynote_movie_caption_codec.rs",
             "crate::buffa_keynote_movie_caption_generated::",
             "mod buffa_keynote_movie_caption_generated {",
@@ -2391,26 +2380,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "src/keynote_media_properties_codec.rs",
             "crate::buffa_keynote_media_properties_generated::",
             "mod buffa_keynote_media_properties_generated {",
-        ),
-        (
-            "src/keynote_chart_title_codec.rs",
-            "crate::buffa_keynote_chart_title_generated::",
-            "mod buffa_keynote_chart_title_generated {",
-        ),
-        (
-            "src/keynote_chart_legend_codec.rs",
-            "crate::buffa_keynote_chart_legend_generated::",
-            "mod buffa_keynote_chart_legend_generated {",
-        ),
-        (
-            "src/keynote_chart_axis_title_codec.rs",
-            "crate::buffa_keynote_chart_axis_title_generated::",
-            "mod buffa_keynote_chart_axis_title_generated {",
-        ),
-        (
-            "src/keynote_chart_axis_value_settings_codec.rs",
-            "crate::buffa_keynote_chart_axis_value_settings_generated::",
-            "mod buffa_keynote_chart_axis_value_settings_generated {",
         ),
         (
             "src/keynote_placeholder_text_codec.rs",
@@ -2658,18 +2627,12 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_keynote_build_creation_generated {",
         ),
     ];
-    // This scalar projection deliberately uses Buffa's borrowed eager view
-    // only after its own complete strict preflight.  Keep the exception
-    // explicit: every other generated ingress remains on the lazy-view path,
-    // and adding another eager codec must be an audited build-script change.
-    const EAGER_VIEW_CODECS: &[&str] = &["src/keynote_chart_axis_value_settings_codec.rs"];
     // Not every focused codec needs a generated view.  Keep those raw-only
     // paths explicit as well, so adding a new `*_codec.rs` cannot silently
     // bypass the production ingress review.  Raw entries are checked below
     // for the same forbidden Prost/owned-view markers and for accidental
     // Buffa usage.
     const RAW_CODECS: &[&str] = &[
-        "src/keynote_chart_caption_graph_codec.rs",
         "src/pages_footnote_graph_codec.rs",
         "src/table_appearance_codec.rs",
         "src/numbers_table_cell_control_codec.rs",
@@ -2731,13 +2694,7 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
         // the shared source slicer removes every test-only item without
         // truncating production at the first such probe.
         let production = production_codec_source(&source);
-        let eager_view = EAGER_VIEW_CODECS.contains(path);
-        let view_decode_ok = if eager_view {
-            production.contains("decode_view(") && !production.contains("decode_lazy_view")
-        } else {
-            production.contains("decode_lazy_view")
-        };
-        if !view_decode_ok
+        if !production.contains("decode_lazy_view")
             || !production.contains(generated_marker)
             || !has_expected_module_declaration(&lib, private_module_marker)
             || FORBIDDEN_MESSAGE_MARKERS
@@ -2748,8 +2705,7 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
                 .any(|fragment| production.contains(fragment))
         {
             return Err(format!(
-                "production Buffa ingress ratchet failed for {path}: expected private {generated_marker} {} view decode and no Prost decode",
-                if eager_view { "eager" } else { "lazy" }
+                "production Buffa ingress ratchet failed for {path}: expected private {generated_marker} lazy view decode and no Prost decode"
             )
             .into());
         }
@@ -3664,17 +3620,8 @@ optional .LitchiIwaProjection.Reference caption = 11;\n\
 message ChartDrawableArchive {\n\
 optional .LitchiIwaProjection.DrawableArchive super = 1;\n\
 }";
-    const ROUTER_DECLARATIONS: [&str; 7] = [
-        "const CHART_DRAWABLE_SUPER_FIELD: u32 = 1;",
-        "const DRAWABLE_CAPTION_FIELD: u32 = 11;",
-        "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
-        "const MAX_RECURSION_LIMIT: u32 = 64;",
-        "pub fn decode_chart_caption(",
-        "fn preflight_chart_caption(",
-        "fn next_strict_field<",
-    ];
-    const PRIVATE_MODULE_DECLARATIONS: [&str; 2] = [
-        "#[doc(hidden)]\nmod buffa_keynote_chart_caption_generated {",
+    const SHARED_MODULE_DECLARATIONS: [&str; 2] = [
+        "#[doc(hidden)]\npub mod buffa_keynote_chart_caption_generated {",
         "\"/buffa-keynote-chart-caption/iwa_keynote_chart_caption_buffa_protos.rs\"",
     ];
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
@@ -3690,8 +3637,6 @@ optional .LitchiIwaProjection.DrawableArchive super = 1;\n\
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let codec = fs::read_to_string("src/keynote_chart_caption_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if tsp.matches(TSP_REFERENCE).count() != 1
         || tsch.matches(TSCH_DRAWABLE).count() != 1
@@ -3700,17 +3645,9 @@ optional .LitchiIwaProjection.DrawableArchive super = 1;\n\
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
         || projection.contains("message ChartArchive")
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| production_codec.matches(declaration).count() == 1)
-        || !PRIVATE_MODULE_DECLARATIONS
+        || !SHARED_MODULE_DECLARATIONS
             .iter()
             .all(|declaration| lib.matches(declaration).count() == 1)
-        || production_codec.contains("prost")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err(
             "derived Keynote chart-caption projection/router drifted from canonical TSCH/TSD/TSP fields, exposed chart extensions, or introduced generated/production encoding"
@@ -4092,18 +4029,8 @@ message ChartTitleArchive {\n\
 optional bool tschchartinfodefaultshowtitle = 21;\n\
 optional string tschchartinfodefaulttitle = 23;\n\
 }";
-    const ROUTER_DECLARATIONS: [&str; 8] = [
-        "const CHART_TITLE_VISIBLE_FIELD: u32 = 21;",
-        "const CHART_TITLE_TEXT_FIELD: u32 = 23;",
-        "const MAX_RECURSION_LIMIT: u32 = 64;",
-        "pub fn decode_chart_title<'source>(",
-        "pub fn decode_chart_title_with_report<'source>(",
-        "fn preflight_chart_title<'source>(",
-        "fn next_strict_field<",
-        "fn require_canonical_bool(",
-    ];
-    const PRIVATE_MODULE_DECLARATIONS: [&str; 2] = [
-        "#[doc(hidden)]\nmod buffa_keynote_chart_title_generated {",
+    const SHARED_MODULE_DECLARATIONS: [&str; 2] = [
+        "#[doc(hidden)]\npub mod buffa_keynote_chart_title_generated {",
         "\"/buffa-keynote-chart-title/iwa_keynote_chart_title_buffa_protos.rs\"",
     ];
 
@@ -4118,8 +4045,6 @@ optional string tschchartinfodefaulttitle = 23;\n\
             .join("\n")
     };
     let expected_projection = normalize(PROJECTION_SCHEMA);
-    let codec = fs::read_to_string("src/keynote_chart_title_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if !TSCH_NON_STYLE_FIELDS
         .iter()
@@ -4128,19 +4053,9 @@ optional string tschchartinfodefaulttitle = 23;\n\
         || normalize(&projection) != expected_projection
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
-        || !PRIVATE_MODULE_DECLARATIONS
+        || !SHARED_MODULE_DECLARATIONS
             .iter()
             .all(|declaration| lib.matches(declaration).count() == 1)
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| production_codec.matches(declaration).count() == 1)
-        || production_codec.contains("prost")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
-        || production_codec.contains("chart_graph")
-        || production_codec.contains("IWorkPackage")
     {
         return Err(
             "derived Keynote chart-title projection/router drifted from TSCH.Generated.ChartNonStyleArchive fields 21/23, exposed the outer chart transaction, or introduced production encoding"
@@ -4166,22 +4081,8 @@ package LitchiIwaProjection;\n\
 message ChartLegendArchive {\n\
 optional bool tschchartinfodefaultshowlegend = 20;\n\
 }";
-    const ROUTER_DECLARATIONS: [&str; 12] = [
-        "const CHART_LEGEND_VISIBLE_FIELD: u32 = 20;",
-        "const MAX_RECURSION_LIMIT: u32 = 64;",
-        "pub fn decode_chart_legend_visibility<'source>(",
-        "pub fn decode_chart_legend_visibility_with_report<'source>(",
-        "pub fn prepare_chart_legend_visibility_rewrite<'source>(",
-        "fn preflight_chart_legend<'source>(",
-        "fn next_strict_field(",
-        "fn require_canonical_bool(",
-        "pub fn rewrite_chart_legend_visibility(",
-        "pub struct ChartLegendVisibilitySnapshot<'source>",
-        "decode_lazy_view(source)",
-        "pub struct RewriteExecutionRequirements",
-    ];
-    const PRIVATE_MODULE_DECLARATIONS: [&str; 2] = [
-        "#[doc(hidden)]\nmod buffa_keynote_chart_legend_generated {",
+    const SHARED_MODULE_DECLARATIONS: [&str; 2] = [
+        "#[doc(hidden)]\npub mod buffa_keynote_chart_legend_generated {",
         "/buffa-keynote-chart-legend/iwa_keynote_chart_legend_buffa_protos.rs",
     ];
 
@@ -4195,8 +4096,6 @@ optional bool tschchartinfodefaultshowlegend = 20;\n\
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let codec = fs::read_to_string("src/keynote_chart_legend_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if !TSCH_NON_STYLE_FIELDS
         .iter()
@@ -4205,19 +4104,9 @@ optional bool tschchartinfodefaultshowlegend = 20;\n\
         || normalize(&projection) != normalize(PROJECTION_SCHEMA)
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
-        || !PRIVATE_MODULE_DECLARATIONS
+        || !SHARED_MODULE_DECLARATIONS
             .iter()
             .all(|declaration| lib.matches(declaration).count() == 1)
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| production_codec.matches(declaration).count() == 1)
-        || production_codec.contains("prost")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
-        || production_codec.contains("chart_graph")
-        || production_codec.contains("IWorkPackage")
     {
         return Err(
             "derived Keynote chart-legend projection/router drifted from TSCH.Generated.ChartNonStyleArchive field 20, exposed the outer chart transaction, or introduced production encoding"
@@ -4446,23 +4335,8 @@ optional bool tschchartaxisvalueshowtitle = 14;\n\
 optional string tschchartaxiscategorytitle = 15;\n\
 optional string tschchartaxisvaluetitle = 16;\n\
 }";
-    const ROUTER_DECLARATIONS: [&str; 13] = [
-        "const CHART_AXIS_CATEGORY_VISIBLE_FIELD: u32 = 13;",
-        "const CHART_AXIS_VALUE_VISIBLE_FIELD: u32 = 14;",
-        "const CHART_AXIS_CATEGORY_TEXT_FIELD: u32 = 15;",
-        "const CHART_AXIS_VALUE_TEXT_FIELD: u32 = 16;",
-        "const MAX_RECURSION_LIMIT: u32 = 64;",
-        "pub fn decode_axis_titles<'source>(",
-        "pub fn decode_axis_titles_with_report<'source>(",
-        "pub fn prepare_axis_title_rewrite<'source, 'title>(",
-        "fn preflight_axis_titles<'source>(",
-        "fn next_strict_field<",
-        "fn require_canonical_bool(",
-        "pub fn rewrite_axis_title<'source, 'title>(",
-        "pub fn visible_title(self, kind: AxisTitleKind)",
-    ];
-    const PRIVATE_MODULE_DECLARATIONS: [&str; 2] = [
-        "#[doc(hidden)]\nmod buffa_keynote_chart_axis_title_generated {",
+    const SHARED_MODULE_DECLARATIONS: [&str; 2] = [
+        "#[doc(hidden)]\npub mod buffa_keynote_chart_axis_title_generated {",
         "/buffa-keynote-chart-axis-title/iwa_keynote_chart_axis_title_buffa_protos.rs",
     ];
 
@@ -4478,8 +4352,6 @@ optional string tschchartaxisvaluetitle = 16;\n\
             .join("\n")
     };
     let expected_projection = normalize(PROJECTION_SCHEMA);
-    let codec = fs::read_to_string("src/keynote_chart_axis_title_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if !TSCH_NON_STYLE_FIELDS
         .iter()
@@ -4488,19 +4360,9 @@ optional string tschchartaxisvaluetitle = 16;\n\
         || normalize(&projection) != expected_projection
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
-        || !PRIVATE_MODULE_DECLARATIONS
+        || !SHARED_MODULE_DECLARATIONS
             .iter()
             .all(|declaration| lib.matches(declaration).count() == 1)
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| production_codec.matches(declaration).count() == 1)
-        || production_codec.contains("prost")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
-        || production_codec.contains("chart_graph")
-        || production_codec.contains("IWorkPackage")
     {
         return Err(
             "derived Keynote chart-axis-title projection/router drifted from TSCH.Generated.ChartAxisNonStyleArchive fields 13-16, exposed the outer chart transaction, or introduced production encoding"
@@ -4539,27 +4401,8 @@ optional ChartsNsNumberDoubleArchive tschchartaxisdefaultusermin = 18;\n\
 message ChartsNsNumberDoubleArchive {\n\
 optional double number_archive = 1;\n\
 }";
-    const ROUTER_DECLARATIONS: [&str; 17] = [
-        "const CHART_AXIS_VALUE_DECADES_FIELD: u32 = 4;",
-        "const CHART_AXIS_VALUE_MAJOR_STEPS_FIELD: u32 = 5;",
-        "const CHART_AXIS_VALUE_MINOR_STEPS_FIELD: u32 = 6;",
-        "const CHART_AXIS_VALUE_SCALE_FIELD: u32 = 8;",
-        "const CHART_AXIS_VALUE_MAXIMUM_FIELD: u32 = 17;",
-        "const CHART_AXIS_VALUE_MINIMUM_FIELD: u32 = 18;",
-        "const MAX_RECURSION_LIMIT: u32 = 64;",
-        "pub fn decode_axis_value_settings<'source>(",
-        "pub fn decode_axis_value_settings_with_report<'source>(",
-        "pub fn prepare_axis_value_settings_rewrite<'source>(",
-        "fn preflight_axis_value_settings(",
-        "fn next_strict_field<",
-        "fn require_canonical_i32(",
-        "fn require_canonical_f64(",
-        "decode_view(source)",
-        "pub fn rewrite_axis_value_settings(",
-        "pub struct AxisValueSettingsSnapshot<'source>",
-    ];
-    const PRIVATE_MODULE_DECLARATIONS: [&str; 2] = [
-        "#[doc(hidden)]\nmod buffa_keynote_chart_axis_value_settings_generated {",
+    const SHARED_MODULE_DECLARATIONS: [&str; 2] = [
+        "#[doc(hidden)]\npub mod buffa_keynote_chart_axis_value_settings_generated {",
         "/buffa-keynote-chart-axis-value-settings/iwa_keynote_chart_axis_value_settings_buffa_protos.rs",
     ];
 
@@ -4576,8 +4419,6 @@ optional double number_archive = 1;\n\
             .join("\n")
     };
     let expected_projection = normalize(PROJECTION_SCHEMA);
-    let codec = fs::read_to_string("src/keynote_chart_axis_value_settings_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if !TSCH_NON_STYLE_FIELDS
         .iter()
@@ -4586,21 +4427,9 @@ optional double number_archive = 1;\n\
         || normalize(&projection) != expected_projection
         || projection.len() > 3 * 1024
         || projection.contains("repeated ")
-        || !PRIVATE_MODULE_DECLARATIONS
+        || !SHARED_MODULE_DECLARATIONS
             .iter()
             .all(|declaration| lib.matches(declaration).count() == 1)
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| production_codec.matches(declaration).count() == 1)
-        || production_codec.contains("prost")
-        || production_codec.contains("decode_lazy_view")
-        || !production_codec.contains("decode_view(source)")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
-        || production_codec.contains("chart_graph")
-        || production_codec.contains("IWorkPackage")
     {
         return Err(
                 "derived Keynote chart value-axis settings projection/router drifted from TSCH.Generated.ChartAxisNonStyleArchive fields 4-8/17-18, lost strict preflight before the private borrowed decode_view, exposed the outer chart transaction, or introduced production encoding"

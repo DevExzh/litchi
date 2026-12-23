@@ -2387,7 +2387,7 @@ def add_keynote_chart_axis_title_canonical_scaffold(root: Path) -> None:
         )
         + "struct ChartAxisTitlePackageBudget;\n"
         + "fn account() { let mut budget = ChartAxisTitlePackageBudget; budget.charge(); budget.account(); }\n"
-        + "fn strict_prepared() { keynote_chart_axis_title_codec; decode_axis_titles_with_report(); prepare_axis_title_rewrite(); let prepared = prepared; let requirements = prepared.execution_requirements(); let output = prepared.execute(requirements); let _ = output; }\n"
+        + "fn strict_prepared() { litchi_iwa_codecs::chart::axis_title; decode_axis_titles_with_report(); prepare_axis_title_rewrite(); let prepared = prepared; let requirements = prepared.execution_requirements(); let output = prepared.execute(requirements); let _ = output; }\n"
         + "fn exact_source_authority() { ExactArtifacts; source_fingerprint; inverse; PatchConflict; is_noop; candidate; reopen; verify_locality; same_content; authority; root_preview_deletions; deleted_previews; }\n"
         + "impl Package {\n"
         + "    pub fn slide_chart_axis_title<'slide, 'chart>(&self, slide: SlideSelector<'slide>, chart: ChartSelector<'chart>, axis: Axis) -> Result<Option<String>, Error> { let _ = (slide, chart, axis); todo!() }\n"

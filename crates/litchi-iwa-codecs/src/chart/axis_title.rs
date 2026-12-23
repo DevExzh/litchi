@@ -12,7 +12,7 @@ use std::{fmt, str};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_keynote_chart_axis_title_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_keynote_chart_axis_title_generated::LitchiIwaProjection as projection;
 
 const CHART_AXIS_CATEGORY_VISIBLE_FIELD: u32 = 13;
 const CHART_AXIS_VALUE_VISIBLE_FIELD: u32 = 14;

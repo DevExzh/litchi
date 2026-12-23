@@ -14,18 +14,18 @@ use litchi_iwa_archive::{
     SourceCatalog,
     package::{EntryEdit, ExactArtifacts},
 };
+use litchi_iwa_codecs::chart::legend::{
+    ChartLegendVisibilityWrite, DecodeError as ChartLegendVisibilityDecodeError,
+    DecodeLimit as ChartLegendVisibilityDecodeLimit, DecodeOptions,
+    WireResourceLimit as ChartLegendVisibilityWireResourceLimit, decode_chart_legend,
+    prepare_chart_legend_visibility_rewrite,
+};
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes, encode_varint_into,
     varint::encoded_len,
     wire::{WireField, parse_wire_fields},
 };
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
-use litchi_iwa_protos::keynote_chart_legend_codec::{
-    ChartLegendVisibilityWrite, DecodeError as ChartLegendVisibilityDecodeError,
-    DecodeLimit as ChartLegendVisibilityDecodeLimit, DecodeOptions,
-    WireResourceLimit as ChartLegendVisibilityWireResourceLimit, decode_chart_legend,
-    prepare_chart_legend_visibility_rewrite,
-};
 use thiserror::Error as ThisError;
 
 use super::slide_chart_title::{ChartSelection, Error as ChartTitleError, select_chart};

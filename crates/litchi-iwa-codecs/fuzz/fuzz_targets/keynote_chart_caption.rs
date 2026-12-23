@@ -4,7 +4,7 @@ use std::hint::black_box;
 use std::sync::OnceLock;
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::keynote_chart_caption_codec::{
+use litchi_iwa_codecs::chart::caption::{
     ChartCaptionWrite, DecodeError, DecodeOptions, decode_chart_caption,
     decode_chart_caption_identifier, rewrite_chart_caption, rewrite_chart_caption_with_report,
 };

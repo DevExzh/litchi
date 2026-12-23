@@ -19,32 +19,12 @@ mod tests {
             include_str!("keynote_document_codec.rs"),
         ),
         (
-            "keynote_chart_caption",
-            include_str!("keynote_chart_caption_codec.rs"),
-        ),
-        (
             "keynote_movie_caption",
             include_str!("keynote_movie_caption_codec.rs"),
         ),
         (
             "keynote_movie_geometry",
             include_str!("keynote_movie_geometry_codec.rs"),
-        ),
-        (
-            "keynote_chart_legend",
-            include_str!("keynote_chart_legend_codec.rs"),
-        ),
-        (
-            "keynote_chart_title",
-            include_str!("keynote_chart_title_codec.rs"),
-        ),
-        (
-            "keynote_chart_axis_title",
-            include_str!("keynote_chart_axis_title_codec.rs"),
-        ),
-        (
-            "keynote_chart_axis_value_settings",
-            include_str!("keynote_chart_axis_value_settings_codec.rs"),
         ),
         (
             "keynote_placeholder_text",

@@ -10,7 +10,7 @@ use std::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_keynote_chart_legend_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_keynote_chart_legend_generated::LitchiIwaProjection as projection;
 
 const CHART_LEGEND_VISIBLE_FIELD: u32 = 20;
 const ROOT_DEPTH: u32 = 1;
@@ -1752,8 +1752,8 @@ mod tests {
 
     #[test]
     fn native_chart_non_style_archive_is_the_field_20_oracle() {
-        use crate::tsch::generated::ChartNonStyleArchive;
         use buffa::Message as _;
+        use litchi_iwa_protos::tsch::generated::ChartNonStyleArchive;
 
         for expected in [None, Some(false), Some(true)] {
             let native = ChartNonStyleArchive {
