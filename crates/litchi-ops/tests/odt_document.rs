@@ -179,3 +179,26 @@ fn oversized_metadata_is_reported_once_and_replay_keeps_the_body() {
         .unwrap();
     assert!(replay.file().text().unwrap().contains("Keep me"));
 }
+
+#[test]
+fn changing_an_existing_metadata_part_keeps_the_original_manifest() {
+    let source = include_bytes!("../../../test-data/odf/corpus/writer-paragraph-styles.odt");
+    let file = open_bytes(source.to_vec()).unwrap();
+    let edited = file
+        .set("/", props! {keys::SUBJECT => "Test subject"})
+        .unwrap();
+    let original = litchi_odt::Package::from_bytes(source)
+        .unwrap()
+        .document()
+        .unwrap();
+    let next = litchi_odt::Package::from_bytes(&edited.to_bytes().unwrap())
+        .unwrap()
+        .document()
+        .unwrap();
+    for name in ["META-INF/manifest.xml", "content.xml", "styles.xml"] {
+        assert!(
+            original.get_file(name).unwrap() == next.get_file(name).unwrap(),
+            "{name}"
+        );
+    }
+}
