@@ -243,8 +243,9 @@ fn reflected_shade(props: &Props<'_>, defaults: &DrawingDefaults) -> Option<Draw
         -50 => [back, front],
         _ => return None,
     };
-    let stop =
-        |[r, g, b], pos| Stop::new(ColorRef::from_raw(u32::from_le_bytes([r, g, b, 0])), pos);
+    let stop = |[r, g, b]: [u8; 3], pos| {
+        Stop::new(ColorRef::from_raw(u32::from_le_bytes([r, g, b, 0])), pos)
+    };
     Some(DrawingChange::GradientStops {
         stops: [
             stop(edge, Offset::START),
