@@ -43,3 +43,16 @@ pub(super) fn native_edit_error(error: litchi_ppt::package::edit::Error) -> Erro
         .with_property_wire(key)
         .with_format(FileFormat::Ppt)
 }
+
+// Warning mode retries the command without the caller's original key.
+pub(super) fn authored_key(error: Error, props: &crate::Props<'_>) -> Error {
+    if let Some(name) = error.property_wire()
+        && let Some((key, _)) = props.iter().find(|(k, _)| {
+            k.eq_ignore_ascii_case(name) || (name == "src" && k.eq_ignore_ascii_case("path"))
+        })
+        && key.as_str() != name
+    {
+        return error.with_property_wire(key.as_str());
+    }
+    error
+}

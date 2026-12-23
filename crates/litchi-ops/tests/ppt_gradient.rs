@@ -90,3 +90,6 @@ fn gradient_batch_preserves_equal_fills_and_refuses_conflicting_paint() {
 
 #[path = "ppt_gradient/transitions.rs"]
 mod transitions;
+
+#[path = "ppt_gradient/stops.rs"]
+mod stops;

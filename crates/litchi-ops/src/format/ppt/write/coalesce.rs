@@ -30,6 +30,7 @@ use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::{Code, Error, Result};
 
 struct Fill {
+    inherited_stops: bool,
     paint: Option<DrawingChange>,
     opacity: Option<i32>,
 }
@@ -498,6 +499,8 @@ pub(crate) fn shape_plan(
                 let props = entry.props();
                 let defaults = reader.drawing_defaults(&page, props).unwrap_or_default();
                 fills.push(Fill {
+                    inherited_stops: defaults.has_shade_stops(props)
+                        && props.get(Id::FillShadeColors).is_none(),
                     paint: if defaults.stale_shade_colors(props) {
                         None
                     } else {
@@ -518,7 +521,9 @@ pub(crate) fn shape_plan(
         else {
             return Ok(None);
         };
-        if current.opacity.is_none() {
+        if current.opacity.is_none()
+            || (current.inherited_stops && matches!(shade, DrawingChange::Gradient(_)))
+        {
             return Ok(None);
         }
         // Preserve a shared picture or scheme color when only opacity differs.
@@ -544,9 +549,9 @@ pub(crate) fn shape_plan(
             return Ok(None);
         };
         let data = super::picture::read(src, limits.max_staged_bytes())
-            .map_err(|e| super::picture::source_key(e, props))?;
+            .map_err(|e| super::text::authored_key(e, props))?;
         litchi_ppt::writer::blip::replacement_kind(&data).map_err(|e| {
-            super::picture::source_key(
+            super::text::authored_key(
                 native_edit_error(litchi_ppt::slide_order::Error::Refused(e).into()),
                 props,
             )

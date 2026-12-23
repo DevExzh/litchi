@@ -55,6 +55,9 @@ fn unsupported_image_or_frame_skips_only_the_requested_key() {
         (&plain, "src", "data:image/gif;base64,R0lGODlh"),
         (&plain, "path", "data:image/gif;base64,R0lGODlh"),
         (&ole, "src", &valid[4..]),
+        (&ole, "PaTh", &valid[4..]),
+        (&plain, "PATH", "data:image/gif;base64,R0lGODlh"),
+        (&plain, "OpAcItY", "50%"),
     ] {
         let mut item = litchi_ops::BatchItem::new("set");
         item.path = Some(FRAME.into());
@@ -70,6 +73,7 @@ fn unsupported_image_or_frame_skips_only_the_requested_key() {
             .apply_with(item, &Options::new().unsupported(Unsupported::Warn))
             .unwrap();
         assert_eq!(result.value().warnings.len(), 1);
+        assert_eq!(result.value().warnings[0].property_wire(), Some(key));
         assert_eq!(
             result
                 .file()
@@ -174,4 +178,40 @@ fn picture_batch_keeps_every_assignment_on_its_frame() {
             .unwrap()
             == file.to_bytes().unwrap()
     );
+}
+
+#[test]
+fn complete_images_can_have_trailers_and_unspecified_bmp_file_size() {
+    let file = shared();
+    let mut png = PNG.to_vec();
+    png.extend_from_slice(&[0, 0]);
+    let mut jpg = include_bytes!("../../../../test-data/images/jpg/abstract1.jpg").to_vec();
+    jpg.extend_from_slice(b"camera trailer");
+    let mut bmp = vec![0; 58];
+    bmp[..2].copy_from_slice(b"BM");
+    bmp[10] = 54;
+    bmp[14] = 40;
+    bmp[18] = 1;
+    bmp[22] = 1;
+    bmp[26] = 1;
+    bmp[28] = 24;
+    bmp[54] = 255;
+    assert!(
+        file.set(FRAME, wire_entries(&[uri(&bmp[..57]).as_str()][..]))
+            .is_err()
+    );
+    for (data, skip) in [(&png, 0), (&jpg, 0), (&bmp, 14)] {
+        let property = uri(data);
+        let fields = [property.as_str()];
+        let edited = file.set(FRAME, wire_entries(&fields[..])).unwrap();
+        assert_eq!(image(&edited, FRAME), data[skip..]);
+        assert!(
+            edited
+                .set(FRAME, wire_entries(&fields[..]))
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == edited.to_bytes().unwrap()
+        );
+    }
 }

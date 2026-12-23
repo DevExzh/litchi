@@ -403,7 +403,7 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
         limits,
         snapshot_budget,
     )
-    .map_err(|e| picture::source_key(e, &props))?;
+    .map_err(|e| text::authored_key(e, &props))?;
     file.check_source_for_write()?;
     finish_commit(file, native, limits)
 }
@@ -1894,14 +1894,15 @@ fn admit_shape_props(
         Kind::Placeholder => admit_shape_props_from_table(props, &PLACEHOLDER_WRITE_TABLE, limits),
         Kind::Picture => {
             if props.iter().any(|(k, _)| k.eq_ignore_ascii_case("opacity")) {
-                return Err(Error::new(
+                Err(Error::new(
                     Code::UnsupportedProperty,
                     "PPT 97–2003 picture frames cannot store picture opacity",
                 )
                 .with_format(FileFormat::Ppt)
-                .with_property_wire("opacity"));
+                .with_property_wire("opacity"))
+            } else {
+                admit_shape_props_from_table(props, &super::spec::PICTURE_WRITE_TABLE, limits)
             }
-            admit_shape_props_from_table(props, &super::spec::PICTURE_WRITE_TABLE, limits)
         },
         Kind::Shape => admit_shape_props_from_table(props, &SHAPE_WRITE_TABLE, limits),
         Kind::Table => admit_shape_props_from_table(props, &super::spec::TABLE_FRAME, limits),
@@ -1916,6 +1917,7 @@ fn admit_shape_props(
         Kind::Media => admit_shape_props_from_table(props, &super::spec::MEDIA_FRAME, limits),
         _ => unreachable!("shape registry admission received an unsupported kind"),
     }
+    .map_err(|e| text::authored_key(e, props))
 }
 
 fn admit_shape_props_from_table<const N: usize, const A: usize>(

@@ -59,4 +59,4 @@ pub use model::{
     JpegFlavor, Kind, LimitKind, Limits, Meta, MetaHeader, Name, Offset, Opaque, Point, Rect,
     Storage, Store, Uid, Uids,
 };
-pub use png::png_frame;
+pub use png::{png_frame, png_frame_len};
