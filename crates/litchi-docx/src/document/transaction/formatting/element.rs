@@ -48,6 +48,7 @@ mod inline;
 pub mod marks;
 mod paragraph_runs;
 mod picture;
+mod row;
 mod shape;
 
 use cell_text::is_plain_text_block;
@@ -1195,6 +1196,11 @@ impl Edit {
         let current = properties::parse_cell(&before, &scope)?;
         let mut target = current.clone();
         change(&mut target);
+        if (target.horizontal_merge, target.vertical_merge)
+            != (current.horizontal_merge, current.vertical_merge)
+        {
+            self.check_merge(path, &target)?;
+        }
         // An omitted gridSpan already occupies exactly one column.
         if current.grid_span.is_none() && target.grid_span == Some(1) {
             target.grid_span = None;
@@ -1215,8 +1221,15 @@ impl Edit {
                 borders.end = borders.right.take();
             }
         }
-        let Some(after) = properties::splice_cell(&before, &current, &target, width, &scope)
-            .map_err(spliced(Position::new(0)))?
+        let Some(after) = properties::splice_cell(
+            &before,
+            &current,
+            &target,
+            width,
+            matches!(self.projected.conformance, Conformance::Strict),
+            &scope,
+        )
+        .map_err(spliced(Position::new(0)))?
         else {
             return Ok(self);
         };
@@ -1319,7 +1332,7 @@ impl Edit {
     }
 
     /// Change the direct properties (`w:trPr`) of the table row at `path`: its
-    /// height and its `cantSplit`, `tblHeader` and `hidden` flags, with the
+    /// height, grid skips, preferred skipped widths, spacing and flags, with the
     /// rules of [`Self::format_table_at`].
     ///
     /// ```
@@ -1362,7 +1375,11 @@ impl Edit {
         let current = properties::parse_row(&before, &inherited)?;
         let mut target = current.clone();
         change(&mut target);
-        let Some(after) = properties::splice_row(&before, &current, &target, &inherited)
+        if (current.grid_before, current.grid_after) != (target.grid_before, target.grid_after) {
+            self.check_row_grid(path, &target)?;
+        }
+        let strict = matches!(self.projected.conformance, Conformance::Strict);
+        let Some(after) = properties::splice_row(&before, &current, &target, strict, &inherited)
             .map_err(spliced(Position::new(0)))?
         else {
             return Ok(self);

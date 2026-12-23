@@ -131,6 +131,7 @@ enum Site {
     Root,
     Document,
     Body,
+    ContainingCell,
     Table,
     Row,
     Owner,
@@ -235,20 +236,21 @@ pub(super) fn resolve(
     let update = update.unwrap_or(&defaults);
     use ElementStep::{Cell, Row, Table};
     let layout = &update.layout;
-    let extended = cell_format || update.has_table_properties() || update.text_direction.is_some();
-    let (table, cell) = match path.steps() {
-        [Table(table)] => (*table, None),
-        [Table(table), Row(row), Cell(col)] => (*table, Some((*row, *col))),
-        _ => {
-            return Err(Unsupported(
-                "only direct body tables and their direct cells support layout edits",
-            ));
-        },
+    let extended = cell_format
+        || update.cell_width.is_some()
+        || update.has_table_properties()
+        || update.text_direction.is_some();
+    let [Table(first), ..] = path.steps() else {
+        return Err(ADDRESS);
     };
+    let cell = matches!(path.steps().last(), Some(Cell(_)));
+    let mut table = *first;
+    let mut depth = 0;
+    let mut cell_start = None;
     let xml = document.xml_bytes();
     let namespace = document.word_namespace().as_bytes();
     let range = document.element_range(path).map_err(|_| ADDRESS)?;
-    let table_range = document
+    let mut table_range = document
         .element_range(&ElementPath::new([Table(table)]))
         .map_err(|_| ADDRESS)?;
     let mut reader = NsReader::from_reader(xml);
@@ -342,14 +344,14 @@ pub(super) fn resolve(
                 body_seen = true;
                 Site::Body
             },
-            Site::Body if name == b"tbl" => {
-                let selected = table_index == table.get();
+            Site::Body | Site::ContainingCell if name == b"tbl" => {
+                let selected = table_index == table.get() && scope.is_none();
                 table_index += 1;
                 if !selected {
                     Site::Skip
                 } else if at != table_range.start {
                     return Err(ADDRESS);
-                } else if let Some((row, _)) = cell {
+                } else if let [Row(row), Cell(_), ..] = &path.steps()[depth + 1..] {
                     let bindings = resolver_bindings(resolver).map_err(|_| SCOPE)?;
                     row_range = Some(visible_child(
                         xml,
@@ -366,20 +368,39 @@ pub(super) fn resolve(
             Site::Table if name == b"tr" && row_range.as_ref().is_some_and(|r| r.start == at) => {
                 let bindings = resolver_bindings(resolver).map_err(|_| SCOPE)?;
                 let row = row_range.take().ok_or(ADDRESS)?;
-                let (_, col) = cell.ok_or(ADDRESS)?;
-                if visible_child(xml, row, &bindings, b"tc", col.get())? != range {
+                let Some(Cell(col)) = path.steps().get(depth + 2) else {
                     return Err(ADDRESS);
+                };
+                let visible = visible_child(xml, row, &bindings, b"tc", col.get())?;
+                depth += 3;
+                if depth == path.steps().len() {
+                    if visible != range {
+                        return Err(ADDRESS);
+                    }
+                } else {
+                    let outer = ElementPath::new(&path.steps()[..depth]);
+                    if document.element_range(&outer).map_err(|_| ADDRESS)? != visible {
+                        return Err(ADDRESS);
+                    }
                 }
+                cell_start = Some(visible.start);
                 Site::Row
             },
-            Site::Row if name == b"tc" && at == range.start => Site::Owner,
+            Site::Row if name == b"tc" && Some(at) == cell_start => {
+                if let Some(Table(next)) = path.steps().get(depth) {
+                    table = *next;
+                    table_index = 0;
+                    table_range = document
+                        .element_range(&ElementPath::new(&path.steps()[..=depth]))
+                        .map_err(|_| ADDRESS)?;
+                    Site::ContainingCell
+                } else {
+                    Site::Owner
+                }
+            },
             Site::Owner => {
                 owner_children += 1;
-                let container = if cell.is_some() {
-                    b"tcPr".as_slice()
-                } else {
-                    b"tblPr"
-                };
+                let container = if cell { b"tcPr".as_slice() } else { b"tblPr" };
                 if name == container {
                     if owner_children != 1 {
                         return Err(Unsupported(
@@ -392,14 +413,7 @@ pub(super) fn resolve(
                 }
             },
             Site::Properties => {
-                let local = properties.admit(
-                    if cell.is_some() {
-                        CELL_ORDER
-                    } else {
-                        TABLE_ORDER
-                    },
-                    name,
-                )?;
+                let local = properties.admit(if cell { CELL_ORDER } else { TABLE_ORDER }, name)?;
                 match name {
                     b"tblpPr" if layout.justification.is_some() => {
                         return Err(Unsupported(
@@ -409,6 +423,17 @@ pub(super) fn resolve(
                     b"tblCellMar" | b"tcMar" if layout.has_padding() => Site::Margins,
                     _ => {
                         let attrs: &[&[u8]] = match name {
+                            b"bidiVisual" if update.bidi_visual.is_some() => &[b"val"],
+                            b"tblLook" if update.look != Default::default() => &[
+                                b"val",
+                                b"firstRow",
+                                b"lastRow",
+                                b"firstColumn",
+                                b"lastColumn",
+                                b"noHBand",
+                                b"noVBand",
+                            ],
+                            b"tcW" if update.cell_width.is_some() => &[b"w", b"type"],
                             b"tblW" if update.width.is_some() => &[b"w", b"type"],
                             b"tblCellSpacing" if update.cell_spacing.is_some() => &[b"w", b"type"],
                             b"tblInd" if update.indent.is_some() => &[b"w", b"type"],
@@ -470,7 +495,11 @@ pub(super) fn resolve(
             },
             _ => skipped,
         };
-        if matches!(site, Site::Table | Site::Row | Site::Owner) && !fields.is_empty() {
+        if matches!(
+            site,
+            Site::Table | Site::Row | Site::ContainingCell | Site::Owner
+        ) && !fields.is_empty()
+        {
             return Err(FIELD);
         }
         if site == Site::Owner {
@@ -507,7 +536,7 @@ pub(super) fn resolve(
     Ok(Target {
         range,
         scope: scope.ok_or(ADDRESS)?,
-        cell: cell.is_some(),
+        cell,
         rounded,
     })
 }
