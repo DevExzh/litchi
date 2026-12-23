@@ -667,6 +667,132 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "docGrid.type": {
+          "type": "enum",
+          "values": [
+            "default",
+            "lines",
+            "linesAndChars",
+            "snapToChars"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "docGrid.linePitch": {
+          "type": "int",
+          "constraint": {
+            "min": 1,
+            "max": 2147483647
+          },
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "docGrid.charSpace": {
+          "type": "int",
+          "constraint": {
+            "min": -2147483648,
+            "max": 2147483647
+          },
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "pageWidth": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "pageHeight": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "orientation": {
+          "type": "enum",
+          "values": [
+            "portrait",
+            "landscape"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginTop": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginBottom": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginLeft": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginRight": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginHeader": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginFooter": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginGutter": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "columns.equalWidth": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "columns.separator": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "sectPr": {
+          "type": "enum",
+          "values": [
+            "present"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
         }
       }
     },
@@ -3783,11 +3909,83 @@
         "alias": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "tag": {
           "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "checked": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "format": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "items": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "placeholder": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "placeholderText": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "date.fullDate": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "date.calendar": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "date.lid": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "date.storeMappedDataAs": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "comboBox.lastValue": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "dropDown.lastValue": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "editable": {
+          "type": "bool",
           "add": false,
           "set": false,
           "get": true
@@ -5115,26 +5313,26 @@
           "constraint": {
             "notEmpty": true
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
           "unit": "pt",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -5168,6 +5366,85 @@
             "wavyDouble"
           ],
           "add": false,
+          "set": true,
+          "get": false
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "align": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify",
+            "start",
+            "end",
+            "distribute",
+            "mediumKashida",
+            "highKashida",
+            "lowKashida",
+            "thaiDistribute",
+            "numTab"
+          ],
+          "valueAliases": {
+            "both": "justify"
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "font.cs": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "font.ea": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "font.latin": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "bold.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "italic.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "size.cs": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
           "set": true,
           "get": false
         }
@@ -5250,26 +5527,26 @@
           "constraint": {
             "notEmpty": true
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
           "unit": "pt",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -5303,6 +5580,85 @@
             "wavyDouble"
           ],
           "add": false,
+          "set": true,
+          "get": false
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "align": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify",
+            "start",
+            "end",
+            "distribute",
+            "mediumKashida",
+            "highKashida",
+            "lowKashida",
+            "thaiDistribute",
+            "numTab"
+          ],
+          "valueAliases": {
+            "both": "justify"
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "font.cs": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "font.ea": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "font.latin": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "bold.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "italic.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "size.cs": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
           "set": true,
           "get": false
         }

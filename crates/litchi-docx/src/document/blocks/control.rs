@@ -7,9 +7,13 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, PrefixDeclaration};
 use quick_xml::reader::NsReader;
 
+mod details;
+pub use details::ControlDetails;
+
 /// The `w:id`, `w:tag` and `w:alias` of one `w:sdt`.
 #[derive(Clone, Default)]
 pub(super) struct Identity {
+    pub(super) details: ControlDetails,
     pub(super) id: Option<i32>,
     pub(super) kind: Option<crate::content_control::Kind>,
     pub(super) lock: Option<crate::content_control::Lock>,
@@ -154,6 +158,7 @@ pub(super) fn parse(fragment: &[u8], inherited: &NamespaceBindings) -> Result<Id
             .map_err(|_| Error::Xml("invalid content-control namespace".into()))?;
     }
     let mut identity = Identity::default();
+    let mut group = details::Group::Other;
     let (mut depth, mut nodes) = (0usize, 0usize);
     let (mut root_seen, mut properties_seen, mut content_seen, mut in_properties) =
         (false, false, false, false);
@@ -249,7 +254,14 @@ pub(super) fn parse(fragment: &[u8], inherited: &NamespaceBindings) -> Result<Id
                 }
                 content_seen = true;
             },
-            2 if in_properties => read_property(&mut identity, &element, &reader, &namespace)?,
+            2 | 3 if in_properties => {
+                if depth == 2 {
+                    read_property(&mut identity, &element, &reader, &namespace)?;
+                }
+                identity
+                    .details
+                    .read(&mut group, depth == 2, &element, &reader, &namespace);
+            },
             _ => {},
         }
         if !empty {
