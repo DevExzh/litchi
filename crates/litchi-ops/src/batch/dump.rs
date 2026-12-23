@@ -1597,7 +1597,12 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     }
     #[cfg(feature = "xls")]
     if format == FileFormat::Xls {
-        xls::workbook(out, root, sheet_settings)?;
+        let source = match file {
+            File::Xls(book) if book.owner().is_source_backed() => book.retained_source_len(),
+            File::Xls(book) => book.owner().reader_ref()?.get_ref().get_ref().len(),
+            _ => 0,
+        };
+        xls::workbook(out, root, sheet_settings, source)?;
         layout.finish(out);
     }
     // firstSheet is a catalog position. Emit it only after creating

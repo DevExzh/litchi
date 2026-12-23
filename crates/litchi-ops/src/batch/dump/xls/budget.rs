@@ -28,6 +28,7 @@ pub(super) fn plan(
     settings: &Props<'_>,
     metadata: &Props<'_>,
     locking: bool,
+    source: usize,
 ) -> Result<(), &'static str> {
     let limits = SemanticLimits::default();
     let splits = if locking {
@@ -75,7 +76,7 @@ pub(super) fn plan(
     if !metadata.is_empty() {
         cost.edit(metadata, 1024);
     }
-    if cost.bytes > limits.max_snapshot_bytes() {
+    if cost.retained(source) > limits.max_snapshot_bytes() / 16 * 15 {
         return Err("replay history limit");
     }
 
@@ -87,6 +88,7 @@ pub(super) fn plan(
 /// other commands separately.
 struct History {
     bytes: usize,
+    snapshots: usize,
     image: usize,
     run: usize,
     row: Option<usize>,
@@ -97,6 +99,7 @@ impl Default for History {
         // Empty compound file, standard styles and sector allocation overhead.
         Self {
             bytes: 0,
+            snapshots: 0,
             image: 8192,
             run: 0,
             row: None,
@@ -105,11 +108,21 @@ impl Default for History {
 }
 
 impl History {
+    // A cell format or shared string is often reused many times. Scale the
+    // growing CFB images by the observed file size, without discounting
+    // patch data or the fixed per-edit charge.
+    fn retained(&self, source: usize) -> usize {
+        let images = if source > 4096 && source < self.image {
+            (self.snapshots as f64 * (source as f64 / self.image as f64)) as usize
+        } else {
+            self.snapshots
+        };
+        self.bytes.saturating_add(images)
+    }
+
     fn snapshot(&mut self) {
-        self.bytes = self
-            .bytes
-            .saturating_add(self.image.saturating_mul(2))
-            .saturating_add(4096);
+        self.snapshots = self.snapshots.saturating_add(self.image.saturating_mul(2));
+        self.bytes = self.bytes.saturating_add(4096);
     }
 
     fn finish_run(&mut self) {
@@ -190,10 +203,10 @@ mod tests {
                 .with(Key::wire("printArea"), "A1:C3")
                 .with(Key::wire("zoom"), 120),
         )];
-        assert!(plan(&items, &sheets, &lock(), &Props::new(), true).is_ok());
+        assert!(plan(&items, &sheets, &lock(), &Props::new(), true, 0).is_ok());
         sheets[0].1.push(Key::wire("protect"), true);
         assert_eq!(
-            plan(&items, &sheets, &lock(), &Props::new(), true),
+            plan(&items, &sheets, &lock(), &Props::new(), true, 0),
             Err("batch item limit")
         );
     }
@@ -214,9 +227,9 @@ mod tests {
             48
         ];
         assert_eq!(
-            plan(&items, &sheets, &lock(), &Props::new(), true),
+            plan(&items, &sheets, &lock(), &Props::new(), true, 0),
             Err("replay history limit")
         );
-        plan(&items, &[], &lock(), &Props::new(), true).unwrap();
+        plan(&items, &[], &lock(), &Props::new(), true, 0).unwrap();
     }
 }

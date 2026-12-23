@@ -10,6 +10,7 @@ pub(super) fn workbook(
     out: &mut Out,
     root: &Node<'_>,
     mut sheet_settings: Vec<Sheet>,
+    source: usize,
 ) -> Result<()> {
     let format = FileFormat::Xls;
     // Select the active tab after creating and hiding sheets, before
@@ -75,7 +76,14 @@ pub(super) fn workbook(
             .iter()
             .any(|(k, _)| k.as_str().starts_with("extended."));
     if added
-        && let Err(limit) = budget::plan(&out.items, &sheet_settings, &settings, &metadata, locking)
+        && let Err(limit) = budget::plan(
+            &out.items,
+            &sheet_settings,
+            &settings,
+            &metadata,
+            locking,
+            source,
+        )
     {
         settings = settings
             .into_iter()

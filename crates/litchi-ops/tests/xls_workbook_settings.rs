@@ -335,3 +335,22 @@ fn first_worksheet_value_still_aligns_other_sheets_on_set() {
         );
     }
 }
+
+#[test]
+fn repeated_formats_do_not_crowd_out_the_workbook_company() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/poi/test-data/spreadsheet/41139.xls");
+    let bytes = std::fs::read(&path).unwrap();
+    for file in [open_bytes(bytes).unwrap(), litchi_ops::open(&path).unwrap()] {
+        let dump = file.dump().unwrap();
+        assert!(dump.items().iter().any(|item| {
+            item.path.as_deref() == Some("/")
+                && item
+                    .props
+                    .as_ref()
+                    .and_then(|p| p.get(Key::wire("extended.company")))
+                    .and_then(litchi_ops::PropValue::as_text)
+                    == Some("IBM")
+        }));
+    }
+}
