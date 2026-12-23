@@ -1,4 +1,8 @@
 //! Reports are generated from the same tables as production reads.
+#[cfg(feature = "docx")]
+#[path = "capabilities/docx.rs"]
+mod docx;
+
 use litchi_core::FileFormat;
 #[cfg(any(feature = "docx", feature = "ppt", feature = "pptx"))]
 use litchi_ops::Code;
@@ -242,7 +246,7 @@ fn ordinary_reports_hide_native_selection_fields() {
             "equation" => (true, true, true),
             "sdt" => (true, false, true),
             "revision" => (true, false, false),
-            "section" => (true, true, false),
+            "section" | "shape" | "textbox" => (true, true, false),
             // The root sets the core document properties.
             "document" => (true, false, false),
             // Styles, numbering, headers, footers and notes.
@@ -399,6 +403,8 @@ fn ordinary_reports_hide_native_selection_fields() {
                 );
                 assert_eq!(property.set(), name == "done", "comment {name}");
                 assert_eq!(property.add(), name != "anchoredTo", "comment {name}");
+            } else if matches!(element.name(), "shape" | "textbox") {
+                docx::drawing_property(element, property);
             } else if element.name() == "picture" {
                 let name = property.name();
                 let add = !matches!(name, "relId" | "floating" | "anchor.x" | "anchor.y");
@@ -468,7 +474,6 @@ fn ordinary_reports_hide_native_selection_fields() {
                     | "field"
                     | "toc"
                     | "watermark"
-                    | "textbox"
             ) {
                 // The part and mark registries declare each
                 // key.

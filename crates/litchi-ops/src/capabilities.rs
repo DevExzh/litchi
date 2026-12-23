@@ -3289,6 +3289,8 @@ impl Element {
                             | "series"
                             | "axis"
                             | "picture"
+                            | "shape"
+                            | "textbox"
                             | "comment"
                             | "smartart"
                             | "node"
@@ -3484,6 +3486,8 @@ impl Element {
                 && (matches!(
                     self.data().canonical,
                     "section"
+                        | "shape"
+                        | "textbox"
                         | "picture"
                         | "chart"
                         | "equation"
