@@ -1,4 +1,4 @@
-//! Coalesced ODS cell writes for batches and closure edits.
+//! Coalesced ODS cell writes and drawing formatting for batches and closure edits.
 //!
 //! Consecutive direct cell assignments (`value`, `text`, `clear`,
 //! `formula`) to distinct coordinates share one leaf `Edit`: the run plans
@@ -7,10 +7,17 @@
 //! sheet when it is flushed. A repeated coordinate, a style or merge
 //! assignment, a range, a query or any other verb closes the run, so every
 //! operation still observes the result of the ones before it.
+//!
+//! Consecutive style changes to distinct drawings on a single sheet use
+//! their own run. Its coordinates are the kind and index on that sheet.
 
 use std::collections::BTreeMap;
 
-use litchi_ods::Cell;
+use super::super::feature_write;
+use litchi_ods::{
+    Cell,
+    advanced::sheet_features::{DrawingKind, drawing::Assignment},
+};
 
 use super::{CellAssignments, Commit, Target, finish, stage_cells};
 use crate::error::{Error, Result};
@@ -19,13 +26,14 @@ use crate::props::Props;
 use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 
-/// One planned cell replacement.
+/// One planned cell replacement or drawing style change.
 #[derive(Debug, Clone)]
 pub(crate) struct Plan {
     sheet: u32,
     at: (u32, u32),
     /// The replacement, or `None` for an exact no-op.
     cell: Option<Cell>,
+    drawing: Option<Assignment>,
     bytes: usize,
 }
 
@@ -50,6 +58,21 @@ impl Ods {
         // A batch resolves many coordinates of one snapshot: find each row
         // by binary search over the cached row runs.
         let node = crate::path::resolve::get(&Nav::with_indexed_rows(self), path)?;
+        if let super::super::node::Item::Feature(feature) = node.item()
+            && let Some(drawing) = feature_write::drawing_plan(feature, props)?
+        {
+            let bytes = drawing.format.iter().map(|(_, v)| v.len()).sum();
+            return Ok(Some(Plan {
+                sheet: node.sheet_position(),
+                at: (
+                    u32::from(drawing.kind == DrawingKind::Picture),
+                    feature.index,
+                ),
+                cell: None,
+                drawing: Some(drawing),
+                bytes,
+            }));
+        }
         let Target::Cell { sheet, row, column } = Target::of(&node) else {
             return Ok(None);
         };
@@ -65,15 +88,18 @@ impl Ods {
         Ok(Some(Plan {
             sheet,
             at: (row, column),
+            drawing: None,
             cell: assignments.apply(existing, &node.sheet()?.name)?,
             bytes: assignments.charge(),
         }))
     }
 }
 
-/// A run of coalesced cell writes over one base snapshot.
+/// A run of independent assignments over one base snapshot.
 pub(crate) struct Run {
     base: Ods,
+    drawings: Vec<Assignment>,
+    drawing_sheet: Option<u32>,
     cells: BTreeMap<u32, BTreeMap<(u32, u32), Cell>>,
     /// Every coordinate the run planned, including exact no-ops.
     planned: BTreeMap<(u32, u32, u32), ()>,
@@ -89,6 +115,8 @@ impl Run {
         base.admit_edit()?;
         Ok(Self {
             base: base.clone(),
+            drawings: Vec::new(),
+            drawing_sheet: None,
             cells: BTreeMap::new(),
             planned: BTreeMap::new(),
             first: None,
@@ -111,8 +139,10 @@ impl Run {
     /// Whether `plan` must start a new run: its coordinate was planned
     /// already, or it would exceed the staging budget.
     pub(crate) fn requires_barrier(&self, plan: &Plan, limits: &SemanticLimits) -> bool {
-        self.planned
-            .contains_key(&(plan.sheet, plan.at.0, plan.at.1))
+        (self.operations > 0 && self.drawing_sheet != plan.drawing.as_ref().map(|_| plan.sheet))
+            || self
+                .planned
+                .contains_key(&(plan.sheet, plan.at.0, plan.at.1))
             || self.staged_bytes.saturating_add(plan.bytes) > limits.max_staged_bytes()
     }
 
@@ -121,7 +151,7 @@ impl Run {
         self.first
     }
 
-    /// Stage `plan` as operation `index`; returns whether it changes a cell.
+    /// Stage `plan` as operation `index`; returns whether it changes the target.
     pub(crate) fn stage(&mut self, plan: Plan, index: usize) -> Result<bool> {
         let staged = self.staged_bytes.saturating_add(plan.bytes);
         if staged > self.limits.max_staged_bytes() {
@@ -136,6 +166,14 @@ impl Run {
         self.first.get_or_insert(index);
         self.operations += 1;
         self.planned.insert((plan.sheet, plan.at.0, plan.at.1), ());
+        if let Some(drawing) = plan.drawing {
+            self.drawing_sheet = Some(plan.sheet);
+            if drawing.format.is_empty() {
+                return Ok(false);
+            }
+            self.drawings.push(drawing);
+            return Ok(true);
+        }
         let changed = plan.cell.is_some();
         if let Some(cell) = plan.cell {
             self.cells
@@ -149,6 +187,13 @@ impl Run {
     /// Commit the run as one leaf edit.
     pub(crate) fn commit(self) -> Result<(Ods, Commit)> {
         let mut edit = self.base.leaf_edit()?;
+        if let Some(sheet) = self.drawing_sheet
+            && !self.drawings.is_empty()
+        {
+            let name = feature_write::sheet_name(&self.base, sheet)?;
+            edit.format_sheet_drawings(&name, &self.drawings)
+                .map_err(feature_write::native)?;
+        }
         if self.cells.values().any(|cells| !cells.is_empty()) {
             stage_cells(&mut edit, self.cells)?;
         }

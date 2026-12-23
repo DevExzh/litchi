@@ -13,6 +13,8 @@ use sha2::{Digest as _, Sha256};
 use crate::path::{IntoPath, Path};
 use crate::{Code, File, IntoNode, IntoPlacement, IntoProps, IntoTarget, Result};
 
+#[cfg(feature = "xlsx")]
+mod data_bars;
 mod import;
 mod limits;
 mod merge;
@@ -60,7 +62,8 @@ impl Diagnostics {
     pub const fn leaf_operations(self) -> usize {
         self.leaf_operations
     }
-    /// Cumulative native snapshot charge, including shared snapshots.
+    /// Cumulative native snapshot charge, including shared snapshots. A DOCX
+    /// run or paragraph added to an earlier result counts what it inserts.
     #[must_use]
     pub const fn snapshot_bytes(self) -> usize {
         self.snapshot_bytes
@@ -301,6 +304,9 @@ enum RunState {
     Odt(crate::format::odt::write::coalesce::Run),
     #[cfg(feature = "xlsx")]
     XlsxCells(crate::format::xlsx::write::coalesce::Run),
+    #[cfg(feature = "xlsx")]
+    /// Data bars, and whether they extend an earlier step.
+    DataBars(Box<crate::format::xlsx::data_bars::Run>, bool),
     #[cfg(feature = "xlsb")]
     XlsbCells(crate::format::xlsb::write::coalesce::Run),
     #[cfg(feature = "xls")]
@@ -456,6 +462,10 @@ impl RunState {
                     published.rest = rest;
                 }
                 Ok(published)
+            },
+            #[cfg(feature = "xlsx")]
+            Self::DataBars(run, extends) => {
+                published(Some(run.first), data_bars::publish(*run, extends))
             },
             #[cfg(feature = "xlsx")]
             Self::XlsxCells(run) => published(
@@ -1397,6 +1407,21 @@ impl Edit {
         node: impl IntoNode<'n>,
         _item: usize,
     ) -> Result<Option<Path<'static>>> {
+        #[cfg(feature = "xlsx")]
+        if let File::Xlsx(handle) = &self.current {
+            let parent = parent.into_path()?;
+            let node = node.into_node()?;
+            let Some((sheet, reference)) =
+                crate::format::xlsx::data_bars::add_target(handle, &parent, &node)?
+            else {
+                return Ok(None);
+            };
+            let path = self
+                .data_bars(_item)?
+                .add(sheet, reference.as_deref(), node.props())?;
+            self.operations += 1;
+            return Ok(Some(path));
+        }
         #[cfg(feature = "rtf")]
         if let File::Rtf(handle) = &self.current {
             use crate::format::rtf::write::append::Appends;
@@ -1470,11 +1495,7 @@ impl Edit {
         if matches!(self.current, File::Docx(_)) {
             let parent = self.admit_argument(parent.into_path())?;
             let node = self.admit_argument(node.into_node())?;
-            return if crate::format::docx::append::Run::accepts(&parent, &node, true) {
-                self.add_docx(parent, node, true, _item).map(Some)
-            } else {
-                Ok(None)
-            };
+            return self.append_docx(&parent, &node, true, _item);
         }
         #[cfg(feature = "keynote")]
         if matches!(self.current, File::Keynote(_)) {
@@ -1521,6 +1542,10 @@ impl Edit {
 
     /// Whether this edit currently owns a format with an add coalescer.
     pub(crate) fn supports_coalesced_add(&self) -> bool {
+        #[cfg(feature = "xlsx")]
+        if matches!(self.current, File::Xlsx(_)) {
+            return true;
+        }
         #[cfg(feature = "rtf")]
         if matches!(self.current, File::Rtf(_)) {
             // Ordinary RTF appends inherit the preceding run. A dump names each
@@ -2995,6 +3020,23 @@ impl Edit {
         }
         #[cfg(feature = "xlsx")]
         if let File::Xlsx(handle) = &self.current {
+            if let Some((sheet, index)) =
+                crate::format::xlsx::data_bars::set_target(handle, _target, _props)?
+            {
+                let run = self.data_bars(_index)?;
+                if run.holds(sheet, index)? {
+                    let changed = run.set(sheet, index, _props)?;
+                    self.operations += 1;
+                    return Ok(Some(changed));
+                }
+                // The ordinary path names the missing rule.
+                self.flush_pending()?;
+                return Ok(None);
+            }
+            if matches!(self.pending, RunState::DataBars(..)) {
+                self.flush_pending()?;
+                return Ok(None);
+            }
             let planned = match &self.pending {
                 RunState::XlsxCells(run) => run.cell_plan(_target, _props, &self.limits),
                 _ => handle.cell_plan_with_snapshot_limit(
@@ -3635,33 +3677,16 @@ impl Edit {
         command: bool,
         item: usize,
     ) -> Result<Path<'static>> {
-        use crate::format::docx::append::Run;
-        if Run::accepts(&parent, &node, command) {
-            if let RunState::DocxAppends(run) = &mut self.pending
-                && let Some(path) = run.push(&node, item)?
-            {
-                self.operations += 1;
-                return Ok(path);
-            }
-            // A full run can start again on its published predecessor. A new
-            // run that cannot prove this item leaves it to the ordinary writer.
-            self.flush_pending()?;
-            let File::Docx(handle) = &self.current else {
-                return Err(pending());
-            };
-            let budget = self
-                .limits
-                .max_snapshot_bytes()
-                .saturating_sub(self.snapshot_bytes);
-            if let Some(mut run) = Run::new(handle, budget, item)?
-                && let Some(path) = run.push(&node, item)?
-            {
-                self.begin(RunState::DocxAppends(run));
-                self.operations += 1;
-                return Ok(path);
-            }
+        if let Some(path) = self.append_docx(&parent, &node, command, item)? {
+            return Ok(path);
         }
 
+        // The history keeps the first source and the latest result, so a
+        // later run or paragraph holds only the bytes it inserts.
+        let inserts = self.snapshot_bytes > 0
+            && ["r", "run", "p", "paragraph"]
+                .iter()
+                .any(|kind| node.kind_name().eq_ignore_ascii_case(kind));
         self.flush_pending()?;
         let limits = self.limits.with_snapshot_budget(
             self.limits
@@ -3677,8 +3702,60 @@ impl Edit {
             } else {
                 handle.add_with_limits(parent, node, &limits)?
             };
-            wrap(handle, commit, path)
+            Ok((docx_step(handle, commit, inserts), path))
         })
+    }
+
+    /// Stage an addition at the end of the body in the pending append run, or
+    /// in a new one. `None` leaves it to the ordinary writer.
+    #[cfg(feature = "docx")]
+    fn append_docx(
+        &mut self,
+        parent: &crate::PathArg<'_>,
+        node: &crate::NewNode<'_>,
+        command: bool,
+        index: usize,
+    ) -> Result<Option<Path<'static>>> {
+        use crate::format::docx::append::{Item, Run};
+        self.check()?;
+        let result = (|| {
+            let last = match &self.pending {
+                RunState::DocxAppends(run) => run.last(),
+                _ => None,
+            };
+            let Some(item) = Item::parse(parent, node, command, last) else {
+                return Ok(None);
+            };
+            self.admit_docx_operation()?;
+            if let RunState::DocxAppends(run) = &mut self.pending
+                && let Some(path) = run.push(&item, index)?
+            {
+                self.operations += 1;
+                return Ok(Some(path));
+            }
+            // A full run can start again on its published predecessor. A new
+            // run that cannot prove this item leaves it to the ordinary writer.
+            self.flush_pending()?;
+            if !item.starts_run() {
+                return Ok(None);
+            }
+            let File::Docx(handle) = &self.current else {
+                return Err(pending());
+            };
+            let budget = self
+                .limits
+                .max_snapshot_bytes()
+                .saturating_sub(self.snapshot_bytes);
+            if let Some(mut run) = Run::new(handle, budget, index)?
+                && let Some(path) = run.push(&item, index)?
+            {
+                self.begin(RunState::DocxAppends(run));
+                self.operations += 1;
+                return Ok(Some(path));
+            }
+            Ok(None)
+        })();
+        result.map_err(|error| self.poison(error, index))
     }
 
     /// Add to a Keynote presentation: a new slide, text box, shape or
@@ -3857,19 +3934,32 @@ fn wrap<T>(
     commit: crate::format::docx::write::Commit,
     value: T,
 ) -> Result<(Step, T)> {
+    Ok((docx_step(before, commit, false), value))
+}
+
+/// The step of a DOCX commit, charged with both document parts, or with
+/// `inserts` only with the bytes an insertion added to the main part.
+#[cfg(feature = "docx")]
+fn docx_step(
+    before: &crate::format::docx::Docx,
+    commit: crate::format::docx::write::Commit,
+    inserts: bool,
+) -> Step {
     let leaf_operations = commit.operations();
     let (after, main) = commit.into_step();
-    let snapshot_bytes = main.before().len().saturating_add(main.after().len());
-    Ok((
-        Step {
-            before: File::Docx(before.clone()),
-            after: File::Docx(after),
-            leaf: Leaf::Docx(Box::new(main.into_changes())),
-            leaf_operations,
-            snapshot_bytes,
-        },
-        value,
-    ))
+    let (old, new) = (main.before().len(), main.after().len());
+    let snapshot_bytes = if inserts && new > old {
+        new - old
+    } else {
+        old.saturating_add(new)
+    };
+    Step {
+        before: File::Docx(before.clone()),
+        after: File::Docx(after),
+        leaf: Leaf::Docx(Box::new(main.into_changes())),
+        leaf_operations,
+        snapshot_bytes,
+    }
 }
 
 #[cfg(feature = "doc")]

@@ -6,10 +6,19 @@
 
 #[path = "xlsb_features/cell.rs"]
 mod cell;
+#[path = "xlsb_features/picture.rs"]
+mod picture;
+#[path = "xlsb_features/source.rs"]
+mod source;
+#[path = "xlsb_features/titles.rs"]
+mod titles;
 
 use litchi_core::FileFormat;
 use litchi_ops::transaction::SemanticLimits;
 use litchi_ops::{Code, EditOptions, File, NewNode, OpenOptions, SourceMode, props};
+
+#[path = "xlsb_features/sparklines.rs"]
+mod sparklines;
 
 fn prop(file: &File, path: &str, key: &str) -> Option<String> {
     file.get(path)

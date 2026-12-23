@@ -178,7 +178,10 @@ fn refuses_absent_insertion_when_frt_top_level_cannot_be_proven() {
     ]);
     let mut edit = read(&nested, Limits::DEFAULT).unwrap().edit();
     edit.set(groups());
-    assert!(edit.commit().is_err());
+    assert!(matches!(
+        edit.commit(),
+        Err(super::Error::UnsupportedPlacement)
+    ));
 
     let mut no_frt = read(&empty_sheet(), Limits::DEFAULT).unwrap().edit();
     no_frt.set(groups());
@@ -478,4 +481,51 @@ fn workbook_api_refuses_a_change_to_a_signed_workbook() {
         &groups()
     );
     assert!(!published.is_signed());
+}
+
+#[test]
+fn dump_probe_checks_record_boundaries_without_decoding_groups() {
+    use super::worksheet::has_groups;
+    assert!(!has_groups(&empty_sheet()));
+    assert!(!has_groups(&stream(&[(kind::CELL_ST, &[0xa2, 0x08, 0])])));
+    // Even a damaged group must be reported as omitted.
+    assert!(has_groups(&stream(&[(kind::BEGIN_SPARKLINE_GROUPS, &[])])));
+}
+
+#[test]
+fn insertion_follows_extended_formatting_and_validation_but_precedes_slicers() {
+    let prefix = stream(&[
+        (kind::BEGIN_SHEET, &[]),
+        (kind::BEGIN_SHEET_DATA, &[]),
+        (kind::END_SHEET_DATA, &[]),
+        (kind::BEGIN_COND_FORMATTING, &[]),
+        (kind::FRT_BEGIN, &[0; 4]),
+        (kind::CF_RULE_EXT, &[1; 16]),
+        (kind::FRT_END, &[]),
+        (kind::END_COND_FORMATTING, &[]),
+        (kind::MARGINS, &[0; 48]),
+        (kind::FRT_BEGIN, &[0; 4]),
+        (kind::BEGIN_COND_FORMATTINGS, &[]),
+        (Kind::new(1136).unwrap(), &[]),
+        (kind::FRT_END, &[]),
+        (kind::FRT_BEGIN, &[0; 4]),
+        (kind::BEGIN_D_VALS14, &[]),
+        (kind::END_D_VALS14, &[]),
+        (kind::FRT_END, &[]),
+    ]);
+    let suffix = stream(&[
+        (kind::FRT_BEGIN, &[0; 4]),
+        (kind::BEGIN_SLICERS_EX, &[]),
+        (kind::END_SLICERS_EX, &[]),
+        (kind::FRT_END, &[]),
+        (kind::END_SHEET, &[]),
+    ]);
+    let source = [prefix.as_slice(), &suffix].concat();
+    let mut edit = read(&source, Limits::DEFAULT).unwrap().edit();
+    edit.set(groups());
+    let commit = edit.commit().unwrap();
+    let bytes = commit.patch().after();
+    assert!(bytes.starts_with(&prefix));
+    assert!(bytes.ends_with(&suffix));
+    assert!(read(bytes, Limits::DEFAULT).unwrap().has_block());
 }
