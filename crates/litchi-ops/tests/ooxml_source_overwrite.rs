@@ -199,3 +199,66 @@ fn unsigned_presentation_survives_truncation() {
     check_unsigned("hello-world-signed.pptx");
     check_unsigned("ms-office-2010-signed.pptx");
 }
+
+fn one_shot(fixture: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("source");
+    let alias = dir.path().join("alias");
+    let original = fs::read(Path::new("../../test-data/microsoft-office").join(fixture)).unwrap();
+    let open_once = || {
+        let options = litchi_ops::OpenOptions::new().for_one_shot(&path);
+        litchi_ops::open_with(&path, &options).unwrap()
+    };
+    fs::write(&path, &original).unwrap();
+    fs::hard_link(&path, &alias).unwrap();
+    let edited = edit(&open_once(), false);
+    let expected = edited.to_bytes().unwrap();
+    edited.save_as(&alias).unwrap();
+    assert_eq!(fs::read(&alias).unwrap(), expected);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    edit(&open_once(), false).save().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), expected);
+
+    fs::write(&path, &original).unwrap();
+    let source = open_once();
+    let edited = edit(&source, false);
+    let promoted = source
+        .set("/", props! {Key::wire("title") => "One shot"})
+        .unwrap();
+    #[cfg(unix)]
+    {
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        let mut other = original.clone();
+        other[0] ^= 1;
+        fs::write(&path, other).unwrap();
+        fs::File::open(&path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        assert_eq!(
+            edited.save_as(&alias).unwrap_err().code(),
+            litchi_ops::Code::IoError
+        );
+        assert_eq!(fs::read(&alias).unwrap(), expected);
+    }
+    fs::write(&path, []).unwrap();
+    for file in [edited, promoted] {
+        assert_eq!(
+            file.save_as(&alias).unwrap_err().code(),
+            litchi_ops::Code::IoError
+        );
+        assert_eq!(fs::read(&alias).unwrap(), expected);
+    }
+}
+
+#[cfg(feature = "docx")]
+#[test]
+fn one_shot_document_checks_its_source_before_rename() {
+    one_shot("word/word-text-structure.docx");
+}
+
+#[cfg(feature = "pptx")]
+#[test]
+fn one_shot_presentation_checks_its_source_before_rename() {
+    one_shot("powerpoint/powerpoint-visual-objects.pptx");
+}

@@ -61,10 +61,12 @@ pub(crate) fn install(
 
 /// Open `path` under the limits of this run.
 pub(crate) fn open(path: impl AsRef<Path>) -> Result<File> {
-    match LIMITS.get() {
-        Some(limits) => litchi_ops::open_with(path, &limits.open),
-        None => litchi_ops::open(path),
-    }
+    let path = path.as_ref();
+    let options = LIMITS
+        .get()
+        .map(|limits| limits.open.clone())
+        .unwrap_or_default();
+    litchi_ops::open_with(path, &options.for_one_shot(path))
 }
 
 /// The save options of this run: the defaults, with the XML attribute bound

@@ -327,6 +327,7 @@ struct PptxState {
     /// Whether the opened source stays available for an editor
     /// ([`OpenOptions::retain_source`]).
     retain_source: bool,
+    one_shot: Option<Arc<crate::options::one_shot::Revision>>,
     /// Physical OPC limits retained with immutable facade revisions.
     /// Source promotion reuses the native package's admitted limits.
     ooxml_limits: opc::SourceLimits,
@@ -606,6 +607,7 @@ impl Pptx {
             source_guard,
             metadata: self.0.metadata.clone(),
             retain_source: self.0.retain_source,
+            one_shot: self.0.one_shot.clone(),
             ooxml_limits: self.0.ooxml_limits,
             eager_catalog: OnceLock::new(),
             masters: OnceLock::new(),
@@ -661,6 +663,7 @@ impl Pptx {
             source_guard: None,
             metadata,
             retain_source: options.retain_source,
+            one_shot: options.one_shot.clone(),
             ooxml_limits,
             eager_catalog: OnceLock::new(),
             masters: OnceLock::new(),
@@ -711,6 +714,7 @@ impl Pptx {
             source_guard: self.0.source_guard.clone(),
             metadata: self.0.metadata.clone(),
             retain_source: self.0.retain_source,
+            one_shot: self.0.one_shot.clone(),
             ooxml_limits: self.0.ooxml_limits,
             eager_catalog: OnceLock::new(),
             masters: OnceLock::new(),
@@ -1287,7 +1291,7 @@ impl Pptx {
                     return self.finish(|| Ok(Editable::Source(package.clone())));
                 }
                 let package = self.finish(|| {
-                    if self.origin().is_some() {
+                    if self.0.one_shot.is_none() && self.origin().is_some() {
                         return Ok(pptx::source::Package::from_retained_presentation(
                             presentation,
                         )?);

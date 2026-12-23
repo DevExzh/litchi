@@ -157,6 +157,7 @@ impl Pptx {
             source_guard,
             metadata: OnceLock::from(Some(metadata).filter(Metadata::has_data)),
             retain_source: self.0.retain_source,
+            one_shot: self.0.one_shot.clone(),
             ooxml_limits: self.0.ooxml_limits,
             eager_catalog: OnceLock::new(),
             masters: OnceLock::new(),

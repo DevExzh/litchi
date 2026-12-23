@@ -187,6 +187,7 @@ pub(crate) struct DocxState {
     /// ([`OpenOptions::retain_source`]). Both owner states already hold
     /// everything an edit needs, so this releases nothing; it only refuses.
     retain_source: bool,
+    one_shot: Option<Arc<crate::options::one_shot::Revision>>,
     /// The owning package a source-backed owner materializes for the
     /// Markdown adapter, built on the first conversion.
     #[cfg(feature = "markdown")]
@@ -513,6 +514,7 @@ impl Docx {
             promoted: OnceLock::new(),
             tolerance: tolerance.map_or_else(OnceLock::new, OnceLock::from),
             retain_source: options.retain_source,
+            one_shot: options.one_shot.clone(),
             #[cfg(feature = "markdown")]
             markdown: OnceLock::new(),
             ooxml_limits,
@@ -552,7 +554,7 @@ impl Docx {
     /// Adopt a committed source-backed package without serializing and
     /// reopening it.
     pub(crate) fn adopt_source_package(&self, package: source_backed::Package) -> Result<Self> {
-        let package = if self.origin().is_some() {
+        let package = if self.0.one_shot.is_none() && self.origin().is_some() {
             package.with_retained_edit_source()?
         } else {
             package
@@ -561,9 +563,10 @@ impl Docx {
     }
 
     fn adopt_owner(&self, owner: DocxOwner) -> Self {
-        let options = OpenOptions::new()
+        let mut options = OpenOptions::new()
             .retain_source(self.0.retain_source)
             .ooxml_limits(self.0.ooxml_limits);
+        options.one_shot = self.0.one_shot.clone();
         let tolerance = self.0.tolerance.get().cloned();
         // `Docx::edit` only creates an unsigned editor for a removal-
         // authorized state after the leaf has removed the signature parts.
