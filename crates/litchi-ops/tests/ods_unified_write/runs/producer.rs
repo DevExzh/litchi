@@ -26,8 +26,27 @@ fn overrides_and_decorations_move_together() {
         assert_eq!(format["strike"], true);
         assert_eq!(format["underline"], "double");
         assert_eq!(format["size"], "28.35pt");
-        assert_eq!(file.set(PATH,props!{Key::wire("size")=>"28.35pt",Key::wire("strike")=>true,Key::wire("underline")=>"double"}).must().to_bytes().must(),bytes);
-        let off=file.set(PATH,props!{Key::wire("color")=>"#00AA11",Key::wire("strike")=>false,Key::wire("underline")=>"none"}).must();
+        let same = file
+            .set(
+                PATH,
+                props! {
+                    Key::wire("size") => "28.35pt",
+                    Key::wire("strike") => true,
+                    Key::wire("underline") => "double"
+                },
+            )
+            .must();
+        assert_eq!(same.to_bytes().must(), bytes);
+        let off = file
+            .set(
+                PATH,
+                props! {
+                    Key::wire("color") => "#00AA11",
+                    Key::wire("strike") => false,
+                    Key::wire("underline") => "none"
+                },
+            )
+            .must();
         let f = &json(&off, PATH)["format"];
         assert_eq!(f["color"], "#00AA11");
         assert_eq!(f["strike"], false);
@@ -49,7 +68,15 @@ fn overrides_and_decorations_move_together() {
         ] {
             assert!(!style.contains(stale), "{style}");
         }
-        let cleared=file.set(PATH,props!{Key::wire("strike")=>PropValue::Null,Key::wire("underline")=>PropValue::Null}).must();
+        let cleared = file
+            .set(
+                PATH,
+                props! {
+                    Key::wire("strike") => PropValue::Null,
+                    Key::wire("underline") => PropValue::Null
+                },
+            )
+            .must();
         let f = &json(&cleared, PATH)["format"];
         assert!(f["strike"].is_null() && f["underline"].is_null());
     }
@@ -65,7 +92,17 @@ fn script_changes_use_the_requested_format_in_both_orders() {
             assert_eq!(f["size"], size);
             assert_eq!(f["font"], font);
             assert_eq!(f["bold"], false);
-            assert_eq!(file.set(PATH,props!{Key::wire("size")=>size,Key::wire("bold")=>false,Key::wire("font")=>font}).must().to_bytes().must(),bytes);
+            let same = file
+                .set(
+                    PATH,
+                    props! {
+                        Key::wire("size") => size,
+                        Key::wire("bold") => false,
+                        Key::wire("font") => font
+                    },
+                )
+                .must();
+            assert_eq!(same.to_bytes().must(), bytes);
         }
         for bytes in input(attrs, "Latin") {
             let file = open_bytes(bytes).must();
@@ -109,9 +146,10 @@ fn calc_exports_visible_run_properties() {
     use std::{fs, process::Command};
     let styles = r##"<style:style style:name="T" style:family="text"><style:text-properties style:use-window-font-color="true" fo:color="#00aa11" style:text-line-through-type="single" style:text-underline-style="solid" style:text-underline-width="bold" style:font-size-asian="11pt" style:font-size-complex="11pt" style:font-weight-asian="normal" style:font-weight-complex="normal"/></style:style>"##;
     let mut rows = String::from("<table:table-column/>");
-    for word in ["R", "東京", "سلام"] {
+    for word in ["R", "東京", "سلام", "clear"] {
         rows.push_str(&format!(r#"<table:table-row><table:table-cell office:value-type="string"><text:p>q<text:span text:style-name="T">{word}</text:span></text:p></table:table-cell></table:table-row>"#));
     }
+    rows.push_str(r#"<table:table-row><table:table-cell office:value-type="string"><text:p>q<text:span>add</text:span></text:p></table:table-cell></table:table-row>"#);
     for (ext, bytes) in ["ods", "fods"]
         .into_iter()
         .zip(styled_inputs(styles, &rows))
@@ -128,11 +166,36 @@ fn calc_exports_visible_run_properties() {
         };
         let mut file = open_bytes(bytes).must();
         for row in 1..=3 {
-            file=file.set(format!("/S/A{row}/run[2]").as_str(),props!{
-                Key::wire("bold")=>true,Key::wire("italic")=>true,Key::wire("size")=>"20pt",Key::wire("font")=>"DejaVu Sans",
-                Key::wire("color")=>"#00AA11",Key::wire("strike")=>false,Key::wire("underline")=>"none"
-            }).must();
+            let props = props! {
+                Key::wire("bold") => true,
+                Key::wire("italic") => true,
+                Key::wire("size") => "20pt",
+                Key::wire("font") => "DejaVu Sans",
+                Key::wire("color") => "#00AA11",
+                Key::wire("strike") => false,
+                Key::wire("underline") => "none"
+            };
+            file = file.set(format!("/S/A{row}/run[2]").as_str(), props).must();
         }
+        file = file
+            .set(
+                "/S/A4/run[2]",
+                props! {
+                    Key::wire("strike") => PropValue::Null,
+                    Key::wire("underline") => PropValue::Null,
+                    Key::wire("color") => "#00AA11"
+                },
+            )
+            .must();
+        file = file
+            .set(
+                "/S/A5/run[2]",
+                props! {
+                    Key::wire("strike") => true,
+                    Key::wire("underline") => "double"
+                },
+            )
+            .must();
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join(format!("sample.{ext}"));
         fs::write(&input, file.to_bytes().must()).unwrap();
@@ -159,6 +222,11 @@ fn calc_exports_visible_run_properties() {
             assert_eq!(f["font"], "DejaVu Sans");
             assert!(f["strike"].is_null() && f["underline"].is_null(), "{f}");
         }
+        let cleared = &json(&exported, "/S/A4/run[2]")["format"];
+        assert!(cleared["strike"].is_null() && cleared["underline"].is_null());
+        let added = &json(&exported, "/S/A5/run[2]")["format"];
+        assert_eq!(added["strike"], true);
+        assert_eq!(added["underline"], "double");
     }
 }
 
