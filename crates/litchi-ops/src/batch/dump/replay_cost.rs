@@ -13,6 +13,8 @@ const EMPTY_BOOK: usize = 4096;
 const SHEET: usize = 3072;
 /// A cell or row record, or a string's header in the shared table.
 const RECORD: usize = 20;
+/// BIFF object, frame and picture store overhead, excluding variable text and image bytes.
+pub(super) const PICTURE: usize = 1024;
 /// Consecutive values share one native edit up to this much patch data, in
 /// which each text is repeated.
 const RUN: usize = 4 * 1024 * 1024;
@@ -54,6 +56,18 @@ fn cost(item: &BatchItem<'_>) -> Cost {
         .props
         .as_ref()
         .map_or(&[][..], |props| props.as_slice());
+    if item.kind.as_deref() == Some("picture") && item.command.as_str() == "add" {
+        let bytes = props
+            .iter()
+            .find(|(k, _)| k.as_str() == "src")
+            .and_then(|(_, v)| v.as_text())
+            .map_or(0, str::len);
+        return Cost {
+            kind,
+            escaped: bytes,
+            stored: PICTURE + bytes * 3 / 4,
+        };
+    }
     for (key, value) in props {
         kind = match key.as_str() {
             "merge" => Kind::Feature,
@@ -168,8 +182,33 @@ pub(super) fn exceeded(
         .then_some("replay history limit")
 }
 
+/// Reserve space for the existing commands first, including metadata keys.
+/// Picture additions each take an independent pair of workbook snapshots.
+pub(super) fn remaining(
+    items: &[BatchItem<'_>],
+    source: usize,
+    metadata: usize,
+) -> (usize, usize, usize) {
+    let limits = SemanticLimits::default();
+    let (history, size) = estimate(items, source);
+    (
+        limits
+            .max_operations()
+            .saturating_sub(items.len().saturating_add(metadata)),
+        (limits.max_snapshot_bytes() / 4 * 3).saturating_sub(history),
+        // Start with the workbook the existing commands rebuild. Charging the
+        // full source here would count pictures before they have been added.
+        size,
+    )
+}
+
 /// The history charge of all `items`, for a source file of `source` bytes.
 fn snapshot_bytes(items: &[BatchItem<'_>], source: usize) -> usize {
+    estimate(items, source).0
+}
+
+/// Estimated history and resulting workbook size.
+fn estimate(items: &[BatchItem<'_>], source: usize) -> (usize, usize) {
     let mut size = EMPTY_BOOK;
     // The sizes of the workbook at each edit, and all patches.
     let mut sizes = 0_usize;
@@ -206,7 +245,15 @@ fn snapshot_bytes(items: &[BatchItem<'_>], source: usize) -> usize {
         1.0
     };
     // An edit keeps the workbook before and after it.
-    patches.saturating_add((2.0 * ratio * sizes as f64) as usize)
+    let history = patches.saturating_add((2.0 * ratio * sizes as f64) as usize);
+    (
+        history,
+        if source > EMPTY_BOOK {
+            size.min(source)
+        } else {
+            size
+        },
+    )
 }
 
 #[cfg(test)]
@@ -219,6 +266,24 @@ mod tests {
         item.path = Some(path.to_owned().into());
         item.props = Some(Props::new().with(Key::wire(key), value.to_owned()));
         item
+    }
+
+    #[test]
+    fn picture_source_counts_toward_replay_history() {
+        let mut picture = BatchItem::new("add");
+        picture.kind = Some("picture".into());
+        picture.props = Some(
+            Props::new()
+                .with(Key::wire("height"), "5")
+                .with(Key::wire("src"), "a".repeat(40000)),
+        );
+        assert_eq!(cost(&picture).stored, PICTURE + 30000);
+        assert_eq!(remaining(&[], 1 << 20, 0).2, EMPTY_BOOK);
+        assert_eq!(
+            remaining(std::slice::from_ref(&picture), 1 << 20, 0).2,
+            EMPTY_BOOK + PICTURE + 30000
+        );
+        assert!(snapshot_bytes(&[picture], 0) > 60000);
     }
 
     #[test]

@@ -38,6 +38,7 @@ mod index;
 #[cfg(test)]
 mod inheritance_tests;
 mod kept;
+mod links;
 mod names;
 mod numbering;
 pub mod parts;
@@ -57,6 +58,7 @@ pub use edit::table::TableProperty;
 pub(crate) use edit::{BodyEdits, apply as apply_body_edits};
 pub use edit::{Location, NewNode, Placement, admits};
 pub use fields::{TextField, fields, text_fields};
+pub use links::check_href;
 pub use numbering::Numbering;
 pub use parts::{Parts, PartsView};
 pub use properties::{
@@ -200,6 +202,7 @@ pub struct Tree {
     prefixes: Prefixes,
     style_prefixes: Prefixes,
     nodes: Vec<NodeData>,
+    links: std::sync::OnceLock<links::Bindings>,
     numbered: Vec<numbering::Wrapper>,
     list_ids: Vec<(Box<str>, u32)>,
     native_ids: Vec<(Box<str>, u32)>,
@@ -612,6 +615,9 @@ impl<'a> Node<'a> {
     /// The decoded value of `attribute`, when the element carries it.
     #[must_use]
     pub fn attribute(self, attribute: Attribute) -> Option<Cow<'a, str>> {
+        if attribute == Attribute::Href && self.kind() == Kind::Hyperlink {
+            return self.href().map(|(_, value)| xml::unescape(value));
+        }
         let (ns, local) = attribute.qualified(self.kind())?;
         self.raw_attribute(ns, local)
     }
@@ -808,7 +814,11 @@ impl<'a> Style<'a> {
     fn start_tag(self) -> &'a str {
         let (xml, _) = self.source();
         let data = self.data();
-        &xml[data.start as usize..data.open_end as usize]
+        self.source()
+            .1
+            .tags
+            .get(data.start as usize)
+            .unwrap_or(&xml[data.start as usize..data.open_end as usize])
     }
 
     #[inline(never)]
@@ -899,7 +909,15 @@ impl<'a> Style<'a> {
 
     fn property_tag(self, range: Option<&Range<u32>>) -> Option<(&'a str, &'a Prefixes)> {
         let (xml, prefixes) = self.source();
-        range.map(|range| (&xml[range.start as usize..range.end as usize], prefixes))
+        range.map(|range| {
+            (
+                prefixes
+                    .tags
+                    .get(range.start as usize)
+                    .unwrap_or(&xml[range.start as usize..range.end as usize]),
+                prefixes,
+            )
+        })
     }
 
     /// The `style:text-properties` the declaration sets.

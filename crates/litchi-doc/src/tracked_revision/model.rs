@@ -104,7 +104,7 @@ impl PapxTableState {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct PapxRun {
+pub(crate) struct PapxRun {
     pub(super) start: u32,
     pub(super) end: u32,
     pub(super) grpprl: Vec<u8>,

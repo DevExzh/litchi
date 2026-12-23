@@ -107,7 +107,11 @@ impl BodyEdits {
                 }
                 u
             },
-            (NamedStyleEdit::Set(u), Some(_)) => u,
+            (NamedStyleEdit::Set(u), Some(style)) => {
+                p.tags
+                    .check(style.data().start as usize, style.data().end as usize)?;
+                u
+            },
             (NamedStyleEdit::Remove, Some(style)) => {
                 if referenced(body.content, family, name, None)?
                     || referenced(body.styles, family, name, Some(style.data().start as usize))?
@@ -250,7 +254,10 @@ impl BodyEdits {
                     }
                     changes.push((ns, key, Some(value)));
                 }
-                let tag = &body.styles[range.clone()];
+                let tag = p
+                    .tags
+                    .get(range.start)
+                    .unwrap_or(&body.styles[range.clone()]);
                 let mut bytes = if local == "paragraph-properties" {
                     super::edges::rewrite(tag, p, changes)
                 } else {

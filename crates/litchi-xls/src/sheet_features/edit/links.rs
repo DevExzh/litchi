@@ -11,6 +11,46 @@ fn invalid(message: &'static str) -> Error {
     refused(RefusalKind::InvalidValue, message)
 }
 
+fn validate_link_text(value: &str) -> Result<()> {
+    if value.chars().any(char::is_control)
+        || value.trim() != value
+        || value.encode_utf16().count() > 2048
+    {
+        return Err(invalid(
+            "the link contains control characters, outer whitespace or exceeds 2048 UTF-16 units",
+        ));
+    }
+    Ok(())
+}
+
+impl super::super::PictureFormat {
+    /// Check a new external click target without resolving it.
+    ///
+    /// # Errors
+    /// Refuses internal destinations, unsafe schemes and invalid hyperlink text.
+    pub fn validate_hyperlink(value: &str) -> Result<()> {
+        validate_link_text(value)?;
+        if value.starts_with('#') || (!value.contains(':') && value.contains('!')) {
+            return Err(refused(
+                RefusalKind::UnsupportedProperty,
+                "a picture hyperlink needs an external target",
+            ));
+        }
+        if value.contains(['\u{fffe}', '\u{ffff}'])
+            || value.split_once(':').is_some_and(|(scheme, _)| {
+                ["javascript", "vbscript", "data", "file"]
+                    .iter()
+                    .any(|s| scheme.eq_ignore_ascii_case(s))
+            })
+        {
+            return Err(invalid(
+                "the picture link contains an invalid character or disallowed scheme",
+            ));
+        }
+        Ok(())
+    }
+}
+
 fn ambiguous() -> Error {
     refused(
         RefusalKind::UnsupportedTarget,
@@ -141,14 +181,7 @@ impl Edit {
                 self.replace(&layout, slot.start, slot.end, &[])?;
             }
         } else if let Some(value) = target.filter(|s| Some(*s) != address.as_deref()) {
-            if value.chars().any(char::is_control)
-                || value.trim() != value
-                || value.encode_utf16().count() > 2048
-            {
-                return Err(invalid(
-                    "the link contains control characters, outer whitespace or exceeds 2048 UTF-16 units",
-                ));
-            }
+            validate_link_text(value)?;
             let (url, location) =
                 if let Some(place) = value.strip_prefix('#').filter(|p| !p.is_empty()) {
                     (None, Some(place))

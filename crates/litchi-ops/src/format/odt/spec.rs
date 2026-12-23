@@ -22,7 +22,12 @@ pub enum Kind {
     /// The document root (`/`). Document properties also appear at
     /// `/metadata`. The original author falls back to the last editor
     /// when `meta:initial-creator` is absent. Dates and the
-    /// editing cycle count are read-only.
+    /// editing cycle count are read-only. Page settings address the first
+    /// master page in declaration order. Changing its layout affects every
+    /// master using that layout and all paragraphs using those masters.
+    /// Changing orientation rotates dimensions unless supplied explicitly.
+    /// Missing dimensions use A4. A body `text:section` has independent
+    /// margins and columns. Explicit column widths are preserved.
     Document,
     /// The text body (`/body`, `office:text`).
     Body,
@@ -308,7 +313,7 @@ const fn read(name: &'static str, ty: ValueType) -> PropSpec {
     prop(name, ty, true, false, false)
 }
 
-const fn write(name: &'static str, ty: ValueType) -> PropSpec {
+pub(super) const fn write(name: &'static str, ty: ValueType) -> PropSpec {
     prop(name, ty, true, true, false)
 }
 
