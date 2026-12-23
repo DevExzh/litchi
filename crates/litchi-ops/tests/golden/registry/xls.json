@@ -2420,6 +2420,10 @@
         },
         "alt": {
           "type": "string",
+          "aliases": [
+            "alttext",
+            "description"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -2444,8 +2448,9 @@
         },
         "hyperlink": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "x": {
@@ -2504,6 +2509,10 @@
         },
         "src": {
           "type": "string",
+          "aliases": [
+            "image",
+            "path"
+          ],
           "add": true,
           "set": true,
           "get": false
@@ -2534,14 +2543,12 @@
         },
         "crop": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "XLS drawing effects, crops and gradient fills",
-            "reason": "the XLS drawing editor authors solid fills, outlines, text, names and transforms; effects, crops, transparency and gradient fills are not authored"
-          }
+          "aliases": [
+            "srcRect"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
         },
         "opacity": {
           "type": "string",
@@ -2550,9 +2557,45 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "XLS drawing effects, crops and gradient fills",
-            "reason": "the XLS drawing editor authors solid fills, outlines, text, names and transforms; effects, crops, transparency and gradient fills are not authored"
+            "followUp": "picture alpha",
+            "reason": "OfficeArt fillOpacity applies to the background fill. Picture transparency requires image alpha."
           }
+        },
+        "cropLeft": {
+          "type": "number",
+          "aliases": [
+            "crop.l"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropTop": {
+          "type": "number",
+          "aliases": [
+            "crop.t"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropRight": {
+          "type": "number",
+          "aliases": [
+            "crop.r"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropBottom": {
+          "type": "number",
+          "aliases": [
+            "crop.b"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
         },
         "shadow": {
           "type": "string",
@@ -2561,8 +2604,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "XLS drawing effects, crops and gradient fills",
-            "reason": "the XLS drawing editor authors solid fills, outlines, text, names and transforms; effects, crops, transparency and gradient fills are not authored"
+            "followUp": "XLS picture effects",
+            "reason": "the XLS picture editor cannot write this effect"
           }
         },
         "glow": {
@@ -2572,8 +2615,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "XLS drawing effects, crops and gradient fills",
-            "reason": "the XLS drawing editor authors solid fills, outlines, text, names and transforms; effects, crops, transparency and gradient fills are not authored"
+            "followUp": "XLS picture effects",
+            "reason": "the XLS picture editor cannot write this effect"
           }
         },
         "reflection": {
@@ -2583,8 +2626,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "XLS drawing effects, crops and gradient fills",
-            "reason": "the XLS drawing editor authors solid fills, outlines, text, names and transforms; effects, crops, transparency and gradient fills are not authored"
+            "followUp": "XLS picture effects",
+            "reason": "the XLS picture editor cannot write this effect"
           }
         },
         "softEdge": {
@@ -2594,8 +2637,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "XLS drawing effects, crops and gradient fills",
-            "reason": "the XLS drawing editor authors solid fills, outlines, text, names and transforms; effects, crops, transparency and gradient fills are not authored"
+            "followUp": "XLS picture effects",
+            "reason": "the XLS picture editor cannot write this effect"
           }
         }
       },

@@ -462,16 +462,16 @@ pub const CRITERIA0: PropKey<Text> = PropKey::new("criteria0");
 /// `crop` (string): picture in docx, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const CROP: PropKey<Text> = PropKey::new("crop");
 
-/// `cropBottom` (number | string): picture in docx, ppt, pptx, xlsx.
+/// `cropBottom` (number | string): picture in docx, ppt, pptx, xls, xlsx.
 pub const CROP_BOTTOM: PropKey<f64> = PropKey::new("cropBottom");
 
-/// `cropLeft` (number | string): picture in docx, ppt, pptx, xlsx.
+/// `cropLeft` (number | string): picture in docx, ppt, pptx, xls, xlsx.
 pub const CROP_LEFT: PropKey<f64> = PropKey::new("cropLeft");
 
-/// `cropRight` (number | string): picture in docx, ppt, pptx, xlsx.
+/// `cropRight` (number | string): picture in docx, ppt, pptx, xls, xlsx.
 pub const CROP_RIGHT: PropKey<f64> = PropKey::new("cropRight");
 
-/// `cropTop` (number | string): picture in docx, ppt, pptx, xlsx.
+/// `cropTop` (number | string): picture in docx, ppt, pptx, xls, xlsx.
 pub const CROP_TOP: PropKey<f64> = PropKey::new("cropTop");
 
 /// `crossBetween` (string): chart in docx, pptx, xlsb, xlsx.
@@ -7355,19 +7355,19 @@ pub mod picture {
     pub const CROP: PropKey<Text> = PropKey::new("crop");
 
     /// `cropBottom` (number | string), scoped to the `picture` element.
-    /// Declared by docx, ppt, pptx, xlsx.
+    /// Declared by docx, ppt, pptx, xls, xlsx.
     pub const CROP_BOTTOM: PropKey<f64> = PropKey::new("cropBottom");
 
     /// `cropLeft` (number | string), scoped to the `picture` element.
-    /// Declared by docx, ppt, pptx, xlsx.
+    /// Declared by docx, ppt, pptx, xls, xlsx.
     pub const CROP_LEFT: PropKey<f64> = PropKey::new("cropLeft");
 
     /// `cropRight` (number | string), scoped to the `picture` element.
-    /// Declared by docx, ppt, pptx, xlsx.
+    /// Declared by docx, ppt, pptx, xls, xlsx.
     pub const CROP_RIGHT: PropKey<f64> = PropKey::new("cropRight");
 
     /// `cropTop` (number | string), scoped to the `picture` element.
-    /// Declared by docx, ppt, pptx, xlsx.
+    /// Declared by docx, ppt, pptx, xls, xlsx.
     pub const CROP_TOP: PropKey<f64> = PropKey::new("cropTop");
 
     /// `decorative` (bool), scoped to the `picture` element.

@@ -62,7 +62,7 @@ mod nav;
 mod node;
 pub(crate) mod owner;
 mod runs;
-pub(crate) use features::CHART_TABLE;
+pub(crate) use features::{CHART_TABLE, PICTURE_TABLE, picture_props};
 pub(crate) use runs::TABLE as RUN_WRITE_TABLE;
 mod spec;
 mod structure;

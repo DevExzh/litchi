@@ -81,6 +81,7 @@ pub(crate) enum Data {
     Comment(Note),
     Hyperlink(Box<litchi_xls::hyperlinks::Hyperlink>),
     Drawing(Box<sf::Drawing>),
+    Picture(Box<sf::PictureFrame>),
     Cf(Box<ConditionalFormat>),
     Validation(Box<Validation>, Option<Box<[String]>>),
     Autofilter(AutoFilter),
@@ -163,6 +164,7 @@ impl Feature {
                     .or_else(|| link.location())
                     .unwrap_or(""),
             ),
+            Data::Picture(frame) => Cow::Borrowed(frame.drawing.description.as_deref()?),
             Data::Drawing(drawing) => match drawing.kind {
                 DrawingKind::Shape => Cow::Borrowed(drawing.text.as_deref()?),
                 DrawingKind::Picture => Cow::Borrowed(drawing.description.as_deref()?),
@@ -185,6 +187,7 @@ impl Feature {
                 Cow::Owned(format!("{}: {}", note.reference.as_str(), note.text))
             },
             Data::Hyperlink(link) => Cow::Owned(link_reference(link)),
+            Data::Picture(frame) => Cow::Borrowed(frame.drawing.name.as_deref()?),
             Data::Drawing(drawing) => Cow::Borrowed(drawing.name.as_deref()?),
             Data::Cf(cf) => Cow::Owned(format!("{} {}", rule_type(cf), ranges(&cf.ranges))),
             Data::Validation(validation, _) => Cow::Owned(ranges(&validation.ranges)),
@@ -225,10 +228,8 @@ impl Feature {
                 key => comment_value(note, key),
             },
             Data::Hyperlink(link) => hyperlink_value(link, *HYPERLINK_KEYS.get(index)?),
-            Data::Drawing(drawing) => match self.kind {
-                Kind::Picture => picture_value(drawing, *PICTURE_KEYS.get(index)?),
-                _ => shape_value(drawing, *SHAPE_KEYS.get(index)?),
-            },
+            Data::Picture(frame) => picture_value(frame, *PICTURE_KEYS.get(index)?),
+            Data::Drawing(drawing) => shape_value(drawing, *SHAPE_KEYS.get(index)?),
             Data::Cf(cf) => cf_value(cf, *CF_KEYS.get(index)?),
             Data::Validation(validation, items) => {
                 validation_value(validation, items.as_deref(), *VALIDATION_KEYS.get(index)?)
@@ -369,6 +370,19 @@ pub(super) fn list_handle(
     if !handle.is_grid() {
         return Ok(Vec::new());
     }
+    if kind == Kind::Picture {
+        let reader = file.owner().sheet_feature_reader()?;
+        return Ok(reader
+            .picture_frames(handle.position(), reader.pictures()?.as_ref())?
+            .into_iter()
+            .enumerate()
+            .map(|(index, frame)| Feature {
+                kind,
+                index: u32::try_from(index).unwrap_or(u32::MAX),
+                data: Data::Picture(Box::new(frame)),
+            })
+            .collect());
+    }
     if kind == Kind::Equation {
         let equations = file.owner().equations(handle.position())?;
         return Ok(equations
@@ -420,12 +434,8 @@ pub(super) fn project(features: sf::Features, kind: Kind) -> Vec<Feature> {
             .into_iter()
             .map(Data::Comment)
             .collect(),
-        Kind::Picture | Kind::Shape => {
-            let wanted = if kind == Kind::Picture {
-                DrawingKind::Picture
-            } else {
-                DrawingKind::Shape
-            };
+        Kind::Shape => {
+            let wanted = DrawingKind::Shape;
             features
                 .drawings
                 .into_iter()
@@ -649,15 +659,17 @@ static SHAPE_VALIGN_GAP: GapSpec = text_gap("valign");
 static SHAPE_MARGIN_GAP: GapSpec = text_gap("margin");
 
 macro_rules! keyed {
-    ($key:ident, $setter:ty, $table:ident, $props:ident, $keys:ident, [$($entry:expr => $variant:ident),+ $(,)?], [$($alias:expr),* $(,)?]) => {
-        pub(crate) const $table: Table<
+    (static $key:ident, $($fields:tt)*) => { keyed!(@table static $key, $($fields)*); };
+    ($key:ident, $($fields:tt)*) => { keyed!(@table const $key, $($fields)*); };
+    (@table $storage:ident $key:ident, $setter:ty, $table:ident, $props:ident, $keys:ident, [$($entry:expr => $variant:ident),+ $(,)?], [$($alias:expr),* $(,)?]) => {
+        pub(crate) $storage $table: Table<
             $setter,
             { <[&str]>::len(&[$(stringify!($variant)),+]) },
             { <[&str]>::len(&[$(stringify!($alias)),*]) },
         > =
             Table::new([$($entry),+], [$($alias),*]);
-        pub(crate) const $props: &[PropSpec] = &$table.readable();
-        pub(super) const $keys: &[$key] = &[$($key::$variant),+];
+        pub(crate) $storage $props: &[PropSpec] = &$table.readable();
+        pub(super) $storage $keys: &[$key] = &[$($key::$variant),+];
     };
 }
 
@@ -778,8 +790,8 @@ fn hyperlink_value(
 }
 
 mod picture;
-pub(crate) use picture::{PICTURE_PROPS, PICTURE_TABLE, PictureKey};
 use picture::{PICTURE_KEYS, picture_value};
+pub(crate) use picture::{PICTURE_PROPS, PICTURE_TABLE, PictureKey, picture_props};
 
 /// Shape keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

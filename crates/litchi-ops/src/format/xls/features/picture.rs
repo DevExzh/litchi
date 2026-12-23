@@ -2,7 +2,8 @@
 
 use super::{
     Access, BOOL, GapSpec, INT, NUMBER, PropSpec, SCALAR, TEXT, Table, Value, alias, anchor_mode,
-    clearable, effect_gap, entry, flip, geometry, int, read, rotation, sf, text, write_only, xls_gap,
+    clearable, effect_gap, entry, flip, geometry, int, owned, read, rotation, sf, text, write_only,
+    xls_gap,
 };
 
 static PICTURE_TITLE_GAP: GapSpec = xls_gap(
@@ -11,12 +12,25 @@ static PICTURE_TITLE_GAP: GapSpec = xls_gap(
     "wontfix (format)",
     "a legacy OfficeArt picture has a name and alternative text but no title",
 );
-static PICTURE_CROP_GAP: GapSpec = effect_gap("picture", "crop");
-static PICTURE_OPACITY_GAP: GapSpec = effect_gap("picture", "opacity");
-static PICTURE_SHADOW_GAP: GapSpec = effect_gap("picture", "shadow");
-static PICTURE_GLOW_GAP: GapSpec = effect_gap("picture", "glow");
-static PICTURE_REFLECTION_GAP: GapSpec = effect_gap("picture", "reflection");
-static PICTURE_SOFT_EDGE_GAP: GapSpec = effect_gap("picture", "softEdge");
+static PICTURE_OPACITY_GAP: GapSpec = xls_gap(
+    "picture",
+    "opacity",
+    "picture alpha",
+    "OfficeArt fillOpacity applies to the background fill. Picture transparency requires image alpha.",
+);
+const fn picture_effect(key: &'static str) -> GapSpec {
+    GapSpec {
+        follow_up: "XLS picture effects",
+        reason: "the XLS picture editor cannot write this effect",
+        ..effect_gap("picture", key)
+    }
+}
+
+static PICTURE_SHADOW_GAP: GapSpec = picture_effect("shadow");
+static PICTURE_GLOW_GAP: GapSpec = picture_effect("glow");
+static PICTURE_REFLECTION_GAP: GapSpec = picture_effect("reflection");
+static PICTURE_SOFT_EDGE_GAP: GapSpec = picture_effect("softEdge");
+
 /// Picture keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PictureKey {
@@ -25,6 +39,11 @@ pub(crate) enum PictureKey {
     Title,
     Decorative,
     Hyperlink,
+    Crop,
+    CropLeft,
+    CropTop,
+    CropRight,
+    CropBottom,
     X,
     Y,
     Width,
@@ -42,12 +61,12 @@ pub(crate) enum PictureKey {
     Pending,
 }
 
-keyed!(PictureKey, PictureKey, PICTURE_TABLE, PICTURE_PROPS, PICTURE_KEYS, [
+keyed!(static PictureKey, PictureKey, PICTURE_TABLE, _PICTURE_INPUT, PICTURE_KEYS, [
     entry(read("name", TEXT), Access::SetAndAdd(PictureKey::Name)) => Name,
     clearable(read("alt", TEXT), Access::SetAndAdd(PictureKey::Alt)) => Alt,
     entry(write_only("title", TEXT), Access::Gap(&PICTURE_TITLE_GAP)) => Title,
     entry(read("decorative", BOOL), Access::ReadOnly) => Decorative,
-    entry(read("hyperlink", TEXT), Access::ReadOnly) => Hyperlink,
+    clearable(read("hyperlink", TEXT), Access::SetAndAdd(PictureKey::Hyperlink)) => Hyperlink,
     entry(read("x", SCALAR), Access::SetAndAdd(PictureKey::X)) => X,
     entry(read("y", SCALAR), Access::SetAndAdd(PictureKey::Y)) => Y,
     entry(read("width", SCALAR), Access::SetAndAdd(PictureKey::Width)) => Width,
@@ -62,8 +81,12 @@ keyed!(PictureKey, PictureKey, PICTURE_TABLE, PICTURE_PROPS, PICTURE_KEYS, [
     entry(write_only("flipH", BOOL), Access::SetAndAdd(PictureKey::FlipH)) => FlipH,
     entry(write_only("flipV", BOOL), Access::SetAndAdd(PictureKey::FlipV)) => FlipV,
     entry(write_only("flipBoth", BOOL), Access::SetAndAdd(PictureKey::FlipBoth)) => FlipBoth,
-    entry(write_only("crop", TEXT), Access::Gap(&PICTURE_CROP_GAP)) => Pending,
+    entry(read("crop", TEXT), Access::SetAndAdd(PictureKey::Crop)) => Crop,
     entry(write_only("opacity", TEXT), Access::Gap(&PICTURE_OPACITY_GAP)) => Pending,
+    entry(read("cropLeft", TEXT), Access::SetAndAdd(PictureKey::CropLeft)) => CropLeft,
+    entry(read("cropTop", TEXT), Access::SetAndAdd(PictureKey::CropTop)) => CropTop,
+    entry(read("cropRight", TEXT), Access::SetAndAdd(PictureKey::CropRight)) => CropRight,
+    entry(read("cropBottom", TEXT), Access::SetAndAdd(PictureKey::CropBottom)) => CropBottom,
     entry(write_only("shadow", TEXT), Access::Gap(&PICTURE_SHADOW_GAP)) => Pending,
     entry(write_only("glow", TEXT), Access::Gap(&PICTURE_GLOW_GAP)) => Pending,
     entry(write_only("reflection", TEXT), Access::Gap(&PICTURE_REFLECTION_GAP)) => Pending,
@@ -73,10 +96,71 @@ keyed!(PictureKey, PictureKey, PICTURE_TABLE, PICTURE_PROPS, PICTURE_KEYS, [
     alias("description", 1),
     alias("image", 14),
     alias("path", 14),
+    alias("srcRect", 19),
+    alias("crop.l", 21),
+    alias("crop.t", 22),
+    alias("crop.r", 23),
+    alias("crop.b", 24),
 ]);
 
-pub(super) fn picture_value(drawing: &sf::Drawing, key: PictureKey) -> Option<Value<'_>> {
+// Set accepts percentages. Get and query use numeric edge percentages.
+pub(crate) static PICTURE_PROPS: &[PropSpec] = &{
+    let mut props = PICTURE_TABLE.readable();
+    let mut i = 0;
+    while i < props.len() {
+        if PICTURE_KEYS[i].side().is_some() {
+            props[i].ty = NUMBER;
+        }
+        i += 1;
+    }
+    props
+};
+
+impl PictureKey {
+    pub(in crate::format::xls) const fn side(self) -> Option<usize> {
+        match self {
+            Self::CropLeft => Some(0),
+            Self::CropTop => Some(1),
+            Self::CropRight => Some(2),
+            Self::CropBottom => Some(3),
+            _ => None,
+        }
+    }
+
+    pub(in crate::format::xls) fn formatting(self) -> bool {
+        self.side().is_some() || matches!(self, Self::Crop | Self::Hyperlink)
+    }
+}
+
+pub(super) fn picture_value(frame: &sf::PictureFrame, key: PictureKey) -> Option<Value<'_>> {
+    let drawing = &frame.drawing;
+    let format = &frame.format;
+    // Prefer whole percentages and hundredths when they round back to
+    // exactly the stored value. Thousandths resolve every 16.16 step.
+    let percent = |n: Option<i32>| {
+        let n = f64::from(n.unwrap_or(0));
+        let value = n * 100.0 / 65536.0;
+        let short = (value * 100.0).round() / 100.0;
+        if (short * 65536.0 / 100.0).round() == n {
+            short
+        } else {
+            (value * 1000.0).round() / 1000.0
+        }
+    };
+    let crop = || {
+        format
+            .crop
+            .iter()
+            .any(Option::is_some)
+            .then(|| format.crop.map(percent))
+    };
     match key {
+        PictureKey::Crop => Some(owned(crop()?.map(|v| v.to_string()).join(","))),
+        PictureKey::CropLeft
+        | PictureKey::CropTop
+        | PictureKey::CropRight
+        | PictureKey::CropBottom => Value::number(crop()?[key.side()?]),
+        PictureKey::Hyperlink => format.hyperlink.as_deref().map(text),
         PictureKey::Name => drawing.name.as_deref().map(text),
         PictureKey::Alt => drawing.description.as_deref().map(text),
         PictureKey::X => geometry(drawing, 0),
@@ -90,7 +174,6 @@ pub(super) fn picture_value(drawing: &sf::Drawing, key: PictureKey) -> Option<Va
         PictureKey::FileSize => drawing.image.map(|(_, size)| int(size)),
         PictureKey::Title
         | PictureKey::Decorative
-        | PictureKey::Hyperlink
         | PictureKey::Src
         | PictureKey::Anchor
         | PictureKey::FlipH
@@ -98,4 +181,37 @@ pub(super) fn picture_value(drawing: &sf::Drawing, key: PictureKey) -> Option<Va
         | PictureKey::FlipBoth
         | PictureKey::Pending => None,
     }
+}
+
+pub(crate) fn picture_props(frame: &sf::PictureFrame) -> Option<crate::Props<'static>> {
+    let drawing = &frame.drawing;
+    let anchor = drawing.anchor?;
+    if anchor.top_left().column() >= anchor.bottom_right().column()
+        || anchor.top_left().row() >= anchor.bottom_right().row()
+        || drawing.rotation.abs() > 3600.0
+    {
+        return None;
+    }
+    let [l, t, r, b] = frame.format.crop.map(|v| i64::from(v.unwrap_or(0)));
+    if l + r >= 65536 || t + b >= 65536 {
+        return None;
+    }
+    let mut props = crate::Props::new();
+    let mut size = 0;
+    for (&key, spec) in PICTURE_KEYS.iter().zip(PICTURE_PROPS) {
+        if spec.access.add
+            && key.side().is_none()
+            && let Some(value) = picture_value(frame, key)
+        {
+            let value = value.to_string();
+            size += value.len();
+            props.push(crate::Key::wire(spec.name), value);
+        }
+    }
+    // Leave room for the anchor, OfficeArt descriptors and the IHlink
+    // wrapper in the first 8224-byte worksheet drawing record.
+    if size > 3800 {
+        return None;
+    }
+    super::super::feature_write::picture::replayable(&props).then_some(props)
 }
