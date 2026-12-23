@@ -2,12 +2,13 @@
 use litchi_rtf::edit::SectionValue;
 use litchi_rtf::{
     PageNumberFormat as Format, PageOrientation, SectionBreakType,
-    SectionLineNumberRestart as Restart, SectionProperties, TextDirection, VerticalAlignment,
+    SectionLineNumberRestart as Restart, TextDirection, VerticalAlignment,
 };
 
+use super::super::update::unsupported;
 use super::{
-    Code, Commit, Error, FileFormat, Path, Props, Result, Rtf, SemanticLimits, boolean, integer,
-    invalid, spec, token, twips,
+    Code, Commit, Error, Path, Props, Result, Rtf, SemanticLimits, boolean, integer, invalid, spec,
+    token, twips,
 };
 use crate::format::rtf::parts::page_number_format;
 
@@ -34,20 +35,20 @@ fn resolve(name: &str) -> Option<usize> {
 
 pub(super) fn section_values(
     props: &Props<'_>,
-    old: &SectionProperties,
+    package: &litchi_rtf::Package,
+    index: usize,
 ) -> Result<Vec<SectionValue>> {
+    let old = &package.sections()[index].properties;
     let specs = spec::SECTION_PROPS;
     let mut values = Vec::new();
     let mut seen = 0u32;
-    let mut line_restart = false;
+    let mut line_restart = None;
     for (name, value) in props.iter() {
         let i = resolve(name.as_str()).ok_or_else(|| {
-            Error::new(
-                Code::UnsupportedProperty,
+            unsupported(
+                name.as_str(),
                 "the requested RTF section property is not writable",
             )
-            .with_property_wire(name.as_str().to_owned())
-            .with_format(FileFormat::Rtf)
         })?;
         let key = specs[i].name;
         let bad = || invalid(key, "invalid or repeated RTF section setting");
@@ -57,7 +58,7 @@ pub(super) fn section_values(
         seen |= 1 << i;
         let n = || integer(specs, key, value);
         let count = || u16::try_from(n()?).map_err(|_| bad());
-        values.push(match i {
+        let setting = match i {
             15 => {
                 let s = value.as_text().ok_or_else(bad)?;
                 if page_number_format(old.page_number_format).eq_ignore_ascii_case(s) {
@@ -118,7 +119,7 @@ pub(super) fn section_values(
                     "restartPage" => Restart::Page,
                     _ => Restart::Continuous,
                 };
-                line_restart = true;
+                line_restart = Some(name.as_str());
                 if old.line_numbering.restart == Some(r) {
                     continue;
                 }
@@ -193,7 +194,11 @@ pub(super) fn section_values(
             _ => {
                 return Err(invalid(key, "the RTF section property is not writable"));
             },
-        });
+        };
+        setting
+            .check_inheritance(package, index)
+            .map_err(|reason| unsupported(name.as_str(), reason))?;
+        values.push(setting);
     }
     if seen == 0 {
         return Err(Error::new(
@@ -203,8 +208,15 @@ pub(super) fn section_values(
     }
     // A restart needs an interval. Resolve it after the whole call so an
     // explicit count wins regardless of key order.
-    if line_restart && old.line_numbering.increment.is_none() && seen & (1 << 20) == 0 {
-        values.push(SectionValue::LineCount(1));
+    if let Some(name) = line_restart
+        && old.line_numbering.increment.is_none()
+        && seen & (1 << 20) == 0
+    {
+        let setting = SectionValue::LineCount(1);
+        setting
+            .check_inheritance(package, index)
+            .map_err(|reason| unsupported(name, reason))?;
+        values.push(setting);
     }
     Ok(values)
 }
@@ -252,7 +264,7 @@ impl Batch {
         {
             return Ok(None);
         }
-        let values = section_values(props, &file.0.package.sections()[index].properties)?;
+        let values = section_values(props, &file.0.package, index)?;
         let changed = !values.is_empty();
         self.seen[index] = true;
         if changed {

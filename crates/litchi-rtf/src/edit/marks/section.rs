@@ -59,6 +59,53 @@ pub enum SectionValue {
 }
 
 impl SectionValue {
+    /// Check whether this setting would also affect the next section.
+    ///
+    /// # Errors
+    /// Returns the reason when the next section would inherit the change.
+    pub fn check_inheritance(self, package: &Package, index: usize) -> Result<(), &'static str> {
+        use crate::model::provenance::section as field;
+        let Some(&mask) = package
+            .model()
+            .text_provenance()
+            .section_inheritance
+            .get(index)
+        else {
+            return Ok(());
+        };
+        let changed = match self {
+            Self::PageStart(n) => {
+                let Some(section) = package.sections().get(index) else {
+                    return Ok(());
+                };
+                let old = &section.properties;
+                let start = if old.page_number_start == n {
+                    0
+                } else {
+                    field::START
+                };
+                if old.page_number_restart == Some(PageNumberRestart::Restart) {
+                    start
+                } else {
+                    start | field::RESTART
+                }
+            },
+            Self::PageFormat(_) => field::FORMAT,
+            Self::Direction(_) => field::DIRECTION,
+            Self::LineRestart(_) => field::LINE_MODE,
+            Self::LineCount(_) => field::INTERVAL,
+            Self::LineDistance(_) => field::DISTANCE,
+            Self::FirstTray(_) => field::FIRST_TRAY,
+            Self::OtherTray(_) => field::OTHER_TRAY,
+            _ => 0,
+        };
+        if mask & changed != 0 {
+            Err(INHERITED)
+        } else {
+            Ok(())
+        }
+    }
+
     pub(super) fn validate(self) -> Result<(), Error> {
         let twips = |value: i32, nonnegative: bool| {
             if (nonnegative && value < 0) || !(-31_680 * 5..=31_680 * 5).contains(&value) {
@@ -251,9 +298,7 @@ fn section_control(value: SectionValue) -> (String, &'static [&'static [u8]]) {
     (control, family)
 }
 
-const INHERITED: Error = Error::unsupported_source(
-    r"the next RTF section inherits this setting. Add \sectd after its \sect, then edit both sections",
-);
+const INHERITED: &str = r"the next RTF section inherits this setting. Add \sectd after its \sect, then edit both sections";
 
 /// The splices of a section's page-setup edit, inside the section's source
 /// region: an existing control of each value's family is replaced (the
@@ -282,7 +327,7 @@ pub(super) fn section_splices(
             )
         })
     {
-        return Err(INHERITED);
+        return Err(Error::unsupported_source(INHERITED));
     }
     let bytes = source.bytes();
     let mut controls = Vec::new();
@@ -478,7 +523,7 @@ pub(super) fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> R
                 }
             }
             let error = if previous.is_some() && last_update == previous {
-                INHERITED
+                Error::unsupported_source(INHERITED)
             } else {
                 Error::unsupported_source("an RTF section does not read back as staged")
             };

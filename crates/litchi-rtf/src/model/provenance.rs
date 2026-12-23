@@ -12,6 +12,8 @@
 
 use std::ops::Range;
 
+pub(crate) mod section;
+
 /// Source bytes that produced one retained destination text story.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct StorySource {
@@ -46,6 +48,7 @@ pub(crate) struct TextProvenance {
     /// Explicit horizontal margin controls, independently of parser defaults.
     pub(crate) document_margins: u8,
     pub(crate) section_geometry: Vec<u8>,
+    pub(crate) section_inheritance: Vec<u16>,
     cells: Vec<(CellKey, StorySource)>,
     header_footer_paragraphs: Vec<(StoryParagraphKey, StorySource)>,
     notes: Vec<(usize, StorySource)>,

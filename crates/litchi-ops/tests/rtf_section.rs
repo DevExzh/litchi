@@ -230,11 +230,7 @@ fn an_implicit_following_section_cannot_inherit_an_edit() {
             error.message().contains(r"Add \sectd after its \sect"),
             "{error}"
         );
-        assert_eq!(
-            error.code(),
-            litchi_ops::Code::UnsupportedCapability,
-            "{key}"
-        );
+        assert_eq!(error.code(), litchi_ops::Code::UnsupportedProperty, "{key}");
     }
     assert_eq!(file.to_bytes().unwrap(), bytes);
 }

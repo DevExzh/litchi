@@ -397,8 +397,7 @@ pub(super) fn set(
             let mut plans = Vec::new();
             for target in targets {
                 if let Target::Section(index) = target {
-                    let values =
-                        section_values(props, &file.0.package.sections()[*index].properties)?;
+                    let values = section_values(props, &file.0.package, *index)?;
                     if !values.is_empty() {
                         plans.push((*index, values));
                     }
