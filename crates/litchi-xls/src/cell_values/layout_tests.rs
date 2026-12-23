@@ -172,3 +172,57 @@ fn layout_composes_with_cells_but_not_axis_shifts() {
     );
     assert!(edit.layout_changes.is_empty());
 }
+
+#[test]
+fn outlines_recompute_both_gutters_after_splitting_and_lowering() {
+    fn gutters(book: &Snapshot) -> [u8; 4] {
+        let edit = book.edit();
+        let bytes = edit.sheet_stream(0).unwrap();
+        let record = Records::new(bytes, litchi_biff::Limits::default())
+            .unwrap()
+            .map(|r| r.unwrap())
+            .find(|r| r.kind().get() == 0x0080)
+            .unwrap();
+        record.payload()[4..8].try_into().unwrap()
+    }
+    let source = Snapshot::from_bytes(fixture(), Limits::default()).unwrap();
+    let data = Selector::Name("Data");
+    let mut edit = source.edit();
+    assert!(edit.set_column_outline(data, 0, Some(8), None).is_err());
+    edit.set_row_outline(data, 2, Some(7), Some(true)).unwrap();
+    edit.set_row_outline(data, 0, Some(1), None).unwrap();
+    edit.set_column_outline(data, 2, Some(4), Some(true))
+        .unwrap();
+    let (target, patch) = edit.commit().unwrap().into_parts();
+    assert_eq!(gutters(&target), [8, 0, 5, 0]);
+    assert_eq!(cells(&target), cells(&source));
+    assert_eq!(row(&target, 2), row(&source, 2));
+    let reader = reader(&target);
+    let sheet = reader.xls_worksheet(0).unwrap();
+    assert!(sheet.row_layout(2).unwrap().is_collapsed());
+    for col in 1..=3 {
+        let layout = sheet.column_layout(col).unwrap();
+        assert_eq!(layout.outline_level(), if col == 2 { 4 } else { 0 });
+        assert_eq!(layout.is_collapsed(), col == 2);
+        assert_eq!(column(&target, col), column(&source, col));
+    }
+    assert_eq!(
+        patch.inverse().apply(&target).unwrap().bytes(),
+        source.bytes()
+    );
+    assert_eq!(
+        patch
+            .semantic()
+            .apply(&source)
+            .unwrap()
+            .into_parts()
+            .0
+            .bytes(),
+        target.bytes()
+    );
+    let mut edit = target.edit();
+    edit.set_row_outline(data, 2, Some(0), None).unwrap();
+    edit.set_column_outline(data, 2, Some(0), None).unwrap();
+    let lowered = edit.commit().unwrap().into_parts().0;
+    assert_eq!(gutters(&lowered), [2, 0, 0, 0]);
+}

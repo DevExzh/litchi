@@ -18,7 +18,7 @@ mod source_tests;
 #[cfg(test)]
 mod tests;
 
-pub use model::{Anchor, AnchorId, Kind, LegacyAnchor, LegacyAnchorKind, Object};
+pub use model::{Anchor, AnchorId, Kind, LegacyAnchor, LegacyAnchorKind, Object, ShapeChange};
 pub use source::{
     ByteRange, DrawingDialect, DrawingPlacement, ElementRange, NamespaceContext, PictureSource,
     RelationshipDialect, RelationshipReference, ScanLimits, SourceDrawing, SvgOwner, SvgOwnerState,
