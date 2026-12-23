@@ -38,6 +38,6 @@ impl Advance {
         if let Some(after) = self.after {
             value.set_after(after);
         }
-        Some(value)
+        Some(value.with_shared_advance())
     }
 }

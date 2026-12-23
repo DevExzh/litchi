@@ -321,6 +321,7 @@ pub(crate) fn stage_with_limits(
 
     if let (Some(OwnerKind::AlternateContent), Some(old), Some(new)) =
         (layout.owner, current.as_ref(), target)
+        && new.share_advance
     {
         output = crate::opened::sync_advance(
             output,
