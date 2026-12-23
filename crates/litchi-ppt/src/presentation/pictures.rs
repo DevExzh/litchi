@@ -35,13 +35,13 @@ impl PictureIndex {
         })
     }
 
-    /// Borrow the encoded bytes without the BLIP header. A missing, empty or
-    /// inline slot returns `None`.
+    /// Compare a stored picture with a standalone image. A missing, empty
+    /// or inline slot returns `None`.
     ///
     /// # Errors
     ///
     /// Returns an error if the reader is stale or the BLIP cannot be decoded.
-    pub fn data(&self, id: Id) -> Result<Option<&[u8]>> {
+    pub fn matches(&self, id: Id, source: &[u8]) -> Result<Option<bool>> {
         self.reader.check_source()?;
         let Some(Some(offset)) = self.offsets.get(usize::from(id.get() - 1)) else {
             return Ok(None);
@@ -50,7 +50,9 @@ impl PictureIndex {
             return Ok(None);
         };
         Ok(match Delay::new(stream, Default::default()).at(*offset)? {
-            Block::Blip(blip) => Some(blip.data()),
+            Block::Blip(blip) => Some(
+                blip.data() == source || blip.data() == crate::writer::blip::bitmap_payload(source),
+            ),
             _ => None,
         })
     }

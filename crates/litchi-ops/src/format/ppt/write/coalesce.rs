@@ -494,10 +494,10 @@ pub(crate) fn shape_plan(
                 file.reader()?,
             )?)),
         };
-        let Some(old) = index.data(id)? else {
+        let Some(equal) = index.matches(id, &data)? else {
             return Ok(None);
         };
-        picture_changed = old != data;
+        picture_changed = !equal;
         picture = Some(data);
     }
     let staged_bytes = super::authored_charge(props, 1, limits)?

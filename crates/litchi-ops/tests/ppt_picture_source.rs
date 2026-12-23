@@ -167,3 +167,28 @@ fn a_batch_can_share_a_new_picture_and_leave_an_equal_target_alone() {
     };
     assert_eq!(slots(edited), slots(&original) + 1);
 }
+
+#[test]
+fn bitmap_file_header_is_outside_the_stored_dib() {
+    let mut bmp = vec![0u8; 58];
+    bmp[..2].copy_from_slice(b"BM");
+    bmp[2] = 58;
+    bmp[10] = 54;
+    bmp[14] = 40;
+    bmp[18] = 1;
+    bmp[22] = 1;
+    bmp[26] = 1;
+    bmp[28] = 24;
+    bmp[54] = 255;
+    let src = format!(
+        "src=data:image/bmp;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&bmp)
+    );
+    let fields = [src.as_str()];
+    let edited = shared().set(FRAME, wire_entries(&fields[..])).unwrap();
+    assert_eq!(image(&edited, FRAME), bmp[14..]);
+    let same = edited
+        .edit(|edit| edit.set(FRAME, wire_entries(&fields[..])))
+        .unwrap();
+    assert!(same.patch().is_noop());
+}

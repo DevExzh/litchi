@@ -148,6 +148,10 @@ fn append_bitmap(pictures: &mut Vec<u8>, slots: usize, data: &[u8]) -> Result<Ve
         return Err(PackageError::ResourceLimit("the PPT picture store is full".into()).into());
     }
     let offset = u32::try_from(pictures.len()).map_err(|_| missing())?;
+    let data = crate::writer::blip::bitmap_payload(data);
+    if kind == image::Kind::Dib && data.len() < 12 {
+        return Err(invalid("the BMP source has a truncated bitmap header"));
+    }
     let image = BlipBuilder::bitmap(kind, data).map_err(|_| missing())?;
     image
         .write(pictures, Default::default())
@@ -223,7 +227,7 @@ impl Transaction {
                 if selected.contains_key(&shape.id()) {
                     return Err(invalid("a picture was assigned more than once"));
                 }
-                if blip.data() == data {
+                if blip.data() == data || blip.data() == crate::writer::blip::bitmap_payload(data) {
                     selected.insert(shape.id(), (old as u32, old as u32));
                     continue;
                 }
