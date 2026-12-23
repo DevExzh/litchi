@@ -49,6 +49,7 @@ pub(crate) mod coalesce;
 pub(crate) mod find;
 mod formatting;
 mod metadata;
+mod page;
 pub(crate) mod refresh;
 mod styles;
 mod table;

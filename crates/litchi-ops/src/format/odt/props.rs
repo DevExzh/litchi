@@ -22,7 +22,8 @@ pub(crate) enum Props<'a> {
     Body(Kind, LeafNodeRef<'a>),
     Table(&'a super::Odt, LeafNode<'a>),
     Style(StyleRef<'a>),
-    Metadata(Kind, Box<Metadata>),
+    Metadata(Box<Metadata>),
+    Document(Box<(Metadata, Option<litchi_odt::page_layout::Geometry<'a>>)>),
     /// A part.
     Part(PartRef<'a>),
     Empty,
@@ -150,17 +151,16 @@ impl<'a> Props<'a> {
             }),
             Target::Synthetic if node.kind == Kind::Document => {
                 // Damaged optional metadata must not make the root unreadable.
-                match node.odt.metadata() {
-                    Ok(Some(metadata)) => Self::Metadata(node.kind, Box::new(metadata)),
-                    Ok(None) => Self::Empty,
-                    Err(error) if error.code() == crate::Code::CorruptFile => Self::Empty,
+                let meta = match node.odt.metadata() {
+                    Ok(meta) => meta.unwrap_or_default(),
+                    Err(error) if error.code() == crate::Code::CorruptFile => Metadata::default(),
                     Err(error) => return Err(error),
-                }
+                };
+                Self::Document(Box::new((meta, node.odt.page_geometry()?)))
             },
-            Target::Synthetic if node.kind == Kind::Metadata => Self::Metadata(
-                node.kind,
-                Box::new(node.odt.metadata()?.unwrap_or_default()),
-            ),
+            Target::Synthetic if node.kind == Kind::Metadata => {
+                Self::Metadata(Box::new(node.odt.metadata()?.unwrap_or_default()))
+            },
             Target::Synthetic => Self::Empty,
         })
     }
@@ -204,10 +204,15 @@ impl<'a> Props<'a> {
             },
             Self::Body(kind, leaf) => body_value(*kind, leaf.node, index),
             Self::Style(style) => style_value(style.0, index),
-            Self::Metadata(Kind::Document, metadata) => {
-                metadata_value(metadata, *super::document::INDICES.get(index)?)
+            Self::Document(doc) => {
+                use super::document::{INDICES, PAGE_KEYS, page_value};
+                if let Some(&field) = INDICES.get(index) {
+                    metadata_value(&doc.0, field)
+                } else {
+                    page_value(doc.1.as_ref()?, *PAGE_KEYS.get(index - INDICES.len())?)
+                }
             },
-            Self::Metadata(_, metadata) => metadata_value(metadata, index),
+            Self::Metadata(metadata) => metadata_value(metadata, index),
             Self::Part(part) => super::parts::value(part.odt, part.kind, part.part, index),
             Self::Empty => None,
         }
