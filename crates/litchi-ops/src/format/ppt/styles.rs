@@ -356,6 +356,7 @@ pub(super) fn admit(
         ("gradient", crate::value::Scalar::Text(s)) => gradient::parse(s)?,
         ("image", crate::value::Scalar::Text(s)) => bitmap::image(s, limit)?,
         ("pattern", crate::value::Scalar::Text(s)) => bitmap::pattern(s)?,
+        ("fill", crate::value::Scalar::Text(s)) if s.eq_ignore_ascii_case("image") => KeepImage,
         ("fill", crate::value::Scalar::Text(s)) => Fill(paint(s)?),
         ("line" | "color", crate::value::Scalar::Text(s)) => Line(paint(s)?),
         ("geometry", crate::value::Scalar::Text(s)) => {
@@ -453,10 +454,10 @@ pub(super) fn admit(
     push(changes, next)
 }
 fn push(changes: &mut Vec<Change>, change: Change) -> Result<()> {
-    if (matches!(change, Change::Fill(_)) || change.is_shape_fill())
+    if (matches!(change, Change::Fill(_) | Change::KeepImage) || change.is_shape_fill())
         && changes
             .iter()
-            .any(|c| matches!(c, Change::Fill(_)) || c.is_shape_fill())
+            .any(|c| matches!(c, Change::Fill(_) | Change::KeepImage) || c.is_shape_fill())
     {
         return Err(Error::new(
             Code::InvalidArgument,

@@ -1,34 +1,17 @@
 //! Presentation pattern presets and embedded picture fill values.
-use super::{Change, Code, Error, Result, invalid, paint};
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use litchi_ppt::writer::PictureKind;
-
-// Rows of an eight-pixel monochrome tile, most significant bit first.
-static PATTERNS: &[(&str, [u8; 8])] = &[
-    ("pct5", [0x80, 0, 8, 0, 0x20, 0, 0, 0]),
-    ("pct10", [0x88, 0, 0x20, 0, 0x88, 0, 2, 0]),
-    ("pct20", [0x88, 0x20, 0x88, 2, 0x88, 0x20, 0x88, 2]),
-    ("pct25", [0x88, 0x22, 0x88, 0x22, 0x88, 0x22, 0x88, 0x22]),
-    ("pct30", [0xAA, 0x22, 0x88, 0x22, 0xAA, 0x22, 0x88, 0x22]),
-    ("pct40", [0xAA, 0x55, 0xAA, 0x11, 0xAA, 0x55, 0xAA, 0x11]),
-    ("pct50", [0xaa, 0x55, 0xaa, 0x55, 0xaa, 0x55, 0xaa, 0x55]),
-    ("pct60", [0x55, 0xAA, 0x55, 0xEE, 0x55, 0xAA, 0x55, 0xEE]),
-    ("pct70", [0x55, 0xDD, 0x77, 0xDD, 0x55, 0xDD, 0x77, 0xDD]),
-    ("pct75", [0x77, 0xdd, 0x77, 0xdd, 0x77, 0xdd, 0x77, 0xdd]),
-    ("pct80", [0x77, 0xDF, 0x77, 0xFD, 0x77, 0xDF, 0x77, 0xFD]),
-    ("pct90", [0x77, 0xFF, 0xDF, 0xFF, 0x77, 0xFF, 0xFD, 0xFF]),
-    ("horz", [255, 0, 0, 0, 255, 0, 0, 0]),
-    ("vert", [0x88; 8]),
-    ("cross", [255, 0x88, 0x88, 0x88, 255, 0x88, 0x88, 0x88]),
-    ("dnDiag", [0x88, 0x44, 0x22, 0x11, 0x88, 0x44, 0x22, 0x11]),
-    ("upDiag", [0x11, 0x22, 0x44, 0x88, 0x11, 0x22, 0x44, 0x88]),
-    (
-        "diagCross",
-        [0x88, 0x55, 0x22, 0x55, 0x88, 0x55, 0x22, 0x55],
-    ),
-    ("smCheck", [0xcc, 0xcc, 0x33, 0x33, 0xcc, 0xcc, 0x33, 0x33]),
-    ("lgCheck", [0xf0, 0xf0, 0xf0, 0xf0, 0x0f, 0x0f, 0x0f, 0x0f]),
-];
+use super::{Change, Code, Error, Result, invalid};
+fn color(text: &str) -> Result<[u8; 3]> {
+    let parsed = super::Color::parse(text, super::ColorContext::Drawing).map_err(|_| invalid())?;
+    match parsed.base() {
+        crate::value::Base::Rgb(c) if c.alpha() == 255 && parsed.transforms().is_empty() => {
+            Ok([c.red(), c.green(), c.blue()])
+        },
+        _ => Err(Error::new(
+            Code::UnsupportedProperty,
+            "PPT patterns require two opaque RGB colors",
+        )),
+    }
+}
 
 pub(super) fn pattern(text: &str) -> Result<Change> {
     let mut parts = text.split(':');
@@ -38,14 +21,10 @@ pub(super) fn pattern(text: &str) -> Result<Change> {
             .map_err(|_| invalid())?
             .to_be_bytes()
     } else {
-        PATTERNS
-            .iter()
-            .find(|(n, _)| n.eq_ignore_ascii_case(name))
-            .ok_or_else(|| Error::new(Code::UnsupportedProperty, "unknown PPT bitmap pattern"))?
-            .1
+        Change::pattern_mask(name).ok_or_else(invalid)?
     };
-    let fg = paint(parts.next().unwrap_or("000000"))?.ok_or_else(invalid)?;
-    let bg = paint(parts.next().unwrap_or("FFFFFF"))?.ok_or_else(invalid)?;
+    let fg = color(parts.next().unwrap_or("000000"))?;
+    let bg = color(parts.next().unwrap_or("FFFFFF"))?;
     if parts.next().is_some() {
         return Err(invalid());
     }
@@ -73,34 +52,13 @@ pub(super) fn image(text: &str, limit: usize) -> Result<Change> {
     })
 }
 
-pub(in crate::format::ppt) fn format(fill: &Change, key: &str) -> Option<String> {
-    match (key, fill) {
-        ("pattern", Change::Pattern(mask, [[r, g, b], [x, y, z]])) => {
-            let name = PATTERNS.iter().find(|(_, m)| m == mask).map_or_else(
-                || format!("mask={:016X}", u64::from_be_bytes(*mask)),
-                |(n, _)| n.to_string(),
-            );
-            Some(format!(
-                "{name}:#{r:02X}{g:02X}{b:02X}:#{x:02X}{y:02X}{z:02X}"
-            ))
-        },
-        ("image", Change::Image { tiled, kind, data }) => {
-            let bmp;
-            let (mime, bytes) = match kind {
-                PictureKind::Dib => {
-                    bmp = crate::format::bitmap::bmp(data)?;
-                    ("bmp", bmp.as_slice())
-                },
-                PictureKind::Png => ("png", data.as_ref()),
-                PictureKind::Jpeg | PictureKind::CmykJpeg => ("jpeg", data.as_ref()),
-                PictureKind::Tiff => ("tiff", data.as_ref()),
-                _ => return None,
-            };
-            let mode = if *tiled { "tile:" } else { "" };
-            let mut value = format!("{mode}data:image/{mime};base64,");
-            STANDARD.encode_string(bytes, &mut value);
-            Some(value)
-        },
-        _ => None,
-    }
+pub(in crate::format::ppt) fn format(
+    mask: [u8; 8],
+    [[r, g, b], [x, y, z]]: [[u8; 3]; 2],
+) -> String {
+    let name = Change::pattern_name(mask).map_or_else(
+        || std::borrow::Cow::Owned(format!("mask={:016X}", u64::from_be_bytes(mask))),
+        std::borrow::Cow::Borrowed,
+    );
+    format!("{name}:#{r:02X}{g:02X}{b:02X}:#{x:02X}{y:02X}{z:02X}")
 }

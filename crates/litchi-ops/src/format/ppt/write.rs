@@ -467,6 +467,7 @@ fn admit_plans(
     use litchi_ppt::slide_order::DrawingChange;
     let mut actions = size_of_val(plans).saturating_add(size_of_val(spans));
     let mut payload = 0usize;
+    let mut previous_image = None;
     for plan in plans {
         let drawing = match plan {
             Plan::Shape(shape) => shape.drawing.as_slice(),
@@ -478,7 +479,11 @@ fn admit_plans(
             if let DrawingChange::Name(s) | DrawingChange::Description(s) = value {
                 payload = payload.saturating_add(s.len());
             } else if let DrawingChange::Image { data, .. } = value {
-                payload = payload.saturating_add(data.len());
+                // An expanded selection shares one admitted image between its plans.
+                if !previous_image.is_some_and(|prior| std::sync::Arc::ptr_eq(prior, data)) {
+                    payload = payload.saturating_add(data.len());
+                    previous_image = Some(data);
+                }
             } else if let DrawingChange::GradientStops { stops, .. } = value {
                 actions = actions.saturating_add(size_of_val(stops.as_ref()));
             } else if let DrawingChange::ColumnWidths(widths) = value {
@@ -965,8 +970,9 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
     let mut current = None;
     let mut mask = 0;
     for (i, (key, requested)) in props.iter().enumerate() {
-        if kind == Kind::Picture
-            && (key.eq_ignore_ascii_case("path") || key.eq_ignore_ascii_case("src"))
+        if (kind == Kind::Picture
+            && (key.eq_ignore_ascii_case("path") || key.eq_ignore_ascii_case("src")))
+            || (kind == Kind::Shape && key.eq_ignore_ascii_case("image"))
         {
             mask |= 1 << i;
             continue;
@@ -1553,10 +1559,19 @@ fn build_plans(
                 limits.max_expanded_targets(),
             )?;
         }
-        let per_target = values.charge();
+        let image = values
+            .drawing
+            .iter()
+            .find_map(|d| match d {
+                DrawingChange::Image { data, .. } => Some(data.len()),
+                _ => None,
+            })
+            .unwrap_or(0);
+        let per_target = values.charge().saturating_sub(image);
         let staged = nodes
             .len()
             .checked_mul(per_target)
+            .and_then(|n| n.checked_add(image))
             .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
         if staged > limits.max_staged_bytes() {
             return Err(staged_limit(staged, limits.max_staged_bytes()));

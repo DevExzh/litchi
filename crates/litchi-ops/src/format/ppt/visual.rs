@@ -102,7 +102,8 @@ impl SlideStyles {
 #[derive(Clone)]
 enum ShapeFill {
     Paint(String),
-    Bitmap(std::sync::Arc<litchi_ppt::slide_order::DrawingChange>),
+    Pattern([u8; 8], [[u8; 3]; 2]),
+    Image,
 }
 
 #[derive(Clone, Default)]
@@ -161,11 +162,20 @@ impl ShapeStyle {
         Self {
             direct: super::super::styles::read(props, defaults),
             stale_shade: defaults.stale_shade_colors(props),
-            fill: litchi_ppt::slide_order::DrawingChange::read_bitmap(props, defaults, pictures)
-                .map(|bitmap| ShapeFill::Bitmap(std::sync::Arc::new(bitmap)))
-                .or_else(|| {
-                    color(defaults, shape, Id::FillColor, Id::Filled).map(ShapeFill::Paint)
-                }),
+            fill: match scalar(Id::FillType) {
+                Some(2 | 3) if defaults.filled(props) => Some(ShapeFill::Image),
+                Some(1) if defaults.filled(props) => {
+                    match litchi_ppt::slide_order::DrawingChange::read_bitmap(
+                        props, defaults, pictures,
+                    ) {
+                        Some(litchi_ppt::slide_order::DrawingChange::Pattern(mask, colors)) => {
+                            Some(ShapeFill::Pattern(mask, colors))
+                        },
+                        _ => None,
+                    }
+                },
+                _ => color(defaults, shape, Id::FillColor, Id::Filled).map(ShapeFill::Paint),
+            },
             rotation: scalar(Id::Rotation).unwrap_or(0),
             geometry: Some(shape.native_kind().raw()),
             flip_h: shape.flags().contains(odraw::Flags::FLIP_H),
@@ -206,13 +216,15 @@ impl ShapeStyle {
 
     pub(in crate::format::ppt) fn value(&self, key: &str) -> Option<Value<'static>> {
         match key {
-            "pattern" | "image" | "fill" => {
-                let text = match self.fill.as_ref()? {
-                    ShapeFill::Bitmap(bitmap) => super::super::styles::bitmap::format(bitmap, key)?,
-                    ShapeFill::Paint(text) if key == "fill" => text.clone(),
-                    _ => return None,
-                };
-                Some(Value::Text(Cow::Owned(text)))
+            "pattern" | "fill" => match self.fill.as_ref()? {
+                ShapeFill::Image if key == "fill" => Some(Value::Text(Cow::Borrowed("image"))),
+                ShapeFill::Paint(text) if key == "fill" => {
+                    Some(Value::Text(Cow::Owned(text.clone())))
+                },
+                ShapeFill::Pattern(mask, colors) if key == "pattern" => Some(Value::Text(
+                    Cow::Owned(super::super::styles::bitmap::format(*mask, *colors)),
+                )),
+                _ => None,
             },
             "line" => self.line.clone().map(|v| Value::Text(Cow::Owned(v))),
             "lineWidth" => self
