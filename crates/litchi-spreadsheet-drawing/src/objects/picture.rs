@@ -69,7 +69,7 @@ pub(super) fn click_id(tag: &BytesStart<'_>) -> Option<String> {
 type Edits = Vec<(Range<usize>, String)>;
 
 fn ambiguous() -> Error {
-    invalid("ambiguous picture markup or click relationship")
+    invalid("ambiguous drawing markup or click relationship")
 }
 
 struct Tag<'a> {
@@ -186,7 +186,16 @@ fn format_object(
         change.hyperlink.as_ref().map(|_| rels),
         change.effects.as_deref(),
         limits,
-    )?;
+    )
+    .map_err(|e| match e {
+        Error::Invalid(_) if change.effects.is_some() || change.hyperlink.is_some() => {
+            Error::ProtectedPaint(
+                "effects",
+                "the selected drawing has ambiguous or alternate markup",
+            )
+        },
+        _ => e,
+    })?;
     let get = |slot: usize| slots[slot].as_ref().ok_or_else(ambiguous);
 
     if kind == ElementKind::Picture {
@@ -261,7 +270,14 @@ fn format_object(
         }
     }
     if let Some(fx) = &change.effects {
-        fx.edit(xml, &current, &slots, dml, &mut edits)?;
+        fx.edit(xml, &current, &slots, dml, &mut edits)
+            .map_err(|e| match e {
+                Error::Invalid(_) => Error::ProtectedPaint(
+                    "effects",
+                    "the selected drawing has ambiguous paint markup",
+                ),
+                _ => e,
+            })?;
     }
     let mut relationships = None;
     let mut click = String::new();
@@ -273,7 +289,8 @@ fn format_object(
         {
             if current.is_some_and(|r| !matches!(r.reltype(), rt::HYPERLINK | rt::STRICT_HYPERLINK))
             {
-                return Err(invalid(
+                return Err(Error::ProtectedPaint(
+                    "hyperlink",
                     "the click ID refers to a non-hyperlink relationship",
                 ));
             }
@@ -281,19 +298,22 @@ fn format_object(
                 if lexical::attribute(&tag.tag, b"action", tag.tag.decoder())?
                     .is_some_and(|v| !v.is_empty())
                 {
-                    return Err(invalid(
-                        "the picture has a click action that cannot be replaced or removed",
+                    return Err(Error::ProtectedPaint(
+                        "hyperlink",
+                        "the drawing has a click action that cannot be replaced or removed",
                     ));
                 }
                 if target.is_none() && !xml[tag.open..tag.close].iter().all(u8::is_ascii_whitespace)
                 {
-                    return Err(invalid(
-                        "clearing the picture link would discard its child content",
+                    return Err(Error::ProtectedPaint(
+                        "hyperlink",
+                        "clearing the drawing link would discard its child content",
                     ));
                 }
                 if target.is_some() && old.is_none() {
-                    return Err(invalid(
-                        "the picture link has no relationship ID, clear it before replacing it",
+                    return Err(Error::ProtectedPaint(
+                        "hyperlink",
+                        "the drawing link has no relationship ID, clear it before replacing it",
                     ));
                 }
             }
@@ -305,7 +325,7 @@ fn format_object(
                         .chars()
                         .any(|c| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}'))
                 {
-                    return Err(invalid("a picture hyperlink needs an external target"));
+                    return Err(invalid("a drawing hyperlink needs an external target"));
                 }
                 let id = updated.get_or_add_ext_rel(link_type, url);
                 if let Some(tag) = &slots[CLICK] {

@@ -7,23 +7,46 @@ use super::{
     margin, measure, parse_color, part_edit_options, picture, read_source, xlsx,
 };
 
-fn format_error(err: xlsx::Error, format: &PictureFormat) -> crate::Error {
-    let error = authored(err);
-    if error.code() == Code::UnsupportedProperty
-        && let Some(fx) = format.effects.as_ref()
+// The registry uses canonical names. Warning-mode retries and diagnostics
+// must identify the actual assignment, including the caller's capitalization.
+pub(super) fn spelled(error: crate::Error, props: &Props<'_>) -> crate::Error {
+    if let Some(name) = error.property_wire()
+        && let Some((key, _)) = props.iter().find(|(k, _)| k.eq_ignore_ascii_case(name))
     {
-        let name = if fx.shadow.is_some() {
-            "shadow"
-        } else if fx.glow.is_some() {
-            "glow"
-        } else if fx.reflection.is_some() {
-            "reflection"
-        } else {
-            "softEdge"
-        };
-        return error.with_property_wire(name);
+        return error.with_property_wire(key.as_str());
     }
     error
+}
+
+pub(super) fn format_error(err: xlsx::Error, format: &PictureFormat) -> crate::Error {
+    if let xlsx::Error::Refused(refusal) = &err {
+        let key =
+            match refusal.operation() {
+                key @ ("shadow" | "softEdge" | "glow" | "reflection" | "gradientFill"
+                | "hyperlink") => Some(key),
+                "effects" | "edit_drawing" => format
+                    .effects
+                    .as_ref()
+                    .and_then(|fx| {
+                        [
+                            (fx.shadow.is_some(), "shadow"),
+                            (fx.glow.is_some(), "glow"),
+                            (fx.reflection.is_some(), "reflection"),
+                            (fx.soft_edge.is_some(), "softEdge"),
+                            (fx.gradient.is_some(), "gradientFill"),
+                        ]
+                        .into_iter()
+                        .find(|(set, _)| *set)
+                        .map(|(_, key)| key)
+                    })
+                    .or_else(|| format.hyperlink.is_some().then_some("hyperlink")),
+                _ => None,
+            };
+        if let Some(key) = key {
+            return error(Code::UnsupportedProperty, refusal.reason()).with_property_wire(key);
+        }
+    }
+    authored(err)
 }
 
 fn split_format<'a>(
@@ -94,7 +117,9 @@ fn split_format<'a>(
         .is_some_and(|e| matches!(e.gradient, Some(Some(_))))
         && rest.iter().any(|(k, _)| k.eq_ignore_ascii_case("fill"))
     {
-        return Err(error(Code::InvalidArgument, "choose one shape fill"));
+        return Err(
+            error(Code::UnsupportedProperty, "choose one shape fill").with_property_wire("fill")
+        );
     }
     Ok((format, Some(rest)))
 }
@@ -284,7 +309,7 @@ impl Xlsx {
         let index = edit.add_shape(parent.sheet, &spec).map_err(authored)?;
         if format != PictureFormat::default() {
             edit.format_shape(parent.sheet, index, &format)
-                .map_err(authored)?;
+                .map_err(|e| format_error(e, &format))?;
         }
         let commit = edit.commit()?;
         let changed = commit.diagnostics().changed();
@@ -318,7 +343,7 @@ impl Xlsx {
             .as_deref()
             .and_then(|link| picture::without_unchanged_link(props, link));
         let props = remaining.as_ref().unwrap_or(props);
-        let (overlay, rest) = split_format(picture, props, Operation::Set, limits)?;
+        let (mut overlay, rest) = split_format(picture, props, Operation::Set, limits)?;
         let props = rest.as_ref().unwrap_or(props);
         let style = if picture {
             appearance::take(
@@ -338,6 +363,12 @@ impl Xlsx {
             )?
         };
         if let Some(style) = style {
+            // An explicit solid fill replaces a local gradient. Clear it in
+            // the same transaction before the solid-fill writer runs.
+            let replace_gradient = style.fill.is_some() && element.has_gradient();
+            if replace_gradient {
+                overlay.effects.get_or_insert_default().gradient = Some(None);
+            }
             let id = element.id.ok_or_else(|| {
                 error(
                     Code::UnsupportedCapability,
@@ -356,7 +387,14 @@ impl Xlsx {
                 } else {
                     edit.format_shape(sheet, index, &overlay)
                 }
-                .map_err(|e| format_error(e, &overlay))?;
+                .map_err(|e| {
+                    let err = format_error(e, &overlay);
+                    if replace_gradient && err.property_wire() == Some("gradientFill") {
+                        err.with_property_wire("fill")
+                    } else {
+                        err
+                    }
+                })?;
             }
             edit.set_appearance(sheet, id, &style).map_err(authored)?;
             let commit = edit.commit()?;
@@ -555,6 +593,14 @@ pub(crate) fn batch_drawing_keys(name: &str, add: bool, props: Option<&Props<'_>
                 };
                 match entry.access {
                     Access::SetAndAdd(
+                        ShapeKey::Shadow
+                        | ShapeKey::Glow
+                        | ShapeKey::Reflection
+                        | ShapeKey::SoftEdge
+                        | ShapeKey::GradientFill
+                        | ShapeKey::Hyperlink,
+                    ) => false,
+                    Access::SetAndAdd(
                         ShapeKey::Name
                         | ShapeKey::Alt
                         | ShapeKey::X
@@ -710,6 +756,19 @@ mod tests {
             let props = Props::from_wire([(key, "picture")]);
             assert!(batch_drawing_keys("picture", true, Some(&props)), "{key}");
             assert!(!batch_drawing_keys("picture", false, Some(&props)), "{key}");
+        }
+        for key in [
+            "shadow",
+            "glow",
+            "reflection",
+            "softEdge",
+            "gradientFill",
+            "hyperlink",
+        ] {
+            let props = Props::from_wire([("alt", "caption"), (key, "true")]);
+            for add in [true, false] {
+                assert!(!batch_drawing_keys("shape", add, Some(&props)), "{key}");
+            }
         }
         for key in ["hyperlink", "unknown"] {
             let props = Props::from_wire([("alt", "caption"), (key, "other")]);

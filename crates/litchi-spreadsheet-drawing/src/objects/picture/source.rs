@@ -14,6 +14,7 @@ use std::sync::{Arc, OnceLock};
 #[derive(Default)]
 pub(in crate::objects) struct Cache {
     start: Option<usize>,
+    gradient: bool,
     root: Option<Arc<BytesStart<'static>>>,
     last: Option<Arc<Paint>>,
 }
@@ -23,6 +24,7 @@ pub(in crate::objects) struct Paint {
     root: Arc<BytesStart<'static>>,
     parents: [BytesStart<'static>; 3],
     fragment: Box<[u8]>,
+    pub(in crate::objects) gradient: bool,
     value: OnceLock<Effects>,
 }
 
@@ -33,7 +35,8 @@ impl PartialEq for Paint {
 }
 
 impl Cache {
-    pub(in crate::objects) fn begin(&mut self, start: usize) {
+    pub(in crate::objects) fn begin(&mut self, start: usize, gradient: bool) {
+        self.gradient |= gradient;
         self.start.get_or_insert(start);
     }
 
@@ -44,6 +47,7 @@ impl Cache {
         end: usize,
     ) -> Option<Arc<Paint>> {
         let start = self.start.take()?;
+        let gradient = std::mem::take(&mut self.gradient);
         let origin = ReaderOrigin::of(xml);
         let fragment = xml.get(origin.offset(start as u64)?..origin.offset(end as u64)?)?;
         // Repeated shapes often have the same paints. Share only when the
@@ -65,6 +69,7 @@ impl Cache {
             root: Arc::clone(root),
             parents: std::array::from_fn(|i| stack[i + 1].clone().into_owned()),
             fragment: fragment.into(),
+            gradient,
             value: OnceLock::new(),
         });
         self.last = Some(Arc::clone(&paint));

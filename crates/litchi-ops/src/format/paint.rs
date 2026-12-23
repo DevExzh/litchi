@@ -18,7 +18,7 @@ pub(super) fn points(text: &str) -> Option<u32> {
         f64::from(u32::MAX) / 12_700.,
     )
 }
-fn percent(text: &str) -> Option<u32> {
+pub(super) fn percent(text: &str) -> Option<u32> {
     scaled(text.strip_suffix('%').unwrap_or(text), 1000., 100.)
 }
 

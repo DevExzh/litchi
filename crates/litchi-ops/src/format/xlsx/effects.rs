@@ -34,11 +34,23 @@ pub(super) fn set(
             paint::project,
         ))
     });
-    let text = value
-        .filter(|s| !s.eq_ignore_ascii_case("none"))
-        .map(str::trim);
-    let bad =
-        || Error::new(Code::InvalidValue, "invalid drawing effect value").with_property_wire(key);
+    let text = value.map(str::trim).filter(|s| {
+        !s.eq_ignore_ascii_case("none")
+            && (key == "gradientFill" || !s.eq_ignore_ascii_case("false"))
+    });
+    let bad = || {
+        Error::new(
+            Code::InvalidValue,
+            match key {
+                "shadow" => "use true, a color, or color-blur-angle-distance-opacity",
+                "glow" => "use true, a color, or color-radius-opacity",
+                "reflection" => "use tight, half, full or a percentage from 0 to 100",
+                "softEdge" => "use a nonnegative radius in points",
+                _ => "use 2 to 256 colors and an optional angle, such as FF0000-0000FF:45",
+            },
+        )
+        .with_property_wire(key)
+    };
     match key {
         "softEdge" => {
             fx.soft_edge = Some(text.map(|s| paint::points(s).ok_or_else(bad)).transpose()?)
@@ -46,16 +58,37 @@ pub(super) fn set(
         "reflection" => {
             fx.reflection = Some(match text {
                 None => None,
-                Some("true" | "tight") => Some(50_000),
-                Some("half") => Some(75_000),
-                Some("full") => Some(100_000),
-                _ => return Err(bad()),
+                Some(s) => Some(match s.to_ascii_lowercase().as_str() {
+                    "true" | "small" | "tight" => 50_000,
+                    "half" => 75_000,
+                    "full" => 100_000,
+                    _ => {
+                        let n = paint::percent(s).ok_or_else(bad)?;
+                        if !matches!(n, 50_000 | 75_000 | 100_000) {
+                            return Err(Error::new(
+                                Code::UnsupportedProperty,
+                                "custom reflection lengths are not supported",
+                            )
+                            .with_property_wire(key));
+                        }
+                        n
+                    },
+                }),
             })
         },
         "shadow" | "glow" => {
             let glow = key == "glow";
             let v = text
-                .map(|s| paint::shadow(s, glow).ok_or_else(bad))
+                .map(|s| {
+                    let normalized;
+                    let s = if s.contains(':') {
+                        normalized = s.replace(':', "-");
+                        &normalized
+                    } else {
+                        s
+                    };
+                    paint::shadow(s, glow).ok_or_else(bad)
+                })
                 .transpose()?;
             if glow {
                 fx.glow = Some(v.map(|(c, r, _, _, a)| (c, r, a)));
@@ -64,7 +97,12 @@ pub(super) fn set(
             }
         },
         "gradientFill" => {
-            if text.is_some_and(|s| s.starts_with("radial:") || s.starts_with("path:")) {
+            if text
+                .and_then(|s| s.split_once(':'))
+                .is_some_and(|(kind, _)| {
+                    kind.eq_ignore_ascii_case("radial") || kind.eq_ignore_ascii_case("path")
+                })
+            {
                 return Err(Error::new(
                     Code::UnsupportedProperty,
                     "only linear shape gradients are supported",

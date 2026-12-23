@@ -89,9 +89,9 @@ pub enum Error {
     /// A drawing effect graph cannot be changed as a simple effect list.
     #[error("drawing effects require a single effect list without an effect graph")]
     UnsupportedEffect,
-    /// A direct paint contains extension markup that its replacement would lose.
-    #[error("the selected drawing property contains extension markup")]
-    ProtectedPaint(&'static str),
+    /// An unsupported direct drawing property and the reason it cannot be replaced.
+    #[error("{1}")]
+    ProtectedPaint(&'static str, &'static str),
     /// The supplied chart structure violates an OOXML invariant.
     #[error("invalid SpreadsheetML drawing structure: {0}")]
     Invalid(String),

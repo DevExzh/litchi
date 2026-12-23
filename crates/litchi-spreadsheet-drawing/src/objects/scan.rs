@@ -116,7 +116,7 @@ pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<
                             && matches!(object.kind, ElementKind::Picture | ElementKind::Shape) =>
                     {
                         if C::READ_EFFECTS {
-                            paints.begin(start);
+                            paints.begin(start, local == b"gradFill");
                         }
                     },
                     b"decorative" => {

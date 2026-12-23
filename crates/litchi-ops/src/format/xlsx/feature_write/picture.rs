@@ -4,8 +4,8 @@ use litchi_xlsx::drawing::edit::PictureSpec;
 
 use super::{
     Arg, Code, Commit, Geometry, Kind, Operation, Parent, Path, PictureFormat, PictureKey, Props,
-    Result, SemanticLimits, Xlsx, authored, classify, error, feature_path, features, flip_value,
-    invalid, link_target, measure, part_edit_options, read_source,
+    Result, SemanticLimits, Xlsx, classify, error, feature_path, features, flip_value, invalid,
+    link_target, measure, part_edit_options, read_source,
 };
 
 // Existing click targets are inert, including workbook jumps and schemes
@@ -69,10 +69,11 @@ pub(super) fn picture_property(
                 None
             } else {
                 if link_target(name, value)?.0.is_some() {
-                    return Err(invalid(
-                        name,
-                        "a picture hyperlink needs an external target",
-                    ));
+                    return Err(error(
+                        Code::UnsupportedProperty,
+                        "a drawing hyperlink needs an external target",
+                    )
+                    .with_property_wire(name));
                 }
                 Some(raw)
             });
@@ -226,7 +227,7 @@ impl Xlsx {
             .edit_drawings_with_options(part_edit_options(&source, limits.max_snapshot_bytes()))?;
         let index = edit
             .add_formatted_picture(parent.sheet, &spec, &format)
-            .map_err(authored)?;
+            .map_err(|e| super::drawing::format_error(e, &format))?;
         let commit = edit.commit()?;
         let changed = commit.diagnostics().changed();
         let native_patch_bytes = commit.patch().retained_bytes();

@@ -564,6 +564,11 @@ pub struct Element<C> {
 }
 
 impl<C> Element<C> {
+    /// Whether a direct gradient is present, even when its stops cannot be projected.
+    pub fn has_gradient(&self) -> bool {
+        self.paint.as_ref().is_some_and(|p| p.gradient)
+    }
+
     /// Resolve the direct gradient and effect list on first use with the host color vocabulary.
     pub fn effects(
         &self,

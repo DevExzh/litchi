@@ -168,7 +168,7 @@ impl Edit {
         format: &PictureFormat,
     ) -> Result<bool> {
         if let Some(Some(url)) = &format.hyperlink {
-            crate::hyperlinks::model::validate_text(url, "picture hyperlink")?;
+            crate::hyperlinks::model::validate_text(url, "drawing hyperlink")?;
         }
         let drawing = self.checked_drawing(sheet)?;
         let limits = Limits::from_source_limits(self.staged.opc().read_limits());

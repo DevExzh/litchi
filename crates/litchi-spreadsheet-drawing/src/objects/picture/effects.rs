@@ -340,13 +340,16 @@ impl Effects {
             let local = t.tag.local_name();
             let name = local.as_ref();
             if t.foreign {
-                return Err(crate::Error::ProtectedPaint(match name {
-                    b"outerShdw" => "shadow",
-                    b"glow" => "glow",
-                    b"reflection" => "reflection",
-                    b"softEdge" => "softEdge",
-                    _ => "gradientFill",
-                }));
+                return Err(crate::Error::ProtectedPaint(
+                    match name {
+                        b"outerShdw" => "shadow",
+                        b"glow" => "glow",
+                        b"reflection" => "reflection",
+                        b"softEdge" => "softEdge",
+                        _ => "gradientFill",
+                    },
+                    "the selected drawing property contains extension markup",
+                ));
             }
             if !new.is_empty() && matches!(name, b"outerShdw" | b"gradFill") {
                 let mapped = fill::direct::preserve_mapping(

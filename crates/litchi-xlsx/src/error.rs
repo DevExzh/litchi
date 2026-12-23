@@ -509,10 +509,10 @@ impl From<litchi_drawingml::math::Error> for Error {
 impl From<litchi_spreadsheet_drawing::Error> for Error {
     fn from(error: litchi_spreadsheet_drawing::Error) -> Self {
         match error {
-            litchi_spreadsheet_drawing::Error::ProtectedPaint(key) => Self::refused(
+            litchi_spreadsheet_drawing::Error::ProtectedPaint(key, reason) => Self::refused(
                 litchi_core::edit::RefusalKind::UnsupportedProperty,
                 key,
-                "the selected drawing property contains extension markup",
+                reason,
             ),
             litchi_spreadsheet_drawing::Error::UnsupportedEffect => Self::refused(
                 litchi_core::edit::RefusalKind::UnsupportedProperty,
