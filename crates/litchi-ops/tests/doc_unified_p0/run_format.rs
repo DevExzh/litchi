@@ -1,5 +1,8 @@
 //! Direct character formatting over original UTF-16 spans.
 
+#[path = "run_format/mixed.rs"]
+mod mixed;
+
 use super::{layout, open_bytes, prop, reopen, rich_doc};
 use litchi_doc::Builder;
 use litchi_ops::{
