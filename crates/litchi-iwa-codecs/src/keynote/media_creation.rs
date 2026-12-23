@@ -3,14 +3,14 @@
 //! A Keynote media object has a large generated `TSD.MovieArchive` type, but a
 //! newly authored audio/movie object only needs a small, stable subset of its
 //! fields.  This module keeps that authoring surface typed and format-neutral,
-//! then encodes a private Buffa view directly.  The native generated Buffa
+//! then encodes a hidden Buffa view directly.  The native generated Buffa
 //! graph is used only by the test-only differential oracle.
 
 use std::fmt;
 
 use buffa::ViewEncode as _;
 
-use crate::buffa_keynote_media_creation_generated::LitchiIwaProjection as buffa_tsd;
+use litchi_iwa_protos::buffa_keynote_media_creation_generated::LitchiIwaProjection as buffa_tsd;
 
 const AUDIO_REFERENCES: usize = 5;
 const MOVIE_REFERENCES_WITHOUT_POSTER: usize = 5;
@@ -951,24 +951,24 @@ mod tests {
     }
 
     fn native_oracle(write: &MediaArchiveWrite) -> Vec<u8> {
-        let drawable = crate::tsd::DrawableArchive {
-            geometry: Some(crate::tsd::GeometryArchive {
-                position: Some(crate::tsp::Point {
+        let drawable = litchi_iwa_protos::tsd::DrawableArchive {
+            geometry: Some(litchi_iwa_protos::tsd::GeometryArchive {
+                position: Some(litchi_iwa_protos::tsp::Point {
                     x: write.geometry.position.x,
                     y: write.geometry.position.y,
                 }),
-                size: Some(crate::tsp::Size {
+                size: Some(litchi_iwa_protos::tsp::Size {
                     width: write.geometry.size.width,
                     height: write.geometry.size.height,
                 }),
                 flags: write.geometry.flags,
                 angle: write.geometry.angle,
             }),
-            parent: Some(crate::tsp::Reference {
+            parent: Some(litchi_iwa_protos::tsp::Reference {
                 identifier: write.parent_identifier,
                 ..Default::default()
             }),
-            exterior_text_wrap: Some(crate::tsd::ExteriorTextWrapArchive {
+            exterior_text_wrap: Some(litchi_iwa_protos::tsd::ExteriorTextWrapArchive {
                 r#type: Some(4),
                 direction: Some(2),
                 fit_type: Some(1),
@@ -978,11 +978,11 @@ mod tests {
             }),
             locked: Some(false),
             aspect_ratio_locked: Some(true),
-            title: Some(crate::tsp::Reference {
+            title: Some(litchi_iwa_protos::tsp::Reference {
                 identifier: write.title_identifier,
                 ..Default::default()
             }),
-            caption: Some(crate::tsp::Reference {
+            caption: Some(litchi_iwa_protos::tsp::Reference {
                 identifier: write.caption_identifier,
                 ..Default::default()
             }),
@@ -1003,32 +1003,32 @@ mod tests {
                 poster_image_generated_with_alpha_support,
             ),
         };
-        crate::tsd::MovieArchive {
+        litchi_iwa_protos::tsd::MovieArchive {
             super_: drawable,
-            movie_data: Some(crate::tsp::DataReference {
+            movie_data: Some(litchi_iwa_protos::tsp::DataReference {
                 identifier: write.movie_data_identifier,
             }),
             start_time: Some(0.0),
             end_time: Some(write.duration_seconds),
             poster_time: Some(0.0),
-            loop_option: Some(crate::tsd::movie_archive::MovieLoopOption::None as i32),
+            loop_option: Some(litchi_iwa_protos::tsd::movie_archive::MovieLoopOption::None as i32),
             volume: Some(1.0),
             audio_only: Some(audio_only),
             streaming: Some(false),
             plays_across_slides: Some(true),
             poster_image_data: poster_data_identifier
-                .map(|identifier| crate::tsp::DataReference { identifier }),
+                .map(|identifier| litchi_iwa_protos::tsp::DataReference { identifier }),
             poster_image_generated_with_alpha_support: Some(alpha_support),
             flags: Some(0),
-            style: Some(crate::tsp::Reference {
+            style: Some(litchi_iwa_protos::tsp::Reference {
                 identifier: write.style_identifier,
                 ..Default::default()
             }),
-            original_size: Some(crate::tsp::Size {
+            original_size: Some(litchi_iwa_protos::tsp::Size {
                 width: natural_size.width,
                 height: natural_size.height,
             }),
-            natural_size: Some(crate::tsp::Size {
+            natural_size: Some(litchi_iwa_protos::tsp::Size {
                 width: natural_size.width,
                 height: natural_size.height,
             }),

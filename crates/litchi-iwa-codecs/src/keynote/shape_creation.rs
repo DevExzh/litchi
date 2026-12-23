@@ -10,7 +10,7 @@ use std::fmt;
 
 use buffa::ViewEncode as _;
 
-use crate::buffa_keynote_shape_creation_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_keynote_shape_creation_generated::LitchiIwaProjection as projection;
 
 const DEFAULT_MAX_OUTPUT_BYTES: usize = 64 * 1024;
 const DEFAULT_MAX_WORK_BYTES: usize = 256 * 1024;

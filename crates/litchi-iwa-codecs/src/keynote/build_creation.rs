@@ -10,7 +10,7 @@ use std::fmt;
 
 use buffa::ViewEncode;
 
-use crate::buffa_keynote_build_creation_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_keynote_build_creation_generated::LitchiIwaProjection as projection;
 
 const MAX_DEFAULT_OUTPUT_BYTES: usize = 16 * 1024;
 const MAX_DEFAULT_WORK_BYTES: usize = 64 * 1024;
@@ -769,15 +769,15 @@ mod tests {
     fn build_matches_native_wire_shape() -> Result<(), Box<dyn std::error::Error>> {
         let input = write();
         let output = encode_start_audio_build(&input, EncodeOptions::for_write(&input))?;
-        let expected = crate::kn::BuildArchive {
-            drawable: Some(crate::tsp::Reference {
+        let expected = litchi_iwa_protos::kn::BuildArchive {
+            drawable: Some(litchi_iwa_protos::tsp::Reference {
                 identifier: input.drawable_identifier(),
                 ..Default::default()
             }),
             delivery: "All at Once".to_owned(),
             duration: Some(0.0),
-            attributes: crate::kn::BuildAttributesArchive {
-                animation_attributes: Some(crate::kn::AnimationAttributesArchive {
+            attributes: litchi_iwa_protos::kn::BuildAttributesArchive {
+                animation_attributes: Some(litchi_iwa_protos::kn::AnimationAttributesArchive {
                     animation_type: Some("In".to_owned()),
                     effect: Some("apple:audio-start".to_owned()),
                     duration: Some(0.5),
@@ -800,12 +800,12 @@ mod tests {
     fn chunk_matches_native_wire_shape() -> Result<(), Box<dyn std::error::Error>> {
         let input = write();
         let output = encode_start_audio_chunk(&input, EncodeOptions::for_write(&input))?;
-        let uuid = crate::tsp::Uuid {
+        let uuid = litchi_iwa_protos::tsp::Uuid {
             lower: input.uuid_lower(),
             upper: input.uuid_upper(),
         };
-        let expected = crate::kn::BuildChunkArchive {
-            build: Some(crate::tsp::Reference {
+        let expected = litchi_iwa_protos::kn::BuildChunkArchive {
+            build: Some(litchi_iwa_protos::tsp::Reference {
                 identifier: input.build_identifier(),
                 ..Default::default()
             }),
@@ -813,7 +813,7 @@ mod tests {
             duration: Some(0.5),
             automatic: Some(false),
             referent: Some(true),
-            build_chunk_identifier: Some(crate::kn::BuildChunkIdentifierArchive {
+            build_chunk_identifier: Some(litchi_iwa_protos::kn::BuildChunkIdentifierArchive {
                 build_id: Some(uuid),
                 build_chunk_id: Some(1),
             }),
@@ -829,15 +829,15 @@ mod tests {
     fn movie_build_matches_native_wire_shape() -> Result<(), Box<dyn std::error::Error>> {
         let input = movie_write();
         let output = encode_start_movie_build(&input, EncodeOptions::for_movie_write(&input))?;
-        let expected = crate::kn::BuildArchive {
-            drawable: Some(crate::tsp::Reference {
+        let expected = litchi_iwa_protos::kn::BuildArchive {
+            drawable: Some(litchi_iwa_protos::tsp::Reference {
                 identifier: input.drawable_identifier(),
                 ..Default::default()
             }),
             delivery: "All at Once".to_owned(),
             duration: Some(0.0),
-            attributes: crate::kn::BuildAttributesArchive {
-                animation_attributes: Some(crate::kn::AnimationAttributesArchive {
+            attributes: litchi_iwa_protos::kn::BuildAttributesArchive {
+                animation_attributes: Some(litchi_iwa_protos::kn::AnimationAttributesArchive {
                     animation_type: Some("In".to_owned()),
                     effect: Some("apple:movie-start".to_owned()),
                     duration: Some(0.5),
@@ -887,13 +887,13 @@ mod tests {
     fn movie_and_audio_builds_differ_only_by_the_typed_effect() {
         let audio = write();
         let movie = movie_write();
-        let audio = crate::kn::BuildArchive::decode_from_slice(
+        let audio = litchi_iwa_protos::kn::BuildArchive::decode_from_slice(
             encode_start_audio_build(&audio, EncodeOptions::for_write(&audio))
                 .expect("audio build")
                 .bytes(),
         )
         .expect("decode audio build");
-        let movie = crate::kn::BuildArchive::decode_from_slice(
+        let movie = litchi_iwa_protos::kn::BuildArchive::decode_from_slice(
             encode_start_movie_build(&movie, EncodeOptions::for_movie_write(&movie))
                 .expect("movie build")
                 .bytes(),

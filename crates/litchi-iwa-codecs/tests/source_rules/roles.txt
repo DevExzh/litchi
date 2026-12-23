@@ -95,8 +95,10 @@ src/drawable/shape_properties/wire.rs raw
 src/drawable/shape_style.rs raw
 src/drawable/shape_style/native.rs raw
 src/drawable/shape_style/tests.rs test
+src/keynote/build_creation.rs bounded buffa_keynote_build_creation_generated
 src/keynote/document.rs lazy buffa_keynote_document_generated
 src/keynote/media.rs lazy buffa_data_reference_generated
+src/keynote/media_creation.rs bounded buffa_keynote_media_creation_generated
 src/keynote/media_lifecycle.rs lazy buffa_keynote_media_lifecycle_generated
 src/keynote/media_lifecycle/node_cache.rs lazy buffa_keynote_media_lifecycle_generated
 src/keynote/media_lifecycle/node_cache/tests.rs test
@@ -107,6 +109,7 @@ src/keynote/mod.rs structural
 src/keynote/movie_caption.rs lazy buffa_keynote_movie_caption_generated
 src/keynote/movie_geometry.rs lazy buffa_keynote_movie_geometry_generated
 src/keynote/placeholder_text.rs lazy buffa_keynote_placeholder_text_generated
+src/keynote/shape_creation.rs bounded buffa_keynote_shape_creation_generated
 src/keynote/show.rs lazy buffa_keynote_show_generated
 src/keynote/slide_background.rs lazy buffa_keynote_slide_background_generated
 src/keynote/slide_drawables.rs lazy buffa_keynote_slide_drawables_generated

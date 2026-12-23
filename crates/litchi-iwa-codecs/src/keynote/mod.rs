@@ -1,10 +1,16 @@
 //! Codecs for Keynote presentation, slide and media records.
 
 #[doc(hidden)]
+pub mod build_creation;
+
+#[doc(hidden)]
 pub mod document;
 
 #[doc(hidden)]
 pub mod media;
+
+#[doc(hidden)]
+pub mod media_creation;
 
 #[doc(hidden)]
 pub mod media_lifecycle;
@@ -20,6 +26,9 @@ pub mod movie_geometry;
 
 #[doc(hidden)]
 pub mod placeholder_text;
+
+#[doc(hidden)]
+pub mod shape_creation;
 
 #[doc(hidden)]
 pub mod show;

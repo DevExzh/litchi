@@ -40,9 +40,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed={BUFFA_PROJECTION_DIRECTORY}");
     println!("cargo:rerun-if-changed=src/archive_codec.rs");
     println!("cargo:rerun-if-changed=src/group_node_category_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_media_creation_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_shape_creation_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_build_creation_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_names_codec.rs");
     println!("cargo:rerun-if-changed=src/table_model_discovery_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_sheet_order_codec.rs");
@@ -2516,26 +2513,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_pages_body_generated {",
         ),
     ];
-    // Creation codecs use Buffa's borrowed ViewEncode surface to author new
-    // records.  They are intentionally separate from the lazy ingress list:
-    // no untrusted source is decoded and no generated native graph is exposed.
-    const CREATION_CODECS: &[(&str, &str, &str)] = &[
-        (
-            "src/keynote_media_creation_codec.rs",
-            "crate::buffa_keynote_media_creation_generated::",
-            "mod buffa_keynote_media_creation_generated {",
-        ),
-        (
-            "src/keynote_shape_creation_codec.rs",
-            "crate::buffa_keynote_shape_creation_generated::",
-            "mod buffa_keynote_shape_creation_generated {",
-        ),
-        (
-            "src/keynote_build_creation_codec.rs",
-            "crate::buffa_keynote_build_creation_generated::",
-            "mod buffa_keynote_build_creation_generated {",
-        ),
-    ];
     // Not every focused codec needs a generated view.  Keep those raw-only
     // paths explicit as well, so adding a new `*_codec.rs` cannot silently
     // bypass the production ingress review.  Raw entries are checked below
@@ -2558,11 +2535,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
     let mut expected_paths = CODECS
         .iter()
         .map(|(path, _generated_marker, _private_module_marker)| *path)
-        .chain(
-            CREATION_CODECS
-                .iter()
-                .map(|(path, _generated_marker, _private_module_marker)| *path),
-        )
         .chain(RAW_CODECS.iter().copied())
         .map(str::to_owned)
         .collect::<Vec<_>>();
@@ -2614,27 +2586,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
         }
     }
 
-    for (path, generated_marker, private_module_marker) in CREATION_CODECS {
-        let source = fs::read_to_string(path)?;
-        let production = production_codec_source(&source);
-        if !production.contains(generated_marker)
-            || !has_expected_module_declaration(&lib, private_module_marker)
-            || !production.contains("try_encoded_len")
-            || !production.contains("try_encode_bounded")
-            || FORBIDDEN_MESSAGE_MARKERS
-                .iter()
-                .any(|fragment| production.contains(fragment))
-            || FORBIDDEN_BUFFA_OWNERSHIP_MARKERS
-                .iter()
-                .any(|fragment| production.contains(fragment))
-        {
-            return Err(format!(
-                "production Buffa creation ratchet failed for {path}: expected private {generated_marker} ViewEncode bounded encoding and no Prost/owned-view ingress"
-            )
-            .into());
-        }
-    }
-
     for path in RAW_CODECS {
         let source = fs::read_to_string(path)?;
         let production = production_codec_source(&source);
@@ -2662,16 +2613,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
 /// A plain substring search is insufficient here: `pub mod foo {` contains
 /// `mod foo {` and would otherwise satisfy the generated-boundary ratchet.
 fn has_expected_module_declaration(source: &str, declaration: &str) -> bool {
-    // Shape properties share these projections with the Keynote codecs.
-    if matches!(
-        declaration,
-        "mod buffa_keynote_media_creation_generated {"
-            | "mod buffa_keynote_media_properties_generated {"
-    ) {
-        return source.matches(declaration).count() == 1
-            && source.contains(&format!("#[doc(hidden)]\npub {declaration}"));
-    }
-
     let private_count = source
         .lines()
         .filter(|line| line.trim() == declaration)
@@ -7971,19 +7912,6 @@ fn enforce_keynote_media_creation_projection_provenance(
     projection_directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
     const PROJECTION_SCHEMA: &str = "syntax = \"proto2\";\npackage LitchiIwaProjection;\nmessage Reference {\nrequired uint64 identifier = 1;\n}\nmessage DataReference {\nrequired uint64 identifier = 1;\n}\nmessage Point {\nrequired float x = 1;\nrequired float y = 2;\n}\nmessage Size {\nrequired float width = 1;\nrequired float height = 2;\n}\nmessage GeometryArchive {\noptional .LitchiIwaProjection.Point position = 1;\noptional .LitchiIwaProjection.Size size = 2;\noptional uint32 flags = 3;\noptional float angle = 4;\n}\nmessage ExteriorTextWrapArchive {\noptional uint32 type = 1;\noptional uint32 direction = 2;\noptional uint32 fit_type = 3;\noptional float margin = 4;\noptional float alpha_threshold = 5;\noptional bool is_html_wrap = 6;\n}\nmessage DrawableArchive {\noptional .LitchiIwaProjection.GeometryArchive geometry = 1;\noptional .LitchiIwaProjection.Reference parent = 2;\noptional .LitchiIwaProjection.ExteriorTextWrapArchive exterior_text_wrap = 3;\noptional bool locked = 5;\noptional bool aspect_ratio_locked = 7;\noptional .LitchiIwaProjection.Reference title = 10;\noptional .LitchiIwaProjection.Reference caption = 11;\noptional bool title_hidden = 12;\noptional bool caption_hidden = 13;\n}\nmessage MovieArchive {\nrequired .LitchiIwaProjection.DrawableArchive super = 1;\noptional .LitchiIwaProjection.DataReference movie_data = 14;\noptional float start_time = 3;\noptional float end_time = 4;\noptional float poster_time = 5;\noptional int32 loop_option = 24;\noptional float volume = 7;\noptional bool audio_only = 9;\noptional bool streaming = 18;\noptional bool plays_across_slides = 28;\noptional .LitchiIwaProjection.DataReference poster_image_data = 15;\noptional bool poster_image_generated_with_alpha_support = 23;\noptional uint32 flags = 13;\noptional .LitchiIwaProjection.Reference style = 19;\noptional .LitchiIwaProjection.Size original_size = 20;\noptional .LitchiIwaProjection.Size natural_size = 21;\n}";
-    const CODEC_MARKERS: [&str; 11] = [
-        "pub struct MediaArchiveWrite",
-        "pub enum MediaKind",
-        "pub fn encode_media_archive(",
-        "pub fn encode_media_archive_with_report(",
-        "crate::buffa_keynote_media_creation_generated::",
-        "ViewEncode as _",
-        "try_encoded_len",
-        "try_encode_bounded",
-        "fn validate_write(",
-        "const MAX_DEFAULT_OUTPUT_BYTES: usize",
-        "canonical_standin_payload",
-    ];
     let projection =
         fs::read_to_string(projection_directory.join("TSDKeynoteMediaCreationArchive.proto"))?;
     let projection_schema = projection
@@ -7993,8 +7921,6 @@ fn enforce_keynote_media_creation_projection_provenance(
         .collect::<Vec<_>>()
         .join("\n");
     let tsd = fs::read_to_string(proto_directory.join("TSDArchives.proto"))?;
-    let codec = fs::read_to_string("src/keynote_media_creation_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     let Some(movie) = proto_message_block(&tsd, "MovieArchive") else {
         return Err("TSD.MovieArchive declaration disappeared from canonical schema".into());
@@ -8030,15 +7956,13 @@ fn enforce_keynote_media_creation_projection_provenance(
             .matches("optional .TSP.Size naturalSize = 21;")
             .count()
             != 1
-        || !CODEC_MARKERS
-            .iter()
-            .all(|marker| production_codec.matches(marker).count() == 1)
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("to_owned_message")
-        || !lib.contains("mod buffa_keynote_media_creation_generated {")
+        || !lib.contains("#[doc(hidden)]\npub mod buffa_keynote_media_creation_generated {")
         || !lib.contains("/buffa-keynote-media-creation/iwa_keynote_media_creation_buffa_protos.rs")
     {
-        return Err("Keynote media creation projection/codec drifted from TSD.MovieArchive, widened its private schema, or added production native encoding".into());
+        return Err(
+            "Keynote media creation projection drifted from TSD.MovieArchive or widened its schema"
+                .into(),
+        );
     }
     Ok(())
 }
@@ -8048,20 +7972,6 @@ fn enforce_keynote_build_creation_projection_provenance(
     projection_directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
     const PROJECTION_SCHEMA: &str = "syntax = \"proto2\";\npackage LitchiIwaProjection;\nmessage Reference {\nrequired uint64 identifier = 1;\n}\nmessage UUID {\nrequired uint64 lower = 1;\nrequired uint64 upper = 2;\n}\nmessage AnimationAttributesArchive {\noptional string animation_type = 1;\noptional string effect = 2;\noptional double duration = 3;\noptional double delay = 5;\noptional uint32 random_number_seed = 11;\noptional bool writing_direction_is_rtl = 16;\n}\nmessage BuildAttributesArchive {\noptional .LitchiIwaProjection.AnimationAttributesArchive animation_attributes = 18;\noptional uint32 event_trigger = 4;\noptional double chart_rotation_3_d = 17;\n}\nmessage BuildArchive {\noptional .LitchiIwaProjection.Reference drawable = 1;\nrequired string delivery = 2;\noptional double duration = 3;\nrequired .LitchiIwaProjection.BuildAttributesArchive attributes = 4;\noptional int32 chunk_id_seed = 5;\n}\nmessage BuildChunkIdentifierArchive {\noptional .LitchiIwaProjection.UUID build_id = 1;\noptional int32 build_chunk_id = 2;\n}\nmessage BuildChunkArchive {\noptional .LitchiIwaProjection.Reference build = 1;\noptional double delay = 3;\noptional double duration = 4;\noptional bool automatic = 5;\noptional bool referent = 6;\noptional .LitchiIwaProjection.BuildChunkIdentifierArchive build_chunk_identifier = 7;\noptional .LitchiIwaProjection.UUID build_id = 8;\n}";
-    const CODEC_MARKERS: [&str; 12] = [
-        "pub fn encode_start_audio_build(",
-        "pub fn encode_start_audio_chunk(",
-        "pub fn encode_start_movie_build(",
-        "pub fn encode_start_movie_chunk(",
-        "use buffa::ViewEncode;",
-        "try_encoded_len",
-        "try_encode_bounded",
-        "crate::buffa_keynote_build_creation_generated::",
-        "fn validate_write(",
-        "pub struct StartAudioBuildWrite",
-        "pub struct StartMovieBuildWrite",
-        "pub enum EncodeLimit",
-    ];
     let projection =
         fs::read_to_string(projection_directory.join("KNKeynoteBuildCreationArchive.proto"))?;
     let projection_schema = projection
@@ -8092,8 +8002,6 @@ fn enforce_keynote_build_creation_projection_provenance(
     let Some(chunk) = proto_message_block(&kn, "BuildChunkArchive") else {
         return Err("KN.BuildChunkArchive declaration disappeared from canonical schema".into());
     };
-    let codec = fs::read_to_string("src/keynote_build_creation_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if projection_schema != PROJECTION_SCHEMA
         || projection.len() > 4 * 1024
@@ -8157,15 +8065,10 @@ fn enforce_keynote_build_creation_projection_provenance(
             .count()
             != 1
         || chunk.matches("optional .TSP.UUID build_id = 8;").count() != 1
-        || !CODEC_MARKERS
-            .iter()
-            .all(|marker| production_codec.matches(marker).count() == 1)
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("to_owned_message")
-        || !lib.contains("mod buffa_keynote_build_creation_generated {")
+        || !lib.contains("#[doc(hidden)]\npub mod buffa_keynote_build_creation_generated {")
         || !lib.contains("/buffa-keynote-build-creation/iwa_keynote_build_creation_buffa_protos.rs")
     {
-        return Err("Keynote build creation projection/codec drifted from its reviewed private schema or added production native encoding".into());
+        return Err("Keynote build creation projection drifted from its reviewed schema or lost its hidden module".into());
     }
     Ok(())
 }

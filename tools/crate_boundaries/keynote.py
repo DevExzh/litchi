@@ -5613,18 +5613,14 @@ KEYNOTE_PLACEHOLDER_VISIBILITY_WIRE_TYPES = frozenset(
 )
 
 
-KEYNOTE_MEDIA_CREATION_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/keynote_media_creation_codec.rs"
-)
-KEYNOTE_MEDIA_CREATION_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
-)
+KEYNOTE_MEDIA_CREATION_CODEC_SOURCE = KEYNOTE_CODEC_ROOT / "media_creation.rs"
+KEYNOTE_MEDIA_CREATION_CODEC_PUBLIC_SOURCE = KEYNOTE_CODEC_PUBLIC_SOURCE
 KEYNOTE_MEDIA_CREATION_PROJECTION_SOURCE = Path(
     "crates/litchi-iwa-protos/src/buffa-projections/"
     "TSDKeynoteMediaCreationArchive.proto"
 )
 KEYNOTE_MEDIA_CREATION_BUILD_SOURCE = Path("crates/litchi-iwa-protos/build.rs")
-KEYNOTE_MEDIA_CREATION_CODEC_MODULE = "keynote_media_creation_codec"
+KEYNOTE_MEDIA_CREATION_CODEC_MODULE = "media_creation"
 KEYNOTE_MEDIA_CREATION_GENERATED_MODULE = (
     "buffa_keynote_media_creation_generated"
 )
@@ -7890,7 +7886,7 @@ def audit_keynote_media_creation_codec_source_topology(
         )
     else:
         codec_source = _mask_rust_cfg_test_items(
-            codec_path.read_text(encoding="utf-8")
+            iwa_codec_source(codec_path)
         )
         codec = _mask_rust_non_code(codec_source)
         for marker in KEYNOTE_MEDIA_CREATION_CODEC_REQUIRED_MARKERS:
@@ -7981,20 +7977,24 @@ def audit_keynote_media_creation_codec_source_topology(
                 f"public module {KEYNOTE_MEDIA_CREATION_CODEC_MODULE}: "
                 f"{KEYNOTE_MEDIA_CREATION_CODEC_PUBLIC_SOURCE}"
             )
+        schema_path = root / IWA_PROTOS_FACADE_SOURCE
+        schema = _mask_rust_cfg_test_items(
+            schema_path.read_text(encoding="utf-8") if schema_path.is_file() else ""
+        )
         if re.search(
             rf"(?ms)#\s*\[\s*doc\s*\(\s*hidden\s*\)\s*\].{{0,260}}?"
             rf"^\s*pub\s+mod\s+{re.escape(KEYNOTE_MEDIA_CREATION_GENERATED_MODULE)}"
             rf"\s*\{{",
-            public_source,
+            schema,
         ) is None:
             violations.append(
                 "focused Keynote media-creation generated Buffa view must remain "
-                f"hidden: {KEYNOTE_MEDIA_CREATION_CODEC_PUBLIC_SOURCE}"
+                f"hidden: {IWA_PROTOS_FACADE_SOURCE}"
             )
-        if KEYNOTE_MEDIA_CREATION_GENERATED_INCLUDE not in public_source:
+        if KEYNOTE_MEDIA_CREATION_GENERATED_INCLUDE not in schema:
             violations.append(
                 "focused Keynote media-creation generated Buffa include is "
-                f"missing: {KEYNOTE_MEDIA_CREATION_CODEC_PUBLIC_SOURCE}"
+                f"missing: {IWA_PROTOS_FACADE_SOURCE}"
             )
 
     return sorted(set(violations))

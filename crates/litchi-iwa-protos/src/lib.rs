@@ -419,25 +419,20 @@ pub mod buffa_keynote_media_creation_generated {
     ));
 }
 
-/// Private Buffa view projection for fresh Keynote rectangle text boxes.
-///
-/// The generated closure is write-only in production. The focused Keynote
-/// package constructs borrowed views for the canonical shape/storage subset;
-/// source graph payloads remain the preservation authority for all other
-/// shape properties.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_shape_creation_generated {
+pub mod buffa_keynote_shape_creation_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa generated views are private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -446,21 +441,21 @@ mod buffa_keynote_shape_creation_generated {
     ));
 }
 
-/// Private Buffa view projection for fresh Keynote build records.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_build_creation_generated {
+pub mod buffa_keynote_build_creation_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
         clippy::all,
-        reason = "Buffa generated views are private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -1380,21 +1375,6 @@ pub mod text_storage_codec;
 /// crates.
 #[doc(hidden)]
 pub mod group_node_category_codec;
-
-/// Internal bounded Buffa authoring for fresh Keynote audio/movie archives.
-/// Generated projection types remain private to this crate.
-#[doc(hidden)]
-pub mod keynote_media_creation_codec;
-
-/// Internal bounded Buffa authoring for fresh Keynote rectangle text boxes.
-/// Generated projection types remain private to this crate.
-#[doc(hidden)]
-pub mod keynote_shape_creation_codec;
-
-/// Internal bounded Buffa authoring for fresh Keynote build records.
-/// Generated projection types remain private to this crate.
-#[doc(hidden)]
-pub mod keynote_build_creation_codec;
 
 /// Internal Numbers TableInfo model-reference projection implemented by a
 /// private strict Buffa lazy-view sidecar. Generated types remain inaccessible

@@ -178,3 +178,46 @@ fn media_properties_routing_and_encoding() {
         &["prost", "try_encode", ".encode("],
     );
 }
+
+#[test]
+fn media_creation_routing_and_encoding() {
+    check_codec(
+        "keynote/media_creation",
+        &[
+            "pub struct MediaArchiveWrite",
+            "pub enum MediaKind",
+            "pub fn encode_media_archive(",
+            "pub fn encode_media_archive_with_report(",
+            "litchi_iwa_protos::buffa_keynote_media_creation_generated::",
+            "ViewEncode as _",
+            "try_encoded_len",
+            "try_encode_bounded",
+            "fn validate_write(",
+            "const MAX_DEFAULT_OUTPUT_BYTES: usize",
+            "canonical_standin_payload",
+        ],
+        &[],
+    );
+}
+
+#[test]
+fn build_creation_routing_and_encoding() {
+    check_codec(
+        "keynote/build_creation",
+        &[
+            "pub fn encode_start_audio_build(",
+            "pub fn encode_start_audio_chunk(",
+            "pub fn encode_start_movie_build(",
+            "pub fn encode_start_movie_chunk(",
+            "use buffa::ViewEncode;",
+            "try_encoded_len",
+            "try_encode_bounded",
+            "litchi_iwa_protos::buffa_keynote_build_creation_generated::",
+            "fn validate_write(",
+            "pub struct StartAudioBuildWrite",
+            "pub struct StartMovieBuildWrite",
+            "pub enum EncodeLimit",
+        ],
+        &[],
+    );
+}
