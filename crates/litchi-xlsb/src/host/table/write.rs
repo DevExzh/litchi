@@ -202,7 +202,9 @@ pub(crate) fn write_table_part(table: &Table) -> Result<Vec<u8>> {
         let mut payload = vec![0u8; FRT_BLANK_LEN];
         write_nullable_wide_string(&mut payload, &table.alternate_text);
         write_nullable_wide_string(&mut payload, &table.alternate_text_summary);
+        writer.write_record(rt::FRT_BEGIN, &[2, 14, 0, 0])?;
         writer.write_record(rt::LIST14, &payload)?;
+        writer.write_record(rt::FRT_END, &[])?;
     }
 
     writer.write_record(rt::END_LIST, &[])?;
@@ -292,6 +294,16 @@ mod tests {
     fn serialized_table_round_trips_through_the_reader() {
         let table = sample_table();
         let bytes = write_table_part(&table).unwrap();
+        let kinds: Vec<_> = crate::raw::Records::new(&bytes, crate::raw::Limits::DEFAULT)
+            .map(|record| record.unwrap().kind())
+            .collect();
+        assert!(kinds.ends_with(&[
+            rt::TABLE_STYLE_CLIENT,
+            rt::FRT_BEGIN,
+            rt::LIST14,
+            rt::FRT_END,
+            rt::END_LIST
+        ]));
         let parsed = parse_table_part(&bytes, crate::raw::Limits::DEFAULT).unwrap();
         assert_eq!(parsed, table);
     }

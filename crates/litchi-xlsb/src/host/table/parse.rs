@@ -109,7 +109,26 @@ fn parse_table(data: &[u8], mut walker: RecordWalker<'_, '_>) -> Result<Table> {
             rt::TABLE_STYLE_CLIENT => {
                 table.style_info = Some(parse_style_client(walker, record.payload())?);
             },
-            rt::LIST14 => parse_list14(walker, record.payload(), &mut table)?,
+            // FRTTABLE in [MS-XLSB] 2.1.7.51 wraps BrtList14 by itself.
+            // Keep accepting the bare form emitted by earlier writers.
+            rt::FRT_BEGIN => {
+                let mut inner = crate::raw::Records::new(&data[walker.offset()..], walker.limits());
+                if let Some(Ok(list)) = inner.next()
+                    && list.kind() == rt::LIST14
+                    && matches!(inner.next(), Some(Ok(end)) if end.kind() == rt::FRT_END)
+                {
+                    let list = walker.required("BrtList14")?;
+                    // Unrecognized future payloads remain opaque.
+                    if let Ok(text) = parse_list14(walker, list.payload()) {
+                        (table.alternate_text, table.alternate_text_summary) = text;
+                    }
+                }
+                walker.skip_unhandled(rt::FRT_BEGIN, "Table stream")?;
+            },
+            rt::LIST14 => {
+                (table.alternate_text, table.alternate_text_summary) =
+                    parse_list14(walker, record.payload())?;
+            },
             other => walker.skip_unhandled(other, "Table stream")?,
         }
     }
@@ -347,11 +366,15 @@ fn parse_style_client(walker: &mut RecordWalker<'_, '_>, data: &[u8]) -> Result<
 }
 
 /// `BrtList14` payload (MS-XLSB 2.4.705): table alternate text.
-fn parse_list14(walker: &mut RecordWalker<'_, '_>, data: &[u8], table: &mut Table) -> Result<()> {
+fn parse_list14(
+    walker: &mut RecordWalker<'_, '_>,
+    data: &[u8],
+) -> Result<(Option<String>, Option<String>)> {
     let mut cursor = Cursor::new(data, "BrtList14", walker.limits());
     cursor.guard(FRT_BLANK_LEN)?;
     cursor.skip(FRT_BLANK_LEN)?;
-    table.alternate_text = cursor.read_nullable_wide_string()?;
-    table.alternate_text_summary = cursor.read_nullable_wide_string()?;
-    Ok(walker.finish(&cursor)?)
+    let text = cursor.read_nullable_wide_string()?;
+    let summary = cursor.read_nullable_wide_string()?;
+    walker.finish(&cursor)?;
+    Ok((text, summary))
 }
