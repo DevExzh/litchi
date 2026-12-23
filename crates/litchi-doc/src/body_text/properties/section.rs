@@ -443,7 +443,9 @@ fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Opti
         && !encoded.iter().any(|(op, _)| *op == 0x9031)
         && !stored.iter().any(|s| s.opcode == 0x9031)
     {
-        return Err(Error::Refused(Refusal::InvalidProperty));
+        // An enabled grid must have a pitch ([MS-DOC] 2.6.4). Use the
+        // Word template's 18 pt when no explicit line height exists.
+        encoded.push((0x9031, 360u16.to_le_bytes().to_vec()));
     }
     // Omitted SEPX fields keep their Word defaults. Do this only after
     // resolving dependent settings such as line numbering.

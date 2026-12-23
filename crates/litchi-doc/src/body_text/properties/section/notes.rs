@@ -35,7 +35,7 @@ pub(super) fn update(
                 _ => None,
             });
             let stored =
-                crate::sprm::Grpprl::parse(before).map_err(|_| invalid("malformed SEPX"))?;
+                crate::sprm::Grpprl::parse(before).map_err(|_framing| invalid("malformed SEPX"))?;
             let opcode = if at == 2 { 0x303c } else { 0x303e };
             if restart
                 .or_else(|| {
@@ -56,6 +56,18 @@ pub(super) fn update(
         }
         let out = bytes.get_or_insert_with(|| dop.to_vec());
         let old = u16::from_le_bytes([out[at], out[at + 1]]);
+        // A blank modern document has zeroed legacy numbering fields.
+        // An implicit section default needs no repair until a note exists
+        // for a compatibility reader to display.
+        if dop.len() > 544
+            && old & mask == 0
+            && matches!((at, mask, bits), (2 | 52, 0xfffc, 4) | (494, 0xffff, 2))
+            && editor
+                .story_range(if at == 2 { 1 } else { 5 })
+                .is_ok_and(|(a, b)| a == b)
+        {
+            continue;
+        }
         let new = (old & !mask) | bits;
         if old != new && sections > 1 {
             return Err(INVALID);
