@@ -27,7 +27,11 @@ src/chart/axis_value_settings/read.rs eager buffa_keynote_chart_axis_value_setti
 src/chart/axis_value_settings/rewrite.rs raw
 src/chart/axis_value_settings/tests.rs test
 src/chart/axis_value_settings/wire.rs wire
-src/chart/caption.rs lazy buffa_keynote_chart_caption_generated
+src/chart/caption.rs wire
+src/chart/caption/read.rs lazy buffa_keynote_chart_caption_generated
+src/chart/caption/rewrite.rs wire
+src/chart/caption/tests.rs test
+src/chart/caption/wire.rs wire
 src/chart/caption_graph.rs raw
 src/chart/data.rs wire
 src/chart/data/read.rs lazy buffa_chart_data_generated
