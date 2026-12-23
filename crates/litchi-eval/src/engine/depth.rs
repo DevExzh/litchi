@@ -42,6 +42,7 @@ impl Drop for Frame {
     }
 }
 
+#[cfg(test)]
 #[tokio::test]
 async fn nested_calls_share_the_budget_across_cells() {
     use crate::{FormulaEvaluator, evaluator_tests::Book};
