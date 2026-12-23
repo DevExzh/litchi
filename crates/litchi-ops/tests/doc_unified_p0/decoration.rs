@@ -1,0 +1,256 @@
+use super::{
+    CharacterFormatting, ParagraphFormatting,
+    layout::{built, replay},
+    layout_doc, prop, reopen,
+};
+use litchi_doc::{Builder, StyleKind, writer::StyleDefinition};
+use litchi_ops::{BatchItem, BatchMode, Key, Props, props};
+
+const SECOND: &str = "/body/p[2]";
+
+#[test]
+fn paragraph_decoration_replays_and_undo_restores_source() {
+    let file = layout_doc(2, ParagraphFormatting::default());
+    let original = file.to_bytes().unwrap();
+    let mut settings = Props::new()
+        .with(Key::wire("tabs"), vec!["1440:right:dot", "720:center"])
+        .with(Key::wire("snapToGrid"), false)
+        .with(Key::wire("adjustRightInd"), true)
+        .with(Key::wire("shd"), "pct20;DDEEFF;123456");
+    let edges = ["top", "left", "bottom", "right", "between", "bar"];
+    for (i, side) in edges.iter().enumerate() {
+        settings.push(
+            Key::wire(format!("pbdr.{side}")),
+            format!("double;8;345678;{i}"),
+        );
+    }
+    let mut set = BatchItem::new("set");
+    set.path = Some(SECOND.into());
+    set.props = Some(settings.clone());
+    let commit = file.batch(&[set], BatchMode::Atomic).unwrap();
+    let edited = reopen(commit.file());
+    let back = replay(&edited);
+    for f in [&edited, &back] {
+        for (i, side) in edges.iter().enumerate() {
+            for prefix in ["border", "pbdr"] {
+                let key = format!("{prefix}.{side}");
+                assert_eq!(prop(f, SECOND, &key), Some(format!("double;8;345678;{i}")));
+                assert_eq!(prop(f, "/body/p[1]", &key), None);
+                assert_eq!(prop(f, "/body/p[3]", &key), None);
+            }
+        }
+        for (key, expected) in [
+            ("shd", "pct20;DDEEFF;123456"),
+            ("shading.val", "pct20"),
+            ("shading.fill", "#DDEEFF"),
+            ("shading.color", "#123456"),
+            ("snapToGrid", "false"),
+            ("adjustRightInd", "true"),
+        ] {
+            assert_eq!(prop(f, SECOND, key).as_deref(), Some(expected), "{key}");
+        }
+        assert!(prop(f, SECOND, "tabs").unwrap().contains("1440:right:dot"));
+    }
+    assert_eq!(
+        edited.set(SECOND, settings).unwrap().to_bytes().unwrap(),
+        edited.to_bytes().unwrap()
+    );
+    let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+    assert_eq!(restored.to_bytes().unwrap(), original);
+}
+
+#[test]
+fn style_changes_and_explicit_channels_are_order_independent() {
+    let mut builder = Builder::new();
+    let style = builder
+        .add_style(
+            StyleDefinition::new(StyleKind::Paragraph, "Tint")
+                .with_base_style(0)
+                .with_property_sets(vec![
+                    vec![
+                        0x4d, 0xc6, 10, 1, 2, 3, 0, 4, 5, 6, 0, 5, 0, 0x0d, 0xc6, 5, 0, 1, 208, 2,
+                        0, 0x47, 0x24, 1,
+                    ],
+                    vec![],
+                ]),
+        )
+        .unwrap();
+    builder.add_paragraph("plain").unwrap();
+    builder
+        .add_paragraph_with_format(
+            "tinted",
+            CharacterFormatting::default(),
+            ParagraphFormatting {
+                style_index: Some(style),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let file = built(builder);
+    let equal = props! {Key::wire("shd")=>"pct25;040506;010203", Key::wire("tabs")=>"720",Key::wire("snapToGrid")=>true};
+    assert_eq!(
+        file.set(SECOND, equal).unwrap().to_bytes().unwrap(),
+        file.to_bytes().unwrap()
+    );
+    for reverse in [false, true] {
+        let mut props = Props::new();
+        if reverse {
+            props.push(Key::wire("style"), "Normal");
+        }
+        props.push(Key::wire("shading.fill"), "040506");
+        props.push(Key::wire("shading.val"), "pct25");
+        props.push(Key::wire("tabs"), "720");
+        props.push(Key::wire("snapToGrid"), true);
+        if !reverse {
+            props.push(Key::wire("style"), "Normal");
+        }
+        let changed = reopen(&file.set(SECOND, props).unwrap());
+        assert_eq!(
+            prop(&changed, SECOND, "shd").as_deref(),
+            Some("pct25;040506")
+        );
+        assert_eq!(
+            prop(&changed, SECOND, "snapToGrid").as_deref(),
+            Some("true")
+        );
+        assert_eq!(prop(&changed, SECOND, "tabs"), prop(&file, SECOND, "tabs"));
+    }
+    let changed = reopen(
+        &file
+            .set(
+                SECOND,
+                props! {Key::wire("shading.val")=>"clear",Key::wire("tabs")=>Vec::<String>::new()},
+            )
+            .unwrap(),
+    );
+    assert_eq!(
+        prop(&changed, SECOND, "shd").as_deref(),
+        Some("clear;040506;010203")
+    );
+    assert_eq!(prop(&changed, SECOND, "tabs"), None);
+}
+
+#[test]
+fn overlapping_aliases_and_invalid_stops_fail_atomically() {
+    let file = layout_doc(1, ParagraphFormatting::default());
+    let bytes = file.to_bytes().unwrap();
+    for (a, x, b, y) in [
+        ("shd", "010203", "shading.val", "solid"),
+        ("shading.fill", "010203", "fill", "010203"),
+        ("shading.color", "010203", "shading.foreground", "ABABAB"),
+        ("pbdr.top", "thin", "border.top", "double"),
+        ("pbdr.bar", "1pt thin #FF0000", "tabs", "1440,1440:center"),
+        ("pbdr.top", "single;8;112233;5;bogus", "snapToGrid", "false"),
+    ] {
+        for ((left, x), (right, y)) in [((a, x), (b, y)), ((b, y), (a, x))] {
+            let props = Props::new()
+                .with(Key::wire(left), x)
+                .with(Key::wire(right), y);
+            assert!(file.set(SECOND, props).is_err(), "{left} {right}");
+            assert_eq!(file.to_bytes().unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
+fn word_paragraph_edit_keeps_table_and_unrelated_layout() {
+    let source =
+        include_bytes!("../../../../test-data/microsoft-office/word/word-layout-extensions.doc");
+    let file = super::open_bytes(source.to_vec()).unwrap();
+    let before = super::body_texts(&file);
+    let row = "/body/tbl[1]/tr[1]/tc[1]";
+    let cell = super::text(&file, row);
+    let path = "/body/p[1]";
+    let result = file.set(path, props!{Key::wire("pbdr.left")=>"1pt thin #123456",Key::wire("shd")=>"pct25;00FF00;0000FF"}).unwrap();
+    let saved = reopen(&result);
+    assert_eq!(
+        prop(&saved, path, "border.left").as_deref(),
+        Some("single;8;123456;0")
+    );
+    assert_eq!(super::body_texts(&saved), before);
+    assert_eq!(super::text(&saved, row), cell);
+    let bytes = result.to_bytes().unwrap();
+    // Word 97 reads the nearest palette colours before the full RGB records.
+    for pair in [
+        &[0x25, 0x64, 8, 1][..],
+        &[0x4f, 0xc6, 8, 0x12, 0x34, 0x56, 0, 8, 1, 0, 0],
+        &[
+            0x2d, 0x44, 0x82, 0x14, 0x4d, 0xc6, 10, 0, 0, 0xff, 0, 0, 0xff, 0, 0, 5, 0,
+        ],
+    ] {
+        assert!(bytes.windows(pair.len()).any(|b| b == pair), "{pair:?}");
+    }
+}
+
+#[test]
+fn many_distinct_paragraph_layouts_share_one_commit() {
+    let mut builder = Builder::new();
+    let mut commands = Vec::new();
+    for i in 1..=2001 {
+        builder.add_paragraph("word").unwrap();
+        let mut set = BatchItem::new("set");
+        set.path = Some(format!("/body/p[{i}]").into());
+        set.props = Some(
+            Props::new()
+                .with(Key::wire("shading.fill"), format!("#{i:06X}"))
+                .with(Key::wire("tabs"), "720:right"),
+        );
+        commands.push(set);
+    }
+    let file = built(builder);
+    let commit = file.batch(&commands, BatchMode::Atomic).unwrap();
+    assert_eq!(commit.diagnostics().commits(), 1);
+    let back = replay(&reopen(commit.file()));
+    for i in [1, 2, 599, 1023, 2001] {
+        assert_eq!(
+            prop(&back, &format!("/body/p[{i}]"), "shading.fill"),
+            Some(format!("#{i:06X}"))
+        );
+    }
+}
+
+#[test]
+fn huge_paragraph_keeps_the_original_data_record() {
+    use litchi_cfb::{OleFile, OleFileLimits};
+    let data = |bytes: &[u8]| {
+        OleFile::open(std::io::Cursor::new(bytes), OleFileLimits::default())
+            .unwrap()
+            .open_stream(&["Data"])
+            .unwrap()
+    };
+    let file = layout_doc(
+        1,
+        ParagraphFormatting {
+            tab_stops_to_delete: (1..=256).map(|i| i * 90).collect(),
+            ..Default::default()
+        },
+    );
+    let initial = data(&file.to_bytes().unwrap());
+    let settings = Props::from_wire([
+        ("shd", "pct20;112233;FF0000"),
+        ("pbdr.bottom", "double;8;FFFF00"),
+    ]);
+    let edited = reopen(&file.set(SECOND, settings.clone()).unwrap());
+    let bytes = edited.to_bytes().unwrap();
+    let stored = data(&bytes);
+    assert!(stored.starts_with(&initial) && stored.len() > initial.len());
+    assert_eq!(
+        prop(&edited, SECOND, "shd").as_deref(),
+        Some("pct20;112233;FF0000")
+    );
+    assert_eq!(
+        edited.set(SECOND, settings).unwrap().to_bytes().unwrap(),
+        bytes
+    );
+    let changed = reopen(
+        &edited
+            .set(SECOND, props! {Key::wire("tabs")=>"1440:center"})
+            .unwrap(),
+    );
+    assert!(
+        prop(&changed, SECOND, "tabs")
+            .unwrap()
+            .contains("1440:center")
+    );
+    assert_eq!(prop(&changed, SECOND, "shd"), prop(&edited, SECOND, "shd"));
+}

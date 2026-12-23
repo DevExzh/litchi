@@ -503,7 +503,7 @@ impl<'f> Node<'f> {
             Item::BodyParagraph { .. } | Item::Paragraph(_) | Item::CellParagraph(..) => {
                 match self.native_paragraph()? {
                     Some(paragraph) => (
-                        &spec::PARAGRAPH_PROPS[..spec::FLAG_START + spec::FLAGS.len() + 2],
+                        &spec::PARAGRAPH_PROPS[..66],
                         NodeProps::Paragraph {
                             paragraph,
                             doc,
@@ -749,6 +749,8 @@ impl<'a> NodeProps<'a> {
                     21 => paragraph_value(doc, paragraph, K::Start),
                     22 => paragraph_value(doc, paragraph, K::Level),
                     23..=33 => super::parts::paragraph_layout(properties, index),
+                    53..=58 => super::parts::paragraph_layout(properties, index - 28),
+                    59..=65 => super::edit::decoration::read(properties, index),
                     34 => properties
                         .indent_first_line
                         .filter(|&n| n < 0)

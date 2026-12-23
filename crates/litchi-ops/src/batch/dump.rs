@@ -466,6 +466,13 @@ impl Out {
             {
                 continue;
             }
+            #[cfg(feature = "doc")]
+            if self.format == FileFormat::Doc
+                && element == ElementKind::Paragraph
+                && crate::format::doc::omit_from_dump(key, prop.value(), &mut dropped)
+            {
+                continue;
+            }
             if exclude.contains(&key) {
                 continue;
             }
@@ -882,6 +889,9 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
 }
 
 fn doc_layout(key: &str) -> bool {
+    if key.starts_with("pbdr.") {
+        return true;
+    }
     matches!(
         key,
         "align"
@@ -910,6 +920,12 @@ fn doc_layout(key: &str) -> bool {
             | "suppressOverlap"
             | "direction"
             | "lineRule"
+            | "shading.pattern"
+            | "shading.fill"
+            | "shading.color"
+            | "tabs"
+            | "snapToGrid"
+            | "adjustRightInd"
             | "fill"
     )
 }

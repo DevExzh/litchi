@@ -15,6 +15,7 @@
 //! unchanged. Signed handles refuse before staging, and the native editor
 //! refuses encrypted sources.
 
+pub(crate) mod decoration;
 mod run;
 pub(super) use run::color;
 use run::{Format, fill, run_effect, run_script, size, underline};
@@ -128,6 +129,8 @@ impl Assignment {
                 }
                 seen[slot] = Some((key, assignment.formats.len()));
                 assignment.formats.push(format);
+            } else if name.eq_ignore_ascii_case("tabs") {
+                decoration::tabs(value, &mut assignment.layout)?;
             } else if let Some(layout) = paragraph_value(name, value)? {
                 assignment.layout.push(layout);
             } else if ["style", "styleId", "styleName"]
@@ -192,7 +195,8 @@ impl Assignment {
     fn paragraph_overrides(&mut self) {
         self.formats.retain(|format| {
             if let Format::Fill(rgb) = format {
-                self.layout.push(ParagraphValue::Fill(*rgb));
+                self.layout
+                    .push(ParagraphValue::Background(Some((*rgb).into())));
                 false
             } else if let Format::RightToLeft(rtl) = format {
                 self.layout.push(ParagraphValue::Flag(
@@ -318,7 +322,7 @@ pub(super) fn paragraph_value(name: &str, value: &PropValue<'_>) -> Result<Optio
             )? == "rtl",
         )
     } else if name.eq_ignore_ascii_case("fill") {
-        ParagraphValue::Fill(fill(value)?)
+        ParagraphValue::Background(Some(fill(value)?.into()))
     } else if name.eq_ignore_ascii_case("lineRule") {
         use litchi_doc::parts::pap::LineSpacingType;
         ParagraphValue::LineRule(match value.as_text() {
@@ -366,7 +370,7 @@ pub(super) fn paragraph_value(name: &str, value: &PropValue<'_>) -> Result<Optio
             .zip(FLAGS)
             .find(|(spec, _)| spec.name.eq_ignore_ascii_case(name))
         else {
-            return Ok(None);
+            return decoration::parse(name, value);
         };
         ParagraphValue::Flag(flag, boolean(value, spec.name)?)
     };
@@ -1113,9 +1117,13 @@ impl Doc {
             if matches!(targets.first(), Some(Target::Paragraph { .. })) {
                 if props
                     .iter()
-                    .any(|(key, _)| key.eq_ignore_ascii_case("shading"))
+                    .filter(|(k, _)| {
+                        k.eq_ignore_ascii_case("shading") || k.eq_ignore_ascii_case("fill")
+                    })
+                    .count()
+                    > 1
                 {
-                    return Err(effect_target_error());
+                    return Err(conflict("shading", "fill"));
                 }
                 assignment.paragraph_overrides();
             }

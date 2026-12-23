@@ -1074,6 +1074,7 @@ fn doc_layout_requires_exact_twips_before_unit_rounding() {
 }
 
 #[path = "doc_unified_p0/layout.rs"]
+mod decoration;
 mod layout;
 
 #[test]
