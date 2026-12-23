@@ -335,14 +335,15 @@ fn span_tag(
 }
 
 // The copies on either side of a split also become authored XML. Strip
-// indentation only at row and cell level, preserving the source slices of
-// paragraphs, annotations and other children.
+// indentation only at row and cell level. Explicit references keep
+// whitespace-only paragraph text distinct from that indentation.
 #[cold]
 fn split_markup(markup: String) -> Result<Vec<u8>> {
     use quick_xml::events::Event;
     let mut reader = quick_xml::Reader::from_str(&markup);
     let mut depth = 0;
     let mut in_cell = false;
+    let mut paragraph = None;
     let mut copied = 0;
     let mut out = Vec::new();
     loop {
@@ -359,13 +360,31 @@ fn split_markup(markup: String) -> Result<Vec<u8>> {
                     );
                 }
                 depth += 1;
+                if tag.name().as_ref() == b"text:p" {
+                    paragraph = Some(depth);
+                }
             },
-            Event::End(_) => depth -= 1,
-            Event::Text(t)
-                if (depth == 1 || (depth == 2 && in_cell))
-                    && t.as_ref().iter().all(u8::is_ascii_whitespace) =>
-            {
+            Event::End(_) => {
+                if paragraph == Some(depth) {
+                    paragraph = None;
+                }
+                depth -= 1;
+            },
+            Event::Text(t) if t.as_ref().iter().all(u8::is_ascii_whitespace) => {
+                if depth != 1 && !(depth == 2 && in_cell) && paragraph.is_none() {
+                    continue;
+                }
                 out.extend_from_slice(&markup.as_bytes()[copied..at]);
+                if paragraph.is_some() {
+                    for byte in t.as_ref() {
+                        out.extend_from_slice(match byte {
+                            b'\t' => b"&#9;".as_slice(),
+                            b'\r' => b"&#13;",
+                            b'\n' => b"&#10;",
+                            _ => b"&#32;",
+                        });
+                    }
+                }
                 copied = reader.buffer_position() as usize;
             },
             Event::Eof => break,

@@ -9,7 +9,8 @@ fn indented(rows: &str) -> [Vec<u8>; 2] {
     // authoring, leaving the paragraph data alone.
     let [package, flat] = styled_inputs("", rows);
     let indent = |xml: String| {
-        xml.replace("><table:table-cell", ">\n    <table:table-cell")
+        xml.replace("gap marker", "  ")
+            .replace("><table:table-cell", ">\n    <table:table-cell")
             .replace("><text:p>", ">\n      <text:p>")
             .replace(
                 "</text:p></table:table-cell>",
@@ -120,5 +121,91 @@ fn rich_cells_with_independent_values_refuse_all_run_edits_consistently() {
             }
             assert_eq!(file.to_bytes().must(), bytes);
         }
+    }
+}
+
+#[cfg(feature = "xlsx")]
+#[test]
+#[ignore = "requires LibreOffice Calc and GNU timeout"]
+fn calc_exports_the_same_cells_from_compact_and_indented_twins() {
+    use std::{fs, process::Command};
+
+    let rows = r#"<table:table-column table:number-columns-repeated="3"/><table:table-row table:number-rows-repeated="3"><table:table-cell office:value-type="string" table:number-columns-repeated="3"><text:p>one<text:span>two</text:span></text:p></table:table-cell></table:table-row>"#;
+    let [ods, flat] = indented(rows);
+    let [compact, _] = styled_inputs("", rows);
+    let dir = tempfile::tempdir().unwrap();
+    let mut command = Command::new("timeout");
+    command
+        .args(["-k", "10", "120", "soffice", "--headless"])
+        .arg(format!(
+            "-env:UserInstallation=file://{}/profile",
+            dir.path().display()
+        ))
+        .args(["--convert-to", "xlsx", "--outdir"])
+        .arg(dir.path());
+    for (name, input) in [
+        ("compact.ods", compact),
+        ("pretty.ods", ods),
+        ("flat.fods", flat),
+    ] {
+        let file = open_bytes(input)
+            .must()
+            .set(
+                "/S/B2/run[2]",
+                props! {Key::wire("text")=>"changed",Key::wire("italic")=>true},
+            )
+            .must()
+            .add(
+                "/S/B2",
+                NewNode::wire("run")
+                    .prop(Key::wire("text"), "!")
+                    .prop(Key::wire("bold"), true),
+            )
+            .must()
+            .file
+            .remove("/S/A1")
+            .must();
+        let path = dir.path().join(name);
+        let xml = file.to_bytes().must();
+        if name.ends_with(".fods") {
+            fs::write(
+                &path,
+                [
+                    b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n".as_slice(),
+                    &xml,
+                ]
+                .concat(),
+            )
+            .unwrap();
+        } else {
+            fs::write(&path, xml).unwrap();
+        }
+        command.arg(path);
+    }
+    let result = command.output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    for name in ["compact", "pretty", "flat"] {
+        let exported =
+            open_bytes(fs::read(dir.path().join(format!("{name}.xlsx"))).unwrap()).must();
+        assert_eq!(text(&exported, "/S/A1"), "(empty)");
+        assert_eq!(text(&exported, "/S/B2"), "onechanged!");
+        for neighbor in ["A2", "C2", "B1", "B3"] {
+            assert_eq!(text(&exported, &format!("/S/{neighbor}")), "onetwo");
+        }
+        assert_eq!(json(&exported, "/S/B2/run[2]")["format"]["italic"], true);
+        assert_eq!(json(&exported, "/S/B2/run[3]")["format"]["bold"], true);
+    }
+}
+
+#[test]
+fn whitespace_between_spans_is_paragraph_data() {
+    let rows = r#"<table:table-column table:number-columns-repeated="2"/><table:table-row><table:table-cell table:number-columns-repeated="2" office:value-type="string"><text:p><text:span>one</text:span>gap marker<text:span>two</text:span></text:p></table:table-cell></table:table-row>"#;
+    for bytes in indented(rows) {
+        let file = open_bytes(bytes).must();
+        let changed = file
+            .set("/S/A1/run[1]", props! {Key::wire("italic")=>true})
+            .must();
+        assert_eq!(text(&changed, "/S/A1"), "one  two");
+        assert_eq!(text(&changed, "/S/B1"), "one  two");
     }
 }
