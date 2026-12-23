@@ -14,15 +14,24 @@ use buffa::DecodeOptions as BuffaDecodeOptions;
 mod input;
 use input::{take_exact, take_varint};
 
+#[path = "text_reference.rs"]
+mod text_reference;
+use text_reference::{
+    force_reference_projection, next_strict_field, preflight_reference, skip_strict_group,
+};
+
 mod read;
-use read::Budget;
+use read::{Budget, projection};
 pub use read::{
     decode_note_owner, decode_note_storage_reference, decode_slide_note_reference,
     decode_slide_notes_owner,
 };
 
 mod wire;
-use wire::{decode_int32, next_strict_field, require_canonical_bool, require_canonical_int32};
+use wire::{
+    ParseItem, StrictField, decode_int32, parse_strict_field, require_canonical_bool,
+    require_canonical_int32,
+};
 
 const SLIDE_STYLE_FIELD: u32 = 1;
 const SLIDE_TRANSITION_FIELD: u32 = 4;

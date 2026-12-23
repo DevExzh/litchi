@@ -95,6 +95,7 @@ src/drawable/shape_properties/wire.rs raw
 src/drawable/shape_style.rs raw
 src/drawable/shape_style/native.rs raw
 src/drawable/shape_style/tests.rs test
+src/fill.rs raw
 src/keynote/build_creation.rs bounded buffa_keynote_build_creation_generated
 src/keynote/document.rs lazy buffa_keynote_document_generated
 src/keynote/document/tests.rs test
@@ -134,6 +135,7 @@ src/keynote/movie_geometry/tests.rs test
 src/keynote/movie_geometry/wire.rs raw
 src/keynote/placeholder_text.rs lazy buffa_keynote_placeholder_text_generated
 src/keynote/placeholder_text/tests.rs test
+src/keynote/root_field.rs wire
 src/keynote/shape_creation.rs bounded buffa_keynote_shape_creation_generated
 src/keynote/show.rs wire
 src/keynote/show/read.rs lazy buffa_keynote_show_generated
@@ -158,6 +160,7 @@ src/keynote/speaker_notes.rs wire
 src/keynote/speaker_notes/read.rs lazy buffa_keynote_speaker_notes_generated
 src/keynote/speaker_notes/tests.rs test
 src/keynote/speaker_notes/wire.rs wire
+src/keynote/text_reference.rs wire
 src/keynote/theme.rs wire
 src/keynote/theme/builder.rs raw
 src/keynote/theme/limits.rs raw

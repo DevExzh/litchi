@@ -14,6 +14,10 @@ use buffa::DecodeOptions as BuffaDecodeOptions;
 mod input;
 use input::{take_exact, take_varint};
 
+#[path = "root_field.rs"]
+mod root_field;
+use root_field::next_strict_field;
+
 use litchi_iwa_protos::buffa_keynote_document_generated::LitchiIwaProjection as projection;
 
 const DOCUMENT_SHOW_FIELD: u32 = 2;
@@ -677,20 +681,6 @@ impl<'source> StrictField<'source> {
 enum ParseItem<'source> {
     Field(StrictField<'source>),
     EndGroup(u32),
-}
-
-fn next_strict_field<'source>(
-    source: &mut &'source [u8],
-    recursion_limit: u32,
-    budget: &mut Budget,
-) -> Result<Option<StrictField<'source>>, DecodeError> {
-    match parse_strict_field(source, recursion_limit, budget)? {
-        Some(ParseItem::Field(field)) => Ok(Some(field)),
-        Some(ParseItem::EndGroup(number)) => {
-            Err(buffa::DecodeError::InvalidEndGroup(number).into())
-        },
-        None => Ok(None),
-    }
 }
 
 fn parse_strict_field<'source>(
