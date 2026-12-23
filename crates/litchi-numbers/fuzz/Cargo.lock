@@ -518,6 +518,7 @@ dependencies = [
  "libc",
  "litchi-core",
  "litchi-iwa-archive",
+ "litchi-iwa-codecs",
  "litchi-iwa-common",
  "litchi-iwa-core",
  "litchi-iwa-detect",

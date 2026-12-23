@@ -426,7 +426,7 @@ IWA_IMAGE_ADJUSTMENTS_HOST_LEGACY_HELPER = re.compile(
 # Keep the generated Buffa projection private and the source-preserving codec
 # inventory independent of any one format owner so Numbers/Pages may reuse it.
 ANNOTATION_AUTHOR_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/annotation_author_codec.rs"
+    "crates/litchi-iwa-codecs/src/text/annotation_author.rs"
 )
 ANNOTATION_AUTHOR_CODEC_PROJECTION_SOURCE = Path(
     "crates/litchi-iwa-protos/src/buffa-projections/TSKAnnotationAuthorProjection.proto"
@@ -4795,28 +4795,17 @@ def audit_annotation_author_codec_source_topology(root: Path = ROOT) -> list[str
     else:
         public = public_path.read_text(encoding="utf-8")
         public_code = _mask_rust_non_code(public)
-        if re.search(
-            rf"(?m)^\s*pub\s+mod\s+{re.escape('annotation_author_codec')}\s*;",
-            public_code,
-        ) is None:
+        module_path = source_path.parent / "mod.rs"
+        if not module_path.is_file() or "#[doc(hidden)]\npub mod annotation_author;" not in (
+            _mask_rust_non_code(module_path.read_text(encoding="utf-8"))
+        ):
             violations.append(
-                "annotation-author codec module is missing its hidden public ingress: "
-                f"{ANNOTATION_AUTHOR_CODEC_PUBLIC_SOURCE}"
+                f"annotation-author codec is missing its hidden public ingress: {module_path}"
             )
-        if re.search(
-            rf"(?m)^\s*pub\s+mod\s+{re.escape(ANNOTATION_AUTHOR_CODEC_GENERATED_MODULE)}\b",
-            public_code,
-        ) is not None:
+        declaration = f"mod {ANNOTATION_AUTHOR_CODEC_GENERATED_MODULE} {{"
+        if public_code.count(declaration) != 1 or f"#[doc(hidden)]\npub {declaration}" not in public_code:
             violations.append(
-                "annotation-author generated Buffa module must remain private: "
-                f"{ANNOTATION_AUTHOR_CODEC_PUBLIC_SOURCE}"
-            )
-        if re.search(
-            rf"(?m)^\s*mod\s+{re.escape(ANNOTATION_AUTHOR_CODEC_GENERATED_MODULE)}\s*\{{",
-            public_code,
-        ) is None:
-            violations.append(
-                "annotation-author generated Buffa module is missing: "
+                "annotation-author generated Buffa module must be hidden: "
                 f"{ANNOTATION_AUTHOR_CODEC_PUBLIC_SOURCE}"
             )
         if "/buffa-annotation-author/iwa_annotation_author_buffa_protos.rs" not in public:
@@ -4834,7 +4823,6 @@ def audit_annotation_author_codec_source_topology(root: Path = ROOT) -> list[str
     else:
         build = build_path.read_text(encoding="utf-8")
         for marker in (
-            "src/annotation_author_codec.rs",
             "TSKAnnotationAuthorProjection.proto",
             "enforce_annotation_author_projection_budget",
             "buffa-annotation-author",
@@ -4844,14 +4832,12 @@ def audit_annotation_author_codec_source_topology(root: Path = ROOT) -> list[str
                     "annotation-author build script is missing "
                     f"{marker}: {ANNOTATION_AUTHOR_CODEC_BUILD_SOURCE}"
                 )
-        if re.search(
-            rf"(?s){re.escape('src/annotation_author_codec.rs')}.*?"
-            rf"{re.escape(ANNOTATION_AUTHOR_CODEC_GENERATED_MODULE)}",
-            build,
-        ) is None:
+        if not re.search(
+            rf"\blitchi_iwa_protos::{ANNOTATION_AUTHOR_CODEC_GENERATED_MODULE}::", code
+        ):
             violations.append(
-                "annotation-author production ingress is not tied to its private generated module: "
-                f"{ANNOTATION_AUTHOR_CODEC_BUILD_SOURCE}"
+                "annotation-author production ingress is not tied to its hidden generated module: "
+                f"{ANNOTATION_AUTHOR_CODEC_SOURCE}"
             )
 
     if not re.search(r"(?m)^\s*#\s*\[test\b", raw_source):

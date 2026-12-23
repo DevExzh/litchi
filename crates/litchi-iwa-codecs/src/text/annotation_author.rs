@@ -11,7 +11,7 @@ use core::{fmt, str};
 
 use buffa::{DecodeOptions as BuffaDecodeOptions, ViewEncode as _};
 
-use crate::buffa_annotation_author_generated::LitchiIwaAnnotationAuthorProjection as projection;
+use litchi_iwa_protos::buffa_annotation_author_generated::LitchiIwaAnnotationAuthorProjection as projection;
 
 const AUTHOR_NAME_FIELD: u32 = 1;
 const AUTHOR_COLOR_FIELD: u32 = 2;
@@ -2826,8 +2826,8 @@ fn push_varint(output: &mut Vec<u8>, mut value: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{tsk, tsp};
     use buffa::Message as _;
+    use litchi_iwa_protos::{tsk, tsp};
 
     fn color() -> AuthorColorWrite {
         AuthorColorWrite::new(

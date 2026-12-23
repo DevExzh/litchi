@@ -1606,7 +1606,7 @@ impl PagesCellSidecarResolver<'_, '_, '_, '_> {
                 maximum: 0,
             });
         }
-        let options = litchi_iwa_protos::annotation_author_codec::DecodeOptions::new(
+        let options = litchi_iwa_codecs::text::annotation_author::DecodeOptions::new(
             input,
             fields,
             work,
@@ -1616,7 +1616,7 @@ impl PagesCellSidecarResolver<'_, '_, '_, '_> {
             fields,
         );
         let (author, report) =
-            litchi_iwa_protos::annotation_author_codec::decode_annotation_author_with_report(
+            litchi_iwa_codecs::text::annotation_author::decode_annotation_author_with_report(
                 payload, options,
             )
             .map_err(map_author_decode_error)?;
@@ -1916,9 +1916,9 @@ fn map_formula_decode_error(error: litchi_iwa_protos::numbers_formula_codec::Dec
 }
 
 fn map_author_decode_error(
-    error: litchi_iwa_protos::annotation_author_codec::DecodeError,
+    error: litchi_iwa_codecs::text::annotation_author::DecodeError,
 ) -> Error {
-    use litchi_iwa_protos::annotation_author_codec::DecodeLimit;
+    use litchi_iwa_codecs::text::annotation_author::DecodeLimit;
     match error.resource_limit() {
         Some(DecodeLimit::Bytes { observed, maximum }) => Error::Limit {
             kind: LimitKind::WireBytes,

@@ -186,12 +186,9 @@ mod buffa_comment_storage_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for TSK annotation authors and the
-/// package-owned author storage list. Rewrites keep the source payload
-/// authoritative; generated views are used only after strict preflight and
-/// for bounded canonical author creation.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_annotation_author_generated {
+pub mod buffa_annotation_author_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
@@ -1463,11 +1460,6 @@ pub mod text_storage_codec;
 /// private, and replies are streamed from caller-owned source bytes.
 #[doc(hidden)]
 pub mod comment_storage_codec;
-
-/// Internal strict, source-preserving annotation-author and author-storage
-/// codec. Generated Buffa types remain private to this crate.
-#[doc(hidden)]
-pub mod annotation_author_codec;
 
 /// Internal raw GroupNode category-label projection implemented by the
 /// private Buffa sidecar. Generated types remain inaccessible to downstream

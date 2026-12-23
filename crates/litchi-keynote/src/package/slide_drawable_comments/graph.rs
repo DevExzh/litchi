@@ -12,12 +12,13 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use litchi_core::Position;
+use litchi_iwa_codecs::text::annotation_author as annotation_author_codec;
 use litchi_iwa_common::{WireLimits, wire::WireView};
 use litchi_iwa_core::{
     ArchiveObject, ArchiveReferenceKind, ArchiveReferenceOccurrence, ArchiveReferencePolicy,
     ArchiveReferenceVisitor, Limits as ArchiveLimits, MessageInfo,
 };
-use litchi_iwa_protos::{annotation_author_codec, comment_storage_codec};
+use litchi_iwa_protos::comment_storage_codec;
 
 use super::super::Package;
 use super::{Budget, DrawableKind, DrawableSelector, DrawableSummary, Error};

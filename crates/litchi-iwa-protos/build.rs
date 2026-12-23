@@ -73,7 +73,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/keynote_slide_background_codec.rs");
     println!("cargo:rerun-if-changed=src/comment_storage_codec.rs");
     println!("cargo:rerun-if-changed=src/comment_storage_codec/lifecycle.rs");
-    println!("cargo:rerun-if-changed=src/annotation_author_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_names_codec.rs");
     println!("cargo:rerun-if-changed=src/table_model_discovery_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_sheet_order_codec.rs");
@@ -2391,11 +2390,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_comment_storage_generated {",
         ),
         (
-            "src/annotation_author_codec.rs",
-            "crate::buffa_annotation_author_generated::",
-            "mod buffa_annotation_author_generated {",
-        ),
-        (
             "src/group_node_category_codec.rs",
             "crate::buffa_group_node_category_generated::",
             "mod buffa_group_node_category_generated {",
@@ -2734,11 +2728,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "src/chart_grid_creation_codec.rs",
             "crate::buffa_chart_data_generated::",
             "mod buffa_chart_data_generated {",
-        ),
-        (
-            "src/annotation_author_codec.rs",
-            "crate::buffa_annotation_author_generated::",
-            "mod buffa_annotation_author_generated {",
         ),
     ];
     // This scalar projection deliberately uses Buffa's borrowed eager view
