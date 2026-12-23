@@ -89,10 +89,7 @@ pub(super) fn admit(
             .prepare(operation, value, |setter, value| {
                 use litchi_odp::scene::TextAttribute;
                 if let Some(node) = target
-                    && matches!(
-                        setter,
-                        Setter::Page(_) | Setter::Graphic(_) | Setter::Table(_)
-                    )
+                    && matches!(setter, Setter::Table(_))
                 {
                     node.file().automatic_styles()?;
                 }
@@ -210,23 +207,35 @@ pub(super) fn admit(
                         }
                     },
                     Setter::Graphic(key) => {
-                        if key == litchi_odf_common::drawing::GraphicAttribute::ImageOpacity
-                            && let Some(node) = target
-                        {
-                            values.reads_style = true;
-                            if super::super::node::Props::new(node)?
-                                .get(index)
-                                .is_some_and(|v| Some(v.as_scalar()) == value)
-                            {
-                                return Ok(());
-                            }
-                        }
+                        let before = values.graphic.len();
                         super::super::graphic::stage(
                             &mut values.graphic,
                             target,
                             key,
                             value.expect("graphic properties cannot be cleared"),
                         )?;
+                        if let Some(node) = target
+                            && let Some(object) = node.object()
+                        {
+                            let writable = node.scene().can_edit_graphic_style(
+                                node.file().content_xml()?,
+                                node.file().automatic_styles()?,
+                                object,
+                            );
+                            if !writable
+                                || key == litchi_odf_common::drawing::GraphicAttribute::ImageOpacity
+                            {
+                                values.reads_style = true;
+                                if super::super::node::Props::new(node)?
+                                    .get(index)
+                                    .is_some_and(|v| Some(v.as_scalar()) == value)
+                                {
+                                    values.graphic.truncate(before);
+                                } else if !writable {
+                                    return Err(style_refusal());
+                                }
+                            }
+                        }
                     },
                     Setter::ZIndex => {
                         let Some(Scalar::Int(index)) = value else {
@@ -249,11 +258,27 @@ pub(super) fn admit(
                         )?;
                         values.text = Some(text.to_owned());
                     },
-                    Setter::Page(setting) => super::super::slide::stage(
-                        &mut values.page,
-                        setting,
-                        value.expect("page value"),
-                    )?,
+                    Setter::Page(setting) => {
+                        super::super::slide::stage(
+                            &mut values.page,
+                            setting,
+                            value.expect("page value"),
+                        )?;
+                        if let Some(node) = target
+                            && let Some(page) =
+                                node.slide_position().and_then(|i| node.scene().page(i))
+                            && !node.scene().can_edit_page_style(
+                                node.file().automatic_styles()?,
+                                page,
+                                &values.page,
+                            )
+                            && !super::super::node::Props::new(node)?
+                                .get(index)
+                                .is_some_and(|v| Some(v.as_scalar()) == value)
+                        {
+                            return Err(style_refusal());
+                        }
+                    },
                     Setter::Name => {
                         let Some(Scalar::Text(name)) = value else {
                             unreachable!("ODP name coercion returned a non-text scalar");
@@ -377,4 +402,11 @@ fn percentage(value: &crate::PropValue<'_>) -> bool {
         },
         _ => false,
     }
+}
+
+fn style_refusal() -> Error {
+    Error::new(
+        Code::UnsupportedProperty,
+        "the target style has missing or alternate namespace prefixes",
+    )
 }

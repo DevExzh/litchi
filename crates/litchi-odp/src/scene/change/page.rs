@@ -25,6 +25,33 @@ pub struct PageSettings {
 mod transition;
 
 impl Scene {
+    /// Whether a page can accept an explicit override in these namespaces.
+    #[must_use]
+    pub fn can_edit_page_style(
+        &self,
+        styles: &AutomaticStyles,
+        page: &Page,
+        settings: &PageSettings,
+    ) -> bool {
+        let p = &self.prefixes;
+        p.style.is_some()
+            && p.draw.is_some()
+            && (p.presentation.is_some()
+                || (settings.hidden.is_none()
+                    && settings.transition.is_none()
+                    && settings.advance_time.is_none()
+                    && settings.advance_click.is_none()))
+            && (p.smil.is_some()
+                || settings
+                    .transition
+                    .as_deref()
+                    .is_none_or(|effect| effect == "none"))
+            && !page
+                .style_name()
+                .and_then(|n| styles.get(FAMILY, n))
+                .is_some_and(|s| s.aliased)
+    }
+
     /// The direct settings of a page, without resolving its master.
     #[must_use]
     pub fn page_settings(&self, xml: &str, styles: &AutomaticStyles, page: &Page) -> PageSettings {

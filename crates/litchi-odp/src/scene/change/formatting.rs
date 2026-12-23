@@ -263,7 +263,6 @@ impl Planner<'_> {
         // sharing a style. Keep their style shared after the edit.
         let mut previous = None;
         for drawing in std::mem::take(&mut self.drawings) {
-            let style = self.prefix(self.scene.prefixes.style.as_ref(), "style")?;
             let (object, properties) = match drawing {
                 Change::SetGraphicProperties { object, properties } => {
                     (Some(self.object(object)?), properties)
@@ -272,6 +271,7 @@ impl Planner<'_> {
                 Change::InsertStyledTextBox { properties, .. } => (None, properties),
                 _ => unreachable!("only styled drawings are deferred"),
             };
+            let style = self.prefix(self.scene.prefixes.style.as_ref(), "style")?;
             let family = object
                 .map_or(Some("graphic"), |o| self.scene.graphic_family(self.xml, o))
                 .ok_or_else(|| {
