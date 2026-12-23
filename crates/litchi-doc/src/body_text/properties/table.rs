@@ -189,7 +189,13 @@ fn grid_layout(
     Ok(cells.len() / 20)
 }
 
-fn shade(body: &mut Vec<u8>, index: usize, rgb: [u8; 3], cells: &[CellProperties]) -> Result<()> {
+fn shade(
+    body: &mut Vec<u8>,
+    index: usize,
+    rgb: [u8; 3],
+    cells: &[CellProperties],
+    storage: Storage,
+) -> Result<()> {
     let fill = CellShading {
         background_color: Some((rgb[0], rgb[1], rgb[2])),
         ..Default::default()
@@ -200,10 +206,7 @@ fn shade(body: &mut Vec<u8>, index: usize, rgb: [u8; 3], cells: &[CellProperties
     let offset = index * 10;
     // The ordinary array is used by older readers. The raw one distinguishes
     // style inheritance from an explicit unshaded cell.
-    for (code, raw) in [
-        (op::SPRM_T_DEF_TABLE_SHD, false),
-        (op::SPRM_T_DEF_TABLE_SHD_RAW, true),
-    ] {
+    for &(code, raw) in compatibility::shading_records(body, storage)? {
         // LibreOffice can repeat an array. Each occurrence replaces only
         // the prefix it covers. Retain the preceding suffix byte for byte.
         let mut array = Vec::new();
@@ -562,7 +565,13 @@ fn format_copy(
                 {
                     return Err(COMPLEX);
                 }
-                shade(&mut body, usize::from(i), rgb, &tap.cell_properties)?;
+                shade(
+                    &mut body,
+                    usize::from(i),
+                    rgb,
+                    &tap.cell_properties,
+                    storage,
+                )?;
             },
             (Some(_), &V::Vertical(v)) => {
                 cell_flag(&mut body, cell, op::SPRM_T_VERT_ALIGN, v as u8)?

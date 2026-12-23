@@ -3,8 +3,8 @@
 
 use super::external::EXTERNAL;
 use super::{
-    BorderStyle, Error, INVALID, Refusal, Result, StyleSheet, TableProperties, TableValue as V,
-    TapParser, append_full_border, op, put, records_of, table_borders,
+    BorderStyle, Error, INVALID, Refusal, Result, Storage, StyleSheet, TableProperties,
+    TableValue as V, TapParser, append_full_border, op, put, records_of, table_borders,
 };
 
 const TABLE_BORDERS80: u16 = 0xd605;
@@ -156,6 +156,24 @@ fn cell_border(body: &mut Vec<u8>, cell: u8, mask: u8, border: BorderStyle) -> R
         }
     }
     Ok(())
+}
+
+// Raw defaults distinguish style inheritance. The compatibility row has
+// no style to inherit from, so only refresh a raw array already present.
+// Adding a third array can overflow the inline PAPX on otherwise editable rows.
+pub(super) fn shading_records(body: &[u8], storage: Storage) -> Result<&'static [(u16, bool)]> {
+    static ARRAYS: [(u16, bool); 2] = [
+        (op::SPRM_T_DEF_TABLE_SHD, false),
+        (op::SPRM_T_DEF_TABLE_SHD_RAW, true),
+    ];
+    if storage == Storage::Compatibility
+        && !records_of(body)?
+            .iter()
+            .any(|s| s.opcode == op::SPRM_T_DEF_TABLE_SHD_RAW)
+    {
+        return Ok(&ARRAYS[..1]);
+    }
+    Ok(&ARRAYS)
 }
 
 fn fill(body: &mut Vec<u8>, cell: u8, rgb: [u8; 3]) -> Result<()> {

@@ -66,6 +66,7 @@ fn both_border_formats_and_the_palette_fill_follow_the_full_color_edits() {
         assert_eq!(&operand(body, 0xd612)[14..18], &[0xab, 0xcd, 0xef, 0]);
     }
     assert_eq!(operand(&inline, 0xd609), [255, 255, 0, 2]);
+    assert_eq!(&operand(&inline, 0xd670)[14..18], &[0xab, 0xcd, 0xef, 0]);
     let tc = &operand(&inline, 0xd608)[7..];
     assert_eq!(&tc[4..20], &[0; 16]);
     assert_eq!(&tc[24..40], [12, 3, 2, 0].repeat(4));
@@ -77,6 +78,29 @@ fn both_border_formats_and_the_palette_fill_follow_the_full_color_edits() {
         operand(&list, 0xd62f),
         [1, 2, 15, 0, 0, 254, 0, 12, 3, 0, 0]
     );
+}
+
+#[test]
+fn a_fill_fits_without_adding_a_third_inline_array() {
+    let source = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/poi/test-data/document/",
+        "ca.kwsymphony.www_education_School_Concert_Seat_Booking_Form_2011-12.doc"
+    ))
+    .unwrap();
+    let result = open_bytes(source)
+        .unwrap()
+        .set(
+            "/body/tbl[1]/tr[4]/tc[4]",
+            Props::from_wire([("fill", "ABCDEF")]),
+        )
+        .unwrap();
+    let marks = rows(&result.to_bytes().unwrap());
+    let (inline, list) = &marks[3];
+    assert!(!inline.iter().any(|s| s.opcode == 0xd670));
+    assert_eq!(&operand(inline, 0xd609)[6..8], &[0, 2]);
+    assert_eq!(&operand(inline, 0xd612)[34..38], &[0xab, 0xcd, 0xef, 0]);
+    assert_eq!(&operand(list, 0xd670)[34..38], &[0xab, 0xcd, 0xef, 0]);
 }
 
 #[test]
