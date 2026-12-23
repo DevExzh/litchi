@@ -2017,6 +2017,12 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
     {
         out.skip_sheet_format(index, skipped);
     }
+    #[cfg(feature = "ods")]
+    if let Some(node) = sheet.as_ods()
+        && node.dump_omits_runs()
+    {
+        out.skip_sheet_format(index, "ODS rich text formatting");
+    }
     #[cfg(feature = "xlsb")]
     if xlsb_layout {
         out.warnings.push(Error::new(
