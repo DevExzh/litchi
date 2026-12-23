@@ -9,8 +9,8 @@ use std::fmt;
 use std::mem::size_of;
 
 use litchi_core::Position;
+use litchi_iwa_codecs::chart::data as codec;
 use litchi_iwa_common::chart::data::ChartData;
-use litchi_iwa_protos::chart_data_codec as codec;
 use thiserror::Error as ThisError;
 
 use super::Package;

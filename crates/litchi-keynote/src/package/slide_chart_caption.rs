@@ -19,6 +19,8 @@ use litchi_iwa_archive::{
     SourceCatalog,
     package::{Catalog, Entry, EntryEdit, ExactArtifacts, ReassemblyExecutionLimits},
 };
+use litchi_iwa_codecs::chart::caption as keynote_chart_caption_codec;
+use litchi_iwa_codecs::chart::caption_graph as graph_codec;
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes,
     varint::encoded_len,
@@ -33,10 +35,7 @@ use litchi_iwa_protos::package_metadata_codec::{
     inspect_package_metadata_with_visitor, prepare_package_metadata_additions_and_save_tokens,
     prepare_package_metadata_save_tokens,
 };
-use litchi_iwa_protos::{
-    keynote_chart_caption_codec, keynote_chart_caption_graph_codec as graph_codec,
-    keynote_movie_caption_codec, pages_movie_caption_codec,
-};
+use litchi_iwa_protos::{keynote_movie_caption_codec, pages_movie_caption_codec};
 use thiserror::Error as ThisError;
 
 use super::{

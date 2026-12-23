@@ -1,6 +1,63 @@
+fuzz/fuzz_targets/chart_data_codec.rs fuzz
+fuzz/fuzz_targets/chart_grid_creation_codec.rs fuzz
+fuzz/fuzz_targets/chart_metadata_codec.rs fuzz
 fuzz/fuzz_targets/comment_storage_codec.rs fuzz
 fuzz/fuzz_targets/comment_storage_reply_codec.rs fuzz
+fuzz/fuzz_targets/keynote_chart_axis_title_codec.rs fuzz
+fuzz/fuzz_targets/keynote_chart_axis_value_settings_codec.rs fuzz
+fuzz/fuzz_targets/keynote_chart_caption.rs fuzz
+fuzz/fuzz_targets/keynote_chart_legend_codec.rs fuzz
+fuzz/fuzz_targets/keynote_chart_title_codec.rs fuzz
 fuzz/fuzz_targets/movie_playback_codec.rs fuzz
+src/chart/arrangement.rs wire
+src/chart/arrangement/limits.rs raw
+src/chart/arrangement/read.rs lazy buffa_chart_arrangement_generated
+src/chart/arrangement/rewrite.rs wire
+src/chart/arrangement/tests.rs test
+src/chart/arrangement/wire.rs wire
+src/chart/axis_title.rs wire
+src/chart/axis_title/read.rs lazy buffa_keynote_chart_axis_title_generated
+src/chart/axis_title/rewrite.rs wire
+src/chart/axis_title/tests.rs test
+src/chart/axis_title/wire.rs wire
+src/chart/axis_value_settings.rs wire
+src/chart/axis_value_settings/limits.rs wire
+src/chart/axis_value_settings/model.rs raw
+src/chart/axis_value_settings/read.rs eager buffa_keynote_chart_axis_value_settings_generated
+src/chart/axis_value_settings/rewrite.rs raw
+src/chart/axis_value_settings/tests.rs test
+src/chart/axis_value_settings/wire.rs wire
+src/chart/caption.rs wire
+src/chart/caption/read.rs lazy buffa_keynote_chart_caption_generated
+src/chart/caption/rewrite.rs wire
+src/chart/caption/tests.rs test
+src/chart/caption/wire.rs wire
+src/chart/caption_graph.rs raw
+src/chart/caption_graph/tests.rs test
+src/chart/data.rs wire
+src/chart/data/read.rs lazy buffa_chart_data_generated
+src/chart/data/rewrite.rs raw
+src/chart/data/rewrite/emit.rs raw
+src/chart/data/rewrite/plan.rs raw
+src/chart/data/rewrite/wire.rs raw
+src/chart/data/rewrite_tests.rs test
+src/chart/data/tests.rs test
+src/chart/data/wire.rs wire
+src/chart/grid_creation.rs wire
+src/chart/grid_creation/emit.rs bounded buffa_chart_data_generated
+src/chart/grid_creation/parity_tests.rs test
+src/chart/grid_creation/plan.rs raw
+src/chart/grid_creation/tests.rs test
+src/chart/legend.rs wire
+src/chart/legend/limits.rs raw
+src/chart/legend/read.rs lazy buffa_keynote_chart_legend_generated
+src/chart/legend/rewrite.rs wire
+src/chart/legend/tests.rs test
+src/chart/legend/wire.rs wire
+src/chart/metadata.rs wire
+src/chart/metadata/read.rs lazy buffa_chart_metadata_generated
+src/chart/metadata/tests.rs test
+src/chart/metadata/wire.rs wire
 src/chart/mod.rs structural
 src/chart/style.rs raw
 src/chart/style/extension.rs raw
@@ -9,6 +66,11 @@ src/chart/style/merge.rs raw
 src/chart/style/property.rs raw
 src/chart/style/tests.rs test
 src/chart/style/wire.rs raw
+src/chart/title.rs wire
+src/chart/title/read.rs lazy buffa_keynote_chart_title_generated
+src/chart/title/rewrite.rs wire
+src/chart/title/tests.rs test
+src/chart/title/wire.rs wire
 src/drawable/container.rs lazy buffa_drawable_container_generated
 src/drawable/container/tests.rs test
 src/drawable/image_adjustments.rs lazy buffa_image_adjustments_generated
@@ -69,4 +131,5 @@ src/theme/presets/measure.rs raw
 src/theme/presets/tests.rs test
 src/theme/presets/wire.rs raw
 tests/source_rules.rs test
+tests/source_rules/chart.rs test
 tests/source_rules/projections.rs test

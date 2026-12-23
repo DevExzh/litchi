@@ -4008,7 +4008,7 @@ NUMBERS_CHART_ARRANGEMENT_OWNER_MARKERS = (
     "verify_locality",
 )
 NUMBERS_CHART_ARRANGEMENT_LAZY_CODEC_MARKERS = (
-    "chart_arrangement_codec",
+    "litchi_iwa_codecs::chart::arrangement",
     "decode_chart_arrangement_with_report",
     "prepare_chart_arrangement_rewrite",
     "execution_requirements",
