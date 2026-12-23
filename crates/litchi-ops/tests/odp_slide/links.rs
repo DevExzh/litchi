@@ -113,3 +113,33 @@ fn removing_both_click_targets_keeps_independent_object_edits() {
         }
     }
 }
+
+#[test]
+fn native_action_and_same_named_file_have_distinct_link_values() {
+    for (attrs, expected) in [
+        (r#"p:action="hide""#, "hide"),
+        (
+            r#"p:action="show" xlink:type="simple" xlink:href="hide" xlink:show="embed" xlink:actuate="onRequest""#,
+            "./hide",
+        ),
+    ] {
+        let listener = format!(
+            r#"<office:event-listeners><p:event-listener xmlns:dom="{EVENTS}" script:event-name="dom:click" {attrs}/></office:event-listeners>"#
+        );
+        let source = FLAT.replacen("</d:frame>", &format!("{listener}</d:frame>"), 1);
+        for file in presentations(&source) {
+            for path in [SHAPE, LINK] {
+                check(&file, path, "link", expected);
+                let same = file
+                    .set(path, props! {Key::wire("link")=>expected})
+                    .unwrap();
+                assert!(same.to_bytes().unwrap() == file.to_bytes().unwrap());
+            }
+            let file_link = file
+                .set(SHAPE, props! {Key::wire("link")=>"./hide"})
+                .unwrap();
+            check(&file_link, SHAPE, "link", "./hide");
+            assert!(!xml(&file_link).contains(r#"p:action="hide""#));
+        }
+    }
+}

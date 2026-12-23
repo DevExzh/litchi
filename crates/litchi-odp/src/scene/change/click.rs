@@ -113,6 +113,19 @@ impl Planner<'_> {
         let object = self.object(reference)?;
         let current = parts::shape_click(self.xml, object);
         if let (Some(current), Some(click)) = (&current, click) {
+            // Preserve native actions with no editable URL equivalent, and
+            // relative file names disambiguated with an explicit ./ on read.
+            if let ShapeAction::Url(url) = click {
+                match current.action() {
+                    Some("show") | None
+                        if current.href().is_some() && url.strip_prefix("./") == current.href() =>
+                    {
+                        return Ok(());
+                    },
+                    Some(action) if action != "show" && url == action => return Ok(()),
+                    _ => {},
+                }
+            }
             let (action, href) = click.attributes();
             if current.action().unwrap_or("show") == action && current.href() == href.as_deref() {
                 return Ok(());

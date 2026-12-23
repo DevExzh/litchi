@@ -246,8 +246,34 @@ pub(crate) fn click_link(file: &Odp, click: &litchi_odp::scene::parts::Click) ->
                     None => href.to_owned(),
                 });
             }
+            // A file named after a native action or a jump needs the
+            // explicit relative spelling to round-trip through `link`.
+            static RESERVED: &[&str] = &[
+                "none",
+                "hide",
+                "execute",
+                "verb",
+                "fade-out",
+                "sound",
+                "last-visited-page",
+                "firstslide",
+                "lastslide",
+                "nextslide",
+                "previousslide",
+                "prevslide",
+                "endshow",
+            ];
+            if RESERVED.iter().any(|key| href.eq_ignore_ascii_case(key))
+                || href
+                    .get(..6)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("slide["))
+                    && href.ends_with(']')
+            {
+                return Some(format!("./{href}"));
+            }
             Some(href.to_owned())
         },
+        Some("none") => None,
         Some("first-page") => Some("firstslide".to_owned()),
         Some("last-page") => Some("lastslide".to_owned()),
         Some("next-page") => Some("nextslide".to_owned()),
