@@ -402,33 +402,99 @@ fn assignment(
     })
 }
 
+/// Exclude whole-part writes before opening or scanning a drawing.
+/// Property aliases share the same registry entries as single commands.
+pub(crate) fn batch_drawing_keys(name: &str, add: bool, props: Option<&Props<'_>>) -> bool {
+    use crate::registry::Access;
+    if name.eq_ignore_ascii_case("picture") {
+        return props.is_none_or(|props| {
+            props.iter().all(|(key, _)| {
+                let Some((_, entry)) = features::PICTURE_TABLE.lookup(key.as_str()) else {
+                    return false;
+                };
+                match entry.access {
+                    Access::SetAndAdd(PictureKey::Hyperlink) => false,
+                    Access::SetAndAdd(PictureKey::Title) | Access::Add(_) => add,
+                    Access::SetAndAdd(_) => true,
+                    _ => false,
+                }
+            })
+        });
+    }
+    name.eq_ignore_ascii_case("shape")
+        && props.is_none_or(|props| {
+            props.iter().all(|(key, _)| {
+                let Some((_, entry)) = features::SHAPE_TABLE.lookup(key.as_str()) else {
+                    return false;
+                };
+                match entry.access {
+                    Access::SetAndAdd(
+                        ShapeKey::Name
+                        | ShapeKey::Alt
+                        | ShapeKey::X
+                        | ShapeKey::Y
+                        | ShapeKey::Width
+                        | ShapeKey::Height
+                        | ShapeKey::Rotation
+                        | ShapeKey::Flip
+                        | ShapeKey::FlipH
+                        | ShapeKey::FlipV
+                        | ShapeKey::FlipBoth,
+                    ) => true,
+                    Access::SetAndAdd(_) | Access::Add(_) => add,
+                    _ => false,
+                }
+            })
+        })
+}
+
 // Only ordinal paths can reuse the anchor index. Selectors, effects,
 // click links and image replacement use the whole-drawing editor.
 pub(crate) fn drawing_batch(
     file: &Xlsx,
     items: &[crate::BatchItem<'_>],
     limits: &SemanticLimits,
+    at: &mut usize,
 ) -> Option<super::super::BatchWrite> {
     use super::{Nav, NodePlacement, Predicate};
     use crate::batch::BatchOp;
     let budget = limits.max_snapshot_bytes();
     let source = file.editor_for_write_with_snapshot_limit(budget).ok()?;
-    let mut edit = None;
-    let mut sheet = None;
-    let mut outcomes = Vec::with_capacity(items.len());
+    // The command loop joins only identical parent spellings. Resolve
+    // that worksheet once, without looking up the target in the source
+    // drawing again after each insertion or removal.
+    let first = items.first()?;
+    let sheet = if first.command == crate::batch::Command::Add {
+        first.parent.as_deref().or(first.path.as_deref())?
+    } else {
+        first.path.as_deref()?.rsplit_once('/')?.0
+    };
+    let parent_path = crate::path::PathArg::parse(sheet).ok()?;
+    let parent =
+        super::parent(&crate::path::resolve::get(&Nav::new(file), &parent_path).ok()?).ok()?;
+    if parent.reference.is_some() {
+        return None;
+    }
+    let mut run = source
+        .edit_drawings_with_options(part_edit_options(&source, budget))
+        .ok()?
+        .batch(parent.sheet)
+        .ok()?;
+    let mut outcomes = Vec::new();
     let mut image_bytes = 0usize;
-    for item in items {
+    for (i, item) in items.iter().enumerate() {
+        *at = i;
         let op = BatchOp::try_from(item).ok()?;
-        let (parent_path, name, index) = match &op {
-            BatchOp::Add { parent, node }
+        let (name, index) = match &op {
+            BatchOp::Add { node, .. }
                 if matches!(node.placement(), None | Some(NodePlacement::End)) =>
             {
-                (parent.reborrow(), node.kind_name(), 0)
+                (node.kind_name(), 0)
             },
             BatchOp::Set { target, .. } | BatchOp::Remove { target } => {
                 let path = target.path()?;
                 crate::path::arg::validate(path).ok()?;
-                let [parent, step] = path.path().steps() else {
+                let [_, step] = path.path().steps() else {
                     return None;
                 };
                 let [Predicate::Index(index)] = step.predicates() else {
@@ -437,33 +503,10 @@ pub(crate) fn drawing_batch(
                 if !path.is_absolute() {
                     return None;
                 }
-                (
-                    Path::from_steps([parent.clone()]).into(),
-                    step.name(),
-                    index.get(),
-                )
+                (step.name(), index.get())
             },
             _ => return None,
         };
-        let parent =
-            super::parent(&crate::path::resolve::get(&Nav::new(file), &parent_path).ok()?).ok()?;
-        if parent.reference.is_some()
-            || sheet
-                .replace(parent.sheet)
-                .is_some_and(|s| s != parent.sheet)
-        {
-            return None;
-        }
-        if edit.is_none() {
-            edit = Some(
-                source
-                    .edit_drawings_with_options(part_edit_options(&source, budget))
-                    .ok()?
-                    .batch(parent.sheet)
-                    .ok()?,
-            );
-        }
-        let run = edit.as_mut()?;
         let picture = name.eq_ignore_ascii_case("picture");
         let kind = if picture {
             ElementKind::Picture
@@ -472,6 +515,14 @@ pub(crate) fn drawing_batch(
         } else {
             return None;
         };
+        // An out-of-range target has not touched the staging. Publish
+        // its entire prefix once, then let normal resolution report it.
+        if !matches!(op, BatchOp::Add { .. }) && index >= run.count(kind) {
+            if i == 0 {
+                return None;
+            }
+            break;
+        }
         outcomes.push(match op {
             BatchOp::Add { node, .. } => {
                 let count = Some(run.count(kind));
@@ -515,7 +566,8 @@ pub(crate) fn drawing_batch(
             _ => return None,
         });
     }
-    let (target, changed, charge) = super::split(edit?.commit().ok()?);
+    *at = outcomes.len();
+    let (target, changed, charge) = super::split(run.commit().ok()?);
     let commit = file
         .publish_with_limit(source, target, changed, charge, budget)
         .ok()?;

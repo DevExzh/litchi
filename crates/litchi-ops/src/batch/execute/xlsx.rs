@@ -1,15 +1,18 @@
-//! Speculative worksheet runs. If a run fails, publish its left half
-//! before even trying the right half. Singletons use ordinary dispatch,
-//! including its warning policy, savepoint and wire error attribution.
+//! Group only compatible worksheet commands. Keep scalar cell tails on
+//! the ordinary streaming path, including when a formatted cell follows.
 
 use super::{
-    Applied, BatchItem, BatchMode, Edit, ItemResult, Options, Result, Verb, apply_item, fatal,
+    Applied, BatchItem, BatchMode, Edit, ItemResult, Options, Result, TransactionError, Verb,
+    apply_item, fatal,
 };
+use crate::format::xlsx;
 use litchi_core::FileFormat;
+use std::collections::VecDeque;
+use std::iter::Peekable;
 
 // Bound the text held for a retry even when the input is a lazy iterator.
 // An oversized item still goes through normal single-command admission.
-pub(super) fn input_bytes(item: &BatchItem<'_>) -> usize {
+fn input_bytes(item: &BatchItem<'_>) -> usize {
     let base = size_of::<BatchItem<'_>>()
         + item.path.as_deref().map_or(0, str::len)
         + item.parent.as_deref().map_or(0, str::len);
@@ -22,91 +25,215 @@ pub(super) fn input_bytes(item: &BatchItem<'_>) -> usize {
     })
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum Run {
-    Rows,
-    Drawing,
+type Indexed<'i> = (usize, BatchItem<'i>);
+
+pub(super) struct Input<'a, 'i> {
+    source: Peekable<&'a mut dyn Iterator<Item = Indexed<'i>>>,
+    cells: VecDeque<Indexed<'i>>,
 }
 
-impl Run {
-    pub(super) fn start(item: &BatchItem<'_>) -> Option<Self> {
-        let verb = Verb::of(item);
-        if verb == Verb::Add {
-            let kind = item.kind.as_deref()?;
-            return (kind.eq_ignore_ascii_case("picture") || kind.eq_ignore_ascii_case("shape"))
-                .then_some(Self::Drawing);
+impl<'a, 'i> Input<'a, 'i> {
+    pub(super) fn new(source: &'a mut dyn Iterator<Item = Indexed<'i>>) -> Self {
+        Self {
+            source: source.peekable(),
+            cells: VecDeque::new(),
         }
-        let (_, last) = item.path.as_deref()?.rsplit_once('/')?;
-        let (name, _) = last.split_once('[')?;
-        if verb == Verb::Set && name.eq_ignore_ascii_case("row") {
-            return Some(Self::Rows);
-        }
-        (matches!(verb, Verb::Set | Verb::Remove)
-            && (name.eq_ignore_ascii_case("picture") || name.eq_ignore_ascii_case("shape")))
-        .then_some(Self::Drawing)
     }
 
-    pub(super) fn accepts(self, item: &BatchItem<'_>) -> bool {
-        if matches!(self, Self::Drawing) {
-            return matches!(Self::start(item), Some(Self::Drawing));
-        }
-        matches!(Verb::of(item), Verb::Set)
-            && item
-                .path
-                .as_deref()
-                .and_then(|p| p.rsplit_once('/'))
-                .is_some_and(|(_, last)| {
-                    last.get(..4)
-                        .is_some_and(|s| s.eq_ignore_ascii_case("row["))
-                        || litchi_sheet::Cell::from_a1(last).is_ok()
-                })
+    pub(super) fn next(&mut self) -> Option<Indexed<'i>> {
+        self.cells.pop_front().or_else(|| self.source.next())
     }
 
-    pub(super) fn apply(
-        self,
+    pub(super) fn peek(&mut self) -> Option<&Indexed<'i>> {
+        self.cells.front().or_else(|| self.source.peek())
+    }
+
+    #[inline(never)]
+    pub(super) fn try_group(
+        &mut self,
+        first: &mut BatchItem<'i>,
         edit: &mut Edit,
-        items: &[BatchItem<'_>],
         options: &Options,
         results: &mut Vec<ItemResult>,
-    ) -> Result<()> {
-        if let [item] = items {
-            let index = results.len();
-            let result = apply_item(
-                Some(FileFormat::Xlsx),
-                edit,
-                Verb::of(item),
-                item,
-                options.unsupported,
-                index,
-            )
-            .map_err(|error| error.with_item(index));
-            results.push(match result {
-                Ok(applied) => ItemResult::Applied(applied),
-                Err(error) if options.mode == BatchMode::BestEffort && !fatal(&error) => {
-                    ItemResult::Failed(error)
-                },
-                Err(error) => return Err(error),
-            });
-        } else if let Some(outcomes) = edit.xlsx_group(
-            items,
-            match self {
-                Self::Rows => crate::format::xlsx::row_batch,
-                Self::Drawing => crate::format::xlsx::drawing_batch,
-            },
-        ) {
-            results.extend(outcomes.into_iter().map(|(changed, path)| {
-                ItemResult::Applied(Applied {
-                    changed,
-                    path,
-                    warnings: Box::default(),
-                    found: 0,
-                })
-            }));
-        } else {
-            let (left, right) = items.split_at(items.len() / 2);
-            self.apply(edit, left, options, results)?;
-            self.apply(edit, right, options, results)?;
+    ) -> Result<bool> {
+        let Some((run, sheet)) = candidate(first) else {
+            return Ok(false);
+        };
+        if run == Run::Cell {
+            return Ok(false);
         }
-        Ok(())
+        let limits = options.edit.semantic_limits_value();
+        let mut remaining = limits.max_staged_bytes().saturating_sub(input_bytes(first));
+        let mut group = Vec::new();
+        // Only cells *between* row commands belong to this run. A wider
+        // stretch streams as a normal cell run, without a history split.
+        const LOOKAHEAD: usize = 32;
+        while self.cells.len() < LOOKAHEAD
+            && let Some((i, next)) = self.source.peek()
+        {
+            if *i >= limits.max_operations() {
+                break;
+            }
+            let Some((kind, parent)) = candidate(next) else {
+                break;
+            };
+            if parent != sheet || !(kind == run || (kind == Run::Cell && run == Run::Rows)) {
+                break;
+            }
+            let Some(left) = remaining.checked_sub(input_bytes(next)) else {
+                break;
+            };
+            remaining = left;
+            let next = self.source.next().expect("peeked command");
+            if kind == Run::Cell {
+                self.cells.push_back(next);
+            } else {
+                group
+                    .try_reserve(self.cells.len() + 2)
+                    .map_err(|source| TransactionError::Allocation { source })?;
+                if group.is_empty() {
+                    group.push(BatchItem::default());
+                }
+                group.extend(self.cells.drain(..).map(|(_, item)| item));
+                group.push(next.1);
+            }
+        }
+        if group.is_empty() {
+            return Ok(false);
+        }
+        group[0] = std::mem::take(first);
+        edit.flush_pending()?;
+        results
+            .try_reserve(group.len())
+            .map_err(|source| TransactionError::Allocation { source })?;
+        apply(run, edit, &group, options, results)?;
+        Ok(true)
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Run {
+    Rows,
+    Drawing,
+    Cell,
+}
+
+fn candidate<'a>(item: &'a BatchItem<'_>) -> Option<(Run, &'a str)> {
+    let verb = Verb::of(item);
+    let add = verb == Verb::Add;
+    let (sheet, name) = if add {
+        (
+            item.parent.as_deref().or(item.path.as_deref())?,
+            item.kind.as_deref()?,
+        )
+    } else {
+        let (sheet, last) = item.path.as_deref()?.rsplit_once('/')?;
+        let Some((name, ordinal)) = last.split_once('[') else {
+            if verb == Verb::Set
+                && item.props.as_ref().is_some_and(|p| {
+                    p.len() == 1
+                        && p.iter()
+                            .all(|(k, _)| matches!(k.as_str(), "value" | "formula" | "clear"))
+                })
+                && litchi_sheet::Cell::from_a1(last).is_ok()
+            {
+                return Some((Run::Cell, sheet));
+            }
+            return None;
+        };
+        let n = ordinal.strip_suffix(']')?;
+        if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        if verb == Verb::Set
+            && name.eq_ignore_ascii_case("row")
+            && item.props.as_ref().is_some_and(|props| {
+                props
+                    .iter()
+                    .all(|(key, _)| xlsx::ROW_WRITE_TABLE.lookup(key.as_str()).is_some())
+            })
+        {
+            return Some((Run::Rows, sheet));
+        }
+        (sheet, name)
+    };
+    if matches!(verb, Verb::Set | Verb::Remove | Verb::Add)
+        && !sheet.strip_prefix('/')?.contains('/')
+        && xlsx::batch_drawing_keys(name, add, item.props.as_ref())
+    {
+        Some((Run::Drawing, sheet))
+    } else {
+        None
+    }
+}
+
+fn apply(
+    run: Run,
+    edit: &mut Edit,
+    mut items: &[BatchItem<'_>],
+    options: &Options,
+    results: &mut Vec<ItemResult>,
+) -> Result<()> {
+    let stage: xlsx::BatchStage = match run {
+        Run::Rows => xlsx::row_batch,
+        Run::Drawing => xlsx::drawing_batch,
+        Run::Cell => unreachable!("cells only join row runs"),
+    };
+    while !items.is_empty() {
+        let mut count = items.len();
+        while count >= 2 {
+            match edit.xlsx_group(&items[..count], stage) {
+                Ok(outcomes) => {
+                    items = &items[outcomes.len()..];
+                    results.extend(outcomes.into_iter().map(|(changed, path)| {
+                        ItemResult::Applied(Applied {
+                            changed,
+                            path,
+                            warnings: Box::default(),
+                            found: 0,
+                        })
+                    }));
+                    break;
+                },
+                Err(at) => count = at,
+            }
+        }
+        // A singleton prefix must commit before reporting the later
+        // refusal. Retry the refused command with normal warning handling.
+        if count == 1 {
+            single(&items[0], edit, options, results)?;
+            items = &items[1..];
+        }
+        if let Some((item, rest)) = items.split_first() {
+            single(item, edit, options, results)?;
+            items = rest;
+        }
+    }
+    Ok(())
+}
+
+fn single(
+    item: &BatchItem<'_>,
+    edit: &mut Edit,
+    options: &Options,
+    results: &mut Vec<ItemResult>,
+) -> Result<()> {
+    let index = results.len();
+    let result = apply_item(
+        Some(FileFormat::Xlsx),
+        edit,
+        Verb::of(item),
+        item,
+        options.unsupported,
+        index,
+    )
+    .map_err(|error| error.with_item(index));
+    results.push(match result {
+        Ok(applied) => ItemResult::Applied(applied),
+        Err(error) if options.mode == BatchMode::BestEffort && !fatal(&error) => {
+            ItemResult::Failed(error)
+        },
+        Err(error) => return Err(error),
+    });
+    Ok(())
 }

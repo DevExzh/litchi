@@ -1,14 +1,47 @@
 //! Publish a complete worksheet run or leave the current snapshot unchanged.
 
-use super::{Edit, SemanticLimits, wrap_xlsx};
-use crate::format::xlsx::{BatchWrite, Outcomes, Xlsx};
+use super::{Edit, wrap_xlsx};
+use crate::format::xlsx::{BatchStage, Outcomes};
 use crate::{BatchItem, File};
 
 impl Edit {
+    /// A staging refusal gives the precise boundary. Only a failure at
+    /// publication needs probes. Discard every probe, so no partial result
+    /// can split a successful run of scalar cells into smaller history steps.
     pub(crate) fn xlsx_group(
         &mut self,
         items: &[BatchItem<'_>],
-        stage: fn(&Xlsx, &[BatchItem<'_>], &SemanticLimits) -> Option<BatchWrite>,
+        stage: BatchStage,
+    ) -> Result<Outcomes, usize> {
+        let mut at = 0;
+        if let Some(results) = self.stage_xlsx_group(items, stage, &mut at) {
+            return Ok(results);
+        }
+        if at < items.len() {
+            return Err(at);
+        }
+        let (mut good, mut bad) = (0, items.len());
+        while bad - good > 1 {
+            let mid = good + (bad - good) / 2;
+            let saved = self.savepoint();
+            let valid = self
+                .stage_xlsx_group(&items[..mid], stage, &mut at)
+                .is_some();
+            self.rollback_to(saved);
+            if valid {
+                good = mid;
+            } else {
+                bad = mid;
+            }
+        }
+        Err(good)
+    }
+
+    fn stage_xlsx_group(
+        &mut self,
+        items: &[BatchItem<'_>],
+        stage: BatchStage,
+        at: &mut usize,
     ) -> Option<Outcomes> {
         let File::Xlsx(file) = &self.current else {
             return None;
@@ -23,13 +56,14 @@ impl Edit {
             .max_snapshot_bytes()
             .saturating_sub(self.snapshot_bytes);
         let (commit, mut results, cells) =
-            stage(file, items, &self.limits.with_snapshot_budget(budget))?;
+            stage(file, items, &self.limits.with_snapshot_budget(budget), at)?;
         let (step, ()) = wrap_xlsx(file, commit, ()).ok()?;
         let (results, _) = self
             .isolated(|edit| {
                 edit.admit_published(step, Vec::new())?;
-                edit.operations += items.len() - cells.len();
+                edit.operations += results.len() - cells.len();
                 for i in cells {
+                    *at = i;
                     let item = &items[i];
                     let path = item.path.as_deref().ok_or_else(super::pending)?;
                     let props = item.props.as_ref().ok_or_else(super::pending)?;
@@ -37,6 +71,7 @@ impl Edit {
                         .coalesce_set(path, props, i)?
                         .ok_or_else(super::pending)?;
                 }
+                *at = items.len();
                 Ok(results)
             })
             .ok()?;
