@@ -80,7 +80,19 @@ impl Docx {
             // chart series and axes, and equations.
             if nodes.iter().any(|node| {
                 use crate::format::docx::Kind;
-                matches!(
+                // The main-body coalescer has no transaction positions in
+                // headers, footers or notes. Leave them to the story editor.
+                node.address.steps().first().is_some_and(|step| {
+                    matches!(
+                        step.kind,
+                        Kind::Header
+                            | Kind::Footer
+                            | Kind::Footnote
+                            | Kind::Endnote
+                            | Kind::Footnotes
+                            | Kind::Endnotes
+                    )
+                }) || matches!(
                     node.element_kind(),
                     Kind::Sdt
                         | Kind::Cell

@@ -1240,7 +1240,13 @@ impl Edit {
         self.replace_element(path, &before, &Arc::new(after))
     }
 
-    pub(crate) fn format_cell_text_at(
+    /// Apply paragraph and run formatting inside one cell in a body or story.
+    /// Set `allow_equations` for paragraph-only formatting that leaves math intact.
+    /// A supplied `fit` enables or clears run fitting to the preferred cell width.
+    ///
+    /// # Errors
+    /// Refuses ambiguous positions, unsupported wrappers or unsafe fitting.
+    pub fn format_cell_text_at(
         &mut self,
         path: &ElementPath,
         paragraph: &mut dyn FnMut(&mut properties::Paragraph),

@@ -1755,7 +1755,7 @@ fn apply_story(
 /// never route a cell text replacement through the layout writer.
 fn table_layout(
     assignments: &[Assignment<'_>],
-    cell: bool,
+    separate_text: bool,
     command: bool,
 ) -> Result<Option<litchi_docx::properties::TablePropertyUpdate>> {
     if !assignments
@@ -1765,7 +1765,7 @@ fn table_layout(
         return Ok(None);
     }
     let mut update = litchi_docx::properties::TablePropertyUpdate::default();
-    let text = cell && assignments.iter().any(|a| a.setter() == Setter::CellText);
+    let text = separate_text && assignments.iter().any(|a| a.setter() == Setter::CellText);
     for assignment in assignments {
         assignment
             .entry

@@ -86,7 +86,7 @@ pub(super) fn format_story(
     props: &Props<'_>,
 ) -> Result<()> {
     use super::TargetKind;
-    if let Some(update) = super::table_layout(assignments, kind == TargetKind::Cell, true)? {
+    if let Some(update) = super::table_layout(assignments, false, true)? {
         apply_layout(
             &update,
             props,
@@ -105,6 +105,9 @@ pub(super) fn format_story(
         {
             return Ok(());
         }
+    }
+    if kind == TargetKind::Cell {
+        return super::cell::CellEdit::Story(story).apply(path, assignments);
     }
     let mut result = Ok(());
     let mut apply =
@@ -135,17 +138,12 @@ pub(super) fn format_story(
                 &mut |t| apply(&mut |s, v| s.apply_table(t, v));
             story.format_table_at(path, change)?;
         },
-        TargetKind::Cell => {
-            story
-                .format_cell_at(path, &mut |c| apply(&mut |s, v| s.apply_cell(c, v)))
-                .map_err(|e| direct_error(e.into(), assignments))?;
-        },
         _ => {},
     }
     result
 }
 
-fn unsupported(key: &str, message: &str) -> Error {
+pub(super) fn unsupported(key: &str, message: &str) -> Error {
     Error::new(Code::UnsupportedProperty, message.to_owned())
         .with_format(litchi_core::FileFormat::Docx)
         .with_property_wire(key)

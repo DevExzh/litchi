@@ -510,3 +510,68 @@ fn existing_table_properties_keep_last_assignment() {
     );
     assert!(main_document_xml(&file).contains(r#"w:fill="00FF00""#));
 }
+
+#[test]
+fn batch_formats_story_paragraphs_tables_rows_and_cell_text() {
+    let commands = items(
+        r#"[
+        {"command":"add","parent":"/","type":"header","props":{"text":"Header"}},
+        {"command":"add","parent":"/","type":"footer","props":{"text":"Footer"}},
+        {"command":"add","parent":"/body/p[1]","type":"footnote","props":{"text":"Note"}}
+    ]"#,
+    );
+    let initial = open(false)
+        .batch(&commands, BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    let mut file = initial.clone();
+    for parent in ["/header[1]", "/footer[1]", "/footnote[1]"] {
+        let wire = format!(
+            r#"[
+            {{"command":"add","parent":"{parent}","type":"table","props":{{"data":"A,B"}}}},
+            {{"command":"set","path":"{parent}/p[1]","props":{{"align":"right"}}}},
+            {{"command":"set","path":"{parent}/tbl[1]","props":{{"align":"center","border.top":"single"}}}},
+            {{"command":"set","path":"{parent}/tbl[1]/tr[1]","props":{{"header":true,"cnfStyle":"1"}}}},
+            {{"command":"set","path":"{parent}/tbl[1]/tr[1]/tc[1]","props":{{"text":"hello","bold":true,"align":"center","valign":"bottom","fitText":true}}}}
+        ]"#
+        );
+        let commit = file.batch(items(&wire), BatchMode::Atomic).unwrap();
+        let reopened = litchi_ops::open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+        for (suffix, key, want) in [
+            ("/p[1]", "align", "right"),
+            ("/tbl[1]", "align", "center"),
+            ("/tbl[1]/tr[1]", "header", "true"),
+            ("/tbl[1]/tr[1]/tc[1]", "valign", "bottom"),
+            ("/tbl[1]/tr[1]/tc[1]/p[1]", "align", "center"),
+            ("/tbl[1]/tr[1]/tc[1]/p[1]/r[1]", "bold", "true"),
+        ] {
+            assert_eq!(
+                layout_value(&reopened, &format!("{parent}{suffix}"), key).as_deref(),
+                Some(want),
+                "{parent}{suffix}"
+            );
+        }
+        assert_eq!(
+            reopened
+                .get(&format!("{parent}/tbl[1]/tr[1]/tc[1]"))
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("hello")
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(&reopened)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+        file = reopened;
+    }
+    assert_eq!(main_document_xml(&file), main_document_xml(&initial));
+}
