@@ -262,7 +262,11 @@ impl Fill {
             .ok()?
             .unwrap_or(0);
         let scaled = if complete {
-            if colors.len() < 2 || angle >= 21_600_000 || angle % 60_000 != 0 {
+            if colors.len() < 2
+                || angle >= 21_600_000
+                || angle % 60_000 != 0
+                || crate::fill::only_attributes(&linear, &[b"ang", b"scaled"]).is_none()
+            {
                 return None;
             }
             let scaled = match attribute(&linear, b"scaled", r.decoder()).ok()? {
