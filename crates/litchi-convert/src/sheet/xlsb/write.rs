@@ -600,7 +600,14 @@ fn write_workbook(
         let index = binding.ordinal;
         let name = &workbook.names[index];
         let usable = body.filter(|_| !dependencies[index].iter().any(|i| unavailable.contains(i)));
-        let tokens = if let Some(tokens) = usable {
+        let tokens = if let Some(mut tokens) = usable {
+            // A defined name returns the union or intersection as a reference.
+            // The cell compiler supplies a value-class PtgMemFunc at the root.
+            if let Some(first) = tokens.first_mut()
+                && *first == 0x49
+            {
+                *first = litchi_xlsb::formula::ptg_types::PTG_MEM_FUNC;
+            }
             tokens
         } else {
             recorder.dropped(

@@ -28,6 +28,7 @@ impl Compiler<'_> {
         let mut ends = Vec::new();
         let mut needs_operand = true;
         let mut reference = None;
+        let mut compound_reference = false;
         loop {
             // Bound open groups even when some delimiters need no token.
             if rgce.len() + operators.len() > MAX_CELL_FORMULA_BYTES
@@ -61,6 +62,7 @@ impl Compiler<'_> {
                         if let CompileExpr::Function(function) = atom {
                             Some(function)
                         } else {
+                            compound_reference = false;
                             reference = matches!(
                                 atom,
                                 CompileExpr::Ref(_)
@@ -134,7 +136,8 @@ impl Compiler<'_> {
                 if strength < precedence {
                     break;
                 }
-                if matches!(pending, ptg::PTG_UNION | ptg::PTG_ISECT) {
+                compound_reference = matches!(pending, ptg::PTG_UNION | ptg::PTG_ISECT);
+                if compound_reference {
                     require_reference(&mut rgce, reference)?;
                 } else {
                     reference = None;
@@ -174,6 +177,7 @@ impl Compiler<'_> {
                 }
                 Self::emit_call(function, &ends[group.arguments..], &mut rgce)?;
                 reference = None;
+                compound_reference = false;
                 ends.truncate(group.arguments);
             } else if needs_operand {
                 return Err(self.error("empty parentheses"));
@@ -185,6 +189,13 @@ impl Compiler<'_> {
             }
             groups.pop();
             needs_operand = false;
+        }
+        // A reference operator at the root needs the cell's value class.
+        if compound_reference {
+            if rgce.len() + 3 > MAX_CELL_FORMULA_BYTES {
+                return Ok(None);
+            }
+            crate::formula::wrap_reference(&mut rgce, true)?;
         }
         Ok(Some(ParsedFormula { rgce, rgcb }))
     }
@@ -200,6 +211,8 @@ fn require_reference(tokens: &mut [u8], position: Option<usize>) -> Result<()> {
 
 #[test]
 fn reference_classes_and_precedence() {
+    let root = Compiler::compile("A1,B1").unwrap();
+    assert_eq!(&root.rgce[..3], &[0x49, 15, 0]);
     let formula = Compiler::compile("SUM((A1,B1 C1),D1)").unwrap();
     let bytes = formula.rgce;
     assert_eq!([bytes[0], bytes[7], bytes[14]], [ptg::PTG_REF; 3]);
