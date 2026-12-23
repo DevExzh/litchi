@@ -957,7 +957,7 @@ pub const LABEL_ROTATION: PropKey<f64> = PropKey::new("labelRotation");
 /// `labelfont` (string): chart in docx, pptx, xlsb, xlsx.
 pub const LABELFONT: PropKey<Text> = PropKey::new("labelfont");
 
-/// `lang` (string): paragraph, placeholder, run, shape in odp, pptx.
+/// `lang` (string): paragraph, placeholder, run, shape in odp, ppt, pptx.
 pub const LANG: PropKey<Text> = PropKey::new("lang");
 
 /// `language` (string): metadata in odm, odt, oth.
@@ -6835,7 +6835,7 @@ pub mod paragraph {
     pub const KINSOKU: PropKey<bool> = PropKey::new("kinsoku");
 
     /// `lang` (string), scoped to the `paragraph` element.
-    /// Declared by odp, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const LANG: PropKey<Text> = PropKey::new("lang");
 
     /// `leftChars` (int), scoped to the `paragraph` element.
@@ -7798,7 +7798,7 @@ pub mod placeholder {
     pub const KERNING: PropKey<bool> = PropKey::new("kerning");
 
     /// `lang` (string), scoped to the `placeholder` element.
-    /// Declared by odp, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const LANG: PropKey<Text> = PropKey::new("lang");
 
     /// `line` (string), scoped to the `placeholder` element.
@@ -8805,7 +8805,7 @@ pub mod run {
     pub const KERNING: PropKey<bool> = PropKey::new("kerning");
 
     /// `lang` (string), scoped to the `run` element.
-    /// Declared by odp, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const LANG: PropKey<Text> = PropKey::new("lang");
 
     /// `link` (string), scoped to the `run` element.
@@ -9861,7 +9861,7 @@ pub mod shape {
     pub const KERNING: PropKey<bool> = PropKey::new("kerning");
 
     /// `lang` (string), scoped to the `shape` element.
-    /// Declared by odp, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const LANG: PropKey<Text> = PropKey::new("lang");
 
     /// `layer` (string, read only), scoped to the `shape` element.
