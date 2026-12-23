@@ -352,9 +352,9 @@ fn resolve_style(doc: &Doc, name: &str, kind: litchi_doc::parts::styles::StyleKi
     Ok(istd)
 }
 
-fn conflict(first: &'static str, second: &'static str) -> Error {
+fn conflict(first: &str, second: &str) -> Error {
     Error::new(
-        Code::InvalidValue,
+        Code::UnsupportedProperty,
         format!("conflicting DOC assignments to `{first}` and `{second}`"),
     )
     .with_property_wire(second)

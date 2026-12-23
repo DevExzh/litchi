@@ -257,7 +257,7 @@ pub(super) fn fill(name: &str, value: &PropValue<'_>) -> Result<[u8; 3]> {
         .ok_or_else(|| invalid("DOC fill requires opaque RGB", "fill"))
 }
 
-pub(super) fn run_script(name: &str, value: &PropValue<'_>) -> Result<Option<(usize, Format)>> {
+pub(super) fn run_script(name: &str, value: &PropValue<'_>) -> Result<Option<Format>> {
     use spec::{RUN_PROPS, RUN_SCRIPT};
     let Some((index, spec)) = RUN_PROPS[RUN_SCRIPT..]
         .iter()
@@ -328,7 +328,7 @@ pub(super) fn run_script(name: &str, value: &PropValue<'_>) -> Result<Option<(us
         10 => Format::RightToLeft(marks_write::token(value, spec.ty, key)? == "rtl"),
         _ => return Ok(None),
     };
-    Ok(Some((index, format)))
+    Ok(Some(format))
 }
 
 pub(super) fn run_effect(name: &str, value: &PropValue<'_>) -> Result<Option<Format>> {

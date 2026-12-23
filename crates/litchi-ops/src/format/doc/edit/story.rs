@@ -64,7 +64,7 @@ pub(in crate::format::doc) fn set(
         _ => return Ok(None),
     };
     let mut layout = Props::new();
-    let mut requested = Vec::new();
+    let mut requested: Vec<(&str, Format)> = Vec::new();
     for (key, value) in props.iter() {
         let name = key.as_str();
         if !specs.iter().any(|s| key.eq_ignore_ascii_case(s.name)) {
@@ -77,12 +77,6 @@ pub(in crate::format::doc) fn set(
             layout.push(key.clone(), value.reborrow());
             continue;
         }
-        if requested
-            .iter()
-            .any(|(prior, _): &(&str, Format)| prior.eq_ignore_ascii_case(name))
-        {
-            return Err(unsupported(name, "repeated DOC text formatting property"));
-        }
         let mut assignment =
             Assignment::parse(&Props::new().with(key.clone(), value.reborrow()), false)
                 .map_err(|e| e.with_property_wire(name))?;
@@ -90,7 +84,19 @@ pub(in crate::format::doc) fn set(
             .formats
             .pop()
             .ok_or_else(|| unsupported(name, "unsupported DOC text property"))?;
-        requested.push((name, f));
+        if let Some((_, prior)) = requested
+            .iter()
+            .find(|(prior, _)| prior.eq_ignore_ascii_case(name))
+        {
+            if prior != &f {
+                return Err(unsupported(
+                    name,
+                    "conflicting DOC text formatting properties",
+                ));
+            }
+        } else {
+            requested.push((name, f));
+        }
     }
     if story != Story::Main {
         note_defaults(&mut requested);

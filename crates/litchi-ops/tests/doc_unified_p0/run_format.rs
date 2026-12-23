@@ -219,7 +219,7 @@ fn script_conflicts_and_fill_preserve_independent_values() {
     for [a, b] in [
         [("font.latin", "Arial"), ("font.ascii", "Courier New")],
         [("hidden", "true"), ("vanish", "false")],
-        [("scale", "150"), ("scale", "150")],
+        [("scale", "150"), ("scale", "125")],
         [("fill", "221133"), ("shading", "solid;224433;AAAABB")],
     ] {
         for pair in [[a, b], [b, a]] {
@@ -521,5 +521,69 @@ fn note_defaults_cover_both_scripts_and_explicit_slots_win() {
     let saved = file.set(cell, Props::from_wire(plain)).unwrap();
     for (key, _) in slots {
         assert_eq!(prop(&saved, &run, key), prop(&file, &run, key));
+    }
+}
+
+#[test]
+fn equal_run_assignments_share_one_edit_in_either_order() {
+    let file = open_bytes(rich_doc()).unwrap();
+    for [a, b] in [
+        [("kern", "20"), ("KERN", "20")],
+        [("underline", "single"), ("Underline", "single")],
+        [("fill", "AABBCC"), ("Shading", "#aabbcc")],
+        [("scale", "150"), ("scale", "150")],
+        [("strike", "true"), ("Strike", "1")],
+        [("bold.cs", "true"), ("BOLD.cs", "true")],
+        [("size", "14pt"), ("Size", "14pt")],
+        [("font.latin", "Arial"), ("font.ascii", "Arial")],
+        [("font.latin", "Arial"), ("Font", "Arial")],
+        [("font.latin", "Arial"), ("font.hAnsi", "Arial")],
+        [("hidden", "true"), ("vanish", "true")],
+        [("vertAlign", "super"), ("superscript", "true")],
+        [("rtl", "true"), ("direction", "rtl")],
+        [("lang.latin", "fr-FR"), ("lang.LATIN", "fr-fr")],
+        [("bdr", "single;8;112233;2"), ("BDR", "single;1pt;112233;2")],
+    ] {
+        let expected = file
+            .set(RUN, Props::from_wire([a]))
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        for pair in [[a, b], [b, a]] {
+            let saved = file
+                .set(RUN, Props::from_wire(pair))
+                .unwrap_or_else(|e| panic!("{pair:?}: {e}"));
+            assert!(saved.to_bytes().unwrap() == expected, "{pair:?}");
+        }
+    }
+}
+
+#[test]
+fn conflicts_name_the_second_spelling_and_warn_keeps_independent_keys() {
+    let file = open_bytes(rich_doc()).unwrap();
+    for [a, b] in [
+        [("kern", "20"), ("Kern", "10")],
+        [("underline", "single"), ("Underline", "double")],
+        [("fill", "112233"), ("sHading", "FF0000")],
+        [("hidden", "false"), ("Vanish", "true")],
+        [("bold", "true"), ("BOLD", "false")],
+        [("rtl", "true"), ("Direction", "ltr")],
+        [("scale", "125"), ("Scale", "150")],
+        [("font.latin", "Arial"), ("FoNt.ascii", "Courier New")],
+    ] {
+        for pair in [[a, b], [b, a]] {
+            let item = set(
+                RUN,
+                Props::from_wire([pair[0], pair[1], ("italic", "true")]),
+            );
+            let err = file.apply(&item).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(err.property_wire(), Some(pair[1].0));
+            let result = file
+                .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+                .unwrap();
+            assert_eq!(prop(result.file(), RUN, "italic").as_deref(), Some("true"));
+            assert_eq!(result.value().warnings[0].property_wire(), Some(pair[1].0));
+        }
     }
 }

@@ -12,53 +12,34 @@ use litchi_doc::body_text::{CharacterValue, ParagraphValue, ScriptFont};
 
 impl Assignment {
     pub(super) fn parse(props: &Props<'_>, replay: bool) -> Result<Self> {
-        use super::super::spec::{RUN_PROPS, RUN_SCRIPT};
         let mut assignment = Self::default();
-        let mut seen = [None; RUN_PROPS.len() - RUN_SCRIPT];
+        // Remember the original spelling for diagnostics. Each format
+        // occupies at most one slot, even for many repeated assignments.
+        let mut names = [""; super::super::spec::RUN_PROPS.len()];
         for (key, value) in props.iter() {
             let name = key.as_str();
-            if name.eq_ignore_ascii_case("text") {
-                assignment.text = Some(
-                    value
-                        .as_text()
-                        .ok_or_else(|| invalid("DOC text requires a text property value", "text"))?
-                        .to_owned(),
-                );
-            } else if name.eq_ignore_ascii_case("bold") {
-                assignment
-                    .formats
-                    .push(Format::Bold(boolean(value, "bold")?));
-            } else if name.eq_ignore_ascii_case("italic") {
-                assignment
-                    .formats
-                    .push(Format::Italic(boolean(value, "italic")?));
-            } else if name.eq_ignore_ascii_case("underline") {
-                if assignment
-                    .formats
-                    .iter()
-                    .any(|v| matches!(v, Format::Underline(_)))
-                {
-                    return Err(run::unsupported(name, "repeated DOC underline assignment"));
+            let format = if name.eq_ignore_ascii_case("text") {
+                let text = value
+                    .as_text()
+                    .ok_or_else(|| invalid("DOC text requires a text property value", "text"))?;
+                if assignment.text.as_deref().is_some_and(|old| old != text) {
+                    return Err(conflict("text", name));
                 }
-                assignment
-                    .formats
-                    .push(Format::Underline(underline(value)?));
+                assignment.text = Some(text.to_owned());
+                continue;
+            } else if name.eq_ignore_ascii_case("bold") {
+                Format::Bold(boolean(value, "bold")?)
+            } else if name.eq_ignore_ascii_case("italic") {
+                Format::Italic(boolean(value, "italic")?)
+            } else if name.eq_ignore_ascii_case("underline") {
+                Format::Underline(underline(value)?)
             } else if name.eq_ignore_ascii_case("charSpacing") {
-                assignment
-                    .formats
-                    .push(Format::Spacing(layout_twips(value, "charSpacing", true)?));
+                Format::Spacing(layout_twips(value, "charSpacing", true)?)
             } else if ["superscript", "subscript", "vertAlign"]
                 .iter()
                 .any(|k| name.eq_ignore_ascii_case(k))
             {
                 use VerticalPosition as V;
-                if assignment
-                    .formats
-                    .iter()
-                    .any(|f| matches!(f, Format::Script(..)))
-                {
-                    return Err(invalid("specify only one vertical alignment", "vertAlign"));
-                }
                 let (position, enabled) = if name.eq_ignore_ascii_case("superscript") {
                     (V::Superscript, boolean(value, "superscript")?)
                 } else if name.eq_ignore_ascii_case("subscript") {
@@ -78,46 +59,38 @@ impl Assignment {
                         true,
                     )
                 };
-                assignment.formats.push(Format::Script(position, enabled));
+                Format::Script(position, enabled)
             } else if name.eq_ignore_ascii_case("size") {
-                assignment.formats.push(Format::Size(size(value)?));
+                Format::Size(size(value)?)
             } else if name.eq_ignore_ascii_case("color") {
-                assignment.formats.push(Format::Color(color(value)?));
-            } else if let Some((index, format)) =
+                Format::Color(color(value)?)
+            } else if let Some(format) =
                 run_script(name, value).map_err(|e| e.with_property_wire(name))?
             {
-                // Compare parsed values so equivalent spellings share one edit.
-                let slot = match index {
-                    10 => 0,  // direction and rtl
-                    12 => 11, // shading and fill
-                    _ => index,
-                };
-                let key = RUN_PROPS[RUN_SCRIPT + index].name;
-                if let Some((previous, position)) = seen[slot] {
-                    if index >= 11 || previous == key {
-                        return Err(run::unsupported(
-                            name,
-                            &format!("conflicting DOC assignments to `{previous}` and `{key}`"),
-                        ));
-                    }
-                    if assignment.formats[position] != format {
-                        return Err(conflict(previous, key));
-                    }
-                    continue;
-                }
-                seen[slot] = Some((key, assignment.formats.len()));
-                assignment.formats.push(format);
+                format
             } else if name.eq_ignore_ascii_case("tabs") {
                 decoration::tabs(name, value, &mut assignment.layout)?;
+                continue;
             } else if let Some(layout) = paragraph_value(name, value)? {
                 assignment.layout.push(layout);
+                continue;
             } else if ["style", "styleId", "styleName"]
                 .iter()
                 .any(|key| name.eq_ignore_ascii_case(key))
             {
                 assignment.styles.push(style_value(value, "style")?);
+                continue;
             } else if name.eq_ignore_ascii_case("rStyle") {
-                assignment.run_style = Some(style_value(value, "rStyle")?);
+                let style = style_value(value, "rStyle")?;
+                if assignment
+                    .run_style
+                    .as_ref()
+                    .is_some_and(|old| old != &style)
+                {
+                    return Err(conflict("rStyle", name));
+                }
+                assignment.run_style = Some(style);
+                continue;
             } else if name.eq_ignore_ascii_case("font") {
                 if replay && let PropValue::List(names) = value {
                     let names: &[String; 5] = names.as_ref().try_into().map_err(|_length| {
@@ -129,34 +102,22 @@ impl Assignment {
                             "font",
                         ));
                     }
-                    assignment
-                        .formats
-                        .push(Format::FontSlots(Box::new(names.clone())));
-                    continue;
+                    Format::FontSlots(Box::new(names.clone()))
+                } else {
+                    let font =
+                        value
+                            .as_text()
+                            .filter(|font| !font.is_empty())
+                            .ok_or_else(|| {
+                                invalid("DOC font requires a non-empty font name", "font")
+                            })?;
+                    Format::Font(font.to_owned())
                 }
-                let font = value
-                    .as_text()
-                    .filter(|font| !font.is_empty())
-                    .ok_or_else(|| invalid("DOC font requires a non-empty font name", "font"))?;
-                assignment.formats.push(Format::Font(font.to_owned()));
             } else if name.eq_ignore_ascii_case("hidden") {
-                if props.get(crate::Key::wire("vanish")).is_some()
-                    || assignment.formats.iter().any(|v| {
-                        matches!(
-                            v,
-                            Format::Effect(litchi_doc::body_text::CharacterEffect::Vanish, _)
-                        )
-                    })
-                {
-                    return Err(run::unsupported(
-                        name,
-                        "hidden and vanish address the same DOC toggle",
-                    ));
-                }
-                assignment.formats.push(Format::Effect(
+                Format::Effect(
                     litchi_doc::body_text::CharacterEffect::Vanish,
                     boolean(value, "hidden")?,
-                ));
+                )
             } else if name.eq_ignore_ascii_case("specVanish") {
                 boolean(value, "specVanish")?;
                 return Err(run::unsupported(
@@ -164,7 +125,7 @@ impl Assignment {
                     "a DOC style separator requires a line break",
                 ));
             } else if let Some(effect) = run_effect(name, value)? {
-                assignment.formats.push(effect);
+                effect
             } else {
                 return Err(Error::new(
                     Code::UnsupportedCapability,
@@ -172,27 +133,48 @@ impl Assignment {
                 )
                 .with_property_wire(name.to_owned())
                 .with_format(FileFormat::Doc));
+            };
+            let mut duplicate = false;
+            for (i, previous) in assignment.formats.iter_mut().enumerate() {
+                if previous.same_property(&format) {
+                    if !previous.agrees(&format) {
+                        return Err(conflict(names[i], name));
+                    }
+                    duplicate = true;
+                    break;
+                }
+                // The combined Latin assignment overlaps both individual
+                // slots. Check both before dropping redundant assignments.
+                if let (Some(a), Some(b)) = (previous.latin_face(), format.latin_face())
+                    && !matches!(
+                        (&*previous, &format),
+                        (Format::Ascii(_), Format::HighAnsi(_))
+                            | (Format::HighAnsi(_), Format::Ascii(_))
+                    )
+                    && a != b
+                {
+                    return Err(conflict(names[i], name));
+                }
+            }
+            if !duplicate {
+                names[assignment.formats.len()] = name;
+                assignment.formats.push(format);
             }
         }
-        if let Some((_, index)) = seen[7]
-            && let Format::ScriptFont(ScriptFont::Latin, latin) = &assignment.formats[index]
-            && assignment
+        if assignment.formats.len() > 1 {
+            let latin = assignment
                 .formats
                 .iter()
-                .any(|f| matches!(f,Format::Font(name) if name!=latin))
-        {
-            return Err(conflict("font", "font.latin"));
-        }
-        for i in [13, 14] {
-            if let Some((key, _)) = seen[i]
-                && (seen[7].is_some() || props.get(crate::Key::wire("font")).is_some())
-            {
-                return Err(run::refused(
-                    props,
-                    key,
-                    "a specific font slot overlaps the Latin font assignment",
-                ));
-            }
+                .any(|f| matches!(f, Format::ScriptFont(ScriptFont::Latin, _)));
+            let bare = assignment
+                .formats
+                .iter()
+                .any(|f| matches!(f, Format::Font(_)));
+            assignment.formats.retain(|f| match f {
+                Format::Ascii(_) => !latin && !bare,
+                Format::Font(_) | Format::HighAnsi(_) => !latin,
+                _ => true,
+            });
         }
         if assignment.formats.iter().any(Format::is_effect) {
             // Turn off an incompatible effect before enabling another.
@@ -228,5 +210,50 @@ impl Assignment {
                 true
             }
         });
+    }
+}
+
+impl Format {
+    fn latin_face(&self) -> Option<&str> {
+        match self {
+            Self::Ascii(name)
+            | Self::HighAnsi(name)
+            | Self::Font(name)
+            | Self::ScriptFont(ScriptFont::Latin, name) => Some(name),
+            _ => None,
+        }
+    }
+
+    fn same_property(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Effect(a, _), Self::Effect(b, _)) => a == b,
+            (Self::Character(a), Self::Character(b)) => a.property() == b.property(),
+            (Self::ScriptFont(a, _), Self::ScriptFont(b, _)) => a == b,
+            (Self::Fill(_), Self::Character(CharacterValue::Shading(_)))
+            | (Self::Character(CharacterValue::Shading(_)), Self::Fill(_))
+            | (Self::FontSlots(_), Self::Font(_))
+            | (Self::Font(_), Self::FontSlots(_)) => true,
+            _ => std::mem::discriminant(self) == std::mem::discriminant(other),
+        }
+    }
+
+    // A plain shading colour and its fill alias change the background
+    // once, preserving a pre-existing pattern in either input order.
+    fn agrees(&mut self, other: &Self) -> bool {
+        let (rgb, shade) = match (&*self, other) {
+            (Self::Fill(rgb), Self::Character(CharacterValue::Shading(shade)))
+            | (Self::Character(CharacterValue::Shading(shade)), Self::Fill(rgb)) => (*rgb, *shade),
+            _ => return self == other,
+        };
+        if shade
+            != (litchi_doc::parts::pap::Shading {
+                background_color: Some(rgb.into()),
+                ..Default::default()
+            })
+        {
+            return false;
+        }
+        *self = Self::Fill(rgb);
+        true
     }
 }
