@@ -224,7 +224,7 @@ fn omitted_password_and_mixed_calculation_share_one_warning() {
         .unwrap();
     bytes[at + 4] = 0;
     let source = open_bytes(bytes).unwrap();
-    assert_eq!(value(&source, "calc.mode"), None);
+    assert_eq!(value(&source, "calc.mode").as_deref(), Some("auto"));
     let dump = source.dump().unwrap();
     assert_eq!(dump.warnings().len(), 1);
     let warning = dump.warnings()[0].message();
@@ -288,4 +288,50 @@ fn lock_keeps_print_and_zoom_together_and_defers_only_protection() {
         value(replay.file(), "workbook.lockStructure").as_deref(),
         Some("true")
     );
+}
+
+#[test]
+fn first_worksheet_value_still_aligns_other_sheets_on_set() {
+    let mut bytes = book().to_bytes().unwrap();
+    let block = [13, 0, 2, 0, 1, 0, 12, 0, 2, 0, 100, 0];
+    let at = bytes
+        .windows(block.len())
+        .rposition(|s| s == block)
+        .unwrap();
+    bytes[at + 4] = 0;
+    let tmp = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(tmp.path(), &bytes).unwrap();
+    let eager = litchi_ops::open_bytes_with(
+        bytes.clone(),
+        &litchi_ops::OpenOptions::new().source_mode(litchi_ops::SourceMode::Eager),
+    )
+    .unwrap();
+    for file in [eager, litchi_ops::open(tmp.path()).unwrap()] {
+        assert_eq!(value(&file, "calc.mode").as_deref(), Some("auto"));
+        let dump = file.dump().unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|warning| warning.message().contains("differ between worksheets"))
+        );
+        let props = props! {Key::wire("calc.mode") => "auto"};
+        let changed = file.edit(|tx| tx.set("/", props.clone())).unwrap();
+        let saved = changed.file().to_bytes().unwrap();
+        assert_ne!(saved, bytes);
+        assert!(changed.file().dump().unwrap().warnings().is_empty());
+        assert_eq!(
+            changed.file().set("/", props).unwrap().to_bytes().unwrap(),
+            saved
+        );
+        assert_eq!(
+            changed
+                .patch()
+                .inverse()
+                .apply(changed.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
 }

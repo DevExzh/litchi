@@ -174,7 +174,9 @@ from `activeTab` and is absent if there is no workbook view.
 | `workbook.lockStructure` | Boolean. Lock or unlock the workbook structure without a password. |
 | `workbook.lockWindows` | Boolean. Lock or unlock the workbook windows without a password. |
 
-In BIFF8 XLS, a calculation change applies to every worksheet. A locked
+In BIFF8 XLS, `get /` reports calculation values from the first worksheet.
+Setting a reported value updates any worksheets that disagree with it.
+Once they all agree, repeating that set leaves the file unchanged. A locked
 workbook or a protected sheet prevents changes to calculation and view
 settings. Clear passwordless workbook locks in a separate command before
 changing these settings. The editor cannot clear a workbook password.

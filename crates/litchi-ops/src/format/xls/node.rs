@@ -459,13 +459,18 @@ impl<'f> Node<'f> {
     // Reuse the same projection for the dump's loss warning. In particular,
     // looking for mixed calculation fields must not scan the sheets twice.
     pub(crate) fn dump_workbook(&self) -> Result<(Format<'_>, Option<&'static str>)> {
-        self.file.finish(|| self.workbook_format())
+        self.file.finish(|| self.workbook_format(true))
     }
 
-    fn workbook_format(&self) -> Result<(Format<'_>, Option<&'static str>)> {
+    fn workbook_format(&self, compare_sheets: bool) -> Result<(Format<'_>, Option<&'static str>)> {
         let metadata = Box::new(self.file.owner().metadata()?);
         let date_1904 = self.file.date_1904()?;
-        let (settings, omitted) = match self.file.owner().workbook_settings() {
+        let settings = if compare_sheets {
+            self.file.owner().common_workbook_settings()
+        } else {
+            self.file.owner().workbook_settings()
+        };
+        let (settings, omitted) = match settings {
             Ok(settings) => {
                 let reason = match (settings.has_password(), settings.inconsistent_calculation()) {
                     (true, true) => Some(
@@ -489,7 +494,7 @@ impl<'f> Node<'f> {
 
     pub(super) fn props_unfenced(&self) -> Result<Format<'_>> {
         let (table, props) = match &self.item {
-            Item::Workbook => return self.workbook_format().map(|(format, _)| format),
+            Item::Workbook => return self.workbook_format(false).map(|(format, _)| format),
             Item::Sheet(sheet) => {
                 let view = sheet
                     .handle

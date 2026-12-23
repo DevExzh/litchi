@@ -28,7 +28,8 @@ static DISPLAY: [ObjectDisplayMode; 3] = [
 ];
 
 /// Workbook settings. Absent fields leave a setting alone when writing.
-/// A read omits a calculation field when the sheets disagree about it.
+/// [`Package::workbook_settings`] reads the first worksheet. For values
+/// shared by all worksheets, use [`Package::common_workbook_settings`].
 #[derive(Clone, Copy, Debug, Default)]
 #[non_exhaustive]
 pub struct WorkbookSettings {
@@ -50,7 +51,7 @@ pub struct WorkbookSettings {
     pub lock_structure: Option<bool>,
     /// Protect the workbook windows without a password.
     pub lock_windows: Option<bool>,
-    password: bool,
+    pub(crate) password: bool,
     inconsistent: bool,
 }
 
@@ -61,7 +62,8 @@ impl WorkbookSettings {
         self.password
     }
 
-    /// Whether the worksheet calculation records disagree.
+    /// Whether [`Package::common_workbook_settings`] found different worksheet
+    /// calculation values. The first-worksheet projection does not compare tabs.
     #[must_use]
     pub fn inconsistent_calculation(&self) -> bool {
         self.inconsistent
@@ -69,11 +71,52 @@ impl WorkbookSettings {
 }
 
 impl Package {
-    /// Read the shared BIFF8 calculation, window and protection fields.
+    /// Read the workbook globals and the first worksheet's calculation settings.
+    ///
+    /// The source-backed reader visits only that worksheet's calculation
+    /// prefix. When worksheets disagree, a read reports the first value.
+    /// Setting that same value aligns the other worksheets.
+    ///
+    /// # Errors
+    /// Returns an error if the source changes or the selected sheet cannot be read.
+    pub fn workbook_settings(&self) -> Result<WorkbookSettings> {
+        if let Some(owner) = self.source_workbook() {
+            return Ok(owner
+                .workbook_settings()
+                .map_err(crate::package::Error::from)?);
+        }
+        let reader = self.reader_ref()?;
+        let mut settings = reader
+            .xls_worksheet(0)
+            .map(|sheet| WorkbookSettings::from_calc(*sheet.calculation()))
+            .unwrap_or_default();
+        let protection = reader.protection();
+        settings.lock_windows = Some(protection.windows_protected());
+        settings.lock_structure = Some(protection.structure_protected());
+        settings.password = protection.password().is_set();
+        settings.full_precision = Some(reader.calculation().full_precision());
+        settings.show_objects = Some(reader.environment().object_display_mode());
+        if let [window] = reader.workbook_view().windows() {
+            let tab = window.active_sheet_index();
+            if reader
+                .sheets()
+                .get(usize::from(tab))
+                .is_some_and(|s| s.is_visible() && s.kind() != crate::SheetKind::VbaModule)
+            {
+                settings.active_tab = Some(tab);
+            }
+        }
+        Ok(settings)
+    }
+
+    /// Compare calculation settings across all worksheets for replay.
+    ///
+    /// This reads the complete BIFF8 workbook stream and omits fields that
+    /// disagree. See [`WorkbookSettings::inconsistent_calculation`].
     ///
     /// # Errors
     /// Returns an error for unreadable, ambiguous or malformed settings.
-    pub fn workbook_settings(&self) -> Result<WorkbookSettings> {
+    pub fn common_workbook_settings(&self) -> Result<WorkbookSettings> {
         inspect(
             &self.workbook_stream()?,
             &WorkbookSettings::default(),
@@ -84,6 +127,8 @@ impl Package {
 
 impl Edit {
     /// Apply workbook settings to the globals and all applicable tabs.
+    /// Calculation values are compared with each original worksheet, even
+    /// if they equal the value returned by [`Package::workbook_settings`].
     ///
     /// # Errors
     /// Refuses invalid values, protected content, ambiguous or incomplete
