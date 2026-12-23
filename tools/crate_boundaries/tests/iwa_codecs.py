@@ -1,0 +1,107 @@
+"""Check that moving a wire codec never opens a semantic API boundary."""
+
+import importlib
+import re
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from tools.crate_boundaries import common, iwa_codecs, keynote, numbers
+from tools.crate_boundary_fixtures import copy_numbers_table_merge_reader_fixture
+
+
+class IwaCodecBoundaryTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def copy_sources(self, *paths):
+        for path in paths:
+            destination = self.root / path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(common.ROOT / path, destination)
+
+    def assert_rejected(self, audit, path, declaration, reason):
+        self.assertEqual(audit(self.root), [])
+        with (self.root / path).open("a", encoding="utf-8") as source:
+            source.write(f"\n{declaration}\n")
+        failures = audit(self.root)
+        self.assertTrue(any(reason in msg for msg in failures), failures)
+
+    def test_numbers_merge_reader_rejects_codec_import(self):
+        copy_numbers_table_merge_reader_fixture(self.root)
+        self.assert_rejected(
+            numbers.audit_numbers_table_merge_reader_source_topology,
+            numbers.NUMBERS_TABLE_MERGE_READER_SOURCE,
+            "use litchi_iwa_codecs::text::hyperlink;",
+            "exact numbers_names_codec import",
+        )
+
+    def test_numbers_merge_writer_rejects_codec_import(self):
+        self.copy_sources(
+            numbers.IWA_NUMBERS_WIRE_TABLE_MERGES_SOURCE,
+            numbers.IWA_NUMBERS_WIRE_TABLE_MERGE_WRITER_SOURCE,
+        )
+        self.assert_rejected(
+            numbers.audit_iwa_numbers_wire_table_merge_writer_source_topology,
+            numbers.IWA_NUMBERS_WIRE_TABLE_MERGE_WRITER_SOURCE,
+            "use litchi_iwa_codecs::text::hyperlink;",
+            "only the narrow formula codec",
+        )
+
+    def test_keynote_physical_sort_rejects_codec_glob(self):
+        self.copy_sources(
+            keynote.KEYNOTE_SLIDE_TABLE_PHYSICAL_SORT_OWNER_SOURCE,
+            keynote.KEYNOTE_SLIDE_TABLE_PHYSICAL_SORT_SEMANTIC_SOURCE,
+            keynote.KEYNOTE_SLIDE_TABLE_SORT_SELECTOR_SOURCE,
+            *keynote.KEYNOTE_SLIDE_TABLE_PHYSICAL_SORT_EXPORT_SOURCES,
+        )
+        self.assert_rejected(
+            keynote.audit_keynote_slide_table_physical_sort_facade_source_topology,
+            keynote.KEYNOTE_SLIDE_TABLE_PHYSICAL_SORT_EXPORT_SOURCES[1],
+            "pub use litchi_iwa_codecs::*;",
+            "glob re-export",
+        )
+
+    def test_schema_crate_denials_cover_the_codec_crate(self):
+        # Probe crate-wide rules. Exact required imports of individual schema
+        # items still have to name their real owner.
+        for source in Path(common.__file__).parent.glob("*.py"):
+            module = importlib.import_module(f"tools.crate_boundaries.{source.stem}")
+            for name, rule in vars(module).items():
+                # This matcher collects valid aliases for package_metadata_codec.
+                if rule is numbers.NUMBERS_NAMES_SAVE_TOKEN_IWA_USE:
+                    continue
+                with self.subTest(module=source.stem, rule=name):
+                    if isinstance(rule, re.Pattern):
+                        for probe in ("{}", "{}::Item", "use {}::text::hyperlink;", "pub use {}::*;"):
+                            if rule.search(probe.format("litchi_iwa_protos")):
+                                self.assertRegex(probe.format("litchi_iwa_codecs"), rule)
+                    elif isinstance(rule, (tuple, list, set, frozenset)):
+                        for separator in ("-", "_"):
+                            prefix = f"litchi{separator}iwa{separator}"
+                            if prefix + "protos" in rule:
+                                self.assertIn(prefix + "codecs", rule)
+
+    def test_only_schema_and_codec_crates_can_import_generated_views(self):
+        view = min(common.IWA_CODEC_EXPOSED_VIEWS)
+        statement = f"use litchi_iwa_protos::{view} as projection;\n"
+        forbidden = [
+            "litchi-iwa-text-wire/src/text/number_attachment.rs",
+            "litchi-pages/tests/document.rs",
+            "litchi-numbers/benches/read.rs",
+            "litchi-keynote/examples/drawable.rs",
+            "litchi-keynote/fuzz/fuzz_targets/drawable.rs",
+            "litchi/build.rs",
+            "pyo3-litchi/src/lib.rs",
+        ]
+        for path in forbidden + ["litchi-iwa-codecs/src/lib.rs", "litchi-iwa-protos/src/lib.rs"]:
+            source = self.root / "crates" / path
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_text(statement, encoding="utf-8")
+        violations = iwa_codecs.audit_iwa_generated_view_imports(self.root)
+        self.assertEqual(len(violations), len(forbidden), violations)
+        for path in forbidden:
+            self.assertTrue(any(str(Path(path)) in message for message in violations), path)

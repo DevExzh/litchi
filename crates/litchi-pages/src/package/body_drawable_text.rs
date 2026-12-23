@@ -19,7 +19,7 @@ use thiserror::Error as ThisError;
 
 use super::Package;
 use super::body_drawable_graph::{
-    self as graph, Budget, GraphError, GraphLimit, MessageRewrite, ObjectIndex, kind_name,
+    self as graph, Budget, GraphError, GraphLimit, ObjectIndex, kind_name,
 };
 use crate::selector::DrawableSelector;
 
@@ -97,6 +97,9 @@ pub enum Error {
 #[derive(Debug, Clone, PartialEq, Eq, ThisError)]
 #[non_exhaustive]
 pub enum Refusal {
+    /// A match would cross a protected object's boundary.
+    #[error("the match would change a protected {0}")]
+    ProtectedText(&'static str),
     /// No body drawable of the selected kind is at the selected position.
     #[error("the Pages body has no {kind} at position {position:?}")]
     NotFound {
@@ -135,6 +138,7 @@ impl Refusal {
     pub const fn kind(&self) -> litchi_core::edit::RefusalKind {
         use litchi_core::edit::RefusalKind;
         match self {
+            Self::ProtectedText(_) => RefusalKind::UnsupportedContent,
             Self::NotFound { .. } => RefusalKind::NotFound,
             Self::NoText { .. } => RefusalKind::UnsupportedTarget,
             Self::InvalidSpan | Self::ReservedMarker => RefusalKind::InvalidValue,
@@ -264,7 +268,18 @@ impl Edit<'_> {
 
     /// Validate and publish the staged splice.
     pub fn commit(self) -> Result<Commit, Error> {
-        commit_edit(self)
+        self.commit_replacements(&[])
+    }
+
+    /// Commit a literal replacement while retaining styles between matches.
+    /// Supply ordered UTF-16 match ranges relative to the staged selection.
+    /// Each match must have the same replacement and gaps must be unchanged.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::commit`], including inconsistent match offsets.
+    pub fn commit_replacements(self, matches: &[std::ops::Range<usize>]) -> Result<Commit, Error> {
+        commit_edit(self, matches)
     }
 }
 
@@ -690,7 +705,7 @@ fn utf16_byte_range(text: &str, span: TextSpan) -> Result<std::ops::Range<usize>
     }
 }
 
-fn commit_edit(edit: Edit<'_>) -> Result<Commit, Error> {
+fn commit_edit(edit: Edit<'_>, matches: &[std::ops::Range<usize>]) -> Result<Commit, Error> {
     let source = edit.source;
     let source_bytes = source.state.source.shared_source();
     let Some((span, replacement)) = edit.operation else {
@@ -746,14 +761,21 @@ fn commit_edit(edit: Edit<'_>) -> Result<Commit, Error> {
         .map_err(|_| Error::InvalidSource)?;
     let start = usize::try_from(span.start().utf16_index()).map_err(|_| Refusal::InvalidSpan)?;
     let end = usize::try_from(span.end().utf16_index()).map_err(|_| Refusal::InvalidSpan)?;
-    let prepared = litchi_iwa_text_wire::prepare_storage_text_rewrite_with_behavior(
+    let prepared = litchi_iwa_text_wire::prepare_storage_text_matches(
         payload,
         start..end,
         &replacement,
         RewriteBehavior::ReplaceSelection,
         rewrite_limits,
+        matches,
     )
-    .map_err(|_| Error::InvalidSource)?;
+    .map_err(|error| match error {
+        litchi_iwa_text_wire::RewriteError::ProtectedObject(kind) => {
+            Error::Refused(Refusal::ProtectedText(kind))
+        },
+        litchi_iwa_text_wire::RewriteError::SmartField => Error::Refused(Refusal::DependentContent),
+        _ => Error::InvalidSource,
+    })?;
     let requirements = prepared.execution_requirements();
     let rewritten = prepared
         .execute(StorageRewriteExecutionLimits {
@@ -765,23 +787,30 @@ fn commit_edit(edit: Edit<'_>) -> Result<Commit, Error> {
             max_work: requirements.work(),
         })
         .map_err(|_| Error::InvalidSource)?;
-    if !rewritten.removed_object_references().is_empty()
-        || !rewritten.removed_object_references_by_field().is_empty()
-        || rewritten.object_reference_occurrences_before()
-            != rewritten.object_reference_occurrences_after()
-    {
-        return Err(Refusal::DependentContent.into());
-    }
-    let candidate = graph::publish(
-        source,
-        vec![MessageRewrite {
-            component: Arc::clone(&current.storage_component),
-            object: current.storage,
-            message_index: current.storage_message,
-            message_type: current.storage_type,
-            data: rewritten.into_bytes(),
-        }],
-    )?;
+    let (data, removed) = rewritten
+        .into_text_edit()
+        .ok_or(Refusal::DependentContent)?;
+    let mut archive = graph::editable_archive(source, &current.storage_component)?;
+    let limits = source
+        .state
+        .source
+        .limits()
+        .effective_archive_limits()
+        .map_err(graph::map_archive_error)?;
+    archive
+        .object_mut(current.storage.get())
+        .ok_or(Error::InvalidSource)?
+        .replace_message_pruning_object_references_preserving_header(
+            current.storage_message,
+            litchi_iwa_core::RawMessage {
+                type_: current.storage_type,
+                data,
+            },
+            &removed,
+            limits,
+        )
+        .map_err(graph::map_core_error)?;
+    let candidate = graph::publish_archives(source, vec![(current.storage_component, archive)])?;
     let (reopened_target, reopened) = resolve(&candidate, current.selector)?;
     if reopened_target.drawable != current.drawable || reopened.as_ref() != after {
         return Err(Error::Verification);

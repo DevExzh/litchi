@@ -32,7 +32,12 @@
 //! `columnCount` give their extent).
 
 pub(crate) mod coalesce;
+mod commit;
+pub(crate) use commit::commit_cells;
 pub(crate) mod import;
+
+mod find;
+pub(super) use find::find;
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -1624,30 +1629,6 @@ fn commit_comment(chain: &mut Chain<Package>, address: Address, text: Option<&st
     .map_err(|failure| error(failure).with_property_wire("comment".to_owned()))?;
     let patch = commit.patch().clone();
     push(chain, commit.into_package(), Patch::Comment(patch));
-    Ok(())
-}
-
-/// Stage each table's changes on one cell transaction, tables in document
-/// order.
-pub(crate) fn commit_cells(
-    chain: &mut Chain<Package>,
-    cells: BTreeMap<(usize, usize), Vec<Change>>,
-) -> Result<()> {
-    for ((sheet, table), changes) in cells {
-        let mut edit: Edit<'_> = chain
-            .package
-            .edit_table_cells(SheetSelector::index(sheet), TableSelector::index(table))
-            .map_err(cells_error)?;
-        edit = edit.extend(changes).map_err(cells_error)?;
-        let commit = edit.commit().map_err(cells_error)?;
-        let patch = commit.patch().clone();
-        let changed = !patch.is_noop();
-        chain.push(
-            commit.into_package(),
-            LeafPatch::NumbersCells(patch),
-            changed,
-        );
-    }
     Ok(())
 }
 

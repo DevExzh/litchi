@@ -133,6 +133,31 @@ impl Edit {
         Ok(self.state()?.inner.objects())
     }
 
+    /// A chart can also be shown on a notes page, slide master, title
+    /// master (a SlideContainer), notes master or handout master.
+    pub(crate) fn has_single_frame(&self, object_id: u32) -> Result<bool> {
+        use crate::RecordType;
+        let editor = &self.state()?.inner;
+        let mut count = 0;
+        for id in editor.persist_ids() {
+            let record = editor.source_record(id)?;
+            let kind = RecordType::from(u16::from_le_bytes([record[2], record[3]]));
+            if matches!(
+                kind,
+                RecordType::Slide
+                    | RecordType::Notes
+                    | RecordType::MainMaster
+                    | RecordType::Handout
+            ) {
+                count += crate::equation::object_references(record, object_id)?;
+                if count > 1 {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(count == 1)
+    }
+
     /// Stage a new external object and its persisted storage record,
     /// returning the persist id allocated for the storage (the object's own
     /// persist id is replaced by it). An object id above the list's

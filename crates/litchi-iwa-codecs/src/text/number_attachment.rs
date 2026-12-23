@@ -7,8 +7,7 @@
 use std::{fmt, str};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
-
-use crate::buffa_number_attachment_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_number_attachment_generated::LitchiIwaProjection as projection;
 
 const SUPER_FIELD: u32 = 1;
 const NUMBER_FORMAT_FIELD: u32 = 2;

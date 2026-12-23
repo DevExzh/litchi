@@ -17,17 +17,34 @@ pub(super) fn apply_item(
         && matches!(verb, Verb::Set | Verb::Add(_));
     // A failed earlier find must not lend its count to this command.
     let _ = edit.take_matched();
-    if warn {
-        return apply_skipping(format, edit, verb, item, index);
+    let result = if warn {
+        apply_skipping(format, edit, verb, item, index)?
+    } else {
+        let (path, changed) = edit.isolated(|edit| dispatch(edit, verb, item))?;
+        Applied {
+            path: path.map(Box::new),
+            changed,
+            warnings: Box::default(),
+            found: 0,
+        }
+        .with_matched(edit.take_matched())
+    };
+    #[cfg(feature = "ppt")]
+    if result.changed
+        && let Some(message) = edit.preview_warning()
+    {
+        let mut warnings = result.warnings.into_vec();
+        warnings.push(
+            Error::new(Code::StalePreview, message)
+                .with_format(litchi_core::FileFormat::Ppt)
+                .with_item(index),
+        );
+        return Ok(Applied {
+            warnings: warnings.into_boxed_slice(),
+            ..result
+        });
     }
-    let (path, changed) = edit.isolated(|edit| dispatch(edit, verb, item))?;
-    Ok(Applied {
-        path: path.map(Box::new),
-        changed,
-        warnings: Box::default(),
-        found: 0,
-    }
-    .with_matched(edit.take_matched()))
+    Ok(result)
 }
 
 /// [`Unsupported::Warn`]: run the item; while its target refuses one of its

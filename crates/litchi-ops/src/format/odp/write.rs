@@ -7,9 +7,13 @@
 //! ranges of `content.xml` (and `meta.xml` for metadata) are rewritten;
 //! every other byte and member keeps its source.
 
+mod admission;
+use admission::admit;
 pub(crate) mod coalesce;
 pub(crate) mod find;
 pub(crate) mod refresh;
+mod text;
+use text::format_story;
 
 use std::collections::HashSet;
 
@@ -19,20 +23,15 @@ use litchi_odp::scene::{
 };
 
 use super::node::{Item, Node, object_kind};
-use super::registry::{
-    FRAME_WRITE_TABLE, GROUP_WRITE_TABLE, NOTES_WRITE_TABLE, PARAGRAPH_WRITE_TABLE,
-    RUN_WRITE_TABLE, SHAPE_WRITE_TABLE, SLIDE_WRITE_TABLE, Setter,
-};
 use super::spec::Kind;
 use super::{Nav, Odp, core_error, odf_error};
 use crate::error::{Code, Error, Result};
 use crate::path::PathArg;
 use crate::placement::Placement;
 use crate::props::{IntoProps, Props};
-use crate::registry::Operation;
 use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
-use crate::value::{Base, Color, Length, Scalar};
+use crate::value::{Base, Color, Scalar};
 
 /// The native proof of one unified ODP write.
 pub(crate) enum Patch {
@@ -73,6 +72,8 @@ pub(crate) struct Plan {
     // property must also see the results of all earlier calls.
     separate: bool,
     pub(crate) changes: Vec<Change>,
+    /// A positional set can depend on the original style even when it stages no changes.
+    style_read: Option<(StoryRef, Option<usize>)>,
     /// Text bytes the changes stage.
     pub(crate) staged: usize,
 }
@@ -85,16 +86,10 @@ struct Values {
     geometry: [Option<String>; 4],
     /// Character formatting (paragraphs and runs).
     format: TextPropertyUpdate,
+    reads_style: bool,
     graphic: Vec<(litchi_odf_common::drawing::GraphicAttribute, String)>,
     z_index: Option<u32>,
     table: Vec<(litchi_odp::scene::TableAttribute, String)>,
-}
-
-/// A font size as ODF points (`18pt`, `10.5pt`).
-fn points(length: Length) -> litchi_odf_common::value::Length {
-    // Rounded to four decimals, as the size is written in points.
-    let points = (length.emu() as f64 / 12_700.0 * 10_000.0).round() / 10_000.0;
-    litchi_odf_common::value::Length::new(points, litchi_odf_common::value::LengthUnit::Point)
 }
 
 /// An opaque colour as `#rrggbb`.
@@ -355,7 +350,18 @@ pub(crate) fn plan_set(
 ) -> Result<Plan> {
     let mut plan = Plan::default();
     for node in nodes {
-        let values = admit(Some(node), props, limits)?;
+        let values = admit(Some(node), node.element(), props, limits)?;
+        // Only direct positional sets join a pending run. A suppressed
+        // equal-value set still depends on the original style.
+        if values.reads_style && nodes.len() == 1 {
+            plan.style_read = match node.item() {
+                Item::Run(story, paragraph, _) | Item::Paragraph(story, paragraph) => {
+                    Some((story.clone(), Some(*paragraph)))
+                },
+                Item::Object(object, _) => Some((StoryRef::object(object.clone()), None)),
+                _ => node.own_story().map(|story| (story, None)),
+            };
+        }
         plan_node(node, values, &mut plan, limits)?;
         bound(
             LimitKind::StagedBytes,
@@ -364,179 +370,6 @@ pub(crate) fn plan_set(
         )?;
     }
     Ok(plan)
-}
-
-/// Resolve the element-specific entry before coercion so add and set share
-/// the same property handling for all drawing targets.
-fn admit(target: Option<&Node<'_>>, props: &Props<'_>, limits: &SemanticLimits) -> Result<Values> {
-    let (kind, operation) = match target {
-        Some(node) => (node.element(), Operation::Set),
-        None => (Kind::Shape, Operation::Add),
-    };
-    let mut values = Values::default();
-    let mut seen = 0_u128;
-    for (key, value) in props.iter() {
-        let key = key.as_str();
-        let table_entry;
-        let (index, entry) = match kind {
-            Kind::Slide => SLIDE_WRITE_TABLE.resolve(key),
-            Kind::Shape | Kind::Placeholder => SHAPE_WRITE_TABLE.resolve(key),
-            Kind::Picture | Kind::Chart | Kind::Ole | Kind::Media => FRAME_WRITE_TABLE.resolve(key),
-            Kind::Table | Kind::Cell => {
-                match super::registry::table_entry(kind == Kind::Cell, key) {
-                    Ok((index, entry)) => {
-                        table_entry = entry;
-                        Ok((index, &table_entry))
-                    },
-                    Err(error) => Err(error),
-                }
-            },
-            Kind::Group | Kind::Connector => GROUP_WRITE_TABLE.resolve(key),
-            Kind::Paragraph => PARAGRAPH_WRITE_TABLE.resolve(key),
-            Kind::Run => RUN_WRITE_TABLE.resolve(key),
-            Kind::Notes => NOTES_WRITE_TABLE.resolve(key),
-            _ => {
-                return Err(unsupported_target(
-                    "this ODP element has no writable properties",
-                ));
-            },
-        }
-        .map_err(|error| {
-            error
-                .with_format(FileFormat::Odp)
-                .with_property_wire(key.to_owned())
-        })?;
-        let bit = 1_u128 << (index % 128);
-        if seen & bit != 0 {
-            return Err(Error::new(
-                Code::InvalidArgument,
-                "an ODP property was assigned more than once",
-            )
-            .with_format(FileFormat::Odp)
-            .with_property_wire(entry.spec.name));
-        }
-        seen |= bit;
-        entry
-            .prepare(operation, value, |setter, value| {
-                match setter {
-                    Setter::Table(key) => super::table::stage(
-                        &mut values.table,
-                        key,
-                        value.expect("table property requires a value"),
-                    )?,
-                    Setter::Strike | Setter::Align => {
-                        let Some(Scalar::Token(s)) = value else {
-                            unreachable!("ODP formatting token")
-                        };
-                        if setter == Setter::Strike {
-                            values.format.strike = litchi_odp::scene::Strike::parse(s);
-                        } else {
-                            values.format.align = litchi_odf_common::value::TextAlign::parse(s);
-                        }
-                    },
-                    Setter::Graphic(key) => {
-                        super::graphic::stage(
-                            &mut values.graphic,
-                            target,
-                            key,
-                            value.expect("graphic properties cannot be cleared"),
-                        )?;
-                    },
-                    Setter::ZIndex => {
-                        let Some(Scalar::Int(index)) = value else {
-                            unreachable!("ODP stacking order requires an integer")
-                        };
-                        values.z_index = Some(u32::try_from(index).map_err(|_| {
-                            Error::new(Code::InvalidValue, "invalid stacking order")
-                        })?);
-                    },
-                    Setter::Text => {
-                        let text = match value {
-                            Some(Scalar::Text(text)) => text,
-                            None => "",
-                            _ => unreachable!("ODP text coercion returned a non-text scalar"),
-                        };
-                        bound(
-                            LimitKind::StagedBytes,
-                            text.len(),
-                            limits.max_staged_bytes(),
-                        )?;
-                        values.text = Some(text.to_owned());
-                    },
-                    Setter::Name => {
-                        let Some(Scalar::Text(name)) = value else {
-                            unreachable!("ODP name coercion returned a non-text scalar");
-                        };
-                        values.name = Some(name.to_owned());
-                    },
-                    Setter::X | Setter::Y | Setter::Width | Setter::Height => {
-                        let Some(Scalar::Length(length)) = value else {
-                            unreachable!("ODP geometry coercion returned a non-length scalar");
-                        };
-                        let index = match setter {
-                            Setter::X => 0,
-                            Setter::Y => 1,
-                            Setter::Width => 2,
-                            _ => 3,
-                        };
-                        values.geometry[index] = Some(crate::format::odf_units::odf_length(length));
-                    },
-                    Setter::Bold | Setter::Italic | Setter::Underline => {
-                        let Some(Scalar::Bool(flag)) = value else {
-                            unreachable!("ODP boolean coercion returned a non-boolean scalar");
-                        };
-                        let slot = match setter {
-                            Setter::Bold => &mut values.format.bold,
-                            Setter::Italic => &mut values.format.italic,
-                            _ => &mut values.format.underline,
-                        };
-                        *slot = Some(flag);
-                    },
-                    Setter::Size => {
-                        let Some(Scalar::Length(length)) = value else {
-                            unreachable!("ODP size coercion returned a non-length scalar");
-                        };
-                        if length.emu() <= 0 {
-                            return Err(Error::new(
-                                Code::OutOfRange,
-                                "ODP font sizes are positive",
-                            )
-                            .with_property_wire("size"));
-                        }
-                        values.format.size = Some(points(length));
-                    },
-                    Setter::Color => {
-                        let Some(Scalar::Color(color)) = value else {
-                            unreachable!("ODP colour coercion returned a non-colour scalar");
-                        };
-                        values.format.color = Some(rgb(color)?);
-                    },
-                    Setter::Font => {
-                        let Some(Scalar::Text(font)) = value else {
-                            unreachable!("ODP font coercion returned a non-text scalar");
-                        };
-                        values.format.font = Some(font.to_owned());
-                    },
-                }
-                Ok(())
-            })
-            .map_err(|error| error.with_format(FileFormat::Odp))?;
-    }
-    if values.text.is_none()
-        && values.name.is_none()
-        && values.geometry.iter().all(Option::is_none)
-        && values.format.is_empty()
-        && values.graphic.is_empty()
-        && values.z_index.is_none()
-        && values.table.is_empty()
-    {
-        return Err(Error::new(
-            Code::InvalidArgument,
-            "the ODP write has no writable property",
-        )
-        .with_format(FileFormat::Odp));
-    }
-    Ok(values)
 }
 
 /// Admit cell-only overrides before dropping any redundant ones. Legacy
@@ -569,7 +402,7 @@ fn prepare_cell(node: &Node<'_>, values: &mut Values, plan: &mut Plan) -> Result
     if values.text.is_none() && (values.format.strike.is_some() || values.format.align.is_some()) {
         plan.separate = true;
         let same = |key, value| {
-            matches!(current.shared(node.file(), cell.story(), key),
+            matches!(current.shared(node.file(), cell.story().paragraphs(), key),
                     Some(crate::node::Value::Token(token)) if token == value)
         };
         if values
@@ -650,7 +483,7 @@ fn plan_node(
                     .ok_or_else(|| {
                         unsupported_target("this ODP shape has no text story to format")
                     })?;
-                format_story(node, &story, &values.format, plan)?;
+                format_story(node, &story, None, &values.format, plan)?;
             }
             if !values.graphic.is_empty() {
                 plan.changes.push(Change::SetGraphicProperties {
@@ -699,12 +532,7 @@ fn plan_node(
                 });
             }
             if !values.format.is_empty() {
-                plan.changes.push(Change::SetTextProperties {
-                    story: story.clone(),
-                    paragraph: *paragraph,
-                    run: None,
-                    properties: values.format,
-                });
+                format_story(node, story, Some(*paragraph), &values.format, plan)?;
             }
         },
         Item::Run(story, paragraph, run) => {
@@ -728,6 +556,22 @@ fn plan_node(
                 });
             }
             if !values.format.is_empty() {
+                if let Some(item) = node
+                    .scene()
+                    .story(story)
+                    .and_then(|s| s.paragraphs().get(*paragraph))
+                    .and_then(|p| p.runs().get(*run))
+                    && item.has_nested_styles()
+                    && node.file().automatic_styles()?.nested_override(
+                        node.file().common_styles()?,
+                        item,
+                        &values.format,
+                    )
+                {
+                    return Err(unsupported_target(
+                        "the ODP run contains nested text styles",
+                    ));
+                }
                 plan.changes.push(Change::SetTextProperties {
                     story: story.clone(),
                     paragraph: *paragraph,
@@ -769,7 +613,7 @@ fn plan_node(
                 });
             }
             if !values.format.is_empty() {
-                format_story(node, &story()?, &values.format, plan)?;
+                format_story(node, &story()?, None, &values.format, plan)?;
             }
         },
         _ => {
@@ -779,73 +623,6 @@ fn plan_node(
         },
     }
     Ok(())
-}
-
-/// Character formatting of a whole story (a shape, table cell or notes):
-/// every paragraph takes it through its paragraph style, and every run
-/// whose own style chain sets a different value takes it too, so each run
-/// reads the new value.
-fn format_story(
-    node: &Node<'_>,
-    story: &StoryRef,
-    format: &TextPropertyUpdate,
-    plan: &mut Plan,
-) -> Result<()> {
-    let paragraphs = node
-        .scene()
-        .story(story)
-        .ok_or_else(|| unsupported_target("this ODP element has no text story"))?
-        .paragraphs();
-    let styles = node.file().automatic_styles()?;
-    let common = node.file().common_styles()?;
-    for (index, paragraph) in paragraphs.iter().enumerate() {
-        plan.changes.push(Change::SetTextProperties {
-            story: story.clone(),
-            paragraph: index,
-            run: None,
-            properties: format.clone(),
-        });
-        for (run, item) in paragraph.runs().iter().enumerate() {
-            if overrides(&styles.resolve_run(common, item), format) {
-                plan.changes.push(Change::SetTextProperties {
-                    story: story.clone(),
-                    paragraph: index,
-                    run: Some(run),
-                    properties: {
-                        let mut properties = format.clone();
-                        properties.align = None;
-                        properties
-                    },
-                });
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Whether a run's own properties set a value `format` changes.
-fn overrides(own: &litchi_odp::scene::TextProperties, format: &TextPropertyUpdate) -> bool {
-    let differs =
-        |set: Option<bool>, held: Option<bool>| set.zip(held).is_some_and(|(a, b)| a != b);
-    differs(format.bold, own.bold())
-        || differs(format.italic, own.italic())
-        || differs(format.underline, own.underline())
-        || format
-            .strike
-            .zip(own.strike())
-            .is_some_and(|(new, old)| new != old)
-        || format.size.zip(own.size()).is_some_and(|(set, held)| {
-            litchi_odf_common::value::LengthOrPercent::Length(set) != held
-        })
-        || format
-            .color
-            .zip(own.color())
-            .is_some_and(|(set, held)| set != held)
-        || format
-            .font
-            .as_deref()
-            .zip(own.font())
-            .is_some_and(|(set, held)| set != held)
 }
 
 /// Set `/metadata` through the leaf metadata family.
@@ -903,19 +680,38 @@ fn commit_scene(
     if !cell_text.is_empty() {
         edit.splice_scene(cell_text).map_err(leaf_error)?;
     }
-    edit.splice_scene(changes).map_err(leaf_error)?;
-    let table_styles = file.is_flat()
-        && changes.iter().any(|change| match change {
-            Change::SetTableProperties { .. } => true,
-            Change::SetTextProperties { story, .. } => story.cell.is_some(),
-            _ => false,
-        });
+    // A replacement or insertion must be visible to its style edit. Both
+    // splices still belong to the same package edit and undo patch.
+    let formatting = changes
+        .iter()
+        .any(|c| matches!(c, Change::SetTextProperties { .. }));
+    for group in changes.split_inclusive(|c| {
+        formatting
+            && matches!(
+                c,
+                Change::InsertParagraph { .. }
+                    | Change::SetStoryText { .. }
+                    | Change::SetParagraphText { .. }
+            )
+    }) {
+        edit.splice_scene(group).map_err(leaf_error)?;
+    }
+    let styles_changed = file.is_flat()
+        && (formatting
+            || changes.iter().any(|c| {
+                matches!(
+                    c,
+                    Change::InsertStyledTextBox { .. }
+                        | Change::SetGraphicProperties { .. }
+                        | Change::SetTableProperties { .. }
+                )
+            }));
     finish(
         file,
         edit,
         changes.len() + cell_text.len(),
         limits,
-        !table_styles,
+        !styles_changed,
     )
 }
 
@@ -1023,7 +819,7 @@ pub(crate) fn add_with_limits(
                 .with_format(FileFormat::Odp)
                 .with_suggestion("add without a placement, then move the shape"));
             }
-            let values = admit(None, node.props(), limits)?;
+            let values = admit(None, Kind::Shape, node.props(), limits)?;
             let text_box = new_text_box(values.geometry, values.name, values.text.unwrap_or_default())?;
             let change = if values.graphic.is_empty() && values.format.is_empty() && values.z_index.is_none() {
                 Change::InsertTextBox { page: *page, text_box }
@@ -1054,32 +850,22 @@ pub(crate) fn add_with_limits(
             let story = parent.own_story().ok_or_else(|| {
                 unsupported_target("this ODP element has no text story to add a paragraph to")
             })?;
-            let mut text = String::new();
-            for (key, value) in node.props().iter() {
-                match key.as_str().to_ascii_lowercase().as_str() {
-                    "text" => text = text_value(value, "text")?,
-                    _ => {
-                        return Err(add_property(
-                            key.as_str(),
-                            "a new ODP paragraph accepts `text` only",
-                        ));
-                    },
-                }
-            }
-            bound(LimitKind::StagedBytes, text.len(), limits.max_staged_bytes())?;
+            let values = admit(None, Kind::Paragraph, node.props(), limits)?;
+            let text = values.text.unwrap_or_default();
             let count = scene
                 .story(&story)
                 .map_or(0, |story| story.paragraphs().len());
             let index = insertion_index(file, count, node.placement(), Kind::Paragraph)?;
-            let commit = commit_changes(
-                file,
-                &[Change::InsertParagraph {
+            let mut changes = vec![Change::InsertParagraph { story: story.clone(), index, text }];
+            if !values.format.is_empty() {
+                changes.push(Change::SetTextProperties {
                     story,
-                    index,
-                    text,
-                }],
-                limits,
-            )?;
+                    paragraph: index,
+                    run: None,
+                    properties: values.format,
+                });
+            }
+            let commit = commit_changes(file, &changes, limits)?;
             let mut steps = parent.steps().to_vec();
             steps.push(crate::node::PathStep::at("paragraph", Position::new(index)));
             Ok((commit, owned_path(&steps)))

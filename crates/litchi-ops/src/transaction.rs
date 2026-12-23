@@ -3165,10 +3165,18 @@ impl Edit {
                 RunState::Odp(run) => run.base().set_plan(_target, _props, &self.limits),
                 _ => handle.set_plan(_target, _props, &self.limits),
             };
-            if planned.is_err() {
-                // Preserve an earlier deferred native failure's wire index.
+            let planned = if planned.is_err() && matches!(&self.pending, RunState::Odp(_)) {
+                // An earlier set of the run may have removed the reason for
+                // the refusal. Publishing the run also reports a failure of
+                // its own under the right item.
                 self.flush_pending()?;
-            }
+                let File::Odp(handle) = &self.current else {
+                    return Err(pending());
+                };
+                handle.set_plan(_target, _props, &self.limits)
+            } else {
+                planned
+            };
             let Some(mut plan) = planned? else {
                 return Ok(None);
             };
@@ -3499,6 +3507,11 @@ impl Edit {
                 let (commit, matched) =
                     crate::format::ppt::write::find::find_replace(handle, target, &spec, &limits)?;
                 wrap_ppt(handle, commit, matched)
+            },
+            #[cfg(iwork_adapter)]
+            File::Pages(handle) | File::Keynote(handle) | File::Numbers(handle) => {
+                let (commit, matched) = handle.find_replace(target, &spec, &limits)?;
+                wrap_iwork(handle, commit, matched)
             },
             _ => Err(crate::find::unsupported(file)),
         })

@@ -329,6 +329,9 @@ impl<'a> Facts<'a> {
 
 /// The value of a paragraph key.
 pub(crate) fn paragraph_value(paragraph: &Paragraph, key: ParagraphKey) -> Option<Value<'_>> {
+    if key == ParagraphKey::Lang {
+        return run_value(paragraph.properties.default_run.as_deref()?, RunKey::Lang);
+    }
     if key == ParagraphKey::Size {
         // An empty paragraph's mark size: a spacer line's height (OfficeCLI).
         if paragraph.runs.iter().any(Run::is_text) {
@@ -404,7 +407,29 @@ pub(super) fn paragraph_properties_value(
         }),
         ParagraphKey::SpaceBefore => points_spacing(properties.space_before),
         ParagraphKey::SpaceAfter => points_spacing(properties.space_after),
-        ParagraphKey::Size => None,
+        ParagraphKey::Tabs => {
+            use litchi_drawingml::text::TabAlignment;
+            let mut items = Vec::new();
+            for stop in properties.tab_stops.as_ref()? {
+                let pos = stop.position.as_ref()?;
+                let mut text = match pos.as_emu() {
+                    Some(emu) if emu % 635 == 0 && (-31680..=31680).contains(&(emu / 635)) => {
+                        (emu / 635).to_string()
+                    },
+                    Some(emu) => format!("{emu}emu"),
+                    None => pos.to_string(),
+                };
+                text.push_str(match stop.alignment.unwrap_or(TabAlignment::Left) {
+                    TabAlignment::Left => "",
+                    TabAlignment::Center => ":center",
+                    TabAlignment::Right => ":right",
+                    TabAlignment::Decimal => ":decimal",
+                });
+                items.push(text);
+            }
+            Some(Value::List(Cow::Owned(items)))
+        },
+        ParagraphKey::Size | ParagraphKey::Lang => None,
     }
 }
 

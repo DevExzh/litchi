@@ -550,13 +550,30 @@ pub(super) fn set_text(
     text: &str,
     source: &super::Package,
 ) -> Result<(), Error> {
+    set_text_matches(workspace, slide, drawable, storage, text, source, &[])
+}
+
+pub(super) fn set_text_matches(
+    workspace: &mut Workspace<'_>,
+    slide: u64,
+    drawable: u64,
+    storage: u64,
+    text: &str,
+    source: &super::Package,
+    matches: &[std::ops::Range<usize>],
+) -> Result<(), Error> {
     let wire = workspace.wire;
     own_storage(workspace, slide, drawable, storage)?;
     let before = inventory::storage_text(workspace, storage, wire).map_err(lift)?;
-    let (removed, inserted) = changed_middle(&before, text);
-    if [removed, inserted]
-        .iter()
-        .any(|middle| middle.contains(['\u{fffc}', '\u{000e}']))
+    let (removed, inserted) = if matches.is_empty() {
+        changed_middle(&before, text)
+    } else {
+        (before.as_str(), text)
+    };
+    if matches.is_empty()
+        && [removed, inserted]
+            .iter()
+            .any(|middle| middle.contains(['\u{fffc}', '\u{000e}']))
     {
         return Err(Error::Refused(
             crate::slide::drawable::Refusal::Unsupported {
@@ -571,33 +588,37 @@ pub(super) fn set_text(
     let object = workspace.require(storage).map_err(lift)?;
     let (index, payload) = unique_message(object, inventory::STORAGE).map_err(lift)?;
     let limits = rewrite_limits(source, workspace.archive_limits().max_message_bytes())?;
-    let rewrite = litchi_iwa_text_wire::rewrite_storage_text_with_behavior(
+    let rewrite = litchi_iwa_text_wire::rewrite_storage_text_matches(
         payload,
         start..end,
         inserted,
         litchi_iwa_text_wire::RewriteBehavior::PreserveOnEqualText,
         limits,
+        matches,
     )
     .map_err(map_rewrite_error)?;
-    if !rewrite.removed_object_references().is_empty()
-        || !rewrite.removed_object_references_by_field().is_empty()
-        || rewrite.object_reference_occurrences_before()
-            != rewrite.object_reference_occurrences_after()
-    {
-        return Err(Error::Refused(
-            crate::slide::drawable::Refusal::Unsupported {
+    let (data, removed) =
+        rewrite
+            .into_text_edit()
+            .ok_or(Error::Refused(super::Refusal::Unsupported {
                 reason: Unsupported::InlineObjects,
+            }))?;
+    let limits = workspace.archive_limits();
+    workspace
+        .object_mut(storage)
+        .map_err(lift)?
+        .replace_message_pruning_object_references_preserving_header(
+            index,
+            RawMessage {
+                type_: inventory::STORAGE,
+                data,
             },
-        ));
-    }
-    replace_payload(
-        workspace,
-        storage,
-        index,
-        inventory::STORAGE,
-        rewrite.into_bytes(),
-    )
-    .map_err(lift)
+            &removed,
+            limits,
+        )
+        .map_err(StructureError::from)
+        .map_err(lift)?;
+    Ok(())
 }
 
 /// Whether splices within `hull` of the text storage `storage` publish
@@ -652,6 +673,12 @@ fn rewrite_limits(
 fn map_rewrite_error(error: litchi_iwa_text_wire::RewriteError) -> Error {
     use litchi_iwa_text_wire::RewriteError;
     match error {
+        RewriteError::ProtectedObject(kind) => Error::Refused(super::Refusal::Unsupported {
+            reason: Unsupported::ProtectedText(kind),
+        }),
+        RewriteError::SmartField => Error::Refused(super::Refusal::Unsupported {
+            reason: Unsupported::ProtectedText("smart field"),
+        }),
         RewriteError::LimitExceeded {
             resource,
             observed,

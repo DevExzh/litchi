@@ -38,6 +38,39 @@ use crate::paths::{Kind, Path, PathArg, SelectorArg, TargetArg};
 use crate::props::PropsArg;
 use crate::{nodes, pyde};
 
+pub(crate) fn warn(py: Python<'_>, message: &str) -> PyResult<()> {
+    let category = py.get_type::<pyo3::exceptions::PyUserWarning>();
+    let message = std::ffi::CString::new(message.replace('\0', " "))?;
+    PyErr::warn(py, &category, &message, 1)
+}
+
+pub(crate) fn set(
+    py: Python<'_>,
+    file: litchi::File,
+    target: TargetArg,
+    props: Props<'_>,
+) -> PyResult<File> {
+    let (next, notice) = py.detach(|| {
+        if matches!(file, litchi::File::Ppt(_)) {
+            file.edit(|edit| {
+                edit.set(target.as_str(), &props)?;
+                Ok(edit.preview_warning())
+            })
+            .map(|commit| {
+                let (file, _, notice) = commit.into_parts();
+                (file, notice)
+            })
+        } else {
+            file.set(target.as_str(), &props).map(|file| (file, None))
+        }
+        .map_err(|error| Failure::read(&error))
+    })?;
+    if let Some(message) = notice {
+        warn(py, message)?;
+    }
+    Ok(File::new(next))
+}
+
 /// Registers `Commit`, `Patch` and `Edit`.
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Commit>()?;
@@ -477,6 +510,8 @@ struct State {
     first: usize,
     /// Whether a run changed the document.
     changed: bool,
+    /// Preserve the notice across intermediate reads and emit it only at commit.
+    preview_warning: Option<&'static str>,
     /// The patch of every run so far, in order.
     patches: Vec<litchi::transaction::Patch>,
     phase: Phase,
@@ -523,7 +558,11 @@ impl State {
         let result = self.current.edit(|edit| {
             for op in &staged {
                 match op {
-                    Op::Set { target, props } => edit.set(target.as_str(), props)?,
+                    Op::Set { target, props } => {
+                        edit.set(target.as_str(), props)?;
+                        self.preview_warning =
+                            self.preview_warning.or_else(|| edit.preview_warning());
+                    },
                     Op::Remove { target } => edit.remove(target.as_str())?,
                     Op::Move { path, place } => {
                         let placement = place.placement().map_err(Failure::into_error)?;
@@ -603,6 +642,7 @@ impl Edit {
                 staged: Vec::new(),
                 first: 0,
                 changed: false,
+                preview_warning: None,
                 patches: Vec::new(),
                 phase: Phase::Open { ran: false },
             }),
@@ -636,7 +676,7 @@ impl Edit {
         if let Some(commit) = self.committed(py) {
             return Ok(commit);
         }
-        let (file, patch, changed, operations) = self.with(py, |state| {
+        let (file, patch, changed, operations, notice) = self.with(py, |state| {
             state.run(None)?;
             state.phase = Phase::Committing;
             // A clone shares the patches; the state keeps its own until the
@@ -644,10 +684,23 @@ impl Edit {
             let patch = Patch {
                 steps: state.patches.clone(),
             };
-            Ok((state.current.clone(), patch, state.changed, state.first))
+            Ok((
+                state.current.clone(),
+                patch,
+                state.changed,
+                state.first,
+                state.preview_warning,
+            ))
         })?;
-        let built = Commit::new(py, file, Some(patch), changed, operations, None, value)
-            .and_then(|commit| Py::new(py, commit));
+        let built = (|| {
+            if let Some(message) = notice {
+                warn(py, message)?;
+            }
+            Py::new(
+                py,
+                Commit::new(py, file, Some(patch), changed, operations, None, value)?,
+            )
+        })();
         // Holding the GIL while locking is safe: no thread holds the lock
         // while it waits for the GIL (`with` locks with the GIL released).
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);

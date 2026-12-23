@@ -43,7 +43,7 @@
 //! character-style writes ([`Unsupported::TextStyling`]).
 
 pub use crate::package::slide_drawable::{
-    Commit, Created, Diagnostics, Drawable, Edit, Error, Geometry, ImageFormat, Kind, LimitKind,
+    Commit, Created, Diagnostics, Drawable, Edit, Error, Geometry, ImageFormat, LimitKind,
     NewTable, Patch, Preset, Refusal, Style, TableCellValue, TextRun, TextSpan, Unsupported,
 };
 /// Hyperlink, lock and accessibility properties ([`Edit::set_properties`]).
@@ -98,3 +98,76 @@ pub use litchi_iwa_common::shape::line::Segment;
 /// Validated preset parameters ([`Preset::RegularPolygon`], [`Preset::Star`]),
 /// the shared iWork shape vocabulary.
 pub use litchi_iwa_common::shape::path::{InnerRadiusRatio, PolygonSides, StarPoints};
+
+/// What a slide drawable is.
+///
+/// ```
+/// use litchi_keynote::slide::drawable::Kind;
+///
+/// assert!(Kind::TextBox.has_text());
+/// assert!(!Kind::Image.has_text());
+/// ```
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    /// A free text box.
+    TextBox,
+    /// A preset or custom shape (it may hold text).
+    Shape,
+    /// A straight or connection line.
+    Line,
+    /// A still image.
+    Image,
+    /// A movie.
+    Movie,
+    /// An audio-only movie.
+    Audio,
+    /// The slide's title placeholder.
+    TitlePlaceholder,
+    /// The slide's body placeholder.
+    BodyPlaceholder,
+    /// The slide's slide-number placeholder.
+    SlideNumberPlaceholder,
+    /// The slide's object (media) placeholder.
+    ObjectPlaceholder,
+    /// A placeholder of an unnamed native kind.
+    Placeholder,
+    /// A table.
+    Table,
+    /// A chart.
+    Chart,
+    /// A group of drawables.
+    Group,
+    /// A drawable of another native kind.
+    Other,
+}
+
+impl Kind {
+    /// Whether drawables of this kind own a text storage.
+    #[must_use]
+    pub const fn has_text(self) -> bool {
+        matches!(
+            self,
+            Self::TextBox
+                | Self::Shape
+                | Self::TitlePlaceholder
+                | Self::BodyPlaceholder
+                | Self::SlideNumberPlaceholder
+                | Self::ObjectPlaceholder
+                | Self::Placeholder
+        )
+    }
+
+    /// Whether this kind is a placeholder.
+    #[must_use]
+    pub const fn is_placeholder(self) -> bool {
+        matches!(
+            self,
+            Self::TitlePlaceholder
+                | Self::BodyPlaceholder
+                | Self::SlideNumberPlaceholder
+                | Self::ObjectPlaceholder
+                | Self::Placeholder
+        )
+    }
+}
