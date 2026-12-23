@@ -7,10 +7,11 @@
 //! - [`text`] handles [hyperlinks](text::hyperlink), [number attachments](text::number_attachment),
 //!   `annotation_author` and `comment_storage`, including comment lifecycle operations.
 //! - [`drawable`] handles `parent`, `container`, `image_adjustments`, `movie_playback`,
-//!   `shape_properties` and `shape_style`.
+//!   `movie_caption`, `shape_properties` and `shape_style`.
 //! - [`chart`] handles `style`, `arrangement`, `metadata`, `data`, and `grid_creation`,
 //!   along with `axis_value_settings`, `axis_title`, `title`, `legend`, `caption`,
 //!   and `caption_graph`.
+//! - [`table`] handles `hidden_state` for table rows and columns.
 //! - [`theme`] handles the [theme archive](theme::archive) and its `presets`.
 //!
 //! [Keynote](keynote) also has presentation codecs (`document`, `show`, `soundtrack_settings`
@@ -18,6 +19,10 @@
 //! `slide_transition`, `placeholder_text` and `speaker_notes`), media codecs (`media`,
 //! `media_properties`, `media_lifecycle`, `movie_caption` and `movie_geometry`), and
 //! creation codecs (`build_creation`, `media_creation` and `shape_creation`).
+//!
+//! [Pages](pages) has document codecs (`body`, `page_layout` and `document_settings`),
+//! section codecs (`section`, `section_background` and `header_footer`), footnote codecs
+//! (`footnote`, `footnote_marker` and `footnote_graph`), and `drawable_order` and `media`.
 //!
 //! The schema and generated views live in `litchi-iwa-protos`.
 
