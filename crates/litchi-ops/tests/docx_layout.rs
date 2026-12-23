@@ -4,6 +4,9 @@
 use litchi_core::FileFormat;
 use litchi_ops::{File, NewNode, Props};
 
+#[path = "docx_layout/warnings.rs"]
+mod warnings;
+
 fn value(file: &File, path: &str, key: &str) -> Option<String> {
     file.get(path)
         .unwrap()

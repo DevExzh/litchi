@@ -367,7 +367,10 @@ pub(in super::super) fn rewrite_sections(
             litchi_docx::Error::InvalidFormat(reason) => {
                 let mut error = crate::Error::new(crate::Code::InvalidValue, reason)
                     .with_format(litchi_core::FileFormat::Docx);
-                if let Some((key, _)) = props.iter().find(|(key, _)| keys.contains(&key.as_str())) {
+                if let Some((key, _)) = props
+                    .iter()
+                    .find(|(key, _)| keys.iter().any(|name| key.eq_ignore_ascii_case(name)))
+                {
                     error = error.with_property_wire(key.as_str().to_owned());
                 }
                 error
@@ -396,6 +399,13 @@ pub(in super::super) fn rewrite_sections(
         }
         if section.columns_ref() != columns.as_ref() {
             tree.set_columns(columns.clone()).map_err(|e| {
+                if root
+                    && props
+                        .iter()
+                        .any(|(key, _)| key.eq_ignore_ascii_case("columns.equalWidth"))
+                {
+                    return invalid_layout(e, &["columns.equalWidth"]);
+                }
                 invalid_layout(
                     e,
                     &[

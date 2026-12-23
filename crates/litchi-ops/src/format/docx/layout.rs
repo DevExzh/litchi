@@ -80,7 +80,25 @@ impl Docx {
                 layout.push(key, value);
             }
         }
-        let editor = self.edit_for_write_with_snapshot_budget(budget)?;
+        let attribute = |error: Error| {
+            if error.property_wire().is_none()
+                && matches!(
+                    error.code(),
+                    Code::DocumentProtected | Code::UnsupportedCapability | Code::UnsupportedType
+                )
+            {
+                let first = layout
+                    .iter()
+                    .next()
+                    .map_or("sectPr", |(key, _)| key.as_str());
+                error.with_property_wire(first)
+            } else {
+                error
+            }
+        };
+        let editor = self
+            .edit_for_write_with_snapshot_budget(budget)
+            .map_err(attribute)?;
         self.change_main(editor, budget, 1, |before, limits, document, _| {
             super::section::rewrite_sections(
                 before,
@@ -92,5 +110,6 @@ impl Docx {
                 budget,
             )
         })
+        .map_err(attribute)
     }
 }

@@ -169,12 +169,6 @@ impl Docx {
                 let mut fragment = std::borrow::Cow::Borrowed(&xml[span.clone()]);
                 for (key, value) in &changes {
                     if *key != "lock" {
-                        if control.lock()? != litchi_docx::content_control::Lock::Unlocked {
-                            return Err(refusal("the content control is locked"));
-                        }
-                        if control.details()?.bound {
-                            return Err(refusal("the content control is data-bound"));
-                        }
                         let old = if *key == "tag" {
                             control.tag()?
                         } else {
@@ -182,6 +176,15 @@ impl Docx {
                         };
                         if old == Some(value.as_str()) {
                             continue;
+                        }
+                        if control.lock()? != litchi_docx::content_control::Lock::Unlocked {
+                            return Err(
+                                refusal("the content control is locked").with_property_wire(*key)
+                            );
+                        }
+                        if control.details()?.bound {
+                            return Err(refusal("the content control is data-bound")
+                                .with_property_wire(*key));
                         }
                     }
                     let token = quick_xml::escape::escape(value);

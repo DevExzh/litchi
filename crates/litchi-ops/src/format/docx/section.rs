@@ -368,6 +368,12 @@ fn resolve(key: &str) -> Result<Entry<SectionKey>> {
     })
 }
 
+pub(super) fn valid_input(key: &str, value: &crate::props::PropValue<'_>) -> bool {
+    resolve(key)
+        .and_then(|entry| entry.prepare(crate::registry::Operation::Set, value, |_, _| Ok(())))
+        .is_ok()
+}
+
 pub(super) fn value(docx: &Docx, section: &Descriptor, index: usize) -> Option<Value<'static>> {
     let emu = |value: litchi_docx::section::Emu| Value::Length(Length::from_emu(value.get()));
     let spec = SECTION_PROPS.get(index)?;

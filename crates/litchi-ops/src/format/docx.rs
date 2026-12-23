@@ -150,6 +150,7 @@ mod story;
 mod structure;
 mod theme;
 pub(crate) mod views;
+pub(crate) mod warnings;
 pub(crate) mod write;
 
 pub(crate) use children::Children;
