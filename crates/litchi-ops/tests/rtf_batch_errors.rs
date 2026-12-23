@@ -108,7 +108,7 @@ fn warning_mode_skips_unknown_and_read_only_keys_in_either_order() {
                 litchi_ops::wire_props! {skipped=>"true",key=>value},
             ] {
                 let mut item = set(path, key, value);
-                item.props = Some(props);
+                item.props = Some(props.into_iter().collect());
                 assert_eq!(
                     file.apply(&item).unwrap_err().code(),
                     litchi_ops::Code::UnsupportedProperty
