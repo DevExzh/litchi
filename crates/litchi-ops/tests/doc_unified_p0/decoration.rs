@@ -282,3 +282,45 @@ fn replaced_text_and_its_mark_both_carry_the_new_layout() {
         Some("double;8;123456;0")
     );
 }
+
+#[test]
+fn batch_names_the_paragraph_without_private_layout_coverage() {
+    use litchi_ops::ItemResult;
+    let bytes =
+        include_bytes!("../../../../test-data/microsoft-office/word/word-master-native.doc");
+    for (key, value) in [("fill", "ABCDEF"), ("pbdr.top", "single;8;ABCDEF;0")] {
+        let file = super::open_bytes(bytes.to_vec()).unwrap();
+        let mut items = Vec::new();
+        for i in 1..=3 {
+            let mut item = BatchItem::new("set");
+            item.path = Some(format!("/body/p[{i}]").into());
+            item.props = Some(Props::new().with(Key::wire(key), value));
+            items.push(item);
+        }
+        let err = file.batch(&items, BatchMode::Atomic).unwrap_err();
+        assert_eq!(err.item(), Some(2), "{key}");
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+        let result = file.batch(&items, BatchMode::BestEffort).unwrap();
+        let [
+            ItemResult::Applied(_),
+            ItemResult::Applied(_),
+            ItemResult::Failed(error),
+        ] = result.value()
+        else {
+            panic!("unexpected results for {key}")
+        };
+        assert_eq!(error.item(), Some(2));
+        let path = "/body/p[3]";
+        assert_eq!(prop(result.file(), path, key), prop(&file, path, key));
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}
