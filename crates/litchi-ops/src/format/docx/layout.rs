@@ -71,7 +71,7 @@ impl Docx {
                     crate::props::PropValue::Token(token) => Some(token.as_str()),
                     _ => value.as_text(),
                 };
-                if !token.is_some_and(|v| PRESENT.get(v).is_some()) {
+                if token.is_none_or(|v| PRESENT.get(v).is_none()) {
                     return Err(Error::new(Code::InvalidValue, "sectPr requires present")
                         .with_property_wire(name.to_owned()));
                 }
