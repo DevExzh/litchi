@@ -110,6 +110,7 @@ src/keynote/mod.rs structural
 src/keynote/movie_caption.rs lazy buffa_keynote_movie_caption_generated
 src/keynote/movie_geometry.rs lazy buffa_keynote_movie_geometry_generated
 src/keynote/placeholder_text.rs lazy buffa_keynote_placeholder_text_generated
+src/keynote/placeholder_text/tests.rs test
 src/keynote/shape_creation.rs bounded buffa_keynote_shape_creation_generated
 src/keynote/show.rs wire
 src/keynote/show/read.rs lazy buffa_keynote_show_generated
