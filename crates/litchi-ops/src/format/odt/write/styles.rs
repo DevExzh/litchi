@@ -165,6 +165,10 @@ fn update(
         bound(LimitKind::StagedBytes, bytes, limits.max_staged_bytes())?;
         if let Some(current) = held.and_then(|s| style_value(s, index))
             && super::paragraph::equal(value, property.ty, &current)?
+            && !((35..=46).contains(&index)
+                && held.is_some_and(|s| {
+                    super::edges::conflicting(&s.paragraph_properties(), index - 7)
+                }))
         {
             continue;
         }

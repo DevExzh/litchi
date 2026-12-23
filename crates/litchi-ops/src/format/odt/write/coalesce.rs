@@ -411,7 +411,7 @@ impl Run {
 
 /// Single adds can format the inserted node in a second edit. An append run
 /// instead supplies those same properties when rendering the paragraph.
-fn append_node(
+pub(super) fn append_node(
     kind: Kind,
     node: &NewNode<'_>,
     body: litchi_odt::body::Body<'_>,
@@ -425,6 +425,9 @@ fn append_node(
         return Ok(LeafNew::Paragraph { text, style });
     }
     let format = super::translate(kind, &props, body, None)?;
+    if format.paragraph_properties.is_empty() && format.text_properties.is_empty() {
+        return Ok(LeafNew::Paragraph { text, style });
+    }
     Ok(LeafNew::FormattedParagraph {
         text,
         style,

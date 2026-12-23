@@ -124,3 +124,12 @@ fn border(raw: &str) -> Option<String> {
     }
     crate::format::odf_table::border(&format!("{kind};{size};{color}"))
 }
+
+pub(in crate::format::odt) fn conflicting(p: &ParagraphProperties<'_>, index: usize) -> bool {
+    let i = index % 4;
+    if (32..36).contains(&index) {
+        p.conflicting_edge(PADDING[i])
+    } else {
+        p.conflicting_edge(BORDERS[i]) || p.conflicting_edge(PADDING[i])
+    }
+}

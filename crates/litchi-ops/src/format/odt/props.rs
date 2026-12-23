@@ -63,6 +63,7 @@ pub(crate) struct Groups<'a> {
     paragraph: Option<ParagraphProperties<'a>>,
     text: Option<TextProperties<'a>>,
     cell: Option<Option<Box<CellText>>>,
+    numbering: Option<Option<litchi_odt::body::Numbering>>,
 }
 
 impl<'a> LeafNodeRef<'a> {
@@ -307,6 +308,14 @@ fn styled_value<'a>(
         (Kind::Heading, i) if i == super::spec::PARAGRAPH_PROPS.len() => {
             return int(leaf.node.attribute(Attribute::OutlineLevel));
         },
+        (Kind::Paragraph | Kind::Heading, 42..=45) => {
+            return super::write::lists::value(
+                (*groups
+                    .numbering
+                    .get_or_insert_with(|| leaf.node.numbering()))?,
+                index,
+            );
+        },
         (Kind::Run, 2..=13) => index - 2,
         (Kind::Paragraph | Kind::Heading, 12..=23) => index - 12,
         (Kind::Paragraph | Kind::Heading, 27) => {
@@ -341,6 +350,15 @@ pub(crate) struct StyledProperties<'a> {
 }
 
 impl<'a> StyledProperties<'a> {
+    pub(super) fn conflicting(&self, index: usize) -> bool {
+        (28..=39).contains(&index)
+            && self
+                .groups
+                .paragraph
+                .as_ref()
+                .is_some_and(|p| super::write::edges::conflicting(p, index))
+    }
+
     pub(super) fn get(&mut self, node: &Node<'a>, index: usize) -> Option<Value<'a>> {
         if self.leaf.is_none() {
             self.leaf = Some(LeafNodeRef::new(node.leaf()?));

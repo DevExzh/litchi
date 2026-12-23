@@ -33,7 +33,7 @@ pub(super) fn check(seen: &mut u64, index: usize, v: &PropValue<'_>) -> Result<(
 pub(super) fn unsupported(name: &str) -> crate::Error {
     if name.eq_ignore_ascii_case("spaceBeforeAuto") || name.eq_ignore_ascii_case("spaceAfterAuto") {
         refusal(
-            Code::UnsupportedCapability,
+            Code::UnsupportedProperty,
             "automatic before and after spacing have no ODF paragraph equivalent",
         )
     } else {
@@ -113,8 +113,17 @@ impl<'a> Assignments<'a> {
         node: Option<&super::Node<'a>>,
         index: usize,
         value: &PropValue<'_>,
+        props: &Props<'_>,
     ) -> Result<bool> {
+        let before = self.seen;
         check(&mut self.seen, index, value)?;
+        if (42..=44).contains(&index) {
+            staged.reads_paragraph = true;
+            if before & (7 << 42) == 0 {
+                staged.paragraph_properties.numbering = super::lists::request(props, node)?;
+            }
+            return Ok(true);
+        }
         if !matches!(index, 1 | 11 | 26..=41) {
             return Ok(false);
         }
@@ -126,6 +135,7 @@ impl<'a> Assignments<'a> {
         if !self.replacing
             && let Some(held) = node.and_then(|n| self.current.get(n, index))
             && equal(value, spec.ty, &held)?
+            && !self.current.conflicting(index)
         {
             return Ok(true);
         }
@@ -143,19 +153,21 @@ pub(super) fn prepare(file: &super::Odt, props: &Props<'_>) -> Result<Option<sup
     let Some(flat) = file.flat() else {
         return Ok(None);
     };
-    if file.body()?.has_automatic_styles()
-        || !props.iter().any(|(k, _)| {
-            let key = spelling(k.as_str());
-            spec::PARAGRAPH_PROPS[26..]
-                .iter()
-                .chain(&spec::PARAGRAPH_PROPS[11..12])
-                .any(|p| p.name.eq_ignore_ascii_case(key))
-        })
-    {
+    if file.body()?.has_automatic_styles() || !has_layout(props) {
         return Ok(None);
     }
     flat.with_automatic_style_container()
         .map_err(super::core_error)?
         .map(|doc| super::Odt::from_flat_document(doc, file.origin().cloned()))
         .transpose()
+}
+
+pub(super) fn has_layout(props: &Props<'_>) -> bool {
+    props.iter().any(|(k, _)| {
+        let key = spelling(k.as_str());
+        key.eq_ignore_ascii_case("shading")
+            || spec::PARAGRAPH_PROPS[26..]
+                .iter()
+                .any(|p| p.name.eq_ignore_ascii_case(key))
+    })
 }

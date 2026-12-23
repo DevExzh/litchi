@@ -1216,10 +1216,11 @@ fn paragraph(
     doc: &Doc,
 ) -> Result<bool> {
     let excluded = paragraph_excluded(out);
-    if node
-        .view()
-        .format()?
-        .any(|prop| matches!(prop.key(), "numId" | "listStyle" | "start"))
+    if out.format != FileFormat::Odt
+        && node
+            .view()
+            .format()?
+            .any(|prop| matches!(prop.key(), "numId" | "listStyle" | "start"))
     {
         out.warnings.push(Error::new(
             Code::UnsupportedProperty,

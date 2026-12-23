@@ -49,6 +49,7 @@ pub(crate) mod coalesce;
 pub(super) mod edges;
 pub(crate) mod find;
 mod formatting;
+pub(super) mod lists;
 mod paragraph;
 pub(crate) mod refresh;
 mod styles;
@@ -194,7 +195,7 @@ impl Staged {
 
     /// Whether a later edit inside this node must see the published content first.
     pub(crate) const fn replaces_content(&self) -> bool {
-        self.text.is_some() || self.cell_text
+        self.text.is_some() || self.cell_text || self.paragraph_properties.numbering.is_some()
     }
 
     fn bytes(&self) -> usize {
@@ -355,6 +356,9 @@ fn translate(
             .with_property_wire(name.to_owned()));
         };
         if !spec.access.set {
+            if paragraph.is_some() {
+                return Err(paragraph::unsupported(name));
+            }
             return Err(
                 refusal(Code::UnsupportedCapability, "the ODT property is read-only")
                     .with_property_wire(spec.name),
@@ -362,7 +366,7 @@ fn translate(
         }
         let key = spec.name;
         if let Some(assignments) = &mut paragraph
-            && assignments.stage(&mut staged, node, index, value)?
+            && assignments.stage(&mut staged, node, index, value, props)?
         {
             continue;
         }
@@ -1395,7 +1399,12 @@ pub(crate) fn add_with_limits<'p, 'n>(
             }
         }
     }
-    let mut new = new_node(kind, node.props(), body)?;
+    let direct = kind == Kind::Paragraph && paragraph::has_layout(node.props());
+    let mut new = if direct {
+        coalesce::append_node(kind, &node, body)?
+    } else {
+        new_node(kind, node.props(), body)?
+    };
     if let LeafNew::StyledRow { properties } = &mut new {
         if let Some(i) = properties
             .iter()
@@ -1410,11 +1419,21 @@ pub(crate) fn add_with_limits<'p, 'n>(
     let (placement, ordinal) = placement_in(file, &parent, kind, node.placement(), None)?;
     bound(LimitKind::Operations, 1, limits.max_operations())?;
     let parent_id = parent.id().unwrap_or(NodeId::BODY);
-    let mut edit = file.body_edit()?;
+    let prepared = if direct {
+        paragraph::prepare(file, node.props())?
+    } else {
+        None
+    };
+    let source = prepared.as_ref().unwrap_or(file);
+    let mut edit = source.body_edit()?;
     edit.insert(Location::new(parent_id, placement), &new)
         .map_err(staging_error)?;
-    let commit = finish(file, edit, 1, limits)?;
+    let mut commit = finish(source, edit, 1, limits)?;
     let path = child_path(&parent, kind, ordinal);
+    if direct {
+        commit.before = file.clone();
+        return Ok((commit, path));
+    }
     // Some formatting needs the inserted node and its final position.
     if formatting.is_empty() {
         formatting = paragraph_formatting(kind, node.props());

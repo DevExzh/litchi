@@ -46,6 +46,10 @@ pub(crate) static HEADING_PROPS: &[PropSpec] = &{
         create("pbdr.right", ValueType::Text),
         create("fill", COLOR),
         create("shading.fill", COLOR),
+        create("listStyle", ValueType::Text),
+        create("numLevel", ValueType::Text),
+        create("start", ValueType::Int),
+        super::read("numFmt", ValueType::Text),
         create("level", ValueType::Int),
     ]
 };
