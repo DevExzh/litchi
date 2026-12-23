@@ -20,11 +20,19 @@ use crate::query::inspect::{Inspect, Properties};
 #[derive(Clone, Copy)]
 pub(crate) struct Nav<'f> {
     doc: &'f Odt,
+    writing: bool,
 }
 
 impl<'f> Nav<'f> {
     pub(crate) const fn new(doc: &'f Odt) -> Self {
-        Self { doc }
+        Self {
+            doc,
+            writing: false,
+        }
+    }
+
+    pub(super) const fn writing(doc: &'f Odt) -> Self {
+        Self { doc, writing: true }
     }
 }
 
@@ -82,10 +90,17 @@ impl<'f> Navigate<'f> for Nav<'f> {
             (Kind::Styles, Kind::Style) => {
                 let body = self.doc.body()?;
                 let found = match step.select {
-                    Select::Name { name, case } => {
-                        body.common_styles().enumerate().find(|(_, style)| {
-                            style.name().is_some_and(|held| case.matches(&held, name))
-                        })
+                    Select::Name { name, .. } => {
+                        let (family, key) = match name.split_once(':') {
+                            Some(("character", key)) => (Some("text"), key),
+                            Some((family, key)) => (Some(family), key),
+                            None => (None, name),
+                        };
+                        let (candidate, count) = body.common_matches(key, family, false);
+                        if self.writing && count > 1 {
+                            return Ok(Lookup::Ambiguous(count));
+                        }
+                        candidate.map(|s| (s.ordinal(), s))
                     },
                     Select::Ordinal(position) => {
                         body.common_styles().enumerate().nth(position.get())
