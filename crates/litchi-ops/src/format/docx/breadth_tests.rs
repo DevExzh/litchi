@@ -1848,6 +1848,9 @@ fn document_settings_are_ordered_and_round_trip() {
     }
 }
 
+#[path = "picture/tests.rs"]
+mod picture;
+
 #[test]
 fn floating_picture_placement_and_crop_round_trip() {
     const PATH: &str = "/body/p[1]/picture[1]";
@@ -1863,7 +1866,6 @@ fn floating_picture_placement_and_crop_round_trip() {
             .prop(Key::wire("anchor"), true)
             .prop(Key::wire("hRelative"), "margin")
             .prop(Key::wire("hAlign"), "right")
-            .prop(Key::wire("hPosition"), "2cm")
             .prop(Key::wire("vAlign"), "top")
             .prop(Key::wire("relativeHeight"), u32::MAX)
             .prop(Key::wire("wrap"), "tight")

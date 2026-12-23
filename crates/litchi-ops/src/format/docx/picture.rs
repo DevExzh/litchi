@@ -83,6 +83,15 @@ struct PictureProps {
 }
 
 pub(super) fn crop_percent(raw: &str) -> Result<i32> {
+    crop_value(raw, 0, 100_000).map_err(|_| {
+        Error::new(
+            Code::InvalidValue,
+            "a crop percentage must be between 0 and 100",
+        )
+    })
+}
+
+fn crop_value(raw: &str, min: i32, max: i32) -> Result<i32> {
     let value = raw.trim();
     let percent;
     let value = if value.ends_with('%') {
@@ -91,12 +100,12 @@ pub(super) fn crop_percent(raw: &str) -> Result<i32> {
         percent = format!("{value}%");
         &percent
     };
-    litchi_drawingml::lexical::percentage_in(value, 0, 100_000).map_err(|_| {
-        Error::new(
-            Code::InvalidValue,
-            "a crop percentage must be between 0 and 100",
-        )
-    })
+    litchi_drawingml::lexical::percentage_in(value, min, max)
+        .map_err(|_| Error::new(Code::InvalidValue, "invalid crop percentage"))
+}
+
+fn aggregate_edge(raw: &str) -> Result<i32> {
+    crop_value(raw, i32::MIN, i32::MAX)
 }
 
 fn prepare(props: &Props<'_>, operation: Operation) -> Result<PictureProps> {
@@ -157,13 +166,14 @@ fn prepare(props: &Props<'_>, operation: Operation) -> Result<PictureProps> {
                             if s.contains(',') {
                                 let mut parts = s.split(',');
                                 for edge in &mut p.crop {
-                                    *edge = Some(crop_percent(parts.next().ok_or_else(invalid)?)?);
+                                    *edge =
+                                        Some(aggregate_edge(parts.next().ok_or_else(invalid)?)?);
                                 }
                                 if parts.next().is_some() {
                                     return Err(invalid());
                                 }
                             } else {
-                                p.crop = [Some(crop_percent(s)?); 4];
+                                p.crop = [Some(aggregate_edge(s)?); 4];
                             }
                         }
                     },
@@ -176,6 +186,21 @@ fn prepare(props: &Props<'_>, operation: Operation) -> Result<PictureProps> {
                     .with_property_wire(key.as_str().to_owned())
                     .with_format(FileFormat::Docx)
             })?;
+    }
+    if let Some(position) = &p.floating {
+        for (axis, key) in [
+            (&position.horizontal, "hPosition"),
+            (&position.vertical, "vPosition"),
+        ] {
+            if axis.offset.is_some() && axis.alignment.is_some() {
+                return Err(Error::new(
+                    Code::InvalidValue,
+                    "picture alignment and offset are mutually exclusive on the same axis",
+                )
+                .with_format(FileFormat::Docx)
+                .with_property_wire(key));
+            }
+        }
     }
     if anchor {
         p.floating.get_or_insert_default();
