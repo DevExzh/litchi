@@ -1236,6 +1236,10 @@ fn is_start_tag(bytes: &[u8]) -> bool {
         && bytes.iter().filter(|byte| **byte == b'<').count() == 1
 }
 
+fn sort_edits(edits: &mut [Splice]) {
+    edits.sort_by_key(|(range, _)| (range.start, range.end));
+}
+
 /// Apply splices to one XML part of a package in one publication.
 fn splice_part(
     source: &[u8],
@@ -1246,7 +1250,7 @@ fn splice_part(
     if edits.is_empty() {
         return Ok(source.to_vec());
     }
-    edits.sort_by_key(|(range, _)| (range.start, range.end));
+    sort_edits(&mut edits);
     for pair in edits.windows(2) {
         if pair[0].0.end > pair[1].0.start {
             return invalid("ODS feature splices overlap");
@@ -1254,6 +1258,11 @@ fn splice_part(
     }
     let package = Archive::from_bytes(source.to_vec())?;
     let part = XmlSourcePart::load(package.package(), path)?;
+    let publication = publication(&part, edits)?;
+    rebuild_package_with_xml_splices(package.package(), vec![publication], max_output)
+}
+
+fn publication(part: &XmlSourcePart, edits: Vec<Splice>) -> Result<XmlSplicePublication> {
     let mut publication = XmlSplicePublication::new(part.clone());
     for (range, replacement) in edits {
         let expected = part
@@ -1274,7 +1283,7 @@ fn splice_part(
         };
         publication.replace(proof, fragment)?;
     }
-    rebuild_package_with_xml_splices(package.package(), vec![publication], max_output)
+    Ok(publication)
 }
 
 fn content(source: &[u8]) -> Result<(String, Vec<Span>)> {
