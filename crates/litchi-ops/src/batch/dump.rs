@@ -513,6 +513,13 @@ impl Out {
         } else {
             format
         };
+        #[cfg(feature = "xlsx")]
+        if element == ElementKind::Sheet && format.implicit_xlsx_fit() {
+            self.warnings.push(Error::new(
+                Code::UnsupportedProperty,
+                format!("dump skipped XLSX fitToPage on {}", node.positional_path()),
+            ));
+        }
         for prop in format {
             let key = prop.key();
             // The compound shading value already includes the background.
