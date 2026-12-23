@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- PPTX users can edit slide, layout and master backgrounds, set slide advance timing and apply table borders across merged cells.
+- PPTX users can edit slide, layout and master backgrounds, control when slides advance and draw table borders around merged cells.
 - DOCX users can add and edit shapes and text boxes in body paragraphs, including single shapes Word wraps in alternate content. Text edits keep soft breaks and formatting. Edits update the VML fallback or remove the legacy shape when necessary, including when moving a line. Only shapes with a text box story now count toward `/body/textbox[N]`, so saved paths may shift.
 - Find and replace text in Pages, Numbers and Keynote, including shapes and text boxes. Match case or whole words and undo all replacements in one step.
 - Edit chart plot options in DOCX, PPTX, XLSX and XLSB, and position XLSX charts with cell ranges.
