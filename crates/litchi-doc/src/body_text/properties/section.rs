@@ -1,7 +1,11 @@
 //! Direct section layout in SEPX records.
 use super::{Change, Edit, Error, MarkChange, Refusal, Result, grpprl_without, invalid};
 use crate::parts::numbering::NumberFormat;
-use crate::section::{BreakKind, VerticalJustification};
+use crate::parts::pap::Border;
+use crate::section::{
+    BreakKind, FootnotePosition, LineNumberRestart, NoteNumberRestart, TextFlow,
+    VerticalJustification, borders,
+};
 use crate::sprm_operations::{
     SPRM_S_C_COLUMNS, SPRM_S_DXA_COL_SPACING, SPRM_S_DXA_COL_WIDTH, SPRM_S_F_BIDI,
     SPRM_S_F_EVENLY_SPACED, SPRM_S_L_BETWEEN,
@@ -52,6 +56,34 @@ pub enum SectionValue {
     TitlePage(bool),
     /// `sprmSVjc`: vertical alignment of the page content.
     VerticalAlignment(VerticalJustification),
+    /// A page border line in top, left, bottom and right order.
+    PageBorder(u8, Border),
+    /// Page border display, stacking and distance reference.
+    BorderPlacement(borders::ApplyTo, borders::Depth, borders::Offset),
+    /// How printed line numbers restart.
+    LineRestart(LineNumberRestart),
+    /// Lines between labels, or zero to turn off numbering.
+    LineInterval(u16),
+    /// Distance from text in twips. Zero selects automatic placement.
+    LineDistance(u16),
+    /// Printer paper source for the first page.
+    FirstTray(u16),
+    /// Printer paper source for subsequent pages.
+    OtherTray(u16),
+    /// Orientation and progression of section text.
+    TextFlow(TextFlow),
+    /// Apply document form protection to this section.
+    FormProtection(bool),
+    /// Footnote numbering format.
+    FootnoteFormat(NumberFormat),
+    /// Endnote numbering format.
+    EndnoteFormat(NumberFormat),
+    /// Footnote numbering restart.
+    FootnoteRestart(NoteNumberRestart),
+    /// Endnote numbering restart.
+    EndnoteRestart(NoteNumberRestart),
+    /// Placement of footnotes within a page.
+    FootnotePosition(FootnotePosition),
 }
 
 const SPRM_S_NFC_PGN: u16 = 0x300E;
@@ -133,6 +165,42 @@ impl SectionValue {
                 }
                 (SPRM_S_F_PGN_RESTART, vec![u8::from(start.is_some())])
             },
+            // [MS-DOC] 2.6.4. sprmSFProtected stores the exemption, so its
+            // polarity is the inverse of the formProt setting.
+            Self::FormProtection(on) => (0x3006, vec![u8::from(!on)]),
+            Self::FirstTray(n) => (0x5007, word(n)),
+            Self::OtherTray(n) => (0x5008, word(n)),
+            Self::LineRestart(mode) => (0x3013, vec![mode as u8]),
+            Self::LineInterval(n) if n <= 100 => (0x5015, word(n)),
+            Self::LineDistance(n) if n <= 31680 => (0x9016, word(n)),
+            Self::TextFlow(flow) => (0x5033, word(flow as u16)),
+            Self::FootnoteFormat(fmt) => (0x5040, word(fmt as u16)),
+            Self::EndnoteFormat(fmt) => (0x5042, word(fmt as u16)),
+            Self::FootnoteRestart(mode) => (0x303c, vec![mode as u8]),
+            Self::EndnoteRestart(mode) if mode != NoteNumberRestart::EachPage => {
+                (0x303e, vec![mode as u8])
+            },
+            Self::FootnotePosition(pos) => (0x303b, vec![1 + pos as u8]),
+            Self::BorderPlacement(apply, depth, offset) => (
+                0x522f,
+                word(apply as u16 | (depth as u16) << 3 | (offset as u16) << 5),
+            ),
+            Self::PageBorder(side @ 0..=3, line) => {
+                let side = u16::from(side);
+                let mut pair = Vec::new();
+                super::paragraph::decoration::border_pair(
+                    &mut pair,
+                    0x702b + side,
+                    0xd234 + side,
+                    line,
+                )?;
+                encoded.push((0x702b + side, pair[2..6].to_vec()));
+                (0xd234 + side, pair[8..].to_vec())
+            },
+            Self::LineInterval(_)
+            | Self::LineDistance(_)
+            | Self::PageBorder(..)
+            | Self::EndnoteRestart(_) => return Err(Error::Refused(Refusal::InvalidProperty)),
             Self::TitlePage(value) => (SPRM_S_F_TITLE_PAGE, vec![u8::from(value)]),
             Self::VerticalAlignment(value) => (
                 SPRM_S_VJC,
@@ -229,10 +297,10 @@ fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Opti
     // of modifiers, so deduplicate the setting, not the encoded opcodes.
     let mut selected = Vec::new();
     for value in values.iter().rev() {
-        if !selected
-            .iter()
-            .any(|prior| std::mem::discriminant(prior) == std::mem::discriminant(value))
-        {
+        if !selected.iter().any(|prior| match (prior, value) {
+            (SectionValue::PageBorder(a, _), SectionValue::PageBorder(b, _)) => a == b,
+            _ => std::mem::discriminant(prior) == std::mem::discriminant(value),
+        }) {
             selected.push(*value);
         }
     }
@@ -250,13 +318,46 @@ fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Opti
         }
         value.encode(&mut encoded)?;
     }
+    // Restart and distance apply only when the interval is nonzero.
+    if values.iter().any(|v| {
+        matches!(
+            v,
+            SectionValue::LineDistance(_) | SectionValue::LineRestart(_)
+        )
+    }) {
+        if values.contains(&SectionValue::LineInterval(0)) {
+            return Err(Error::Refused(Refusal::InvalidProperty));
+        }
+        if !encoded.iter().any(|(op, _)| *op == 0x5015)
+            && stored
+                .iter()
+                .filter(|s| s.opcode == 0x5015)
+                .last()
+                .and_then(|s| s.operand_word())
+                .unwrap_or_default()
+                == 0
+        {
+            encoded.push((0x5015, 1u16.to_le_bytes().to_vec()));
+        }
+    }
     // Omitted flags and the page-number format all have a zero default.
     // Keep the original representation when assigning that default.
     encoded.retain(|(op, operand)| {
         !matches!(
             *op,
-            SPRM_S_L_BETWEEN | SPRM_S_F_BIDI | SPRM_S_F_RTL_GUTTER | SPRM_S_NFC_PGN
-        ) || operand != &[0]
+            SPRM_S_L_BETWEEN
+                | SPRM_S_F_BIDI
+                | SPRM_S_F_RTL_GUTTER
+                | SPRM_S_NFC_PGN
+                | 0x3013
+                | 0x5015
+                | 0x9016
+                | 0x5033
+                | 0x522f
+                | 0x303c
+                | 0x303e
+                | 0x5040
+        ) || operand.iter().any(|&b| b != 0)
             || stored.iter().any(|sprm| sprm.opcode == *op)
     });
     let requested_columns = encoded
