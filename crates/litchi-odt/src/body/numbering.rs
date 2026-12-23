@@ -244,10 +244,15 @@ impl<'a> Node<'a> {
         if let Some(id) = root.raw_attribute(Ns::Text, "continue-list") {
             // Only the immediately replayable list can supply the counter.
             // It can name the target itself or already continue that target.
+            let target = super::lookup(&root.body.tree.native_ids, &id);
             return (!before.is_some_and(|n| {
                 n.kind() == Kind::List
-                    && (n.raw_attribute(Ns::Xml, "id").as_deref() == Some(&id)
-                        || n.raw_attribute(Ns::Text, "continue-list").as_deref() == Some(&id))
+                    && target.is_some_and(|target| {
+                        target == n.id.0
+                            || (target < n.id.0
+                                && n.raw_attribute(Ns::Text, "continue-list").as_deref()
+                                    == Some(&id))
+                    })
                     && n.style_name() == root.style_name()
             }))
             .then_some(false);

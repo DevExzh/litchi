@@ -142,12 +142,7 @@ impl super::BodyEdits {
                 .wrapper()
                 .filter(|w| w.group != 0 && w.bullet == bullet)
                 .map(|w| w.group)
-                .or_else(|| self.nearest(node.previous_block(), bullet, false))
-                .or_else(|| {
-                    let next = node.next_sibling()?.wrapper()?;
-                    (node.range().end == next.start as usize && next.bullet == bullet)
-                        .then_some(next.group)
-                }),
+                .or_else(|| self.nearest(node.previous_block(), bullet, false)),
             None => self.styles.lists.append[kind].or_else(|| {
                 self.nearest(
                     body.node(NodeId(body.data(NodeId::BODY).last_child)),

@@ -38,6 +38,7 @@ struct Builder<'x> {
     prefixes: Prefixes,
     nodes: Vec<NodeData>,
     numbered: Vec<super::numbering::Wrapper>,
+    native_ids: Vec<(Box<str>, u32)>,
     list_ids: Vec<(Box<str>, u32)>,
     styles: Vec<StyleData>,
     stack: Vec<Open>,
@@ -59,6 +60,7 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
         nodes: Vec::new(),
         numbered: Vec::new(),
         list_ids: Vec::new(),
+        native_ids: Vec::new(),
         styles: Vec::new(),
         stack: Vec::new(),
         segment: None,
@@ -98,12 +100,14 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
         common_names = super::names::index(&mut styles_out, first, styles_xml, &style_prefixes);
     }
     super::names::sort_names(&mut builder.list_ids);
+    super::names::sort_names(&mut builder.native_ids);
     Ok(Tree {
         prefixes: builder.prefixes,
         style_prefixes,
         nodes: builder.nodes,
         numbered: builder.numbered,
         list_ids: builder.list_ids,
+        native_ids: builder.native_ids,
         lists: Default::default(),
         styles: styles_out,
         automatic_names,
@@ -283,7 +287,12 @@ impl Builder<'_> {
                 } else {
                     "continue-list"
                 };
-                if let Some(id) = attribute(tag, &self.prefixes, Ns::Text, key) {
+                if let Some(id) = attribute(tag, &self.prefixes, Ns::Text, key)
+                    && self
+                        .list_ids
+                        .last()
+                        .is_none_or(|(prev, _)| prev.as_ref() != id)
+                {
                     self.list_ids
                         .push((id.into_owned().into_boxed_str(), self.nodes.len() as u32));
                 }
@@ -310,6 +319,17 @@ impl Builder<'_> {
         // run (e.g. notes) still belong to the enclosing paragraph.
         while kind != Kind::Span && self.nodes[parent as usize].kind == Kind::Span {
             parent = self.nodes[parent as usize].parent;
+        }
+        if kind == Kind::List
+            && let Some(id) = attribute(
+                &self.xml[start as usize..end as usize],
+                &self.prefixes,
+                Ns::Xml,
+                "id",
+            )
+        {
+            self.native_ids
+                .push((id.into_owned().into_boxed_str(), self.nodes.len() as u32));
         }
         let id = if empty {
             self.push_node(kind, parent, start, end, end, end)?
