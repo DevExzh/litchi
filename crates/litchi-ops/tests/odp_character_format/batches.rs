@@ -5,7 +5,7 @@ use litchi_ops::{Code, File, Key, props};
 
 fn presentations(mode: &str, paragraphs: &str) -> [File; 2] {
     let shape = format!(
-        r#"<style:style style:name="G" style:family="graphic"><style:paragraph-properties style:writing-mode="{mode}"/></style:style>"#
+        r#"<style:style style:name="G" style:family="graphic"><style:paragraph-properties style:writing-mode="{mode}"/></style:style><style:style style:name="It" style:family="text"><style:text-properties fo:font-style="italic"/></style:style>"#
     );
     let xml = FLAT
         .replace(
@@ -151,5 +151,51 @@ fn agreeing_inner_spans_allow_a_uniform_edit() {
             .code(),
             Code::UnsupportedCapability
         );
+    }
+}
+
+#[test]
+fn new_text_removes_the_reason_for_a_refusal_within_a_batch() {
+    let nested = r#"<text:p><text:span>outer <text:span text:style-name="It">inner</text:span></text:span></text:p>"#;
+    let paragraph = format!("{BOX}/p[1]");
+    for (paragraphs, edits) in [
+        (nested, [(paragraph.as_str(), "new"), (&paragraph, "")]),
+        (nested, [(BOX, "new"), (BOX, "")]),
+        (nested, [(BOX, "new"), (FIRST, "")]),
+        ("", [(BOX, "new"), (BOX, "")]),
+        ("", [(BOX, "a\nb"), ("/slide[1]/shape[1]/p[2]", "")]),
+    ] {
+        for file in presentations("lr-tb", paragraphs) {
+            let [(first, text), (second, _)] = edits;
+            let new_text = || props! {Key::wire("text")=>text};
+            let format = || props! {Key::wire("italic")=>false};
+            assert!(
+                file.set(second, format()).is_err(),
+                "{second} needs the new text"
+            );
+            let batch = file
+                .edit(|tx| {
+                    tx.set(first, new_text())?;
+                    tx.set(second, format())
+                })
+                .unwrap();
+            let single = file
+                .set(first, new_text())
+                .unwrap()
+                .set(second, format())
+                .unwrap();
+            assert!(batch.file().to_bytes().unwrap() == single.to_bytes().unwrap());
+            assert_eq!(
+                prop(&reopen(batch.file()), second, "italic").as_deref(),
+                Some("false")
+            );
+
+            // A set that stays impossible still undoes the whole batch.
+            let failed = file.edit(|tx| {
+                tx.set(first, new_text())?;
+                tx.set("/slide[1]/shape[1]/p[9]", format())
+            });
+            assert_eq!(failed.unwrap_err().code(), Code::PathNotFound);
+        }
     }
 }
