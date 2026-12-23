@@ -209,6 +209,15 @@ pub(crate) fn tag_name_local(name: &[u8]) -> &[u8] {
     }
 }
 
+pub(super) fn attribute<'a>(
+    tag: &'a str,
+    p: &Prefixes,
+    ns: Ns,
+    local: &str,
+) -> Option<Cow<'a, str>> {
+    attributes(tag).find_map(|(key, v)| p.is(key.as_bytes(), ns, local).then(|| unescape(v)))
+}
+
 /// The raw (still escaped) attributes of one start tag, in source order.
 pub(crate) fn attributes(tag: &str) -> Attributes<'_> {
     let name = tag_name(tag);

@@ -6,6 +6,7 @@ use litchi_odf_common::value::{
     BorderSpec, BorderStyle, ColorOrTransparent, Percent, parse_length,
 };
 
+use super::xml::attribute;
 use super::{
     Body, BodyEdits, Claim, Kind, Node, NodeId, Ns, Result, Splice, Style, StyleAllocator,
     direct_children, end_tag, node, open_form, push_attribute, rewrite_tag, start_tag_range, xml,
@@ -181,11 +182,6 @@ fn family(kind: Kind) -> &'static str {
         Kind::Row => "table-row",
         _ => "table-cell",
     }
-}
-
-fn attribute<'a>(tag: &'a str, p: &xml::Prefixes, ns: Ns, local: &str) -> Option<Cow<'a, str>> {
-    xml::attributes(tag)
-        .find_map(|(key, v)| p.is(key.as_bytes(), ns, local).then(|| xml::unescape(v)))
 }
 
 fn property_range(rest: &str, p: &xml::Prefixes, local: &str) -> Option<std::ops::Range<usize>> {
