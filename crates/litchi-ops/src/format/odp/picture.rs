@@ -16,7 +16,7 @@ pub(super) fn link(file: &Odp, object: &Object) -> Option<String> {
 #[derive(Default)]
 pub(super) struct Properties<'a> {
     xml: OnceCell<Option<&'a str>>,
-    style: OnceCell<Style>,
+    style: OnceCell<Style<'a>>,
 }
 
 impl<'a> Properties<'a> {
@@ -34,9 +34,7 @@ impl<'a> Properties<'a> {
         }
         let style = self.style.get_or_init(|| Style::read(file, object, xml));
         if index >= CROP_START {
-            return style
-                .crop(index - CROP_START)
-                .map(|s| Value::Text(Cow::Owned(s)));
+            return style.crop(index - CROP_START).map(Value::Text);
         }
         style.opacity.map(Value::Number)
     }
@@ -44,13 +42,13 @@ impl<'a> Properties<'a> {
 
 // One style lookup and one clip parse per picture projection.
 #[derive(Default)]
-struct Style {
+struct Style<'a> {
     opacity: Option<f64>,
-    edges: Option<Box<[String; 4]>>,
+    edges: Option<Box<[Cow<'a, str>; 4]>>,
 }
 
-impl Style {
-    fn read(file: &Odp, object: &Object, xml: &str) -> Self {
+impl<'a> Style<'a> {
+    fn read(file: &'a Odp, object: &Object, xml: &'a str) -> Self {
         use litchi_odf_common::drawing::GraphicAttribute as Attr;
         let properties = || {
             object.style_name()?;
@@ -65,18 +63,19 @@ impl Style {
             Some(Value::Number(n)) => Some(n),
             _ => None,
         };
-        let edges = style
-            .get(Attr::Clip)
-            .as_deref()
-            .and_then(super::crop::rectangle)
-            .map(|edges| Box::new(edges.map(str::to_owned)));
+        let edges = style.clip().and_then(|raw| {
+            Some(Box::new(match raw {
+                Cow::Borrowed(s) => super::crop::rectangle(s)?.map(Cow::Borrowed),
+                Cow::Owned(s) => super::crop::rectangle(&s)?.map(|s| Cow::Owned(s.to_owned())),
+            }))
+        });
         Self { opacity, edges }
     }
 
-    fn crop(&self, index: usize) -> Option<String> {
+    fn crop(&self, index: usize) -> Option<Cow<'a, str>> {
         let edges = self.edges.as_ref()?;
         Some(if index == 0 {
-            edges.join(",")
+            Cow::Owned(edges.join(","))
         } else {
             edges[index - 1].clone()
         })

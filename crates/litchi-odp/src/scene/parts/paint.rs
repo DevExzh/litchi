@@ -31,7 +31,14 @@ pub struct GraphicProperties<'a> {
     paint: Option<&'a str>,
 }
 
-impl GraphicProperties<'_> {
+impl<'a> GraphicProperties<'a> {
+    /// Raw clipping rectangle, borrowed unless XML entities need expansion.
+    #[must_use]
+    pub fn clip(&self) -> Option<std::borrow::Cow<'a, str>> {
+        let (prefix, local) = self.prefixes.graphic_name(Attr::Clip)?;
+        property_value(self.tag, prefix, local)
+    }
+
     /// The local value, without applying defaults from the master.
     #[must_use]
     pub fn get(&self, key: Attr) -> Option<String> {
