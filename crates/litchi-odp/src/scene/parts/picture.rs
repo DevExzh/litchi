@@ -1,5 +1,6 @@
-//! Locate the primary source used to size an image crop.
-use crate::scene::{Object, Scene};
+//! Resolve and reuse the source of a picture frame.
+use crate::scene::{Object, PictureSource, Scene};
+use litchi_odf_common::media::authoring::Format;
 use litchi_odf_common::namespace::{DRAWNS, OFFICENS};
 use quick_xml::{
     NsReader,
@@ -8,6 +9,34 @@ use quick_xml::{
 };
 
 impl crate::Package {
+    /// Reuse an identical picture, or reserve a new path on this package.
+    #[doc(hidden)]
+    pub fn picture_source(
+        &self,
+        bytes: Vec<u8>,
+        format: Format,
+    ) -> litchi_core::Result<PictureSource> {
+        use litchi_odf_common::media::authoring::allocate_picture_path;
+        let archive = self.owned_package().package()?;
+        let manifest = archive.manifest();
+        for (path, entry) in &manifest.entries {
+            if path.starts_with("Pictures/")
+                && entry.media_type == format.media_type()
+                && archive.member_materialized_size(path)? == Some(bytes.len() as u64)
+                && archive.get_file(path)? == bytes
+            {
+                return Ok(PictureSource::Package(path.clone()));
+            }
+        }
+        let path = allocate_picture_path(format.extension(), |path| {
+            archive.has_file(path) || manifest.entries.contains_key(path)
+        })?;
+        Ok(PictureSource::Embedded {
+            path,
+            bytes: bytes.into(),
+        })
+    }
+
     /// Read a bounded prefix of an embedded image. Never follow a link.
     #[doc(hidden)]
     pub fn picture_prefix<'a>(&self, href: &str, buffer: &'a mut [u8]) -> Option<&'a [u8]> {

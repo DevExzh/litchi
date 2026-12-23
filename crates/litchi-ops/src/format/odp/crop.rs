@@ -13,16 +13,20 @@ pub(super) fn rectangle(raw: &str) -> Option<[&str; 4]> {
         return Some(["auto"; 4]);
     }
     let raw = raw.trim().strip_prefix("rect(")?.strip_suffix(')')?;
-    let mut parts = raw
-        .split([',', ' ', '\t', '\n', '\r'])
-        .filter(|s| !s.is_empty());
-    let [t, r, b, l] = std::array::from_fn(|_| parts.next());
-    let edges = [l?, t?, r?, b?];
-    (parts.next().is_none()
-        && edges
-            .iter()
-            .all(|s| *s == "auto" || litchi_odf_common::value::length_or_none(s).is_some()))
-    .then_some(edges)
+    let mut parts = [""; 4];
+    let mut count = 0;
+    for edge in raw.split(|c: char| c == ',' || c.is_ascii_whitespace()) {
+        if edge.is_empty() {
+            continue;
+        }
+        if edge != "auto" && litchi_odf_common::value::length_or_none(edge).is_none() {
+            return None;
+        }
+        *parts.get_mut(count)? = edge;
+        count += 1;
+    }
+    let [t, r, b, l] = parts;
+    (count == 4).then_some([l, t, r, b])
 }
 
 #[derive(Default)]
@@ -111,18 +115,18 @@ impl Crop {
                     "unrecognised picture clipping rectangle",
                 )
             })?
-            .map(str::to_owned);
+            .map(std::borrow::Cow::Borrowed);
         let mut changed = raw.is_none();
         for (old, proposed) in current.iter_mut().zip(self.edges) {
             let Some(length) = proposed else { continue };
             if Length::parse(old).ok() == Some(length) || old == "auto" && length.emu() == 0 {
                 continue;
             }
-            *old = odf_length(length);
+            *old = odf_length(length).into();
             changed = true;
         }
         if changed {
-            let [l, t, r, b] = current.map(|v| if v == "auto" { "0cm".to_owned() } else { v });
+            let [l, t, r, b] = current.map(|v| if v == "auto" { "0cm".into() } else { v });
             graphic.push((Attr::Clip, format!("rect({t},{r},{b},{l})")));
         }
         Ok(())

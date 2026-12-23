@@ -6,10 +6,7 @@ use super::{
 };
 use crate::{Code, Error, NewNode, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use litchi_odf_common::{
-    core::package::Package,
-    media::authoring::{Format, allocate_picture_path, validate_payload},
-};
+use litchi_odf_common::media::authoring::{Format, validate_payload};
 use litchi_odp::scene::{Change, PictureSource};
 
 fn invalid(message: &'static str) -> Error {
@@ -48,32 +45,6 @@ fn payload(src: &str, maximum: usize) -> Result<(Vec<u8>, Format, [u32; 2])> {
     Ok((bytes, format, size))
 }
 
-// Compare payloads only for matching manifest types and uncompressed sizes.
-fn embed(package: &litchi_odp::Package, bytes: Vec<u8>, format: Format) -> Result<PictureSource> {
-    let archive = Package::new(package.as_bytes()).map_err(super::core_error)?;
-    let manifest = archive.manifest();
-    for (path, entry) in &manifest.entries {
-        if path.starts_with("Pictures/")
-            && entry.media_type == format.media_type()
-            && archive
-                .member_materialized_size(path)
-                .map_err(super::core_error)?
-                == Some(bytes.len() as u64)
-            && archive.get_file(path).map_err(super::core_error)? == bytes
-        {
-            return Ok(PictureSource::Package(path.clone()));
-        }
-    }
-    let path = allocate_picture_path(format.extension(), |path| {
-        archive.has_file(path) || manifest.entries.contains_key(path)
-    })
-    .map_err(super::core_error)?;
-    Ok(PictureSource::Embedded {
-        path,
-        bytes: bytes.into(),
-    })
-}
-
 pub(super) fn add(
     file: &Odp,
     parent: &Node<'_>,
@@ -110,7 +81,9 @@ pub(super) fn add(
     let source = if file.is_flat() {
         PictureSource::Inline(STANDARD.encode(bytes))
     } else {
-        embed(package, bytes, format)?
+        package
+            .picture_source(bytes, format)
+            .map_err(super::core_error)?
     };
     let geometry = size::geometry(values.geometry, extent);
     let change = Change::InsertPicture {
