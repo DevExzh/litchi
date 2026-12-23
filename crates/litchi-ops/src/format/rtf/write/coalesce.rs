@@ -6,6 +6,7 @@
 //! either ordinal axis, while text replacement closes a run for the affected
 //! paragraph because native encoding may split or remove run fragments.
 
+mod appearance;
 mod publication;
 use publication::{locate_failure, stage_native};
 use std::mem::size_of;
@@ -19,13 +20,14 @@ use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_rtf::edit::{
-    ParagraphAlignmentUpdate, ParagraphLayout, ParagraphLayoutPatch, ParagraphLayoutUpdate,
-    ParagraphTextReplacement, RunFormatPatch, RunFormatUpdate, RunTextReplacement,
+    ParagraphAlignmentUpdate, ParagraphLayout, ParagraphLayoutPatch, ParagraphTextReplacement,
+    RunFormatPatch,
 };
 use litchi_rtf::text::{Break, Inline};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Family {
+    Appearance(appearance::Change),
     Paragraph,
     RunText,
     RunFormat,
@@ -90,6 +92,8 @@ impl Plan {
 
 #[derive(Debug, Clone)]
 struct ParagraphMeta {
+    style: Option<u16>,
+    fill: Option<u16>,
     text: Range<usize>,
     alignment: litchi_rtf::Alignment,
     layout: ParagraphLayout,
@@ -205,6 +209,8 @@ impl SourceIndex {
             }
             let run_end = runs.len();
             paragraphs.push(ParagraphMeta {
+                style: paragraph.format().style(),
+                fill: paragraph.format().shading().background_color,
                 text: text_start..text_end,
                 alignment: paragraph.format().alignment(),
                 layout: paragraph.format().layout(),
@@ -427,7 +433,7 @@ impl Run {
         if self.items.len() >= self.limits.max_expanded_targets() {
             return true;
         }
-        if family != plan.family {
+        if std::mem::discriminant(&family) != std::mem::discriminant(&plan.family) {
             return true;
         }
         if self
@@ -533,6 +539,9 @@ impl Run {
             limits,
             ..
         } = self;
+        if matches!(self.family, Some(Family::Appearance(_))) {
+            return appearance::publish(base, tables, items, &limits);
+        }
         let mut edit = super::native_edit(&base, &limits)?;
         let result = stage_native(&mut edit, &base, &items).and_then(|()| {
             match tables {
@@ -552,7 +561,7 @@ impl Run {
 
 fn text_or_body_target(path: &Path<'_>, props: &Props<'_>) -> Option<Target> {
     let target = direct_target(path)?;
-    if matches!(target, Target::Paragraph(_)) && super::appearance::requested(props) {
+    if matches!(target, Target::Paragraph(_)) && !super::appearance::can_coalesce(props) {
         return None;
     }
     if matches!(
@@ -711,6 +720,9 @@ fn make_plan(
         Target::Paragraph(position) => {
             let meta = source.get()?.paragraph(position)?;
             let properties = paragraph_properties(props)?;
+            if !properties.appearance.is_empty() {
+                return appearance::plan(file, target, meta, &properties, tables);
+            }
             let current_text = source_text(file, &meta.text);
             let text_changed = properties.text.is_some_and(|text| current_text != text);
             let alignment_changed = properties

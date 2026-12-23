@@ -201,6 +201,24 @@ impl Edit {
         positions: &[Position],
         patch: &ParagraphAppearance,
     ) -> Result<Commit, Error> {
+        self.commit_paragraph_appearances(positions, std::slice::from_ref(patch))
+    }
+
+    /// Edit ordered paragraphs with one shared patch or one patch per target.
+    ///
+    /// # Errors
+    /// Refuses mismatched lengths and the same cases as
+    /// [Self::commit_paragraph_appearance].
+    pub fn commit_paragraph_appearances(
+        self,
+        positions: &[Position],
+        patches: &[ParagraphAppearance],
+    ) -> Result<Commit, Error> {
+        if patches.len() != 1 && patches.len() != positions.len() {
+            return Err(Error::unsupported_operation(
+                "expected one RTF patch per paragraph",
+            ));
+        }
         if !self.operations.is_empty()
             || !self.marks.is_empty()
             || positions.is_empty()
@@ -212,19 +230,23 @@ impl Edit {
         }
         self.ensure_operation_room_for(positions.len())?;
         let source = self.source;
-        let mut selected = positions.iter().peekable();
+        let mut selected = positions.iter().enumerate().peekable();
         let mut changes = Vec::new();
         for (i, paragraph) in source.body().paragraphs().enumerate() {
-            if selected.next_if(|p| p.get() == i).is_none() {
+            let Some((index, _)) = selected.next_if(|(_, p)| p.get() == i) else {
                 continue;
-            }
+            };
+            let patch = patches
+                .get(index)
+                .or_else(|| patches.first())
+                .ok_or(Error::Internal("missing RTF paragraph patch"))?;
             let original = paragraph.format().raw();
             let (next, run) = patch.apply(&source, original, Some(paragraph))?;
             if next != *original {
                 changes.push((i, next, run));
             }
         }
-        if let Some(position) = selected.next() {
+        if let Some((_, position)) = selected.next() {
             return Err(Error::ParagraphOutOfRange {
                 position: position.get(),
                 count: source.paragraph_count(),

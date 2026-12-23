@@ -140,6 +140,12 @@ pub(super) fn stage_native(
             }
         },
         Family::Noop => {},
+        Family::Appearance(_) => {
+            return Err(Error::new(
+                Code::InternalError,
+                "unexpected RTF appearance batch",
+            ));
+        },
     }
     Ok(())
 }

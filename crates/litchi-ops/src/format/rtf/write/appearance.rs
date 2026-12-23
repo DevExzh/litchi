@@ -16,10 +16,24 @@ pub(super) fn field(key: &str) -> Option<(usize, &'static crate::node::spec::Pro
         .find(|(_, p)| name.len() == p.name.len() && super::super::paragraph::named(name, p.name))
 }
 
-pub(super) fn requested(props: &Props<'_>) -> bool {
-    props
-        .iter()
-        .any(|(k, _)| matches!(field(k.as_str()), Some((10 | 19..=30, _))))
+// Scalar style and fill edits can share the same source index. Compound
+// appearance edits still use the full, per-key validation in the set path.
+pub(super) fn can_coalesce(props: &Props<'_>) -> bool {
+    props.iter().all(|(k, _)| {
+        let name = k.as_str();
+        if !name
+            .as_bytes()
+            .first()
+            .is_some_and(|b| b"bdflpst".contains(&b.to_ascii_lowercase()))
+        {
+            return true;
+        }
+        match field(name) {
+            Some((10 | 20, _)) => props.len() == 1,
+            Some((19..=30, _)) => false,
+            _ => true,
+        }
+    })
 }
 
 fn invalid() -> Error {
