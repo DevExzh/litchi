@@ -13,11 +13,13 @@ use litchi_rtf::table::TableCellPath;
 
 use super::super::node::Item;
 use super::super::{Node, Rtf};
+use super::coalesce::{body_step, name_is};
 use super::{Commit, bound, patch_snapshot_bytes, snapshot_limit, staged_limit};
 use crate::error::{Code, Error, Result};
 use crate::props::Props;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use litchi_core::FileFormat;
+use litchi_core::selector::Step;
 
 /// One retained destination story selected by a mutation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -463,4 +465,47 @@ pub(super) fn finish(
         operations,
         snapshot_bytes,
     })
+}
+
+/// An exact, purely positional destination-story path.
+pub(super) fn destination_path(steps: &[Step<'_>]) -> Option<DirectPath> {
+    let named = |step: &Step<'_>, names: &[&str]| names.iter().any(|name| name_is(step, name));
+    match steps {
+        [body, table, row, cell]
+            if body_step(body)
+                && named(table, &["tbl", "table"])
+                && named(row, &["tr", "row"])
+                && named(cell, &["tc", "cell"]) =>
+        {
+            Some(DirectPath::Cell(
+                table.index()?.get(),
+                row.index()?.get(),
+                cell.index()?.get(),
+            ))
+        },
+        [story] | [story, _] if named(story, &["header", "footer"]) => {
+            let paragraph = match steps.get(1) {
+                Some(step) if named(step, &["p", "paragraph"]) => Some(step.index()?.get()),
+                Some(_) => return None,
+                None => None,
+            };
+            Some(DirectPath::Story {
+                headers: name_is(story, "header"),
+                story: story.index()?.get(),
+                paragraph,
+            })
+        },
+        [note] if named(note, &["footnote", "endnote"]) => Some(DirectPath::Note {
+            footnotes: name_is(note, "footnote"),
+            ordinal: note.index()?.get(),
+        }),
+        [comments, comment] if bare(comments, "comments") && name_is(comment, "comment") => {
+            Some(DirectPath::Comment(comment.index()?.get()))
+        },
+        _ => None,
+    }
+}
+
+fn bare(step: &Step<'_>, name: &str) -> bool {
+    name_is(step, name) && step.predicates().is_empty()
 }
