@@ -174,15 +174,20 @@ pub(super) fn fits(out: &mut Out, blank: &File, metadata: usize, limit: usize) -
     };
     let body = file.body()?;
     let items = &out.items[1..]; // The dump declaration is not an edit.
-    // Price each item once, including its text. Hold just the inline
-    // charges for the alternative order used by formatted paragraphs.
+    // Keep the first inline in place so the JSON buffer grows with its
+    // text before accumulating a long sequence of paragraph commands.
+    let prefix = items
+        .iter()
+        .position(body_inline)
+        .map_or(items.len(), |i| i + 1);
+    // Estimate both orders without scanning the text twice.
     let mut original = Budget::new();
     let mut grouped = Budget::new();
     let mut inlines = Vec::new();
     for (i, item) in items.iter().enumerate() {
         let charge = Charge::of(body, item, items.get(i + 1));
         original.push(charge);
-        if body_inline(item) {
+        if i >= prefix && body_inline(item) {
             inlines.push(charge);
         } else {
             grouped.push(charge);
@@ -197,6 +202,6 @@ pub(super) fn fits(out: &mut Out, blank: &File, metadata: usize, limit: usize) -
     if !grouped.fits(metadata, limit) {
         return Ok(false);
     }
-    group_inlines(out, 1);
+    group_inlines(out, 1 + prefix);
     Ok(true)
 }

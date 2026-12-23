@@ -338,12 +338,13 @@ fn the_last_batch_slot_fits_metadata_but_never_displaces_content() {
     let body = "<t:p>ok</t:p>".repeat(4999);
     let dump = with_body(METADATA, &body).dump().unwrap();
     assert_eq!(dump.items().len(), 10000);
+    assert_eq!(dump.items()[2].kind.as_deref(), Some("run"));
     let replay = create(FileFormat::Odt)
         .unwrap()
         .batch(dump.items(), BatchMode::Atomic)
         .unwrap();
     assert_eq!(property(replay.file(), "title").as_deref(), Some("Report"));
-    assert!(replay.diagnostics().commits() <= 4);
+    assert!(replay.diagnostics().commits() <= 6);
     let full = with_body(METADATA, &format!("{body}<t:p/>"))
         .dump()
         .unwrap();
