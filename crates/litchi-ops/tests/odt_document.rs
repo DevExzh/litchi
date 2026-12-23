@@ -202,3 +202,59 @@ fn changing_an_existing_metadata_part_keeps_the_original_manifest() {
         );
     }
 }
+
+#[test]
+fn metadata_path_validates_each_assignment_and_the_last_one_wins() {
+    for file in [create(FileFormat::Odt).unwrap(), flat("")] {
+        for second in ["title", "TITLE"] {
+            let edited = file
+                .set(
+                    "/metadata",
+                    props! {
+                        keys::TITLE => "old", Key::wire(second) => "new",
+                        keys::KEYWORDS => vec!["one"], keys::KEYWORDS => vec!["two"]
+                    },
+                )
+                .unwrap();
+            let reopened = open_bytes(edited.to_bytes().unwrap()).unwrap();
+            assert_eq!(property(&reopened, "title").as_deref(), Some("new"));
+            assert_eq!(reopened.metadata().unwrap().unwrap().keywords, ["two"]);
+        }
+        let bad = file
+            .set(
+                "/metadata",
+                props! {keys::TITLE => "\u{1}",keys::TITLE => "new"},
+            )
+            .unwrap_err();
+        assert_eq!(bad.property_wire(), Some("title"));
+        let unknown = file
+            .set("/metadata", props! {Key::wire("oops") => "y"})
+            .unwrap_err();
+        assert!(unknown.suggestion().unwrap().contains("language"));
+    }
+}
+
+#[test]
+fn invalid_metadata_names_its_field_even_in_warning_mode() {
+    let file = create(FileFormat::Odt).unwrap();
+    for path in ["/", "/metadata"] {
+        for (key, bad) in [
+            ("description", "\u{1}".to_owned()),
+            ("keywords", "too\u{1}bad".to_owned()),
+            ("title", "a".repeat(1024 * 1024 + 1)),
+        ] {
+            let mut item = litchi_ops::BatchItem::new("set");
+            item.path = Some(path.into());
+            item.props = Some(litchi_ops::Props::from_wire([
+                ("subject", "ok"),
+                (key, bad.as_str()),
+            ]));
+            let error = file
+                .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+                .unwrap_err();
+            assert_eq!(error.property_wire(), Some(key));
+            assert_ne!(error.code(), Code::UnsupportedProperty);
+            assert_eq!(property(&file, "subject"), None);
+        }
+    }
+}
