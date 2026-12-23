@@ -715,9 +715,6 @@ impl<'a> NodeProps<'a> {
                 ref mut flags,
                 omit,
             } => {
-                if omit.is_some_and(|mask| paragraph::skip(index, mask)) {
-                    return None;
-                }
                 use super::parts::{ParagraphKey as K, paragraph_value};
                 let properties = paragraph.properties();
                 match index {
@@ -744,6 +741,9 @@ impl<'a> NodeProps<'a> {
                     20 => paragraph_value(doc, paragraph, K::ListStyle),
                     21 => paragraph_value(doc, paragraph, K::Start),
                     22 => paragraph_value(doc, paragraph, K::Level),
+                    25..=32 | 52..=63 if omit.is_some_and(|mask| paragraph::skip(index, mask)) => {
+                        None
+                    },
                     23..=33 => super::parts::paragraph_layout(properties, index),
                     53..=58 => super::parts::paragraph_layout(properties, index - 28),
                     59..=65 => super::edit::decoration::read(properties, index),
