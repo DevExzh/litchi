@@ -604,3 +604,29 @@ fn mixed_root_edit_is_atomic_and_addresses_the_final_grid() {
     );
     assert_eq!(doc.to_bytes().unwrap(), original);
 }
+
+#[test]
+fn omitted_page_setup_gets_one_warning() {
+    let file = create(litchi_core::FileFormat::Doc).unwrap();
+    let message = |f: &super::File| {
+        f.dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .filter(|e| e.message().contains("DOC section settings"))
+            .count()
+    };
+    assert_eq!(message(&file), 0);
+    let changed = file
+        .set(
+            FIRST,
+            Props::from_wire([
+                ("marginTop", "1cm"),
+                ("pageStart", "9"),
+                ("columns", "2"),
+                ("titlePage", "true"),
+            ]),
+        )
+        .unwrap();
+    assert_eq!(message(&changed), 1);
+}

@@ -434,7 +434,15 @@ pub(crate) fn replay_section(doc: &super::Doc) -> (super::Props<'static>, bool) 
     };
     let lines = reader.page_border_lines(0);
     let b = &s.page_borders;
-    let mut skipped = s.columns.unequal_columns().is_some()
+    // The flat replay restores only the settings below. Check other
+    // layout fields on the already parsed section without building props.
+    let mut skipped = s.page != Default::default()
+        || s.break_kind != litchi_doc::section::BreakKind::NewPage
+        || s.page_numbering != Default::default()
+        || s.columns.equal() != Some((1, 720, false))
+        || s.behavior.different_first_page
+        || s.behavior.right_to_left
+        || s.behavior.right_to_left_gutter
         || [b.top, b.left, b.bottom, b.right]
             .iter()
             .flatten()
