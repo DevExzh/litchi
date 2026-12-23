@@ -4,6 +4,8 @@
 //! set, queried and removed, with the XLSX vocabulary.
 #![cfg(feature = "ods")]
 
+mod drawing;
+
 use std::io::Read as _;
 
 use litchi_core::FileFormat;

@@ -2288,15 +2288,15 @@
         },
         "opacity": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "shadow": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "glow": {
           "type": "string",
@@ -2398,51 +2398,51 @@
         },
         "font": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "size": {
           "type": "font-size",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "bold": {
           "type": "bool",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "italic": {
           "type": "bool",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "underline": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "color": {
           "type": "color",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "align": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "valign": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "rotation": {
           "type": "number",
@@ -2494,9 +2494,9 @@
         },
         "margin": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "gradientFill": {
           "type": "string",
@@ -2506,9 +2506,9 @@
         },
         "shadow": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "glow": {
           "type": "string",

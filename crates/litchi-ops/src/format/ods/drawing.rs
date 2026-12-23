@@ -1,0 +1,271 @@
+//! Spreadsheet drawing formatting in the XLSX property vocabulary.
+
+use super::feature_write::{Arg, invalid, rgb};
+use super::features::{PictureKey, ShapeKey};
+use crate::{
+    Result,
+    node::Value,
+    value::{Color, ColorContext, DotNetDouble, Length, LengthContext},
+};
+use litchi_ods::advanced::sheet_features::drawing::{Attr as A, Format};
+use std::borrow::Cow;
+
+impl ShapeKey {
+    pub(super) fn attr(self) -> Option<A> {
+        Some(match self {
+            Self::Bold => A::Bold,
+            Self::Italic => A::Italic,
+            Self::Underline => A::Underline,
+            Self::Font => A::Font,
+            Self::Color => A::Color,
+            Self::Size => A::Size,
+            Self::Align => A::Align,
+            Self::Valign => A::Vertical,
+            Self::Margin => A::Padding,
+            Self::Shadow => A::Shadow,
+            _ => return None,
+        })
+    }
+}
+
+impl PictureKey {
+    pub(super) fn attr(self) -> Option<A> {
+        Some(match self {
+            Self::Opacity => A::Opacity,
+            Self::Shadow => A::Shadow,
+            _ => return None,
+        })
+    }
+}
+
+const SIDES: [A; 4] = [A::Left, A::Top, A::Right, A::Bottom];
+
+pub(super) fn value(format: &[(A, String)], key: A) -> Option<Value<'_>> {
+    let get = |attr| {
+        format
+            .iter()
+            .find(|(k, _)| *k == attr)
+            .map(|(_, v)| v.as_str())
+    };
+    let raw = get(key);
+    Some(match key {
+        A::Bold => Value::Bool(match raw? {
+            "bold" | "600" | "700" | "800" | "900" => true,
+            "normal" | "100" | "200" | "300" | "400" | "500" => false,
+            _ => return None,
+        }),
+        A::Italic => Value::Bool(match raw? {
+            "italic" | "oblique" => true,
+            "normal" => false,
+            _ => return None,
+        }),
+        A::Underline => Value::Token(match (raw, get(A::UnderlineType)) {
+            (Some("none"), _) | (_, Some("none")) => "none",
+            (_, Some("double")) => "double",
+            (Some(_), _) | (_, Some("single")) => "single",
+            _ => return None,
+        }),
+        A::Font => Value::Text(Cow::Borrowed(
+            raw.or_else(|| get(A::FontName))?.trim_matches(['\'', '"']),
+        )),
+        A::Color => Value::Color(Color::parse(raw?, ColorContext::Drawing).ok()?),
+        A::Size => Value::Length(Length::parse(raw?).ok()?),
+        A::Align => Value::Token(match raw? {
+            "start" | "left" => "left",
+            "center" => "center",
+            "end" | "right" => "right",
+            "justify" => "justify",
+            _ => return None,
+        }),
+        A::Vertical => Value::Token(match raw? {
+            "top" => "top",
+            "middle" => "middle",
+            "bottom" => "bottom",
+            _ => return None,
+        }),
+        A::Opacity => {
+            let percent = raw?.strip_suffix('%')?.parse::<f64>().ok()?;
+            if !(0.0..=100.0).contains(&percent) {
+                return None;
+            }
+            Value::Text(Cow::Owned(format!("{}%", DotNetDouble(percent))))
+        },
+        A::Padding => {
+            let mut parts = Vec::new();
+            for side in SIDES {
+                let length = Length::parse(get(side).or(raw)?).ok()?;
+                parts.push(format!("{}pt", DotNetDouble(length.points())));
+            }
+            if parts.iter().all(|part| part == &parts[0]) {
+                parts.truncate(1)
+            }
+            Value::Text(Cow::Owned(parts.join(",")))
+        },
+        A::Shadow => match raw? {
+            "hidden" => Value::Token("none"),
+            "visible" => Value::Text(Cow::Owned(
+                get(A::ShadowColor)
+                    .unwrap_or("#000000")
+                    .to_ascii_uppercase(),
+            )),
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+pub(super) fn stage(
+    changes: &mut Format,
+    original: &[(A, String)],
+    key: A,
+    name: &'static str,
+    arg: &Arg,
+) -> Result<()> {
+    let bad = || invalid(name, "invalid drawing format");
+    let text = arg.text().ok_or_else(bad)?;
+    let token = text.to_ascii_lowercase();
+    let first = changes.len();
+    let mut put = |key, v: &str| changes.push((key, v.to_owned()));
+    match key {
+        A::Bold => put(key, if arg.flag() { "bold" } else { "normal" }),
+        A::Italic => put(key, if arg.flag() { "italic" } else { "normal" }),
+        A::Font
+            if !text.trim().is_empty()
+                && !text.contains(['\'', '"', ','])
+                && !text.chars().any(char::is_control) =>
+        {
+            put(key, &text)
+        },
+        A::Color => {
+            let Arg::Color(color) = arg else {
+                return Err(bad());
+            };
+            if !matches!(color.base(), crate::value::Base::Rgb(v) if v.is_opaque()) {
+                return Err(bad());
+            }
+            put(key, &rgb(name, color)?)
+        },
+        A::Size => {
+            let Arg::Length(length) = arg else {
+                return Err(bad());
+            };
+            put(key, &format!("{}pt", DotNetDouble(length.points())))
+        },
+        A::Underline => {
+            let kind = match token.as_str() {
+                "single" | "true" | "sng" => "single",
+                "double" | "dbl" => "double",
+                "none" | "false" | "" => "none",
+                _ => return Err(bad()),
+            };
+            put(key, if kind == "none" { "none" } else { "solid" });
+            put(A::UnderlineType, kind);
+        },
+        A::Align => put(
+            key,
+            match token.as_str() {
+                "left" | "l" => "start",
+                "center" | "centre" | "ctr" => "center",
+                "right" | "r" => "end",
+                "justify" | "just" => "justify",
+                _ => return Err(bad()),
+            },
+        ),
+        A::Vertical => put(
+            key,
+            match token.as_str() {
+                "top" | "t" => "top",
+                "middle" | "center" | "ctr" => "middle",
+                "bottom" | "b" => "bottom",
+                _ => return Err(bad()),
+            },
+        ),
+        A::Padding => {
+            let mut parts = text.split(',');
+            for side in SIDES {
+                let part = if text.contains(',') {
+                    parts.next().ok_or_else(bad)?
+                } else {
+                    &text
+                };
+                let length =
+                    Length::parse_in(part.trim(), LengthContext::LineWidth).map_err(|_| bad())?;
+                put(side, &format!("{}pt", DotNetDouble(length.points())));
+            }
+            if text.contains(',') && parts.next().is_some() {
+                return Err(bad());
+            }
+        },
+        A::Shadow if matches!(token.as_str(), "none" | "false") => put(key, "hidden"),
+        A::Shadow => {
+            let color = Color::parse(
+                if token == "true" { "000000" } else { &text },
+                ColorContext::Drawing,
+            )
+            .map_err(|_| bad())?;
+            if !matches!(color.base(), crate::value::Base::Rgb(v) if v.is_opaque()) {
+                return Err(bad());
+            }
+            put(key, "visible");
+            put(A::ShadowColor, &rgb(name, &color)?)
+        },
+        A::Opacity => {
+            let n = match text.trim().strip_suffix('%') {
+                Some(p) => p.parse::<f64>().map_err(|_| bad())?,
+                None => text.trim().parse::<f64>().map_err(|_| bad())? * 100.,
+            };
+            if !(0.0..=100.).contains(&n) {
+                return Err(bad());
+            }
+            put(key, &format!("{}%", DotNetDouble(n)));
+        },
+        _ => return Err(bad()),
+    }
+    if !original.is_empty()
+        && value(original, key).is_some_and(|old| Some(old) == value(changes, key))
+    {
+        changes.truncate(first);
+    }
+    Ok(())
+}
+
+/// Index omissions once per workbook. A dump needs neither the drawing
+/// styles nor their image resources.
+pub(super) fn presence(xml: &str) -> Vec<bool> {
+    use quick_xml::events::Event;
+    let mut sheets = Vec::new();
+    if memchr::memmem::find(xml.as_bytes(), b"<draw:").is_none() {
+        return sheets;
+    }
+    let mut reader = quick_xml::Reader::from_str(xml);
+    let mut table_depth = 0usize;
+    while let Ok(event) = reader.read_event() {
+        match event {
+            Event::Start(ref e) | Event::Empty(ref e) if e.name().as_ref() == b"table:table" => {
+                if table_depth == 0 {
+                    sheets.push(false);
+                }
+                if matches!(event, Event::Start(_)) {
+                    table_depth += 1;
+                }
+            },
+            Event::End(e) if e.name().as_ref() == b"table:table" => {
+                table_depth = table_depth.saturating_sub(1)
+            },
+            Event::Start(e) | Event::Empty(e)
+                if table_depth > 0
+                    && matches!(
+                        e.name().as_ref(),
+                        b"draw:custom-shape" | b"draw:rect" | b"draw:ellipse" | b"draw:image"
+                    ) =>
+            {
+                if let Some(held) = sheets.last_mut() {
+                    *held = true;
+                }
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    sheets
+}

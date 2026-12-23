@@ -62,7 +62,7 @@ pub(crate) struct Feature {
 #[derive(Clone)]
 pub(crate) enum Data {
     Hyperlink(Box<Link>),
-    Drawing(Box<sf::Drawing>),
+    Drawing(Box<sf::Drawing>, sf::drawing::Format),
     Cf(Box<CfFeature>),
     Validation(Box<Validation>),
     Autofilter(AutoFilter),
@@ -148,7 +148,7 @@ impl Feature {
             } else {
                 link.text.as_str()
             }),
-            Data::Drawing(drawing) => match drawing.kind {
+            Data::Drawing(drawing, _) => match drawing.kind {
                 DrawingKind::Shape => Cow::Borrowed(drawing.text.as_deref()?),
                 DrawingKind::Picture => Cow::Borrowed(drawing.description.as_deref()?),
             },
@@ -163,7 +163,7 @@ impl Feature {
     pub(super) fn preview(&self) -> Option<Preview<'_>> {
         Some(Preview::Text(match &self.data {
             Data::Hyperlink(link) => Cow::Owned(link.reference()),
-            Data::Drawing(drawing) => Cow::Borrowed(drawing.name.as_deref()?),
+            Data::Drawing(drawing, _) => Cow::Borrowed(drawing.name.as_deref()?),
             Data::Cf(format) => Cow::Owned(format!(
                 "{} {}",
                 format.rule.as_ref().map_or("", |rule| rule.kind.name()),
@@ -184,9 +184,9 @@ impl Feature {
     pub(super) fn value(&self, index: usize) -> Option<Value<'_>> {
         match &self.data {
             Data::Hyperlink(link) => hyperlink_value(link, *HYPERLINK_KEYS.get(index)?),
-            Data::Drawing(drawing) => match self.kind {
-                Kind::Picture => picture_value(drawing, *PICTURE_KEYS.get(index)?),
-                _ => shape_value(drawing, *SHAPE_KEYS.get(index)?),
+            Data::Drawing(drawing, format) => match self.kind {
+                Kind::Picture => picture_value(drawing, format, *PICTURE_KEYS.get(index)?),
+                _ => shape_value(drawing, format, *SHAPE_KEYS.get(index)?),
             },
             Data::Cf(format) => cf_value(format, *CF_KEYS.get(index)?),
             Data::Validation(validation) => {
@@ -277,19 +277,7 @@ pub(super) fn list(file: &Ods, sheet: u32, kind: Kind) -> Result<Vec<Feature>> {
             .into_iter()
             .map(|link| Data::Hyperlink(Box::new(link)))
             .collect(),
-        Kind::Picture | Kind::Shape => {
-            let wanted = if kind == Kind::Picture {
-                DrawingKind::Picture
-            } else {
-                DrawingKind::Shape
-            };
-            sheet_features(file, sheet)?
-                .drawings
-                .iter()
-                .filter(|drawing| drawing.kind == wanted)
-                .map(|drawing| Data::Drawing(Box::new(drawing.clone())))
-                .collect()
-        },
+        Kind::Picture | Kind::Shape => drawings(file, sheet, kind)?.to_vec(),
         Kind::Cf => {
             let features = sheet_features(file, sheet)?;
             if features.formats.is_empty() {
@@ -354,18 +342,7 @@ pub(super) fn list(file: &Ods, sheet: u32, kind: Kind) -> Result<Vec<Feature>> {
 pub(super) fn count(file: &Ods, sheet: u32, kind: Kind) -> Result<usize> {
     Ok(match kind {
         Kind::Hyperlink => links(file, sheet)?.len(),
-        Kind::Picture | Kind::Shape => {
-            let wanted = if kind == Kind::Picture {
-                DrawingKind::Picture
-            } else {
-                DrawingKind::Shape
-            };
-            sheet_features(file, sheet)?
-                .drawings
-                .iter()
-                .filter(|drawing| drawing.kind == wanted)
-                .count()
-        },
+        Kind::Picture | Kind::Shape => drawings(file, sheet, kind)?.len(),
         Kind::Cf => sheet_features(file, sheet)?.formats.len(),
         Kind::DataValidation => sheet_features(file, sheet)?.validations.len(),
         Kind::Autofilter => usize::from(sheet_features(file, sheet)?.auto_filter.is_some()),
@@ -375,16 +352,39 @@ pub(super) fn count(file: &Ods, sheet: u32, kind: Kind) -> Result<usize> {
     })
 }
 
-/// The cached `content.xml` features of the worksheet at `sheet`.
+pub(super) struct SheetFeatures {
+    data: sf::Features,
+    drawings: [Vec<Data>; 2],
+}
+
+fn drawings(file: &Ods, sheet: u32, kind: Kind) -> Result<&[Data]> {
+    Ok(&cached(file, sheet)?.drawings[usize::from(kind == Kind::Picture)])
+}
+
 fn sheet_features(file: &Ods, sheet: u32) -> Result<&sf::Features> {
+    // Only drawing features can be projected directly from flat XML.
+    if file.flat_bytes().is_some() {
+        file.content_xml()?;
+    }
+    Ok(&cached(file, sheet)?.data)
+}
+
+/// The cached `content.xml` features of the worksheet at `sheet`.
+fn cached(file: &Ods, sheet: u32) -> Result<&SheetFeatures> {
     let sheets = file.worksheets()?;
     let name = &sheets
         .get(sheet as usize)
         .ok_or_else(super::node::missing_sheet)?
         .name;
     file.cache().features(sheets.len(), sheet as usize, || {
-        let xml = file.content_xml()?;
-        sf::read(xml, name).map_err(super::core_error)
+        let (mut data, formats) =
+            sf::drawing::read(file.format_xml()?, name).map_err(super::core_error)?;
+        let mut drawings: [Vec<Data>; 2] = Default::default();
+        for (drawing, format) in data.drawings.drain(..).zip(formats) {
+            drawings[usize::from(drawing.kind == DrawingKind::Picture)]
+                .push(Data::Drawing(Box::new(drawing), format));
+        }
+        Ok(SheetFeatures { data, drawings })
     })
 }
 
@@ -436,6 +436,24 @@ pub(super) fn lookup<'f>(
         Select::Last => None,
         _ => return Ok(Lookup::NotApplicable),
     };
+    if matches!(kind, Kind::Picture | Kind::Shape) {
+        let items = drawings(file, sheet, kind)?;
+        let Some(i) = index
+            .or_else(|| items.len().checked_sub(1))
+            .filter(|&i| i < items.len())
+        else {
+            return Ok(Lookup::Missing);
+        };
+        return Ok(Lookup::Found(Node::new_feature(
+            file,
+            sheet,
+            Feature {
+                kind,
+                index: i as u32,
+                data: items[i].clone(),
+            },
+        )));
+    }
     let mut features = list(file, sheet, kind)?;
     let index = index.or_else(|| features.len().checked_sub(1));
     Ok(match index.filter(|index| *index < features.len()) {
@@ -826,8 +844,8 @@ const fn drawing_gap(element: &'static str, key: &'static str) -> GapSpec {
     ods_gap(
         element,
         key,
-        "follow-up: ODS drawing transforms, effects and text styling",
-        "the ODS drawing editor authors frames, names, descriptions, text, solid fills and strokes; draw:transform, effects, crops and shape text styles are not authored",
+        "follow-up: ODS drawing transforms, crops and effects",
+        "The ODS drawing editor does not author transforms, crops, gradients or advanced effects.",
     )
 }
 
@@ -849,8 +867,6 @@ static PICTURE_FLIP_H_GAP: GapSpec = drawing_gap("picture", "flipH");
 static PICTURE_FLIP_V_GAP: GapSpec = drawing_gap("picture", "flipV");
 static PICTURE_FLIP_BOTH_GAP: GapSpec = drawing_gap("picture", "flipBoth");
 static PICTURE_CROP_GAP: GapSpec = drawing_gap("picture", "crop");
-static PICTURE_OPACITY_GAP: GapSpec = drawing_gap("picture", "opacity");
-static PICTURE_SHADOW_GAP: GapSpec = drawing_gap("picture", "shadow");
 static PICTURE_GLOW_GAP: GapSpec = drawing_gap("picture", "glow");
 static PICTURE_REFLECTION_GAP: GapSpec = drawing_gap("picture", "reflection");
 static PICTURE_SOFT_EDGE_GAP: GapSpec = drawing_gap("picture", "softEdge");
@@ -859,17 +875,7 @@ static SHAPE_FLIP_GAP: GapSpec = drawing_gap("shape", "flip");
 static SHAPE_FLIP_H_GAP: GapSpec = drawing_gap("shape", "flipH");
 static SHAPE_FLIP_V_GAP: GapSpec = drawing_gap("shape", "flipV");
 static SHAPE_FLIP_BOTH_GAP: GapSpec = drawing_gap("shape", "flipBoth");
-static SHAPE_FONT_GAP: GapSpec = drawing_gap("shape", "font");
-static SHAPE_SIZE_GAP: GapSpec = drawing_gap("shape", "size");
-static SHAPE_BOLD_GAP: GapSpec = drawing_gap("shape", "bold");
-static SHAPE_ITALIC_GAP: GapSpec = drawing_gap("shape", "italic");
-static SHAPE_UNDERLINE_GAP: GapSpec = drawing_gap("shape", "underline");
-static SHAPE_COLOR_GAP: GapSpec = drawing_gap("shape", "color");
-static SHAPE_ALIGN_GAP: GapSpec = drawing_gap("shape", "align");
-static SHAPE_VALIGN_GAP: GapSpec = drawing_gap("shape", "valign");
-static SHAPE_MARGIN_GAP: GapSpec = drawing_gap("shape", "margin");
 static SHAPE_GRADIENT_GAP: GapSpec = drawing_gap("shape", "gradientFill");
-static SHAPE_SHADOW_GAP: GapSpec = drawing_gap("shape", "shadow");
 static SHAPE_GLOW_GAP: GapSpec = drawing_gap("shape", "glow");
 static SHAPE_REFLECTION_GAP: GapSpec = drawing_gap("shape", "reflection");
 static SHAPE_SOFT_EDGE_GAP: GapSpec = drawing_gap("shape", "softEdge");
@@ -918,6 +924,8 @@ fn hyperlink_value(link: &Link, key: HyperlinkKey) -> Option<Value<'_>> {
 /// Picture keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PictureKey {
+    Opacity,
+    Shadow,
     Name,
     Alt,
     Title,
@@ -955,8 +963,8 @@ keyed!(PictureKey, PictureKey, PICTURE_TABLE, PICTURE_PROPS, PICTURE_KEYS, [
     entry(write_only("flipV", BOOL), Access::Gap(&PICTURE_FLIP_V_GAP)) => Pending,
     entry(write_only("flipBoth", BOOL), Access::Gap(&PICTURE_FLIP_BOTH_GAP)) => Pending,
     entry(write_only("crop", TEXT), Access::Gap(&PICTURE_CROP_GAP)) => Pending,
-    entry(write_only("opacity", TEXT), Access::Gap(&PICTURE_OPACITY_GAP)) => Pending,
-    entry(write_only("shadow", TEXT), Access::Gap(&PICTURE_SHADOW_GAP)) => Pending,
+    entry(read("opacity", TEXT), Access::SetAndAdd(PictureKey::Opacity)) => Opacity,
+    entry(read("shadow", TEXT), Access::SetAndAdd(PictureKey::Shadow)) => Shadow,
     entry(write_only("glow", TEXT), Access::Gap(&PICTURE_GLOW_GAP)) => Pending,
     entry(write_only("reflection", TEXT), Access::Gap(&PICTURE_REFLECTION_GAP)) => Pending,
     entry(write_only("softEdge", TEXT), Access::Gap(&PICTURE_SOFT_EDGE_GAP)) => Pending,
@@ -970,6 +978,16 @@ keyed!(PictureKey, PictureKey, PICTURE_TABLE, PICTURE_PROPS, PICTURE_KEYS, [
 /// Shape keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ShapeKey {
+    Bold,
+    Italic,
+    Underline,
+    Font,
+    Size,
+    Color,
+    Align,
+    Valign,
+    Margin,
+    Shadow,
     Name,
     Text,
     Geometry,
@@ -994,14 +1012,14 @@ keyed!(ShapeKey, ShapeKey, SHAPE_TABLE, SHAPE_PROPS, SHAPE_KEYS, [
     entry(read("height", SCALAR), Access::SetAndAdd(ShapeKey::Height)) => Height,
     entry(read("fill", TEXT), Access::Add(ShapeKey::Fill)) => Fill,
     entry(read("line", TEXT), Access::Add(ShapeKey::Line)) => Line,
-    entry(write_only("font", TEXT), Access::Gap(&SHAPE_FONT_GAP)) => Pending,
-    entry(write_only("size", FONT_SIZE), Access::Gap(&SHAPE_SIZE_GAP)) => Pending,
-    entry(write_only("bold", BOOL), Access::Gap(&SHAPE_BOLD_GAP)) => Pending,
-    entry(write_only("italic", BOOL), Access::Gap(&SHAPE_ITALIC_GAP)) => Pending,
-    entry(write_only("underline", TEXT), Access::Gap(&SHAPE_UNDERLINE_GAP)) => Pending,
-    entry(write_only("color", DRAWING_COLOR), Access::Gap(&SHAPE_COLOR_GAP)) => Pending,
-    entry(write_only("align", TEXT), Access::Gap(&SHAPE_ALIGN_GAP)) => Pending,
-    entry(write_only("valign", TEXT), Access::Gap(&SHAPE_VALIGN_GAP)) => Pending,
+    entry(read("font", TEXT), Access::SetAndAdd(ShapeKey::Font)) => Font,
+    entry(read("size", FONT_SIZE), Access::SetAndAdd(ShapeKey::Size)) => Size,
+    entry(read("bold", BOOL), Access::SetAndAdd(ShapeKey::Bold)) => Bold,
+    entry(read("italic", BOOL), Access::SetAndAdd(ShapeKey::Italic)) => Italic,
+    entry(read("underline", TEXT), Access::SetAndAdd(ShapeKey::Underline)) => Underline,
+    entry(read("color", DRAWING_COLOR), Access::SetAndAdd(ShapeKey::Color)) => Color,
+    entry(read("align", TEXT), Access::SetAndAdd(ShapeKey::Align)) => Align,
+    entry(read("valign", TEXT), Access::SetAndAdd(ShapeKey::Valign)) => Valign,
     entry(write_only("rotation", NUMBER), Access::Gap(&SHAPE_ROTATION_GAP)) => Pending,
     entry(write_only("flip", TEXT), Access::Gap(&SHAPE_FLIP_GAP)) => Pending,
     entry(read("hyperlink", TEXT), Access::ReadOnly) => Hyperlink,
@@ -1010,9 +1028,9 @@ keyed!(ShapeKey, ShapeKey, SHAPE_TABLE, SHAPE_PROPS, SHAPE_KEYS, [
     entry(write_only("flipH", BOOL), Access::Gap(&SHAPE_FLIP_H_GAP)) => Pending,
     entry(write_only("flipV", BOOL), Access::Gap(&SHAPE_FLIP_V_GAP)) => Pending,
     entry(write_only("flipBoth", BOOL), Access::Gap(&SHAPE_FLIP_BOTH_GAP)) => Pending,
-    entry(write_only("margin", TEXT), Access::Gap(&SHAPE_MARGIN_GAP)) => Pending,
+    entry(read("margin", TEXT), Access::SetAndAdd(ShapeKey::Margin)) => Margin,
     entry(write_only("gradientFill", TEXT), Access::Gap(&SHAPE_GRADIENT_GAP)) => Pending,
-    entry(write_only("shadow", TEXT), Access::Gap(&SHAPE_SHADOW_GAP)) => Pending,
+    entry(read("shadow", TEXT), Access::SetAndAdd(ShapeKey::Shadow)) => Shadow,
     entry(write_only("glow", TEXT), Access::Gap(&SHAPE_GLOW_GAP)) => Pending,
     entry(write_only("reflection", TEXT), Access::Gap(&SHAPE_REFLECTION_GAP)) => Pending,
     entry(write_only("softEdge", TEXT), Access::Gap(&SHAPE_SOFT_EDGE_GAP)) => Pending,
@@ -1088,7 +1106,11 @@ pub(super) fn media_type(path: &str) -> Option<&'static str> {
     })
 }
 
-fn picture_value(drawing: &sf::Drawing, key: PictureKey) -> Option<Value<'_>> {
+fn picture_value<'a>(
+    drawing: &'a sf::Drawing,
+    format: &'a sf::drawing::Format,
+    key: PictureKey,
+) -> Option<Value<'a>> {
     match key {
         PictureKey::Name => drawing.name.as_deref().map(text),
         PictureKey::Alt => drawing.description.as_deref().map(text),
@@ -1108,6 +1130,7 @@ fn picture_value(drawing: &sf::Drawing, key: PictureKey) -> Option<Value<'_>> {
         | PictureKey::FileSize
         | PictureKey::Src
         | PictureKey::Pending => None,
+        _ => super::drawing::value(format, key.attr()?),
     }
 }
 
@@ -1117,7 +1140,11 @@ fn stroke_points(width: &str) -> Option<f64> {
     Some((length.points() * 100.0).round() / 100.0)
 }
 
-fn shape_value(drawing: &sf::Drawing, key: ShapeKey) -> Option<Value<'_>> {
+fn shape_value<'a>(
+    drawing: &'a sf::Drawing,
+    format: &'a sf::drawing::Format,
+    key: ShapeKey,
+) -> Option<Value<'a>> {
     match key {
         ShapeKey::Name => drawing.name.as_deref().map(text),
         ShapeKey::Text => drawing.text.as_deref().map(text),
@@ -1151,6 +1178,7 @@ fn shape_value(drawing: &sf::Drawing, key: ShapeKey) -> Option<Value<'_>> {
         },
         ShapeKey::Alt => drawing.description.as_deref().map(text),
         ShapeKey::Hyperlink | ShapeKey::Pending => None,
+        _ => super::drawing::value(format, key.attr()?),
     }
 }
 

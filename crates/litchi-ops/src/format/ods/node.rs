@@ -323,11 +323,30 @@ impl<'f> Node<'f> {
             .iter()
             .flat_map(|row| &row.cells)
             .any(|cell| cell.has_hyperlinks() || matches!(cell.merge, Merge::Span { .. }));
-        Ok(match (self.dump_omits_layout()?, features) {
-            (true, true) => Some("ODS row and column layout, links and merged spans"),
-            (true, false) => Some("ODS row and column layout"),
-            (false, true) => Some("ODS links and merged spans"),
-            (false, false) => None,
+        let drawings = self
+            .file
+            .cache()
+            .drawing_sheets
+            .get_or_init(|| {
+                self.file
+                    .format_xml()
+                    .map(super::drawing::presence)
+                    .unwrap_or_default()
+            })
+            .get(self.sheet_position() as usize)
+            .copied()
+            .unwrap_or(false);
+        Ok(match (self.dump_omits_layout()?, features, drawings) {
+            (true, true, true) => {
+                Some("ODS row and column layout, links, merged spans and drawings")
+            },
+            (true, false, true) => Some("ODS row and column layout and drawings"),
+            (false, true, true) => Some("ODS links, merged spans and drawings"),
+            (false, false, true) => Some("ODS drawings"),
+            (true, true, false) => Some("ODS row and column layout, links and merged spans"),
+            (true, false, false) => Some("ODS row and column layout"),
+            (false, true, false) => Some("ODS links and merged spans"),
+            (false, false, false) => None,
         })
     }
 
