@@ -68,6 +68,19 @@ fn check_insert(first: Kind, last: Kind, edit: impl Fn(&Package) -> Package) {
 }
 
 #[test]
+fn watches_and_phonetic_defaults() {
+    use litchi_xlsb::cell_watches::{Alignment, Info, Type, Watch};
+
+    check_insert(kind::PHONETIC_INFO, kind::END_CELL_WATCHES, |source| {
+        let mut edit = source.edit_cell_watches().unwrap();
+        edit.add(0, Watch::new(2, 3).unwrap()).unwrap();
+        edit.set_phonetic(0, Info::new(0, Type::Hiragana, Alignment::Center))
+            .unwrap();
+        edit.commit().unwrap().into_package()
+    });
+}
+
+#[test]
 fn both_merge_writers() {
     let range = MergedCell::new(0, 1, 0, 1);
     check_insert(kind::BEGIN_MERGE_CELLS, kind::END_MERGE_CELLS, |source| {
@@ -168,6 +181,38 @@ fn slicers() {
         assert_eq!(sheet(remove.commit().unwrap().package()), sheet(source));
         after
     });
+}
+
+#[test]
+fn removing_the_last_slicer_ignores_the_wrapper_version() {
+    let mut opc = Package::from_bytes(include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-pivot-controls.xlsb"
+    ))
+    .unwrap()
+    .into_opc();
+    let part = opc
+        .get_part_mut(&PackURI::new("/xl/worksheets/sheet1.bin").unwrap())
+        .unwrap();
+    let mut bytes = part.blob().to_vec();
+    let start = Records::new(&bytes, Limits::DEFAULT)
+        .map(Result::unwrap)
+        .find(|r| r.kind() == kind::BEGIN_SLICERS_EX)
+        .unwrap()
+        .offset();
+    bytes[start - 4..start].copy_from_slice(&[3, 15, 0, 0]);
+    part.set_blob(bytes.clone());
+    let before = Package::from_opc(opc).unwrap();
+    let mut edit = before.edit_slicers().unwrap();
+    edit.remove_views(1).unwrap();
+    let (after, patch) = edit.commit().unwrap().into_parts();
+    assert!(
+        !Records::new(sheet(&after), Limits::DEFAULT)
+            .any(|r| r.unwrap().kind() == kind::BEGIN_SLICERS_EX)
+    );
+    assert_eq!(
+        sheet(after.apply_slicers(&patch.inverse()).unwrap().package()),
+        bytes
+    );
 }
 
 #[test]
