@@ -283,3 +283,23 @@ fn fills_use_physical_slots_even_when_the_store_header_disagrees() {
         }
     }
 }
+
+#[test]
+fn a_missing_picture_cannot_match_the_next_slot() {
+    let mut bytes = source()
+        .set(RECT, wire_entries([format!("image={}", image()).as_str()]))
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    let at = bytes
+        .windows(6)
+        .rposition(|p| p == [0x86, 0x41, 1, 0, 0, 0])
+        .unwrap();
+    bytes[at + 2] = 2;
+    let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    let prop = "PaTTeRn=pct50";
+    let error = file.set(RECT, wire_entries([prop])).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("PaTTeRn"));
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+}
