@@ -238,11 +238,11 @@ impl Change {
     /// Returns an error for malformed XML or a missing document body.
     #[inline(never)]
     pub fn prepare_flat(&self, xml: &str) -> Result<Option<Vec<u8>>> {
+        let spans = scan(xml)?;
+        check_prefix(xml, &spans)?;
         if !self.properties.iter().any(|(_, v)| v.is_some()) {
             return Ok(None);
         }
-        let spans = scan(xml)?;
-        check_prefix(xml, &spans)?;
         let at = |local: &str| container(&spans, local).map(|i| spans[i].start);
         let body = at("body").ok_or_else(|| invalid_error("missing flat ODS body"))?;
         let styles = at("automatic-styles");
@@ -286,12 +286,34 @@ fn unsupported(reason: &'static str) -> litchi_core::Error {
 }
 
 fn check_prefix(xml: &str, spans: &[Span]) -> Result<()> {
-    if let Some(root) = spans.first()
-        && !xml[root.start..].starts_with("<office:")
+    use crate::advanced::{FO, STYLE};
+    // The splice writer addresses attributes by qualified name. Adding a
+    // second spelling of an existing attribute would produce invalid XML.
+    const REASON: &str = "editing ODS runs requires the office, fo, style and text prefixes";
+    if spans
+        .first()
+        .is_some_and(|s| !xml[s.start..].starts_with("<office:"))
     {
-        return Err(unsupported(
-            "editing ODS runs requires the office namespace prefix",
-        ));
+        return Err(unsupported(REASON));
+    }
+    for span in spans {
+        let tag = &xml[span.start..span.tag_end];
+        if !tag.contains("xmlns") {
+            continue;
+        }
+        for (name, uri) in super::tag_parts(tag)?.1 {
+            if (name == "xmlns" || name.starts_with("xmlns:"))
+                && [
+                    ("xmlns:fo", FO),
+                    ("xmlns:style", STYLE),
+                    ("xmlns:text", TEXT),
+                ]
+                .iter()
+                .any(|&(prefix, expected)| (name == prefix) != (uri == expected))
+            {
+                return Err(unsupported(REASON));
+            }
+        }
     }
     Ok(())
 }

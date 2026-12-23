@@ -5,7 +5,7 @@ use super::super::{
     row_runs, run_markup, select_sheet, set_attr, splice_sheet, tag_parts,
 };
 use super::{Change, Result, Run, Span, Styles, TEXT, attribute, paragraphs, parse, scan};
-use crate::advanced::{invalid, start_qname};
+use crate::advanced::{OFFICE, TABLE, invalid, resolved_attribute, start_qname};
 use crate::worksheet::validation::{MAX_TEXT_BYTES, validate_text};
 
 #[inline(never)]
@@ -72,21 +72,24 @@ pub(crate) fn edit(
     };
     let (range, cell) = if let Some(c) = c {
         let s = &spans[c.span];
+        // The converter uses compact aliases for table and office attributes.
+        let ty = resolved_attribute(xml, &spans, c.span, OFFICE, "value-type")?;
         if s.local != "table-cell"
-            || attribute(xml, s, b"table:formula")?.is_some()
-            || attribute(xml, s, b"office:value-type")?.is_some_and(|v| v != "string")
-            || attribute(xml, s, b"office:string-value")?.is_some()
+            || resolved_attribute(xml, &spans, c.span, TABLE, "formula")?.is_some()
+            || ty.as_deref().is_some_and(|v| v != "string")
+            || resolved_attribute(xml, &spans, c.span, OFFICE, "string-value")?.is_some()
         {
             return invalid("ODS runs require an ordinary text cell");
         }
         let (tag, body) = if change.clear_cell {
             clear(xml, &spans, c.span)?
         } else {
-            let tag = set_attr(
-                &xml[s.start..s.tag_end],
-                "office:value-type",
-                Some("string"),
-            )?;
+            let original = &xml[s.start..s.tag_end];
+            let tag = if ty.is_some() {
+                original.to_owned()
+            } else {
+                set_attr(original, "office:value-type", Some("string"))?
+            };
             let mut replacement = markup;
             let range = if let Some(range) = range {
                 if change.insert {

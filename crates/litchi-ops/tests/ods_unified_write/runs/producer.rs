@@ -286,22 +286,32 @@ fn removing_a_rich_cell_keeps_the_other_cells_and_undo_restores_the_source() {
 
 #[test]
 fn other_namespace_prefixes_are_not_corruption() {
-    let [_, flat] = input("fo:language=\"en\"", "plain");
-    let mut xml = String::from_utf8(flat).unwrap();
-    for (from, to) in [("office", "o"), ("table", "tbl"), ("text", "tx")] {
-        xml = xml.replace(&format!("xmlns:{from}="), &format!("xmlns:{to}="));
+    let [_, flat] = input(r#"fo:font-weight="bold""#, "plain");
+    let source = String::from_utf8(flat).unwrap();
+    for from in ["office", "fo", "style", "text"] {
+        let mut xml = source.replace(&format!("xmlns:{from}="), "xmlns:other=");
         for prefix in ["<", "</", " "] {
-            xml = xml.replace(&format!("{prefix}{from}:"), &format!("{prefix}{to}:"));
+            xml = xml.replace(&format!("{prefix}{from}:"), &format!("{prefix}other:"));
         }
+        let file = open_bytes(xml.as_bytes().to_vec()).must();
+        assert_eq!(
+            file.set(PATH, props! {Key::wire("bold")=>false})
+                .unwrap_err()
+                .code(),
+            Code::UnsupportedCapability,
+            "{from}",
+        );
+        let add = file.add(
+            "/S/A1",
+            NewNode::wire("run").prop(Key::wire("text"), "extra"),
+        );
+        assert_eq!(
+            add.err().unwrap().code(),
+            Code::UnsupportedCapability,
+            "{from}"
+        );
+        assert_eq!(file.to_bytes().must(), xml.as_bytes());
     }
-    let file = open_bytes(xml.as_bytes().to_vec()).must();
-    assert_eq!(
-        file.set(PATH, props! {Key::wire("bold")=>true})
-            .unwrap_err()
-            .code(),
-        Code::UnsupportedCapability
-    );
-    assert_eq!(file.to_bytes().must(), xml.as_bytes());
 }
 
 #[test]
@@ -355,4 +365,19 @@ fn equal_edits_repair_only_incomplete_script_formatting() {
         let edited = file.set(PATH, props! {Key::wire("bold")=>false}).must();
         assert!(content_xml(&edited).contains(r#"style:font-weight-asian="normal""#));
     }
+}
+
+#[test]
+fn converted_string_cell_keeps_its_short_value_type_prefix() {
+    let [_, flat] = input(r#"fo:font-family="Sans""#, "Latin");
+    let xml = String::from_utf8(flat).unwrap().replace(
+        "office:value-type=",
+        r#"xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" o:value-type="#,
+    );
+    let file = open_bytes(xml.into_bytes()).must();
+    let edited = file.set(PATH, props! {Key::wire("font")=>"Sans"}).must();
+    let result = content_xml(&edited);
+    assert!(result.contains(r#"o:value-type="string""#));
+    assert_eq!(result.matches(":value-type=").count(), 1);
+    assert!(result.contains(r#"style:font-name="Sans""#));
 }
