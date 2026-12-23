@@ -2387,6 +2387,7 @@ ConditionalFormattingProps = TypedDict(
         "axisPosition": str,
         "bottom": bool,
         "color": Union[str, RGBColor],
+        "direction": str,
         "equalAverage": bool,
         "fill": Union[str, RGBColor],
         "font.bold": bool,

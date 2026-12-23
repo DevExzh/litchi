@@ -11088,6 +11088,8 @@ enum ParagraphMarkers {
     None,
     Bookmarks,
     Proofing,
+    /// Both kinds, for the paragraphs of a text box story.
+    BookmarksAndProofing,
 }
 
 fn scan_text_owner(xml: &[u8], root_name: &[u8]) -> std::result::Result<TextOwner, Refusal> {
@@ -11100,6 +11102,13 @@ fn scan_text_owner(xml: &[u8], root_name: &[u8]) -> std::result::Result<TextOwne
 /// owner and cannot silently broaden their preservation policy.
 fn scan_paragraph_text_owner(xml: &[u8]) -> std::result::Result<TextOwner, Refusal> {
     scan_text_owner_with_policy(xml, b"p", ParagraphMarkers::Bookmarks)
+}
+
+/// Scan a paragraph of a text box story, where proofing marks stay in place
+/// too. Body paragraphs with such marks take the edit that keeps their text
+/// element unchanged.
+fn scan_story_text_owner(xml: &[u8]) -> std::result::Result<TextOwner, Refusal> {
+    scan_text_owner_with_policy(xml, b"p", ParagraphMarkers::BookmarksAndProofing)
 }
 
 fn scan_text_owner_with_policy(
@@ -11271,15 +11280,19 @@ fn scan_text_owner_with_policy(
                         continue;
                     }
                     if is_fragment_word_element(&namespace, &fragment_prefix)
-                        && !(matches!(markers, ParagraphMarkers::Bookmarks)
-                            && is_preserved_paragraph_marker(
-                                root_name,
-                                &namespace,
-                                element.name(),
-                                &fragment_prefix,
-                            ))
-                        && !(matches!(markers, ParagraphMarkers::Proofing)
-                            && element.local_name().as_ref() == b"proofErr")
+                        && !(matches!(
+                            markers,
+                            ParagraphMarkers::Bookmarks | ParagraphMarkers::BookmarksAndProofing
+                        ) && is_preserved_paragraph_marker(
+                            root_name,
+                            &namespace,
+                            element.name(),
+                            &fragment_prefix,
+                        ))
+                        && !(matches!(
+                            markers,
+                            ParagraphMarkers::Proofing | ParagraphMarkers::BookmarksAndProofing
+                        ) && element.local_name().as_ref() == b"proofErr")
                         && !(root_name == b"p"
                             && is_transaction_fragment_word_name(
                                 &namespace,
@@ -11377,7 +11390,7 @@ fn is_preserved_paragraph_marker(
         && is_fragment_word_element(namespace, fragment_prefix)
         && matches!(
             name.local_name().as_ref(),
-            b"bookmarkStart" | b"bookmarkEnd" | b"proofErr"
+            b"bookmarkStart" | b"bookmarkEnd"
         )
 }
 

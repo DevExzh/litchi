@@ -644,8 +644,11 @@ fn linked_data_bar_settings_are_bound_to_their_classic_rule() {
                 read.to_bytes().unwrap()
             );
             assert!(
-                read.set(&path, props! {Key::wire("axisPosition")=>"none"})
-                    .is_err()
+                read.set(
+                    &path,
+                    props! {Key::wire("axisPosition")=>"none",Key::wire("axisColor")=>"#DD2211"}
+                )
+                .is_err()
             );
         }
     }
