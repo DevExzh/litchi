@@ -176,6 +176,10 @@ impl Visual {
                     Part::Image
                 },
                 (Some(Part::Image), b"blip") if dml => Part::Blip,
+                (Some(Part::Image), b"stretch") if dml => {
+                    result.background.mode = Some("stretch");
+                    Part::Other
+                },
                 (Some(Part::Image), b"tile") if dml => {
                     let scale = |key: &[u8]| {
                         attr(&tag, key)
@@ -183,7 +187,7 @@ impl Visual {
                             .flatten()
                             .map_or(Some(100.), |s| lexical::percent_value_in(&s, 1000, 500_000))
                     };
-                    result.background.tiled = true;
+                    result.background.mode = Some("tile");
                     if let Some(x) = scale(b"sx")
                         && Some(x) == scale(b"sy")
                     {
@@ -207,7 +211,11 @@ impl Visual {
                 },
                 (Some(Part::ShapeProps | Part::BackgroundProps), b"solidFill") if dml => Part::Fill,
                 (Some(Part::Line), b"solidFill") if dml => Part::LineFill,
-                (Some(Part::ShapeProps | Part::BackgroundProps), b"noFill") if dml => {
+                (Some(Part::BackgroundProps), b"noFill") if dml => {
+                    result.fill = Some("noFill".into());
+                    Part::Other
+                },
+                (Some(Part::ShapeProps), b"noFill") if dml => {
                     result.fill = Some("none".into());
                     Part::Other
                 },

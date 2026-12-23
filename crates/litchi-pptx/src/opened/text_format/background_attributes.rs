@@ -54,6 +54,10 @@ pub(super) fn apply(
                     .scale
                     .map(|s| percent_lexical(i64::from(s) * 1000, strict));
                 let replacement = match mode {
+                    PictureStyle::Stretch if scale.is_none() && stretch.is_some() => {
+                        // Preserve fillRect offsets when only the opacity changes.
+                        return edits.apply(xml);
+                    },
                     PictureStyle::Stretch if scale.is_none() => {
                         format!(r#"<a:stretch xmlns:a="{drawing}"><a:fillRect/></a:stretch>"#)
                             .into_bytes()

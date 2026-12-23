@@ -87,7 +87,7 @@ impl Edit {
         }
         let value = change.paint.as_ref().unwrap_or(&SlideBackground::None);
         let supported = |color: &BackgroundColor| {
-            matches!(color, BackgroundColor::Scheme(_))
+            matches!(color, BackgroundColor::Scheme(s) if *s != litchi_drawingml::color::Scheme::Placeholder)
                 || matches!(color, BackgroundColor::Rgb(rgb) if rgb.alpha().is_none())
         };
         match value {

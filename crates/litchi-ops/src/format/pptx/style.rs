@@ -87,6 +87,11 @@ pub(super) fn gradient(text: &str) -> Option<LinearGradient> {
         } else {
             stop
         };
+        // A stop has no independent opacity in this vocabulary. A bare
+        // eight-digit token would otherwise be interpreted as ARGB.
+        if super::background::rgba(name).is_some() {
+            return None;
+        }
         colors.push(color(name)?);
     }
     if !positions.is_empty() && positions.len() != colors.len() {

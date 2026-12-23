@@ -1,0 +1,99 @@
+//! Background overrides and replay of existing slides.
+use super::*;
+use litchi_ops::BatchMode;
+
+const PATH: &str = "/slide[1]";
+
+fn blank() -> File {
+    litchi_ops::create(litchi_core::FileFormat::Pptx).unwrap()
+}
+
+fn with_fill(fill: &str) -> Vec<u8> {
+    let deck = blank()
+        .add(
+            "/",
+            NewNode::wire("slide").prop(Key::wire("layout"), "Blank"),
+        )
+        .unwrap()
+        .file;
+    edit_part(&deck.to_bytes().unwrap(), SLIDE, |xml| {
+        replace(
+            xml,
+            "<p:spTree",
+            &format!("<p:bg><p:bgPr>{fill}<a:effectLst/></p:bgPr></p:bg><p:spTree"),
+        )
+    })
+}
+
+#[test]
+fn no_fill_is_distinct_from_inheritance() {
+    let bytes = with_fill("<a:noFill/>");
+    assert_reapply(&bytes, PATH, "background");
+    for file in owners(&bytes) {
+        assert_eq!(value(&file, PATH, "background").as_deref(), Some("noFill"));
+        let dump = file.dump().unwrap();
+        assert_eq!(dump.warnings().len(), 1);
+        blank().batch(dump.items(), BatchMode::Atomic).unwrap();
+        let inherited = file
+            .set(PATH, props! {Key::wire("background")=>"none"})
+            .unwrap();
+        assert!(!slide_xml(&inherited).contains("<p:bg>"));
+        assert_eq!(value(&inherited, PATH, "background"), None);
+    }
+}
+
+#[test]
+fn stretched_image_keeps_offsets() {
+    let rect = r#"<a:fillRect l="12000" t="3000"/>"#;
+    let bytes = with_fill(&format!(
+        "<a:blipFill><a:blip/><a:stretch>{rect}</a:stretch></a:blipFill>"
+    ));
+    assert_reapply(&bytes, PATH, "background.mode");
+    for file in owners(&bytes) {
+        assert_eq!(
+            value(&file, PATH, "background.mode").as_deref(),
+            Some("stretch")
+        );
+        let changed = file
+            .set(
+                PATH,
+                props! {Key::wire("background.mode")=>"stretch",Key::wire("background.alpha")=>30},
+            )
+            .unwrap();
+        assert!(slide_xml(&changed).contains(rect));
+        assert_eq!(
+            value(&changed, PATH, "background.alpha").as_deref(),
+            Some("30")
+        );
+    }
+}
+
+#[test]
+fn unrepresentable_colors_are_refused() {
+    let bytes = fixture(SHAPES);
+    let file = open_bytes(bytes.clone()).unwrap();
+    for (path, key) in [
+        (PATH, "background"),
+        (SHAPE, "gradient"),
+        (SHAPE, "lineGradient"),
+    ] {
+        for input in [
+            "FF000080-0000FF-45",
+            "linear;#FF000080;0000FF;45",
+            "80FF0000-0000FF",
+            "FF000080@0,FF0000@100,angle=40deg",
+        ] {
+            assert!(
+                file.set(path, props! {Key::wire(key)=>input}).is_err(),
+                "{key}={input}"
+            );
+        }
+    }
+    for input in ["phClr", "FF0000-phClr-45"] {
+        assert!(
+            file.set(PATH, props! {Key::wire("background")=>input})
+                .is_err()
+        );
+    }
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+}

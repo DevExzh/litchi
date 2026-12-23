@@ -6,11 +6,12 @@ use crate::{Code, Error, Result};
 use litchi_drawingml::chart::edit::formatting::Color;
 use litchi_pptx::backgrounds::{BackgroundColor, GradientStop, PictureStyle, SlideBackground};
 
-fn color(value: Color) -> BackgroundColor {
-    match value {
+fn color(value: Color) -> Option<BackgroundColor> {
+    Some(match value {
+        Color::Scheme(litchi_drawingml::color::Scheme::Placeholder) => return None,
         Color::Rgb(value) => BackgroundColor::Rgb(value.into()),
         Color::Scheme(value) => BackgroundColor::Scheme(value),
-    }
+    })
 }
 
 fn invalid() -> Error {
@@ -54,7 +55,7 @@ pub(super) fn paint(text: &str) -> Option<SlideBackground> {
         return Some(SlideBackground::None);
     }
     if let Some(c) = formatting::color(text) {
-        return Some(SlideBackground::solid(color(c)));
+        return Some(SlideBackground::solid(color(c)?));
     }
     let text = text.strip_prefix("gradient:").unwrap_or(text);
     let normalized;
@@ -76,7 +77,7 @@ pub(super) fn paint(text: &str) -> Option<SlideBackground> {
             .get(i)
             .copied()
             .unwrap_or((i * 100_000 / last) as u32);
-        stops.push(GradientStop::new(f64::from(pos) / 100_000., color(c)).ok()?);
+        stops.push(GradientStop::new(f64::from(pos) / 100_000., color(c)?).ok()?);
     }
     SlideBackground::linear_gradient(f64::from(angle), stops).ok()
 }
@@ -136,7 +137,7 @@ pub(super) fn rgba(text: &str) -> Option<(&str, u32)> {
 pub(super) struct Background {
     pub(super) direct: bool,
     pub(super) paint: Option<String>,
-    pub(super) tiled: bool,
+    pub(super) mode: Option<&'static str>,
     pub(super) scale: Option<i64>,
     pub(super) alpha: Option<i64>,
 }
@@ -161,9 +162,7 @@ impl Background {
         use crate::node::Value;
         match index {
             0 => Some(Value::Text(std::borrow::Cow::Owned(self.paint.clone()?))),
-            1 => self
-                .tiled
-                .then_some(Value::Text(std::borrow::Cow::Borrowed("tile"))),
+            1 => Some(Value::Text(std::borrow::Cow::Borrowed(self.mode?))),
             2 => self.scale.map(Value::Int),
             3 => self.alpha.map(Value::Int),
             _ => None,
