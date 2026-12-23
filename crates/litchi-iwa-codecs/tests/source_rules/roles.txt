@@ -96,6 +96,13 @@ src/drawable/shape_style.rs raw
 src/drawable/shape_style/native.rs raw
 src/drawable/shape_style/tests.rs test
 src/keynote/document.rs lazy buffa_keynote_document_generated
+src/keynote/media.rs lazy buffa_data_reference_generated
+src/keynote/media_lifecycle.rs lazy buffa_keynote_media_lifecycle_generated
+src/keynote/media_lifecycle/node_cache.rs lazy buffa_keynote_media_lifecycle_generated
+src/keynote/media_lifecycle/node_cache/tests.rs test
+src/keynote/media_lifecycle/tests.rs test
+src/keynote/media_properties.rs lazy buffa_keynote_media_properties_generated
+src/keynote/media_properties/tests/group_depth.rs raw
 src/keynote/mod.rs structural
 src/keynote/movie_caption.rs lazy buffa_keynote_movie_caption_generated
 src/keynote/movie_geometry.rs lazy buffa_keynote_movie_geometry_generated

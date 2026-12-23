@@ -4,6 +4,15 @@
 pub mod document;
 
 #[doc(hidden)]
+pub mod media;
+
+#[doc(hidden)]
+pub mod media_lifecycle;
+
+#[doc(hidden)]
+pub mod media_properties;
+
+#[doc(hidden)]
 pub mod movie_caption;
 
 #[doc(hidden)]

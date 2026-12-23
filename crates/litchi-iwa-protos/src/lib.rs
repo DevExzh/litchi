@@ -100,13 +100,12 @@ mod buffa_archive_header_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the nested Keynote movie
-/// `TSP.DataReference` envelope.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_data_reference_generated {
+pub mod buffa_data_reference_generated {
     #![allow(
         unreachable_pub,
-        reason = "The Buffa sidecar is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
@@ -375,21 +374,21 @@ pub mod buffa_keynote_media_properties_generated {
     ));
 }
 
-/// Private scalar Buffa views for bounded media lifecycle wire parity.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_media_lifecycle_generated {
+pub mod buffa_keynote_media_lifecycle_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
         clippy::all,
-        reason = "Buffa generated views are private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -1382,11 +1381,6 @@ pub mod text_storage_codec;
 #[doc(hidden)]
 pub mod group_node_category_codec;
 
-/// Internal strict source-preserving Keynote MovieArchive drawable-properties
-/// projection. Generated Buffa values remain private to this crate.
-#[doc(hidden)]
-pub mod keynote_media_properties_codec;
-
 /// Internal bounded Buffa authoring for fresh Keynote audio/movie archives.
 /// Generated projection types remain private to this crate.
 #[doc(hidden)]
@@ -1401,16 +1395,6 @@ pub mod keynote_shape_creation_codec;
 /// Generated projection types remain private to this crate.
 #[doc(hidden)]
 pub mod keynote_build_creation_codec;
-
-/// Internal strict Keynote movie-media data-reference projection. Generated
-/// values remain private and caller-owned source bytes remain authoritative.
-#[doc(hidden)]
-pub mod keynote_media_codec;
-
-/// Internal bounded Keynote media lifecycle wire operations. Generated views
-/// remain private; callers retain the exact source and graph ownership.
-#[doc(hidden)]
-pub mod keynote_media_lifecycle_codec;
 
 /// Internal Numbers TableInfo model-reference projection implemented by a
 /// private strict Buffa lazy-view sidecar. Generated types remain inaccessible

@@ -3,7 +3,7 @@ use super::{
     decode_slide_node_build_cache_with_report, prepare_slide_node_build_cache_rewrite,
     rewrite_slide_node_build_cache_for_event_count, rewrite_slide_node_build_cache_with_report,
 };
-use crate::keynote_media_lifecycle_codec::{DecodeLimit, DecodeOptions};
+use crate::keynote::media_lifecycle::{DecodeLimit, DecodeOptions};
 
 fn varint(mut value: u64) -> Vec<u8> {
     let mut encoded = Vec::new();

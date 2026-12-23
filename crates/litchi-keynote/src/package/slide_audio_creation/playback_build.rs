@@ -7,11 +7,11 @@
 
 use std::mem::size_of;
 
+use litchi_iwa_codecs::keynote::media_lifecycle as lifecycle_codec;
+use litchi_iwa_codecs::keynote::media_lifecycle::node_cache;
 use litchi_iwa_common::WireLimits;
 use litchi_iwa_core::{ArchiveObject, LimitKind, RawMessage};
 use litchi_iwa_protos::keynote_build_creation_codec as build_codec;
-use litchi_iwa_protos::keynote_media_lifecycle_codec as lifecycle_codec;
-use litchi_iwa_protos::keynote_media_lifecycle_codec::node_cache;
 
 use super::{CreationBudget, CreationContext, CreationIds};
 use crate::slide::audio::creation::{

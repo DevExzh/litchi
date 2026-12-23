@@ -4,7 +4,7 @@
 //! seam intentionally projects only the six scalar cache fields touched by
 //! the native media duplicate/remove transaction.  The handwritten parser
 //! remains authoritative for framing, duplicate detection, canonical values,
-//! and unknown spans; the private Buffa view is a bounded parity check.
+//! and unknown spans; the hidden Buffa view is a bounded parity check.
 
 use core::convert::TryFrom;
 
@@ -14,7 +14,7 @@ use super::{
     rewrite_report, validate_input, varint_field_size,
 };
 
-use super::projection;
+use litchi_iwa_protos::buffa_keynote_media_lifecycle_generated::LitchiIwaProjection as projection;
 
 const BUILD_EVENT_COUNT_FIELD: u32 = 15;
 const BUILD_EVENT_COUNT_CACHE_VERSION_FIELD: u32 = 26;
@@ -679,5 +679,4 @@ fn emit_cache_values(
 }
 
 #[cfg(test)]
-#[path = "node_cache_tests.rs"]
 mod tests;

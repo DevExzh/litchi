@@ -40,12 +40,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed={BUFFA_PROJECTION_DIRECTORY}");
     println!("cargo:rerun-if-changed=src/archive_codec.rs");
     println!("cargo:rerun-if-changed=src/group_node_category_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_media_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_media_creation_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_shape_creation_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_build_creation_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_media_lifecycle_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_media_lifecycle_codec/node_cache.rs");
     println!("cargo:rerun-if-changed=src/numbers_names_codec.rs");
     println!("cargo:rerun-if-changed=src/table_model_discovery_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_sheet_order_codec.rs");
@@ -78,7 +75,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/pages_body_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_media_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_movie_caption_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_media_properties_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_footnote_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_footnote_marker_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_footnote_graph_codec.rs");
@@ -2350,21 +2346,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_group_node_category_generated {",
         ),
         (
-            "src/keynote_media_properties_codec.rs",
-            "crate::buffa_keynote_media_properties_generated::",
-            "mod buffa_keynote_media_properties_generated {",
-        ),
-        (
-            "src/keynote_media_codec.rs",
-            "crate::buffa_data_reference_generated::LitchiIwaDataReferenceProjection::",
-            "mod buffa_data_reference_generated {",
-        ),
-        (
-            "src/keynote_media_lifecycle_codec.rs",
-            "crate::buffa_keynote_media_lifecycle_generated::",
-            "mod buffa_keynote_media_lifecycle_generated {",
-        ),
-        (
             "src/numbers_names_codec.rs",
             "crate::buffa_numbers_names_generated::",
             "mod buffa_numbers_names_generated {",
@@ -2611,13 +2592,7 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
 
     let lib = fs::read_to_string("src/lib.rs")?;
     for (path, generated_marker, private_module_marker) in CODECS {
-        let mut source = fs::read_to_string(path)?;
-        if *path == "src/keynote_media_lifecycle_codec.rs" {
-            source.push('\n');
-            source.push_str(&fs::read_to_string(
-                "src/keynote_media_lifecycle_codec/node_cache.rs",
-            )?);
-        }
+        let source = fs::read_to_string(path)?;
         // Some codecs have cfg(test) allocation probes near their imports;
         // the shared source slicer removes every test-only item without
         // truncating production at the first such probe.
@@ -3855,39 +3830,25 @@ required DrawableArchive super = 1;
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let codec = fs::read_to_string("src/keynote_media_properties_codec.rs")?;
-    let production = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
-    let owned_routes = [
-        "pub fn decode_movie_properties",
-        "pub fn prepare_movie_properties_rewrite",
-        "pub fn rewrite_movie_properties",
-    ];
     if proto_field(movie, "required .TSD.DrawableArchive super = 1;") != 1
         || !canonical_drawable_fields
             .iter()
             .all(|field| proto_field(drawable, field) == 1)
         || normalize(&projection) != normalize(PROJECTION_SCHEMA)
         || projection.len() > 1024
-        || !owned_routes.iter().all(|route| production.contains(route))
-        || !has_expected_module_declaration(&lib, "mod buffa_keynote_media_properties_generated {")
+        || lib
+            .matches("#[doc(hidden)]\npub mod buffa_keynote_media_properties_generated {")
+            .count()
+            != 1
         || lib
             .matches(
                 "\"/buffa-keynote-media-properties/iwa_keynote_media_properties_buffa_protos.rs\"",
             )
             .count()
             != 1
-        || [
-            "prost",
-            "to_owned_message",
-            "encode_to_vec",
-            "try_encode",
-            ".encode(",
-        ]
-        .iter()
-        .any(|forbidden| production.contains(forbidden))
     {
-        return Err("derived Keynote media-properties projection/router drifted from canonical TSD MovieArchive drawable fields or introduced generated production encoding".into());
+        return Err("derived Keynote media-properties projection drifted from canonical TSD MovieArchive drawable fields or lost its hidden module".into());
     }
     Ok(())
 }

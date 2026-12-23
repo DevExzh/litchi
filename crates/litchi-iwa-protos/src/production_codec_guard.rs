@@ -14,15 +14,6 @@ mod tests {
             "group_node_category",
             include_str!("group_node_category_codec.rs"),
         ),
-        ("keynote_media", include_str!("keynote_media_codec.rs")),
-        (
-            "keynote_media_lifecycle",
-            include_str!("keynote_media_lifecycle_codec.rs"),
-        ),
-        (
-            "keynote_media_lifecycle_node_cache",
-            include_str!("keynote_media_lifecycle_codec/node_cache.rs"),
-        ),
         ("numbers_names", include_str!("numbers_names_codec.rs")),
         (
             "numbers_sheet_order",
@@ -513,9 +504,6 @@ mod oracle {
         let build_script = include_str!("../build.rs");
         for (name, _) in FOCUSED_CODECS {
             let source_path = match *name {
-                "keynote_media_lifecycle_node_cache" => {
-                    "keynote_media_lifecycle_codec/node_cache.rs".to_owned()
-                },
                 "numbers_table_cell_dependency_inbound" => {
                     "numbers_table_cell_dependency_codec/inbound.rs".to_owned()
                 },

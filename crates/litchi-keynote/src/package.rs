@@ -99,6 +99,7 @@ use std::time::Duration;
 
 use litchi_iwa_archive::{ComponentCatalog, Limits as ArchiveLimits, SourceCatalog};
 use litchi_iwa_codecs::keynote::document as keynote_document_codec;
+use litchi_iwa_codecs::keynote::media as keynote_media_codec;
 use litchi_iwa_codecs::keynote::placeholder_text as keynote_placeholder_text_codec;
 use litchi_iwa_codecs::keynote::show as keynote_show_codec;
 #[cfg(test)]
@@ -111,7 +112,6 @@ use litchi_iwa_common::{
 };
 use litchi_iwa_core::{ArchiveObject, RawMessage};
 use litchi_iwa_detect::{Format, PreparedSource};
-use litchi_iwa_protos::keynote_media_codec;
 use litchi_iwa_text::storage::Storage;
 use litchi_iwa_text_wire::{
     DEFAULT_MAX_FIELDS as DEFAULT_MAX_TEXT_FIELDS,

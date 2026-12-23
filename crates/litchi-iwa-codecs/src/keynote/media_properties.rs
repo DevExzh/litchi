@@ -5,14 +5,14 @@
 //! `TSD.MovieArchive.super` -> `TSD.DrawableArchive.{hyperlink,locked,
 //! aspect_ratio_locked,accessibility_description}`. The surrounding movie
 //! graph, geometry, references, and every unknown field remain caller-owned
-//! bytes. A private Buffa lazy view cross-checks the selected fields after the
+//! bytes. A hidden Buffa lazy view cross-checks the selected fields after the
 //! strict scanner has established canonical wire and resource limits.
 
 use std::{fmt, mem::size_of};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_keynote_media_properties_generated::LitchiIwaKeynoteMoviePropertiesProjection as projection;
+use litchi_iwa_protos::buffa_keynote_media_properties_generated::LitchiIwaKeynoteMoviePropertiesProjection as projection;
 
 const MOVIE_SUPER_FIELD: u32 = 1;
 const DRAWABLE_HYPERLINK_FIELD: u32 = 4;

@@ -4,7 +4,7 @@
 //! `KN.BuildChunkArchive` messages are larger than the small graph needed by a
 //! media duplicate/remove transaction.  This module deliberately projects only
 //! the reference and UUID edges used by that transaction.  A strict handwritten
-//! pass still walks every field (including unknown groups), while a private
+//! pass still walks every field (including unknown groups), while a hidden
 //! Buffa lazy view cross-checks the selected fields without materialising a
 //! generated repeated collection.  The input bytes remain the preservation
 //! authority: rewrites copy every untouched field span verbatim and replace
@@ -19,7 +19,7 @@ use core::{fmt, mem::size_of};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_keynote_media_lifecycle_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_keynote_media_lifecycle_generated::LitchiIwaProjection as projection;
 
 /// Bounded lazy scalar seam for the native `KN.SlideNodeArchive` build cache.
 #[doc(hidden)]
@@ -2849,5 +2849,4 @@ fn rewrite_report(
 }
 
 #[cfg(test)]
-#[path = "keynote_media_lifecycle_codec_tests.rs"]
 mod tests;

@@ -3,14 +3,14 @@
 //! A movie keeps its video and poster assets in small nested data-reference
 //! messages.  This codec validates that selected message without decoding the
 //! surrounding `TSD.MovieArchive`, then cross-checks the scalar through the
-//! private Buffa lazy view.  The caller-owned source slice remains the only
+//! hidden Buffa lazy view.  The caller-owned source slice remains the only
 //! preservation representation; this module never re-encodes it.
 
 use core::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_data_reference_generated::LitchiIwaDataReferenceProjection::DataReferenceLazyView;
+use litchi_iwa_protos::buffa_data_reference_generated::LitchiIwaDataReferenceProjection::DataReferenceLazyView;
 
 const MAX_RECURSION_LIMIT: u32 = 64;
 const MAX_FIELD_NUMBER: u32 = 0x1fff_ffff;
@@ -514,7 +514,7 @@ mod tests {
 
     #[test]
     fn generated_data_reference_fixture_matches_lazy_message_shape() {
-        let source = crate::buffa_data_reference_generated::LitchiIwaDataReferenceProjection::DataReference {
+        let source = litchi_iwa_protos::buffa_data_reference_generated::LitchiIwaDataReferenceProjection::DataReference {
             identifier: 9,
         }
         .try_encode_to_vec()

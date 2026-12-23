@@ -156,3 +156,25 @@ fn movie_geometry_routing_and_encoding() {
         &["prost", "try_encode", ".encode("],
     );
 }
+
+#[test]
+fn media_routing_and_encoding() {
+    check_codec(
+        "keynote/media",
+        &["litchi_iwa_protos::buffa_data_reference_generated::LitchiIwaDataReferenceProjection::"],
+        &[],
+    );
+}
+
+#[test]
+fn media_properties_routing_and_encoding() {
+    check_codec(
+        "keynote/media_properties",
+        &[
+            "pub fn decode_movie_properties<'source>(",
+            "pub fn prepare_movie_properties_rewrite",
+            "pub fn rewrite_movie_properties(",
+        ],
+        &["prost", "try_encode", ".encode("],
+    );
+}
