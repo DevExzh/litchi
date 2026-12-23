@@ -31,6 +31,7 @@ mod criteria;
 mod criteria_aggs;
 mod database;
 mod date_time;
+mod depth;
 mod dispatch;
 mod engineering;
 mod financial;
@@ -253,6 +254,7 @@ pub(crate) fn evaluate_expression(
     current_sheet: &str,
     expr: &Expr,
 ) -> Result<CellValue> {
+    let _frame = depth::Frame::enter(expr)?;
     let value = match expr {
         Expr::Literal(v) => v.clone(),
         Expr::Reference { sheet, row, col } => {
