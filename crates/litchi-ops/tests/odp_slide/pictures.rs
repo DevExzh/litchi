@@ -114,7 +114,11 @@ fn crop_edges_are_source_lengths_and_update_independently() {
         let first = file
             .add(
                 FIRST,
-                picture(PNG).prop(Key::wire("crop"), "1cm,2cm,3cm,4cm"),
+                picture(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../test-data/images/jpg/abstract1.jpg"
+                ))
+                .prop(Key::wire("crop"), "1cm,2cm,3cm,4cm"),
             )
             .unwrap()
             .file;
@@ -215,7 +219,8 @@ fn new_frame_binds_its_geometry_in_minimal_slides() {
             .unwrap()
             .file;
         check(&added, PATH, "alt", "Logo");
-        check(&added, PATH, "width", "5.08cm");
+        check(&added, PATH, "width", "3pt");
+        check(&added, PATH, "height", "2.25pt");
         let moved = added.set(PATH, props! {Key::wire("x")=>"2cm"}).unwrap();
         check(&moved, PATH, "x", "2cm");
     }
@@ -257,5 +262,54 @@ fn complete_images_may_have_trailers_and_large_dimensions() {
         let error = file.add(FIRST, picture(&source)).unwrap_err();
         assert_eq!(error.code(), litchi_ops::Code::LimitExceeded);
         assert_eq!(error.property_wire(), Some("src"));
+    }
+}
+
+#[test]
+fn crop_must_leave_source_pixels_even_in_a_resized_frame() {
+    for file in presentations(FLAT) {
+        let source = picture(PNG).prop(Key::wire("width"), "8cm");
+        let mut pic = file.add(FIRST, source.clone()).unwrap().file;
+        check(&pic, PATH, "height", "6cm");
+        for (key, bad) in [
+            ("CrOp", "1.5pt"),
+            ("crop.Top", "2.25pt"),
+            ("cropRight", "3pt"),
+        ] {
+            let error = file
+                .add(FIRST, source.clone().prop(Key::wire(key), bad))
+                .unwrap_err();
+            assert_eq!(error.code(), litchi_ops::Code::InvalidValue);
+            assert_eq!(error.property_wire(), Some(key));
+            let error = pic.set(PATH, props! {Key::wire(key)=>bad}).unwrap_err();
+            assert_eq!(error.code(), litchi_ops::Code::InvalidValue);
+            assert_eq!(error.property_wire(), Some(key));
+        }
+        pic = pic
+            .set(PATH, props! {Key::wire("crop.left")=>"1pt"})
+            .unwrap();
+        assert!(
+            pic.set(PATH, props! {Key::wire("cropRight")=>"2pt"})
+                .is_err()
+        );
+        for reverse in [true, false] {
+            let changed = if reverse {
+                pic.set(
+                    PATH,
+                    props! {Key::wire("cropLeft")=>"-1pt",Key::wire("cropRight")=>"3pt"},
+                )
+            } else {
+                pic.set(
+                    PATH,
+                    props! {Key::wire("cropRight")=>"3pt",Key::wire("cropLeft")=>"-1pt"},
+                )
+            }
+            .unwrap();
+            check(&changed, PATH, "crop", "-1pt,0cm,3pt,0cm");
+            let same = changed
+                .set(PATH, props! {Key::wire("crop")=>"-1pt,0cm,3pt,0cm"})
+                .unwrap();
+            assert_eq!(same.to_bytes().unwrap(), changed.to_bytes().unwrap());
+        }
     }
 }

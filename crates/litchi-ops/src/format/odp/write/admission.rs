@@ -412,6 +412,15 @@ pub(super) fn admit(
         let before = values.graphic.len();
         crop.apply(target, &mut values.graphic)
             .map_err(|e| e.with_format(FileFormat::Odp).with_property_wire(key))?;
+        if target.is_none() {
+            values.crop_key = Some(key.to_owned());
+        } else if values.graphic.len() != before
+            && let Some(node) = target
+            && let Some(extent) = super::super::picture::size::existing(node)
+        {
+            super::super::picture::size::validate(&values.graphic, extent)
+                .map_err(|e| e.with_format(FileFormat::Odp).with_property_wire(key))?;
+        }
         if values.graphic.len() != before
             && let Some(node) = target
             && let Some(object) = node.object()

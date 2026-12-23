@@ -1,4 +1,6 @@
 //! Picture style and click targets, independent of the image payload.
+pub(super) mod size;
+
 use super::{Odp, registry::CROP_START};
 use crate::node::Value;
 use litchi_odp::scene::{Object, parts::shape_click};

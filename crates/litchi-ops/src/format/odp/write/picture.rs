@@ -1,5 +1,5 @@
 //! Add image frames to the current slide without replacing other slide content.
-use super::super::registry::{Setter, property_entry};
+use super::super::picture::size;
 use super::{
     Kind, Node, Odp, Placement, Position, SemanticLimits, WriteCommit, admit, check_snapshot,
     finish, leaf_error, object_kind, owned_path,
@@ -87,20 +87,7 @@ pub(super) fn add(
     let src = values.src.ok_or_else(|| {
         Error::new(Code::MissingProperty, "a picture needs a src").with_property_wire("src")
     })?;
-    if !values.graphic.is_empty()
-        && !file.scene()?.can_write_clip()
-        && let Some((key, _)) = node.props().iter().find(|(key, _)| {
-            property_entry(Kind::Picture, key.as_str()).is_ok_and(|(_, entry)| {
-                matches!(
-                    entry.access,
-                    crate::registry::Access::SetAndAdd(Setter::Crop(_))
-                )
-            })
-        })
-    {
-        return Err(super::admission::style_refusal().with_property_wire(key.as_str()));
-    }
-    let (bytes, format, _size) = payload(&src, limits.max_staged_bytes()).map_err(|error| {
+    let (bytes, format, pixels) = payload(&src, limits.max_staged_bytes()).map_err(|error| {
         let key = node
             .props()
             .iter()
@@ -108,6 +95,13 @@ pub(super) fn add(
             .map_or("src", |(key, _)| key.as_str());
         error.with_property_wire(key)
     })?;
+    let extent = size::natural(&bytes, pixels);
+    if let Some(key) = values.crop_key {
+        if !file.scene()?.can_write_clip() {
+            return Err(super::admission::style_refusal().with_property_wire(key));
+        }
+        size::validate(&values.graphic, extent).map_err(|e| e.with_property_wire(key))?;
+    }
     let package = file.package()?;
     check_snapshot(package, limits)?;
     let mut edit = package.edit().map_err(leaf_error)?;
@@ -116,14 +110,7 @@ pub(super) fn add(
     } else {
         embed(package, bytes, format)?
     };
-    // Default to a two-inch square at the slide origin.
-    let [x, y, width, height] = values.geometry;
-    let geometry = [
-        x.unwrap_or_else(|| "0cm".into()),
-        y.unwrap_or_else(|| "0cm".into()),
-        width.unwrap_or_else(|| "5.08cm".into()),
-        height.unwrap_or_else(|| "5.08cm".into()),
-    ];
+    let geometry = size::geometry(values.geometry, extent);
     let change = Change::InsertPicture {
         page,
         name: values.name,

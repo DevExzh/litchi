@@ -9,6 +9,7 @@
 //! vocabularies of ODF use them without ambiguity there.
 
 mod click;
+mod picture;
 pub(crate) use click::wrapper_ranges;
 pub use click::{Click, shape_click};
 

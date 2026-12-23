@@ -86,6 +86,7 @@ struct Values {
     name: Option<String>,
     alt: Option<String>,
     src: Option<String>,
+    crop_key: Option<String>,
     link: Option<String>,
     page: litchi_odp::scene::PageSettings,
     geometry: [Option<String>; 4],

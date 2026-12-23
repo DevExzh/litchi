@@ -1,0 +1,67 @@
+//! Locate the primary source used to size an image crop.
+use crate::scene::{Object, Scene};
+use litchi_odf_common::namespace::{DRAWNS, OFFICENS};
+use quick_xml::{
+    NsReader,
+    events::Event,
+    name::{Namespace, PrefixDeclaration, ResolveResult},
+};
+
+impl crate::Package {
+    /// Read a bounded prefix of an embedded image. Never follow a link.
+    #[doc(hidden)]
+    pub fn picture_prefix<'a>(&self, href: &str, buffer: &'a mut [u8]) -> Option<&'a [u8]> {
+        let path = litchi_odf_common::package::resolve_package_path(href).ok()?;
+        self.owned_package().member_prefix(&path, buffer)
+    }
+}
+
+impl Scene {
+    /// Text following the first image's inline data start tag. Consumers
+    /// can stop after the header, before scanning a large base64 payload.
+    #[doc(hidden)]
+    pub fn inline_picture<'a>(&self, xml: &'a str, object: &Object) -> Option<&'a [u8]> {
+        let mut reader = NsReader::from_str(xml.get(object.range())?);
+        for (prefix, uri) in [
+            (&self.prefixes.draw, DRAWNS),
+            (&self.prefixes.office, OFFICENS),
+        ] {
+            if let Some(p) = prefix {
+                reader
+                    .resolver_mut()
+                    .add(
+                        PrefixDeclaration::Named(p.as_bytes()),
+                        Namespace(uri.as_bytes()),
+                    )
+                    .ok()?;
+            }
+        }
+        let mut depth = 0usize;
+        let mut image = false;
+        loop {
+            let (ns, event) = reader.read_resolved_event().ok()?;
+            match event {
+                Event::Start(tag) => {
+                    if depth == 1
+                        && tag.local_name().as_ref() == b"image"
+                        && matches!(ns, ResolveResult::Bound(n) if n.as_ref()==DRAWNS.as_bytes())
+                    {
+                        image = true;
+                    }
+                    if image
+                        && depth == 2
+                        && tag.local_name().as_ref() == b"binary-data"
+                        && matches!(ns, ResolveResult::Bound(n) if n.as_ref()==OFFICENS.as_bytes())
+                    {
+                        return Some(reader.get_ref());
+                    }
+                    depth += 1;
+                },
+                Event::End(_) if image && depth == 2 => return None,
+                Event::End(_) => depth = depth.checked_sub(1)?,
+                Event::Eof => return None,
+                _ => {},
+            }
+        }
+    }
+}
