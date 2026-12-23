@@ -329,8 +329,16 @@ impl Docx {
                 // Read back through the same catalog and property mapping as get.
                 let actual = super::props(commit.file(), value)?;
                 for assignment in admit(&NOTE_REGISTRY, Operation::Set, props)? {
+                    // The general font getter projects the Latin slot.
+                    if assignment.entry.spec.name == "font"
+                        && props
+                            .iter()
+                            .any(|(k, _)| k.eq_ignore_ascii_case("font.latin"))
+                    {
+                        continue;
+                    }
                     stage(&assignment, Operation::Set, |setter, expected| {
-                        if matches!(setter, PartSetter::Text) {
+                        if matches!(setter, PartSetter::Text | PartSetter::Paragraph(_)) {
                             return Ok(());
                         }
                         let index = super::index_of(super::NOTE_PROPS, assignment.entry.spec.name);
@@ -422,42 +430,14 @@ impl Docx {
                     .map(litchi_docx::footnote::Note::id)
                     .ok_or_else(|| error(Code::PathNotFound, "the note is gone"))?;
                 let current = super::text(self, value)?;
-                let mut run = direct::Run::default();
-                for assignment in admit(&NOTE_REGISTRY, Operation::Set, props)? {
-                    let text = stage(&assignment, Operation::Set, |setter, value| {
-                        let PartSetter::Run(setter) = setter else {
-                            return Ok(Some(text_of(value).unwrap_or_default()));
-                        };
-                        if let Some(Scalar::Length(length)) = value
-                            && length.emu() % 6350 != 0
-                        {
-                            return Err(error(
-                                Code::InvalidValue,
-                                "note font sizes require whole half points",
-                            ));
-                        }
-                        setter.apply_run(&mut run, value)?;
-                        Ok(None)
-                    })?;
-                    // Writing a note's own text back is an exact no-op.
-                    if let Some(text) = text
-                        && current.as_deref() != Some(text.as_str())
-                    {
-                        eager.set_note_text(kind, id, &text).map_err(Error::from)?;
-                    }
+                let assignments = admit(&NOTE_REGISTRY, Operation::Set, props)?;
+                let (text, change) = note::prepare(&assignments, Operation::Set)?;
+                if let Some(text) = text
+                    && current.as_deref() != Some(text.as_str())
+                {
+                    eager.set_note_text(kind, id, &text).map_err(Error::from)?;
                 }
-                if run != direct::Run::default() {
-                    let mut change = litchi_docx::document::NoteFormat::default();
-                    change.bold = run.bold;
-                    change.italic = run.italic;
-                    change.size = run.size;
-                    change.font = run.fonts.and_then(|fonts| fonts.ascii);
-                    change.color = run.color;
-                    change.underline = run.underline.map(|line| line.style);
-                    eager
-                        .format_note(kind, id, &change)
-                        .map_err(note_format_error)?;
-                }
+                note::apply(eager, kind, id, &change)?;
                 Ok(())
             },
             PartValue::Styles | PartValue::Numbering | PartValue::Notes(_) => Err(error(
@@ -1439,15 +1419,7 @@ impl Docx {
             NoteKind::Endnote
         };
         let assignments = admit(&NOTE_REGISTRY, Operation::Add, node.props())?;
-        let mut text = None;
-        for assignment in &assignments {
-            stage(assignment, Operation::Add, |setter, value| {
-                if setter == PartSetter::Text {
-                    text = Some(text_of(value).unwrap_or_default());
-                }
-                Ok(())
-            })?;
-        }
+        let (text, change) = note::prepare(&assignments, Operation::Add)?;
         let Some(text) = text else {
             return Err(error(Code::MissingProperty, "a new note needs its text")
                 .with_property_wire("text"));
@@ -1507,6 +1479,7 @@ impl Docx {
         let id = eager
             .add_note_at(note_kind, &paragraph, at, &NewNote::new(text))
             .map_err(Error::from)?;
+        note::apply(eager, note_kind, id, &change)?;
         let commit = edit.commit(self)?;
         let ordinal = super::notes(commit.file(), note_kind)?
             .iter()
@@ -1846,6 +1819,8 @@ fn new_abstract_num(
     }
     Ok(definition)
 }
+
+mod note;
 
 /// A typed refusal naming why note formatting does not admit the note.
 fn note_format_error(source: litchi_docx::document::Error) -> Error {

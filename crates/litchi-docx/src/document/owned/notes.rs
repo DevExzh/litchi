@@ -77,7 +77,7 @@ impl NoteKind {
         }
     }
 
-    fn relationship(self, strict: bool) -> &'static str {
+    pub(in crate::document) fn relationship(self, strict: bool) -> &'static str {
         match (self, strict) {
             (Self::Footnote, false) => litchi_opc::constants::relationship_type::FOOTNOTES,
             (Self::Endnote, false) => litchi_opc::constants::relationship_type::ENDNOTES,
