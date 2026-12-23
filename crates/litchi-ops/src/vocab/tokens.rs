@@ -288,6 +288,21 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `em`.
+    Em {
+        /// `none`
+        None => "none",
+        /// `dot`
+        Dot => "dot",
+        /// `comma`
+        Comma => "comma",
+        /// `circle`
+        Circle => "circle",
+        /// `underDot`
+        UnderDot => "underDot",
+    }
+}
+token_enum! {
     /// The values of `endnotePr.pos`.
     EndnotePosition {
         /// `sectEnd`
@@ -1976,6 +1991,7 @@ pub mod ruby {
 pub mod run {
     pub use super::Cap;
     pub use super::Direction;
+    pub use super::Em;
     pub use super::Highlight;
     pub use super::Hint;
     pub use super::Strike;
