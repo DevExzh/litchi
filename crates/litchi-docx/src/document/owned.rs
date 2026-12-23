@@ -66,6 +66,8 @@ pub struct ParagraphAppends<P = Package> {
     edit: Edit<P>,
     tail: transaction::ParagraphTail,
     published: Option<P>,
+    /// Counted at the first checked push.
+    bound: Option<transaction::AppendBound>,
 }
 
 impl<P: Clone> ParagraphAppends<P> {
@@ -74,8 +76,49 @@ impl<P: Clone> ParagraphAppends<P> {
     /// # Errors
     /// Returns a typed text, property or resource error without staging the paragraph.
     pub fn push(&mut self, paragraph: &super::NewParagraph) -> Result<Position> {
-        let position = self.tail.push(self.edit.inner_mut()?, paragraph)?;
+        let position = self
+            .tail
+            .push(self.edit.inner_mut()?, paragraph, None)?
+            .ok_or(transaction::Error::SemanticPrecondition)?;
         self.published = None;
+        self.bound = None;
+        Ok(position)
+    }
+
+    /// Append one paragraph if the document is certain to stay within the
+    /// default limits of the publication audit. `Ok(None)` stages nothing:
+    /// publish the paragraph on its own, so that a refusal names it.
+    ///
+    /// # Errors
+    /// Returns the errors of [`Self::push`].
+    pub fn try_push(&mut self, paragraph: &super::NewParagraph) -> Result<Option<Position>> {
+        let edit = self.edit.inner_mut()?;
+        let bound = self
+            .bound
+            .get_or_insert_with(|| transaction::AppendBound::new(edit, &self.tail));
+        let position = self.tail.push(edit, paragraph, Some(bound))?;
+        if position.is_some() {
+            self.published = None;
+        }
+        Ok(position)
+    }
+
+    /// Append one run to the last paragraph of this session and return its
+    /// position among that paragraph's direct runs. `Ok(None)` stages nothing,
+    /// as in [`Self::try_push`].
+    ///
+    /// # Errors
+    /// Returns a typed text, property or resource error without staging the
+    /// run, or a precondition error before the first paragraph.
+    pub fn try_push_run(&mut self, run: &super::NewRun) -> Result<Option<Position>> {
+        let edit = self.edit.inner_mut()?;
+        let bound = self
+            .bound
+            .get_or_insert_with(|| transaction::AppendBound::new(edit, &self.tail));
+        let position = self.tail.push_run(edit, run, Some(bound))?;
+        if position.is_some() {
+            self.published = None;
+        }
         Ok(position)
     }
 
@@ -118,7 +161,11 @@ impl ParagraphAppends<crate::source_backed::Package> {
         else {
             return Ok(None);
         };
-        let staged = self.tail.push(self.edit.inner_mut()?, paragraph)?;
+        let staged = self
+            .tail
+            .push(self.edit.inner_mut()?, paragraph, None)?
+            .ok_or(transaction::Error::SemanticPrecondition)?;
+        self.bound = None;
         debug_assert_eq!(staged, position);
         self.published = Some(next);
         Ok(Some(staged))
@@ -302,6 +349,7 @@ impl<P: Clone> Edit<P> {
             edit: self,
             tail,
             published: None,
+            bound: None,
         })
     }
 

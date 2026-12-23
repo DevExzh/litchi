@@ -248,6 +248,30 @@ fn sheet_xti(
     Ok(ixti)
 }
 
+/// Reuse or append a self-workbook link without changing any existing index.
+pub(crate) fn worksheet_link(
+    stream: &[u8],
+    sheet: usize,
+    limits: RawLimits,
+) -> Result<(u16, Option<Vec<u8>>)> {
+    let sheet =
+        u32::try_from(sheet).map_err(|_error| Error::InvalidFormat("invalid worksheet index"))?;
+    let mut splices = Vec::new();
+    let index = sheet_xti(
+        stream,
+        &records(stream, limits)?,
+        sheet,
+        &mut splices,
+        limits,
+    )?;
+    Ok((
+        index,
+        (!splices.is_empty())
+            .then(|| apply_splices(stream, splices))
+            .transpose()?,
+    ))
+}
+
 fn area_formula(ixti: u16, ranges: &[Range], raw_limits: RawLimits) -> Result<Vec<u8>> {
     let mut rgce = Vec::new();
     for (index, range) in ranges.iter().enumerate() {

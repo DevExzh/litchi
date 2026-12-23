@@ -2282,7 +2282,7 @@ fn paragraph_layout_and_mark_round_trip_independently_of_runs() {
         ("tabs", "90:invalid"),
         ("tabs", "720:end:bad"),
         ("markRPr.kern", "-1"),
-        ("markRPr.kern", "1639"),
+        ("markRPr.kern", "3277"),
         ("textAlignment", "left"),
     ] {
         let error = saved
@@ -2356,7 +2356,7 @@ fn paragraph_tabs_are_unique_sorted_and_clearable() {
                 path,
                 props! {
                     Key::wire("tabs") => "3000:decimal:dot,720,-180:clear",
-                    Key::wire("markRPr.kern") => 1638,
+                    Key::wire("markRPr.kern") => 3276,
                 },
             )
             .unwrap();
@@ -2391,7 +2391,7 @@ fn paragraph_tabs_are_unique_sorted_and_clearable() {
         assert!(!main_document_xml(&cleared).contains("<w:tabs"));
         assert_eq!(
             layout_value(&cleared, path, "markRPr.kern").as_deref(),
-            Some("1638")
+            Some("3276")
         );
     }
 }

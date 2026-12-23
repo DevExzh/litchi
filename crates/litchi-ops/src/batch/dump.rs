@@ -469,6 +469,20 @@ impl Out {
             if exclude.contains(&key) {
                 continue;
             }
+            // Emit just one spelling for each DOCX run or style property.
+            if self.format == FileFormat::Docx
+                && matches!(
+                    (element, key),
+                    (ElementKind::Run, "rtl" | "fill")
+                        | (ElementKind::Style, "bidi")
+                        | (
+                            ElementKind::Run | ElementKind::Style,
+                            "superscript" | "subscript"
+                        )
+                )
+            {
+                continue;
+            }
             // DOC views expose effective values after style inheritance.
             // Surface formatting that the batch has no assignment for.
             if self.format == FileFormat::Doc
@@ -523,7 +537,36 @@ impl Out {
                 Value::Number(value) => PropValue::Number(*value),
                 Value::List(items) => PropValue::List(Cow::Owned(items.to_vec())),
                 _ => {
-                    let text = prop.to_string();
+                    #[allow(unused_mut, reason = "only DOCX rewrites a value")]
+                    let mut text = prop.to_string();
+                    #[cfg(feature = "docx")]
+                    if self.format == FileFormat::Docx
+                        && key == "shading"
+                        && matches!(element, ElementKind::Run | ElementKind::Style)
+                    {
+                        use crate::format::docx::setters::character::{Replay, replay_shading};
+                        match replay_shading(&text) {
+                            Replay::Exact => {},
+                            Replay::Colors(colors) => {
+                                self.warnings.push(
+                                    Error::new(
+                                        Code::UnsupportedProperty,
+                                        format!(
+                                            "dump kept the shading colors of the {} at {} without their theme references",
+                                            node.kind(),
+                                            node.positional_path()
+                                        ),
+                                    )
+                                    .with_property_wire(key),
+                                );
+                                text = colors.to_owned();
+                            },
+                            Replay::Unwritable => {
+                                dropped.push(key);
+                                continue;
+                            },
+                        }
+                    }
                     // Producers can leave names empty. Omit the assignment so
                     // replay can keep the generated name.
                     if property.not_empty && text.is_empty() {
@@ -1770,11 +1813,19 @@ fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
 fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Result<()> {
     #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
     charts::warn_skipped(out, sheet, index);
-    #[cfg(feature = "xlsx")]
-    if sheet
-        .as_xlsx()
-        .is_some_and(|node| node.dump_omits_sparklines())
-    {
+    #[cfg(feature = "xlsb")]
+    let (xlsb_sparklines, xlsb_layout) = match sheet {
+        Node::Xlsb(node) => node.dump_omissions()?,
+        _ => (false, false),
+    };
+    #[cfg(any(feature = "xlsx", feature = "xlsb"))]
+    if match sheet {
+        #[cfg(feature = "xlsx")]
+        Node::Xlsx(node) => node.dump_omits_sparklines(),
+        #[cfg(feature = "xlsb")]
+        Node::Xlsb(_) => xlsb_sparklines,
+        _ => false,
+    } {
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
             format!("dump skipped sparklines on /sheet[{index}]"),
@@ -1789,9 +1840,7 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
         out.skip_sheet_format(index, skipped);
     }
     #[cfg(feature = "xlsb")]
-    if let Node::Xlsb(node) = sheet
-        && node.dump_omits_layout()?
-    {
+    if xlsb_layout {
         out.warnings.push(Error::new(
             Code::UnsupportedProperty,
             format!("dump skipped XLSB row and column layout on /sheet[{index}]"),
