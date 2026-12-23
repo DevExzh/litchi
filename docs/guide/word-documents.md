@@ -107,11 +107,27 @@ fn main() -> litchi::Result<()> {
 sections, styles, comments, hyperlinks and the other elements each format
 supports.
 
-On RTF paragraphs, `style` selects an existing paragraph style by name or
-number. Direct formatting is preserved. The Heading, Title and Subtitle styles
-Word normally writes cannot be applied yet because they use separate fonts
-for different scripts. With `--unsupported warn`, the CLI skips a style it
-cannot apply and keeps the other supported edits in the command.
+On RTF paragraphs, `style` selects an existing style by name or number.
+Heading, Title and Subtitle styles can supply separate fonts for each
+script, kerning and references to existing list numbering. Direct run
+formatting takes precedence. Styles that need an undefined list override,
+a character border, patterned character shading, underline color or
+character scaling cannot be applied. Document protection and paragraph
+boundaries inside a continuing group can also prevent the change.
+With `--unsupported warn` the CLI skips the style and keeps the other
+supported edits.
+
+On RTF runs, existing paragraph or character styles and the initial text
+of a new paragraph, use `font.latin` for both Latin slots or `font.ascii`
+and `font.hAnsi` separately. Use `font.ea` for East Asian text and
+`font.cs`, `size.cs`, `bold.cs` and `italic.cs` for complex scripts.
+`kern` is the threshold in half-points. The `lang.latin`, `lang.ea` and
+`lang.cs` properties take a Windows language tag such as `ja-JP` or a
+decimal language identifier. Style edits use fonts already in the file.
+The `font.asciiTheme`, `font.hAnsiTheme`, `font.eaTheme` and `font.csTheme`
+properties select existing theme fonts, for example `majorEastAsia`.
+A dump uses the concrete font names because the new file has its own
+font table.
 
 On DOCX paragraphs, `markRPr.bold`, `markRPr.size` and the other `markRPr.*`
 keys format the paragraph mark independently of the text runs. Use `tabs` to
