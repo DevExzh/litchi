@@ -264,19 +264,19 @@ impl SourceWorksheet {
         )
     }
 
-    /// Check the drawing relationships without reading the drawing itself.
-    pub fn has_chart_relationships(&self) -> Result<bool> {
-        use crate::chart::edit::{drawing_in, is_chart_relationship};
+    /// Inspect the drawing's relationships without loading the drawing or its images.
+    ///
+    /// # Errors
+    /// Returns an error on a source failure or an unresolved drawing.
+    pub fn drawing_links(&self) -> Result<crate::drawing::DrawingLinks> {
+        use crate::drawing::DrawingLinks;
         let package = &self.owner.package;
         package.check_execution()?;
-        let Some(uri) = drawing_in(package.part(&self.data.part_uri)?.rels())? else {
-            return Ok(false);
+        let sheet = package.part(&self.data.part_uri)?;
+        let Some(uri) = litchi_spreadsheet_drawing::objects::drawing_of(sheet.rels())? else {
+            return Ok(DrawingLinks::default());
         };
-        Ok(package
-            .part(&uri)?
-            .rels()
-            .iter()
-            .any(|r| is_chart_relationship(r.reltype())))
+        Ok(DrawingLinks::inspect(package.part(&uri)?.rels()))
     }
 
     /// Parse this worksheet's data-validation collections.

@@ -465,14 +465,7 @@ impl Node<'_> {
     /// Whether a dump of this worksheet leaves charts out.
     pub(crate) fn dump_omits_charts(&self) -> Result<bool> {
         match self.item() {
-            Item::Sheet(sheet) if sheet.handle.is_grid() => {
-                use super::node::SheetHandle;
-                let possible = match &sheet.handle {
-                    SheetHandle::Source { sheet } => sheet.has_chart_relationships()?,
-                    SheetHandle::Eager { sheet, .. } => sheet.has_chart_relationships()?,
-                };
-                Ok(possible && self.file().sheet_chart_count(sheet.position)? > 0)
-            },
+            Item::Sheet(sheet) => Ok(self.file().sheet_chart_count(sheet.position)? > 0),
             _ => Ok(false),
         }
     }

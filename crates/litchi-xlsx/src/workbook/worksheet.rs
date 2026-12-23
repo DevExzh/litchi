@@ -131,20 +131,6 @@ impl Worksheet {
     pub fn data_bar_markup(&self) -> Result<DataBarMarkup> {
         Ok(DataBarMarkup::probe(xml(self)?))
     }
-
-    /// Check the drawing relationships without reading the drawing itself.
-    pub fn has_chart_relationships(&self) -> Result<bool> {
-        use crate::chart::edit::{drawing_in, is_chart_relationship};
-        let package = &self.owner.package;
-        let Some(uri) = drawing_in(package.get_part(self.part_uri())?.rels())? else {
-            return Ok(false);
-        };
-        Ok(package
-            .get_part(&uri)?
-            .rels()
-            .iter()
-            .any(|r| is_chart_relationship(r.reltype())))
-    }
 }
 
 pub(crate) fn xml(sheet: &Worksheet) -> Result<&[u8]> {
@@ -153,6 +139,23 @@ pub(crate) fn xml(sheet: &Worksheet) -> Result<&[u8]> {
 
 fn relationships(sheet: &Worksheet) -> Result<&Relationships> {
     Ok(part(sheet)?.rels())
+}
+
+impl Worksheet {
+    /// Inspect the drawing's relationships without parsing drawing XML or loading images.
+    ///
+    /// # Errors
+    /// Returns an error for a non-grid sheet or an unresolved drawing.
+    pub fn drawing_links(&self) -> Result<crate::drawing::DrawingLinks> {
+        use crate::drawing::DrawingLinks;
+        let Some(uri) = litchi_spreadsheet_drawing::objects::drawing_of(relationships(self)?)?
+        else {
+            return Ok(DrawingLinks::default());
+        };
+        Ok(DrawingLinks::inspect(
+            self.owner.package.get_part(&uri)?.rels(),
+        ))
+    }
 }
 
 /// Parse the worksheet's direct auto-filter declaration.

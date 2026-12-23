@@ -21,6 +21,7 @@ use super::super::paragraph::Paragraph;
 use super::super::section::SectionProperties;
 use super::super::table::Table;
 use super::super::toc::TableOfContents;
+use super::drawing_ids::DrawingIds;
 use litchi_core::xml::ReaderOrigin;
 
 /// The document body containing all content elements.
@@ -681,7 +682,9 @@ impl DocumentBody {
     }
 
     pub(super) fn write_contents(&self, xml: &mut String, preserve_section: bool) -> Result<()> {
+        let mut ids = DrawingIds::default();
         for element in &self.elements {
+            let start = xml.len();
             match element {
                 BodyElement::Paragraph(p) => p.to_xml(xml)?,
                 BodyElement::Table(t) => t.to_xml(xml)?,
@@ -694,8 +697,9 @@ impl DocumentBody {
                 },
                 BodyElement::PreservedSectionProperties(_) => {},
             }
+            ids.observe(xml, start, element)?;
         }
-        Ok(())
+        ids.finish(xml)
     }
 
     pub(super) fn has_preserved_section(&self) -> bool {
@@ -1009,7 +1013,9 @@ impl DocumentBody {
         let mut hyperlink_counter = 0;
         let mut image_counter = 0;
 
+        let mut ids = DrawingIds::default();
         for element in &self.elements {
+            let start = xml.len();
             match element {
                 BodyElement::Paragraph(p) => {
                     p.to_xml_with_rels(
@@ -1029,8 +1035,9 @@ impl DocumentBody {
                 },
                 BodyElement::PreservedSectionProperties(_) => {},
             }
+            ids.observe(xml, start, element)?;
         }
-        Ok(())
+        ids.finish(xml)
     }
 }
 

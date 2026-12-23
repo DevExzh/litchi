@@ -75,7 +75,7 @@ cell data. They are unavailable on sheets that expose only cached values.
 | `autofit` on a column | Set to `true` to estimate the width from the current cell text |
 | `numberformat` on a column | Excel format code, up to 255 UTF-16 code units |
 
-Autofit uses the longest line plus two characters of padding, up to 255.
+Autofit uses the longest line of formatted cell text plus two characters of padding, up to 255.
 It counts wide characters such as Japanese kana and Chinese ideographs
 as two and does not measure fonts. Choose either `width` or `autofit=true`.
 
@@ -91,6 +91,25 @@ In XLSB, set document properties such as `title` and `author` on `/` and set
 worksheet `direction` to `ltr` or `rtl`. Use `add` with type `cell` under a
 sheet, row or cell. Use `ref` to choose an address. In a merged range, only
 the top-left cell can accept an addition.
+
+## XLS outlines and column widths
+
+Set `outline` on a row such as `/Sheet1/row[3]` or a column such as
+`/Sheet1/col[B]`. Levels run from 0 (ungrouped) through 7. Read the level
+as `outlineLevel`. Set `collapsed` on the summary row or column and
+`hidden` on the detail rows or columns separately. Use `null` to clear
+either the level or the collapsed marker.
+
+An XLS dump keeps row and column outline markers ahead of cell values.
+If the batch would exceed the replay item limit, the dump warns when it
+omits heights on empty rows. It also warns about omitted column widths
+and hidden columns.
+
+Set `autofit` to `true` on a column to estimate its width from the longest
+line of a formatted value or cached formula result. The estimate counts wide
+characters twice and adds two characters of padding, up to 255. Set
+`autofit` to `false` to keep the width and clear the best-fit marker.
+Choose either a fixed `width` or `autofit=true` in one edit.
 
 ## XLS cell formats and dates
 
@@ -233,6 +252,27 @@ together or individually, separately from classic rule properties.
 When adding these settings to a classic bar, the defaults are red for
 negative values, a black automatic axis and contextual direction. A dump
 replays supported linked bars and warns once per sheet about skipped bars.
+
+## XLSX pictures
+
+When adding a worksheet picture or editing a path such as `/Sheet1/picture[1]`,
+use `crop` (alias `srcRect`) with one percentage for all edges, two for vertical
+and horizontal edges, or four in left, top, right, bottom order. For example,
+`10,0,5,0` crops 10% from the left and 5% from the right. To keep the other
+edges, use a named list such as `srcRect=l=10,r=5` or set `crop.l`, `crop.t`,
+`crop.r` or `crop.b` individually. These are
+aliases for `cropLeft`, `cropTop`, `cropRight` and `cropBottom`. Opposite edges
+must leave some of the picture visible.
+
+Set `opacity` to a fraction from 0 to 1 or a percentage such as `75%`.
+Reads return numeric crop percentages and an opacity fraction.
+Set `decorative` to `true` to mark the image as decorative. Set `hyperlink`
+to an external target or clear it with `none` or null. Litchi stores the
+target without opening it. An existing workbook jump can be left in place,
+replaced with an external link, or cleared.
+
+A dump skips pictures and warns once per sheet whose drawing references
+images. This includes images used for fills or fallbacks.
 
 ## XLSX sparklines
 

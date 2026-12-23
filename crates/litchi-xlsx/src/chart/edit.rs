@@ -839,7 +839,7 @@ fn check_chart(xml: &[u8]) -> Result<bool> {
 }
 
 /// The drawing part named by a worksheet's relationships, if any.
-pub(crate) fn drawing_in(relationships: &litchi_opc::Relationships) -> Result<Option<PackURI>> {
+fn drawing_in(relationships: &litchi_opc::Relationships) -> Result<Option<PackURI>> {
     let mut found = None;
     for relationship in relationships.iter() {
         if !matches!(relationship.reltype(), rt::DRAWING | rt::STRICT_DRAWING) {
