@@ -113,7 +113,7 @@ impl Edit {
         )
     }
 
-    fn master_part(&self, master: Position) -> Result<PackURI> {
+    pub(super) fn master_part(&self, master: Position) -> Result<PackURI> {
         let presentation = crate::presentation::Presentation::new_with_semantic_limits(
             crate::parts::PresentationPart::from_package(self.working_ref()?)?,
             self.working_ref()?,
@@ -126,7 +126,7 @@ impl Edit {
         Ok(selected.part().part().partname().clone())
     }
 
-    fn layout_part(&self, master: Position, layout: Position) -> Result<PackURI> {
+    pub(super) fn layout_part(&self, master: Position, layout: Position) -> Result<PackURI> {
         let presentation = crate::presentation::Presentation::new_with_semantic_limits(
             crate::parts::PresentationPart::from_package(self.working_ref()?)?,
             self.working_ref()?,

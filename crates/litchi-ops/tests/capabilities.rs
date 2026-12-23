@@ -1259,6 +1259,11 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
                     | "rowHeight"
                     | "border.horizontal"
                     | "border.vertical"
+                    | "border.left"
+                    | "border.right"
+                    | "border.top"
+                    | "border.bottom"
+                    | "border.all"
             ) =>
         {
             true
@@ -1358,7 +1363,17 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
                 | "strike"
         ),
         "notes" => property == "text",
-        "slide" => matches!(property, "notes" | "transition"),
+        "slide" => matches!(
+            property,
+            "notes"
+                | "transition"
+                | "advanceTime"
+                | "advanceClick"
+                | "background"
+                | "background.alpha"
+                | "background.mode"
+                | "background.scale"
+        ),
         // Modern comment threads and replies.
         "modernComment" => matches!(
             property,
@@ -1406,6 +1421,11 @@ fn pptx_text_add(element: &str, property: &str) -> bool {
                     | "bandedCols"
                     | "border.horizontal"
                     | "border.vertical"
+                    | "border.left"
+                    | "border.right"
+                    | "border.top"
+                    | "border.bottom"
+                    | "border.all"
                     | "headerFill"
                     | "bodyFill"
             ))
@@ -1549,7 +1569,14 @@ fn pptx_reports_selection_and_structural_writes() {
             let slide_add = element.name() == "slide"
                 && matches!(
                     property.name(),
-                    "layout" | "name" | "hidden" | "title" | "text"
+                    "layout"
+                        | "name"
+                        | "hidden"
+                        | "title"
+                        | "text"
+                        | "advanceTime"
+                        | "advanceClick"
+                        | "background"
                 );
             // Notes and placeholders on add.
             let notes_add = element.name() == "notes" && property.name() == "text";
@@ -1624,7 +1651,14 @@ fn pptx_reports_selection_and_structural_writes() {
             property.add(),
             matches!(
                 property.name(),
-                "layout" | "name" | "hidden" | "title" | "text"
+                "layout"
+                    | "name"
+                    | "hidden"
+                    | "title"
+                    | "text"
+                    | "advanceTime"
+                    | "advanceClick"
+                    | "background"
             ),
             "{}",
             property.name()
