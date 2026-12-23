@@ -472,6 +472,10 @@ impl<'a> Parser<'a> {
                     && (formatting
                         || Self::default_paragraph_property_key(control).is_some()
                         || Self::table_border_style(control).is_some())
+                    // Word can repeat the same style after every mark. The
+                    // buffered mark and the next text share that style.
+                    && !matches!(control,ControlWord::ParagraphStyle(Some(id))
+                        if self.current_state()?.paragraph.paragraph_style.map(i32::from)==Some(*id))
                 {
                     self.flush_text_buffer(text_buffer)?;
                 }

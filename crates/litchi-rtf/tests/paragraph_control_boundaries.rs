@@ -59,3 +59,15 @@ fn trailing_revision_metadata_applies_to_the_current_paragraph_only() {
     assert_eq!(mark.paragraph.paragraph_rsid, None);
     assert_eq!(text.paragraph.paragraph_rsid, Some(45));
 }
+
+#[test]
+fn repeating_the_current_style_does_not_allocate_extra_mark_blocks() {
+    let parse = |s| Tree::parse(s, OpenOptions::default()).unwrap();
+    let repeated = parse(r"{\rtf1\s1 one\par\s1 two\par\s2 three\par}");
+    let inherited = parse(r"{\rtf1\s1 one\par two\par\s2 three\par}");
+    assert_eq!(repeated.blocks().len(), inherited.blocks().len());
+    for (actual, expected) in repeated.blocks().iter().zip(inherited.blocks()) {
+        assert_eq!(actual.text, expected.text);
+        assert_eq!(actual.paragraph, expected.paragraph);
+    }
+}
