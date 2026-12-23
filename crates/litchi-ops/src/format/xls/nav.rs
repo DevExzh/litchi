@@ -186,6 +186,14 @@ impl<'f> Nav<'f> {
         }
         if self.coordinates_only {
             match (kind, select) {
+                (Kind::Range, Select::Range(range)) => {
+                    return Ok(Self::found(Node::new_range(
+                        self.file,
+                        position,
+                        Grid::coordinates_only(),
+                        rect(range)?,
+                    )));
+                },
                 (Kind::Row, Select::Number(number)) => {
                     let index = index(number)?;
                     return Ok(Self::found(Node::new_row(

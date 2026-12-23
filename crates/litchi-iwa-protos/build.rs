@@ -48,10 +48,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/chart_arrangement_codec.rs");
     println!("cargo:rerun-if-changed=src/chart_metadata_codec.rs");
     println!("cargo:rerun-if-changed=src/chart_data_codec.rs");
-    println!("cargo:rerun-if-changed=src/chart_style_codec.rs");
-    println!("cargo:rerun-if-changed=src/chart_style_codec/merge.rs");
-    println!("cargo:rerun-if-changed=src/shape_style_codec.rs");
-    println!("cargo:rerun-if-changed=src/shape_style_codec/native.rs");
     println!("cargo:rerun-if-changed=src/chart_data_codec/rewrite.rs");
     println!("cargo:rerun-if-changed=src/chart_grid_creation_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_chart_axis_title_codec.rs");
@@ -71,9 +67,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/keynote_media_lifecycle_codec/node_cache.rs");
     println!("cargo:rerun-if-changed=src/keynote_slide_transition_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_slide_background_codec.rs");
-    println!("cargo:rerun-if-changed=src/comment_storage_codec.rs");
-    println!("cargo:rerun-if-changed=src/comment_storage_codec/lifecycle.rs");
-    println!("cargo:rerun-if-changed=src/annotation_author_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_names_codec.rs");
     println!("cargo:rerun-if-changed=src/table_model_discovery_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_sheet_order_codec.rs");
@@ -105,15 +98,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/table_merge_formula_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_body_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_media_codec.rs");
-    println!("cargo:rerun-if-changed=src/drawable_parent_codec.rs");
-    println!("cargo:rerun-if-changed=src/drawable_container_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_movie_caption_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_movie_caption_codec.rs");
-    println!("cargo:rerun-if-changed=src/movie_playback_codec.rs");
-    println!("cargo:rerun-if-changed=src/image_adjustments_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_movie_geometry_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_media_properties_codec.rs");
-    println!("cargo:rerun-if-changed=src/shape_properties_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_footnote_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_footnote_marker_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_footnote_graph_codec.rs");
@@ -126,7 +114,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/table_info_codec.rs");
     println!("cargo:rerun-if-changed=src/table_appearance_codec.rs");
     println!("cargo:rerun-if-changed=src/text_storage_codec.rs");
-    println!("cargo:rerun-if-changed=src/theme_codec.rs");
     println!("cargo:rerun-if-changed=src/lib.rs");
     // `enforce_source_rules` also reads consumers of these codecs in the Pages
     // and Numbers crates. They are not listed, because an edit there would
@@ -2376,24 +2363,9 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_archive_header_generated {",
         ),
         (
-            "src/theme_codec.rs",
-            "crate::buffa_theme_archive_generated::",
-            "mod buffa_theme_archive_generated {",
-        ),
-        (
             "src/text_storage_codec.rs",
             "crate::buffa_text_storage_generated::",
             "mod buffa_text_storage_generated {",
-        ),
-        (
-            "src/comment_storage_codec.rs",
-            "crate::buffa_comment_storage_generated::",
-            "mod buffa_comment_storage_generated {",
-        ),
-        (
-            "src/annotation_author_codec.rs",
-            "crate::buffa_annotation_author_generated::",
-            "mod buffa_annotation_author_generated {",
         ),
         (
             "src/group_node_category_codec.rs",
@@ -2416,16 +2388,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_keynote_movie_caption_generated {",
         ),
         (
-            "src/movie_playback_codec.rs",
-            "crate::buffa_movie_playback_generated::",
-            "mod buffa_movie_playback_generated {",
-        ),
-        (
-            "src/image_adjustments_codec.rs",
-            "crate::buffa_image_adjustments_generated::",
-            "mod buffa_image_adjustments_generated {",
-        ),
-        (
             "src/keynote_movie_geometry_codec.rs",
             "crate::buffa_keynote_movie_geometry_generated::",
             "mod buffa_keynote_movie_geometry_generated {",
@@ -2434,11 +2396,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "src/keynote_media_properties_codec.rs",
             "crate::buffa_keynote_media_properties_generated::",
             "mod buffa_keynote_media_properties_generated {",
-        ),
-        (
-            "src/shape_properties_codec.rs",
-            "crate::buffa_keynote_media_creation_generated::",
-            "mod buffa_keynote_media_creation_generated {",
         ),
         (
             "src/keynote_chart_title_codec.rs",
@@ -2676,16 +2633,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_pages_media_generated {",
         ),
         (
-            "src/drawable_parent_codec.rs",
-            "crate::buffa_drawable_parent_generated::",
-            "mod buffa_drawable_parent_generated {",
-        ),
-        (
-            "src/drawable_container_codec.rs",
-            "crate::buffa_drawable_container_generated::",
-            "mod buffa_drawable_container_generated {",
-        ),
-        (
             "src/pages_movie_caption_codec.rs",
             "crate::buffa_pages_movie_caption_generated::",
             "mod buffa_pages_movie_caption_generated {",
@@ -2735,11 +2682,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "crate::buffa_chart_data_generated::",
             "mod buffa_chart_data_generated {",
         ),
-        (
-            "src/annotation_author_codec.rs",
-            "crate::buffa_annotation_author_generated::",
-            "mod buffa_annotation_author_generated {",
-        ),
     ];
     // This scalar projection deliberately uses Buffa's borrowed eager view
     // only after its own complete strict preflight.  Keep the exception
@@ -2752,8 +2694,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
     // for the same forbidden Prost/owned-view markers and for accidental
     // Buffa usage.
     const RAW_CODECS: &[&str] = &[
-        "src/chart_style_codec.rs",
-        "src/shape_style_codec.rs",
         "src/keynote_chart_caption_graph_codec.rs",
         "src/pages_footnote_graph_codec.rs",
         "src/table_appearance_codec.rs",
@@ -2766,7 +2706,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
         "src/numbers_table_cell_text_format_codec.rs",
         "src/numbers_table_cell_date_time_format_codec.rs",
         "src/numbers_table_cell_duration_format_codec.rs",
-        "src/theme_presets_codec.rs",
     ];
 
     let mut expected_paths = CODECS
@@ -2813,12 +2752,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
                 "src/keynote_media_lifecycle_codec/node_cache.rs",
             )?);
         }
-        if *path == "src/comment_storage_codec.rs" {
-            source.push('\n');
-            source.push_str(&fs::read_to_string(
-                "src/comment_storage_codec/lifecycle.rs",
-            )?);
-        }
         // Some codecs have cfg(test) allocation probes near their imports;
         // the shared source slicer removes every test-only item without
         // truncating production at the first such probe.
@@ -2831,7 +2764,7 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
         };
         if !view_decode_ok
             || !production.contains(generated_marker)
-            || !has_exact_private_module_declaration(&lib, private_module_marker)
+            || !has_expected_module_declaration(&lib, private_module_marker)
             || FORBIDDEN_MESSAGE_MARKERS
                 .iter()
                 .any(|fragment| production.contains(fragment))
@@ -2851,7 +2784,7 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
         let source = fs::read_to_string(path)?;
         let production = production_codec_source(&source);
         if !production.contains(generated_marker)
-            || !has_exact_private_module_declaration(&lib, private_module_marker)
+            || !has_expected_module_declaration(&lib, private_module_marker)
             || !production.contains("try_encoded_len")
             || !production.contains("try_encode_bounded")
             || FORBIDDEN_MESSAGE_MARKERS
@@ -2890,12 +2823,21 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Return whether `source` contains exactly one private declaration for the
-/// generated module and no published declaration for the same module.
+/// Check the visibility of each generated projection used by a schema codec.
 ///
 /// A plain substring search is insufficient here: `pub mod foo {` contains
 /// `mod foo {` and would otherwise satisfy the generated-boundary ratchet.
-fn has_exact_private_module_declaration(source: &str, declaration: &str) -> bool {
+fn has_expected_module_declaration(source: &str, declaration: &str) -> bool {
+    // Shape properties share these projections with the Keynote codecs.
+    if matches!(
+        declaration,
+        "mod buffa_keynote_media_creation_generated {"
+            | "mod buffa_keynote_media_properties_generated {"
+    ) {
+        return source.matches(declaration).count() == 1
+            && source.contains(&format!("#[doc(hidden)]\npub {declaration}"));
+    }
+
     let private_count = source
         .lines()
         .filter(|line| line.trim() == declaration)
@@ -3552,23 +3494,8 @@ optional .LitchiIwaCommentStorageProjection.Date creation_date = 2;\n\
 optional .LitchiIwaCommentStorageProjection.Reference author = 3;\n\
 optional .LitchiIwaCommentStorageProjection.Uuid storage_uuid = 5;\n\
 }";
-    const ROUTER_DECLARATIONS: [&str; 11] = [
-        "const TEXT_FIELD: u32 = 1;",
-        "const CREATION_DATE_FIELD: u32 = 2;",
-        "const AUTHOR_FIELD: u32 = 3;",
-        "const REPLIES_FIELD: u32 = 4;",
-        "const STORAGE_UUID_FIELD: u32 = 5;",
-        "pub trait CommentStorageVisitor",
-        "pub fn decode_comment_storage_archive(",
-        "pub fn decode_comment_storage_archive_with_report(",
-        "pub fn decode_comment_storage_archive_with_visitor<'source>(",
-        "pub fn decode_comment_storage_with_visitor<'source>(",
-        "pub fn visit_comment_storage_replies<'source, F>(",
-    ];
-    const FORBIDDEN_PUBLIC_FUNCTION_FRAGMENTS: [&str; 4] =
-        ["encode", "serialize", "to_owned", "write"];
     const PRIVATE_MODULE_DECLARATIONS: [&str; 2] = [
-        "#[doc(hidden)]\nmod buffa_comment_storage_generated {",
+        "#[doc(hidden)]\npub mod buffa_comment_storage_generated {",
         "\"/buffa-numbers-comment-storage/iwa_comment_storage_buffa_protos.rs\"",
     ];
 
@@ -3591,12 +3518,6 @@ optional .LitchiIwaCommentStorageProjection.Uuid storage_uuid = 5;\n\
         .map(str::trim)
         .collect::<Vec<_>>()
         .join("\n");
-    let mut codec = fs::read_to_string("src/comment_storage_codec.rs")?;
-    codec.push('\n');
-    codec.push_str(&fs::read_to_string(
-        "src/comment_storage_codec/lifecycle.rs",
-    )?);
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if !TSD_FIELDS
         .iter()
@@ -3611,28 +3532,6 @@ optional .LitchiIwaCommentStorageProjection.Uuid storage_uuid = 5;\n\
         || !PRIVATE_MODULE_DECLARATIONS
             .iter()
             .all(|declaration| lib.matches(declaration).count() == 1)
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| production_codec.matches(declaration).count() == 1)
-        || production_codec.contains("prost")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        // The direct-leaf writer uses one private caller-buffered Buffa
-        // encoder after its semantic/resource preflight.  Keep the old
-        // blanket `try_encode` ratchet for every other encoder spelling, but
-        // admit exactly that bounded entry point here.
-        || (production_codec.contains("try_encode")
-            && (production_codec.matches("try_encode_bounded").count() != 1
-                || production_codec
-                    .replace("try_encode_bounded", "")
-                    .contains("try_encode")))
-        || production_codec.contains(".encode(")
-        || production_codec.contains("pub fn encode_comment_storage_archive")
-        || production_codec.contains("pub fn to_owned_comment_storage")
-        || production_codec_has_forbidden_public_function(
-            production_codec.as_ref(),
-            &FORBIDDEN_PUBLIC_FUNCTION_FRAGMENTS,
-        )
     {
         return Err(
             "derived Numbers comment-storage projection/router drifted from canonical TSD/TSP fields, exposed repeated generated replies, or introduced Prost/generated/production encoding"
@@ -3640,47 +3539,6 @@ optional .LitchiIwaCommentStorageProjection.Uuid storage_uuid = 5;\n\
         );
     }
     Ok(())
-}
-
-fn production_codec_has_forbidden_public_function(
-    source: &str,
-    forbidden_name_fragments: &[&str],
-) -> bool {
-    source.lines().any(|line| {
-        let declaration = line.trim_start();
-        let Some(signature) = declaration.strip_prefix("pub fn ") else {
-            return false;
-        };
-        let name = signature
-            .split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
-            .next()
-            .unwrap_or_default();
-        // These comment-storage leaf operations are reviewed, strict,
-        // fallible codec boundaries.  The canonical constructor is bounded
-        // and generated-free; the text operations preserve source spans.
-        // Keep the historical broad `write` ratchet for every other public
-        // codec entry point.
-        if matches!(
-            name,
-            "prepare_comment_storage_reply_rewrite"
-                | "prepare_comment_storage_lifecycle_rewrite"
-                | "rewrite_comment_storage_lifecycle"
-                | "prepare_comment_storage_leaf_text_rewrite"
-                | "prepare_comment_storage_leaf_text_rewrite_with_fingerprint"
-                | "prepare_comment_storage_text_rewrite"
-                | "rewrite_comment_storage_leaf_text"
-                | "rewrite_comment_storage_text"
-                | "prepare_comment_storage_leaf_write"
-                | "canonical_comment_storage_leaf"
-                | "rewrite_comment_storage_leaf"
-                | "canonical_comment_storage_leaf_from_values"
-        ) {
-            return false;
-        }
-        forbidden_name_fragments
-            .iter()
-            .any(|fragment| name.contains(fragment))
-    })
 }
 
 fn enforce_group_node_category_projection_provenance(
@@ -3988,25 +3846,8 @@ optional int32 loop_option = 24;\n\
 }";
     const EXPECTED_PROJECTION_DIGEST: &str =
         "b42ebea4039c7bee3d049de00b2b7a997b6c8e5d18851aa8c6a916eb9a7986f5";
-    const ROUTER_DECLARATIONS: [&str; 14] = [
-        "const SUPER_FIELD: u32 = 1;",
-        "const START_FIELD: u32 = 3;",
-        "const END_FIELD: u32 = 4;",
-        "const POSTER_FIELD: u32 = 5;",
-        "const LEGACY_LOOP_FIELD: u32 = 6;",
-        "const VOLUME_FIELD: u32 = 7;",
-        "const MODERN_LOOP_FIELD: u32 = 24;",
-        "const MAX_RECURSION: u32 = 64;",
-        "pub fn decode_movie_playback(",
-        "pub fn decode_movie_playback_with_report(",
-        "pub fn prepare_movie_playback_rewrite<'source>(",
-        "pub fn rewrite_movie_playback(",
-        "fn force_buffa(",
-        "decode_lazy_view(source)",
-    ];
-    const PRIVATE_MODULE_DECLARATION: &str = "mod buffa_movie_playback_generated {";
-    const PRIVATE_MODULE_PATH: &str =
-        "\"/buffa-movie-playback/iwa_movie_playback_buffa_protos.rs\"";
+    const SHARED_MODULE_DECLARATION: &str = "mod buffa_movie_playback_generated {";
+    const SHARED_MODULE_PATH: &str = "\"/buffa-movie-playback/iwa_movie_playback_buffa_protos.rs\"";
 
     let tsd = fs::read_to_string(proto_directory.join("TSDArchives.proto"))?;
     let projection =
@@ -4019,8 +3860,6 @@ optional int32 loop_option = 24;\n\
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let codec = fs::read_to_string("src/movie_playback_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     let Some(movie) = proto_message_block(&tsd, "MovieArchive") else {
         return Err("movie playback provenance lost the canonical MovieArchive message".into());
@@ -4033,24 +3872,8 @@ optional int32 loop_option = 24;\n\
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
         || projection_digest != EXPECTED_PROJECTION_DIGEST
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| production_codec.matches(declaration).count() == 1)
-        || !has_exact_private_module_declaration(&lib, PRIVATE_MODULE_DECLARATION)
-        || lib.matches(PRIVATE_MODULE_PATH).count() != 1
-        || FORBIDDEN_MESSAGE_MARKERS
-            .iter()
-            .any(|fragment| production_codec.contains(fragment))
-        || FORBIDDEN_BUFFA_OWNERSHIP_MARKERS
-            .iter()
-            .any(|fragment| production_codec.contains(fragment))
-        || production_codec.contains("RepeatedView")
-        || production_codec.contains("LazyRepeatedView")
-        || production_codec.contains("prost")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
+        || !lib.contains(&format!("#[doc(hidden)]\npub {SHARED_MODULE_DECLARATION}"))
+        || lib.matches(SHARED_MODULE_PATH).count() != 1
     {
         return Err(
             "movie playback projection/router drifted from canonical TSD MovieArchive fields, lost its private lazy-view boundary, introduced repeated storage, or added production encoding"
@@ -4074,24 +3897,13 @@ optional bool enhance = 13;\n\
 message ImageArchive {\n\
 optional ImageAdjustmentsArchive image_adjustments = 14;\n\
 }";
-    const ROUTER_DECLARATIONS: [&str; 7] = [
-        "const IMAGE_ADJUSTMENTS_FIELD: u32 = 14;",
-        "const EXPOSURE_FIELD: u32 = 1;",
-        "const SATURATION_FIELD: u32 = 2;",
-        "const ENHANCE_FIELD: u32 = 13;",
-        "pub fn decode_image_adjustments(",
-        "pub fn prepare_image_adjustments_rewrite<'source>(",
-        "pub fn rewrite_image_adjustments(",
-    ];
-    const PRIVATE_MODULE_DECLARATION: &str = "mod buffa_image_adjustments_generated {";
-    const PRIVATE_MODULE_PATH: &str =
+    const SHARED_MODULE_DECLARATION: &str = "mod buffa_image_adjustments_generated {";
+    const SHARED_MODULE_PATH: &str =
         "\"/buffa-image-adjustments/iwa_image_adjustments_buffa_protos.rs\"";
 
     let tsd = fs::read_to_string(proto_directory.join("TSDArchives.proto"))?;
     let projection =
         fs::read_to_string(projection_directory.join("TSDImageAdjustmentsArchive.proto"))?;
-    let codec = fs::read_to_string("src/image_adjustments_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     let normalize = |source: &str| {
         source
@@ -4122,24 +3934,8 @@ optional ImageAdjustmentsArchive image_adjustments = 14;\n\
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
         || projection_digest != "d6414c6f5a1259afa01e432865b1ac964ccc638c63d41b1f671827dd085a6136"
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| production_codec.matches(declaration).count() == 1)
-        || !has_exact_private_module_declaration(&lib, PRIVATE_MODULE_DECLARATION)
-        || lib.matches(PRIVATE_MODULE_PATH).count() != 1
-        || FORBIDDEN_MESSAGE_MARKERS
-            .iter()
-            .any(|fragment| production_codec.contains(fragment))
-        || FORBIDDEN_BUFFA_OWNERSHIP_MARKERS
-            .iter()
-            .any(|fragment| production_codec.contains(fragment))
-        || production_codec.contains("RepeatedView")
-        || production_codec.contains("LazyRepeatedView")
-        || production_codec.contains("prost")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
+        || !lib.contains(&format!("#[doc(hidden)]\npub {SHARED_MODULE_DECLARATION}"))
+        || lib.matches(SHARED_MODULE_PATH).count() != 1
     {
         return Err("image-adjustments projection/router drifted from canonical ImageArchive fields, lost its private lazy-view boundary, or introduced generated/encoding ownership".into());
     }
@@ -4282,10 +4078,7 @@ required DrawableArchive super = 1;
         || normalize(&projection) != normalize(PROJECTION_SCHEMA)
         || projection.len() > 1024
         || !owned_routes.iter().all(|route| production.contains(route))
-        || !has_exact_private_module_declaration(
-            &lib,
-            "mod buffa_keynote_media_properties_generated {",
-        )
+        || !has_expected_module_declaration(&lib, "mod buffa_keynote_media_properties_generated {")
         || lib
             .matches(
                 "\"/buffa-keynote-media-properties/iwa_keynote_media_properties_buffa_protos.rs\"",
@@ -7600,30 +7393,11 @@ fn enforce_theme_projection_provenance(
     const COLOR: &str = "message Color {";
     const WRAPPER: &str = "message ThemeWrapper {\n  required bytes super = 1;\n}";
     const PROJECTION: &str = "message ThemeArchive {\n  optional bytes legacy_stylesheet = 1;\n  optional string theme_identifier = 3;\n  optional bytes document_stylesheet = 4;\n  optional bytes drawing_presets = 100;\n  optional bytes text_presets = 110;\n  optional bytes chart_presets = 120;\n  optional bytes table_presets = 200;\n  optional bytes application_presets = 210;\n}";
-    const ROUTER_DECLARATIONS: [&str; 15] = [
-        "const THEME_SUPER_FIELD: u32 = 1;",
-        "const LEGACY_STYLESHEET_FIELD: u32 = 1;",
-        "const THEME_IDENTIFIER_FIELD: u32 = 3;",
-        "const DOCUMENT_STYLESHEET_FIELD: u32 = 4;",
-        "const OLD_PRESET_UUIDS_FIELD: u32 = 5;",
-        "const NEW_PRESET_UUIDS_FIELD: u32 = 6;",
-        "const COLOR_PRESETS_FIELD: u32 = 10;",
-        "const DRAWING_PRESETS_FIELD: u32 = 100;",
-        "const TEXT_PRESETS_FIELD: u32 = 110;",
-        "const CHART_PRESETS_FIELD: u32 = 120;",
-        "const TABLE_PRESETS_FIELD: u32 = 200;",
-        "const APPLICATION_PRESETS_FIELD: u32 = 210;",
-        "const MAX_AUTOMATIC_LIMIT: usize = 64 * 1024 * 1024;",
-        "const MAX_RECURSION_LIMIT: u32 = 64;",
-        "const EXTENSION_FIELDS: [u32; 5] = [",
-    ];
 
     let tss = fs::read_to_string(proto_directory.join("TSSArchives.proto"))?;
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
     let projection =
         fs::read_to_string(projection_directory.join("TSSThemeArchiveProjection.proto"))?;
-    let codec = fs::read_to_string("src/theme_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if !CANONICAL_FIELDS
         .iter()
@@ -7632,22 +7406,12 @@ fn enforce_theme_projection_provenance(
         || tsp.matches(COLOR).count() != 1
         || projection.matches(WRAPPER).count() != 1
         || projection.matches(PROJECTION).count() != 1
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| codec.matches(declaration).count() == 1)
         || !lib.contains("mod buffa_theme_archive_generated {")
         || !lib.contains("/buffa-theme-archive/iwa_theme_archive_buffa_protos.rs")
-        || !lib.contains("pub mod theme_codec;")
         || projection.len() > 2 * 1024
         || projection
             .lines()
             .any(|line| line.trim_start().starts_with("repeated "))
-        || production_codec.contains("prost::")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains("RepeatedView")
-        || production_codec.contains("LazyRepeatedView")
     {
         return Err(
             "derived shared theme projection/codec drifted from TSS.ThemeArchive/TSP scalar schemas, introduced generated repeated storage, or added generated production encoding"
@@ -8493,7 +8257,7 @@ optional bool pivot_hidden = 4;\n\
         || projection_digest != EXPECTED_PROJECTION_DIGEST
         || projection.len() != EXPECTED_PROJECTION_BYTES
         || projection_schema.contains("repeated ")
-        || !has_exact_private_module_declaration(&lib, PRIVATE_MODULE_DECLARATION)
+        || !has_expected_module_declaration(&lib, PRIVATE_MODULE_DECLARATION)
         || rust_code_marker_count(&lib, PRIVATE_MODULE_DECLARATION) != 1
         || rust_string_literal_count(&lib, PRIVATE_INCLUDE_PATH) != 1
         || !ROUTER_DECLARATIONS
@@ -8600,15 +8364,6 @@ fn enforce_drawable_parent_projection_provenance(
     const TSP_REFERENCE: &str = "message Reference {\n  required uint64 identifier = 1;\n  optional int32 deprecated_type = 2;\n  optional bool deprecated_is_external = 3;\n}";
     const TSD_DRAWABLE_PARENT: &str = "optional .TSP.Reference parent = 2;";
     const PROJECTION_SCHEMA: &str = "syntax = \"proto2\";\npackage LitchiIwaProjection;\nmessage Reference {\nrequired uint64 identifier = 1;\noptional int32 deprecated_type = 2;\noptional bool deprecated_is_external = 3;\n}\nmessage DrawableArchive {\noptional .LitchiIwaProjection.Reference parent = 2;\n}";
-    const CODEC_MARKERS: [&str; 7] = [
-        "const DRAWABLE_PARENT_FIELD: u32 = 2;",
-        "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
-        "pub struct DrawableParentSnapshot",
-        "pub fn decode_parent(",
-        "decode_lazy_view",
-        "crate::buffa_drawable_parent_generated::",
-        "fn preflight_reference(",
-    ];
 
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
     let tsd = fs::read_to_string(proto_directory.join("TSDArchives.proto"))?;
@@ -8626,21 +8381,12 @@ fn enforce_drawable_parent_projection_provenance(
     let Some(drawable) = proto_message_block(&tsd, "DrawableArchive") else {
         return Err("TSD.DrawableArchive declaration disappeared from canonical schema".into());
     };
-    let codec = fs::read_to_string("src/drawable_parent_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if reference != TSP_REFERENCE
         || drawable.matches(TSD_DRAWABLE_PARENT).count() != 1
         || projection_schema != PROJECTION_SCHEMA
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
-        || !CODEC_MARKERS
-            .iter()
-            .all(|marker| production_codec.matches(marker).count() == 1)
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
         || !lib.contains("mod buffa_drawable_parent_generated {")
         || !lib.contains("/buffa-drawable-parent/iwa_drawable_parent_buffa_protos.rs")
     {
@@ -8660,16 +8406,6 @@ fn enforce_drawable_container_projection_provenance(
     const TSD_GROUP_SUPER: &str = "required .TSD.DrawableArchive super = 1;";
     const TSD_GROUP_CHILDREN: &str = "repeated .TSP.Reference children = 2;";
     const PROJECTION_SCHEMA: &str = "syntax = \"proto2\";\npackage LitchiIwaProjection;\nmessage Reference {\nrequired uint64 identifier = 1;\noptional int32 deprecated_type = 2;\noptional bool deprecated_is_external = 3;\n}\nmessage DrawableArchive {\noptional .LitchiIwaProjection.Reference parent = 2;\n}\nmessage ContainerArchive {\noptional .LitchiIwaProjection.Reference parent = 2;\nrepeated .LitchiIwaProjection.Reference children = 3;\n}\nmessage GroupArchive {\nrequired .LitchiIwaProjection.DrawableArchive super = 1;\nrepeated .LitchiIwaProjection.Reference children = 2;\n}";
-    const CODEC_MARKERS: [&str; 8] = [
-        "const CONTAINER_PARENT_FIELD: u32 = 2;",
-        "const CONTAINER_CHILDREN_FIELD: u32 = 3;",
-        "const GROUP_SUPER_FIELD: u32 = 1;",
-        "const GROUP_CHILDREN_FIELD: u32 = 2;",
-        "pub struct ReferenceSnapshot",
-        "pub fn decode_container_references(",
-        "pub fn decode_group_references(",
-        "fn preflight_reference(",
-    ];
 
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
     let tsd = fs::read_to_string(proto_directory.join("TSDArchives.proto"))?;
@@ -8681,8 +8417,6 @@ fn enforce_drawable_container_projection_provenance(
         .filter(|line| !line.is_empty() && !line.starts_with("//"))
         .collect::<Vec<_>>()
         .join("\n");
-    let codec = fs::read_to_string("src/drawable_container_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     let Some(reference) = proto_message_block(&tsp, "Reference") else {
         return Err("TSP.Reference declaration disappeared from canonical schema".into());
@@ -8704,14 +8438,6 @@ fn enforce_drawable_container_projection_provenance(
         || group.matches(TSD_GROUP_CHILDREN).count() != 1
         || projection_schema != PROJECTION_SCHEMA
         || projection.len() > 2 * 1024
-        || !CODEC_MARKERS
-            .iter()
-            .all(|marker| production_codec.matches(marker).count() == 1)
-        || production_codec.matches("decode_lazy_view(source)").count() != 2
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
         || !lib.contains("mod buffa_drawable_container_generated {")
         || !lib.contains("/buffa-drawable-container/iwa_drawable_container_buffa_protos.rs")
     {

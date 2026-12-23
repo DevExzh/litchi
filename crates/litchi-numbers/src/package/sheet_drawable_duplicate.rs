@@ -9,13 +9,13 @@
 
 use std::collections::HashMap;
 
+use litchi_iwa_codecs::drawable::shape_properties as codec;
 use litchi_iwa_common::WireLimits;
 use litchi_iwa_common::wire::{
     WireView, patch_varint_field, transform_length_delimited_field,
     transform_length_delimited_fields_at_path,
 };
 use litchi_iwa_core::{ArchiveObject, RawMessage};
-use litchi_iwa_protos::shape_properties_codec as codec;
 
 use super::sheet_drawable_graph::{self as graph, SHAPE_INFO_MESSAGE_TYPE};
 use super::structure::{self, Fault, FaultResult, Working, references};
