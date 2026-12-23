@@ -66,6 +66,7 @@ mod children;
 pub(crate) mod create;
 mod dimension_write;
 mod feature_write;
+pub(crate) use feature_write::data_bars;
 mod features;
 mod header;
 mod layout;

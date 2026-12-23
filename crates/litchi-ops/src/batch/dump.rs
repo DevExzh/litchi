@@ -15,6 +15,8 @@ mod presentation;
 use presentation::presentation;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
 mod charts;
+#[cfg(feature = "xlsx")]
+mod data_bars;
 #[cfg(feature = "xlsb")]
 mod xlsb;
 
@@ -1493,6 +1495,8 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
 fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> Result<()> {
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     let workbook_start = out.items.len();
+    #[cfg(feature = "xlsx")]
+    let mut bars = data_bars::Bars::default();
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
     let mut sheets = 0_usize;
@@ -1532,6 +1536,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             layout.emit(out, node, sheets)?;
         }
         sheet(out, &child, sheets, separate)?;
+        #[cfg(feature = "xlsx")]
+        bars.collect(&child, sheets);
         #[cfg(feature = "xls")]
         if separate {
             let path = format!("/sheet[{sheets}]");
@@ -1689,6 +1695,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             out.warnings.push(warning);
         }
         out.set("/", settings);
+        bars.emit(out);
     }
     Ok(())
 }
