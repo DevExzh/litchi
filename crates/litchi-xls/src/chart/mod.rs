@@ -33,5 +33,5 @@ pub use model::{
 };
 pub use package::build_workbook;
 pub use package::{Commit, Diagnostics, Edit, EditOptions, Entry, LimitKind, Patch};
-pub use package::{Property, ValueAxisChange};
+pub use package::{Graph, Property, ValueAxisChange};
 pub(crate) use package::{replacement, scale_replacement};

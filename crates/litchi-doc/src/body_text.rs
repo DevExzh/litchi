@@ -509,8 +509,10 @@ pub enum Refusal {
     ComplexField,
     /// The requested table cell has multiple paragraphs or structural content.
     ComplexTableCell,
-    /// The row has a second table property list in the Data stream.
+    /// The row has Data stream properties that cannot be updated consistently.
     ExternalTableProperties,
+    /// A style change cannot be represented in the compatibility row.
+    ExternalTableStyle,
     /// A cell in the target row participates in a vertical merge.
     VerticallyMergedRow,
     /// The requested formatting would affect a row with a nested table.
@@ -647,6 +649,7 @@ impl Refusal {
             | Self::ComplexField
             | Self::VerticallyMergedRow
             | Self::NestedTable
+            | Self::ExternalTableStyle
             | Self::ExternalTableProperties
             | Self::ComplexTableCell
             | Self::TransferDependency { .. }
@@ -724,8 +727,11 @@ impl std::fmt::Display for Refusal {
             Self::NestedTable => formatter.write_str(
                 "cannot format this DOC row because it contains a nested table",
             ),
+            Self::ExternalTableStyle => formatter.write_str(
+                "these table styles give the row different properties that cannot be copied into the DOC compatibility definition",
+            ),
             Self::ExternalTableProperties => formatter.write_str(
-                "cannot edit this DOC table because the Data stream contains a second copy of its properties (sprmPTableProps)",
+                "cannot safely update both the DOC row mark and its Data stream properties",
             ),
             Self::ComplexTableCell => formatter.write_str(
                 "table cell has multiple paragraphs or structural content outside the simple cell model",

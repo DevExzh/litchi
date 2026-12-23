@@ -28,6 +28,11 @@ enum State<'f> {
         at: (u32, u32),
         items: std::iter::Enumerate<std::slice::Iter<'f, super::runs::Run>>,
     },
+    Axes {
+        feature: std::sync::Arc<super::features::Feature>,
+        sheet: u32,
+        next: usize,
+    },
     Sheets {
         next: usize,
         sheets: &'f [Sheet],
@@ -262,6 +267,14 @@ impl<'f> Children<'f> {
                 }
             },
             Item::Cell(cell) if kinds.contains(Kind::Run) => Self::runs(parent, cell.at)?,
+            Item::Feature(f) if f.kind == Kind::Chart && kinds.contains(Kind::Axis) => Self {
+                file,
+                state: State::Axes {
+                    feature: f.clone(),
+                    sheet: parent.sheet_position(),
+                    next: 0,
+                },
+            },
             Item::Range(range) if kinds.contains(Kind::Cell) => {
                 Self::cells_in(parent, range.rect, file)?
             },
@@ -332,6 +345,7 @@ impl<'f> Children<'f> {
                 },
             },
             Item::Cell(cell) => Self::runs(parent, cell.at)?,
+            Item::Feature(f) if f.kind == Kind::Chart => Self::walk(parent, KindSet::ALL, file)?,
             Item::Range(range) => Self::cells_in(parent, range.rect, file)?,
             _ => Self::done(file),
         })
@@ -368,6 +382,15 @@ impl<'f> Children<'f> {
                     },
                 )
             })),
+            State::Axes {
+                feature,
+                sheet,
+                next,
+            } => {
+                let result = super::charts::axis(file, *sheet, feature, *next)?;
+                *next += 1;
+                Ok(result)
+            },
             State::Sheets {
                 next,
                 sheets,

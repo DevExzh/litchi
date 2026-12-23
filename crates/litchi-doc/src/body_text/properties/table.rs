@@ -1,5 +1,8 @@
 //! Direct formatting of the top-level row mark ([MS-DOC] 2.4.3 and 2.6.3).
 
+mod compatibility;
+mod external;
+
 use super::{Edit, Error, PARAGRAPH_REVISIONS, Refusal, Result, papx_body_without};
 use crate::parts::styles::StyleSheet;
 use crate::parts::tap::{
@@ -82,6 +85,7 @@ fn put(body: &mut Vec<u8>, code: u16, key: &[u8], value: &[u8]) -> Result<()> {
         }
         if (code == op::SPRM_T_ISTD && (s.opcode >> 10) & 7 == 5)
             || (code == op::SPRM_T_CELL_PADDING_DEFAULT && s.opcode == op::SPRM_T_CELL_PADDING)
+            || (code == op::SPRM_T_DEF_TABLE_SHD80 && s.opcode == op::SPRM_T_DEF_TABLE_SHD)
         {
             insert.get_or_insert(next.len());
         }
@@ -114,10 +118,11 @@ fn cell_flag(body: &mut Vec<u8>, cell: u8, code: u16, value: u8) -> Result<()> {
     };
     let records = records_of(body)?;
     let ranged = records.iter().any(|s| s.opcode == code);
-    let def = records
-        .iter()
-        .find(|s| s.opcode == op::SPRM_T_DEF_TABLE)
-        .ok_or(COMPLEX)?;
+    let bytes = [value, 0];
+    let len = if code == op::SPRM_T_TEXT_FLOW { 2 } else { 1 };
+    let Some(def) = records.iter().find(|s| s.opcode == op::SPRM_T_DEF_TABLE) else {
+        return put(body, code, &[cell, cell + 1], &bytes[..len]);
+    };
     let offset = def.offset
         + 4
         + 3
@@ -131,8 +136,6 @@ fn cell_flag(body: &mut Vec<u8>, cell: u8, code: u16, value: u8) -> Result<()> {
             return Ok(());
         }
     }
-    let bytes = [value, 0];
-    let len = if code == op::SPRM_T_TEXT_FLOW { 2 } else { 1 };
     put(body, code, &[cell, cell + 1], &bytes[..len])
 }
 
@@ -186,7 +189,13 @@ fn grid_layout(
     Ok(cells.len() / 20)
 }
 
-fn shade(body: &mut Vec<u8>, index: usize, rgb: [u8; 3], cells: &[CellProperties]) -> Result<()> {
+fn shade(
+    body: &mut Vec<u8>,
+    index: usize,
+    rgb: [u8; 3],
+    cells: &[CellProperties],
+    storage: Storage,
+) -> Result<()> {
     let fill = CellShading {
         background_color: Some((rgb[0], rgb[1], rgb[2])),
         ..Default::default()
@@ -197,10 +206,7 @@ fn shade(body: &mut Vec<u8>, index: usize, rgb: [u8; 3], cells: &[CellProperties
     let offset = index * 10;
     // The ordinary array is used by older readers. The raw one distinguishes
     // style inheritance from an explicit unshaded cell.
-    for (code, raw) in [
-        (op::SPRM_T_DEF_TABLE_SHD, false),
-        (op::SPRM_T_DEF_TABLE_SHD_RAW, true),
-    ] {
+    for &(code, raw) in compatibility::shading_records(body, storage)? {
         // LibreOffice can repeat an array. Each occurrence replaces only
         // the prefix it covers. Retain the preceding suffix byte for byte.
         let mut array = Vec::new();
@@ -460,52 +466,51 @@ fn changes<'a>(
     Ok(pending)
 }
 
-fn format_row(
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Storage {
+    Inline,
+    Data,
+    Compatibility,
+}
+
+fn format_copy(
     mut body: Vec<u8>,
     column: Option<u8>,
     values: &[TableValue],
     expected: usize,
     sheet: Option<&StyleSheet>,
     resolved: Option<&CellProperties>,
+    storage: Storage,
 ) -> Result<Vec<u8>> {
     use TableValue as V;
     let arena = bumpalo::Bump::new();
     let parser = TapParser::new(&arena);
     let records = records_of(&body)?;
-    // The external PrcData can build its cells with sprmTInsert and
-    // sprmTDxaCol while the inline compatibility copy uses sprmTDefTable.
+    let insert = {
+        let mut defs = records
+            .iter()
+            .filter(|s| matches!(s.opcode, op::SPRM_T_DEF_TABLE | op::SPRM_T_INSERT));
+        let def = defs.next().ok_or_else(|| storage.layout_error())?;
+        if defs.next().is_some() || (def.opcode == op::SPRM_T_INSERT && storage != Storage::Data) {
+            return Err(COMPLEX);
+        }
+        def.opcode == op::SPRM_T_INSERT
+    };
     if records.iter().any(|s| {
         matches!(
             s.opcode,
-            op::SPRM_P_TABLE_PROPS | crate::parts::pap_bin_table::SPRM_P_TABLE_PROPS_LEGACY
-        )
+            op::SPRM_P_HUGE_PAPX
+                | op::SPRM_P_F_INNER_TTP
+                | op::SPRM_P_F_INNER_TABLE_CELL
+                | op::SPRM_P_WALL
+                | op::SPRM_T_WALL
+                | op::SPRM_T_PROP_RMARK
+                | op::SPRM_T_DELETE
+        ) || PARAGRAPH_REVISIONS.contains(&s.opcode)
+            || (s.opcode == op::SPRM_P_ITAP && s.operand_dword() != Some(1))
     }) {
-        return Err(Error::Refused(Refusal::ExternalTableProperties));
+        return Err(COMPLEX);
     }
-    let count = {
-        let mut defs = records.iter().filter(|s| s.opcode == op::SPRM_T_DEF_TABLE);
-        let def = defs.next().ok_or(COMPLEX)?;
-        if defs.next().is_some()
-            || records.iter().any(|s| {
-                matches!(
-                    s.opcode,
-                    op::SPRM_P_HUGE_PAPX
-                        | op::SPRM_P_F_INNER_TTP
-                        | op::SPRM_P_F_INNER_TABLE_CELL
-                        | op::SPRM_P_WALL
-                        | op::SPRM_T_WALL
-                        | op::SPRM_T_PROP_RMARK
-                        | op::SPRM_T_INSERT
-                        | op::SPRM_T_DELETE
-                ) || PARAGRAPH_REVISIONS.contains(&s.opcode)
-                    || (s.opcode == op::SPRM_P_ITAP && s.operand_dword() != Some(1))
-            })
-        {
-            return Err(COMPLEX);
-        }
-
-        def.operand_byte().ok_or(COMPLEX)?
-    };
     let parse = |bytes: &[u8]| match sheet {
         Some(styles) => parser.parse_tap_with_stylesheet(
             bytes,
@@ -514,7 +519,7 @@ fn format_row(
         ),
         None => parser.parse_tap(bytes),
     };
-    let mut tap = parse(&body).map_err(Error::Invalid)?;
+    let mut tap = parse(&body).map_err(|error| storage.parse_error(error))?;
     if tap
         .cell_properties
         .iter()
@@ -523,19 +528,23 @@ fn format_row(
         return Err(Error::Refused(Refusal::VerticallyMergedRow));
     }
     if tap.cell_count != expected
-        || count == 0
-        || tap.cell_count != usize::from(count)
-        || column.is_some_and(|c| c >= count)
+        || expected == 0
+        || column.is_some_and(|c| usize::from(c) >= expected)
     {
-        return Err(COMPLEX);
+        return Err(storage.layout_error());
     }
     let cell = column.unwrap_or(0);
     let pending = changes(&body, &tap, column, resolved, values)?;
     if pending.is_empty() {
-        return Ok(Vec::new());
+        // An unchanged compatibility copy still needs its pointer patched.
+        return Ok(if storage == Storage::Compatibility {
+            body
+        } else {
+            Vec::new()
+        });
     }
     for value in pending {
-        if body.len() + 2 > super::paragraph::MAX_PAPX_BYTES {
+        if storage == Storage::Inline && body.len() + 2 > super::paragraph::MAX_PAPX_BYTES {
             return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
         }
         let [lo, hi] = match *value {
@@ -543,6 +552,8 @@ fn format_row(
             _ => [0; 2],
         };
         match (column, value) {
+            // Word materializes these in the compatibility definition.
+            (_, V::Style(_) | V::Border(..)) if storage == Storage::Compatibility => continue,
             (Some(i), &V::Fill(rgb)) => {
                 if i >= 22
                     || records_of(&body)?.iter().any(|s| {
@@ -554,7 +565,13 @@ fn format_row(
                 {
                     return Err(COMPLEX);
                 }
-                shade(&mut body, usize::from(i), rgb, &tap.cell_properties)?;
+                shade(
+                    &mut body,
+                    usize::from(i),
+                    rgb,
+                    &tap.cell_properties,
+                    storage,
+                )?;
             },
             (Some(_), &V::Vertical(v)) => {
                 cell_flag(&mut body, cell, op::SPRM_T_VERT_ALIGN, v as u8)?
@@ -572,6 +589,10 @@ fn format_row(
                     TextDirection::TbLr => 5,
                 };
                 cell_flag(&mut body, cell, op::SPRM_T_TEXT_FLOW, flow)?;
+            },
+            (Some(i), &V::Width(w)) if insert => external::widths(&mut body, i, &[w])?,
+            (None, V::Columns(ws)) if insert && ws.len() == expected => {
+                external::widths(&mut body, 0, ws)?;
             },
             (Some(i), &V::Width(w)) => {
                 grid_layout(&mut body, usize::from(i), &[w], None)?;
@@ -650,7 +671,9 @@ fn format_row(
                     .ok()
                     .filter(|n| (-31680..=31680).contains(n))
                     .ok_or(INVALID)?;
-                grid_layout(&mut body, 0, &[], Some(origin))?;
+                if !insert {
+                    grid_layout(&mut body, 0, &[], Some(origin))?;
+                }
                 let left = origin.checked_add(tap.gap_half).ok_or(INVALID)?;
                 put(&mut body, op::SPRM_T_DXA_LEFT, &[], &left.to_le_bytes())?;
                 put(&mut body, op::SPRM_T_WIDTH_INDENT, &[], &[3, lo, hi])?;
@@ -713,14 +736,14 @@ impl Edit {
             })
             .peekable();
         let mut changes = Vec::new();
+        let mut data = external::Data {
+            source: self.editor.data(),
+            appended: Vec::new(),
+        };
         for row in rows {
             let end = row.cp_range().ok_or(COMPLEX)?.end();
             let mark = end.checked_sub(1).ok_or(COMPLEX)?;
-            let before = self
-                .editor
-                .row_mark_properties(mark)
-                .map_err(Error::Invalid)?
-                .ok_or(COMPLEX)?;
+            let before = external::row_mark(&self.editor, mark)?;
             let cells = row.cells_slice();
             if cells.iter().any(|c| {
                 c.direct_paragraph_indices().count() != c.paragraphs_including_nested().len()
@@ -731,16 +754,11 @@ impl Edit {
             if revisions.peek().is_some_and(|r| r.start_cp < end) {
                 return Err(Error::Refused(Refusal::TrackedText));
             }
-            let body = papx_body_without(before.get(2..).ok_or(COMPLEX)?, &[])?;
+            let copies = external::RowProperties::read(before, data.source)?;
             let resolved = column
                 .filter(|_| !self.auxiliary_changed)
                 .and_then(|i| cells.get(usize::from(i))?.properties());
-            if sheet.is_none()
-                && (needs_style
-                    || records_of(&body)?
-                        .iter()
-                        .any(|s| s.opcode == op::SPRM_T_ISTD))
-            {
+            if sheet.is_none() && (needs_style || copies.uses_style()?) {
                 let styles = self.editor.stylesheet().map_err(Error::Invalid)?;
                 for v in values {
                     if let TableValue::Style(id) = v
@@ -753,8 +771,14 @@ impl Edit {
                 }
                 sheet = Some(styles);
             }
-            let formatted =
-                format_row(body, column, values, cells.len(), sheet.as_ref(), resolved)?;
+            let formatted = copies.format(
+                &mut data,
+                column,
+                values,
+                cells.len(),
+                sheet.as_ref(),
+                resolved,
+            )?;
             if formatted.is_empty() {
                 continue;
             }
@@ -782,7 +806,7 @@ impl Edit {
         }
         if !self
             .editor
-            .replace_row_layouts(&changes)
+            .replace_row_layouts(&changes, &data.appended)
             .map_err(Error::Invalid)?
         {
             return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
@@ -798,6 +822,25 @@ impl Edit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn format_row(
+        body: Vec<u8>,
+        column: Option<u8>,
+        values: &[TableValue],
+        expected: usize,
+        sheet: Option<&StyleSheet>,
+        resolved: Option<&CellProperties>,
+    ) -> Result<Vec<u8>> {
+        format_copy(
+            body,
+            column,
+            values,
+            expected,
+            sheet,
+            resolved,
+            Storage::Inline,
+        )
+    }
 
     #[test]
     fn only_derived_table_widths_allow_grid_rounding() -> Result<()> {

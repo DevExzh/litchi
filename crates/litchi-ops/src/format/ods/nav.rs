@@ -293,6 +293,9 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 }))
             },
             (Item::Sheet(_), kind) => self.in_sheet(parent, kind, step.select),
+            (Item::Feature(f), Kind::Axis) if f.kind == Kind::Chart => {
+                super::charts::lookup(parent, f, step.select)
+            },
             _ => Ok(Lookup::NotApplicable),
         }
     }
@@ -340,6 +343,8 @@ impl<'f> Navigate<'f> for Nav<'f> {
 impl<'f> Inspect<'f> for Nav<'f> {
     const SPEC: &'static FormatSpec<Kind> = &SPEC;
     const TOP: &'static [Kind] = &[Kind::Sheet];
+    // A broad worksheet query must not open embedded subdocuments.
+    const EXPLICIT_ONLY: &'static [Kind] = &[Kind::Chart, Kind::Axis];
 
     fn kind(&self, node: &Node<'f>) -> Kind {
         node.element()
