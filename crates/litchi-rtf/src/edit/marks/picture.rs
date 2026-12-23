@@ -8,6 +8,8 @@ use crate::edit::{
 use crate::{ImageType, Picture, PictureCompatibilityKind as Wrapper};
 use std::ops::Range;
 
+mod raster;
+
 type Splices = Vec<(Range<usize>, Vec<u8>)>;
 
 /// A partial update of an inline picture. Unspecified fields retain their values.
@@ -61,7 +63,7 @@ impl Picture<'_> {
         ]
     }
 
-    /// Crop distances as fractions of the unscaled goal, in thousandths of a percent.
+    /// Crop distances as fractions of the original picture, in thousandths of a percent.
     #[must_use]
     pub fn crop_percentages(&self) -> Option<[i32; 4]> {
         let edges = self.edges();
@@ -69,7 +71,8 @@ impl Picture<'_> {
             return None;
         }
         let mut result = [0; 4];
-        let [w, h] = self.goals();
+        let [w, h] =
+            raster::twips(self.data()).map_or_else(|| self.goals(), |sizes| sizes.map(Some));
         for ((slot, edge), size) in result.iter_mut().zip(edges).zip([w, h, w, h]) {
             if let Some(n) = edge
                 && n != 0
@@ -309,7 +312,13 @@ fn geometry(p: &Picture<'_>, patch: &PicturePatch) -> Result<[Option<i32>; 8], E
     if w.is_some_and(|v| v <= 0) || h.is_some_and(|v| v <= 0) {
         return Err(INVALID);
     }
-    let [old_w, old_h] = p.goals();
+    let old_raster = raster::twips(p.data());
+    let [old_w, old_h] = old_raster.map_or_else(|| p.goals(), |sizes| sizes.map(Some));
+    let [gw, gh] = p.goals();
+    let replacement = patch.data.as_deref().map_or(old_raster, raster::twips);
+    let [new_w, new_h] = replacement.map_or([w.or(gw), h.or(gh)], |sizes| sizes.map(Some));
+    let dx = new_w.filter(|v| Some(*v) != old_w);
+    let dy = new_h.filter(|v| Some(*v) != old_h);
     let [cl, ct, cr, cb] = patch.crop;
     let [l, t, r, b] = p.edges();
     let edge = |old: Option<i32>,
@@ -344,10 +353,10 @@ fn geometry(p: &Picture<'_>, patch: &PicturePatch) -> Result<[Option<i32>; 8], E
         h,
         w.and(p.scale_x).map(|_| 100),
         h.and(p.scale_y).map(|_| 100),
-        edge(l, cl, old_w, w)?,
-        edge(t, ct, old_h, h)?,
-        edge(r, cr, old_w, w)?,
-        edge(b, cb, old_h, h)?,
+        edge(l, cl, old_w, dx)?,
+        edge(t, ct, old_h, dy)?,
+        edge(r, cr, old_w, dx)?,
+        edge(b, cb, old_h, dy)?,
     ])
 }
 

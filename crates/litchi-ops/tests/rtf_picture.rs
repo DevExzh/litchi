@@ -176,3 +176,39 @@ fn selection_compares_each_picture_and_preserves_untouched_targets() {
         PAIR.replace("picwgoal30 ", "picwgoal1440 ")
     );
 }
+
+#[test]
+fn word_crop_uses_the_source_image_even_after_resizing() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/word/word-visual-objects.rtf"
+    );
+    let file = open_bytes(std::fs::read(path).unwrap()).unwrap();
+    let picture = "/body/p[3]/picture[1]";
+    let edited = file
+        .set(
+            picture,
+            wire_props! {"width"=>"2in","height"=>"1.5in","crop"=>"10,5,10,5"},
+        )
+        .unwrap();
+    let bytes = edited.to_bytes().unwrap();
+    // The 1024 by 768 JPEG has no specified density. Its displayed
+    // width changes, but each copy still crops 10% of the source width.
+    for control in [br"\piccropl1536".as_slice(), br"\piccropt576"] {
+        assert_eq!(
+            bytes
+                .windows(control.len())
+                .filter(|w| *w == control)
+                .count(),
+            2
+        );
+    }
+    assert_eq!(
+        bytes,
+        edited
+            .set(picture, wire_props! {"crop"=>"10,5,10,5"})
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+    );
+}
