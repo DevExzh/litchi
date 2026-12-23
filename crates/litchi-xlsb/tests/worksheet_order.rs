@@ -190,3 +190,34 @@ fn timelines() {
         after
     });
 }
+
+#[test]
+fn merges_follow_custom_views_and_precede_tables() {
+    for (input, boundary, before) in [
+        (
+            include_bytes!("../../../test-data/microsoft-office/excel/excel-date1904-breaks.xlsb")
+                .as_slice(),
+            kind::END_USER_SH_VIEWS,
+            false,
+        ),
+        (
+            include_bytes!("../../../test-data/unified-ops/acceptance-fixtures/table.xlsb")
+                .as_slice(),
+            kind::BEGIN_LIST_PARTS,
+            true,
+        ),
+    ] {
+        let package = Package::from_bytes(input).unwrap();
+        let mut edit = package.edit_merged_cells().unwrap();
+        edit.add_merged_cell_range(0, MergedCell::new(0, 1, 680, 681))
+            .unwrap();
+        let (after, patch) = edit.commit().unwrap().into_parts();
+        let kinds: Vec<_> = Records::new(sheet(&after), Limits::DEFAULT)
+            .map(|r| r.unwrap().kind())
+            .collect();
+        let at = |k| kinds.iter().position(|&v| v == k).unwrap();
+        assert_eq!(at(kind::BEGIN_MERGE_CELLS) < at(boundary), before);
+        let undo = after.apply_merged_cells(&patch.inverse()).unwrap();
+        assert_eq!(undo.package().to_bytes().unwrap(), input);
+    }
+}

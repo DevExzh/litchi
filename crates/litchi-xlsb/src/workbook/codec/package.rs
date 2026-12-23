@@ -301,6 +301,7 @@ impl Workbook {
         let mut ranges = Vec::new();
         let mut in_block = false;
         let mut saw_end_sheet_data = false;
+        let mut in_user_views = false;
         let mut end_sheet_offset = None;
         let mut first_post_merge_offset = None;
         while let Some(record) = records.next() {
@@ -372,6 +373,10 @@ impl Workbook {
                     }
                     saw_end_sheet_data = true;
                 },
+                // A custom view has its own margins and print settings.
+                // Only top-level settings must follow the merge collection.
+                kind::BEGIN_USER_SH_VIEWS if !in_block => in_user_views = true,
+                kind::END_USER_SH_VIEWS if !in_block => in_user_views = false,
                 kind::END_SHEET => {
                     if in_block || end_sheet_offset.replace(start).is_some() {
                         return Err(crate::package::error::Error::Unrecognized {
@@ -388,6 +393,7 @@ impl Workbook {
                         });
                     }
                     if saw_end_sheet_data
+                        && !in_user_views
                         && first_post_merge_offset.is_none()
                         && Self::is_post_merge_record(record_type)
                     {
