@@ -885,6 +885,9 @@ pub const ICONSET: PropKey<Text> = PropKey::new("iconset");
 /// `id` (int | string): bookmark, bookmarkEnd, comment, connector, endnote, footnote, permEnd, permStart, picture, revision, section, style in doc, docx, odm, odt, oth, ppt, pptx, rtf.
 pub const ID: PropKey<i64> = PropKey::new("id");
 
+/// `image` (string): shape in ppt.
+pub const IMAGE: PropKey<Text> = PropKey::new("image");
+
 /// `imprint` (bool): paragraph, run in doc, docx, rtf.
 pub const IMPRINT: PropKey<bool> = PropKey::new("imprint");
 
@@ -1368,7 +1371,7 @@ pub const PASSWORD: PropKey<Text> = PropKey::new("password");
 /// `passwordHash` (string, read only): sheet in xlsx.
 pub const PASSWORD_HASH: PropKey<Text> = PropKey::new("passwordHash");
 
-/// `pattern` (string): placeholder, shape in pptx.
+/// `pattern` (string): placeholder, shape in ppt, pptx.
 pub const PATTERN: PropKey<Text> = PropKey::new("pattern");
 
 /// `pbdr` (string): style in docx.
@@ -9875,6 +9878,10 @@ pub mod shape {
     /// Declared by ods, xls, xlsb, xlsx.
     pub const HYPERLINK: PropKey<Text> = PropKey::new("hyperlink");
 
+    /// `image` (string), scoped to the `shape` element.
+    /// Declared by ppt.
+    pub const IMAGE: PropKey<Text> = PropKey::new("image");
+
     /// `indent` (length), scoped to the `shape` element.
     /// Declared by ppt, pptx.
     pub const INDENT: PropKey<Length> = PropKey::new("indent");
@@ -9980,7 +9987,7 @@ pub mod shape {
     pub const OPACITY: PropKey<Text> = PropKey::new("opacity");
 
     /// `pattern` (string), scoped to the `shape` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const PATTERN: PropKey<Text> = PropKey::new("pattern");
 
     /// `phType` (enum, read only), scoped to the `shape` element.
