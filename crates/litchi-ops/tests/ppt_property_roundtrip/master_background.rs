@@ -330,3 +330,32 @@ fn tiled_background_aligns_picture_and_page_corners() {
         }
     });
 }
+
+#[test]
+fn warning_mode_validates_numeric_colors_and_repeated_alpha_before_skipping() {
+    use litchi_ops::{
+        Code,
+        batch::{self, Options, Unsupported},
+    };
+    let file = open(DECK);
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for (extra, expected) in [
+        ("", None),
+        (r#","Background.Alpha":50"#, Some(Code::InvalidArgument)),
+    ] {
+        let json = format!(
+            r#"[{{"command":"set","path":"/slide[1]","props":{{"background":11442200,"background.alpha":30,"name":"Updated"{extra}}}}}]"#
+        );
+        let items = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+        let result = file.batch_with(&items, &warn);
+        if let Some(code) = expected {
+            assert_eq!(result.unwrap_err().code(), code);
+        } else {
+            let changed = result.unwrap();
+            let values = props(changed.file(), "/slide[1]");
+            assert_eq!(values["background"], "#114422");
+            assert_eq!(values["background.alpha"], "0");
+            assert_eq!(values["name"], "Updated");
+        }
+    }
+}

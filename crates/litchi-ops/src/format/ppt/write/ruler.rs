@@ -20,16 +20,11 @@ pub(super) fn ruler_plans<'a>(
         if key.eq_ignore_ascii_case("tabs")
             && nodes.iter().all(|n| n.property_kind() == Kind::Paragraph)
         {
-            if tabs.is_some() {
+            if tabs.replace((key.as_str(), value)).is_some() {
                 return Err(
                     invalid_geometry("duplicate tab stops").with_property_wire(key.as_str())
                 );
             }
-            let (_, entry) = spec::PARAGRAPH_FORMAT_TABLE.resolve("tabs")?;
-            let stops = entry
-                .prepare(Operation::Set, value, |(), v| parse_tabs(v))
-                .map_err(|e| e.with_property_wire(key.as_str()))?;
-            tabs = Some((key.as_str(), stops));
             continue;
         }
         if !key.eq_ignore_ascii_case("marginLeft") && !key.eq_ignore_ascii_case("indent") {
@@ -64,7 +59,11 @@ pub(super) fn ruler_plans<'a>(
             Ok(())
         })?;
     }
-    if let Some((key, stops)) = tabs {
+    if let Some((key, value)) = tabs {
+        let (_, entry) = spec::PARAGRAPH_FORMAT_TABLE.resolve("tabs")?;
+        let stops = entry
+            .prepare(Operation::Set, value, |(), v| parse_tabs(v))
+            .map_err(|e| e.with_property_wire(key))?;
         if other.iter().any(|(k, _)| k.eq_ignore_ascii_case("text")) {
             return Err(crate::Error::new(
                 crate::Code::UnsupportedProperty,

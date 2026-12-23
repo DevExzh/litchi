@@ -40,19 +40,35 @@ pub(crate) fn decimal(value: f64, places: usize) -> String {
 pub(crate) fn check_background_alpha(props: &crate::Props<'_>) -> crate::Result<()> {
     use crate::value::{Scalar, ValueType};
     use crate::{Code, Error};
-    let Some((key, alpha)) = props
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("background.alpha"))
-    else {
+    let mut color = None;
+    let mut opacity = None;
+    for (key, value) in props.iter() {
+        let slot = if key.eq_ignore_ascii_case("background.alpha") {
+            &mut opacity
+        } else if key.eq_ignore_ascii_case("background") {
+            &mut color
+        } else {
+            continue;
+        };
+        if slot.replace((key, value)).is_some() {
+            return Err(Error::new(
+                Code::InvalidArgument,
+                "a background property was assigned twice",
+            )
+            .with_property_wire(key.as_str()));
+        }
+    }
+    let (Some((_, color)), Some((key, alpha))) = (color, opacity) else {
         return Ok(());
     };
-    if !props.iter().any(|(k, v)| {
-        k.eq_ignore_ascii_case("background")
-            && v.as_text().is_some_and(|s| {
-                let hex = s.trim().trim_start_matches('#');
-                hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit())
-            })
-    }) {
+    let rgba = color.with_coerced(ValueType::Text, |v| {
+        let Some(Scalar::Text(text)) = v else {
+            return Ok(false);
+        };
+        let hex = text.trim().trim_start_matches('#');
+        Ok(hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+    });
+    if !matches!(rgba, Ok(true)) {
         return Ok(());
     }
     alpha
