@@ -403,3 +403,48 @@ fn replacing_and_removing_drawings_releases_only_unused_styles() {
     let removed = updated.remove(SHAPE).must();
     assert_eq!(prop(&removed, SHAPE, "align").as_deref(), Some("right"));
 }
+
+#[test]
+fn warn_applies_supported_assignments_with_unrepresentable_fonts_or_shadows() {
+    use litchi_ops::batch::{Options, Unsupported};
+
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("shape").prop(Key::wire("text"), "One"),
+        )
+        .must()
+        .file;
+    let options = Options::new().unsupported(Unsupported::Warn);
+    for (key, value) in [
+        ("font", "Arial, Helvetica"),
+        ("shadow", "000000-4-45-3-40"),
+        ("shadow", "accent1"),
+    ] {
+        for props in [
+            props! {Key::wire("name")=>"New",Key::wire(key)=>value},
+            props! {Key::wire(key)=>value,Key::wire("name")=>"New"},
+        ] {
+            let mut item = litchi_ops::BatchItem::new("set");
+            item.path = Some(SHAPE.into());
+            item.props = Some(props);
+            assert_eq!(
+                file.apply(&item).unwrap_err().code(),
+                Code::UnsupportedProperty
+            );
+            let commit = file.apply_with(&item, &options).must();
+            assert_eq!(commit.value().warnings.len(), 1);
+            assert_eq!(commit.value().warnings[0].property_wire(), Some(key));
+            assert_eq!(prop(commit.file(), SHAPE, "name").as_deref(), Some("New"));
+        }
+    }
+    let invalid = file
+        .set(SHAPE, props! {Key::wire("align")=>"distributed"})
+        .unwrap_err();
+    assert_eq!(invalid.code(), Code::InvalidValue);
+    assert!(
+        invalid
+            .to_string()
+            .contains("left, center, right or justify")
+    );
+}

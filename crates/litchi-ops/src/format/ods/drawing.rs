@@ -3,7 +3,7 @@
 use super::feature_write::{Arg, invalid, rgb};
 use super::features::{PictureKey, ShapeKey};
 use crate::{
-    Result,
+    Code, Error, Result,
     node::Value,
     value::{Color, ColorContext, DotNetDouble, Length, LengthContext},
 };
@@ -115,7 +115,29 @@ pub(super) fn stage(
     name: &'static str,
     arg: &Arg,
 ) -> Result<()> {
-    let bad = || invalid(name, "invalid drawing format");
+    let bad = || {
+        let message = match key {
+            A::Font => "font needs a single family name without quotes",
+            A::Color => "color needs an opaque RGB color",
+            A::Size => "size needs a positive font size in points",
+            A::Underline => "underline is single, double or none",
+            A::Align => "align is left, center, right or justify",
+            A::Vertical => "valign is top, middle or bottom",
+            A::Padding => {
+                "margin needs one length or four lengths in left, top, right, bottom order"
+            },
+            A::Shadow => "shadow supports an opaque RGB color, true, false or none",
+            A::Opacity => "opacity needs a fraction from 0 to 1 or a percentage from 0% to 100%",
+            _ => "use true or false",
+        };
+        if matches!(key, A::Shadow | A::Font) {
+            Error::new(Code::UnsupportedProperty, message)
+                .with_format(litchi_core::FileFormat::Ods)
+                .with_property_wire(name)
+        } else {
+            invalid(name, message)
+        }
+    };
     let text = arg.text().ok_or_else(bad)?;
     let token = text.to_ascii_lowercase();
     let first = changes.len();
@@ -123,6 +145,9 @@ pub(super) fn stage(
     match key {
         A::Bold => put(key, if arg.flag() { "bold" } else { "normal" }),
         A::Italic => put(key, if arg.flag() { "italic" } else { "normal" }),
+        A::Font if value(original, key).is_some_and(|v| v.as_str() == Some(text.as_str())) => {
+            return Ok(());
+        },
         A::Font
             if !text.trim().is_empty()
                 && !text.contains(['\'', '"', ','])
@@ -201,7 +226,7 @@ pub(super) fn stage(
                 return Err(bad());
             }
             put(key, "visible");
-            put(A::ShadowColor, &rgb(name, &color)?)
+            put(A::ShadowColor, &rgb(name, &color).map_err(|_| bad())?)
         },
         A::Opacity => {
             let n = match text.trim().strip_suffix('%') {
