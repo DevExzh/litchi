@@ -47,7 +47,8 @@ pub(crate) fn write_columns(
     let ranges = owners.into_ranges()?;
     let mut pending = actions.into_iter().peekable();
     let tag = column_tag(&stored.tag.name);
-    let mut cursor = stored.span.start;
+    output.extend_from_slice(&source[stored.span.start..stored.tag_end]);
+    let mut cursor = stored.tag_end;
     // Carry bytes between the original records through exactly once, even
     // when resolving overlaps removes a record or creates more spans.
     for i in 0..ranges.len().max(stored.columns.len()) {
