@@ -27,8 +27,8 @@ fn sizes_and_intervening_values_share_history_and_undo_exactly() {
         .flat_map(|n| {
             [
                 size(format!("/Data/row[{n}]"), "height", 24),
-                size(format!("/Data/A{n}"), "value", n),
                 size(format!("/Data/col[{n}]"), "width", 14),
+                size(format!("/Data/A{n}"), "value", n),
             ]
         })
         .collect::<Vec<_>>();

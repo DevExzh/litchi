@@ -1,6 +1,6 @@
 //! A size command closes a normal cell run. Join consecutive sizes and
 //! the scalar commands between them on the same sheet. Leave a trailing
-//! atomic cell run intact for the next command (including removals).
+//! atomic cell run intact if another command could extend it.
 
 use super::{
     Applied, BatchItem, BatchMode, Edit, ItemResult, Options, Result, TransactionError, Verb,
@@ -50,7 +50,7 @@ fn candidate<'a>(item: &'a BatchItem<'_>) -> Option<(&'a str, usize)> {
     ))
 }
 
-pub(crate) fn cell(item: &BatchItem<'_>) -> bool {
+fn cell(item: &BatchItem<'_>) -> bool {
     item.props
         .as_ref()
         .is_some_and(|props| props.iter().any(|(k, _)| k.as_str() == "value"))
@@ -110,7 +110,10 @@ impl<'i> Groups<'i> {
                 }
                 return Ok(self.items.next());
             }
+            // At the end of the input no later write or removal can
+            // continue this cell run. Keep it in the same native edit.
             if atomic
+                && (!self.pending.is_empty() || source.peek().is_some())
                 && let Some(last) = items.iter().rposition(|(_, item)| !cell(item))
                 && last + 1 < n
             {
