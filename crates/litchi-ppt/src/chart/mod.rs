@@ -30,9 +30,11 @@ mod package;
 #[cfg(test)]
 mod tests;
 
+pub use codec::graph_book;
 pub use model::{Chart, Excel, Failure, Frame, Graph, Info, Inventory, Kind};
 
 pub(crate) use package::enumerate;
+pub use package::on_slide;
 
 /// Reads the plotted data of a Graph object identified by its PPT persist ID.
 /// Embedded servers may store their preview streams beside the Workbook.

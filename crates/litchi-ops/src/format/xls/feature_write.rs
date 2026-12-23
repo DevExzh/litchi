@@ -304,76 +304,24 @@ fn set_chart(
     axis: Option<litchi_xls::chart::AxisKind>,
     admitted: Vec<(features::ChartKey, &'static str, Arg)>,
 ) -> Result<()> {
-    use crate::value::Tokens;
-    use features::ChartKey::*;
-    use litchi_xls::chart::{
-        AxisKind::{CategoryOrHorizontal, ValueOrVertical},
-        Property, ValueAxisChange,
-    };
-    static ORDER: Tokens = Tokens::new(
-        "axisOrientation",
-        &["minMax", "maxMin"],
-        &[("false", 0), ("true", 1)],
-    );
-    static LINES: Tokens = Tokens::new(
-        "gridlines",
-        &["none", "true"],
-        &[("false", 0), ("hide", 0), ("show", 1)],
-    );
+    use crate::format::biff_chart;
+    use litchi_xls::chart::ValueAxisChange;
+
     let mut scale = ValueAxisChange::default();
-    let role = axis.unwrap_or(ValueOrVertical);
     for (key, name, arg) in admitted {
-        let bad = || invalid(name, "invalid chart property value");
-        let token = |tokens: &Tokens| {
-            tokens
-                .index(&arg.text().unwrap_or_default())
-                .map(|i| i == 1)
-                .ok_or_else(bad)
+        let (scalar, title) = match &arg {
+            Arg::Text(s) => (Scalar::Text(s), Some(s.as_str())),
+            Arg::Int(n) => (Scalar::Int(*n), None),
+            Arg::Number(n) => (Scalar::Number(*n), None),
+            Arg::Bool(b) => (Scalar::Bool(*b), None),
+            _ => return Err(invalid(name, "invalid chart property value")),
         };
-        let property = match key {
-            Minimum | Maximum | Major | Minor => {
-                if role != ValueOrVertical {
-                    return Err(error(Code::UnsupportedType, "select a linear value axis"));
-                }
-                let v = Some(arg.number(name)?);
-                match key {
-                    Minimum => scale.minimum = v,
-                    Maximum => scale.maximum = v,
-                    Major => scale.major_unit = v,
-                    _ => scale.minor_unit = v,
-                }
-                continue;
-            },
-            Title | CatTitle | AxisTitle => {
-                let Arg::Text(text) = &arg else {
-                    return Err(bad());
-                };
-                match key {
-                    CatTitle => Property::AxisTitle(CategoryOrHorizontal, text),
-                    Title if axis.is_none() => Property::Title(text),
-                    Title if text.eq_ignore_ascii_case("none") => Property::RemoveAxisTitle(role),
-                    _ => Property::AxisTitle(role, text),
-                }
-            },
-            GapWidth => Property::GapWidth(arg.int(name)?.try_into().map_err(|_| bad())?),
-            Overlap => Property::Overlap(arg.int(name)?.try_into().map_err(|_| bad())?),
-            VaryColors => Property::VaryColors(arg.flag()),
-            Orientation => Property::Reversed(role, token(&ORDER)?),
-            Gridlines | MinorGridlines => {
-                let on = if axis.is_some() {
-                    arg.flag()
-                } else {
-                    token(&LINES)?
-                };
-                if key == Gridlines {
-                    Property::MajorGridlines(role, on)
-                } else {
-                    Property::MinorGridlines(role, on)
-                }
-            },
-        };
-        edit.set_chart_property(location, property)
-            .map_err(native)?;
+        if let Some(property) = biff_chart::setting(key, Some(scalar), title, axis, &mut scale)
+            .map_err(|e| e.with_format(FileFormat::Xls).with_property_wire(name))?
+        {
+            edit.set_chart_property(location, property)
+                .map_err(native)?;
+        }
     }
     if scale != ValueAxisChange::default() {
         edit.set_chart_value_axis(location, scale).map_err(native)?;

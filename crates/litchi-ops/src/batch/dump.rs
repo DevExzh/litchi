@@ -842,6 +842,7 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
             "listStyle",
             "start",
             "hangingIndent",
+            "rtl",
         ];
     }
     if has_id {
@@ -893,6 +894,9 @@ fn doc_layout(key: &str) -> bool {
             | "autoSpaceDN"
             | "mirrorIndents"
             | "suppressOverlap"
+            | "direction"
+            | "lineRule"
+            | "fill"
     )
 }
 
@@ -1144,10 +1148,18 @@ fn paragraph(
         if out.format != FileFormat::Doc || props.get(crate::Key::wire("styleId")).is_some() {
             return props;
         }
+        // In RTL, an explicit logical left aligns at the right edge.
+        // Omitting it would leave the blank template's physical left.
+        let rtl = props
+            .get(crate::Key::wire("direction"))
+            .and_then(PropValue::as_text)
+            == Some("rtl");
         props
             .into_iter()
             .filter(|(key, value)| {
-                !doc_layout(key.as_str()) || doc.paragraph_defaults.get(key.clone()) != Some(value)
+                (rtl && key == "align")
+                    || !doc_layout(key.as_str())
+                    || doc.paragraph_defaults.get(key.clone()) != Some(value)
             })
             .collect()
     };
@@ -1266,7 +1278,13 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str, styles: &[String])
             out.skip(&child);
             continue;
         }
-        let props = out.props(&child, ElementKind::Run, Command::Set, &["text"])?;
+        // DOC's font assignment already preserves all script slots.
+        let excluded: &[&str] = if out.format == FileFormat::Doc {
+            &["text", "direction", "font.latin", "font.ea", "font.cs"]
+        } else {
+            &["text"]
+        };
+        let props = out.props(&child, ElementKind::Run, Command::Set, excluded)?;
         let props = out.known_styles(&child, props, styles);
         #[cfg(feature = "doc")]
         let (props, index) = if let Some(node) = child.as_doc() {

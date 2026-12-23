@@ -121,6 +121,7 @@ pub(super) fn prepare_unique_rich_text_to_text<'source, 'replacement>(
     source: &'source Package,
     target: &resolve::Target,
     changes: &'replacement [Change],
+    matches: &'replacement crate::table::cells::Matches,
     budget: &mut budget::TransactionBudget,
     path: Path,
 ) -> Result<PreparedRich<'source, 'replacement>, Error> {
@@ -274,6 +275,18 @@ pub(super) fn prepare_unique_rich_text_to_text<'source, 'replacement>(
     if entry.ref_count != 1 || payload_edges != 1 || storage_edges != 1 {
         return Err(rich_refusal(path));
     }
+    // Only one uniquely owned rich cell is admissible per table. Its
+    // coordinate survives the removal of equal values and sorting.
+    let spans = if matches.is_empty() {
+        &[][..]
+    } else {
+        matches
+            .iter()
+            .find(|(at, _)| *at == changes[change_index].position())
+            .map(|(_, spans)| spans.as_slice())
+            .filter(|spans| !spans.is_empty())
+            .ok_or_else(|| rich_refusal(path))?
+    };
     let rich_plan = prepare_unique(
         source,
         index,
@@ -282,6 +295,7 @@ pub(super) fn prepare_unique_rich_text_to_text<'source, 'replacement>(
         payload_edges,
         storage_edges,
         text,
+        spans,
         budget,
         path,
     )?;
@@ -335,6 +349,7 @@ fn prepare_unique<'source, 'target, 'replacement>(
     payload_edges: u32,
     storage_edges: u32,
     text: &'replacement str,
+    spans: &'replacement [std::ops::Range<usize>],
     budget: &mut budget::TransactionBudget,
     path: Path,
 ) -> Result<rich::PreparedPlan<'source, 'replacement>, Error> {
@@ -385,7 +400,7 @@ fn prepare_unique<'source, 'target, 'replacement>(
             };
             let remaining = authorize_remaining(budget)?;
             let limits = rich_limits(source, remaining, path)?;
-            let plan = match rich::prepare_text(request, text, limits) {
+            let plan = match rich::prepare_text(request, text, limits, spans) {
                 Ok(plan) => plan,
                 Err(error) => {
                     budget.cancel_authorization();
@@ -654,6 +669,7 @@ fn map_rich_error(error: rich::Error, budget: &budget::TransactionBudget, path: 
             maximum: budget.limits().max_wire_work,
             path,
         },
+        rich::Error::SmartField => rich_refusal(path),
         rich::Error::InvalidSource | rich::Error::Overflow => Error::InvalidSource { path },
     }
 }
@@ -708,6 +724,7 @@ mod tests {
             &source,
             &target,
             &changes,
+            &[],
             &mut transaction,
             CellPath::Table { sheet: 0, table: 0 },
         )
@@ -739,6 +756,7 @@ mod tests {
             &source,
             &target,
             &changes,
+            &[],
             &mut transaction,
             CellPath::Table { sheet: 0, table: 0 },
         )

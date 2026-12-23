@@ -79,9 +79,7 @@ fn error_is_send_sync_and_static() {
 
 #[test]
 fn codes_are_a_closed_list_of_unique_snake_case_wire_strings() {
-    // 36 OfficeCLI codes plus `unsupported_capability`, `limit_exceeded` and
-    // `cancelled`.
-    assert_eq!(Code::ALL.len(), 39);
+    assert_eq!(Code::ALL.len(), 40);
     let spellings: HashSet<&str> = Code::ALL.iter().map(|code| code.as_str()).collect();
     assert_eq!(spellings.len(), Code::ALL.len());
     for code in Code::ALL {

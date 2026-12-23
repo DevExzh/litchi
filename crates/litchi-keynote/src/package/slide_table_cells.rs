@@ -16,7 +16,7 @@ use litchi_core::Position;
 use litchi_iwa_common::WireLimits;
 use litchi_iwa_common::formula::render::FormulaRenderBudget;
 use litchi_iwa_common::table::coordinate::At;
-use litchi_iwa_common::table::model::{Cell, Dimensions};
+use litchi_iwa_common::table::model::{Cell, Dimensions, Table};
 use litchi_iwa_common::table::read::{
     CellComment, Comment, CommentAuthor, CommentReply, TableRead,
 };
@@ -1917,6 +1917,7 @@ pub(super) fn presentation_tables(
     package: &Package,
     routes: &[(u64, u64, u64)],
     semantic: &mut super::SemanticBudget,
+    render: fn(&Table, usize) -> Option<String>,
 ) -> super::ReadResult<HashMap<u64, String>> {
     if routes.is_empty() {
         return Ok(HashMap::new());
@@ -1928,7 +1929,7 @@ pub(super) fn presentation_tables(
         .references(semantic.references)
         .map_err(map_core_error)
         .map_err(projection_error)?;
-    let tables = render_tables(package, routes, &mut budget).map_err(projection_error)?;
+    let tables = render_tables(package, routes, &mut budget, render).map_err(projection_error)?;
     semantic.references = budget.budget.reference_count();
     Ok(tables)
 }
@@ -1937,6 +1938,7 @@ fn render_tables<'a>(
     package: &'a Package,
     routes: &[(u64, u64, u64)],
     budget: &mut ReadBudget<'a>,
+    render: fn(&Table, usize) -> Option<String>,
 ) -> Result<HashMap<u64, String>, Error> {
     // The drawable walk already read the model edge. Inspect the list
     // envelopes before decoding any table names, stores or tile routes.
@@ -2040,7 +2042,7 @@ fn render_tables<'a>(
         let read = package.read_table(&selected, budget, &mut names, Some(&mut cache))?;
         cells = cells.saturating_add(read.table().cell_count());
         check_materialized_cell_limit(cells)?;
-        let text = read.table().display_text(remaining).ok_or_else(|| {
+        let text = render(read.table(), remaining).ok_or_else(|| {
             limit_error(
                 LimitKind::OutputBytes,
                 remaining.saturating_add(1),
