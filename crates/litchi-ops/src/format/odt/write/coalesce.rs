@@ -209,7 +209,15 @@ impl Run {
         if self.added_styles.contains(&key) || self.added_styles.contains(&label) {
             return Ok(None);
         }
-        // Newly added parents must resolve on the next published tree.
+        // A staged ID shadows any matching display name in the source.
+        // Publish before resolving the reference with normal ID precedence.
+        for property in ["basedOn", "next"] {
+            if let Some(target) = super::add_text(node.props(), property)?
+                && self.added_styles.contains(&format!("{family}:{target}"))
+            {
+                return Ok(None);
+            }
+        }
         let shared = body.common_style(&id).is_some()
             || self.added_styles.contains(&format!(
                 "{}:{id}",
