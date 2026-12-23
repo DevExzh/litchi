@@ -111,7 +111,10 @@ src/keynote/movie_caption.rs lazy buffa_keynote_movie_caption_generated
 src/keynote/movie_geometry.rs lazy buffa_keynote_movie_geometry_generated
 src/keynote/placeholder_text.rs lazy buffa_keynote_placeholder_text_generated
 src/keynote/shape_creation.rs bounded buffa_keynote_shape_creation_generated
-src/keynote/show.rs lazy buffa_keynote_show_generated
+src/keynote/show.rs wire
+src/keynote/show/read.rs lazy buffa_keynote_show_generated
+src/keynote/show/tests.rs test
+src/keynote/show/wire.rs wire
 src/keynote/slide_background.rs lazy buffa_keynote_slide_background_generated
 src/keynote/slide_drawables.rs lazy buffa_keynote_slide_drawables_generated
 src/keynote/slide_number.rs lazy buffa_keynote_slide_number_generated
