@@ -555,7 +555,8 @@ pub enum ShadingPattern {
 }
 
 impl ShadingPattern {
-    pub(crate) fn from_u8(value: u8) -> Option<Self> {
+    /// Decode a binary Word shading pattern (Ipat).
+    pub fn from_u8(value: u8) -> Option<Self> {
         Some(match value {
             0x00 => Self::Auto,
             0x01 => Self::Solid,

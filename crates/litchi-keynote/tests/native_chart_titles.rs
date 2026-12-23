@@ -9,10 +9,12 @@
 use std::{io, path::PathBuf};
 
 use litchi_iwa_archive::package::Catalog;
+use litchi_iwa_codecs::chart::axis_title as keynote_chart_axis_title_codec;
+use litchi_iwa_codecs::chart::title as keynote_chart_title_codec;
 use litchi_iwa_common::wire::WireView;
 use litchi_iwa_core::{Archive, SnappyStream};
 use litchi_iwa_protos::Message as _;
-use litchi_iwa_protos::{keynote_chart_axis_title_codec, keynote_chart_title_codec, tsch};
+use litchi_iwa_protos::tsch;
 use litchi_keynote::{Axis, ChartSelector, Package, SlideSelector};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;

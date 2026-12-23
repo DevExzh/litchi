@@ -1,0 +1,419 @@
+//! Binary Word paragraph properties in the DOCX wire vocabulary.
+
+use super::super::{marks, marks_write, spec::PARAGRAPH_PROPS};
+use super::{Code, Error, ParagraphValue as V, PropValue, Props, Result, boolean, color, invalid};
+use crate::format::word_shading::SHADING_PATTERNS;
+use crate::node::Value;
+use litchi_doc::parts::pap::{
+    Border, BorderStyle as B, ParagraphProperties, Shading, ShadingPattern, TabLeader as L, TabStop,
+};
+
+static STYLES: &[(&str, B)] = &[
+    ("nil", B::None),
+    ("single", B::Single),
+    ("thick", B::Thick),
+    ("double", B::Double),
+    ("dotted", B::Dotted),
+    ("dashed", B::Dashed),
+    ("dotDash", B::DotDash),
+    ("dotDotDash", B::DotDotDash),
+    ("triple", B::Triple),
+    ("thinThickSmallGap", B::ThinThickSmallGap),
+    ("thickThinSmallGap", B::ThickThinSmallGap),
+    ("thinThickThinSmallGap", B::ThinThickThinSmallGap),
+    ("thinThickMediumGap", B::ThinThickMediumGap),
+    ("thickThinMediumGap", B::ThickThinMediumGap),
+    ("thinThickThinMediumGap", B::ThinThickThinMediumGap),
+    ("thinThickLargeGap", B::ThinThickLargeGap),
+    ("thickThinLargeGap", B::ThickThinLargeGap),
+    ("thinThickThinLargeGap", B::ThinThickThinLargeGap),
+    ("wave", B::Wave),
+    ("doubleWave", B::DoubleWave),
+    ("dashSmallGap", B::DashSmallGap),
+    ("dashDotStroked", B::DashDotStroked),
+    ("threeDEmboss", B::ThreeDEmboss),
+    ("threeDEngrave", B::ThreeDEngrave),
+    ("outset", B::Outset),
+    ("inset", B::Inset),
+];
+
+pub(in crate::format::doc) fn style_name(style: B) -> Option<&'static str> {
+    STYLES.iter().find(|(_, line)| *line == style).map(|s| s.0)
+}
+
+fn width(token: &str) -> Option<u8> {
+    if let Ok(n) = token.parse() {
+        return Some(n);
+    }
+    let lower = token.to_ascii_lowercase();
+    for (unit, factor) in [("pt", 8.0), ("cm", 576.0 / 2.54), ("in", 576.0)] {
+        if let Some(n) = lower.strip_suffix(unit) {
+            let n = (n.trim().parse::<f64>().ok()? * factor).round();
+            return (2.0..=96.0).contains(&n).then_some(n as u8);
+        }
+    }
+    None
+}
+
+fn border(wire: &str, key: &'static str) -> Result<Border> {
+    let bad = || invalid("expected STYLE;SIZE;COLOR;SPACE or SIZE STYLE COLOR", key);
+    let mut fields = [""; 4];
+    if wire.contains(';') {
+        for (i, token) in wire.split(';').enumerate() {
+            *fields.get_mut(i).ok_or_else(bad)? = token.trim();
+        }
+    } else {
+        for token in wire.split_whitespace() {
+            let i = if fields[1].is_empty() && width(token).is_some() {
+                1
+            } else if fields[0].is_empty() {
+                0
+            } else {
+                2
+            };
+            if !fields[i].is_empty() {
+                return Err(bad());
+            }
+            fields[i] = token;
+        }
+    }
+    let [name, size, rgb, space] = fields;
+    let style = match name.to_ascii_lowercase().as_str() {
+        "none" => B::None,
+        "thin" => B::Single,
+        "medium" => B::Thick,
+        "wavy" => B::Wave,
+        "wavydouble" | "wavyheavy" => B::DoubleWave,
+        "3demboss" => B::ThreeDEmboss,
+        "3dengrave" => B::ThreeDEngrave,
+        _ => {
+            STYLES
+                .iter()
+                .find(|(s, _)| s.eq_ignore_ascii_case(name))
+                .ok_or_else(bad)?
+                .1
+        },
+    };
+    let width = if size.is_empty() {
+        if style == B::Thick { 12 } else { 4 }
+    } else {
+        width(size).ok_or_else(bad)?
+    };
+    let spacing = if space.is_empty() {
+        0
+    } else {
+        space.parse().map_err(|_| bad())?
+    };
+    if spacing > 31 {
+        return Err(bad());
+    }
+    Ok(Border {
+        style,
+        width,
+        spacing,
+        color: channel(rgb, key)?,
+        shadow: false,
+        frame: false,
+    })
+}
+
+fn channel(s: &str, key: &'static str) -> Result<Option<(u8, u8, u8)>> {
+    if s.is_empty() {
+        Ok(None)
+    } else {
+        paragraph_color(&PropValue::from(s), key)
+    }
+}
+
+#[cold]
+fn unsupported(key: &str, message: &'static str) -> Error {
+    Error::new(Code::UnsupportedProperty, message)
+        .with_format(litchi_core::FileFormat::Doc)
+        .with_property_wire(key)
+}
+
+fn paragraph_color(value: &PropValue<'_>, key: &'static str) -> Result<Option<(u8, u8, u8)>> {
+    shading_color(value, key).map(|c| c.map(Into::into))
+}
+
+pub(super) fn shading_color(value: &PropValue<'_>, key: &str) -> Result<Option<[u8; 3]>> {
+    color(value).map_err(|err| {
+        let reason = "DOC colors require opaque RGB or auto";
+        if err.code() == Code::UnsupportedCapability {
+            unsupported(key, reason)
+        } else {
+            Error::new(Code::InvalidValue, reason)
+                .with_format(litchi_core::FileFormat::Doc)
+                .with_property_wire(key)
+        }
+    })
+}
+
+fn pattern(token: &str, key: &'static str) -> Result<ShadingPattern> {
+    if token == "nil" {
+        return Err(unsupported(key, "DOC has no distinct nil shading pattern"));
+    }
+    SHADING_PATTERNS
+        .iter()
+        .find(|(_, s)| *s == token)
+        .and_then(|&(n, _)| ShadingPattern::from_u8(n as u8))
+        .ok_or_else(|| invalid("unknown shading pattern", key))
+}
+
+fn shade(wire: &str) -> Result<Shading> {
+    let mut fields = wire.split(';');
+    let first = fields.next().unwrap_or_default();
+    let (pattern, fill) = if let Some(fill) = fields.next() {
+        (pattern(first, "shd")?, fill)
+    } else {
+        (ShadingPattern::Auto, first)
+    };
+    let foreground_color = channel(fields.next().unwrap_or_default(), "shd")?;
+    if wire.is_empty() || fields.next().is_some() {
+        return Err(invalid("expected a fill or PATTERN;FILL;FOREGROUND", "shd"));
+    }
+    Ok(Shading {
+        pattern,
+        background_color: channel(fill, "shd")?,
+        foreground_color,
+    })
+}
+
+fn property_index(name: &str) -> Option<usize> {
+    PARAGRAPH_PROPS
+        .iter()
+        .position(|p| name.eq_ignore_ascii_case(p.name))
+}
+
+pub(super) fn parse(name: &str, value: &PropValue<'_>) -> Result<Option<V>> {
+    let Some(index) = property_index(name) else {
+        return Ok(None);
+    };
+    let key = PARAGRAPH_PROPS[index].name;
+    let text = || value.as_text().ok_or_else(|| invalid("expected text", key));
+    Ok(Some(match index {
+        25..=30 | 53..=58 => V::Border(
+            (if index < 31 { index - 25 } else { index - 53 }) as u8,
+            border(text()?, key)?,
+        ),
+        31 | 61 => V::Background(paragraph_color(value, key)?),
+        32 | 62 => V::Foreground(paragraph_color(value, key)?),
+        33 => V::Pattern(
+            u8::try_from(marks_write::int(value, key)?)
+                .ok()
+                .and_then(ShadingPattern::from_u8)
+                .ok_or_else(|| invalid("unknown DOC shading code", key))?,
+        ),
+        59 => V::Shading(shade(text()?)?),
+        60 => V::Pattern(pattern(text()?, key)?),
+        64 => V::SnapToGrid(boolean(value, key)?),
+        65 => V::AdjustRightIndent(boolean(value, key)?),
+        _ => return Ok(None),
+    }))
+}
+
+pub(in crate::format::doc) fn tabs(
+    name: &str,
+    value: &PropValue<'_>,
+    layout: &mut Vec<V>,
+) -> Result<()> {
+    let bad = || {
+        invalid(
+            "expected up to 64 DOC tab stops in twips[:kind[:leader]]",
+            "tabs",
+        )
+    };
+    if layout.iter().any(|v| matches!(v, V::Tab(_))) {
+        return Err(unsupported(name, "conflicting DOC tab assignments"));
+    }
+    let start = layout.len();
+    let mut add = |s: &str| {
+        let mut fields = s.trim().split(':');
+        let position = fields.next().ok_or_else(bad)?.parse().map_err(|_| bad())?;
+        let kind = fields.next().unwrap_or("start");
+        let kind = match kind {
+            "start" => "left",
+            "end" => "right",
+            _ => kind,
+        };
+        let alignment = marks_write::tab_alignment(kind);
+        let token = fields.next().unwrap_or("none");
+        let leader = marks_write::tab_leader(token);
+        if layout.len() - start >= 64
+            || fields.next().is_some()
+            || marks::tab_val(alignment) != kind
+            || marks::tab_leader(leader) != token
+        {
+            return Err(bad());
+        }
+        if !(-31680..=31680).contains(&position) {
+            return Err(invalid(
+                "tab position must be between -31680 and 31680 twips",
+                "tabs",
+            ));
+        }
+        if kind == "bar" && leader != L::None {
+            return Err(unsupported(name, "a bar tab cannot have a leader"));
+        }
+        if layout[start..]
+            .iter()
+            .any(|v| matches!(v,V::Tab(Some(t)) if t.position==position))
+        {
+            return Err(invalid("tab positions must be distinct", "tabs"));
+        }
+        layout.push(V::Tab(Some(TabStop {
+            position,
+            alignment,
+            leader,
+        })));
+        Ok(())
+    };
+    match value {
+        PropValue::List(items) => {
+            for s in items.iter() {
+                add(s)?;
+            }
+        },
+        _ => {
+            for s in value.as_text().ok_or_else(bad)?.split(',') {
+                add(s)?;
+            }
+        },
+    }
+    if layout.len() == start {
+        layout.push(V::Tab(None));
+    }
+    Ok(())
+}
+
+pub(in crate::format::doc) fn read(
+    p: &ParagraphProperties,
+    index: usize,
+) -> Option<Value<'static>> {
+    Some(match index {
+        59 | 60 => {
+            let s = p.shading?;
+            let name = SHADING_PATTERNS.iter().find(|t| t.0 == s.pattern as i64)?.1;
+            if index == 60 {
+                return Some(Value::Text(name.into()));
+            }
+            let hex = |(r, g, b): (u8, u8, u8)| format!("{r:02X}{g:02X}{b:02X}");
+            let mut result = format!("{name};{}", s.background_color.map(hex).unwrap_or_default());
+            if let Some(rgb) = s.foreground_color {
+                result.push(';');
+                result.push_str(&hex(rgb));
+            }
+            Value::Text(result.into())
+        },
+        61 | 62 => return super::super::parts::paragraph_layout(p, index - 30),
+        63 if !p.tab_stops.is_empty() => {
+            let mut items = Vec::with_capacity(p.tab_stops.len());
+            for tab in &p.tab_stops {
+                let kind = marks::tab_val(tab.alignment);
+                let mut item = format!("{}:{kind}", tab.position);
+                if !matches!(tab.leader, L::None | L::DefaultLeader) {
+                    item.push(':');
+                    item.push_str(marks::tab_leader(tab.leader));
+                }
+                items.push(item);
+            }
+            Value::from(items)
+        },
+        64 => Value::Bool(p.use_page_setup_settings?),
+        65 => Value::Bool(p.adjust_right_indent?),
+        _ => return None,
+    })
+}
+
+// Use the registry order to distinguish different edges and individual
+// shading channels while keeping the spelling supplied by the caller.
+pub(in crate::format::doc) fn check_keys(props: &Props<'_>) -> Result<()> {
+    if props.len() < 2 {
+        return Ok(());
+    }
+    let mut seen = [None; 11];
+    for (key, _) in props.iter() {
+        let Some(index) = property_index(key.as_str()) else {
+            continue;
+        };
+        let slots = match index {
+            25..=30 => &mut seen[index - 25..=index - 25],
+            53..=58 => &mut seen[index - 53..=index - 53],
+            31 | 52 | 61 => &mut seen[6..7],
+            32 | 62 => &mut seen[7..8],
+            33 | 60 => &mut seen[8..9],
+            59 => &mut seen[6..9],
+            64 | 65 => &mut seen[index - 55..=index - 55],
+            _ => continue,
+        };
+        for slot in slots {
+            let name = key.as_str();
+            if let Some(first) = slot.replace(name) {
+                return Err(Error::new(
+                    Code::UnsupportedProperty,
+                    format!("conflicting DOC assignments to `{first}` and `{name}`"),
+                )
+                .with_property_wire(name)
+                .with_format(litchi_core::FileFormat::Doc));
+            }
+        }
+    }
+    Ok(())
+}
+
+// A source can already have these borders. Let the native editor test
+// equality before rejecting a change that cannot be written as Brc80.
+pub(in crate::format::doc) fn border_issue(setting: V) -> Option<(Code, &'static str)> {
+    let V::Border(_, line) = setting else {
+        return None;
+    };
+    if line.style != B::None && !(2..=96).contains(&line.width) {
+        Some((
+            Code::InvalidValue,
+            "DOC border width must be 2 to 96 eighths of a point",
+        ))
+    } else if matches!(line.style, B::Inset | B::Outset) {
+        Some((
+            Code::UnsupportedProperty,
+            "inset and outset have no Word 97 border encoding",
+        ))
+    } else {
+        None
+    }
+}
+
+#[cold]
+pub(in crate::format::doc) fn layout_error(
+    err: litchi_doc::package::edit::Error,
+    props: &Props<'_>,
+) -> Error {
+    use litchi_doc::body_text::{Error::Refused, Refusal};
+    if let litchi_doc::package::edit::Error::Body(Refused(
+        reason @ (Refusal::TrackedText | Refusal::ParagraphLayoutDependency),
+    )) = &err
+    {
+        for (key, _) in props.iter() {
+            if matches!(
+                property_index(key.as_str()),
+                Some(25..=30 | 32..=33 | 53..=65)
+            ) {
+                return Error::new(Code::UnsupportedProperty, reason.to_string())
+                    .with_format(litchi_core::FileFormat::Doc)
+                    .with_property_wire(key.as_str());
+            }
+        }
+    }
+    let err = Error::from(err);
+    if err.code() == Code::InvalidValue {
+        for (key, value) in props.iter() {
+            if let Ok(Some(setting)) = parse(key.as_str(), value)
+                && let Some((code, message)) = border_issue(setting)
+            {
+                return Error::new(code, message)
+                    .with_format(litchi_core::FileFormat::Doc)
+                    .with_property_wire(key.as_str());
+            }
+        }
+    }
+    err
+}

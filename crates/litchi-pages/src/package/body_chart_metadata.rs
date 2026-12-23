@@ -10,13 +10,13 @@ use std::mem::size_of;
 use std::num::NonZeroU64;
 
 use litchi_core::Position;
+use litchi_iwa_codecs::chart::metadata::{self as chart_metadata_codec, DecodeOptions};
+use litchi_iwa_codecs::chart::title::{
+    self as chart_title_codec, DecodeLimit as ChartTitleDecodeLimit,
+};
 use litchi_iwa_common::chart::kind::Kind;
 use litchi_iwa_common::chart::metadata::ChartMetadata;
 use litchi_iwa_common::wire::WireFieldView;
-use litchi_iwa_protos::chart_metadata_codec::{self, DecodeOptions};
-use litchi_iwa_protos::keynote_chart_title_codec::{
-    self as chart_title_codec, DecodeLimit as ChartTitleDecodeLimit,
-};
 use thiserror::Error as ThisError;
 
 use super::body_chart_arrangement::{

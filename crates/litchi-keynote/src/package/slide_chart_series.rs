@@ -15,9 +15,9 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use litchi_iwa_archive::package::{EntryEdit, EntryInsertion, ExactArtifacts};
+use litchi_iwa_codecs::chart::metadata::{self as chart_metadata_codec, DecodeOptions};
 use litchi_iwa_codecs::chart::style as chart_style_codec;
 use litchi_iwa_core::{Archive, Limits as ArchiveLimits};
-use litchi_iwa_protos::chart_metadata_codec::{self, DecodeOptions};
 use litchi_iwa_style::graph::{self, Components, Workspace};
 use litchi_iwa_style::series as engine;
 use thiserror::Error as ThisError;

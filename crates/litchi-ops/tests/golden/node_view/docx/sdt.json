@@ -7,7 +7,9 @@
     "type": "richtext",
     "lock": "unlocked",
     "alias": "Summary",
-    "tag": "sum"
+    "tag": "sum",
+    "placeholder": false,
+    "editable": true
   },
   "children": [
     {

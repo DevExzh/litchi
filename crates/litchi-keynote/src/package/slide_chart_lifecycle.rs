@@ -460,20 +460,17 @@ fn commit_operations(source: &Package, operations: &[Operation]) -> Result<Commi
             Change::Remove | Change::Duplicate | Change::Add(_) => unreachable!("handled above"),
             Change::Data(data) => {
                 let request =
-                    litchi_iwa_protos::chart_grid_creation_codec::ChartGridCreationRequest::new(
+                    litchi_iwa_codecs::chart::grid_creation::ChartGridCreationRequest::new(
                         data.row_names(),
                         data.column_names(),
                         data.values(),
                         operation.chart,
                     );
                 let options =
-                    litchi_iwa_protos::chart_grid_creation_codec::EncodeOptions::for_request(
-                        &request,
-                    );
-                let grid = litchi_iwa_protos::chart_grid_creation_codec::encode_chart_grid(
-                    request, options,
-                )
-                .map_err(|_error| Error::Refused(Refusal::InvalidData))?;
+                    litchi_iwa_codecs::chart::grid_creation::EncodeOptions::for_request(&request);
+                let grid =
+                    litchi_iwa_codecs::chart::grid_creation::encode_chart_grid(request, options)
+                        .map_err(|_error| Error::Refused(Refusal::InvalidData))?;
                 edit_nested(&payload, &[CHART_UNITY], wire, &mut |fields| {
                     fields.set_message(CHART_GRID, grid.bytes());
                     fields.set_varint(CHART_IS_DIRTY, 0);

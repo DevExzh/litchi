@@ -709,7 +709,7 @@ pub(super) fn build_papx_grpprl(fmt: &ParagraphFormatting) -> Vec<u8> {
     grp
 }
 
-pub(super) fn append_tab_changes(output: &mut Vec<u8>, deletes: &[i32], additions: &[TabStop]) {
+pub(crate) fn append_tab_changes(output: &mut Vec<u8>, deletes: &[i32], additions: &[TabStop]) {
     let mut deletes = deletes.to_vec();
     deletes.sort_unstable();
     for chunk in deletes.chunks(64) {
@@ -803,7 +803,7 @@ pub(super) fn append_legacy_autonumbering(output: &mut Vec<u8>, value: &LegacyAu
     output.extend_from_slice(&operand);
 }
 
-pub(super) fn append_paragraph_border(output: &mut Vec<u8>, opcode: u16, border: ParagraphBorder) {
+pub(crate) fn append_paragraph_border(output: &mut Vec<u8>, opcode: u16, border: ParagraphBorder) {
     output.extend_from_slice(&opcode.to_le_bytes());
     output.push(8);
     match border.color {
