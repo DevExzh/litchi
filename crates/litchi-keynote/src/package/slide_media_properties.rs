@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::ExactArtifacts;
+use litchi_iwa_codecs::keynote::media_properties as keynote_media_properties_codec;
 use litchi_iwa_common::{
     decode_varint_from_bytes,
     varint::encoded_len,
@@ -27,7 +28,6 @@ use litchi_iwa_core::{
     ArchiveObject, ArchiveReferenceKind, ArchiveReferenceOccurrence, ArchiveReferencePolicy,
     ArchiveReferenceScope, ArchiveReferenceVisitor, FieldType, MessageInfo,
 };
-use litchi_iwa_protos::keynote_media_properties_codec;
 use thiserror::Error as ThisError;
 
 use super::slide_media_lifecycle::graph_caption_witness::CaptionWitnessBudget;

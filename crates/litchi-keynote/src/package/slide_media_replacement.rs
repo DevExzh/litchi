@@ -15,11 +15,12 @@ use litchi_iwa_archive::{
     SourceCatalog,
     package::{EntryEdit, ExactArtifacts},
 };
+use litchi_iwa_codecs::keynote::media as keynote_media_codec;
 use litchi_iwa_common::{WireLimits, media::Type as MediaType, wire::WireView};
 use litchi_iwa_core::{
     Archive, ArchiveObject, Limits as ArchiveLimits, RawMessage, SnappyLimits, SnappyStream,
 };
-use litchi_iwa_protos::{keynote_media_codec, package_metadata_media_codec as metadata_codec};
+use litchi_iwa_protos::package_metadata_media_codec as metadata_codec;
 use sha1::{Digest, Sha1};
 use thiserror::Error as ThisError;
 
