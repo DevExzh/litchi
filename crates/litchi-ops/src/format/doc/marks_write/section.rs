@@ -175,6 +175,17 @@ impl<'a> Layout<'a> {
         }
         self.seen |= 1 << i;
         let key = name;
+        if matches!(i, 33 | 34)
+            && (value.is_null()
+                || value.as_text().is_some_and(|s| {
+                    s.eq_ignore_ascii_case("none") || (i == 33 && s.eq_ignore_ascii_case("off"))
+                }))
+        {
+            return Err(refused(
+                key,
+                "use an explicit DOC section value instead of clearing this setting",
+            ));
+        }
         let get = || {
             token(value, spec.ty, key).map_err(|error| {
                 let input = value.as_text().unwrap_or_default().trim();

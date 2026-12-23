@@ -347,15 +347,33 @@ impl Doc {
                 } else {
                     name
                 };
-                let key = props
+                let Some((key, value)) = props
                     .iter()
-                    .find(|(key, _)| key.as_str().eq_ignore_ascii_case(name))
-                    .map(|(key, _)| key.as_str());
-                if let Some(key) = key {
-                    state_error(e, key)
-                } else {
-                    e
+                    .find(|(k, _)| k.as_str().eq_ignore_ascii_case(name))
+                else {
+                    return e;
+                };
+                if e.code() == Code::InvalidValue
+                    && let Some(text) = value.as_text()
+                {
+                    if matches!(name, "created" | "modified")
+                        && litchi_core::metadata::Timestamp::parse_exact(text).is_some()
+                    {
+                        return refused(
+                            key.as_str(),
+                            "the timestamp cannot be represented exactly as a DOC file time",
+                        );
+                    }
+                    if !text.contains('\0')
+                        && !matches!(name, "created" | "modified" | "revisionNumber")
+                    {
+                        return refused(
+                            key.as_str(),
+                            "the DOC property set cannot store this text",
+                        );
+                    }
                 }
+                state_error(e, key.as_str())
             })
     }
 }
