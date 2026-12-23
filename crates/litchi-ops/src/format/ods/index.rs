@@ -66,11 +66,8 @@ pub(crate) struct SheetIndex {
 }
 
 impl SheetIndex {
-    fn build(sheet: &Sheet, has_runs: bool) -> Result<Self> {
-        let mut index = Self {
-            has_runs,
-            ..Self::default()
-        };
+    fn build(sheet: &Sheet) -> Result<Self> {
+        let mut index = Self::default();
         let mut row_number = 0_u64;
         for (physical_row, row) in sheet.rows.iter().enumerate() {
             let repeat = row.repeat() as u64;
@@ -322,16 +319,15 @@ impl Cache {
         };
         Ok(slot.get_or_init(|| RowEnds::build(sheet)))
     }
-}
 
-impl super::Ods {
     /// The content index of the worksheet at `position` of `sheets`.
-    pub(crate) fn sheet_index<'c>(
+    pub(crate) fn sheet<'c>(
         &'c self,
+        file: &super::Ods,
         sheets: &[Sheet],
         position: usize,
     ) -> Result<&'c SheetIndex> {
-        let slots = self.cache().sheets.get_or_init(|| {
+        let slots = self.sheets.get_or_init(|| {
             (0..sheets.len())
                 .map(|_| OnceLock::new())
                 .collect::<Vec<_>>()
@@ -344,13 +340,15 @@ impl super::Ods {
             )
             .with_format(FileFormat::Ods));
         };
-        slot.get_or_init(|| SheetIndex::build(sheet, self.has_runs(position as u32)))
-            .as_ref()
-            .map_err(Clone::clone)
+        slot.get_or_init(|| {
+            let mut index = SheetIndex::build(sheet)?;
+            index.has_runs = file.has_runs(position as u32);
+            Ok(index)
+        })
+        .as_ref()
+        .map_err(Clone::clone)
     }
-}
 
-impl Cache {
     /// The worksheet features of the sheet at `position` of `count`
     /// sheets, read by `read` once.
     pub(super) fn features(

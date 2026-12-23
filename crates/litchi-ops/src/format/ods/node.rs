@@ -577,7 +577,7 @@ pub(super) fn annotations(file: &Ods) -> Result<&litchi_ods::annotations::Snapsh
 /// The content index of the worksheet at `position`.
 pub(super) fn sheet_index(file: &Ods, position: u32) -> Result<&SheetIndex> {
     let sheets = file.worksheets()?;
-    file.sheet_index(sheets, position as usize)
+    file.cache().sheet(file, sheets, position as usize)
 }
 
 /// The row-run ends of the worksheet at `position`.
