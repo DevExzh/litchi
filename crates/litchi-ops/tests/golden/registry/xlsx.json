@@ -5349,6 +5349,12 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "showDropDown": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {

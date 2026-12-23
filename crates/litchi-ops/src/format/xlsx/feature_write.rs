@@ -2551,6 +2551,19 @@ fn apply_validation(
         ListSource, Sqref, ValidationErrorStyle, ValidationOperator, ValidationType,
     };
     let admitted = admit(&features::VALIDATION_TABLE, operation, props)?;
+    if admitted
+        .iter()
+        .any(|entry| entry.0 == ValidationKey::ShowDropDown)
+        && admitted
+            .iter()
+            .any(|entry| entry.0 == ValidationKey::InCellDropdown)
+    {
+        return Err(error(
+            Code::InvalidArgument,
+            "assign the validation dropdown only once",
+        )
+        .with_property_wire("showDropDown"));
+    }
     // The type first: a list's formula is quoted by type.
     for (key, name, arg) in &admitted {
         if *key == ValidationKey::Type {
@@ -2636,6 +2649,7 @@ fn apply_validation(
                 );
             },
             ValidationKey::InCellDropdown => validation.set_show_drop_down(!arg.flag()),
+            ValidationKey::ShowDropDown => validation.set_show_drop_down(arg.flag()),
         }
     }
     validation.validate().map_err(authored)
@@ -2757,10 +2771,12 @@ impl Xlsx {
             )
             .with_property_wire("ref"));
         }
-        collections[collection]
-            .set_validations(validations)
-            .map_err(authored)?;
-        edit.set_validations(sheet, collections).map_err(authored)?;
+        if validations[item] != collections[collection].validations()[item] {
+            collections[collection]
+                .set_validations(validations)
+                .map_err(authored)?;
+            edit.set_validations(sheet, collections).map_err(authored)?;
+        }
         let commit = edit.commit()?;
         let changed = commit.diagnostics().changed();
         let native_patch_bytes = commit.patch().retained_bytes();

@@ -1704,6 +1704,9 @@ pub const SHOW_COL_STRIPES: PropKey<bool> = PropKey::new("showColStripes");
 /// `showDate` (bool, read only): slideLayout, slideMaster in pptx.
 pub const SHOW_DATE: PropKey<bool> = PropKey::new("showDate");
 
+/// `showDropDown` (bool): dataValidation in xlsx.
+pub const SHOW_DROP_DOWN: PropKey<bool> = PropKey::new("showDropDown");
+
 /// `showError` (bool): dataValidation in ods, xls, xlsb, xlsx.
 pub const SHOW_ERROR: PropKey<bool> = PropKey::new("showError");
 
@@ -4131,6 +4134,10 @@ pub mod data_validation {
     /// `ref` (string), scoped to the `dataValidation` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const REF: PropKey<Text> = PropKey::new("ref");
+
+    /// `showDropDown` (bool), scoped to the `dataValidation` element.
+    /// Declared by xlsx.
+    pub const SHOW_DROP_DOWN: PropKey<bool> = PropKey::new("showDropDown");
 
     /// `showError` (bool), scoped to the `dataValidation` element.
     /// Declared by ods, xls, xlsb, xlsx.

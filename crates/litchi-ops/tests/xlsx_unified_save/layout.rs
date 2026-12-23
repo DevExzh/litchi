@@ -525,3 +525,71 @@ fn pagebreak_dispatches_to_the_requested_row() {
             .any(|p| p.key() == "row" && p.to_string() == "20")
     );
 }
+
+#[test]
+fn raw_validation_dropdown_flag_hides_the_arrow() {
+    let path = "/Sheet1/validation[1]";
+    let raw = || Key::wire("showDropDown");
+    let visible = || Key::wire("inCellDropdown");
+    let added = create(FileFormat::Xlsx)
+        .unwrap()
+        .add(
+            TAB,
+            litchi_ops::NewNode::wire("validation")
+                .prop(Key::wire("type"), "list")
+                .prop(Key::wire("ref"), "A1:A20")
+                .prop(Key::wire("formula1"), "Yes,No")
+                .prop(raw(), true),
+        )
+        .unwrap()
+        .file;
+    let bytes = added.to_bytes().unwrap();
+    for eager in [true, false] {
+        let file = open_bytes_owner(bytes.clone(), eager);
+        assert!(
+            file.get(path)
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .any(|p| p.key() == "inCellDropdown" && p.to_string() == "false")
+        );
+        assert_eq!(
+            file.set(path, props! {raw()=>true})
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        for props in [
+            props! {visible()=>true,raw()=>true},
+            props! {raw()=>true,visible()=>true},
+        ] {
+            assert_eq!(
+                file.set(path, props).unwrap_err().code(),
+                Code::InvalidArgument
+            );
+        }
+        let commit = file.edit(|e| e.set(path, props! {raw()=>false})).unwrap();
+        assert!(
+            commit
+                .file()
+                .get(path)
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .any(|p| p.key() == "inCellDropdown" && p.to_string() == "true")
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}
