@@ -45,6 +45,23 @@ impl SourceBackedWorksheet {
         })
     }
 
+    /// Whether the worksheet has any table relationships. Uses only the
+    /// catalog collected at open, without inflating a table or worksheet.
+    #[must_use]
+    pub fn has_tables(&self) -> bool {
+        !self.inner.table_parts.is_empty()
+            && self
+                .inner
+                .worksheet_positions
+                .binary_search(&self.catalog_position)
+                .is_ok_and(|ordinal| {
+                    self.inner
+                        .table_parts
+                        .binary_search_by_key(&ordinal, |p| p.worksheet_position)
+                        .is_ok()
+                })
+    }
+
     /// Whether the worksheet stream contains a sparkline collection.
     pub fn has_sparklines(&self) -> Result<bool> {
         self.fenced(|| {
