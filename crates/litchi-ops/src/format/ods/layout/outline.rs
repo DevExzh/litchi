@@ -59,7 +59,7 @@ pub(super) fn value(bands: &Bands, rows: bool, groups: bool) -> Option<Value<'st
     Some(Value::Text(text.into()))
 }
 
-impl Changes {
+impl Changes<'_> {
     pub(super) fn set_bands(
         &mut self,
         file: &Ods,
@@ -93,6 +93,12 @@ impl Changes {
                         .push((parse(token.strip_suffix('!').unwrap_or(token))?, collapsed));
                 }
             }
+            if !bands.groups_valid(rows) {
+                return Err(Error::new(
+                    Code::InvalidValue,
+                    "invalid ODS group extent or nesting",
+                ));
+            }
         } else {
             bands.titles = if clear { None } else { Some(parse(text)?) };
         }
@@ -112,9 +118,9 @@ impl Changes {
             bands
                 .set_line(at, self.level, self.collapsed)
                 .map_err(|_| {
-                    feature_write::invalid(
-                        "outline",
-                        "a collapsed line requires a nonzero outline level",
+                    super::unsupported(
+                        self.names[5].unwrap_or("collapsed"),
+                        "collapsed requires a group at or immediately before the line",
                     )
                 })?;
             self.bands[usize::from(rows)] = Some(bands);
@@ -152,9 +158,12 @@ impl super::super::node::Node<'_> {
             let Some(bands) = layout.bands(sheet, rows) else {
                 continue;
             };
-            if !bands.replayable(rows) {
+            if !bands.groups_valid(rows) {
                 *skipped = true;
                 continue;
+            }
+            if bands.titles.as_ref().is_some_and(|r| r.is_empty()) {
+                *skipped = true;
             }
             for (name, group) in [(title, false), (groups, true)] {
                 if let Some(Value::Text(text)) = value(bands, rows, group) {

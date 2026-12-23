@@ -1,5 +1,5 @@
-//! Replay the outline and print titles after the last cell edit. A grouped
-//! sheet cannot be spliced by the ordinary cell writer.
+//! Replay worksheet settings after cells so consecutive cell writes
+//! can share a transaction.
 
 use super::{Out, Props};
 use crate::{Key, format::ods::Node, transaction::SemanticLimits};
@@ -32,13 +32,18 @@ impl Layout {
             return;
         }
         let limits = SemanticLimits::default();
-        // Bound the extra snapshots by the uncompressed XML and the
-        // number of edits. Consecutive content cells share a transaction.
+        // Charge the text in full, plus a per-item allowance for compressed
+        // markup. Charging the entire XML repeatedly would count styles and
+        // other omitted parts in every snapshot.
+        let mut bytes = 4096_usize;
         let edits = out
             .items
             .iter()
             .filter(|item| {
                 item.props.as_ref().is_some_and(|p| {
+                    for (_, value) in p.iter() {
+                        bytes = bytes.saturating_add(32 + value.as_text().map_or(0, str::len));
+                    }
                     p.len() != 1
                         || !["value", "formula", "text"]
                             .iter()
@@ -46,10 +51,7 @@ impl Layout {
                 })
             })
             .count();
-        let bytes = self
-            .xml_bytes
-            .saturating_add(out.items.len().saturating_mul(256))
-            .saturating_add(4096);
+        bytes = bytes.saturating_add(self.xml_bytes / 16);
         let snapshots = edits
             .saturating_add(sheets * 3)
             .saturating_add(self.pending.len());

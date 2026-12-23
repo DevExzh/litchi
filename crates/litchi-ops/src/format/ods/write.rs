@@ -636,7 +636,7 @@ fn set_sheet(
         })?;
     }
     changes.apply(&mut edit, name, target)?;
-    let commit = finish(file, edit, props.len(), limits)?;
+    let commit = finish(file, edit, props.len(), limits).map_err(|e| changes.refusal(e))?;
     changes.check_filter(&commit.after, name)?;
     Ok(commit)
 }
@@ -1247,7 +1247,7 @@ fn add_sheet(
             .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
     }
     changes.apply(&mut edit, &name, LayoutTarget::Sheet)?;
-    let commit = finish(file, edit, 1, limits)?;
+    let commit = finish(file, edit, 1, limits).map_err(|e| changes.refusal(e))?;
     changes.check_filter(&commit.after, &name)?;
     Ok((commit, sheet_path(position)))
 }

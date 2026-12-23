@@ -187,7 +187,7 @@ impl Ods {
         {
             let (level, collapsed) = layout.outline(s, matches!(target, Target::Row(_)), at)?;
             return match index {
-                4 => Some(Value::from(level)),
+                4 if level > 0 => Some(Value::from(level)),
                 5 => Some(Value::Bool(collapsed)),
                 _ => None,
             };
@@ -242,7 +242,8 @@ impl Ods {
 }
 
 #[derive(Default)]
-pub(super) struct Changes {
+pub(super) struct Changes<'a> {
+    names: [Option<&'a str>; SHEET_PROPS.len()],
     pub(super) name: Option<String>,
     layout: Layout,
     view: sf::ViewChange,
@@ -252,16 +253,21 @@ pub(super) struct Changes {
     collapsed: Option<bool>,
 }
 
-impl Changes {
+fn unsupported(key: &str, reason: &str) -> Error {
+    Error::new(Code::UnsupportedProperty, reason.to_owned())
+        .with_property_wire(key)
+        .with_format(FileFormat::Ods)
+}
+
+impl<'a> Changes<'a> {
     pub(super) fn parse(
         file: &Ods,
         target: Target,
-        props: &Props<'_>,
+        props: &'a Props<'_>,
         op: Operation,
         sheet: usize,
     ) -> Result<Self> {
         let mut changes = Self::default();
-        let mut seen = [false; SHEET_PROPS.len()];
         for (key, value) in props.iter() {
             let name = key.as_str();
             let (slot, entry) = match target {
@@ -278,15 +284,24 @@ impl Changes {
             } else {
                 slot
             };
-            if std::mem::replace(&mut seen[slot], true) {
-                return Err(
-                    Error::new(Code::InvalidArgument, "duplicate ODS layout assignment")
-                        .with_property_wire(entry.spec.name),
-                );
+            if changes.names[slot].replace(name).is_some() {
+                return Err(unsupported(name, "duplicate ODS layout assignment"));
             }
             let value = match (entry.spec.name, value.as_text()) {
-                ("style" | "tabColor", Some("")) => &PropValue::Null,
-                ("tabColor", Some(s)) if s.eq_ignore_ascii_case("none") => &PropValue::Null,
+                ("style" | "tabColor" | "autoFilter", Some("")) => &PropValue::Null,
+                ("autoFilter", None) if matches!(value, PropValue::Bool(false)) => &PropValue::Null,
+                ("autoFilter", _)
+                    if matches!(value, PropValue::Bool(true))
+                        || value
+                            .as_text()
+                            .is_some_and(|s| s.eq_ignore_ascii_case("true")) =>
+                {
+                    return Err(unsupported(name, "specify the ODS filter range explicitly"));
+                },
+                ("autoFilter", Some(s)) if s.eq_ignore_ascii_case("false") => &PropValue::Null,
+                ("tabColor" | "autoFilter", Some(s)) if s.eq_ignore_ascii_case("none") => {
+                    &PropValue::Null
+                },
                 _ => value,
             };
             entry
@@ -365,7 +380,7 @@ impl Changes {
                     }
                     Ok(())
                 })
-                .map_err(|e| e.with_format(FileFormat::Ods))?;
+                .map_err(|e| e.with_property_wire(name).with_format(FileFormat::Ods))?;
         }
         if file.flat_bytes().is_some() && changes.view != sf::ViewChange::default() {
             return Err(Error::new(
@@ -379,6 +394,10 @@ impl Changes {
             if let Some(cm) = changes.layout.size_cm
                 && let Some(Value::Length(size)) = file.layout_value(sheet as u32, target, 0)
                 && (cm * 360_000.).round() as i64 == size.emu()
+                && !matches!(
+                    file.layout_value(sheet as u32, target, 2),
+                    Some(Value::Bool(true))
+                )
             {
                 changes.layout.size_cm = None;
             }
@@ -391,8 +410,8 @@ impl Changes {
                     .ok_or_else(super::node::missing_sheet)?;
                 let (original, complex) = idx.auto_filter(&data.name);
                 if original.is_none() && complex {
-                    return Err(feature_write::invalid(
-                        "autoFilter",
+                    return Err(unsupported(
+                        changes.names[15].unwrap_or("autoFilter"),
                         "multiple ODS auto-filters on one sheet",
                     ));
                 }
@@ -404,6 +423,27 @@ impl Changes {
         Ok(changes)
     }
 
+    fn band_key(&self, axis: usize) -> Option<&str> {
+        if self.level.is_some() || self.collapsed.is_some() {
+            self.names[4].or(self.names[5])
+        } else {
+            self.names[14 - axis].or(self.names[12 - axis])
+        }
+    }
+
+    pub(super) fn refusal(&self, error: Error) -> Error {
+        if matches!(
+            error.code(),
+            Code::DocumentProtected | Code::UnsupportedCapability
+        ) && let Some(key) = self.names[15]
+            .or_else(|| self.band_key(1))
+            .or_else(|| self.band_key(0))
+        {
+            return unsupported(key, error.message());
+        }
+        error
+    }
+
     pub(super) fn check_filter(&self, after: &Ods, sheet: &str) -> Result<()> {
         if let Some(wanted) = self.filter
             && after.layout_index().is_none_or(|index| {
@@ -411,11 +451,10 @@ impl Changes {
                 actual != wanted || (actual.is_none() && complex)
             })
         {
-            return Err(Error::new(
-                Code::UnsupportedCapability,
+            return Err(unsupported(
+                self.names[15].unwrap_or("autoFilter"),
                 "the ODS database range could not be updated unambiguously",
-            )
-            .with_property_wire("autoFilter"));
+            ));
         }
         Ok(())
     }
@@ -460,13 +499,14 @@ impl Changes {
         }
         for (i, bands) in self.bands.iter().enumerate() {
             if let Some(bands) = bands {
-                edit.set_sheet_bands(sheet, i == 1, bands)
-                    .map_err(feature_write::native)?;
+                edit.set_sheet_bands(sheet, i == 1, bands).map_err(|e| {
+                    unsupported(self.band_key(i).unwrap_or("outline"), &e.to_string())
+                })?;
             }
         }
         if let Some(filter) = self.filter {
             edit.set_sheet_auto_filter(sheet, filter)
-                .map_err(feature_write::native)?;
+                .map_err(|e| unsupported(self.names[15].unwrap_or("autoFilter"), &e.to_string()))?;
         }
         if self.view != sf::ViewChange::default() {
             edit.set_sheet_view(sheet, &self.view)
