@@ -229,7 +229,9 @@ fn new_frame_binds_its_geometry_in_minimal_slides() {
 #[test]
 fn complete_images_may_have_trailers_and_large_dimensions() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
-    let jpeg = include_bytes!("../../../../test-data/images/jpg/abstract1.jpg");
+    let mut jpeg = include_bytes!("../../../../test-data/images/jpg/abstract1.jpg").to_vec();
+    // At 256 by 192 dpi, this 1024 by 768 JFIF picture is four inches square.
+    jpeg[13..18].copy_from_slice(&[1, 1, 0, 0, 192]);
     let png = STANDARD.decode(PNG.split_once(',').unwrap().1).unwrap();
     let mut gif = STANDARD.decode(GIF.split_once(',').unwrap().1).unwrap();
     // A small image on a wide logical screen.
@@ -244,6 +246,11 @@ fn complete_images_may_have_trailers_and_large_dimensions() {
         for file in presentations(FLAT) {
             let result = file.add(FIRST, picture(&src)).unwrap().file;
             let content = xml(&result);
+            if mime == "jpg" {
+                check(&result, PATH, "width", "10.16cm");
+                check(&result, PATH, "height", "10.16cm");
+                assert!(result.set(PATH, props! {Key::wire("crop")=>"2in"}).is_err());
+            }
             if content.contains("binary-data") {
                 assert!(content.contains(&STANDARD.encode(&with_trailer)));
             } else {
