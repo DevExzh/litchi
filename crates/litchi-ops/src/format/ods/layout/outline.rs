@@ -140,14 +140,12 @@ impl Changes<'_> {
 }
 
 impl super::super::node::Node<'_> {
-    pub(crate) fn omitted_filter(&self) -> bool {
-        self.file().layout_index().is_some_and(|idx| {
-            self.sheet()
-                .is_ok_and(|sheet| idx.auto_filter(&sheet.name).1)
-        })
-    }
-
-    pub(crate) fn dump_bands(&self, skipped: &mut bool) -> Option<(crate::Props<'static>, usize)> {
+    pub(crate) fn dump_bands(
+        &self,
+        skipped: &mut bool,
+        omitted_filter: &mut bool,
+        xml_bytes: &mut usize,
+    ) -> Option<crate::Props<'static>> {
         let mut props = crate::Props::new();
         let sheet = self.sheet_position() as usize;
         let layout = self.file().layout_index()?;
@@ -171,17 +169,17 @@ impl super::super::node::Node<'_> {
                 }
             }
         }
-        if let Some(rect) = layout.auto_filter(&self.sheet().ok()?.name).0 {
+        let (filter, complex) = layout.auto_filter(&self.sheet().ok()?.name);
+        *omitted_filter = complex;
+        if let Some(rect) = filter {
             props.push(
                 crate::Key::wire("autoFilter"),
                 super::features::rect_label(rect),
             );
         }
-        let bytes = if props.is_empty() {
-            0
-        } else {
-            self.file().format_xml().ok()?.len()
-        };
-        Some((props, bytes))
+        if !props.is_empty() && *xml_bytes == 0 {
+            *xml_bytes = self.file().format_xml().ok()?.len();
+        }
+        Some(props)
     }
 }

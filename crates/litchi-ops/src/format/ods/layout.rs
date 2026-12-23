@@ -133,6 +133,16 @@ pub(super) static ROW_PROPS: &[PropSpec] = &ROW.readable();
 pub(super) static COLUMN_PROPS: &[PropSpec] = &COLUMN.readable();
 
 impl super::node::Node<'_> {
+    pub(crate) fn dump_hidden(&self) -> Result<bool> {
+        self.file().finish(|| {
+            Ok(self
+                .file()
+                .layout_style(Target::Sheet, self.sheet()?.style_name.as_deref())
+                .and_then(|style| style.hidden)
+                == Some(true))
+        })
+    }
+
     pub(crate) fn dump_omits_layout(&self) -> Result<bool> {
         let sheet = self.sheet()?;
         Ok(self

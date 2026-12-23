@@ -12,15 +12,15 @@ pub(super) struct Layout {
 
 impl Layout {
     pub(super) fn collect(&mut self, out: &mut Out, node: &Node<'_>, index: usize) {
-        if node.omitted_filter() {
-            out.skip_sheet_format(index, "ODS auto-filter conditions or multiple ranges");
-        }
         let mut skipped = false;
-        if let Some((props, bytes)) = node.dump_bands(&mut skipped)
+        let mut omitted_filter = false;
+        if let Some(props) = node.dump_bands(&mut skipped, &mut omitted_filter, &mut self.xml_bytes)
             && !props.is_empty()
         {
-            self.xml_bytes = bytes;
             self.pending.push((index, props));
+        }
+        if omitted_filter {
+            out.skip_sheet_format(index, "ODS auto-filter conditions or multiple ranges");
         }
         if skipped {
             out.skip_sheet_format(index, "ODS unsupported outline or print titles");

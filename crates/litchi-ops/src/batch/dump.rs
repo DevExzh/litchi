@@ -468,7 +468,7 @@ impl Out {
         let mut dropped: Vec<&'static str> = Vec::new();
         #[cfg(feature = "ods")]
         let format = if let Some(ods) = node.as_ods()
-            && element == ElementKind::Cell
+            && matches!(element, ElementKind::Cell | ElementKind::Sheet)
         {
             Some(ods.dump_props(&mut self.omitted_cell_styles)?)
         } else {
@@ -1699,8 +1699,6 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         // the tab editor and must remain separate, including on the first tab.
         let exclude: &[&str] = if separate {
             &["hidden", "tabColor"]
-        } else if format == FileFormat::Ods {
-            &["hidden", "autoFilter"]
         } else {
             &["hidden"]
         };
@@ -1922,6 +1920,10 @@ fn xlsb_settings(out: &mut Out, root: &Node<'_>, start: usize) -> Result<()> {
 }
 
 fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
+    #[cfg(feature = "ods")]
+    if let Some(node) = child.as_ods() {
+        return node.dump_hidden();
+    }
     #[cfg(feature = "xlsb")]
     if let Node::Xlsb(sheet) = child {
         return Ok(sheet
