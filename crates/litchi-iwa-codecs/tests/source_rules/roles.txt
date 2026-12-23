@@ -14,6 +14,9 @@ src/drawable/image_adjustments/scan.rs raw
 src/drawable/image_adjustments/tests.rs test
 src/drawable/mod.rs structural
 src/drawable/movie_playback.rs lazy buffa_movie_playback_generated
+src/drawable/movie_playback/rewrite.rs raw
+src/drawable/movie_playback/scan.rs raw
+src/drawable/movie_playback/tests.rs test
 src/drawable/parent.rs lazy buffa_drawable_parent_generated
 src/drawable/parent/tests.rs test
 src/drawable/shape_properties.rs lazy buffa_keynote_media_creation_generated buffa_keynote_media_properties_generated
