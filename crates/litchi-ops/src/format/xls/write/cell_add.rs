@@ -12,7 +12,7 @@ use super::{
     formula_error, native_edit_error, snapshot_limit,
 };
 use crate::error::{Code, Error, Result};
-use crate::format::workbook::Label;
+use crate::format::workbook::{Label, merge::MergeWord};
 use crate::new_node::NewNode;
 use crate::path::PathArg;
 use crate::placement::Placement;
@@ -117,7 +117,7 @@ pub(crate) fn add_cell(
                 if merges.is_some() {
                     return Err(duplicate_cell_property("merge"));
                 }
-                merges = Some(if super::merges::toggle(value) == Some(false) {
+                merges = Some(if super::merges::word(value) == Some(MergeWord::Unmerge) {
                     structure::admit(1, value.as_text().map_or(0, str::len), limits)?;
                     Vec::new()
                 } else {

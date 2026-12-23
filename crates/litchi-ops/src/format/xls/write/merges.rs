@@ -11,6 +11,7 @@ use super::super::{
 };
 use super::{StepPatch, WriteCommit, duplicate_cell_property, set_cells_with_limits};
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::merge::{MergeWord, merge_word};
 use crate::props::{PropValue, Props};
 use crate::target::TargetArg;
 use crate::transaction::SemanticLimits;
@@ -21,28 +22,61 @@ fn invalid(message: &'static str) -> Error {
         .with_property_wire("merge")
 }
 
-pub(super) fn toggle(value: &PropValue<'_>) -> Option<bool> {
+/// The word in a merge value, if it does not list ranges.
+pub(super) fn word(value: &PropValue<'_>) -> Option<MergeWord> {
     match value {
-        PropValue::Bool(on) => Some(*on),
-        PropValue::Null => Some(false),
-        PropValue::Text(text) => {
-            let word = text.trim();
-            if ["true", "1", "yes"]
-                .iter()
-                .any(|v| word.eq_ignore_ascii_case(v))
-            {
-                Some(true)
-            } else if ["false", "", "0", "no", "none", "empty", "unmerge"]
-                .iter()
-                .any(|v| word.eq_ignore_ascii_case(v))
-            {
-                Some(false)
-            } else {
-                None
-            }
-        },
+        PropValue::Bool(true) => Some(MergeWord::Merge),
+        PropValue::Bool(false) | PropValue::Null => Some(MergeWord::Unmerge),
+        PropValue::Text(text) => merge_word(text),
         _ => None,
     }
+}
+
+/// A decoded assignment that owns its ranges.
+pub(super) enum Change {
+    Add(Vec<Area>),
+    Remove(Area),
+    Anchor(u16, u16),
+    Sweep(Area),
+}
+
+/// Decode a merge value for the sheet, range or cell it is set on.
+pub(super) fn decode(
+    node: &super::Node<'_>,
+    value: &PropValue<'_>,
+    limits: &SemanticLimits,
+) -> Result<Change> {
+    let rect = match node.item() {
+        Item::Range(range) => {
+            let (r, c, end, last) = range.rect;
+            Some(Area::new(r as u16, c as u16, end as u16, last as u16))
+        },
+        Item::Cell(_) => None,
+        Item::Sheet(s) if s.handle.is_grid() => None,
+        _ => return Err(invalid("specify a cell, range or worksheet")),
+    };
+    structure::admit(1, value.as_text().map_or(64, |t| t.len().max(64)), limits)?;
+    Ok(match (word(value), rect) {
+        (Some(MergeWord::Merge), Some(rect)) => Change::Add(vec![rect]),
+        (Some(MergeWord::Merge), None) => return Err(invalid("merge=true requires a range")),
+        (Some(MergeWord::Unmerge), Some(rect)) => Change::Remove(rect),
+        (Some(MergeWord::Unmerge), None) => match node.item() {
+            Item::Cell(c) => {
+                let (row, col) = c.at();
+                Change::Anchor(row as u16, col as u16)
+            },
+            _ => return Err(invalid("unmerge requires a range or anchor cell")),
+        },
+        (Some(MergeWord::Sweep), Some(rect)) => Change::Sweep(rect),
+        (Some(MergeWord::Sweep), None) => return Err(invalid("sweep requires a range")),
+        (None, _) => {
+            let list = ranges(value, limits)?;
+            if rect.is_some_and(|r| list.as_slice() != [r]) {
+                return Err(invalid("a range merge must match the addressed range"));
+            }
+            Change::Add(list)
+        },
+    })
 }
 
 pub(super) fn has_merge(props: &Props<'_>) -> bool {
@@ -97,43 +131,15 @@ pub(super) fn set(
         .ok_or_else(|| invalid("specify a cell, range or sheet path"))?;
     let node = crate::path::resolve::get(&Nav::coordinates(file), path)?;
     let sheet = node.sheet_position();
-    let rect = match node.item() {
-        Item::Range(range) => {
-            let (r, c, end, last) = range.rect;
-            Some(Area::new(r as u16, c as u16, end as u16, last as u16))
-        },
-        Item::Cell(_) => None,
-        Item::Sheet(s) if s.handle.is_grid() && rest.is_empty() => None,
-        _ => return Err(invalid("specify a cell, range or worksheet")),
-    };
-    let text = value.as_text().unwrap_or_default();
-    structure::admit(1, text.len().max(64), limits)?;
-    let list;
-    let change = match toggle(value) {
-        Some(true) => MergeChange::Add(std::slice::from_ref(
-            rect.as_ref()
-                .ok_or_else(|| invalid("merge=true requires a range"))?,
-        )),
-        Some(false) => {
-            if let Some(r) = &rect {
-                MergeChange::Remove(std::slice::from_ref(r))
-            } else if let Item::Cell(c) = node.item() {
-                let (row, col) = c.at();
-                MergeChange::Anchor(row as u16, col as u16)
-            } else {
-                return Err(invalid("unmerge requires a range or anchor cell"));
-            }
-        },
-        None if text.trim().eq_ignore_ascii_case("sweep") => {
-            MergeChange::Sweep(rect.ok_or_else(|| invalid("sweep requires a range"))?)
-        },
-        None => {
-            list = ranges(value, limits)?;
-            if rect.is_some_and(|r| list.as_slice() != [r]) {
-                return Err(invalid("a range merge must match the addressed range"));
-            }
-            MergeChange::Add(&list)
-        },
+    if matches!(node.item(), Item::Sheet(_)) && !rest.is_empty() {
+        return Err(invalid("specify a cell, range or worksheet"));
+    }
+    let request = decode(&node, value, limits)?;
+    let change = match &request {
+        Change::Add(list) => MergeChange::Add(list),
+        Change::Remove(rect) => MergeChange::Remove(std::slice::from_ref(rect)),
+        Change::Anchor(row, col) => MergeChange::Anchor(*row, *col),
+        Change::Sweep(rect) => MergeChange::Sweep(*rect),
     };
     // An unchanged merge still covers its followers. Native validation checks
     // new rectangles, so check companion writes against existing geometry here.

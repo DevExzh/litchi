@@ -15,7 +15,8 @@ use super::{
     Action, Area, CellAssignment, CellProofState, CellTarget, Plan, Props, Reference, Result,
     SemanticLimits, TransactionError, Xls, admit_cell_property, native_value_error,
 };
-use crate::format::xls::feature_write::{native, parse_area};
+use crate::format::xls::feature_write::native;
+use crate::format::xls::write::merges::Change;
 use crate::format::xls::write::{self, WRITE_ENTRY_OVERHEAD, WriteCommit};
 use crate::path::PathArg;
 use litchi_xls::sheet_features::edit::{CellAppearance, MergeChange};
@@ -94,40 +95,23 @@ fn plan_merge(
     value: &crate::props::PropValue<'_>,
     limits: &SemanticLimits,
 ) -> Result<Option<Plan>> {
-    let text = value.as_text().unwrap_or_default();
-    structure::admit(1, text.len().max(WRITE_ENTRY_OVERHEAD), limits)?;
+    // The ordinary setter reports what is wrong with a refused value.
+    let Ok(change) = write::merges::decode(node, value, limits) else {
+        return Ok(None);
+    };
     let sheet = node.sheet_position();
-    let enabled = write::merges::toggle(value);
-    let areas = match (node.item(), enabled) {
-        (Item::Range(range), _) => {
-            let (r, c, end, last) = range.rect;
-            let rect = Area::new(r as u16, c as u16, end as u16, last as u16);
-            if enabled.is_none() && parse_area(text) != Some(rect) {
-                return Ok(None);
-            }
-            vec![rect]
-        },
-        (Item::Cell(cell), Some(false)) => match file.cell_merge(sheet, cell.at()) {
-            Some(rect) if cell.at() == (rect.first_row.into(), rect.first_column.into()) => {
-                vec![rect]
-            },
+    let (areas, add) = match change {
+        Change::Add(areas) => (areas, true),
+        Change::Remove(area) => (vec![area], false),
+        Change::Anchor(row, col) => match file.cell_merge(sheet, (row.into(), col.into())) {
+            Some(area) if (area.first_row, area.first_column) == (row, col) => (vec![area], false),
             _ => return Ok(None),
         },
-        (Item::Cell(_), _) => match parse_area(text) {
-            Some(rect) => vec![rect],
-            None => return Ok(None),
-        },
-        (Item::Sheet(tab), None)
-            if tab.handle.is_grid() && !text.trim().eq_ignore_ascii_case("sweep") =>
-        {
-            write::merges::ranges(value, limits)?
-        },
-        _ => return Ok(None),
+        Change::Sweep(_) => return Ok(None),
     };
     let exists = |area: &Area| {
         file.cell_merge(sheet, (area.first_row.into(), area.first_column.into())) == Some(*area)
     };
-    let add = enabled.unwrap_or(true);
     if !add && !exists(&areas[0]) {
         return Ok(None);
     }
@@ -139,7 +123,10 @@ fn plan_merge(
             present: false,
             formula: false,
         },
-        staged_bytes: text.len().max(areas.len() * WRITE_ENTRY_OVERHEAD),
+        staged_bytes: value
+            .as_text()
+            .map_or(0, str::len)
+            .max(areas.len() * WRITE_ENTRY_OVERHEAD),
         changed: !add || !areas.iter().all(exists),
         action: Action::Merge(areas, add),
         patch_bytes: 0,
@@ -189,24 +176,22 @@ pub(super) fn plan(
                 .and_then(|c| number_format(file, c.format_index()))
                 .map(|v| v.to_string());
             let code = code.as_deref().unwrap_or("General");
+            let flag = |of: fn(&litchi_xls::Column) -> bool| u16::from(held.is_some_and(of));
             let changed = !(change.code == code
                 || change.code.eq_ignore_ascii_case("General")
                     && code.eq_ignore_ascii_case("General"))
-                || change
-                    .width
-                    .is_some_and(|v| held.is_none_or(|c| c.width_256ths() != v))
-                || change
-                    .hidden
-                    .is_some_and(|v| held.is_some_and(|c| c.is_hidden()) != v)
-                || change
-                    .best_fit
-                    .is_some_and(|v| held.is_some_and(|c| c.is_best_fit()) != v)
-                || change
-                    .level
-                    .is_some_and(|v| held.map_or(0, |c| c.outline_level()) != v)
-                || change
-                    .collapsed
-                    .is_some_and(|v| held.is_some_and(|c| c.is_collapsed()) != v);
+                || [
+                    (change.width, held.map_or(u16::MAX, |c| c.width_256ths())),
+                    (change.hidden.map(u16::from), flag(|c| c.is_hidden())),
+                    (change.best_fit.map(u16::from), flag(|c| c.is_best_fit())),
+                    (
+                        change.level.map(u16::from),
+                        held.map_or(0, |c| c.outline_level().into()),
+                    ),
+                    (change.collapsed.map(u16::from), flag(|c| c.is_collapsed())),
+                ]
+                .iter()
+                .any(|&(new, old)| new.is_some_and(|new| new != old));
             let bytes = 16 + change.code.len();
             structure::admit(1, bytes, limits)?;
             (
