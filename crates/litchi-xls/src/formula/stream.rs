@@ -2,13 +2,43 @@
 
 use super::{FormulaDecoder, MAX_FORMULA_TOKEN_BYTES, Operand, Rendered};
 
+/// The growing buffers of a decoder, kept from one formula to the next.
+#[derive(Debug, Default)]
+pub(super) struct Buffers {
+    text: String,
+    operands: Vec<Operand>,
+}
+
+impl Buffers {
+    /// Runs `render` on `decoder` with these buffers.
+    pub(super) fn lend<'t, R>(
+        &mut self,
+        mut decoder: FormulaDecoder<'t>,
+        render: impl FnOnce(&mut FormulaDecoder<'t>) -> R,
+    ) -> R {
+        decoder.text = std::mem::take(&mut self.text);
+        decoder.operands = std::mem::take(&mut self.operands);
+        let mut decoder = decoder.with_equals_sign();
+        let result = render(&mut decoder);
+        // Do not pin the largest formula's allocation for the whole sheet.
+        if decoder.text.capacity() <= 4096 {
+            decoder.text.clear();
+            self.text = decoder.text;
+        }
+        if decoder.operands.capacity() <= 64 {
+            decoder.operands.clear();
+            self.operands = decoder.operands;
+        }
+        result
+    }
+}
+
 /// Reuse the text buffer and operand stack across cells. Consecutive
 /// copies of a short expression can share the immutable result too. This
 /// is only valid without workbook context or a shared-formula origin.
 #[derive(Default)]
 pub(crate) struct StreamRenderer {
-    text: String,
-    operands: Vec<Operand>,
+    buffers: Buffers,
     last: Vec<u8>,
     rendered: Option<Rendered>,
     native_only: bool,
@@ -31,24 +61,14 @@ impl StreamRenderer {
         if tokens == self.last {
             return self.rendered.clone();
         }
-        let mut decoder = FormulaDecoder::new(tokens, None, None);
-        decoder.text = std::mem::take(&mut self.text);
-        decoder.operands = std::mem::take(&mut self.operands);
-        let mut decoder = decoder.with_equals_sign();
-        let result = if self.native_only {
-            decoder.render_native()
-        } else {
-            decoder.render_cell()
-        };
-        // Do not pin the largest formula's allocation for the whole sheet.
-        if decoder.text.capacity() <= 4096 {
-            decoder.text.clear();
-            self.text = decoder.text;
-        }
-        if decoder.operands.capacity() <= 64 {
-            decoder.operands.clear();
-            self.operands = decoder.operands;
-        }
+        let decoder = FormulaDecoder::new(tokens, None, None);
+        let result = self.buffers.lend(decoder, |decoder| {
+            if self.native_only {
+                decoder.render_native()
+            } else {
+                decoder.render_cell()
+            }
+        });
         self.last.clear();
         if tokens.len() <= 64 && self.last.try_reserve(tokens.len()).is_ok() {
             self.last.extend_from_slice(tokens);

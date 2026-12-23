@@ -566,7 +566,14 @@ impl NumberText {
 pub(crate) struct SharedRendering {
     pub(crate) tokens: Vec<u8>,
     context: Option<Arc<FormulaContext>>,
-    numbers: Mutex<NumberText>,
+    scratch: Mutex<SharedScratch>,
+}
+
+/// What one cell of a shared formula leaves for the next.
+#[derive(Debug, Default)]
+struct SharedScratch {
+    numbers: NumberText,
+    buffers: stream::Buffers,
 }
 
 impl SharedRendering {
@@ -574,7 +581,7 @@ impl SharedRendering {
         Self {
             tokens,
             context: context.cloned(),
-            numbers: Mutex::default(),
+            scratch: Mutex::default(),
         }
     }
 
@@ -582,12 +589,18 @@ impl SharedRendering {
         if self.tokens.len() > MAX_FORMULA_TOKEN_BYTES {
             return None;
         }
-        let mut cache = self.numbers.try_lock().ok();
+        let mut scratch = self.scratch.try_lock().ok();
+        let (numbers, buffers) = scratch
+            .as_deref_mut()
+            .map(|scratch| (&mut scratch.numbers, &mut scratch.buffers))
+            .unzip();
         let mut decoder =
-            FormulaDecoder::new(&self.tokens, self.context.as_deref(), Some((row, column)))
-                .with_equals_sign();
-        decoder.numbers = cache.as_deref_mut();
-        decoder.render_cell()
+            FormulaDecoder::new(&self.tokens, self.context.as_deref(), Some((row, column)));
+        decoder.numbers = numbers;
+        match buffers {
+            Some(buffers) => buffers.lend(decoder, FormulaDecoder::render_cell),
+            None => decoder.with_equals_sign().render_cell(),
+        }
     }
 }
 
@@ -1275,8 +1288,12 @@ impl<'a> FormulaDecoder<'a> {
             },
         }
         self.text.push('(');
-        let mut inner = (self.project && bounds[index..].iter().any(Operand::changed))
-            .then(|| self.text[from..].to_owned());
+        let mut inner = (self.project && bounds[index..].iter().any(Operand::changed)).then(|| {
+            let mut text =
+                String::with_capacity(self.text.len() - from + scratch.len() + arguments);
+            text.push_str(&self.text[from..]);
+            text
+        });
         for (argument, operand) in bounds.iter().enumerate().skip(index) {
             if argument != index {
                 self.text.push(',');
