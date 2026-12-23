@@ -67,12 +67,25 @@ fn warn_keeps_the_supported_subset_and_the_original_spelling() {
     let align = ("align", "right");
     let fill = ("FiLl", "FF0000");
     check(
-        include_bytes!("../../../../test-data/microsoft-office/word/word-embedded-fonts.rtf"),
+        br"{\rtf1{\stylesheet{\s1\outl Heading;}}\pard X\par}",
         P,
         align,
         ("StyleID", "1"),
     );
     check(PLAIN, P, align, ("styleName", "absent"));
+    for skip in [
+        ("Lang.CS", "xx-ZZ"),
+        ("font.EATheme", "majorEastAsia"),
+        ("Font.Latin", "a;b"),
+    ] {
+        check(PLAIN, "/body/p[1]/r[1]", ("bold", "true"), skip);
+    }
+    check(
+        PLAIN,
+        "/body/p[1]/r[1]",
+        ("font.ascii", "Arial"),
+        ("Font.Latin", "Times"),
+    );
     check(b"{\\rtf1\\ansi\\pard A\xe9\\par B\\par}", P, align, fill);
     check(
         br"{\rtf1\pard A\par B\sect\sectd C\par}",

@@ -1,0 +1,155 @@
+//! Validate script assignments before allocating font table slots.
+use super::super::{
+    scripts::{FONTS, KEYS, ROLES, START, THEMES},
+    spec,
+};
+use super::{Resources, RunFormatPatch, RunTables, appearance, formatting};
+use crate::{
+    Code, Error, PropValue, Props, Result,
+    value::{Scalar, ValueType},
+};
+use litchi_rtf::style::Property as P;
+
+pub(super) fn index(name: &str) -> Option<usize> {
+    spec::RUN_PROPS
+        .get(START..)?
+        .iter()
+        .position(|p| super::name_eq(name, p.name))
+}
+
+pub(super) fn validate(props: &Props<'_>) -> Result<()> {
+    let mut seen = 0u32;
+    if props.len() < 2 {
+        return Ok(());
+    }
+    for (key, _) in props.iter() {
+        let name = key.as_str();
+        let mask = if name.eq_ignore_ascii_case("font") {
+            1 << 16
+        } else if let Some(i) = index(name) {
+            match i {
+                0 => 3,
+                1..=4 => 1 << (i - 1),
+                12..=15 => 1 << (i - 12),
+                _ => 1 << i,
+            }
+        } else {
+            continue;
+        };
+        if seen & mask != 0 && mask != 1 << 16 || (seen | mask) & 0x10001 == 0x10001 {
+            return Err(appearance::unsupported(
+                name,
+                "multiple assignments to the same RTF script property",
+            ));
+        }
+        seen |= mask;
+    }
+    Ok(())
+}
+
+pub(super) fn refusal(props: &Props<'_>, error: Error) -> Error {
+    if matches!(
+        error.code(),
+        Code::UnsupportedCapability | Code::UnsupportedProperty
+    ) && let Some((key, _)) = props.iter().find(|(k, _)| index(k.as_str()).is_some())
+    {
+        return Error::new(Code::UnsupportedProperty, error.message().to_owned())
+            .with_property_wire(key.as_str())
+            .with_format(litchi_core::FileFormat::Rtf);
+    }
+    error
+}
+
+fn invalid() -> Error {
+    Error::new(Code::InvalidValue, "invalid RTF script property value")
+}
+
+fn language(tag: &str, wire: &str) -> Result<u16> {
+    if tag.is_empty() || tag.bytes().all(|b| b.is_ascii_digit()) {
+        return tag.parse().map_err(|_| invalid());
+    }
+    if !tag.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        || !tag
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+    {
+        return Err(invalid());
+    }
+    litchi_core::language::language_id(tag)
+        .filter(|&n| {
+            !tag.contains(['-', '_'])
+                || litchi_core::language::language_tag(n)
+                    .is_some_and(|t| t.eq_ignore_ascii_case(tag))
+        })
+        .ok_or_else(|| {
+            appearance::unsupported(
+                wire,
+                "no matching Windows language identifier for this RTF language",
+            )
+        })
+}
+
+pub(super) fn set(
+    mut patch: RunFormatPatch,
+    current: Resources<'_>,
+    wire: &str,
+    value: &PropValue<'_>,
+    tables: &mut RunTables,
+    i: usize,
+) -> Result<RunFormatPatch> {
+    let text = || {
+        value
+            .as_text()
+            .filter(|v| !v.is_empty())
+            .ok_or_else(invalid)
+    };
+    match i {
+        0..=4 => {
+            let name = text()?;
+            let slots = match i {
+                0 => 0..2,
+                _ => i - 1..i,
+            };
+            for n in slots {
+                if current.scripts[n] != Some(name) {
+                    patch = tables
+                        .script_font(patch, FONTS[n], name)
+                        .map_err(|e| appearance::refusal(e, wire))?;
+                }
+            }
+        },
+        5 => {
+            patch = patch
+                .with_script_value(P::ComplexSize, formatting::run_size(value)?.get())
+                .ok_or_else(invalid)?
+        },
+        6 | 7 => {
+            let b = formatting::run_bool(value, spec::RUN_PROPS[START + i].name)?;
+            patch = patch.with_associated((i == 6).then_some(b), (i == 7).then_some(b));
+        },
+        8 => {
+            let n = value.with_coerced(ValueType::Int, |v| match v {
+                Some(Scalar::Int(n)) => u16::try_from(n).map_err(|_| invalid()),
+                _ => Err(invalid()),
+            })?;
+            patch = patch.with_script_value(P::Kerning, n).ok_or_else(invalid)?;
+        },
+        9..=11 => {
+            patch = patch
+                .with_script_value(KEYS[i - 5], language(text()?, wire)?)
+                .ok_or_else(invalid)?
+        },
+        12..=15 => {
+            let name = text()?;
+            let role = THEMES
+                .iter()
+                .position(|t| t.eq_ignore_ascii_case(name))
+                .ok_or_else(invalid)?;
+            patch = tables
+                .theme_font(patch, FONTS[i - 12], ROLES[role])
+                .map_err(|e| appearance::refusal(e, wire))?;
+        },
+        _ => return Err(invalid()),
+    }
+    Ok(patch)
+}

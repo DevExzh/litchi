@@ -343,6 +343,8 @@ struct Out {
     omitted_cell_styles: bool,
     #[cfg(feature = "rtf")]
     omitted_paragraph_properties: bool,
+    #[cfg(feature = "rtf")]
+    omitted_rtf_theme: bool,
     #[cfg(feature = "xls")]
     prefixes: sheet::Prefixes,
     format: FileFormat,
@@ -391,6 +393,8 @@ impl Out {
             omitted_cell_styles: false,
             #[cfg(feature = "rtf")]
             omitted_paragraph_properties: false,
+            #[cfg(feature = "rtf")]
+            omitted_rtf_theme: false,
             #[cfg(feature = "xls")]
             prefixes: sheet::Prefixes::default(),
             capabilities: Capabilities::of(format),
@@ -566,6 +570,27 @@ impl Out {
             if exclude.contains(&key) {
                 continue;
             }
+            #[cfg(feature = "rtf")]
+            if let Node::Rtf(rtf) = node
+                && element == ElementKind::Run
+            {
+                if key == "font"
+                    && rtf.as_run().is_some_and(|run| {
+                        run.format()
+                            .script_font(litchi_rtf::style::Property::AsciiFont)
+                            .is_some()
+                    })
+                {
+                    continue;
+                }
+                if key.ends_with("Theme") {
+                    if !self.omitted_rtf_theme {
+                        self.omitted_rtf_theme = true;
+                        self.warnings.push(Error::new(Code::UnsupportedProperty,"RTF dump uses the font names because the new file has no source theme").with_format(FileFormat::Rtf));
+                    }
+                    continue;
+                }
+            }
             // Emit just one spelling for each DOCX run or style property.
             if self.format == FileFormat::Docx
                 && matches!(
@@ -685,7 +710,7 @@ impl Out {
                         && !text.starts_with('#');
                     #[cfg(feature = "rtf")]
                     if self.format == FileFormat::Rtf
-                        && key == "font"
+                        && (key == "font" || key.starts_with("font."))
                         && !litchi_rtf::edit::RunTables::can_append_font(&text)
                     {
                         dropped.push(key);

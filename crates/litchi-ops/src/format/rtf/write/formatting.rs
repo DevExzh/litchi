@@ -50,6 +50,7 @@ fn assignments<'a, 'v>(
 // A selection can already use a value through several different table slots.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Resources<'a> {
+    pub(super) scripts: [Option<&'a str>; 4],
     pub(super) font: Option<&'a str>,
     pub(super) color: Option<litchi_rtf::color::Value>,
     pub(super) highlight: Option<litchi_rtf::color::Value>,
@@ -61,6 +62,8 @@ impl<'a> Resources<'a> {
     pub(super) fn of(file: &'a Rtf, current: RunFormatPatch) -> Self {
         let source = &file.0.package;
         Self {
+            scripts: super::super::scripts::FONTS
+                .map(|key| current.script_font(source, key).map(|font| font.name())),
             font: current.font_name(source),
             color: current.foreground(source),
             highlight: current.highlight(source),
@@ -71,6 +74,9 @@ impl<'a> Resources<'a> {
 
     pub(super) fn common(self, other: Self) -> Self {
         Self {
+            scripts: std::array::from_fn(|i| {
+                self.scripts[i].filter(|_| self.scripts[i] == other.scripts[i])
+            }),
             font: self.font.filter(|_| self.font == other.font),
             color: self.color.filter(|_| self.color == other.color),
             highlight: self.highlight.filter(|_| self.highlight == other.highlight),
@@ -89,6 +95,7 @@ pub(super) fn run_format_patch(
     if props.is_empty() {
         return Ok(RunFormatPatch::new());
     }
+    super::scripts::validate(props)?;
     let mut patch = RunFormatPatch::new();
     for (key, value) in assignments(props) {
         let name = key.as_str();
@@ -248,11 +255,20 @@ pub(super) fn run_property(
         23 => patch.with_imprint(flag()?),
         24 => patch.with_no_proof(flag()?),
         25 => patch.with_rtl(flag()?),
+        26.. => super::scripts::set(
+            patch,
+            current,
+            name,
+            value,
+            tables,
+            index - super::super::scripts::START,
+        )
+        .map_err(|e| e.with_property_wire(name).with_format(FileFormat::Rtf))?,
         _ => return Err(unsupported()),
     })
 }
 
-fn run_bool(value: &PropValue<'_>, key: &'static str) -> Result<bool> {
+pub(super) fn run_bool(value: &PropValue<'_>, key: &'static str) -> Result<bool> {
     value
         .with_coerced(ValueType::Bool, |value| {
             let Some(Scalar::Bool(value)) = value else {
@@ -268,7 +284,7 @@ fn run_bool(value: &PropValue<'_>, key: &'static str) -> Result<bool> {
         .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Rtf))
 }
 
-fn run_size(value: &PropValue<'_>) -> Result<NonZeroU16> {
+pub(super) fn run_size(value: &PropValue<'_>) -> Result<NonZeroU16> {
     value
         .with_coerced(ValueType::Length(LengthSpec::FONT_SIZE), |value| {
             let Some(Scalar::Length(value)) = value else {
@@ -378,12 +394,15 @@ pub(super) fn paragraph_fields<'a>(
     // existing layout keys and preserve the order of color allocations.
     let mut values = [None; 19];
     let mut appearance = Vec::new();
-    let mut seen = 0u64;
+    if initial.is_some() {
+        super::scripts::validate(props)?;
+    }
+    let mut seen = 0u128;
     let mut repeated = None;
-    const _: () = assert!(spec::PARAGRAPH_PROPS.len() <= 64);
+    const _: () = assert!(spec::PARAGRAPH_PROPS.len() <= 128);
     for (key, value) in props.iter() {
         if let Some((index, spec)) = super::appearance::field(key.as_str()) {
-            let bit = 1u64 << index;
+            let bit = 1u128 << index;
             let duplicate = seen & bit != 0;
             if duplicate {
                 repeated = Some(key.as_str());

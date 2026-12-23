@@ -37,6 +37,7 @@ mod marks;
 mod metadata;
 mod picture;
 pub(crate) mod removal;
+mod scripts;
 pub(super) mod table;
 mod update;
 
@@ -275,7 +276,7 @@ pub(crate) fn add_command(
         if styled {
             appearance::refusal(e, appearance::key(&properties))
         } else {
-            Error::from(e)
+            scripts::refusal(props, Error::from(e))
         }
     })?;
 
@@ -332,10 +333,11 @@ fn add_run_with_limits<'n>(
     if replay {
         insertion = insertion.with_plain_defaults();
     }
-    edit.insert_body_runs(&[insertion]).map_err(Error::from)?;
+    let refused = |e| scripts::refusal(node.props(), Error::from(e));
+    edit.insert_body_runs(&[insertion]).map_err(refused)?;
     let native = tables
         .commit(edit, litchi_rtf::edit::Edit::commit)
-        .map_err(Error::from)?;
+        .map_err(refused)?;
 
     Ok((
         publish_format(file, native, limits)?,
@@ -524,7 +526,14 @@ fn set_properties(
                 .filter(|s| std::ptr::eq(*s, style))
                 .map(|s| package.body().style_format(s))
         };
+        scripts::validate(&props)?;
         let current = Resources {
+            scripts: super::scripts::FONTS.map(|key| {
+                package
+                    .style_property_source(Position::new(index), key)
+                    .and_then(|style| package.body().style_format(style).script_font(key))
+                    .map(|font| font.name())
+            }),
             font: local(litchi_rtf::style::Property::Font)
                 .and_then(|f| f.font())
                 .map(|f| f.name()),
@@ -558,7 +567,7 @@ fn set_properties(
                         .with_property_wire("font")
                         .with_suggestion("choose a non-symbol font whose character set preserves the RTF style name")
                 },
-                _ => Error::from(error),
+                _ => scripts::refusal(&props,Error::from(error)),
             })?;
         return publish_format(file, native, limits);
     }
@@ -566,6 +575,7 @@ fn set_properties(
         formatting::TABLE_KEYS
             .iter()
             .any(|name| name_eq(key.as_str(), name))
+            || scripts::index(key.as_str()).is_some_and(|i| i < 5)
     });
     let mut current: Option<Resources<'_>> = None;
     let mut before_text_bytes = 0usize;
@@ -595,7 +605,8 @@ fn set_properties(
                 run_text(&props)?,
                 before_text_bytes,
                 limits,
-            );
+            )
+            .map_err(|e| scripts::refusal(&props, e));
         },
         MutationTargets::Destination(targets) => {
             return destination::publish_texts(file, targets.as_slice(), &props, limits);
