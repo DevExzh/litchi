@@ -100,7 +100,7 @@ impl Docx {
                 let graph = package.document_topology()?;
                 let main = graph.main_document_part()?.partname().clone();
                 let changed = graph.apply_xml_bytes(&main, &before, Arc::clone(&after))?;
-                self.adopt_source_package(package.with_prepared_topology(changed)?)
+                self.adopt_source_package(package.with_prepared_topology(changed)?)?
             },
             owner => {
                 let package =

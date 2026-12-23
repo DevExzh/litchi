@@ -184,7 +184,10 @@ impl<'f> Children<'f> {
                     self.raw = index.saturating_add(1);
                     Item::Hyperlink(package.fields().get(index)?)
                 } else {
-                    let index = stories::pictures(doc, range).find(|index| *index >= self.raw)?;
+                    let (index, _) = package
+                        .inline_pictures_from(*range.start(), self.raw)
+                        .next()
+                        .filter(|(_, offset)| range.contains(offset))?;
                     self.raw = index.saturating_add(1);
                     Item::Picture {
                         index,

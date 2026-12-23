@@ -6,11 +6,12 @@ use std::sync::{Arc, OnceLock};
 
 use litchi_core::Position;
 use litchi_iwa_archive::{SourceCatalog, package::EntryEdit};
+use litchi_iwa_codecs::keynote::placeholder_text as keynote_placeholder_text_codec;
+use litchi_iwa_codecs::keynote::speaker_notes as keynote_speaker_notes_codec;
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes, varint::encoded_len, wire::WireView,
 };
 use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
-use litchi_iwa_protos::{keynote_placeholder_text_codec, keynote_speaker_notes_codec};
 use litchi_iwa_text::{TextPosition, TextSpan};
 use litchi_iwa_text_wire::{RewriteBehavior, RewriteLimits};
 use thiserror::Error as ThisError;

@@ -2,9 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 
+use litchi_iwa_codecs::keynote::slide_number as keynote_slide_number_codec;
 use litchi_iwa_common::{WireLimits, wire::WireView};
 use litchi_iwa_core::ArchiveObject;
-use litchi_iwa_protos::keynote_slide_number_codec;
 
 use super::{
     Error, LimitKind, Package, SLIDE_MESSAGE_TYPE, SLIDE_NODE_MESSAGE_TYPE, TransactionBudget,

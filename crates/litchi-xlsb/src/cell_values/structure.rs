@@ -2799,29 +2799,11 @@ fn add_image(workbook: &mut Workbook, sheet: usize, plan: &ImagePlan) -> Result<
             litchi_opc::constants::relationship_type::DRAWING
         },
     );
-    let mut drawing_payload = Vec::new();
-    Encoder::new(&mut drawing_payload, raw_limits).write_wide_string(&drawing_rel_id)?;
-    let mut worksheet_output = Vec::new();
-    let mut inserted = false;
-    for item in Records::new(&worksheet_source, raw_limits) {
-        let record = item?;
-        if !inserted && matches!(record.kind(), kind::BEGIN_LIST_PARTS | kind::END_SHEET) {
-            Encoder::new(&mut worksheet_output, raw_limits)
-                .write_record(kind::DRAWING, &drawing_payload)?;
-            inserted = true;
-        }
-        copy_record(
-            &worksheet_source,
-            &record,
-            raw_limits,
-            &mut worksheet_output,
-        )?;
-    }
-    if !inserted {
-        return Err(Error::InvalidFormat(
-            "worksheet has no safe BrtDrawing insertion boundary",
-        ));
-    }
+    let worksheet_output = crate::part_edit::SheetLayout::insert_drawing(
+        &worksheet_source,
+        &drawing_rel_id,
+        raw_limits,
+    )?;
     crate::worksheet_index::maintain(
         &mut package,
         &worksheet_uri,

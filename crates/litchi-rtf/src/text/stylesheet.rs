@@ -142,6 +142,28 @@ pub enum StyleProperty {
     Expansion,
     /// Foreground color.
     Color,
+    /// Physical left indentation.
+    LeftIndent,
+    /// Physical right indentation.
+    RightIndent,
+    /// First line indentation.
+    FirstLineIndent,
+    /// Signed line height.
+    LineSpacing,
+    /// Whether the line height represents multiples.
+    LineMultiple,
+    /// Paragraph text direction.
+    Direction,
+    /// Paragraph shading.
+    Shading,
+    /// Paragraph borders.
+    Borders,
+    /// Custom tab stops.
+    Tabs,
+    /// Automatic spacing before the paragraph.
+    AutoBefore,
+    /// Automatic spacing after the paragraph.
+    AutoAfter,
 }
 
 // Keep source provenance separate from the public raw style values. An
@@ -149,6 +171,10 @@ pub enum StyleProperty {
 #[derive(Debug, Default, Clone)]
 pub(crate) struct StyleDeclarations {
     pub(crate) mask: u32,
+    /// First declaration that cannot accompany a paragraph style reference.
+    pub(crate) unsupported: Option<&'static str>,
+    /// Character settings the paragraph editor can retain but cannot synthesize.
+    pub(crate) check_runs: bool,
     pub(crate) parent: std::sync::OnceLock<Option<u16>>,
 }
 

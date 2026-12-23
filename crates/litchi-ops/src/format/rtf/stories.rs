@@ -107,11 +107,10 @@ pub(crate) fn pictures(
     range: std::ops::RangeInclusive<usize>,
 ) -> impl Iterator<Item = usize> + '_ {
     let package = &doc.0.package;
-    (0..package.pictures().len()).filter(move |index| {
-        package
-            .picture_body_offset(*index)
-            .is_some_and(|offset| range.contains(&offset))
-    })
+    package
+        .inline_pictures_from(*range.start(), 0)
+        .take_while(move |(_, offset)| *offset <= *range.end())
+        .map(|(index, _)| index)
 }
 
 /// The body-text range a paragraph's inline objects may be anchored in: its

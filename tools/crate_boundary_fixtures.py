@@ -1737,7 +1737,7 @@ def add_keynote_movie_geometry_canonical_scaffold(root: Path) -> None:
         + "fn charge_codec_report_fields_work() { codec_report; wire; fields; work; }\n"
         + "fn charge_archive_snappy_zip_output() { archive; Snappy; ZIP; output; }\n"
         + "fn invalidate_previews_after_geometry_change() { preview; invalidated_previews; }\n"
-        + "fn keynote_movie_geometry_codec_route() { keynote_movie_geometry_codec; }\n"
+        + "fn keynote_movie_geometry_codec_route() { litchi_iwa_codecs::keynote::movie_geometry; }\n"
         + "impl Package {\n"
         + "pub fn slide_movie_geometry<'slide, 'movie>(&self, slide: SlideSelector<'slide>, movie: MovieSelector) -> Result<MovieGeometry, Error> { let _ = (slide, movie); todo!() }\n"
         + "pub fn edit_slide_movie_geometry<'slide, 'movie>(&self, slide: SlideSelector<'slide>, movie: MovieSelector, value: MovieGeometry) -> Result<Edit, Error> { let _ = (slide, movie, value); todo!() }\n"
@@ -2054,8 +2054,10 @@ def add_keynote_slide_media_data_canonical_scaffold(root: Path) -> None:
     proto_lib = root / boundaries.KEYNOTE_SLIDE_MEDIA_DATA_CODEC_PUBLIC_SOURCE
     proto_lib.parent.mkdir(parents=True, exist_ok=True)
     proto_lib.write_text(
-        "pub mod keynote_media_codec;\n"
-        "pub mod package_metadata_media_codec;\n",
+        "pub mod package_metadata_media_codec;\n", encoding="utf-8"
+    )
+    (keynote_codec.parent / "mod.rs").write_text(
+        "#[doc(hidden)]\npub mod media;\n",
         encoding="utf-8",
     )
     add_keynote_family_module(root, "SLIDE_MEDIA_DATA", ("Data", "MediaPart"))
@@ -2336,12 +2338,15 @@ def add_keynote_slide_media_lifecycle_canonical_scaffold(root: Path) -> None:
         "message SlideNodeBuildCacheArchive { optional uint32 build_event_count = 15; optional uint32 build_event_count_cache_version = 26; optional bool build_event_count_is_up_to_date = 22; optional bool has_explicit_builds = 20; optional uint32 has_explicit_builds_cache_version = 27; optional bool has_explicit_builds_is_up_to_date = 23; }\n",
         encoding="utf-8",
     )
-    proto_lib = root / boundaries.KEYNOTE_SLIDE_MEDIA_LIFECYCLE_CODEC_PUBLIC_SOURCE
+    proto_lib = root / boundaries.IWA_PROTOS_FACADE_SOURCE
     proto_lib.parent.mkdir(parents=True, exist_ok=True)
     proto_lib.write_text(
-        "#[doc(hidden)]\nmod buffa_keynote_media_lifecycle_generated {\n"
-        'include!(concat!(env!("OUT_DIR"), "/buffa-keynote-media-lifecycle/iwa_keynote_media_lifecycle_buffa_protos.rs"));\n}\n'
-        "#[doc(hidden)]\npub mod keynote_media_lifecycle_codec;\n",
+        "#[doc(hidden)]\npub mod buffa_keynote_media_lifecycle_generated {\n"
+        'include!(concat!(env!("OUT_DIR"), "/buffa-keynote-media-lifecycle/iwa_keynote_media_lifecycle_buffa_protos.rs"));\n}\n',
+        encoding="utf-8",
+    )
+    (root / boundaries.KEYNOTE_SLIDE_MEDIA_LIFECYCLE_CODEC_PUBLIC_SOURCE).write_text(
+        "#[doc(hidden)]\npub mod media_lifecycle;\n",
         encoding="utf-8",
     )
     build = root / "crates/litchi-iwa-protos/build.rs"

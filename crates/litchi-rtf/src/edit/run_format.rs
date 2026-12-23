@@ -72,6 +72,8 @@ enum Flag {
     Imprint,
     NoProof,
     Rtl,
+    AssociatedBold,
+    AssociatedItalic,
 }
 
 impl RunFlags {
@@ -510,6 +512,43 @@ impl RunFormatPatch {
         !Self::changed_from(current, self).is_empty()
     }
 
+    // Internal style declarations only. The ordinary run API exposes
+    // primary text formatting and does not set these flags.
+    pub(super) fn set_associated(&mut self, bold: Option<bool>, italic: Option<bool>) {
+        if let Some(value) = bold {
+            self.flags.set(Flag::AssociatedBold, value);
+        }
+        if let Some(value) = italic {
+            self.flags.set(Flag::AssociatedItalic, value);
+        }
+    }
+
+    pub(super) fn associated_bold(self) -> Option<bool> {
+        self.flags.get(Flag::AssociatedBold)
+    }
+    pub(super) fn associated_italic(self) -> Option<bool> {
+        self.flags.get(Flag::AssociatedItalic)
+    }
+
+    pub(super) fn restyle(mut self, old: Self, format: &crate::types::Formatting) -> Self {
+        let mut current = Self::from_format(format, self);
+        current.set_associated(
+            self.associated_bold()
+                .map(|_| format.associated.bold.unwrap_or(false)),
+            self.associated_italic()
+                .map(|_| format.associated.italic.unwrap_or(false)),
+        );
+        let own = Self::changed_from(old, current);
+        self.flags.values = (self.flags.values & !own.flags.present) | own.flags.values;
+        self.font = own.font.or(self.font);
+        self.color = own.color.or(self.color);
+        self.size = own.size.or(self.size);
+        self.underline = own.underline.or(self.underline);
+        self.script = own.script.or(self.script);
+        self.expansion = own.expansion.or(self.expansion);
+        self
+    }
+
     fn capture(formatting: &crate::types::Formatting) -> Self {
         Self {
             font: slot(formatting.font_ref),
@@ -627,6 +666,12 @@ impl RunFormatPatch {
         if let Some(value) = self.italic() {
             formatting.italic = value;
         }
+        if let Some(value) = self.associated_bold() {
+            formatting.associated.bold = Some(value);
+        }
+        if let Some(value) = self.associated_italic() {
+            formatting.associated.italic = Some(value);
+        }
         if let Some(value) = self.underline {
             formatting.underline = value;
         }
@@ -697,8 +742,15 @@ pub(super) fn run_transport(bytes: &[u8]) -> Result<Option<String>, Error> {
 
 pub(super) fn byte_offsets<'a>(
     view: &str,
-    offsets: impl Iterator<Item = &'a mut usize>,
+    mut offsets: impl Iterator<Item = &'a mut usize>,
 ) -> Result<(), Error> {
+    map_offsets(view, &mut offsets)
+}
+
+// The body span, run map and paragraph boundaries use different iterators
+// over the same transport. Keep a single copy of the UTF-8 conversion.
+#[inline(never)]
+fn map_offsets(view: &str, offsets: &mut dyn Iterator<Item = &mut usize>) -> Result<(), Error> {
     let (mut from, mut to) = (0, 0);
     for offset in offsets {
         let part = view

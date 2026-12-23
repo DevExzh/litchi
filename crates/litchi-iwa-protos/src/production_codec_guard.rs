@@ -14,52 +14,6 @@ mod tests {
             "group_node_category",
             include_str!("group_node_category_codec.rs"),
         ),
-        (
-            "keynote_document",
-            include_str!("keynote_document_codec.rs"),
-        ),
-        (
-            "keynote_movie_caption",
-            include_str!("keynote_movie_caption_codec.rs"),
-        ),
-        (
-            "keynote_movie_geometry",
-            include_str!("keynote_movie_geometry_codec.rs"),
-        ),
-        (
-            "keynote_placeholder_text",
-            include_str!("keynote_placeholder_text_codec.rs"),
-        ),
-        (
-            "keynote_speaker_notes",
-            include_str!("keynote_speaker_notes_codec.rs"),
-        ),
-        (
-            "keynote_slide_number",
-            include_str!("keynote_slide_number_codec.rs"),
-        ),
-        (
-            "keynote_soundtrack_settings",
-            include_str!("keynote_soundtrack_settings_codec.rs"),
-        ),
-        ("keynote_media", include_str!("keynote_media_codec.rs")),
-        (
-            "keynote_media_lifecycle",
-            include_str!("keynote_media_lifecycle_codec.rs"),
-        ),
-        (
-            "keynote_media_lifecycle_node_cache",
-            include_str!("keynote_media_lifecycle_codec/node_cache.rs"),
-        ),
-        (
-            "keynote_slide_transition",
-            include_str!("keynote_slide_transition_codec.rs"),
-        ),
-        (
-            "keynote_slide_background",
-            include_str!("keynote_slide_background_codec.rs"),
-        ),
-        ("keynote_show", include_str!("keynote_show_codec.rs")),
         ("numbers_names", include_str!("numbers_names_codec.rs")),
         (
             "numbers_sheet_order",
@@ -550,9 +504,6 @@ mod oracle {
         let build_script = include_str!("../build.rs");
         for (name, _) in FOCUSED_CODECS {
             let source_path = match *name {
-                "keynote_media_lifecycle_node_cache" => {
-                    "keynote_media_lifecycle_codec/node_cache.rs".to_owned()
-                },
                 "numbers_table_cell_dependency_inbound" => {
                     "numbers_table_cell_dependency_codec/inbound.rs".to_owned()
                 },
@@ -666,7 +617,6 @@ mod oracle {
         let build_script = include_str!("../build.rs");
         let canonical = include_str!("protos/KNArchives.proto");
         let projection = include_str!("buffa-projections/KNSoundtrackSettingsArchive.proto");
-        let codec = include_str!("keynote_soundtrack_settings_codec.rs");
         let library = include_str!("lib.rs");
 
         assert_eq!(
@@ -690,7 +640,6 @@ mod oracle {
         assert!(projection.contains("optional double volume = 1;"));
         assert!(projection.contains("optional int32 mode = 2 [default = 0];"));
         assert!(!projection.contains("repeated "));
-        assert!(codec.contains("projection::SoundtrackArchiveLazyView"));
         assert!(library.contains("mod buffa_keynote_soundtrack_settings_generated"));
 
         for marker in [
