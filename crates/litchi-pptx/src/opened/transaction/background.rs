@@ -77,6 +77,9 @@ impl Edit {
     }
 
     fn background(&mut self, parts: &[PackURI], ty: &str, change: &BackgroundEdit) -> Result<bool> {
+        if change.paint.is_none() && !change.adjusts_fill() {
+            return Ok(false);
+        }
         if change.alpha.is_some_and(|a| a > 100_000)
             || change.scale.is_some_and(|s| !(1..=500).contains(&s))
         {
@@ -85,7 +88,7 @@ impl Edit {
         let value = change.paint.as_ref().unwrap_or(&SlideBackground::None);
         let supported = |color: &BackgroundColor| {
             matches!(color, BackgroundColor::Scheme(_))
-                || matches!(color,BackgroundColor::Rgb(rgb) if rgb.alpha().is_none())
+                || matches!(color, BackgroundColor::Rgb(rgb) if rgb.alpha().is_none())
         };
         match value {
             SlideBackground::None
@@ -183,4 +186,24 @@ impl Edit {
         }
         Ok(changed)
     }
+}
+
+#[test]
+fn empty_background_edit_keeps_the_master_fill() -> Result<()> {
+    let package = crate::Package::new()?;
+    let mut edit = package.edit()?;
+    let paint = SlideBackground::solid(BackgroundColor::srgb("123456").unwrap());
+    let set = BackgroundEdit {
+        paint: Some(paint),
+        ..Default::default()
+    };
+    let first = Position::new(0);
+    edit.set_master_background(first, None, &set)?;
+    assert!(!edit.set_master_background(first, None, &BackgroundEdit::default())?);
+    let clear = BackgroundEdit {
+        paint: Some(SlideBackground::None),
+        ..Default::default()
+    };
+    assert!(edit.set_master_background(first, None, &clear)?);
+    Ok(())
 }
