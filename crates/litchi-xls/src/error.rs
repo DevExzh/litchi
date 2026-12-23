@@ -31,6 +31,8 @@ pub enum LimitKind {
     AggregateBytes,
     /// Changes retained by one primary cell edit.
     Operations,
+    /// Bytes of the durable patch one primary cell edit writes.
+    PatchBytes,
     /// A dimension of the embedded OLE-object capture/publication policy.
     OleObject(crate::ole_object::LimitKind),
     /// BIFF records traversed in one record stream.
@@ -49,6 +51,7 @@ impl LimitKind {
             Self::EntryBytes => "entry bytes",
             Self::AggregateBytes => "aggregate bytes",
             Self::Operations => "staged changes",
+            Self::PatchBytes => "cell patch bytes",
             Self::OleObject(kind) => kind.description(),
             Self::Records => "BIFF records",
             Self::StreamBytes => "BIFF stream bytes",

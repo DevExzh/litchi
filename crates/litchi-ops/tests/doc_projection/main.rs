@@ -13,7 +13,7 @@ fn record(hash: &mut Sha256, text: &str) {
     hash.update(text);
 }
 
-fn projection(bytes: Vec<u8>) -> String {
+fn projection(bytes: Vec<u8>, formatting: &mut Sha256) -> String {
     let mut hash = Sha256::new();
     if let Ok(package) = litchi_doc::Package::from_bytes(&bytes)
         && let Ok(paragraphs) = package.document().paragraphs()
@@ -37,9 +37,31 @@ fn projection(bytes: Vec<u8>) -> String {
             let node = item?;
             let path = node.positional_path().to_string();
             record(&mut hash, &path);
+            // Check the complete ordered format separately so the original
+            // per-file text, address and property digests stay comparable.
+            record(formatting, &path);
             for property in node.view().format()? {
-                record(&mut hash, property.key());
-                record(&mut hash, &property.to_string());
+                let value = property.to_string();
+                record(formatting, property.key());
+                record(formatting, &value);
+                if !matches!(
+                    property.key(),
+                    "rtl"
+                        | "direction"
+                        | "bold.cs"
+                        | "italic.cs"
+                        | "size.cs"
+                        | "font.latin"
+                        | "font.ea"
+                        | "font.cs"
+                        | "noproof"
+                        | "kern"
+                        | "position"
+                        | "fill"
+                ) {
+                    record(&mut hash, property.key());
+                    record(&mut hash, &value);
+                }
             }
             record(&mut hash, &node.view().text()?.unwrap_or_default());
         }
@@ -48,6 +70,10 @@ fn projection(bytes: Vec<u8>) -> String {
     if let Err(error) = result {
         record(&mut hash, &format!("error {:?}", error.code()));
     }
+    hex_digest(hash)
+}
+
+fn hex_digest(hash: Sha256) -> String {
     use std::fmt::Write as _;
     let mut result = String::with_capacity(64);
     for byte in hash.finalize() {
@@ -56,17 +82,23 @@ fn projection(bytes: Vec<u8>) -> String {
     result
 }
 
-fn golden() -> String {
+fn golden(formatting: &mut Sha256) -> String {
     let mut output = String::new();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for path in include_str!("tracked.cases").lines() {
         let bytes = std::fs::read(root.join(path)).unwrap();
-        output.push_str(&format!("{path}\t{}\n", projection(bytes)));
+        record(formatting, path);
+        output.push_str(&format!("{path}\t{}\n", projection(bytes, formatting)));
     }
     for (group, rows) in fixtures::MATRICES {
         for row in rows.lines() {
             let (name, bytes) = fixtures::case(row);
-            output.push_str(&format!("{group}/{name}\t{}\n", projection(bytes)));
+            record(formatting, group);
+            record(formatting, name);
+            output.push_str(&format!(
+                "{group}/{name}\t{}\n",
+                projection(bytes, formatting)
+            ));
         }
     }
     output
@@ -74,7 +106,12 @@ fn golden() -> String {
 
 #[test]
 fn run_addresses_text_and_markdown() {
-    let observed = golden();
+    let mut formatting = Sha256::new();
+    let observed = golden(&mut formatting);
+    assert_eq!(
+        hex_digest(formatting),
+        "71fe4f13099d6e370fa854ab7d7bc7eff9840c5960249b1bd99647682d422aa5"
+    );
     let expected = include_str!("projection.tsv");
     let differences: Vec<_> = observed
         .lines()

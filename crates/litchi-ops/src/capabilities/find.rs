@@ -20,7 +20,7 @@ use crate::Code;
 use crate::read::Adapter;
 
 /// The follow-up of every format whose adapter has no find yet (the ODF
-/// object formats and iWork).
+/// object formats).
 const FOLLOW_UP: &str = "follow-up: a find adapter over the format's text edits";
 
 impl Capabilities {
@@ -53,6 +53,12 @@ impl Capabilities {
             Some(Adapter::Ods) => self.retained(),
             #[cfg(feature = "odp")]
             Some(Adapter::Odp) => self.retained(),
+            #[cfg(feature = "pages")]
+            Some(Adapter::Pages) => Support::Supported,
+            #[cfg(feature = "numbers")]
+            Some(Adapter::Numbers) => Support::Supported,
+            #[cfg(feature = "keynote")]
+            Some(Adapter::Keynote) => Support::Supported,
             _ => Refusal {
                 code: Code::UnsupportedCapability,
                 follow_up: FOLLOW_UP,

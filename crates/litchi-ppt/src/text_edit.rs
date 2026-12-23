@@ -72,6 +72,7 @@ pub(crate) mod runs;
 mod source_range;
 
 pub use family::{Commit, Diagnostics, Edit, LimitKind, Patch};
+pub use runs::language::TextLanguage;
 pub use runs::{
     CharacterRun, ParagraphFormat, RunFormat, TextLink, TextRuns, TextStyle, paragraphs,
 };

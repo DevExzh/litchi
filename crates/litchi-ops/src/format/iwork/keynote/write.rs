@@ -8,6 +8,9 @@
 //! edit for consecutive new slides. Batches coalesce the same way
 //! ([`super::coalesce`]).
 
+mod find;
+pub(crate) use find::find;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

@@ -597,15 +597,8 @@ impl Edit {
         })
     }
 
-    /// Validate the mapping and style cascade before staging. Return true
-    /// when the effective setting is already present, including inheritance.
-    pub(super) fn check_run_effect(
-        &self,
-        span: &SourceSpan,
-        property: CharacterValueProperty,
-        fragment: &mut Vec<u8>,
-        request: Request,
-    ) -> Result<bool> {
+    /// Only ordinary text with private physical coverage can take a run override.
+    pub(super) fn checked_run_papx(&self, span: &SourceSpan) -> Result<Vec<u8>> {
         let TextTarget::BodySpan { paragraph, .. } = span.target else {
             return Err(dependency());
         };
@@ -663,6 +656,20 @@ impl Edit {
         {
             return Err(Error::Refused(Refusal::TrackedText));
         }
+        Ok(papx)
+    }
+
+    /// Validate the mapping and style cascade before staging. Return true
+    /// when the effective setting is already present, including inheritance.
+    pub(super) fn check_run_effect(
+        &self,
+        span: &SourceSpan,
+        property: CharacterValueProperty,
+        fragment: &mut Vec<u8>,
+        request: Request,
+    ) -> Result<bool> {
+        let papx = self.checked_run_papx(span)?;
+        let start = span.start_cp;
         let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
         let style = paragraph_style(&sheet, &papx)?;
         let direct = self
