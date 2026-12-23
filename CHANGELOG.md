@@ -812,7 +812,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - RTF hyperlinks, `INCLUDEPICTURE` and other fields no longer show hexadecimal picture data as their text, including in DOCX and ODT conversions.
 - DOCX Markdown export reads self-closing `w:hyperlink` elements. With `--keep-empty`, it retains hyperlinks without runs in table cells.
 - WMF text rendering accounts for internal leading in positive font heights.
-- PPTX additions preserve paragraph breaks, soft breaks in shapes, and table widths. RTF style paths accept spaces. XLS formulas keep written groups, display unions and range percentages correctly, and replay decimal and large integer literals. ODF errors distinguish missing passwords from unsupported encryption.
+- XLS files keep formula parentheses and replay numeric literals. XLSB powers associate left to right. PPTX additions preserve paragraph breaks, soft breaks in shapes and table widths. RTF style paths accept spaces. ODF errors distinguish missing passwords from unsupported encryption.
 - Keynote edits report the correct nesting depth for deeply grouped fields, and Numbers formula names can be read when a caller sets a low input limit.
 - Edits preserve automatic chart titles, ODS row visibility and merged PPTX table spans. PPTX connectors reject missing target IDs, RTF styles reject symbol fonts, spreadsheet cell errors explain how to proceed, and new XLSB workbooks use bottom alignment.
 - ODP edits protect rotated positions, shared styles and older manifests. Pages rejects empty table names, DOC checks extreme margins, and DOCX accepts null picture alt text and rejects conflicting tab keys. Multi-step XLSX batches preserve unread corrupt parts byte for byte.
