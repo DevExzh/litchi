@@ -10,15 +10,13 @@ use std::sync::Arc;
 
 use litchi_iwa_archive::Limits;
 use litchi_iwa_archive::package::Catalog;
+use litchi_iwa_codecs::keynote::slide_transition::{
+    DecodeOptions as TransitionDecodeOptions, decode_slide_transition,
+};
 use litchi_iwa_common::wire::WireView;
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
 use litchi_iwa_protos::Message as _;
-use litchi_iwa_protos::{
-    keynote_slide_transition_codec::{
-        DecodeOptions as TransitionDecodeOptions, decode_slide_transition,
-    },
-    kn, tsa, tsd, tsk, tsp,
-};
+use litchi_iwa_protos::{kn, tsa, tsd, tsk, tsp};
 use litchi_keynote::{
     OpenOptions, Package, Position, SlideSelector, SourceLimits,
     transition::{

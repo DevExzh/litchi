@@ -12,9 +12,19 @@ def iwa_codec_views(roles: str) -> frozenset[str]:
 def iwa_codec_source(path: Path) -> str:
     """Follow out-of-line modules, keeping test attributes around their bodies."""
     def expand(match: re.Match[str]) -> str:
-        child = path.with_suffix("") / f"{match[2]}.rs"
+        if match[1]:
+            # Shared leaf modules use the parent codec's local types.
+            leaf = path.with_name(match[1])
+            if not leaf.is_file():
+                return match[0]
+            return f"{match[2]} {{\n{leaf.read_text(encoding='utf-8')}\n}}"
+        child = path.with_suffix("") / f"{match[3]}.rs"
         if not child.is_file():
             return match[0]
-        return f"{match[1]} {{\n{iwa_codec_source(child)}\n}}"
+        return f"{match[2]} {{\n{iwa_codec_source(child)}\n}}"
 
-    return re.sub(r"(?m)^((?:pub )?mod (\w+));$", expand, path.read_text(encoding="utf-8"))
+    return re.sub(
+        r'(?m)^(?:#\[path = "(\w+\.rs)"\]\n)?((?:pub )?mod (\w+));$',
+        expand,
+        path.read_text(encoding="utf-8"),
+    )

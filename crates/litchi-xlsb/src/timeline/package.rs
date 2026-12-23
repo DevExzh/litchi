@@ -12,6 +12,7 @@ use super::codec::{
 };
 use super::model::{Cache, MAX_CACHES, MAX_VIEWS, Views, validate_cache, validate_views};
 use crate::package::error::{Error, Result};
+use crate::part_edit::insertion::ViewCollection;
 use crate::raw::{Cursor, Encoder, Records, kind};
 use litchi_opc::{BlobPart, OpcPackage, PackURI, Part};
 use std::char;
@@ -560,7 +561,7 @@ fn store_views_inner(
         package.remove_part(&PackURI::new(&old.part_name)?);
     }
     if views.items.is_empty() {
-        let updated = rewrite_block(&worksheet_blob, old_block, None, kind::END_SHEET)?;
+        let updated = ViewCollection::Timelines.rewrite(&worksheet_blob, old_block, None)?;
         crate::worksheet_index::maintain(package, worksheet, &worksheet_blob, &updated)?;
         package.get_part_mut(worksheet)?.set_blob(updated);
         return Ok(());
@@ -573,12 +574,8 @@ fn store_views_inner(
         write_views(views, xml_limits)?,
     )))?;
     let replacement = write_single_ref(&relationship_id)?;
-    worksheet_blob = rewrite_block(
-        &worksheet_blob,
-        old_block,
-        Some(&replacement),
-        kind::END_SHEET,
-    )?;
+    worksheet_blob =
+        ViewCollection::Timelines.rewrite(&worksheet_blob, old_block, Some(&replacement))?;
     {
         let part = package.get_part_mut(worksheet)?;
         part.rels_mut().add_relationship(

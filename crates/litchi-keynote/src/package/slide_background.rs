@@ -14,6 +14,7 @@ use litchi_iwa_archive::{
     SourceCatalog,
     package::{EntryEdit, ExactArtifacts},
 };
+use litchi_iwa_codecs::keynote::slide_background as codec;
 use litchi_iwa_common::{
     WireLimits,
     color::{RgbColorSpace, Rgba},
@@ -22,7 +23,6 @@ use litchi_iwa_common::{
     wire::{WireFieldView, WireView},
 };
 use litchi_iwa_core::{Archive, ArchiveObject, FieldType, RawMessage, SnappyStream};
-use litchi_iwa_protos::keynote_slide_background_codec as codec;
 use litchi_iwa_protos::package_metadata_codec::{
     self as metadata_codec, Batch as MetadataBatch, ComponentSelector, ExternalReferenceAddition,
     ExternalReferenceRemoval, ObjectUuidAddition, ObjectUuidRemoval, PackageMetadataVisitor,

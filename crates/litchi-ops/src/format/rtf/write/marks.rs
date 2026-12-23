@@ -9,14 +9,12 @@
 
 use litchi_core::FileFormat;
 use litchi_core::selector::{Path, Predicate, Step};
-use litchi_rtf::edit::{EditOptions, SectionValue, SemanticLimits as NativeLimits};
-use litchi_rtf::{
-    PageOrientation, SectionBreakType, TabAlignment, TabLeader, TabStop, VerticalAlignment,
-};
+use litchi_rtf::edit::Edit;
+use litchi_rtf::{TabAlignment, TabLeader, TabStop};
 
 use super::super::node::Item;
 use super::super::{Kind, Node, Rtf, spec};
-use super::{Commit, patch_snapshot_bytes, snapshot_limit, staged_limit};
+use super::{Commit, native_edit, publish_format, staged_limit};
 use crate::error::{Code, Error, Result};
 use crate::node::spec::PropSpec;
 use crate::props::{PropValue, Props};
@@ -142,13 +140,6 @@ fn scalar<T>(
         .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Rtf))
 }
 
-fn twips(specs: &[PropSpec], key: &'static str, value: &PropValue<'_>) -> Result<i32> {
-    scalar(specs, key, value, |value| match value {
-        Scalar::Length(length) => length.checked_twips(),
-        _ => None,
-    })
-}
-
 fn boolean(specs: &[PropSpec], key: &'static str, value: &PropValue<'_>) -> Result<bool> {
     scalar(specs, key, value, |value| match value {
         Scalar::Bool(value) => Some(value),
@@ -181,56 +172,8 @@ fn text<'a>(props: &'a Props<'_>, key: &'static str) -> Result<Option<&'a str>> 
         .transpose()
 }
 
-/// The page-setup values `props` sets on a section.
-fn section_values(props: &Props<'_>) -> Result<Vec<SectionValue>> {
-    let specs = spec::SECTION_PROPS;
-    admit_keys(props, specs, false)?;
-    let mut values = Vec::new();
-    for (key, value) in props.iter() {
-        let key = specs
-            .iter()
-            .find(|spec| spec.name.eq_ignore_ascii_case(key.as_str()))
-            .map_or("", |spec| spec.name);
-        values.push(match key {
-            "type" => SectionValue::BreakType(match token(specs, key, value)? {
-                "continuous" => SectionBreakType::Continuous,
-                "nextColumn" => SectionBreakType::Column,
-                "evenPage" => SectionBreakType::EvenPage,
-                "oddPage" => SectionBreakType::OddPage,
-                _ => SectionBreakType::Page,
-            }),
-            "pageWidth" => SectionValue::PageWidth(twips(specs, key, value)?),
-            "pageHeight" => SectionValue::PageHeight(twips(specs, key, value)?),
-            "orientation" => SectionValue::Orientation(match token(specs, key, value)? {
-                "landscape" => PageOrientation::Landscape,
-                _ => PageOrientation::Portrait,
-            }),
-            "marginTop" => SectionValue::MarginTop(twips(specs, key, value)?),
-            "marginBottom" => SectionValue::MarginBottom(twips(specs, key, value)?),
-            "marginLeft" => SectionValue::MarginLeft(twips(specs, key, value)?),
-            "marginRight" => SectionValue::MarginRight(twips(specs, key, value)?),
-            "marginHeader" => SectionValue::HeaderDistance(twips(specs, key, value)?),
-            "marginFooter" => SectionValue::FooterDistance(twips(specs, key, value)?),
-            "marginGutter" => SectionValue::MarginGutter(twips(specs, key, value)?),
-            "columns" => SectionValue::Columns(
-                u16::try_from(integer(specs, key, value)?)
-                    .map_err(|_error| invalid(key, "RTF section columns run from 1 to 64"))?,
-            ),
-            "columnSpace" => SectionValue::ColumnSpacing(twips(specs, key, value)?),
-            "titlePage" => SectionValue::TitlePage(boolean(specs, key, value)?),
-            "vAlign" => SectionValue::VerticalAlignment(match token(specs, key, value)? {
-                "center" => VerticalAlignment::Center,
-                "both" => VerticalAlignment::Justify,
-                "bottom" => VerticalAlignment::Bottom,
-                _ => VerticalAlignment::Top,
-            }),
-            _ => {
-                return Err(invalid(key, "the RTF section property is not writable"));
-            },
-        });
-    }
-    Ok(values)
-}
+pub(super) mod section;
+use section::section_values;
 
 /// The words of a field instruction, a quoted argument kept whole.
 fn instruction_words(instruction: &str) -> Vec<String> {
@@ -392,56 +335,17 @@ fn by_paragraph(targets: &[Target]) -> Vec<(usize, Vec<usize>)> {
     out
 }
 
-fn native_options(limits: &SemanticLimits) -> Result<EditOptions> {
-    let native = NativeLimits::builder()
-        .max_operations(limits.max_operations())
-        .map_err(Error::from)?
-        .max_replacement_bytes(limits.max_staged_bytes())
-        .map_err(Error::from)?
-        .build()
-        .map_err(Error::from)?;
-    Ok(EditOptions::new().semantic_limits(native))
-}
-
-/// Stage with `stage` on a fresh native edit and publish it.
+/// Share the native limits and publication path across all mark assignments.
 fn publish(
     file: &Rtf,
     operations: usize,
     limits: &SemanticLimits,
-    stage: impl FnOnce(&mut litchi_rtf::edit::Edit) -> std::result::Result<(), litchi_rtf::edit::Error>,
+    stage: &dyn Fn(&mut Edit) -> std::result::Result<(), litchi_rtf::edit::Error>,
 ) -> Result<Commit> {
-    if operations > limits.max_operations() {
-        return Err(TransactionError::Limit {
-            kind: LimitKind::Operations,
-            observed: operations,
-            maximum: limits.max_operations(),
-        }
-        .into());
-    }
-    let mut edit = file.0.package.edit_with_options(native_options(limits)?);
+    super::bound(LimitKind::Operations, operations, limits.max_operations())?;
+    let mut edit = native_edit(file, limits)?;
     stage(&mut edit).map_err(Error::from)?;
-    let native = edit.commit().map_err(Error::from)?;
-    let changed = native.diagnostics().changed();
-    let operation_count = native.diagnostics().operation_count();
-    let (package, patch) = native.into_parts();
-    let snapshot_bytes = patch_snapshot_bytes(&patch);
-    if snapshot_bytes > limits.max_snapshot_bytes() {
-        return Err(snapshot_limit(snapshot_bytes, limits.max_snapshot_bytes()));
-    }
-    let before = file.clone();
-    let after = if changed {
-        file.with_package(package)
-    } else {
-        file.clone()
-    };
-    file.check_source()?;
-    Ok(Commit {
-        before,
-        after,
-        patch,
-        operations: operation_count,
-        snapshot_bytes,
-    })
+    publish_format(file, edit.commit().map_err(Error::from)?, limits)
 }
 
 /// Set `props` on every selected entry in one native edit.
@@ -475,7 +379,7 @@ pub(super) fn set(
                 }
                 plans.push((paragraph, stops));
             }
-            publish(file, plans.len(), limits, |edit| {
+            publish(file, plans.len(), limits, &|edit| {
                 for (paragraph, stops) in &plans {
                     edit.set_paragraph_tab_stops(*paragraph, stops)?;
                 }
@@ -483,15 +387,16 @@ pub(super) fn set(
             })
         },
         Some(Target::Section(_)) => {
-            let values = section_values(props)?;
-            publish(file, targets.len(), limits, |edit| {
-                for target in targets {
-                    if let Target::Section(index) = target {
-                        edit.set_section_values(*index, &values)?;
+            let mut plans = Vec::new();
+            for target in targets {
+                if let Target::Section(index) = target {
+                    let values = section_values(props, &file.0.package, *index)?;
+                    if !values.is_empty() {
+                        plans.push((*index, values));
                     }
                 }
-                Ok(())
-            })
+            }
+            section::publish(file, plans, &[], limits)
         },
         Some(Target::Bookmark(_)) => {
             admit_keys(props, spec::BOOKMARK_PROPS, false)?;
@@ -516,7 +421,7 @@ pub(super) fn set(
                     "another RTF bookmark already has this name",
                 ));
             }
-            publish(file, 1, limits, |edit| {
+            publish(file, 1, limits, &|edit| {
                 for target in targets {
                     if let Target::Bookmark(index) = target {
                         edit.rename_bookmark(*index, name)?;
@@ -548,7 +453,7 @@ pub(super) fn set(
                 };
                 plans.push((index, instruction));
             }
-            publish(file, plans.len(), limits, |edit| {
+            publish(file, plans.len(), limits, &|edit| {
                 for (index, instruction) in &plans {
                     edit.set_field_instruction(*index, instruction.as_str())?;
                 }
@@ -578,14 +483,14 @@ pub(super) fn remove(file: &Rtf, targets: &[Target], limits: &SemanticLimits) ->
                     .collect();
                 plans.push((paragraph, stops));
             }
-            publish(file, plans.len(), limits, |edit| {
+            publish(file, plans.len(), limits, &|edit| {
                 for (paragraph, stops) in &plans {
                     edit.set_paragraph_tab_stops(*paragraph, stops)?;
                 }
                 Ok(())
             })
         },
-        Some(Target::Bookmark(_)) => publish(file, targets.len(), limits, |edit| {
+        Some(Target::Bookmark(_)) => publish(file, targets.len(), limits, &|edit| {
             for target in targets {
                 if let Target::Bookmark(index) = target {
                     edit.remove_bookmark(*index)?;
@@ -634,7 +539,7 @@ pub(super) fn add_tab(
         .position(|held| held.position > stop.position)
         .unwrap_or(stops.len());
     stops.insert(at, stop);
-    let commit = publish(file, 1, limits, |edit| {
+    let commit = publish(file, 1, limits, &|edit| {
         edit.set_paragraph_tab_stops(paragraph, &stops)?;
         Ok(())
     })?;
