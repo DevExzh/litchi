@@ -183,9 +183,9 @@ fn tokenize(input: &str) -> Option<Vec<Token>> {
 
 // Grouping does not add an AST node. Account for operators as they are
 // reduced, including left-associated chains that don't nest in the text.
-// Function dispatch uses several more frames than a scalar operation.
-const MAX_DEPTH: usize = 256;
-const CALL_COST: usize = 4;
+// This bounds recursive destruction of a completed or partially built tree.
+// The evaluator accounts for actual call frames separately.
+const MAX_DEPTH: usize = 4096;
 
 struct Operand {
     expr: Expr,
@@ -342,7 +342,7 @@ pub(crate) fn checked_expression(
                 let args = values.drain(start..).map(|v| v.expr).collect();
                 values.push(Operand::checked(
                     Expr::FunctionCall { name, args },
-                    depth + CALL_COST,
+                    depth + 1,
                 )?);
             }
         }
@@ -423,12 +423,14 @@ fn the_deepest_admitted_expressions_can_be_evaluated() {
 
     let engine = TestEngine::new();
     for (prefix, suffix, count) in [
-        ("SUM(", ")", MAX_DEPTH / CALL_COST),
+        ("SUM(", ")", MAX_DEPTH),
         ("-", "", MAX_DEPTH),
         ("1+", "", MAX_DEPTH),
     ] {
         let input = format!("{}1{}", prefix.repeat(count), suffix.repeat(count));
         let expr = checked_expression("Sheet1", &input).unwrap().unwrap();
-        evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap();
+        let value = evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap();
+        let expected = if prefix == "1+" { 4097.0 } else { 1.0 };
+        assert_eq!(crate::engine::to_number(&value), Some(expected));
     }
 }

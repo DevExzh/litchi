@@ -252,10 +252,16 @@ pub(crate) fn numeric_inputs<const N: usize>(
 pub(crate) fn evaluate_expression(
     ctx: &dyn DispatchCtx,
     current_sheet: &str,
-    expr: &Expr,
+    mut expr: &Expr,
 ) -> Result<CellValue> {
+    let mut operators = Vec::new();
+    // A long chain of signs or left-associative operations uses one frame.
+    while let Expr::UnaryMinus(left) | Expr::Binary { left, .. } = expr {
+        operators.push(expr);
+        expr = left;
+    }
     let _frame = depth::Frame::enter(expr)?;
-    let value = match expr {
+    let mut value = match expr {
         Expr::Literal(v) => v.clone(),
         Expr::Reference { sheet, row, col } => {
             let sheet_name = sheet.as_str();
@@ -283,27 +289,28 @@ pub(crate) fn evaluate_expression(
             // aggregate functions like SUM.
             CellValue::Error("Range cannot be used as a scalar expression".to_string())
         },
-        Expr::UnaryMinus(inner) => {
-            let v = evaluate_expression(ctx, current_sheet, inner)?;
-            match v {
-                CellValue::Int(i) => CellValue::Int(-i),
-                CellValue::Float(f) => CellValue::Float(-f),
-                other => CellValue::Error(format!("Unary minus on non-numeric value: {:?}", other)),
-            }
-        },
-        Expr::Binary { op, left, right } => {
-            let left_val = evaluate_expression(ctx, current_sheet, left)?;
-            let right_val = evaluate_expression(ctx, current_sheet, right)?;
-            let date1904 = (matches!(left_val, CellValue::String(_))
-                || matches!(right_val, CellValue::String(_)))
-                && ctx.is_1904_date_system();
-            bin_op::eval_binary_op(*op, left_val, right_val, date1904)
-        },
+        Expr::UnaryMinus(_) | Expr::Binary { .. } => unreachable!("operators already queued"),
         Expr::FunctionCall { name, args } => {
             dispatch::eval_function(ctx, current_sheet, name, args)?
         },
     };
 
+    for operator in operators.into_iter().rev() {
+        if let Expr::Binary { op, right, .. } = operator {
+            let right = evaluate_expression(ctx, current_sheet, right)?;
+            let date1904 = (matches!(value, CellValue::String(_))
+                || matches!(right, CellValue::String(_)))
+                && ctx.is_1904_date_system();
+            value = bin_op::eval_binary_op(*op, value, right, date1904);
+        } else {
+            value = match value {
+                CellValue::Int(i) => CellValue::Int(-i),
+                CellValue::Float(f) => CellValue::Float(-f),
+                error @ CellValue::Error(_) => error,
+                other => CellValue::Error(format!("Unary minus on non-numeric value: {:?}", other)),
+            };
+        }
+    }
     Ok(value)
 }
 

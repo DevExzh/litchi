@@ -51,7 +51,7 @@ async fn nested_calls_share_the_budget_across_cells() {
         names: vec!["Sheet1".into()],
         cells: (1..=10)
             .map(|row| {
-                let text = format!("{}A{}{}", "SUM(".repeat(32), row + 1, ")".repeat(32));
+                let text = format!("{}A{}{}", "ABS(".repeat(32), row + 1, ")".repeat(32));
                 (
                     (row, 1),
                     CellValue::Formula {
