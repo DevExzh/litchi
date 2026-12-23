@@ -67,10 +67,18 @@ pub(crate) mod create;
 mod dimension_write;
 pub(crate) use dimension_write::row_batch;
 pub(crate) type Outcomes = Vec<(bool, Option<Box<crate::path::Path<'static>>>)>;
+/// The cursor names the first uncommitted command on a staging failure.
+/// The run length means all commands staged but publication failed.
+pub(crate) type BatchStage = fn(
+    &Xlsx,
+    &[crate::BatchItem<'_>],
+    &crate::transaction::SemanticLimits,
+    &mut usize,
+) -> Option<BatchWrite>;
 pub(crate) type BatchWrite = (write::Commit, Outcomes, Vec<usize>);
 mod effects;
 mod feature_write;
-pub(crate) use feature_write::{data_bars, drawing_batch};
+pub(crate) use feature_write::{batch_drawing_keys, data_bars, drawing_batch};
 mod features;
 mod header;
 mod layout;

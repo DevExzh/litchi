@@ -352,6 +352,16 @@ impl File {
         I: IntoIterator,
         I::Item: Into<BatchItem<'i>>,
     {
+        self.preflight_batch()?;
+        self.batch_stream(&mut items.into_iter().map(Into::into).enumerate(), options)
+    }
+
+    #[inline(never)]
+    fn batch_stream<'i>(
+        &self,
+        source: &mut dyn Iterator<Item = (usize, BatchItem<'i>)>,
+        options: &Options,
+    ) -> Result<BatchCommit> {
         let Options {
             mode,
             unsupported,
@@ -359,10 +369,12 @@ impl File {
         } = *options;
         let limits = edit_options.semantic_limits_value();
         let coalesce = mode == BatchMode::Atomic;
-        self.preflight_batch()?;
         let commit = self.edit_group(edit_options, coalesce, |edit| {
             let mut results = Vec::new();
-            let mut items = items.into_iter().map(Into::into).enumerate().peekable();
+            #[cfg(feature = "xlsx")]
+            let mut items = xlsx::Input::new(source);
+            #[cfg(not(feature = "xlsx"))]
+            let mut items = source.peekable();
             while let Some((index, item)) = items.next() {
                 if index >= limits.max_operations() {
                     // Resolve an earlier deferred native failure before
@@ -380,32 +392,12 @@ impl File {
                 })?;
                 let verb = Verb::for_file(self, &item);
                 #[cfg(feature = "xlsx")]
+                let mut item = item;
+                #[cfg(feature = "xlsx")]
                 if matches!(self, File::Xlsx(_))
-                    && let Some(run) = xlsx::Run::start(&item)
-                    && items
-                        .peek()
-                        .is_some_and(|(i, next)| *i < limits.max_operations() && run.accepts(next))
+                    && (verb == Verb::Add || item.path.as_deref().is_some_and(|p| p.ends_with(']')))
+                    && items.try_group(&mut item, edit, options, &mut results)?
                 {
-                    edit.flush_pending()?;
-                    let mut remaining = limits
-                        .max_staged_bytes()
-                        .saturating_sub(xlsx::input_bytes(&item));
-                    let mut group = vec![item];
-                    while let Some((_, next)) = items.next_if(|(i, next)| {
-                        *i < limits.max_operations()
-                            && run.accepts(next)
-                            && xlsx::input_bytes(next) <= remaining
-                    }) {
-                        group
-                            .try_reserve(1)
-                            .map_err(|source| TransactionError::Allocation { source })?;
-                        remaining -= xlsx::input_bytes(&next);
-                        group.push(next);
-                    }
-                    results
-                        .try_reserve(group.len())
-                        .map_err(|source| TransactionError::Allocation { source })?;
-                    run.apply(edit, &group, options, &mut results)?;
                     continue;
                 }
                 // Consecutive sets share style allocation. Keep such groups

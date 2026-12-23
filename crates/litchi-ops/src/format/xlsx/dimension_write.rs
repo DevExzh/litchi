@@ -623,6 +623,7 @@ pub(crate) fn row_batch(
     file: &Xlsx,
     items: &[crate::BatchItem<'_>],
     limits: &SemanticLimits,
+    at: &mut usize,
 ) -> Option<super::BatchWrite> {
     use crate::batch::BatchOp;
     let budget = limits.max_snapshot_bytes();
@@ -636,6 +637,7 @@ pub(crate) fn row_batch(
     let mut sheet = None;
     let mut staged = 0usize;
     for (i, item) in items.iter().enumerate() {
+        *at = i;
         let BatchOp::Set { target, props } = BatchOp::try_from(item).ok()? else {
             return None;
         };
@@ -665,8 +667,7 @@ pub(crate) fn row_batch(
         check_target_count(1, staged, limits).ok()?;
         apply_rows(&mut edit, &resolved.targets, &assignments).ok()?;
     }
-    // A divided run can contain only cells. Keep them together through
-    // the existing scalar coalescer when retrying the prefix.
+    *at = items.len();
     let native = edit.commit().ok()?;
     for change in native.patch().changes() {
         if let Some((row, ..)) = change.row() {
