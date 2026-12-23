@@ -222,6 +222,11 @@ fn value(
 ) -> Option<Value<'static>> {
     if let Some(&key) = RUN.get(i) {
         let run = character?;
+        if key == RunKey::Color
+            && let Some(litchi_drawingml::color::Value::Unknown(fragment)) = run.color()
+        {
+            return text::drawing_color(&fragment.display_color()?).map(Value::Color);
+        }
         if key == RunKey::Underline
             && run.underline == Some(litchi_drawingml::text::Underline::None)
         {

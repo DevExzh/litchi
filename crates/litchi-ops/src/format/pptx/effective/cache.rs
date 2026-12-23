@@ -177,7 +177,7 @@ impl Parts {
         }
         let mut theme = None;
         file.read_style_part(uri, ct::OFC_THEME, &mut |xml, _| {
-            theme = codec::read_with_format_scheme(xml, codec::Limits::DEFAULT)
+            theme = codec::read_document_with_format_scheme(xml, codec::Limits::DEFAULT)
                 .ok()
                 .map(Arc::new);
         });
