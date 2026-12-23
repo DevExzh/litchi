@@ -23,7 +23,45 @@ fn warning_mode_preserves_only_supported_assignments() {
         for (path, key, value, expected) in [
             (FIRST, "transition", "bogus", Invalid),
             (FIRST, "transition", "morph", Skip),
+            (FIRST, "transition", "fade-garbage", Invalid),
+            (FIRST, "transition", "push-in", Invalid),
+            (FIRST, "transition", "morph-garbage", Invalid),
+            (FIRST, "transition", "fade-2147483648", Invalid),
+            (FIRST, "Transition", "fade-thru-black", Skip),
+            (FIRST, "transition", "fade-through-black", Skip),
+            (FIRST, "transition", "fade-thruBlack", Skip),
+            (FIRST, "transition", "fade-throughBlack", Skip),
+            (FIRST, "transition", "fade-thrublk", Skip),
+            (FIRST, "transition", "FADE-THRU-BLACK-MED", Skip),
+            (FIRST, "transition", "fade-left", Skip),
+            (FIRST, "transition", "dissolve-in", Skip),
+            (FIRST, "transition", "wipe-med", Skip),
+            (FIRST, "transition", "push-left-med", Skip),
+            (FIRST, "transition", "split-h-out-medium", Skip),
             (FIRST, "background", "bogus", Invalid),
+            (FIRST, "background", "FF0000@bad-0000FF", Invalid),
+            (FIRST, "background", "FF0000@101-0000FF", Invalid),
+            (FIRST, "background", "FF0000@-1-0000FF", Invalid),
+            (FIRST, "background", "FF0000@30-0000FF", Skip),
+            (FIRST, "Background", "FF0000-0000FF@75%", Skip),
+            (
+                FIRST,
+                "background",
+                "gradient:FF0000@0-0000FF@100-120",
+                Skip,
+            ),
+            (
+                FIRST,
+                "background",
+                "linear;FF0000@0;red@30;blue@100;45;scaled=0",
+                Skip,
+            ),
+            (
+                FIRST,
+                "background",
+                "accent1@20,accent2@90,angle=45deg",
+                Skip,
+            ),
             (FIRST, "Background", "accent1", Skip),
             (FIRST, "background", "80ff0000", Skip),
             (FIRST, "advanceTime", "-1", Invalid),
@@ -86,6 +124,8 @@ fn manual_and_timed_advance_refuse_the_conflicting_assignment() {
         for (first, second) in [
             (("advanceTime", "5"), ("advanceClick", "true")),
             (("advanceClick", "true"), ("advanceTime", "5")),
+            (("advanceClick", "false"), ("advanceTime", "none")),
+            (("advanceTime", "none"), ("advanceClick", "false")),
         ] {
             let cmd = item(FIRST, &[first, ("name", "N"), second]);
             assert_eq!(
@@ -97,7 +137,12 @@ fn manual_and_timed_advance_refuse_the_conflicting_assignment() {
                 .unwrap();
             assert_eq!(commit.value().warnings[0].property_wire(), Some(second.0));
             check(commit.file(), FIRST, "name", "N");
-            check(commit.file(), FIRST, first.0, first.1);
+            check(
+                commit.file(),
+                FIRST,
+                first.0,
+                if first.1 == "none" { "0" } else { first.1 },
+            );
         }
     }
 }
@@ -125,4 +170,60 @@ fn default_settings_do_not_require_a_style_binding() {
         .unwrap();
     check(commit.file(), FIRST, "name", "N");
     assert_eq!(commit.value().warnings[0].property_wire(), Some("Hidden"));
+}
+
+#[test]
+fn clearing_the_timer_restores_manual_advance_and_preserves_the_effect() {
+    use litchi_ops::{Key, PropValue, props};
+    for file in presentations(FLAT) {
+        for delay in [0, 2500] {
+            let timed=file.set(FIRST,props!{Key::wire("transition")=>"fade",Key::wire("advanceClick")=>false,Key::wire("advanceTime")=>delay}).unwrap();
+            for value in [
+                PropValue::from("none"),
+                "".into(),
+                " fALSe ".into(),
+                false.into(),
+                PropValue::Null,
+            ] {
+                let mut cmd = item(FIRST, &[("name", "N")]);
+                cmd.props
+                    .as_mut()
+                    .unwrap()
+                    .push(Key::wire("AdvanceTime"), value);
+                let cleared = timed.apply(&cmd).unwrap();
+                let after = cleared.file();
+                check(after, FIRST, "advanceTime", "0");
+                check(after, FIRST, "advanceClick", "true");
+                check(after, FIRST, "transition", "fade");
+                check(after, FIRST, "name", "N");
+                check(after, SECOND, "name", "Two");
+                assert!(
+                    after.apply(&cmd).unwrap().file().to_bytes().unwrap()
+                        == after.to_bytes().unwrap()
+                );
+                assert!(
+                    cleared
+                        .patch()
+                        .inverse()
+                        .apply(after)
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap()
+                        == timed.to_bytes().unwrap()
+                );
+                let warn = Options::new().unsupported(Unsupported::Warn);
+                for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                    let batch = timed
+                        .batch_with(std::slice::from_ref(&cmd), &warn.clone().mode(mode))
+                        .unwrap();
+                    check(batch.file(), FIRST, "advanceClick", "true");
+                    check(batch.file(), FIRST, "advanceTime", "0");
+                    check(batch.file(), FIRST, "name", "N");
+                    assert!(
+                        matches!(&batch.value()[0],ItemResult::Applied(a) if a.warnings.is_empty())
+                    );
+                }
+            }
+        }
+    }
 }
