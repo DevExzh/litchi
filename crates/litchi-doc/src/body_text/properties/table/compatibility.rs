@@ -49,7 +49,7 @@ pub(super) fn style_change(body: &[u8], values: &[V], sheet: Option<&StyleSheet>
     Ok(true)
 }
 
-fn nearest([r, g, b]: [u8; 3]) -> u8 {
+pub(in crate::body_text::properties) fn nearest([r, g, b]: [u8; 3]) -> u8 {
     (1..=16)
         .min_by_key(|&i| {
             let (x, y, z) = TapParser::ico_to_rgb(i).unwrap_or_default();
@@ -62,7 +62,7 @@ fn nearest([r, g, b]: [u8; 3]) -> u8 {
 
 // Brc80 packs the same width, line type and effects as Brc, with an Ico
 // instead of a COLORREF. An automatic color has palette index zero.
-fn border80(b: &[u8]) -> Result<[u8; 4]> {
+pub(in crate::body_text::properties) fn border80(b: &[u8]) -> Result<[u8; 4]> {
     // A zero TC80 border can inherit a table line. Preserve an explicit
     // cancellation as Brc80MayBeNil ([MS-DOC] 2.9.18).
     if b[4..] == [0xff; 4] {

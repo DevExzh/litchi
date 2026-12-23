@@ -51,7 +51,10 @@ pub(super) fn row_mark(
     Err(COMPLEX)
 }
 
-fn referenced(data: &[u8], offset: Option<u32>) -> Result<Vec<u8>> {
+pub(in crate::body_text::properties) fn referenced(
+    data: &[u8],
+    offset: Option<u32>,
+) -> Result<Vec<u8>> {
     let bytes = data
         .get(offset.ok_or(EXTERNAL)? as usize..)
         .ok_or(EXTERNAL)?;
@@ -69,13 +72,13 @@ fn referenced(data: &[u8], offset: Option<u32>) -> Result<Vec<u8>> {
 
 // Never edit a referenced list in place. Other row marks, including marks
 // outside this story, can still point at the original bytes.
-pub(super) struct Data<'a> {
-    pub(super) source: &'a [u8],
-    pub(super) appended: Vec<u8>,
+pub(in crate::body_text::properties) struct Data<'a> {
+    pub(in crate::body_text::properties) source: &'a [u8],
+    pub(in crate::body_text::properties) appended: Vec<u8>,
 }
 
 impl Data<'_> {
-    fn append(&mut self, body: &[u8]) -> Result<[u8; 4]> {
+    pub(in crate::body_text::properties) fn append(&mut self, body: &[u8]) -> Result<[u8; 4]> {
         let offset = self
             .source
             .len()
