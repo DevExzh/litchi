@@ -496,6 +496,7 @@ dependencies = [
  "litchi-sheet",
  "litchi-spreadsheet-drawing",
  "litchi-xldm",
+ "memchr",
  "once_cell",
  "quick-xml",
  "sha2",
