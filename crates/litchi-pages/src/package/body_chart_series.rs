@@ -15,6 +15,7 @@ use litchi_iwa_archive::package::{
 use litchi_iwa_archive::unstable::{
     CandidateIngressCharge, CandidateIngressError, CandidateIngressPlan, CandidateIngressVisitor,
 };
+use litchi_iwa_codecs::chart::style as chart_style_codec;
 use litchi_iwa_common::chart::error_bar::Series as ErrorBarSeries;
 use litchi_iwa_common::chart::kind::Kind as ChartKind;
 use litchi_iwa_common::chart::number_format::{LabelAffixes, NumberFormat};
@@ -32,7 +33,6 @@ use litchi_iwa_core::{
     RawMessage, SnappyCompressionPreparationChunk, SnappyCompressionPreparationError, SnappyStream,
 };
 use litchi_iwa_protos::chart_metadata_codec::{self, DecodeOptions};
-use litchi_iwa_protos::chart_style_codec;
 use litchi_iwa_style::graph::{self as style_graph, Components, Workspace};
 use litchi_iwa_style::series as series_engine;
 use litchi_iwa_style::series::property as series_property;

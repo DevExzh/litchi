@@ -12,6 +12,10 @@ use std::mem::size_of;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use litchi_iwa_archive::package::EntryEdit;
+use litchi_iwa_codecs::text::comment_storage::{
+    self as comment_storage_codec, CommentStorageReplyRewrite, DateSnapshot, DecodeOptions,
+    ReferenceRecord, RewriteExecutionRequirements, UuidSnapshot,
+};
 use litchi_iwa_common::wire::{NestedFieldEdit, NestedFieldReplacement};
 use litchi_iwa_common::{WireLimits, wire};
 use litchi_iwa_core::archive::{
@@ -19,10 +23,6 @@ use litchi_iwa_core::archive::{
     ArchiveReferenceVisitor, FieldObjectReferenceTransition, ObjectReferenceTransition,
 };
 use litchi_iwa_core::{Archive, ArchiveObject, Limits as ArchiveLimits, RawMessage, SnappyStream};
-use litchi_iwa_protos::comment_storage_codec::{
-    self, CommentStorageReplyRewrite, DateSnapshot, DecodeOptions, ReferenceRecord,
-    RewriteExecutionRequirements, UuidSnapshot,
-};
 
 use super::super::snappy_failure::SnappyFailure;
 use super::super::{Package, PhysicalSource};

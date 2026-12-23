@@ -42,10 +42,10 @@
 use std::collections::{BTreeMap, HashSet};
 use std::mem::size_of;
 
+use litchi_iwa_codecs::chart::style::Limits as CodecLimits;
+use litchi_iwa_codecs::drawable::shape_style as shape_style_codec;
 use litchi_iwa_common::wire;
 use litchi_iwa_core::{ArchiveObject, RawMessage};
-use litchi_iwa_protos::chart_style_codec::Limits as CodecLimits;
-use litchi_iwa_protos::shape_style_codec;
 
 use crate::graph::{
     self, Error, Location, Result, Workspace, push_message_field, push_varint, push_varint_field,
@@ -2540,6 +2540,8 @@ pub fn reset<P: ShapeProperty>(
 /// The fill, the stroke, the shadow, the effects (opacity and reflection),
 /// the frame text layout and the text columns.
 pub mod property {
+    use litchi_iwa_codecs::chart::style::Limits as CodecLimits;
+    use litchi_iwa_codecs::drawable::shape_style::native as stored;
     use litchi_iwa_common::color::Rgba;
     use litchi_iwa_common::shape::effects::{self, Effects, Reflection, ReflectionOpacity};
     use litchi_iwa_common::shape::fill::Fill;
@@ -2549,8 +2551,6 @@ pub mod property {
     };
     use litchi_iwa_common::shape::stroke::Stroke;
     use litchi_iwa_common::text::layout::{AutoSize, Inset, Insets, Layout, VerticalAlignment};
-    use litchi_iwa_protos::chart_style_codec::Limits as CodecLimits;
-    use litchi_iwa_protos::shape_style_codec::native as stored;
     use litchi_iwa_text::columns::{Columns, Count, Following, Gap, Variable, Width};
 
     use super::{ShapeProperty, Slot, Value};

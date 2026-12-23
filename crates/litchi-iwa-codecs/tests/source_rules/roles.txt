@@ -1,5 +1,72 @@
+fuzz/fuzz_targets/comment_storage_codec.rs fuzz
+fuzz/fuzz_targets/comment_storage_reply_codec.rs fuzz
+fuzz/fuzz_targets/movie_playback_codec.rs fuzz
+src/chart/mod.rs structural
+src/chart/style.rs raw
+src/chart/style/extension.rs raw
+src/chart/style/links.rs raw
+src/chart/style/merge.rs raw
+src/chart/style/property.rs raw
+src/chart/style/tests.rs test
+src/chart/style/wire.rs raw
+src/drawable/container.rs lazy buffa_drawable_container_generated
+src/drawable/container/tests.rs test
+src/drawable/image_adjustments.rs lazy buffa_image_adjustments_generated
+src/drawable/image_adjustments/parity_tests.rs test
+src/drawable/image_adjustments/rewrite.rs raw
+src/drawable/image_adjustments/scan.rs raw
+src/drawable/image_adjustments/tests.rs test
+src/drawable/mod.rs structural
+src/drawable/movie_playback.rs lazy buffa_movie_playback_generated
+src/drawable/movie_playback/rewrite.rs raw
+src/drawable/movie_playback/scan.rs raw
+src/drawable/movie_playback/tests.rs test
+src/drawable/parent.rs lazy buffa_drawable_parent_generated
+src/drawable/parent/tests.rs test
+src/drawable/shape_properties.rs wire
+src/drawable/shape_properties/limits.rs raw
+src/drawable/shape_properties/model.rs raw
+src/drawable/shape_properties/read.rs lazy buffa_keynote_media_creation_generated buffa_keynote_media_properties_generated
+src/drawable/shape_properties/rewrite.rs raw
+src/drawable/shape_properties/tests.rs test
+src/drawable/shape_properties/wire.rs raw
+src/drawable/shape_style.rs raw
+src/drawable/shape_style/native.rs raw
+src/drawable/shape_style/tests.rs test
 src/lib.rs structural
-src/text/mod.rs structural
+src/text/annotation_author.rs wire
+src/text/annotation_author/encode.rs bounded buffa_annotation_author_generated
+src/text/annotation_author/read.rs lazy buffa_annotation_author_generated
+src/text/annotation_author/rewrite.rs raw
+src/text/annotation_author/tests.rs test
+src/text/comment_storage.rs wire
+src/text/comment_storage/leaf.rs leaf buffa_comment_storage_generated
+src/text/comment_storage/lifecycle.rs raw
+src/text/comment_storage/lifecycle/lifecycle_tests.rs test
+src/text/comment_storage/lifecycle/remap.rs raw
+src/text/comment_storage/read.rs lazy buffa_comment_storage_generated
+src/text/comment_storage/replies.rs wire
+src/text/comment_storage/rewrite.rs raw
+src/text/comment_storage/scan.rs wire
+src/text/comment_storage/tests.rs test
+src/text/comment_storage/tests/leaf_tests.rs test
 src/text/hyperlink.rs raw
+src/text/mod.rs structural
 src/text/number_attachment.rs lazy buffa_number_attachment_generated
+src/theme/archive.rs wire
+src/theme/archive/builder.rs raw
+src/theme/archive/emit.rs raw
+src/theme/archive/measure.rs raw
+src/theme/archive/read.rs lazy buffa_theme_archive_generated
+src/theme/archive/references.rs raw
+src/theme/archive/rewrite.rs wire
+src/theme/archive/tests.rs test
+src/theme/archive/wire.rs wire
+src/theme/mod.rs structural
+src/theme/presets.rs raw
+src/theme/presets/emit.rs raw
+src/theme/presets/measure.rs raw
+src/theme/presets/tests.rs test
+src/theme/presets/wire.rs raw
 tests/source_rules.rs test
+tests/source_rules/projections.rs test

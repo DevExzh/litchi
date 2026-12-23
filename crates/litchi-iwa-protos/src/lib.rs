@@ -119,11 +119,9 @@ mod buffa_data_reference_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the shared iWork theme wrapper and
-/// its singular base/extension edges. Repeated preset lists, all extension
-/// payload bytes, and unknown fields remain source-owned by `theme_codec`.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_theme_archive_generated {
+pub mod buffa_theme_archive_generated {
     #![allow(
         unreachable_pub,
         reason = "The theme sidecar is intentionally private to this crate."
@@ -160,13 +158,9 @@ mod buffa_text_storage_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for Numbers comment storage.
-///
-/// The native repeated `replies` field is deliberately absent.  The strict
-/// handwritten codec validates and streams each reply directly from the
-/// caller-owned source bytes.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_comment_storage_generated {
+pub mod buffa_comment_storage_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
@@ -186,12 +180,9 @@ mod buffa_comment_storage_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for TSK annotation authors and the
-/// package-owned author storage list. Rewrites keep the source payload
-/// authoritative; generated views are used only after strict preflight and
-/// for bounded canonical author creation.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_annotation_author_generated {
+pub mod buffa_annotation_author_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
@@ -310,10 +301,9 @@ mod buffa_keynote_movie_caption_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the selected scalar playback fields
-/// of one TSD MovieArchive. The complete media graph remains source-owned.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_movie_playback_generated {
+pub mod buffa_movie_playback_generated {
     #![allow(
         unreachable_pub,
         reason = "The Buffa projection is intentionally private to this crate."
@@ -329,11 +319,9 @@ mod buffa_movie_playback_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the selected image-adjustment edge
-/// of one complete `TSD.ImageArchive`. The outer archive and advanced image
-/// controls remain source-owned by the strict handwritten codec.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_image_adjustments_generated {
+pub mod buffa_image_adjustments_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
@@ -377,11 +365,9 @@ mod buffa_keynote_movie_geometry_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for selected Keynote movie drawable
-/// properties. The complete movie graph and all unrelated drawable fields
-/// remain caller-owned source bytes.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_media_properties_generated {
+pub mod buffa_keynote_media_properties_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa generated views elide explicit lifetimes."
@@ -424,13 +410,9 @@ mod buffa_keynote_media_lifecycle_generated {
     ));
 }
 
-/// Private Buffa view projection for fresh Keynote audio/movie authoring.
-///
-/// This generated closure is write-only in production: the public codec
-/// constructs borrowed views for the small canonical media subset and never
-/// materializes the complete native MovieArchive graph.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_media_creation_generated {
+pub mod buffa_keynote_media_creation_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa generated views elide explicit lifetimes."
@@ -1222,11 +1204,9 @@ mod buffa_pages_media_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the parent edge of a native
-/// `TSD.DrawableArchive`. The complete drawable graph remains caller-owned;
-/// only the optional nested `TSP.Reference` is projected.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_drawable_parent_generated {
+pub mod buffa_drawable_parent_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
@@ -1246,10 +1226,9 @@ mod buffa_drawable_parent_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for native container/group parent and
-/// child edges. Complete drawable and extension graphs remain caller-owned.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_drawable_container_generated {
+pub mod buffa_drawable_container_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
@@ -1447,27 +1426,10 @@ mod buffa_keynote_slide_background_generated {
 #[doc(hidden)]
 pub mod archive_codec;
 
-/// Bounded source-preserving owner for the shared iWork theme wrapper.
-pub mod theme_codec;
-
-/// Internal bounded construction of typed theme preset extensions.
-#[doc(hidden)]
-pub mod theme_presets_codec;
-
 /// Internal raw-text projection codec implemented by the private Buffa
 /// sidecar. Generated types remain inaccessible to downstream crates.
 #[doc(hidden)]
 pub mod text_storage_codec;
-
-/// Internal strict Numbers comment-storage projection. Generated types remain
-/// private, and replies are streamed from caller-owned source bytes.
-#[doc(hidden)]
-pub mod comment_storage_codec;
-
-/// Internal strict, source-preserving annotation-author and author-storage
-/// codec. Generated Buffa types remain private to this crate.
-#[doc(hidden)]
-pub mod annotation_author_codec;
 
 /// Internal raw GroupNode category-label projection implemented by the
 /// private Buffa sidecar. Generated types remain inaccessible to downstream
@@ -1491,28 +1453,11 @@ pub mod keynote_chart_caption_codec;
 #[doc(hidden)]
 pub mod keynote_movie_caption_codec;
 
-/// Internal strict raw-preserving MovieArchive playback-settings codec.
-/// Generated Buffa values remain private and the source payload is the
-/// preservation authority.
-#[doc(hidden)]
-pub mod movie_playback_codec;
-
-/// Internal strict raw-preserving ImageArchive image-adjustments codec.
-/// Generated Buffa values remain private and complete caller-owned ImageArchive
-/// bytes remain the preservation authority.
-#[doc(hidden)]
-pub mod image_adjustments_codec;
-
 /// Internal strict raw-preserving Keynote MovieArchive geometry projection.
 /// Generated Buffa values remain private and the source payload is the
 /// preservation authority.
 #[doc(hidden)]
 pub mod keynote_movie_geometry_codec;
-
-/// Internal neutral geometry and shared drawable-property projection used by
-/// focused shape owners. Generated Buffa values remain private to this crate.
-#[doc(hidden)]
-pub mod shape_properties_codec;
 
 /// Internal strict source-preserving Keynote MovieArchive drawable-properties
 /// projection. Generated Buffa values remain private to this crate.
@@ -1560,17 +1505,6 @@ pub mod keynote_chart_title_codec;
 /// types remain private and source bytes remain the preservation authority.
 #[doc(hidden)]
 pub mod keynote_chart_legend_codec;
-
-/// Internal bounded property codec for the generated extensions of the eight
-/// TSCH chart style archives and the chart style-reference projection, shared
-/// by the Pages, Numbers and Keynote chart engines.
-#[doc(hidden)]
-pub mod chart_style_codec;
-
-/// Internal bounded shape-geometry codec (native straight lines) shared by
-/// the Pages, Numbers and Keynote shape engines.
-#[doc(hidden)]
-pub mod shape_style_codec;
 
 /// Internal strict shared chart Arrange-state projection. Generated types
 /// remain private and caller-owned source bytes remain the preservation
@@ -1686,16 +1620,6 @@ pub mod pages_hidden_state_codec;
 /// remain private and caller-owned raw bytes remain authoritative.
 #[doc(hidden)]
 pub mod pages_media_codec;
-
-/// Internal strict TSD drawable-parent projection. Generated types remain
-/// private and the caller-owned drawable payload remains authoritative.
-#[doc(hidden)]
-pub mod drawable_parent_codec;
-
-/// Internal strict TSD container/group edge projection. Generated types
-/// remain private and caller-owned drawable payloads remain authoritative.
-#[doc(hidden)]
-pub mod drawable_container_codec;
 
 /// Internal strict Pages movie-caption metadata projection. Generated types
 /// remain private and caller-owned raw bytes remain authoritative.
