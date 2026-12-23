@@ -27,6 +27,8 @@
 //! formatting is resolved once per node, through the workbook's format table
 //! without re-reading the source.
 
+mod dump;
+
 use std::borrow::Cow;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
