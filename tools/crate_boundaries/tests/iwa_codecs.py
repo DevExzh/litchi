@@ -106,6 +106,11 @@ class IwaCodecBoundaryTests(unittest.TestCase):
         self.assertIn("fn read_payload()", production)
         self.assertNotIn("fn oracle()", production)
 
+    def test_comment_reply_coverage_survives_line_comments_in_sibling_tests(self):
+        self.assertEqual(
+            numbers.audit_numbers_table_cell_comment_reply_codec_rewrite_source_topology(), []
+        )
+
     def test_only_schema_and_codec_crates_can_import_generated_views(self):
         view = min(common.IWA_CODEC_EXPOSED_VIEWS)
         statement = f"use litchi_iwa_protos::{view} as projection;\n"

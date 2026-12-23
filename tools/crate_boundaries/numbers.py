@@ -4136,7 +4136,7 @@ NUMBERS_TABLE_CELL_COMMENT_REPLY_CODEC_REWRITE_REQUIRED_MARKERS = {
 NUMBERS_TABLE_CELL_COMMENT_REPLY_CODEC_REWRITE_TEST_MARKERS = {
     "direct cfg(test) coverage": re.compile(r"#[ \t\r\n]*\[[ \t]*test\b"),
     "prepared replay calls": re.compile(
-        r"(?=[\s\S]*\bprepare_comment_storage_reply_rewrite\b)"
+        r"\A(?=[\s\S]*\bprepare_comment_storage_reply_rewrite\b)"
         r"(?=[\s\S]*\bprepare_report\b)"
         r"(?=[\s\S]*\bexecution_requirements\b)"
         r"(?=[\s\S]*\bexecute\b)"
@@ -17543,7 +17543,7 @@ def audit_numbers_table_cell_comment_reply_codec_rewrite_source_topology(
     # lets the direct-coverage ratchet inspect unit tests without allowing a
     # test-only symbol or decoy to activate the production contract above.
     gated_source = "".join(
-        character if character != masked else " "
+        character if character != masked or character == "\n" else " "
         for character, masked in zip(raw_source, production_source)
     )
     test_code = _mask_rust_non_code(gated_source)
