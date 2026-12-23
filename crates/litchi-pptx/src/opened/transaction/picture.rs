@@ -19,7 +19,7 @@ use super::{
 use crate::{Error, Result};
 
 /// The largest description written, in bytes.
-const MAX_DESCRIPTION_BYTES: usize = 64 * 1024;
+pub(super) const MAX_DESCRIPTION_BYTES: usize = 64 * 1024;
 
 /// The first attribute whose local name is `local` (any prefix) of a raw
 /// start tag: its value span, its qualified name and its whole span.
