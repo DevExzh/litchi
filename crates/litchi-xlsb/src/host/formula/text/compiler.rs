@@ -96,7 +96,20 @@ impl<'a> Compiler<'a> {
             offset: 0,
             context,
         };
-        compiler.compile_rpn(encoding)
+        if let Some(formula) = compiler.compile_rpn(encoding, false)? {
+            return Ok(formula);
+        }
+        // The reader groups each operation for display. Near the wire limit
+        // these extra PtgParen tokens alone can prevent replay.
+        if input.contains('(') {
+            compiler.offset = 0;
+            if let Some(formula) = compiler.compile_rpn(encoding, true)? {
+                return Ok(formula);
+            }
+        }
+        Err(Error::InvalidFormula(
+            "formula exceeds the XLSB token limit",
+        ))
     }
 }
 
@@ -145,5 +158,23 @@ fn deep_formulas_are_limited_by_the_encoded_length() {
             Compiler::compile(&formula(100_000)),
             Err(Error::InvalidFormula(_))
         ));
+    }
+}
+
+#[test]
+fn displayed_grouping_still_fits_the_original_token_budget() {
+    use crate::formula::{Compiler as Display, Parser};
+
+    for text in [
+        "1+".repeat(4000) + "1",
+        "-".repeat(9000) + "1",
+        "1".to_owned() + &"%".repeat(9000),
+    ] {
+        let original = Compiler::compile(&text).unwrap();
+        let tokens = Parser::new(&original.rgce, crate::raw::Limits::DEFAULT)
+            .parse()
+            .unwrap();
+        let rendered = Display::try_tokens_to_string(&tokens).unwrap();
+        assert_eq!(Compiler::compile(&rendered).unwrap(), original);
     }
 }

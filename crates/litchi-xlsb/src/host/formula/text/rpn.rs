@@ -11,10 +11,16 @@ struct Group {
     function: Option<BuiltinFunction>,
     operators: usize,
     arguments: usize,
+    signed_operand: bool,
 }
 
 impl Compiler<'_> {
-    pub(super) fn compile_rpn(&mut self, encoding: FormulaEncoding) -> Result<ParsedFormula> {
+    // None signals that the encoding would exceed the BIFF12 byte budget.
+    pub(super) fn compile_rpn(
+        &mut self,
+        encoding: FormulaEncoding,
+        compact: bool,
+    ) -> Result<Option<ParsedFormula>> {
         let mut rgce = Vec::new();
         let mut rgcb = Vec::new();
         let mut operators = Vec::<(u8, u8)>::new();
@@ -23,11 +29,11 @@ impl Compiler<'_> {
         let mut needs_operand = true;
         let mut reference = None;
         loop {
-            // Each pending operator or open group must emit at least one byte.
-            if rgce.len() + operators.len() + groups.len() > MAX_CELL_FORMULA_BYTES {
-                return Err(Error::InvalidFormula(
-                    "formula exceeds the XLSB token limit",
-                ));
+            // Bound open groups even when some delimiters need no token.
+            if rgce.len() + operators.len() > MAX_CELL_FORMULA_BYTES
+                || groups.len() > MAX_CELL_FORMULA_BYTES
+            {
+                return Ok(None);
             }
             self.skip_spaces();
             let next = self.input.as_bytes().get(self.offset).copied();
@@ -74,6 +80,12 @@ impl Compiler<'_> {
                     function,
                     operators: operators.len(),
                     arguments: ends.len(),
+                    signed_operand: compact
+                        && operators.len() > base
+                        && matches!(
+                            operators.last(),
+                            Some((_, ptg::PTG_UPLUS | ptg::PTG_UMINUS))
+                        ),
                 });
                 continue;
             }
@@ -111,6 +123,10 @@ impl Compiler<'_> {
             if needs_operand && operators.len() != base {
                 return Err(self.error("missing operand"));
             }
+            let wraps_operation = compact
+                && operators
+                    .get(base)
+                    .is_some_and(|&(_, token)| !matches!(token, ptg::PTG_UPLUS | ptg::PTG_UMINUS));
             // Excel operators, including powers, associate left to right.
             while operators.len() > base
                 && let Some(&(strength, pending)) = operators.last()
@@ -159,10 +175,10 @@ impl Compiler<'_> {
                 Self::emit_call(function, &ends[group.arguments..], &mut rgce)?;
                 reference = None;
                 ends.truncate(group.arguments);
-            } else if !needs_operand {
-                rgce.push(ptg::PTG_PAREN);
-            } else {
+            } else if needs_operand {
                 return Err(self.error("empty parentheses"));
+            } else if !wraps_operation && !group.signed_operand {
+                rgce.push(ptg::PTG_PAREN);
             }
             if next != Some(b')') {
                 return Err(self.error("expected ')'"));
@@ -170,7 +186,7 @@ impl Compiler<'_> {
             groups.pop();
             needs_operand = false;
         }
-        Ok(ParsedFormula { rgce, rgcb })
+        Ok(Some(ParsedFormula { rgce, rgcb }))
     }
 }
 
