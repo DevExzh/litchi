@@ -3,13 +3,11 @@
 use super::{
     Data, Feature, Kind, PropSpec, Result, SheetHandle, Value, ValueType, Xls, int, owned,
 };
-use litchi_xls::chart::{self, AxisKind, CacheKind, GroupKind};
+use litchi_xls::chart::{self, AxisKind, GroupKind};
 
 macro_rules! props {
     ($($name:literal => $ty:ident),+ $(,)?) => { &[$(PropSpec::new($name, ValueType::$ty)),+] };
 }
-pub(in super::super) const SERIES: &[PropSpec] =
-    props!("name"=>Text, "values"=>Text, "categories"=>Text);
 pub(in super::super) const MERGE: &[PropSpec] = props!("ref"=>Text);
 pub(in super::super) const TABLE: &[PropSpec] = props!("name"=>Text, "displayName"=>Text, "ref"=>Text, "style"=>Text,
     "bandedRows"=>Bool,"bandedCols"=>Bool,"firstCol"=>Bool,"lastCol"=>Bool,"headerRow"=>Bool,"totalRow"=>Bool,"columns"=>Text);
@@ -20,7 +18,7 @@ pub(in super::super) const PIVOT: &[PropSpec] = props!("name"=>Text, "ref"=>Text
 pub(crate) struct Summary {
     pub(in super::super) chart_location: Option<(chart::Location, Option<AxisKind>)>,
     pub(super) text: Option<String>,
-    pub(super) values: Vec<Option<Value<'static>>>,
+    pub(in super::super) values: Vec<Option<Value<'static>>>,
     pub(super) parent: Option<u32>,
     pub(super) children: Vec<Feature>,
 }
@@ -194,28 +192,6 @@ pub(super) fn list(file: &Xls, handle: &SheetHandle<'_>, kind: Kind) -> Result<V
     })
 }
 
-fn cached(cells: &[chart::Cache], series: usize, kind: CacheKind) -> Option<Value<'static>> {
-    let mut values = cells
-        .iter()
-        .filter(|v| v.kind == kind && usize::from(v.series) == series)
-        .collect::<Vec<_>>();
-    if values.is_empty() {
-        return None;
-    }
-    values.sort_by_key(|v| v.point);
-    Some(owned(
-        values
-            .iter()
-            .map(|v| match &v.value {
-                chart::Value::Number(n) => n.to_string(),
-                chart::Value::Text(s) => s.clone(),
-                chart::Value::Blank => String::new(),
-            })
-            .collect::<Vec<_>>()
-            .join(","),
-    ))
-}
-
 fn scale(axis: Option<&chart::Axis>) -> [Option<Value<'static>>; 4] {
     let Some(s) = axis.and_then(|a| a.scale.as_ref()) else {
         return [const { None }; 4];
@@ -236,7 +212,7 @@ fn scale(axis: Option<&chart::Axis>) -> [Option<Value<'static>>; 4] {
 }
 
 fn chart(index: usize, entry: chart::Entry, details: chart::ChartDetails) -> Feature {
-    let c = entry.chart;
+    let c = &entry.chart;
     let family = match (c.kind(), c.groups.first().map(|group| &group.kind)) {
         (chart::Kind::Empty, _) => None,
         (chart::Kind::Line, _) => Some("line"),
@@ -259,19 +235,19 @@ fn chart(index: usize, entry: chart::Entry, details: chart::ChartDetails) -> Fea
     };
     let mut children = Vec::new();
     let parent = Some(index as u32);
-    for (i, series) in c.series.iter().enumerate() {
-        children.push(feature(
-            Kind::Series,
-            i,
-            series.name.clone(),
-            vec![
-                series.name.clone().map(owned),
-                cached(&c.cached_values, i, CacheKind::Values),
-                cached(&c.cached_values, i, CacheKind::Categories),
-            ],
-            parent,
-            vec![],
-        ));
+    for i in 0..c.series.len() {
+        let fallback = chart::SeriesDetails::default();
+        let values =
+            super::super::series::values(&entry, i, details.series.get(i).unwrap_or(&fallback));
+        let name = values[0]
+            .as_ref()
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let mut child = feature(Kind::Series, i, name, values, parent, vec![]);
+        if let Data::Summary(summary) = &mut child.data {
+            summary.chart_location = Some((entry.location.clone(), None));
+        }
+        children.push(child);
     }
     use chart::AxisLineKind::{MajorGridlines, MinorGridlines};
     let mut counts = [0usize; 3];
@@ -369,7 +345,7 @@ fn chart(index: usize, entry: chart::Entry, details: chart::ChartDetails) -> Fea
         c.title.clone(),
         vec![
             family.map(super::text),
-            c.title.map(owned),
+            c.title.clone().map(owned),
             Some(int(c.series.len() as i64)),
             min,
             max,

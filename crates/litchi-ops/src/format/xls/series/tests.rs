@@ -1,0 +1,206 @@
+use crate::{BatchItem, BatchMode, Code, File, Key, Props, open_bytes, props};
+use std::path::Path;
+
+const FIRST: &str = "/sheet[1]/chart[1]/series[1]";
+const OTHER: &str = "/sheet[1]/chart[1]/series[2]";
+const SALES: &str = "microsoft-office/excel/excel-values-formulas-chart.xls";
+const FAMILIES: &str = "microsoft-office/excel/excel-chart-families.xls";
+
+fn open(name: &str) -> File {
+    crate::open(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data")
+            .join(name),
+    )
+    .unwrap()
+}
+
+fn property(file: &File, path: &str, key: &str) -> Option<String> {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .map(|p| p.to_string())
+}
+
+#[test]
+fn links_refresh_the_selected_chart_cache_and_undo_exactly() {
+    let source = open(SALES);
+    let before = source.to_bytes().unwrap();
+    let update = props! {Key::wire("name")=>"Sheet1!C1",Key::wire("values")=>"Sheet1!$C$2:$C$5",Key::wire("categories")=>"'Sheet1'!E2:E5"};
+    let commit = source.edit(|tx| tx.set(FIRST, update.clone())).unwrap();
+    let bytes = commit.file().to_bytes().unwrap();
+    let reopened = open_bytes(bytes.clone()).unwrap();
+    for (k, v) in [
+        ("name", "Unit price"),
+        ("values", "1.25,2.5,4.75,6"),
+        ("categories", "Fruit,Fruit,Drink,Drink"),
+        ("nameRef", "'Sheet1'!$C$1"),
+        ("valuesRef", "'Sheet1'!$C$2:$C$5"),
+        ("categoriesRef", "'Sheet1'!$E$2:$E$5"),
+    ] {
+        assert_eq!(property(&reopened, FIRST, k).as_deref(), Some(v), "{k}");
+        assert_eq!(property(&reopened, OTHER, k), property(&source, OTHER, k));
+    }
+    assert_eq!(
+        reopened.set(FIRST, update).unwrap().to_bytes().unwrap(),
+        bytes
+    );
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        before
+    );
+    let renamed = reopened
+        .set(FIRST, props! {Key::wire("name")=>"Sales Σ"})
+        .unwrap();
+    assert_eq!(property(&renamed, FIRST, "nameRef"), None);
+    assert_eq!(
+        property(&renamed, FIRST, "name").as_deref(),
+        Some("Sales Σ")
+    );
+}
+
+#[test]
+fn excel_chart_groups_and_uncached_series() {
+    let file = open(FAMILIES);
+    for (key, expected) in [
+        ("values", "10,15,12,20,17"),
+        ("smooth", "false"),
+        ("lineWidth", "2.25"),
+        ("trendline.dispEq", "false"),
+    ] {
+        assert_eq!(
+            property(&file, FIRST, key).as_deref(),
+            Some(expected),
+            "{key}"
+        );
+    }
+    let scatter = "/sheet[6]/chart[1]/series[1]";
+    for (key, expected) in [
+        ("scatterStyle", "marker"),
+        ("marker", "circle"),
+        ("trendline.dispRSqr", "true"),
+    ] {
+        assert_eq!(
+            property(&file, scatter, key).as_deref(),
+            Some(expected),
+            "{key}"
+        );
+    }
+    let bubble = "/sheet[7]/chart[1]/series[1]";
+    assert!(property(&file, bubble, "bubbleSizeRef").is_some());
+    assert!(property(&file, bubble, "bubbleSize").is_some());
+    for props in [
+        props! {Key::wire("marker")=>"square",Key::wire("markerSize")=>9,Key::wire("smooth")=>true},
+        props! {Key::wire("smooth")=>true,Key::wire("markerSize")=>9,Key::wire("marker")=>"square"},
+    ] {
+        let edited = file.set(FIRST, props.clone()).unwrap();
+        let bytes = edited.to_bytes().unwrap();
+        let reopened = open_bytes(bytes.clone()).unwrap();
+        for (key, expected) in [
+            ("marker", "square"),
+            ("markerSize", "9"),
+            ("smooth", "true"),
+        ] {
+            assert_eq!(property(&reopened, FIRST, key).as_deref(), Some(expected));
+            assert_eq!(property(&reopened, OTHER, key), property(&file, OTHER, key));
+        }
+        assert_eq!(
+            reopened.set(FIRST, props).unwrap().to_bytes().unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
+fn batch_reads_staged_formats_and_refuses_opaque_links_by_key() {
+    let file = open("poi/test-data/spreadsheet/50939.xls");
+    let path = "/sheet[2]/chart[1]/series[1]";
+    let item = |props| {
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(props);
+        item
+    };
+    let a =
+        Props::from_props(props! {Key::wire("color")=>"00FF00",Key::wire("invertIfNeg")=>false})
+            .unwrap();
+    let b = Props::from_props(props! {Key::wire("color")=>"FF0000",Key::wire("invertIfNeg")=>true})
+        .unwrap();
+    let result = file
+        .batch([item(b.clone()), item(a)], BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(
+        property(result.file(), path, "color").as_deref(),
+        Some("00FF00")
+    );
+    assert_eq!(
+        property(result.file(), path, "invertIfNeg").as_deref(),
+        Some("false")
+    );
+    for (key, value, code) in [
+        ("values", "Sheet9!A1:A7", Code::UnsupportedProperty),
+        ("categories", "myName", Code::UnsupportedProperty),
+        ("markerSize", "73", Code::InvalidValue),
+        ("color", "garbage", Code::InvalidValue),
+    ] {
+        let bad = Props::new()
+            .with(Key::wire("name"), "ignored")
+            .with(Key::wire(key), value);
+        let err = file
+            .batch([item(b.clone()), item(bad)], BatchMode::Atomic)
+            .unwrap_err();
+        assert_eq!(err.code(), code);
+        assert_eq!(err.item(), Some(1));
+        assert_eq!(err.property_wire(), Some(key));
+    }
+}
+
+#[test]
+fn excel_series_keep_their_extended_and_palette_colors_in_sync() {
+    let source = open(FAMILIES);
+    let area = "/sheet[2]/chart[1]/series[1]";
+    let edited = source
+        .set(
+            FIRST,
+            props! {
+                Key::wire("color") => "FF0000",
+                Key::wire("lineDash") => "dash",
+                Key::wire("lineWidth") => 2,
+            },
+        )
+        .unwrap()
+        .set(area, props! {Key::wire("color") => "FF0000"})
+        .unwrap();
+    let bytes = edited.to_bytes().unwrap();
+    let native = litchi_xls::Package::from_bytes(&bytes).unwrap();
+    for (sheet, checksum) in [(0, 0x23dc8e75), (1, 0x531c0348)] {
+        let charts = native.sheet_charts_with_details(sheet).unwrap();
+        let d = &charts[0].1.series[0];
+        let shape = d.shapes[0].as_ref().unwrap();
+        assert_eq!(shape.checksum(), checksum);
+        assert!(
+            std::str::from_utf8(shape.stream())
+                .unwrap()
+                .contains("srgbClr val=\"FF0000\"")
+        );
+        if sheet == 0 {
+            let line = d.line.as_ref().unwrap();
+            assert_eq!(
+                (line.color, line.pattern, line.color_index),
+                ([255, 0, 0, 0], 1, 10)
+            );
+        } else {
+            assert_eq!(d.fill, Some([255, 0, 0]));
+            assert_eq!(d.area.as_ref().unwrap().foreground, [255, 0, 0, 0]);
+        }
+    }
+}

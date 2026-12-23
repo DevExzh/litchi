@@ -516,7 +516,7 @@ impl Xls {
         else {
             return Ok(None);
         };
-        if !features::is_feature(kind) && !matches!(kind, Kind::Axis | Kind::Run) {
+        if !features::is_feature(kind) && !matches!(kind, Kind::Axis | Kind::Series | Kind::Run) {
             return Ok(None);
         }
         let node = crate::path::resolve::get(&Nav::new(self), path)?;
@@ -542,13 +542,25 @@ impl Xls {
                 .map(Some);
         }
         Ok(Some(match feature.kind {
-            Kind::Axis | Kind::Chart => {
+            Kind::Axis | Kind::Chart | Kind::Series => {
                 let Data::Summary(summary) = &feature.data else {
                     return Err(error(Code::InternalError, "the chart has no summary"));
                 };
                 let (location, axis) = summary.chart_location.as_ref().ok_or_else(|| {
                     error(Code::InternalError, "the chart has no workbook location")
                 })?;
+                if feature.kind == Kind::Series {
+                    let (commit, ()) = publish!(self, limits, |edit| {
+                        super::series::set(
+                            &mut edit,
+                            location,
+                            feature.index as usize,
+                            props,
+                            &summary.values,
+                        )?;
+                    });
+                    return Ok(Some(commit));
+                }
                 let admitted = if axis.is_some() {
                     admit(&features::AXIS_TABLE, Operation::Set, props)?
                 } else {

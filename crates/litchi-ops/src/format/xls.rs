@@ -62,6 +62,7 @@ mod nav;
 mod node;
 pub(crate) mod owner;
 mod runs;
+mod series;
 pub(crate) use feature_write::workbook::default_setting;
 pub(crate) use features::CHART_TABLE;
 pub(crate) use runs::TABLE as RUN_WRITE_TABLE;

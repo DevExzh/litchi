@@ -17,7 +17,8 @@
 
 #[path = "summaries.rs"]
 mod summaries;
-pub(super) use summaries::{MERGE, PIVOT, SERIES, TABLE};
+pub(super) use super::series::PROPS as SERIES;
+pub(super) use summaries::{MERGE, PIVOT, TABLE};
 
 use std::borrow::Cow;
 use std::sync::Arc;
