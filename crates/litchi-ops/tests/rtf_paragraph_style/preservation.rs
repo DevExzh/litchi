@@ -409,3 +409,20 @@ fn word_quote_style_sets_paired_emphasis_without_overwriting_script_fonts() {
     assert_eq!(err.code(), litchi_ops::Code::UnsupportedCapability);
     assert!(err.message().contains("character type"));
 }
+
+#[test]
+fn explicit_zero_logical_indents_do_not_override_a_new_style() {
+    let f=open_bytes(br"{\rtf1{\stylesheet{\s1\li720\lin720\ri360\rin360 Inset;}}\pard\li0\lin0\ri0\rin0 A\par B\par}".to_vec()).unwrap();
+    let next = f.set(P, props! {Key::wire("style")=>"Inset"}).unwrap();
+    let bytes = next.to_bytes().unwrap();
+    let body = std::str::from_utf8(&bytes)
+        .unwrap()
+        .split_once("Inset;}}")
+        .unwrap()
+        .1;
+    assert!(
+        body.contains(r"\lin720") && body.contains(r"\rin360"),
+        "{body}"
+    );
+    assert_eq!(value(&next, "/body/p[2]", "indent"), "0pt");
+}

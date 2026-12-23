@@ -127,24 +127,25 @@ pub(super) fn apply(
             ),
             P::WidowControl => inherit(&mut p.widow_control, a.widow_control, b.widow_control),
             P::OutlineLevel => inherit(&mut p.outline_level, a.outline_level, b.outline_level),
+            // Word often repeats the physical indent as a logical one
+            // even if the stylesheet only implies it. Compare effective
+            // values and replace both controls together.
             P::LeftIndent => {
-                if p.indentation.left == a.indentation.left {
+                if p.indentation.left == a.indentation.left
+                    && p.logical_indentation.start.unwrap_or(p.indentation.left)
+                        == a.logical_indentation.start.unwrap_or(a.indentation.left)
+                {
                     p.indentation.left = b.indentation.left;
-                    inherit(
-                        &mut p.logical_indentation.start,
-                        a.logical_indentation.start,
-                        b.logical_indentation.start,
-                    );
+                    p.logical_indentation.start = b.logical_indentation.start;
                 }
             },
             P::RightIndent => {
-                if p.indentation.right == a.indentation.right {
+                if p.indentation.right == a.indentation.right
+                    && p.logical_indentation.end.unwrap_or(p.indentation.right)
+                        == a.logical_indentation.end.unwrap_or(a.indentation.right)
+                {
                     p.indentation.right = b.indentation.right;
-                    inherit(
-                        &mut p.logical_indentation.end,
-                        a.logical_indentation.end,
-                        b.logical_indentation.end,
-                    );
+                    p.logical_indentation.end = b.logical_indentation.end;
                 }
             },
             P::FirstLineIndent => inherit(
