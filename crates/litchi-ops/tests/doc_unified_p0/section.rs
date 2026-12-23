@@ -418,7 +418,7 @@ fn legacy_note_defaults_do_not_create_section_overrides() {
 fn producer_dop_extension_survives_field_edits() {
     use litchi_cfb::{OleFile, OleFileLimits};
     fn dop(bytes: &[u8]) -> Vec<u8> {
-        let ole = OleFile::open(std::io::Cursor::new(bytes), OleFileLimits::default()).unwrap();
+        let mut ole = OleFile::open(std::io::Cursor::new(bytes), OleFileLimits::default()).unwrap();
         let word = ole.open_stream(&["WordDocument"]).unwrap();
         let table = ole
             .open_stream(&[if word[11] & 2 != 0 {
