@@ -49,12 +49,13 @@ use crate::options::{OpenOptions, SourceMode};
 
 #[path = "xlsx_appearance.rs"]
 pub(crate) mod appearance;
-mod autofit;
+use super::workbook::autofit;
 #[cfg(feature = "eval")]
 pub(crate) mod calc;
 mod chart;
 mod children;
 pub(crate) mod create;
+mod dump;
 mod feature_write;
 mod features;
 mod header;

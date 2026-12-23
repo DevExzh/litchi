@@ -82,6 +82,7 @@ fn main() -> litchi::Result<()> {
 | `refresh_failed` | Derived content could not be refreshed. |
 | `limit_exceeded` | A resource limit was exceeded. Retrying with the same limits fails again; raise the limit only for trusted input. |
 | `cancelled` | The caller cancelled the operation. |
+| `stale_preview` | A PPT chart edit succeeded. Open and save the embedded chart to refresh the slide picture. |
 | `internal_error` | An allocation failure or a broken internal invariant. |
 
 ## Read limits

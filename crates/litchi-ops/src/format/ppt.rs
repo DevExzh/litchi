@@ -34,6 +34,7 @@ use crate::node::spec::{GapSpec, PropSpec, Subject};
 use crate::{OpenOptions, Result};
 
 mod animation;
+mod chart;
 mod children;
 mod elements;
 mod layout;
@@ -57,6 +58,8 @@ use spec::{
     SLIDE_CAPABILITY_PROPS,
 };
 pub(crate) use spec::{SPEC, legacy_props};
+
+pub(crate) static CHART_ALIASES: &[crate::registry::PropAlias] = &spec::CHART_FRAME.prop_aliases();
 
 /// PPT elements the unified `set` verb writes.
 pub(crate) const SETTABLE: &[&str] = &[
@@ -323,7 +326,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT chart series and axes",
-        reason: "the embedded Graph object's chart stream is read through MS-OGRAPH; the native anchor edit changes the frame bounds; editing the embedded chart stream is unsupported",
+        reason: "Only standalone Microsoft Graph chart settings can change. The slide preview stays unchanged until the object is refreshed. Excel and package charts, shared objects and series data cannot be edited.",
     },
     GapSpec {
         subject: Subject::OperationWire {

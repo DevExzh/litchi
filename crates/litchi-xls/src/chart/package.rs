@@ -1,5 +1,7 @@
 //! Workbook/container hosting and transactional chart edits.
 
+mod graph;
+pub use graph::Graph;
 mod property;
 pub use property::Property;
 pub(crate) use property::replacement;

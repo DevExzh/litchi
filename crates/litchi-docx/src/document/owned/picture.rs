@@ -572,8 +572,10 @@ impl Edit<Package> {
     /// Change a DrawingML shape or text box by its unique `wp:docPr` identifier.
     ///
     /// # Errors
-    /// Refuses invalid values, ambiguous identifiers, VML, alternate content
-    /// and shapes outside direct body paragraph runs.
+    /// Refuses invalid values, ambiguous identifiers, standalone VML, groups,
+    /// unsupported markup alternatives and shapes outside direct body runs.
+    /// A single Word shape choice retains its VML counterpart for edits
+    /// representable in both formats. Other changes remove the legacy shape.
     pub fn set_shape(&mut self, id: u32, change: &crate::drawing::ShapeChange) -> Result<()> {
         validate_shape(change)?;
         self.inner_mut()?.rewrite_shape(id, change)

@@ -473,11 +473,36 @@ impl File {
         }
     }
 
+    /// Replace a literal within a target, returning a new immutable snapshot.
+    ///
+    /// This is the case-sensitive shorthand for [`Self::set`] with `find` and
+    /// `replace`. Use `set` for `wholeWord` or `matchCase`, or [`Self::apply`]
+    /// for a match count and reversible patch.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Self::set`] for a find operation.
+    pub fn replace<'p>(
+        &self,
+        target: impl IntoTarget<'p>,
+        find: &str,
+        replacement: &str,
+    ) -> Result<File> {
+        self.set(
+            target,
+            crate::wire_props! { "find" => find, "replace" => replacement },
+        )
+    }
+
     /// Set properties on a path or a scoped query, returning a new snapshot.
     ///
     /// The original handle and its clones remain unchanged on success and
     /// failure. All assignments belong to one isolated leaf edit. Available
     /// properties and format support are described by [`Self::capabilities`].
+    ///
+    /// **PPT chart preview warning.** Changing a Microsoft Graph chart leaves
+    /// its cached slide picture unchanged. Open and save the embedded object
+    /// to refresh it. [`Self::apply`] also reports this in [`crate::Applied::warnings`].
     ///
     /// XLS and XLSX cells, rectangle ranges and scoped cell selectors share one
     /// native commit. Ranges include blank coordinates. XLS admits scalar values,
@@ -498,8 +523,8 @@ impl File {
     /// `matchCase` (default `true`) and `wholeWord` (default `false`) tune matching, and
     /// every other property formats the replaced text (or, without `replace`, the matched
     /// text). A match spanning runs takes the formatting of the run where it starts;
-    /// untouched runs keep their bytes. Zero matches are an exact no-op. DOCX, PPTX, XLSX
-    /// and RTF support it ([`crate::capabilities::Verb::Replace`]); [`Self::apply`] reports
+    /// untouched runs keep their bytes. Zero matches are an exact no-op. Check
+    /// [`crate::capabilities::Verb::Replace`] for support. [`Self::apply`] reports
     /// the count as [`crate::Applied::matched`].
     ///
     /// ```

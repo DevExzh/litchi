@@ -1,5 +1,7 @@
 //! Streaming ODF worksheet parser and canonical table writer.
 
+pub(crate) mod objects;
+
 use super::{Cell, CellValue, Row, Sheet};
 use super::{model::Merge, validation};
 use crate::model::hyperlink::{Actuate, Link, Show};
@@ -1391,6 +1393,7 @@ struct SheetLayout {
     protected: Option<bool>,
     print_ranges: Option<String>,
     column_layout: bool,
+    objects: Vec<Option<String>>,
 }
 
 impl LayoutIndex {
@@ -1450,6 +1453,7 @@ impl LayoutIndex {
             protected,
             print_ranges: get(b"print-ranges"),
             column_layout: false,
+            objects: Vec::new(),
         });
     }
 }
@@ -1622,6 +1626,8 @@ impl WorksheetHandler {
                     Kind::Other => {
                         if namespace == NamespaceKind::Table {
                             self.column_header(element, resolver, decoder, true);
+                        } else {
+                            self.object_link(element, resolver, decoder);
                         }
                         if self
                             .current_cell
@@ -1870,6 +1876,8 @@ impl WorksheetHandler {
                     Kind::Other => {
                         if namespace == NamespaceKind::Table {
                             self.column_header(element, resolver, decoder, false);
+                        } else {
+                            self.object_link(element, resolver, decoder);
                         }
                         if self
                             .current_cell

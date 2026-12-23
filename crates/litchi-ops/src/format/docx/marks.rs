@@ -158,6 +158,8 @@ pub(super) fn is_toc(field: &Field) -> bool {
 }
 
 pub(super) fn text_boxes(docx: &Docx) -> Result<Vec<TextBox>> {
+    #[cfg(test)]
+    super::shape::BOX_READS.set(super::shape::BOX_READS.get() + 1);
     source_or(
         docx,
         |package| package.document()?.text_boxes(),

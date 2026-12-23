@@ -137,6 +137,7 @@ ppt     = [
     "dep:litchi-ograph",
     "dep:litchi-ole-common",
     "dep:litchi-ppt",
+    "dep:litchi-xls",
     "dep:litchi-sign",
 ]
 pptx    = [

@@ -26,12 +26,16 @@ use crate::query::inspect::Inspect;
 /// The legacy PPT adapter over one opened handle.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Nav<'f> {
+    pub(super) charts: super::chart::Domain,
     file: &'f Ppt,
 }
 
 impl<'f> Nav<'f> {
     pub(crate) const fn new(file: &'f Ppt) -> Self {
-        Self { file }
+        Self {
+            file,
+            charts: super::chart::Domain::Strict,
+        }
     }
 
     fn finish<T>(&self, operation: impl FnOnce() -> Result<T>) -> Result<T> {
@@ -158,7 +162,11 @@ impl<'f> Nav<'f> {
                 })
             },
             (Item::Slide(slide), Kind::Chart) => {
-                let charts = super::elements::slide_charts(self.file, slide.position)?;
+                let charts = super::chart::slide_charts(
+                    self.file,
+                    slide.position,
+                    super::chart::Domain::Named,
+                )?;
                 Ok(match ordinal(step.select, charts.len()) {
                     Some(Some(index)) => Lookup::Found(chart_node(
                         parent,
@@ -660,7 +668,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
     }
 
     fn children(&self, parent: &Node<'f>, kinds: KindSet<Kind>) -> Result<Self::Children> {
-        self.finish(|| Ok(Children::walk(parent, kinds)))
+        self.finish(|| Ok(Children::walk(parent, kinds, self.charts)))
     }
 
     fn available(
