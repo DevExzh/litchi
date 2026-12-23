@@ -230,17 +230,18 @@ impl TextValues {
         self.color.flatten().is_some()
     }
 
+    pub(super) fn has_shape_fill(&self) -> bool {
+        self.shape_fill.is_some()
+    }
+
     /// Whether a coalesced formatting run can stage these assignments and
-    /// tell their change from the reader's model: run and
-    /// paragraph character formatting, alignment and run text, but no
-    /// fills, cell properties or geometry.
+    /// leave cell properties and geometry on their dedicated routes.
     pub(in crate::format::pptx) fn coalescible(&self) -> bool {
         !self.is_empty()
             && !self.has_extended_format()
             && self.fill.is_none()
             && self.valign.is_none()
             && self.margins.iter().all(Option::is_none)
-            && self.shape_fill.is_none()
             && self.geometry.is_none()
     }
 

@@ -1162,6 +1162,32 @@ fn format_plan(
     let Some(handle) = direct_handle(cached, kind, ordinal)? else {
         return Ok(None);
     };
+    // A fill belongs to spPr, even on a shape with no text body. Only
+    // the native splice can tell whether it changed the local paint.
+    if values.has_shape_fill() {
+        if file.signature() == crate::format::signature::Signature::Signed {
+            return Ok(None);
+        }
+        let shape = handle.position();
+        return Ok(Some(Plan {
+            target: Target {
+                slot: true,
+                slide,
+                position: shape.get(),
+                bounds: None,
+            },
+            text: None,
+            format: Some(Box::new(Format {
+                target: TextTarget::Shape { shape },
+                scope,
+                values,
+            })),
+            change: ChangeReport::AtCommit,
+            staged_bytes,
+            original_text: None,
+            notes: false,
+        }));
+    }
     let Ok(Some(body)) = handle.view().text_body() else {
         return Ok(None);
     };

@@ -487,6 +487,10 @@ impl<'a> Common<'a> {
         self.record.parent.map(|index| index as usize)
     }
 
+    pub(crate) const fn inherits_root_namespaces(self) -> bool {
+        self.record.inherits_root_namespaces
+    }
+
     pub(crate) const fn non_visual_span(self) -> Option<Span> {
         self.record.non_visual
     }

@@ -189,3 +189,39 @@ fn a_failing_format_keeps_its_wire_index_and_rolls_back() {
     assert_eq!(error.item(), Some(2), "{error}");
     assert_eq!(file.to_bytes().unwrap(), before);
 }
+
+#[test]
+fn fills_share_a_slide_and_report_native_changes_across_chunks() {
+    let bytes = fixture(300);
+    for eager in [false, true] {
+        let file = open(&bytes, eager);
+        let items: Vec<_> = (1..=300)
+            .map(|i| {
+                item(
+                    format!("/slide[1]/shape[{i}]"),
+                    Props::new().with(litchi_ops::Key::wire("fill"), "#112233"),
+                )
+            })
+            .collect();
+        let file = file
+            .batch(&items[1..2], BatchMode::Atomic)
+            .unwrap()
+            .file()
+            .clone();
+        let before = file.to_bytes().unwrap();
+        let batch = file.batch(&items, BatchMode::Atomic).unwrap();
+        assert_eq!(batch.diagnostics().commits(), 1);
+        assert_eq!(
+            changes(batch.value()),
+            (1..=300).map(|i| i != 2).collect::<Vec<_>>()
+        );
+        let undone = batch.patch().inverse().apply(batch.file()).unwrap();
+        assert_eq!(undone.to_bytes().unwrap(), before);
+        let same = batch.file().batch(&items, BatchMode::Atomic).unwrap();
+        assert_eq!(
+            same.file().to_bytes().unwrap(),
+            batch.file().to_bytes().unwrap()
+        );
+        assert!(!same.diagnostics().changed());
+    }
+}
