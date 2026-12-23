@@ -8,6 +8,9 @@ worksheets read-only: their edits return `unsupported_capability`, a save
 writes the original bytes unchanged, and `File::export` converts them to XLSX.
 Their formula cells keep their cached results.
 
+Before sharing an edited XLS workbook, see
+[Confidential content in PPT and XLS files](editing.md#confidential-content-in-ppt-and-xls-files).
+
 ## Cells and sheets by path
 
 A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's
@@ -61,6 +64,17 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 ```
 
 ## XLSB worksheet layout
+
+On a worksheet, read or set `gridlines` and `headings` to control the
+on-screen view. Use `paperSize` for the Excel paper code and `fitToPage`
+for the printed width and height in pages. For example, `2x0` fits two
+pages across with no height limit. Fitting without explicit dimensions
+reads as `1x1`. Set `false`, `0` or `none` to turn fitting off.
+The six `margin.*` values use the same inches and defaults as XLSX.
+
+Read `rowBreaks` and `colBreaks` as comma-separated break positions.
+Add a `pagebreak` with either `row` or `col`. A dump warns once per
+worksheet when it leaves out view switches, page setup or protection.
 
 On a sheet such as `/Sheet1`, set `printTitleRows` to `1:2` and
 `printTitleCols` to `A:C` to repeat those bands on every printed page.
@@ -176,12 +190,11 @@ Set `workbook.date1904` on `/` to switch the date system in a workbook
 with a stored date setting. Serial numbers stay the same, so displayed
 dates can change.
 
-Use a separate `set` on `/` for workbook metadata such as `title`, `author`,
-`keywords` and `revisionNumber`. On an existing worksheet, set `freeze` to
-the first scrollable cell. For example, `B2` freezes the first row and
-column. Set `freeze` to `none` to unfreeze the panes.
+On an existing worksheet, set `freeze` to the first scrollable cell. For
+example, `B2` freezes the first row and column. Set `freeze` to `none` to
+unfreeze the panes.
 
-## XLSX and XLSB workbook settings
+## XLS, XLSX and XLSB workbook settings
 
 Use `set` on `/` to change these settings together. Submit other document
 properties such as `title` in a separate set in the same transaction.
@@ -198,6 +211,28 @@ properties such as `title` in a separate set in the same transaction.
 In XLSB, `firstSheet` is read-only. It gives the zero-based position of
 the leftmost tab in the primary window, including chart tabs. It can differ
 from `activeTab` and is absent if there is no workbook view.
+
+### Additional XLS settings
+
+| Property | Value |
+|---|---|
+| `activeTab` | Zero-based position of a visible tab, including chart sheets. Changing it selects that tab alone. |
+| `workbook.showObjects` | `all`, `placeholders` or `none` |
+| `workbook.lockStructure` | Boolean. Lock or unlock the workbook structure without a password. |
+| `workbook.lockWindows` | Boolean. Lock or unlock the workbook windows without a password. |
+
+In BIFF8 XLS, `get /` reports calculation values from the first worksheet.
+Setting a reported value updates any worksheets that disagree with it.
+Once they all agree, repeating that set leaves the file unchanged. A locked
+workbook or a protected sheet prevents changes to calculation and view
+settings. Clear passwordless workbook locks in a separate command before
+changing these settings. The editor cannot clear a workbook password.
+
+Use a separate `set` on `/` for metadata. Writable fields include `title`,
+`author`, `keywords`, `revisionNumber`, `extended.company` and `extended.manager`.
+An XLS dump warns when it omits a workbook password, calculation values
+that differ between sheets or workbook settings that would risk exceeding
+the replay limits.
 
 ### Additional XLSX settings
 

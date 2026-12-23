@@ -383,7 +383,7 @@ impl<S: Copy + 'static, const N: usize, const A: usize> Table<S, N, A> {
     }
 
     /// Access at the same index as a projected property.
-    #[cfg(any(feature = "docx", feature = "ods"))]
+    #[cfg(any(feature = "docx", feature = "ods", feature = "xls"))]
     pub(crate) fn access(&self, index: usize) -> Option<Access<S>> {
         self.entries.get(index).map(|entry| entry.access)
     }

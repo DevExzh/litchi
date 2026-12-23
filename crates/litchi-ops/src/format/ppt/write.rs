@@ -16,6 +16,8 @@ pub(crate) mod coalesce;
 mod elements;
 mod equations;
 pub(crate) mod find;
+mod picture;
+use text::native_edit_error;
 mod table;
 mod text;
 
@@ -94,6 +96,7 @@ pub(crate) struct WriteCommit {
 
 #[derive(Debug, Clone, Default)]
 struct ShapeValues {
+    source: Option<std::sync::Arc<str>>,
     order: Option<Position>,
     drawing: Vec<litchi_ppt::slide_order::DrawingChange>,
     text: Option<String>,
@@ -176,6 +179,7 @@ struct SlideTextPlan {
 
 #[derive(Debug, Clone)]
 enum Plan {
+    Picture(NativeTarget, std::sync::Arc<str>),
     Element(elements::Action),
     Paragraphs {
         replacement: ShapeTextReplacement,
@@ -396,7 +400,8 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
         &prepared.spans,
         limits,
         snapshot_budget,
-    )?;
+    )
+    .map_err(|e| text::authored_key(e, &props))?;
     file.check_source_for_write()?;
     finish_commit(file, native, limits)
 }
@@ -954,6 +959,12 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
     let mut current = None;
     let mut mask = 0;
     for (i, (key, requested)) in props.iter().enumerate() {
+        if kind == Kind::Picture
+            && (key.eq_ignore_ascii_case("path") || key.eq_ignore_ascii_case("src"))
+        {
+            mask |= 1 << i;
+            continue;
+        }
         let Some(spec) = table
             .iter()
             .find(|s| s.access.set && key.eq_ignore_ascii_case(s.name))
@@ -1549,6 +1560,9 @@ fn build_plans(
             .try_reserve_exact(nodes.len())
             .map_err(|source| allocation(source, "PPT shape plans"))?;
         for node in nodes {
+            if values.source.is_some() {
+                picture::check_frame(&node, props)?;
+            }
             let target = node.native_shape_target().ok_or_else(|| {
                 unsupported_target("nested PPT group shape writes are not integrated")
             })?;
@@ -1567,6 +1581,9 @@ fn build_plans(
             } else {
                 None
             };
+            if let Some(source) = &values.source {
+                plans.push(Plan::Picture(target, source.clone()));
+            }
             plans.push(Plan::Shape(ShapePlan {
                 target,
                 text: values.text.clone(),
@@ -1870,7 +1887,16 @@ fn admit_shape_props(
     match kind {
         Kind::Placeholder => admit_shape_props_from_table(props, &PLACEHOLDER_WRITE_TABLE, limits),
         Kind::Picture => {
-            admit_shape_props_from_table(props, &super::spec::PICTURE_WRITE_TABLE, limits)
+            if props.iter().any(|(k, _)| k.eq_ignore_ascii_case("opacity")) {
+                Err(Error::new(
+                    Code::UnsupportedProperty,
+                    "PPT 97–2003 picture frames cannot store picture opacity",
+                )
+                .with_format(FileFormat::Ppt)
+                .with_property_wire("opacity"))
+            } else {
+                admit_shape_props_from_table(props, &super::spec::PICTURE_WRITE_TABLE, limits)
+            }
         },
         Kind::Shape => admit_shape_props_from_table(props, &SHAPE_WRITE_TABLE, limits),
         Kind::Table => admit_shape_props_from_table(props, &super::spec::TABLE_FRAME, limits),
@@ -1885,6 +1911,7 @@ fn admit_shape_props(
         Kind::Media => admit_shape_props_from_table(props, &super::spec::MEDIA_FRAME, limits),
         _ => unreachable!("shape registry admission received an unsupported kind"),
     }
+    .map_err(|e| text::authored_key(e, props))
 }
 
 fn admit_shape_props_from_table<const N: usize, const A: usize>(
@@ -1916,6 +1943,13 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
         seen_properties |= bit;
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
+                ShapeSetter::Source => {
+                    let Some(Scalar::Text(src)) = value else {
+                        return Err(invalid_geometry("expected a picture source"));
+                    };
+                    values.source = Some(src.into());
+                    Ok(())
+                },
                 ShapeSetter::Graph(_) => {
                     Err(unsupported_target("set chart properties on a chart frame"))
                 },
@@ -1997,6 +2031,7 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
         }
     }
     if values.drawing.is_empty()
+        && values.source.is_none()
         && values.order.is_none()
         && values.text.is_none()
         && !values.has_geometry()
@@ -2371,7 +2406,7 @@ fn stage_plans(
                     + usize::from(plan.advance.is_some())
                     + usize::from(plan.visual.is_some())
             },
-            Plan::Paragraphs { .. } => 1,
+            Plan::Picture(..) | Plan::Paragraphs { .. } => 1,
             Plan::SlideName(_)
             | Plan::Title(_)
             | Plan::Notes(_)
@@ -2404,6 +2439,10 @@ fn stage_plans(
     }
     let package = file.editable_package_for_write_with_snapshot_limit(snapshot_budget)?;
     let mut edit = package.edit().map_err(native_edit_error)?;
+    picture::stage(&mut edit, &plans, limits)?;
+    if plans.len() > 1 && spans.is_empty() && coalesce::stage_gradients(&mut edit, &plans)? {
+        return edit.commit().map_err(native_edit_error);
+    }
     for &(target, start, length, format) in spans {
         edit.set_text_style(target, None, start..start + length, &format)
             .map_err(native_edit_error)?;
@@ -2464,6 +2503,7 @@ fn stage_plans(
                     "set paragraph text separately from formatting",
                 ));
             },
+            Plan::Picture(..) => {},
             Plan::Element(action) => action.stage(&mut edit).map_err(native_edit_error)?,
             Plan::Shape(plan) => {
                 if let Some(text) = plan.text {
@@ -2687,10 +2727,6 @@ fn operation_limit(observed: usize, maximum: usize) -> Error {
         maximum,
     })
     .with_format(FileFormat::Ppt)
-}
-
-fn native_edit_error(error: litchi_ppt::package::edit::Error) -> Error {
-    Error::from(error).with_format(FileFormat::Ppt)
 }
 
 fn native_anchor_error(error: litchi_ppt::Error) -> Error {

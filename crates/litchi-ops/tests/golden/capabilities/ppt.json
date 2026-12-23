@@ -937,6 +937,12 @@
           "set": true,
           "type": "string"
         },
+        "gradient": {
+          "add": true,
+          "get": true,
+          "set": true,
+          "type": "string"
+        },
         "headEnd": {
           "add": true,
           "get": true,
@@ -1677,6 +1683,12 @@
           "get": true,
           "set": true,
           "type": "string"
+        },
+        "src": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
         },
         "tooltip": {
           "add": false,

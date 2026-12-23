@@ -19,8 +19,12 @@ mod import;
 mod limits;
 mod merge;
 mod options;
+#[cfg(feature = "pptx")]
+mod pptx;
 mod refresh;
 mod steps;
+#[cfg(feature = "xlsx")]
+mod xlsx;
 pub use limits::{Error, LimitKind, SemanticLimits, SemanticLimitsBuilder};
 pub use options::EditOptions;
 #[allow(unused_imports, reason = "a build without formats has no edits")]
@@ -2334,7 +2338,7 @@ impl Edit {
                 .into());
             }
             let stage = |run: &mut crate::format::doc::write::Run| {
-                let changed = run.stage(plan, _index, _spelling)?;
+                let changed = run.stage(plan, _index, _spelling, _props)?;
                 Ok::<_, crate::Error>((changed, run.snapshot_bytes()?))
             };
             let staged = match &mut self.pending {

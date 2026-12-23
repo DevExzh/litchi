@@ -62,6 +62,7 @@ mod nav;
 mod node;
 pub(crate) mod owner;
 mod runs;
+pub(crate) use feature_write::workbook::default_setting;
 pub(crate) use features::CHART_TABLE;
 pub(crate) use runs::TABLE as RUN_WRITE_TABLE;
 mod spec;
@@ -76,7 +77,7 @@ pub use node::Node;
 pub(crate) use node::Props;
 pub(crate) use spec::{
     ADDABLE, CELL_WRITE_TABLE, COLUMN_ALIASES, REMOVABLE, ROW_WRITE_TABLE, SETTABLE, SPEC,
-    WRITE_GAPS, capability_props,
+    WORKBOOK_WRITE_TABLE, WRITE_GAPS, capability_props,
 };
 pub(crate) use style::default_palette_color;
 pub(crate) use views::{Json as ViewJson, view_json, view_to};

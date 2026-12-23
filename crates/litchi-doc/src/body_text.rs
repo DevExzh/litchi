@@ -30,6 +30,7 @@ pub(crate) use effects::{PendingEffects, insert_character_fragment};
 mod properties;
 mod segments;
 
+pub(crate) use properties::Layouts;
 use properties::MarkChange;
 pub use properties::{FieldPart, HyperlinkInsert, ParagraphValue, SectionValue, TableValue};
 

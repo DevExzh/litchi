@@ -8,7 +8,9 @@
 //!   `annotation_author` and `comment_storage`, including comment lifecycle operations.
 //! - [`drawable`] handles `parent`, `container`, `image_adjustments`, `movie_playback`,
 //!   `shape_properties` and `shape_style`.
-//! - [`chart`] handles shared chart `style` archives.
+//! - [`chart`] handles `style`, `arrangement`, `metadata`, `data`, and `grid_creation`,
+//!   along with `axis_value_settings`, `axis_title`, `title`, `legend`, `caption`,
+//!   and `caption_graph`.
 //! - [`theme`] handles the [theme archive](theme::archive) and its `presets`.
 //!
 //! The schema and generated views live in `litchi-iwa-protos`.

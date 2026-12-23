@@ -5,7 +5,7 @@
 //! estimate lets a dump leave out formatting instead of failing the replay.
 
 use super::BatchItem;
-use crate::Key;
+use crate::{Key, transaction::SemanticLimits};
 
 /// The workbook a replay starts from.
 const EMPTY_BOOK: usize = 4096;
@@ -49,6 +49,7 @@ struct Cost {
 fn cost(item: &BatchItem<'_>) -> Cost {
     let mut kind = Kind::Single;
     let mut text = "";
+    let mut formula_bytes = 0;
     let props = item
         .props
         .as_ref()
@@ -61,6 +62,12 @@ fn cost(item: &BatchItem<'_>) -> Cost {
             },
             "quotePrefix" if props.len() == 1 => Kind::Feature,
             "height" if kind != Kind::Feature => Kind::Height,
+            "formula" => {
+                // A formula can expand into several BIFF token bytes per
+                // source character and each formula is a separate edit.
+                formula_bytes = 8 * value.as_text().map_or(0, str::len);
+                kind
+            },
             "value" => {
                 text = value.as_text().unwrap_or_default();
                 if kind == Kind::Single {
@@ -79,7 +86,7 @@ fn cost(item: &BatchItem<'_>) -> Cost {
         stored: if item.command.as_str() == "add" {
             SHEET
         } else {
-            stored + RECORD
+            stored + formula_bytes + RECORD
         },
     }
 }
@@ -145,8 +152,24 @@ fn code_units(block: &[u8; BLOCK]) -> (usize, bool) {
     (usize::from(units), wide != 0)
 }
 
+/// Test the actual replay commands against the same limits before dropping
+/// workbook settings or worksheet formatting. Metadata also charges each key.
+pub(super) fn exceeded(
+    items: &[BatchItem<'_>],
+    source: usize,
+    metadata_keys: usize,
+) -> Option<&'static str> {
+    let limits = SemanticLimits::default();
+    if items.len().saturating_add(metadata_keys) > limits.max_operations() {
+        return Some("batch item limit");
+    }
+    // The estimate can be about a tenth low.
+    (snapshot_bytes(items, source) > limits.max_snapshot_bytes() / 8 * 7)
+        .then_some("replay history limit")
+}
+
 /// The history charge of all `items`, for a source file of `source` bytes.
-pub(super) fn snapshot_bytes(items: &[BatchItem<'_>], source: usize) -> usize {
+fn snapshot_bytes(items: &[BatchItem<'_>], source: usize) -> usize {
     let mut size = EMPTY_BOOK;
     // The sizes of the workbook at each edit, and all patches.
     let mut sizes = 0_usize;
@@ -218,6 +241,19 @@ mod tests {
         let (base, run, single) = (cost(&[]), cost(&merges), cost(&names));
         assert!((200_000..300_000).contains(&(run - base)), "{run} {base}");
         assert!((400_000..600_000).contains(&(single - base)));
+    }
+
+    #[test]
+    fn changing_between_heights_and_values_keeps_another_pair_of_images() {
+        let height = set("/sheet[1]/row[1]", "height", "12");
+        let value = set("/sheet[1]/A1", "value", "");
+        let one_run = snapshot_bytes(&[height.clone(), height.clone()], 0);
+        let separate = one_run + 2 * (EMPTY_BOOK + RECORD);
+        assert_eq!(
+            snapshot_bytes(&[height.clone(), value.clone()], 0),
+            separate
+        );
+        assert_eq!(snapshot_bytes(&[value, height], 0), separate);
     }
 
     #[test]

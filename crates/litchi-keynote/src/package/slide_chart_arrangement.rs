@@ -22,14 +22,14 @@ use litchi_iwa_archive::{
     SourceCatalog,
     package::{EntryEdit, ExactArtifacts},
 };
-use litchi_iwa_common::WireLimits;
-use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
-use litchi_iwa_protos::chart_arrangement_codec::{
+use litchi_iwa_codecs::chart::arrangement::{
     ChartArrangementWrite, DecodeError as ChartArrangementDecodeError,
     DecodeLimit as ChartArrangementDecodeLimit, DecodeOptions,
     WireResourceLimit as ChartArrangementWireResourceLimit, decode_chart_arrangement,
     decode_chart_arrangement_with_report, prepare_chart_arrangement_rewrite,
 };
+use litchi_iwa_common::WireLimits;
+use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
 use thiserror::Error as ThisError;
 
 use super::chart_axis_support::{self, AxisSupportBudget, AxisSupportError, PatchDirection};
@@ -964,7 +964,7 @@ impl ArrangementTransactionBudget {
 
     fn codec(
         &mut self,
-        requirements: litchi_iwa_protos::chart_arrangement_codec::RewriteExecutionRequirements,
+        requirements: litchi_iwa_codecs::chart::arrangement::RewriteExecutionRequirements,
     ) -> Result<(), Error> {
         self.output(requirements.output_bytes)?;
         self.fields(requirements.fields)?;
@@ -1235,7 +1235,7 @@ impl ArrangementReadBudget {
 
     fn charge(
         &mut self,
-        report: litchi_iwa_protos::chart_arrangement_codec::DecodeReport,
+        report: litchi_iwa_codecs::chart::arrangement::DecodeReport,
     ) -> Result<(), Error> {
         self.input_used = charge_aggregate_limit(
             LimitKind::WireBytes,
