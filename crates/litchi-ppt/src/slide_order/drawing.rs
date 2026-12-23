@@ -48,6 +48,24 @@ pub enum DrawingChange {
     Fill(Option<[u8; 3]>),
     /// A two-color linear shade.
     Gradient(LinearGradient),
+    /// Linear RGB stops in increasing order along the clockwise gradient.
+    GradientStops {
+        /// Checked 16.16 positions from zero through one.
+        stops: std::sync::Arc<[crate::odraw::prop::gradient::Stop]>,
+        /// Clockwise degrees from the horizontal.
+        angle: u16,
+    },
+    /// Monochrome tile (top row first, high bit at left), foreground and background RGB.
+    Pattern([u8; 8], [[u8; 3]; 2]),
+    /// An embedded picture or repeating texture.
+    Image {
+        /// Native bitmap format.
+        kind: crate::writer::PictureKind,
+        /// Native bitmap payload, without a BMP file header.
+        data: std::sync::Arc<[u8]>,
+        /// Repeat the image instead of stretching it.
+        tiled: bool,
+    },
     /// A solid RGB stroke or no stroke.
     Line(Option<[u8; 3]>),
     /// Restyle existing lines on this table or cell edge. A stroke gives
@@ -89,8 +107,10 @@ fn unsupported(reason: &'static str) -> Error {
 }
 
 mod background;
+mod bitmap;
 mod gradient;
 mod pictures;
+mod stops;
 
 pub use gradient::LinearGradient;
 
@@ -231,7 +251,8 @@ impl Transaction {
             && slide.is_attached_connector(id)?;
         let limits = crate::odraw::limits_for_source(self.source.limits());
         let defaults = super::effective::Defaults::for_slide(&presentation, &slide);
-        self.stage_records(Some(position), false, |view| {
+        let bitmap = changes.iter().any(DrawingChange::is_bitmap);
+        self.stage_records(Some(position), bitmap, |view| {
             let original = view
                 .slide
                 .ok_or_else(|| unsupported("the slide has no drawing"))?
@@ -255,8 +276,13 @@ impl Transaction {
                 })?
             };
             Ok(Replacement {
+                document: pictures::release_slots(
+                    &presentation,
+                    view.document,
+                    original,
+                    &updated,
+                )?,
                 slide: (updated != original).then_some(updated),
-                document: None,
             })
         })
         .map(drop)
@@ -504,6 +530,8 @@ impl Fields<'_> {
             Hidden(on) => self.set_flag(inherited, 0x03bf, 2, *on),
             LockAspect(on) => self.set_flag(inherited, 0x007f, 1 << 7, *on),
             Gradient(shade) => self.gradient(*shade),
+            GradientStops { angle, stops } => self.shade_stops(stops, *angle),
+            Pattern(..) | Image { .. } => self.bitmap(change),
             Fill(rgb) | Line(rgb) => {
                 let (paint, color, terminal, mask) = if matches!(change, Fill(_)) {
                     (Id::FillType, Id::FillColor, 0x1bf, 16)
@@ -697,9 +725,7 @@ fn rewrite(
         }
         fields.apply(change, &inherited)?;
     }
-    let gradient = changes
-        .iter()
-        .any(|c| matches!(c, DrawingChange::Gradient(_)))
+    let gradient = changes.iter().any(|c| c.is_shape_fill() && !c.is_bitmap())
         || changes
             .iter()
             .any(|c| matches!(c, DrawingChange::Scalar(Id::FillOpacity, _)))
@@ -720,7 +746,7 @@ fn rewrite(
     }
     if secondary.into_iter().any(|(id, other, complex)| {
         let Some(field) = fields.0.get(&id) else {
-            return false;
+            return original.contains_key(&id);
         };
         let old = original.get(&id);
         if old == Some(field) {
@@ -811,7 +837,7 @@ fn rewrite(
         }
     }
     let mut result = wire::rebuild(shape, &data)?;
-    if gradient {
+    if gradient || changes.iter().any(DrawingChange::is_bitmap) {
         wire::finish_drawing_edit(shape, &mut result, 0)?;
     }
     Ok(result)

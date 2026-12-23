@@ -50,6 +50,11 @@ fn references(reader: &Presentation, slots: usize) -> Result<Vec<u32>> {
             }
         }
     }
+    count_references(stack, &mut counts)?;
+    Ok(counts)
+}
+
+fn count_references(mut stack: Vec<&[u8]>, counts: &mut [u32]) -> Result<()> {
     while let Some(parent) = stack.pop() {
         for child in wire::children(parent)? {
             let child = child?;
@@ -67,7 +72,7 @@ fn references(reader: &Presentation, slots: usize) -> Result<Vec<u32>> {
             }
         }
     }
-    Ok(counts)
+    Ok(())
 }
 
 fn retarget(shape: &[u8], previous: u32, next: u32, out: &mut Vec<u8>) -> Result<()> {
@@ -294,4 +299,54 @@ impl Transaction {
         self.live_document_changed = true;
         Ok(())
     }
+}
+
+// [MS-ODRAW] 2.3.7.7 permits an inline BLIP even in a presentation
+// without a Pictures stream. Only slots losing a reference need a new cRef.
+pub(super) fn release_slots(
+    reader: &Presentation,
+    document: Option<&[u8]>,
+    before: &[u8],
+    after: &[u8],
+) -> Result<Option<Vec<u8>>> {
+    let Some(document) = document else {
+        return Ok(None);
+    };
+    let Some(store) = find_nested(document, STORE)? else {
+        return Ok(None);
+    };
+    let slots = usize::from(wire::record_instance(store)?);
+    let count = |page| {
+        let mut counts = vec![0; slots + 1];
+        let drawing = find_nested(page, &GROUP[..1])?.ok_or_else(missing)?;
+        count_references(vec![drawing], &mut counts)?;
+        Ok::<_, Error>(counts)
+    };
+    let old = count(before)?;
+    let new = count(after)?;
+    if old == new {
+        return Ok(None);
+    }
+    let live = references(reader, slots)?;
+    let mut result = document.to_vec();
+    for (i, entry) in wire::children(store)?.enumerate() {
+        let entry = entry?;
+        let id = i + 1;
+        if id > slots {
+            return Err(missing());
+        }
+        if old[id] == new[id] {
+            continue;
+        }
+        if wire::record_type(entry)? != 0xf007 || entry.len() < 44 {
+            return Err(missing());
+        }
+        let refs = live[id]
+            .checked_sub(old[id])
+            .and_then(|n| n.checked_add(new[id]))
+            .ok_or_else(missing)?;
+        let offset = entry.as_ptr() as usize - document.as_ptr() as usize + 32;
+        result[offset..offset + 4].copy_from_slice(&refs.to_le_bytes());
+    }
+    Ok(Some(result))
 }

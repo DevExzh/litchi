@@ -1,4 +1,4 @@
-//! Two-color OfficeArt shades in the clockwise DrawingML angle convention.
+//! OfficeArt shades in the clockwise DrawingML angle convention.
 use super::{
     DrawingChange, DrawingDefaults, Fields, Id, Props, Result, ShapeEnum, Transaction, invalid,
     rewrite, unsupported, wire,
@@ -20,15 +20,22 @@ impl LinearGradient {
     /// no exact representation as two endpoints.
     pub fn read(props: &Props<'_>, defaults: &DrawingDefaults) -> Option<Self> {
         let scalar = |id| props.get_int(id).or_else(|| defaults.scalar(id));
-        if !matches!(scalar(Id::FillType), Some(4 | 7))
-            || props.get(Id::FillShadeColors).is_some()
-            || props.get_bool(Id::Filled).or_else(|| {
-                defaults
-                    .scalar(Id::from(0x1bf))
-                    .filter(|flags| flags & (16 << 16) != 0)
-                    .map(|flags| flags & 16 != 0)
-            }) == Some(false)
-        {
+        let (angle, swap) = Self::direction(props, defaults)?;
+        if props.get(Id::FillShadeColors).is_some() {
+            return None;
+        }
+        let mut colors = [
+            defaults.rgb(scalar(Id::FillColor)?)?,
+            defaults.rgb(scalar(Id::FillBackColor)?)?,
+        ];
+        if swap {
+            colors.swap(0, 1);
+        }
+        Some(Self { colors, angle })
+    }
+    pub(super) fn direction(props: &Props<'_>, defaults: &DrawingDefaults) -> Option<(u16, bool)> {
+        let scalar = |id| props.get_int(id).or_else(|| defaults.scalar(id));
+        if !matches!(scalar(Id::FillType), Some(4 | 7)) || !defaults.filled(props) {
             return None;
         }
         let angle = scalar(Id::FillAngle).unwrap_or(0);
@@ -36,21 +43,22 @@ impl LinearGradient {
         if angle % 65536 != 0 || !matches!(focus, 0 | 100) {
             return None;
         }
-        let mut colors = [
-            defaults.rgb(scalar(Id::FillColor)?)?,
-            defaults.rgb(scalar(Id::FillBackColor)?)?,
-        ];
-        if (angle >= 0) == (focus == 0) {
-            colors.swap(0, 1);
-        }
-        Some(Self {
-            colors,
-            angle: (90 - angle / 65536).rem_euclid(360) as u16,
-        })
+        Some((
+            (90 - angle / 65536).rem_euclid(360) as u16,
+            (angle >= 0) == (focus == 0),
+        ))
     }
 }
 
 impl DrawingDefaults {
+    pub(super) fn filled(&self, props: &Props<'_>) -> bool {
+        props.get_bool(Id::Filled).or_else(|| {
+            self.scalar(Id::from(0x1bf))
+                .filter(|flags| flags & (16 << 16) != 0)
+                .map(|flags| flags & 16 != 0)
+        }) != Some(false)
+    }
+
     // The drawing group's default FOPT precedes master and direct values.
     // A delayed picture store can be large, so skip it by record length.
     pub(super) fn gradient_defaults(&mut self, group: &[u8]) {
@@ -65,13 +73,13 @@ impl DrawingDefaults {
         };
         if !data
             .chunks_exact(6)
-            .any(|v| matches!(v, [0x80, 1, 4 | 7, 0, 0, 0]))
+            .any(|v| matches!(v, [0x80, 1, 1..=4 | 7, 0, 0, 0]))
         {
             return;
         }
         for f in data.as_chunks::<6>().0 {
-            let id = u16::from_le_bytes([f[0], f[1]]);
-            if matches!(id, 0x180..=0x184 | 0x18b | 0x18c | 0x1bf) {
+            let id = u16::from_le_bytes([f[0], f[1]]) & !0x4000;
+            if matches!(id, 0x180..=0x184 | 0x186 | 0x18b | 0x18c | 0x1bf) {
                 self.values
                     .insert(id, i32::from_le_bytes([f[2], f[3], f[4], f[5]]));
             }
@@ -84,11 +92,7 @@ impl Fields<'_> {
         if shade.angle >= 360 {
             return Err(invalid("expected a gradient angle below 360 degrees"));
         }
-        if self.0.contains_key(&Id::FillShadeColors.raw()) {
-            return Err(unsupported(
-                "a gradient with explicit shade stops needs a stop-list edit",
-            ));
-        }
+        self.0.remove(&Id::FillShadeColors.raw());
         self.set(Id::FillType, 4)?;
         // [MS-ODRAW] 2.3.7.14 and 2.3.7.15 measure from the vertical.
         // Positive angles with focus zero start at the background color.
@@ -108,10 +112,10 @@ impl Fields<'_> {
 }
 
 impl Transaction {
-    pub(crate) fn set_gradients(
+    pub(crate) fn set_shape_fills(
         &mut self,
         position: Position,
-        changes: &[(Position, LinearGradient)],
+        changes: &[(Position, &DrawingChange)],
     ) -> Result<()> {
         self.require_position(position)?;
         let persist = self.document.slides()?[position.get()].persist_id();
@@ -127,13 +131,16 @@ impl Transaction {
         let shapes = slide.shapes()?;
         let mut selected = HashMap::new();
         for &(index, shade) in changes {
+            if !shade.is_shape_fill() {
+                return Err(invalid("expected a gradient, pattern or image fill"));
+            }
             let Some(shape @ (ShapeEnum::TextBox(_) | ShapeEnum::AutoShape(_))) =
                 shapes.get(index.get())
             else {
                 return Err(missing());
             };
             if selected.insert(shape.id(), shade).is_some() {
-                return Err(invalid("a gradient was assigned twice"));
+                return Err(invalid("a fill was assigned twice"));
             }
         }
         if shapes
@@ -146,7 +153,8 @@ impl Transaction {
         }
         let limits = crate::odraw::limits_for_source(self.source.limits());
         let defaults = Defaults::for_slide(&reader, &slide);
-        self.stage_records(Some(position), false, |view| {
+        let bitmap = changes.iter().any(|(_, c)| c.is_bitmap());
+        self.stage_records(Some(position), bitmap, |view| {
             let before = view.slide.ok_or_else(missing)?.bytes;
             let path = &[crate::RecordType::PPDrawing as u16, 0xf002, 0xf003];
             let group = blank::find_nested(before, path)?.ok_or_else(missing)?;
@@ -159,7 +167,7 @@ impl Transaction {
                 {
                     output.extend_from_slice(&rewrite(
                         child,
-                        &[DrawingChange::Gradient(shade)],
+                        std::slice::from_ref(shade),
                         limits,
                         &defaults,
                         false,
@@ -171,11 +179,13 @@ impl Transaction {
             if !selected.is_empty() {
                 return Err(missing());
             }
+            if wire::payload(group)? == output {
+                return Ok(Replacement::default());
+            }
+            let updated = blank::replace_nested(before, path, &output)?;
             Ok(Replacement {
-                slide: (wire::payload(group)? != output)
-                    .then(|| blank::replace_nested(before, path, &output))
-                    .transpose()?,
-                document: None,
+                document: super::pictures::release_slots(&reader, view.document, before, &updated)?,
+                slide: Some(updated),
             })
         })
         .map(drop)
@@ -183,5 +193,5 @@ impl Transaction {
 }
 
 fn missing() -> super::Error {
-    unsupported("a gradient needs an unambiguous top-level shape")
+    unsupported("a fill needs an unambiguous top-level shape")
 }

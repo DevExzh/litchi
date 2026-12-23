@@ -6,14 +6,32 @@ impl Edit {
     ///
     /// # Errors
     ///
-    /// Refuses missing or ambiguous shapes, targets with explicit shade stops
-    /// and changes to signed presentations.
+    /// Refuses missing or ambiguous shapes and changes to signed presentations.
     pub fn set_gradients(
         &mut self,
         slide: Position,
         changes: &[(Position, crate::slide_order::LinearGradient)],
     ) -> Result<()> {
-        self.stage(changes.len(), |edit| edit.set_gradients(slide, changes))
+        let fills = changes
+            .iter()
+            .map(|(i, g)| (*i, crate::slide_order::DrawingChange::Gradient(*g)))
+            .collect::<Vec<_>>();
+        let borrowed = fills.iter().map(|(i, g)| (*i, g)).collect::<Vec<_>>();
+        self.set_shape_fills(slide, &borrowed)
+    }
+
+    /// Apply gradients, pictures, textures or patterns to distinct slide shapes.
+    ///
+    /// # Errors
+    ///
+    /// Refuses repeated, missing or ambiguous shapes, other property changes
+    /// and changes to signed presentations.
+    pub fn set_shape_fills(
+        &mut self,
+        slide: Position,
+        changes: &[(Position, &crate::slide_order::DrawingChange)],
+    ) -> Result<()> {
+        self.stage(changes.len(), |edit| edit.set_shape_fills(slide, changes))
     }
 
     /// Replace embedded pictures on top-level slide frames in one edit.

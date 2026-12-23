@@ -57,3 +57,61 @@ impl PictureIndex {
         })
     }
 }
+
+/// Lazy store lookups for a pass over a slide's fills. An image referenced
+/// by many shapes is retained once. Inline-only slides never open the store.
+pub struct FillPictures<'a> {
+    reader: &'a Presentation,
+    slots: Option<Vec<FillSlot<'a>>>,
+}
+
+enum FillSlot<'a> {
+    Unread(Block<'a>),
+    Loaded(litchi_odraw::image::Kind, std::sync::Arc<[u8]>),
+}
+
+impl<'a> FillPictures<'a> {
+    /// Start a fill lookup pass against an immutable presentation.
+    pub fn new(reader: &'a Presentation) -> Self {
+        Self {
+            reader,
+            slots: None,
+        }
+    }
+
+    pub(crate) fn get(
+        &mut self,
+        id: u32,
+    ) -> Option<(litchi_odraw::image::Kind, std::sync::Arc<[u8]>)> {
+        use litchi_odraw::image::Context;
+        let index = usize::from(Id::new(id).ok()?.get() - 1);
+        let slots = self.slots.get_or_insert_with(|| {
+            let Some(store) = self.reader.image_store().ok().flatten() else {
+                return Vec::new();
+            };
+            store
+                .iter()
+                .map_while(std::result::Result::ok)
+                .map(FillSlot::Unread)
+                .collect()
+        });
+        let slot = slots.get_mut(index)?;
+        if let FillSlot::Unread(block) = slot {
+            let blip = match block {
+                Block::Blip(b) => b.clone(),
+                Block::Entry(entry) => {
+                    let mut context = Context::new();
+                    if let Some(stream) = self.reader.pictures_bytes().ok()? {
+                        context = context.with_delay(Delay::new(stream, Default::default()));
+                    }
+                    entry.resolve(context).ok()??
+                },
+            };
+            *slot = FillSlot::Loaded(blip.kind(), blip.data().into());
+        }
+        match slot {
+            FillSlot::Loaded(k, data) => Some((*k, data.clone())),
+            _ => None,
+        }
+    }
+}
