@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLSX users can add, edit and clear glow, outer shadows, reflections and soft edges on shapes and pictures, plus linear gradients and external hyperlinks on shapes.
 - PPTX users can set slide, layout and master backgrounds, advance slides by time or click, and apply table borders around merged cells.
 - XLSB users can replace embedded pictures in place, move pictures while keeping their sub-cell offsets, and set rows and columns to repeat on every printed page.
 - XLSB users can set sheet gridlines, headings, paper size, page fitting and margins, and read manual page breaks and sheet protection details.
