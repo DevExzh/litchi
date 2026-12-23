@@ -100,6 +100,7 @@ src/keynote/document.rs lazy buffa_keynote_document_generated
 src/keynote/document/tests.rs test
 src/keynote/media.rs lazy buffa_data_reference_generated
 src/keynote/media_creation.rs bounded buffa_keynote_media_creation_generated
+src/keynote/media_creation/tests.rs test
 src/keynote/media_lifecycle.rs wire
 src/keynote/media_lifecycle/emit.rs raw
 src/keynote/media_lifecycle/node_cache.rs lazy buffa_keynote_media_lifecycle_generated
