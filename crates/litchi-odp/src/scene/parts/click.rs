@@ -59,6 +59,9 @@ pub fn shape_click(xml: &str, object: &Object) -> Option<Click> {
 fn listener_click(xml: &str, object: &Object) -> Option<Click> {
     let range = object.range();
     let source = xml.get(range.clone())?;
+    if !source.contains("event-listener") {
+        return None;
+    }
     let mut reader = reader(source);
     let mut depth = 0usize;
     let mut container: Option<(usize, usize)> = None;
@@ -83,7 +86,7 @@ fn listener_click(xml: &str, object: &Object) -> Option<Click> {
                     if click.is_none()
                         && event_name
                             .as_deref()
-                            .is_some_and(|name| name.ends_with("click"))
+                            .is_some_and(|name| name.rsplit(':').next() == Some("click"))
                     {
                         click = Some(Click {
                             action: attribute(&tag, b"action"),
@@ -133,7 +136,7 @@ fn listener_click(xml: &str, object: &Object) -> Option<Click> {
     Some(click)
 }
 
-/// The start tag and the whole element of a `draw:a` whose only content is
+/// The opening and closing tags of a `draw:a` whose only content is
 /// `object`.
 pub(crate) fn wrapper_ranges(xml: &str, object: &Object) -> Option<(Range<usize>, Range<usize>)> {
     let start = object.range().start;
@@ -161,7 +164,7 @@ pub(crate) fn wrapper_ranges(xml: &str, object: &Object) -> Option<(Range<usize>
         return None;
     }
     let whole_end = end + (after.len() - trimmed.len()) + close.len();
-    Some((open..before.len(), open..whole_end))
+    Some((open..before.len(), whole_end - close.len()..whole_end))
 }
 
 /// A `draw:a` whose whole content is `object`.

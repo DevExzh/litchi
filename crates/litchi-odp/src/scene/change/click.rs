@@ -57,6 +57,33 @@ fn listener_insertion(xml: &str, object: &Object) -> Result<usize> {
 }
 
 impl Planner<'_> {
+    fn listener(&self, click: &ShapeAction) -> Result<String> {
+        let root = self.root_tag()?;
+        let mut declarations = String::new();
+        let mut bind = |prefix, uri| root.bind(uri, prefix, &mut declarations);
+        let presentation = bind(
+            "presentation",
+            "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0",
+        );
+        let script = bind("script", "urn:oasis:names:tc:opendocument:xmlns:script:1.0");
+        // The event name is a QName even though it is an attribute value.
+        let events = bind("dom", "http://www.w3.org/2001/xml-events");
+        let (action, href) = click.attributes();
+        let mut out = format!(
+            r#"<{presentation}:event-listener {script}:event-name="{events}:click" {presentation}:action="{action}""#
+        );
+        if let Some(href) = href {
+            let xlink = bind("xlink", "http://www.w3.org/1999/xlink");
+            out.push_str(&format!(
+                r#" {xlink}:href="{}" {xlink}:type="simple" {xlink}:show="embed" {xlink}:actuate="onRequest""#,
+                escape_attribute(&href)
+            ));
+        }
+        out.push_str(&declarations);
+        out.push_str("/>");
+        Ok(out)
+    }
+
     pub(super) fn set_shape_click(
         &mut self,
         reference: &ObjectRef,
@@ -64,38 +91,28 @@ impl Planner<'_> {
     ) -> Result<()> {
         let object = self.object(reference)?;
         let current = parts::shape_click(self.xml, object);
-        if let Some(current) = &current {
-            if current.is_wrapper() {
-                return self.set_wrapper_click(object, current, click);
-            }
-        }
         if let (Some(current), Some(click)) = (&current, click) {
             let (action, href) = click.attributes();
-            if current.action() == Some(action) && current.href() == href.as_deref() {
+            if current.action().unwrap_or("show") == action && current.href() == href.as_deref() {
                 return Ok(());
             }
         }
-        let listener = |planner: &Self, click: &ShapeAction| -> Result<String> {
-            let presentation =
-                planner.prefix(planner.scene.prefixes.presentation.as_ref(), "presentation")?;
-            let script = planner
-                .root_prefix("urn:oasis:names:tc:opendocument:xmlns:script:1.0", "script")?;
-            let (action, href) = click.attributes();
-            let mut out = format!(
-                "<{presentation}:event-listener {script}:event-name=\"dom:click\" {presentation}:action=\"{action}\""
-            );
-            if let Some(href) = href {
-                let xlink = planner.root_prefix("http://www.w3.org/1999/xlink", "XLink")?;
-                out.push_str(&format!(
-                    " {xlink}:href=\"{}\" {xlink}:type=\"simple\" {xlink}:show=\"embed\" {xlink}:actuate=\"onRequest\"",
-                    escape_attribute(&href)
-                ));
+        // Impress can save both a draw:a and a listener for a single click.
+        // Keep a standalone wrapper for a URL or page jump. Otherwise strip
+        // just its two tags so edits inside the object remain independent.
+        if let Some((open, close)) = parts::wrapper_ranges(self.xml, object) {
+            if current.as_ref().is_some_and(parts::Click::is_wrapper)
+                && let Some(href) = click.and_then(|c| c.attributes().1)
+                && let Some(key) = StartTag::parse(&self.xml[open.clone()])?.key_of_local("href")
+            {
+                self.tag(&open, key.to_owned(), Some(href));
+                return Ok(());
             }
-            out.push_str("/>");
-            Ok(out)
-        };
-        match (current, click) {
-            (None, None) => Ok(()),
+            self.push(open, Fragment::Delete);
+            self.push(close, Fragment::Delete);
+        }
+        match (current.filter(|c| !c.is_wrapper()), click) {
+            (None, None) => {},
             (Some(current), None) => {
                 let range = match current.container() {
                     Some((container, 1)) => container,
@@ -104,15 +121,12 @@ impl Planner<'_> {
                         .ok_or_else(|| missing("click listener"))?,
                 };
                 self.push(range, Fragment::Delete);
-                Ok(())
             },
             (Some(current), Some(click)) => {
                 let range = current
                     .listener()
                     .ok_or_else(|| missing("click listener"))?;
-                let markup = listener(self, click)?;
-                self.push(range, Fragment::Markup(markup));
-                Ok(())
+                self.push(range, Fragment::Markup(self.listener(click)?));
             },
             (None, Some(click)) => {
                 if object.empty {
@@ -123,52 +137,12 @@ impl Planner<'_> {
                 let office = self.prefix(self.scene.prefixes.office.as_ref(), "office")?;
                 let markup = format!(
                     "<{office}:event-listeners>{}</{office}:event-listeners>",
-                    listener(self, click)?
+                    self.listener(click)?
                 );
                 let offset = listener_insertion(self.xml, object)?;
                 self.push(offset..offset, Fragment::Markup(markup));
-                Ok(())
             },
         }
-    }
-
-    /// Set or remove the click of an object a `draw:a` holds.
-    fn set_wrapper_click(
-        &mut self,
-        object: &Object,
-        current: &parts::Click,
-        click: Option<&ShapeAction>,
-    ) -> Result<()> {
-        let (start_tag, whole) =
-            parts::wrapper_ranges(self.xml, object).ok_or_else(|| missing("draw:a link"))?;
-        match click {
-            None => {
-                self.push(whole, Fragment::Relocated(object.range.clone()));
-                Ok(())
-            },
-            Some(ShapeAction::Page(name))
-                if current.href().and_then(|s| s.strip_prefix('#')) == Some(name) =>
-            {
-                Ok(())
-            },
-            Some(ShapeAction::Url(url)) => {
-                if current.href() == Some(url.as_str()) {
-                    return Ok(());
-                }
-                let tag = StartTag::parse(&self.xml[start_tag.clone()])?;
-                let key = match tag.key_of_local("href") {
-                    Some(key) => key.to_owned(),
-                    None => format!(
-                        "{}:href",
-                        self.root_prefix("http://www.w3.org/1999/xlink", "XLink")?
-                    ),
-                };
-                self.tag(&start_tag, key, Some(url.clone()));
-                Ok(())
-            },
-            Some(_) => Err(unsupported(
-                "a shape a draw:a link holds takes a URL; remove the link to give it another action",
-            )),
-        }
+        Ok(())
     }
 }

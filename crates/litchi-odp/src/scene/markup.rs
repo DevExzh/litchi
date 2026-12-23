@@ -190,6 +190,23 @@ impl<'a> StartTag<'a> {
         })
     }
 
+    /// Reuse a root binding or declare an unused prefix on the inserted tag.
+    pub(super) fn bind(&self, uri: &str, preferred: &str, declarations: &mut String) -> String {
+        if let Some(prefix) = self.prefix_of(uri) {
+            return prefix.to_owned();
+        }
+        let mut prefix = preferred.to_owned();
+        while self
+            .attributes
+            .iter()
+            .any(|a| a.key.strip_prefix("xmlns:") == Some(prefix.as_str()))
+        {
+            prefix.push('_');
+        }
+        declarations.push_str(&format!(r#" xmlns:{prefix}="{uri}""#));
+        prefix
+    }
+
     /// Write the tag with `changes` applied (`None` removes an attribute;
     /// an absent attribute is appended), as an open tag or a self-closing
     /// one, dropping identity attributes when `strip_ids` is set.

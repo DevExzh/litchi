@@ -1,6 +1,8 @@
 //! Slide settings on shared and private drawing-page styles.
 #![cfg(feature = "odp")]
 
+mod links;
+
 use litchi_odf_common::flat::{Limits, Parts};
 use litchi_ops::{File, Key, NewNode, props};
 

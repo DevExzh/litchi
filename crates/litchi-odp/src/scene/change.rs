@@ -746,8 +746,7 @@ impl<'a> Planner<'a> {
         }
     }
 
-    /// The prefix the content root binds to `uri`.
-    fn root_prefix(&self, uri: &str, _namespace: &str) -> Result<String> {
+    fn root_tag(&self) -> Result<StartTag<'_>> {
         let start = self
             .xml
             .find('<')
@@ -766,8 +765,13 @@ impl<'a> Planner<'a> {
         let end = self.xml[cursor..]
             .find('>')
             .ok_or_else(|| invalid("ODP content root is malformed"))?;
-        let root = StartTag::parse(&self.xml[cursor..=cursor + end])?;
-        root.prefix_of(uri)
+        StartTag::parse(&self.xml[cursor..=cursor + end])
+    }
+
+    /// The prefix the content root binds to `uri`.
+    fn root_prefix(&self, uri: &str, _namespace: &str) -> Result<String> {
+        self.root_tag()?
+            .prefix_of(uri)
             .map(str::to_owned)
             .ok_or_else(|| unsupported("the ODP content root does not bind the namespace"))
     }
