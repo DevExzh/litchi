@@ -1,6 +1,6 @@
 //! Collect every page assignment before deciding which dimensions to rotate.
 
-use super::{Code, Coerced, Odt, PropValue, Result, coerce, refusal, required, wrong};
+use super::{Code, Coerced, Odt, PropValue, Result, coerce, refusal, wrong};
 use crate::format::odt::document::{self, PAGE_KEYS, PAGE_PROPS};
 use crate::node::Value;
 use crate::value::Length;
@@ -49,7 +49,8 @@ impl<'a> Page<'a> {
                 error.with_property_wire(name.to_owned())
             }
         })?;
-        self.requested[i] = Some(match required(value, spec.name)? {
+        let value = value.ok_or_else(|| unsupported(name))?;
+        self.requested[i] = Some(match value {
             Coerced::Length(v) if document::valid_length(PAGE_KEYS[i], v) => Value::Length(v),
             Coerced::Token(token) => Value::Token(token),
             Coerced::Int(n @ 1..=45) => Value::Int(n),
@@ -57,10 +58,6 @@ impl<'a> Page<'a> {
             _ => return Err(wrong(spec.name).with_property_wire(name.to_owned())),
         });
         Ok(true)
-    }
-
-    pub(super) fn first(&self) -> Option<&str> {
-        self.names.iter().flatten().copied().next()
     }
 
     pub(super) fn stage(mut self, file: &Odt, edit: &mut litchi_odt::metadata::Edit) -> Result<()> {
@@ -71,12 +68,15 @@ impl<'a> Page<'a> {
         let current = PAGE_KEYS.map(|k| document::page_value(&geometry, k));
         if let Some(Value::Token(orientation)) = self.requested[2]
             && current[2] != self.requested[2]
+            && (self.requested[0].is_none() || self.requested[1].is_none())
         {
             let dimension = |i: usize, mm: i64| match current[i] {
                 Some(Value::Length(length)) => Ok(length),
                 _ if geometry.get(PAGE_KEYS[i]).is_none() => Ok(Length::from_emu(mm * 36_000)),
                 _ => Err(unsupported(self.names[2].unwrap_or(first))),
             };
+            // Writer needs both physical dimensions. Use A4 for absent
+            // dimensions, then retain every dimension explicitly supplied.
             let mut width = dimension(0, 210)?;
             let mut height = dimension(1, 297)?;
             if (width.emu() > height.emu()) != (orientation == "landscape") {

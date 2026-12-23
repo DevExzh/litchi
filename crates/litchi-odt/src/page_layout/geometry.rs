@@ -72,7 +72,6 @@ pub(crate) struct Index {
     in_masters: bool,
     first: Option<usize>,
     layouts: Vec<Layout>,
-
     invalid: bool,
 }
 
@@ -239,9 +238,18 @@ impl<'a> Geometry<'a> {
         self.additional
     }
 
-    /// Whether the layout declares the namespaces required for this property.
+    /// Whether the layout can carry this assignment without losing other values.
     #[must_use]
     pub fn supports(&self, key: Property) -> bool {
+        if matches!(
+            key,
+            Property::Top | Property::Bottom | Property::Left | Property::Right
+        ) && let Some(tag) = self.properties
+            && let Some(margin) = attribute(tag, &self.prefixes, Ns::Fo, "margin")
+            && litchi_odf_common::value::parse_length(&margin).is_err()
+        {
+            return false;
+        }
         self.prefixes.is_bound(Ns::Style) && self.prefixes.is_bound(key.attribute().0)
     }
 
@@ -256,7 +264,7 @@ impl<'a> Geometry<'a> {
     #[must_use]
     pub fn get(&self, key: Property) -> Option<Cow<'a, str>> {
         let (ns, local) = key.attribute();
-        if !self.supports(key) {
+        if !self.prefixes.is_bound(ns) {
             return None;
         }
         if matches!(key, Property::Columns | Property::Gap) {

@@ -115,9 +115,7 @@ pub(super) fn set(
         if values.iter().any(Option::is_some) {
             stage_document(file, &mut edit, values)?;
         }
-        if page.first().is_some() {
-            page.stage(source, &mut edit)?;
-        }
+        page.stage(source, &mut edit)?;
     }
     let native = edit.commit().map_err(odf_error)?;
     let changed = native.diagnostics().changed();
