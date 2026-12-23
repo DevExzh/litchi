@@ -428,3 +428,71 @@ fn distinct_shadows_keep_their_own_color_and_distance() {
         }
     }
 }
+
+#[test]
+fn repeated_effects_apply_once_or_warn_and_leave_the_original() {
+    use litchi_ops::{
+        BatchItem, Code, Props,
+        batch::{Options, Unsupported},
+    };
+    for (kind, path, key, value, other, expected) in [
+        ("shape", SHAPE, "GlOw", "true", "red", "#4472C4BF-8-75"),
+        (
+            "shape",
+            SHAPE,
+            "HyperLink",
+            LINK,
+            "https://different.example/",
+            LINK,
+        ),
+        (
+            "picture",
+            PICTURE,
+            "ShAdOw",
+            "true",
+            "red",
+            "#000000-4-45-3-40",
+        ),
+    ] {
+        for add in [true, false] {
+            let mut file = workbook();
+            let mut node = NewNode::wire(kind);
+            if kind == "picture" {
+                node = node.prop(Key::wire("src"), PNG);
+            }
+            if !add {
+                file = file.add("/Sheet1", node).unwrap().file;
+            }
+            for second in [value, other] {
+                let mut props = Props::from_wire([(key, value), ("alt", "ok")]);
+                props.push(Key::wire(key.to_ascii_lowercase()), second);
+                let mut item = BatchItem::new(if add { "add" } else { "set" });
+                if add {
+                    item.parent = Some("/Sheet1".into());
+                    item.kind = Some(kind.into());
+                    if kind == "picture" {
+                        props.push(Key::wire("src"), PNG);
+                    }
+                } else {
+                    item.path = Some(path.into());
+                }
+                item.props = Some(props);
+                let conflict = second != value;
+                if conflict {
+                    let err = file.apply(&item).unwrap_err();
+                    assert_eq!(err.code(), Code::UnsupportedProperty);
+                    assert_eq!(err.property_wire(), Some(key));
+                }
+                let edit = file
+                    .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+                    .unwrap();
+                assert_eq!(edit.value().warnings.len(), usize::from(conflict));
+                assert_eq!(prop(edit.file(), path, "alt").as_deref(), Some("ok"));
+                assert_eq!(
+                    prop(edit.file(), path, &key.to_ascii_lowercase()).as_deref(),
+                    (!conflict).then_some(expected)
+                );
+            }
+        }
+    }
+}

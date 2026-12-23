@@ -49,6 +49,54 @@ pub(super) fn format_error(err: xlsx::Error, format: &PictureFormat) -> crate::E
     authored(err)
 }
 
+fn effect_index(key: &str, picture: bool) -> Option<usize> {
+    use crate::registry::Access::SetAndAdd;
+    match features::SHAPE_TABLE.lookup(key)?.1.access {
+        SetAndAdd(ShapeKey::Glow) => Some(0),
+        SetAndAdd(ShapeKey::Shadow) => Some(1),
+        SetAndAdd(ShapeKey::Reflection) => Some(2),
+        SetAndAdd(ShapeKey::SoftEdge) => Some(3),
+        SetAndAdd(ShapeKey::GradientFill) if !picture => Some(4),
+        SetAndAdd(ShapeKey::Hyperlink) if !picture => Some(5),
+        _ => None,
+    }
+}
+
+// Keep the ordinary admission rules for existing drawing properties. An
+// effect may be specified more than once only if all assignments agree.
+// Warning mode removes all assignments of a conflicting key together.
+pub(super) fn coalesce<'a>(props: &'a Props<'_>, picture: bool) -> Result<Option<Props<'a>>> {
+    if props.len() < 2 {
+        return Ok(None);
+    }
+    let mut seen = [None; 6];
+    let mut unique = None;
+    for (i, (key, value)) in props.iter().enumerate() {
+        if let Some(slot) = effect_index(key.as_str(), picture)
+            && let Some(previous) = seen[slot].replace(value)
+        {
+            if previous != value {
+                return Err(
+                    error(Code::UnsupportedProperty, "conflicting drawing assignments")
+                        .with_property_wire(key.as_str()),
+                );
+            }
+            unique.get_or_insert_with(|| {
+                let mut prefix = Props::with_capacity(props.len() - 1);
+                for (k, v) in props.iter().take(i) {
+                    prefix.push(k.reborrow(), v.reborrow());
+                }
+                prefix
+            });
+            continue;
+        }
+        if let Some(filtered) = &mut unique {
+            filtered.push(key.reborrow(), value.reborrow());
+        }
+    }
+    Ok(unique)
+}
+
 fn split_format<'a>(
     picture: bool,
     props: &'a Props<'_>,
@@ -61,21 +109,7 @@ fn split_format<'a>(
     if picture && !props.iter().any(|(k, _)| k.eq_ignore_ascii_case("title")) {
         return Ok((format, None));
     }
-    let special = |k: &str| {
-        features::SHAPE_TABLE.lookup(k).is_some_and(|(_, entry)| {
-            use crate::registry::Access::SetAndAdd;
-            matches!(
-                entry.access,
-                SetAndAdd(
-                    ShapeKey::Shadow | ShapeKey::Glow | ShapeKey::Reflection | ShapeKey::SoftEdge
-                )
-            ) || !picture
-                && matches!(
-                    entry.access,
-                    SetAndAdd(ShapeKey::GradientFill | ShapeKey::Hyperlink)
-                )
-        })
-    };
+    let special = |k: &str| effect_index(k, picture).is_some();
     if !props.iter().any(|(k, _)| special(k.as_str())) {
         return Ok((format, None));
     }
@@ -301,6 +335,8 @@ impl Xlsx {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<(Commit, Path<'static>)> {
+        let unique = coalesce(props, false)?;
+        let props = unique.as_ref().unwrap_or(props);
         let (format, rest) = split_format(false, props, Operation::Add, limits)?;
         let spec = self.shape_spec(parent, rest.as_ref().unwrap_or(props), None)?;
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
@@ -338,6 +374,12 @@ impl Xlsx {
             ));
         };
         let picture = feature.kind == Kind::Picture;
+        let unique = if picture {
+            None
+        } else {
+            coalesce(props, false)?
+        };
+        let props = unique.as_ref().unwrap_or(props);
         let remaining = element
             .hyperlink
             .as_deref()

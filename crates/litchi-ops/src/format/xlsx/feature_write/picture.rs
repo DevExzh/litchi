@@ -30,7 +30,12 @@ pub(super) fn admit(
     operation: Operation,
     props: &Props<'_>,
 ) -> Result<Vec<(PictureKey, &'static str, Arg)>> {
-    let values = super::admit(&features::PICTURE_TABLE, operation, props)?;
+    let unique = super::drawing::coalesce(props, true)?;
+    let values = super::admit(
+        &features::PICTURE_TABLE,
+        operation,
+        unique.as_ref().unwrap_or(props),
+    )?;
     if values.iter().any(|(k, ..)| *k == PictureKey::Crop)
         && values.iter().any(|(k, ..)| k.side().is_some())
     {
