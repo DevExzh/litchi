@@ -33,6 +33,7 @@ src/chart/caption/rewrite.rs wire
 src/chart/caption/tests.rs test
 src/chart/caption/wire.rs wire
 src/chart/caption_graph.rs raw
+src/chart/caption_graph/tests.rs test
 src/chart/data.rs wire
 src/chart/data/read.rs lazy buffa_chart_data_generated
 src/chart/data/rewrite.rs raw
