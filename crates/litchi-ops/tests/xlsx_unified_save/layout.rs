@@ -475,3 +475,22 @@ fn formula_qualifiers_accept_only_reversible_case_changes() {
         }
     }
 }
+
+#[test]
+fn pagebreak_dispatches_to_the_requested_row() {
+    let book = create(FileFormat::Xlsx).unwrap();
+    let added = book
+        .add(
+            TAB,
+            litchi_ops::NewNode::wire("pagebreak").prop(Key::wire("row"), 20),
+        )
+        .unwrap();
+    let file = open_bytes_owner(added.file.to_bytes().unwrap(), false);
+    let row = file.get("/sheet[1]/rowbreak[1]").unwrap();
+    assert!(
+        row.view()
+            .format()
+            .unwrap()
+            .any(|p| p.key() == "row" && p.to_string() == "20")
+    );
+}
