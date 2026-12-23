@@ -373,13 +373,13 @@ fn split_markup(markup: String) -> Result<Vec<u8>> {
                 }
                 depth -= 1;
             },
-            Event::Text(t) if t.as_ref().iter().all(u8::is_ascii_whitespace) => {
+            Event::Text(t) if t.iter().all(u8::is_ascii_whitespace) => {
                 if depth != 1 && !(depth == 2 && in_cell) && paragraph.is_none() {
                     continue;
                 }
                 out.extend_from_slice(&markup.as_bytes()[copied..at]);
                 if paragraph.is_some() {
-                    for byte in t.as_ref() {
+                    for byte in t.iter() {
                         out.extend_from_slice(match byte {
                             b'\t' => b"&#9;".as_slice(),
                             b'\r' => b"&#13;",
