@@ -156,7 +156,7 @@ impl<'f> Nav<'f> {
                     position,
                     (row, column),
                     cell,
-                    self.file.has_runs(position),
+                    self.file.is_rich(position, row, cell)?,
                 ))
             },
             (Kind::Range, Select::Range(range)) => {
@@ -279,7 +279,11 @@ impl<'f> Navigate<'f> for Nav<'f> {
             (Item::Workbook, Kind::NamedRange) => self.named_range(step.select),
             (Item::Cell(cell), Kind::Run) => {
                 let sheet = parent.sheet_position();
-                let runs = self.file.runs(sheet, cell.at)?;
+                let runs = if cell.has_runs {
+                    self.file.indexed_runs(sheet, cell.at)?
+                } else {
+                    &[]
+                };
                 let index = match step.select {
                     Select::None => 0,
                     Select::Ordinal(n) => n.get(),

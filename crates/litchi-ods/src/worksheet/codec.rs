@@ -1393,7 +1393,8 @@ struct SheetLayout {
     protected: Option<bool>,
     print_ranges: Option<String>,
     column_layout: bool,
-    rich_text: bool,
+    /// Physical row and cell of each cell holding character spans, ascending.
+    rich_cells: Vec<(u32, u32)>,
     objects: Vec<Option<String>>,
     drawings: bool,
 }
@@ -1416,9 +1417,10 @@ impl LayoutIndex {
                 .is_ok()
     }
 
-    /// Whether a sheet contains character spans in cell paragraphs.
-    pub fn has_rich_text(&self, sheet: usize) -> bool {
-        self.sheets.get(sheet).is_some_and(|s| s.rich_text)
+    /// Physical row and cell positions of the cells whose paragraphs contain
+    /// character spans, in ascending order.
+    pub fn rich_cells(&self, sheet: usize) -> &[(u32, u32)] {
+        self.sheets.get(sheet).map_or(&[], |s| &s.rich_cells)
     }
 
     /// Whether a physical row run is collapsed or filtered.
@@ -1460,7 +1462,7 @@ impl LayoutIndex {
             protected,
             print_ranges: get(b"print-ranges"),
             column_layout: false,
-            rich_text: false,
+            rich_cells: Vec::new(),
             objects: Vec::new(),
             drawings: false,
         });
@@ -1597,9 +1599,14 @@ impl WorksheetHandler {
                 .current_cell
                 .as_ref()
                 .is_some_and(|c| c.paragraph_open && c.annotation_depth == 0 && c.note_depth == 0)
-            && let Some(sheet) = self.columns.layout.sheets.last_mut()
+            && let (Some(sheet), Some(row)) = (&self.current_sheet, &self.current_row)
+            && let Some(layout) = self.columns.layout.sheets.last_mut()
         {
-            sheet.rich_text = true;
+            // Both counts are bounded by the element limits of the parser.
+            let at = (sheet.rows.len() as u32, row.cells.len() as u32);
+            if layout.rich_cells.last() != Some(&at) {
+                layout.rich_cells.push(at);
+            }
         }
     }
 

@@ -46,7 +46,7 @@ enum State<'f> {
     Sheet(Box<SheetItems<'f>>),
     Cells {
         sheet: u32,
-        has_runs: bool,
+        index: &'f SheetIndex,
         rows: &'f Sheet,
         cells: CellIter<'f>,
     },
@@ -140,7 +140,7 @@ impl<'f> SheetItems<'f> {
                             self.sheet,
                             (entry.row, entry.column),
                             entry.cell(self.data),
-                            self.index.has_runs,
+                            self.index.is_rich(entry),
                         )));
                     }
                     self.advance();
@@ -250,7 +250,7 @@ impl<'f> Children<'f> {
                         file,
                         state: State::Cells {
                             sheet: position,
-                            has_runs: index.has_runs,
+                            index,
                             rows: sheet,
                             cells: CellIter::Slice(index.cells().iter()),
                         },
@@ -316,7 +316,7 @@ impl<'f> Children<'f> {
         Ok(Self {
             file,
             state: State::Cells {
-                has_runs: index.has_runs,
+                index,
                 sheet: parent.sheet_position(),
                 rows: parent.sheet()?,
                 cells: CellIter::Rect(index.cells_in(rect)),
@@ -348,7 +348,7 @@ impl<'f> Children<'f> {
                 Self {
                     file,
                     state: State::Cells {
-                        has_runs: index.has_runs,
+                        index,
                         sheet: parent.sheet_position(),
                         rows: parent.sheet()?,
                         cells: CellIter::Slice(index.row_cells(row.index).iter()),
@@ -437,7 +437,7 @@ impl<'f> Children<'f> {
             },
             State::Cells {
                 sheet,
-                has_runs,
+                index,
                 rows,
                 cells,
             } => Ok(cells.next().map(|entry| {
@@ -446,7 +446,7 @@ impl<'f> Children<'f> {
                     *sheet,
                     (entry.row, entry.column),
                     entry.cell(rows),
-                    *has_runs,
+                    index.is_rich(entry),
                 )
             })),
             State::Rows { sheet, rows } => Ok(rows

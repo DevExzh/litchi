@@ -55,8 +55,9 @@ pub(crate) struct Span {
 /// The content cells of one worksheet in row-major order.
 #[derive(Debug, Default)]
 pub(crate) struct SheetIndex {
-    /// The source-backed layout check runs once, even for row-by-row views.
-    pub(super) has_runs: bool,
+    /// Physical positions of the cells holding character spans. The
+    /// source-backed layout check runs once, even for row-by-row views.
+    rich: Box<[(u32, u32)]>,
     cells: Vec<Entry>,
     /// Each content row with the offset of its first cell in `cells`.
     rows: Vec<(u32, u32)>,
@@ -120,6 +121,16 @@ impl SheetIndex {
         columns.dedup();
         index.columns = columns;
         Ok(index)
+    }
+
+    /// Whether `entry` holds character spans. Building the run index of the
+    /// workbook is costly, so plain cells must not ask for it.
+    pub(super) fn is_rich(&self, entry: &Entry) -> bool {
+        !self.rich.is_empty()
+            && self
+                .rich
+                .binary_search(&(entry.physical_row, entry.physical_cell))
+                .is_ok()
     }
 
     /// Every content cell, row-major.
@@ -342,7 +353,7 @@ impl Cache {
         };
         slot.get_or_init(|| {
             let mut index = SheetIndex::build(sheet)?;
-            index.has_runs = file.has_runs(position as u32);
+            index.rich = file.rich_cells(position as u32).into();
             Ok(index)
         })
         .as_ref()

@@ -1,6 +1,7 @@
 //! Rich cell children. Only cells containing spans have run nodes.
 
 use litchi_core::{Position, selector::Path};
+use litchi_ods::Cell;
 pub(super) use litchi_ods::advanced::sheet_features::runs::Run;
 use litchi_ods::advanced::sheet_features::runs::{Change, Index, Property as P};
 
@@ -21,8 +22,36 @@ use crate::{
 impl Ods {
     #[inline(never)]
     pub(super) fn has_runs(&self, sheet: u32) -> bool {
+        !self.rich_cells(sheet).is_empty()
+    }
+
+    pub(super) fn rich_cells(&self, sheet: u32) -> &[(u32, u32)] {
         self.layout_index()
-            .is_some_and(|idx| idx.has_rich_text(sheet as usize))
+            .map_or(&[], |index| index.rich_cells(sheet as usize))
+    }
+
+    /// Whether the stored `cell` of logical row `row` holds character spans.
+    pub(super) fn is_rich(&self, sheet: u32, row: u32, cell: Option<&Cell>) -> Result<bool> {
+        let rich = self.rich_cells(sheet);
+        let (Some(cell), false) = (cell, rich.is_empty()) else {
+            return Ok(false);
+        };
+        let physical = node::row_ends(self, sheet)?.physical(row as usize);
+        let start = rich.partition_point(|&(r, _)| (r as usize) < physical);
+        let row = self
+            .worksheets()?
+            .get(sheet as usize)
+            .and_then(|s| s.rows.get(physical));
+        Ok(row.is_some_and(|row| {
+            rich[start..]
+                .iter()
+                .take_while(|&&(r, _)| r as usize == physical)
+                .any(|&(_, c)| {
+                    row.cells
+                        .get(c as usize)
+                        .is_some_and(|c| std::ptr::eq(c, cell))
+                })
+        }))
     }
 
     pub(super) fn runs(&self, sheet: u32, at: (u32, u32)) -> Result<&[Run]> {
