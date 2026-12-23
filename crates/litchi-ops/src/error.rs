@@ -809,8 +809,9 @@ impl Error {
     /// Reclassifies a leaf error that the caller's own argument caused,
     /// keeping its typed leaf and message: [`Code::InvalidArgument`] for
     /// input that does not parse, [`Code::InvalidValue`] for an authored property,
-    /// [`Code::DuplicateName`] for a conflicting authored name, and
-    /// [`Code::OutOfRange`] for a position outside its collection, and
+    /// [`Code::DuplicateName`] for a conflicting authored name,
+    /// [`Code::OutOfRange`] for a position outside its collection,
+    /// [`Code::UnsupportedProperty`] for an inapplicable assignment, and
     /// [`Code::UnsupportedCapability`] for a write the leaf refuses on a document
     /// it already parsed (ODS). A leaf crate reports such input with the same
     /// error it reports for malformed file content, so only the call site that
@@ -830,6 +831,7 @@ impl Error {
                 | Code::InvalidValue
                 | Code::OutOfRange
                 | Code::DuplicateName
+                | Code::UnsupportedProperty
                 | Code::UnsupportedCapability
         ));
         self.0.code = code;
@@ -3023,6 +3025,8 @@ impl Classify for litchi_rtf::Error {
 impl Classify for litchi_rtf::edit::Error {
     fn classify(&self) -> Class {
         match self {
+            Self::Update { source, .. } => source.classify(),
+            Self::PictureCrop { .. } => Class::of(Code::UnsupportedProperty),
             Self::Refused(refusal) => refusal.kind().classify(),
             // The input bound is the source limit of `OpenOptions::rtf_options`.
             Self::InputTooLarge { limit, .. } if *limit != usize::MAX => {

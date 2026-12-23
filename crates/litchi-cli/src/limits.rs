@@ -59,12 +59,23 @@ pub(crate) fn install(
     Ok(())
 }
 
-/// Open `path` under the limits of this run.
+/// Open `path` under the limits of this run, for a command that saves once.
 pub(crate) fn open(path: impl AsRef<Path>) -> Result<File> {
-    match LIMITS.get() {
-        Some(limits) => litchi_ops::open_with(path, &limits.open),
-        None => litchi_ops::open(path),
-    }
+    let path = path.as_ref();
+    litchi_ops::open_with(path, &open_options().for_one_shot(path))
+}
+
+/// Open `path` for a command that saves several times. An earlier save may
+/// replace `path` itself, so the file keeps what later saves need.
+pub(crate) fn open_for_saves(path: impl AsRef<Path>) -> Result<File> {
+    litchi_ops::open_with(path, &open_options())
+}
+
+fn open_options() -> OpenOptions {
+    LIMITS
+        .get()
+        .map(|limits| limits.open.clone())
+        .unwrap_or_default()
 }
 
 /// The save options of this run: the defaults, with the XML attribute bound

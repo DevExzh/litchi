@@ -50,28 +50,29 @@ pub(crate) fn find_replace(
         let sheets = file.worksheets()?;
         surface::each_target(Nav::new(file), target, |node: Node<'_>| {
             let sheet = node.sheet_position();
-            let area =
-                match node.item() {
-                    Item::Workbook => {
-                        scopes.extend((0..sheets.len()).filter_map(|sheet| {
+            let area = match node.item() {
+                Item::Workbook => {
+                    scopes.extend(
+                        (0..sheets.len()).filter_map(|sheet| {
                             u32::try_from(sheet).ok().map(|sheet| (sheet, ALL))
-                        }));
-                        return Ok(());
-                    },
-                    Item::Sheet(_) => ALL,
-                    Item::Cell(cell) => (cell.at.0, cell.at.1, cell.at.0, cell.at.1),
-                    Item::Range(range) => range.rect,
-                    Item::Merge(merge) => merge.rect,
-                    Item::Row(row) => (row.index, 0, row.index, LAST_COLUMN),
-                    Item::Column(column) => (0, column.index, LAST_ROW, column.index),
-                    Item::NamedRange(_) | Item::Comment(_) | Item::Feature(_) => {
-                        return Err(Error::new(
-                            Code::UnsupportedCapability,
-                            "find searches the workbook, sheets, cells, ranges, rows and columns",
-                        )
-                        .with_property_wire(crate::find::FIND));
-                    },
-                };
+                        }),
+                    );
+                    return Ok(());
+                },
+                Item::Sheet(_) => ALL,
+                Item::Cell(cell) => (cell.at.0, cell.at.1, cell.at.0, cell.at.1),
+                Item::Range(range) => range.rect,
+                Item::Merge(merge) => merge.rect,
+                Item::Row(row) => (row.index, 0, row.index, LAST_COLUMN),
+                Item::Column(column) => (0, column.index, LAST_ROW, column.index),
+                Item::Run { .. } | Item::NamedRange(_) | Item::Comment(_) | Item::Feature(_) => {
+                    return Err(Error::new(
+                        Code::UnsupportedCapability,
+                        "find searches the workbook, sheets, cells, ranges, rows and columns",
+                    )
+                    .with_property_wire(crate::find::FIND));
+                },
+            };
             scopes.push((sheet, area));
             Ok(())
         })?;

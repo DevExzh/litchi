@@ -9,6 +9,7 @@ pub mod cross_slide_copy;
 mod deferred;
 mod durable;
 mod insertion;
+mod retained;
 mod shape_batch;
 pub mod svg;
 mod topology;

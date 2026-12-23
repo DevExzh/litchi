@@ -107,6 +107,12 @@ fn main() -> litchi::Result<()> {
 sections, styles, comments, hyperlinks and the other elements each format
 supports.
 
+On RTF paragraphs, `style` selects an existing paragraph style by name or
+number. Direct formatting is preserved. The Heading, Title and Subtitle styles
+Word normally writes cannot be applied yet because they use separate fonts
+for different scripts. With `--unsupported warn`, the CLI skips a style it
+cannot apply and keeps the other supported edits in the command.
+
 On DOCX paragraphs, `markRPr.bold`, `markRPr.size` and the other `markRPr.*`
 keys format the paragraph mark independently of the text runs. Use `tabs` to
 replace the direct tab stops. It accepts comma-separated positions in twips

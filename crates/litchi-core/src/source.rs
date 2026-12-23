@@ -193,6 +193,16 @@ pub trait ReadAt: Send + Sync {
     /// Returns the error reported by the underlying adapter.
     fn read_at(&self, offset: u64, output: &mut [u8]) -> io::Result<usize>;
 
+    /// Try a bounded file-to-file copy from byte zero. A false result leaves
+    /// the destination untouched so callers can fall back to positional reads.
+    ///
+    /// # Errors
+    /// Returns an I/O error if the copy fails. Discard any partial output.
+    #[doc(hidden)]
+    fn try_copy_file(&self, _length: u64, _to: &mut std::fs::File) -> io::Result<bool> {
+        Ok(false)
+    }
+
     /// Fills `output` or returns `UnexpectedEof` without panicking.
     ///
     /// # Errors
