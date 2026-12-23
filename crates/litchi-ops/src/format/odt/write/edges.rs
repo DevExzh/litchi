@@ -1,4 +1,5 @@
 //! Word paragraph borders carry their padding in whole points after the colour.
+use super::paragraph::matches_any;
 use super::{
     Coerced, Length, ParagraphPropertyUpdate, Result, length_text_of, required, text_of, wrong,
 };
@@ -89,42 +90,41 @@ pub(super) fn set(
 }
 
 fn border(raw: &str, key: &'static str) -> Result<String> {
-    if raw.eq_ignore_ascii_case("none") || raw.eq_ignore_ascii_case("nil") {
+    if matches_any(raw, "none nil") {
         return Ok("none".to_owned());
     }
     let bad = || wrong(key);
-    let (kind, width, color) = if raw.contains(';') || !raw.contains(char::is_whitespace) {
-        let mut parts = raw.split(';').map(str::trim);
-        let triple = (
-            parts.next().ok_or_else(bad)?,
-            parts.next().unwrap_or(""),
-            parts.next().unwrap_or(""),
-        );
-        if parts.next().is_some() {
-            return Err(bad());
-        }
-        triple
-    } else {
-        let mut parts = raw.split_ascii_whitespace();
-        let width = parts.next().ok_or_else(bad)?;
-        let kind = parts.next().ok_or_else(bad)?;
-        let color = parts.next().unwrap_or("");
-        if parts.next().is_some() {
-            return Err(bad());
-        }
-        (kind, width, color)
-    };
-    let kind = kind.to_ascii_lowercase();
-    let style = match kind.as_str() {
-        "single" | "thin" | "thick" | "medium" => "solid",
-        "double" | "dashed" | "dotted" | "outset" | "inset" => &kind,
-        _ => {
-            let other = "dotdash dotdotdash triple thinthicksmallgap thickthinsmallgap thinthickthinsmallgap thinthickmediumgap thickthinmediumgap thinthickthinmediumgap thinthicklargegap thickthinlargegap thinthickthinlargegap wave doublewave dashsmallgap dashdotstroked threedemboss threedengrave wavy wavydouble wavyheavy 3demboss 3dengrave";
-            if !other.split_ascii_whitespace().any(|k| k == kind) {
+    let (kind, width, color) =
+        if raw.contains(';') || !raw.as_bytes().iter().any(u8::is_ascii_whitespace) {
+            let mut parts = raw.split(';').map(str::trim);
+            let triple = (
+                parts.next().ok_or_else(bad)?,
+                parts.next().unwrap_or(""),
+                parts.next().unwrap_or(""),
+            );
+            if parts.next().is_some() {
                 return Err(bad());
             }
-            ""
-        },
+            triple
+        } else {
+            let mut parts = raw.split_ascii_whitespace();
+            let width = parts.next().ok_or_else(bad)?;
+            let kind = parts.next().ok_or_else(bad)?;
+            let color = parts.next().unwrap_or("");
+            if parts.next().is_some() {
+                return Err(bad());
+            }
+            (kind, width, color)
+        };
+    let other = "dotdash dotdotdash triple thinthicksmallgap thickthinsmallgap thinthickthinsmallgap thinthickmediumgap thickthinmediumgap thinthickthinmediumgap thinthicklargegap thickthinlargegap thinthickthinlargegap wave doublewave dashsmallgap dashdotstroked threedemboss threedengrave wavy wavydouble wavyheavy 3demboss 3dengrave";
+    let style = if matches_any(kind, "single thin thick medium") {
+        "solid"
+    } else if matches_any(kind, "double dashed dotted outset inset") {
+        kind
+    } else if matches_any(kind, other) {
+        ""
+    } else {
+        return Err(bad());
     };
     let size = if width.is_empty() {
         4.0
@@ -146,7 +146,11 @@ fn border(raw: &str, key: &'static str) -> Result<String> {
         return Err(super::paragraph::unavailable(key));
     }
     let hex = color.strip_prefix('#').unwrap_or(color);
-    Ok(format!("{}pt {style} #{hex}", size / 8.0))
+    Ok(format!(
+        "{}pt {} #{hex}",
+        size / 8.0,
+        style.to_ascii_lowercase()
+    ))
 }
 
 pub(in crate::format::odt) fn conflicting(p: &ParagraphProperties<'_>, index: usize) -> bool {

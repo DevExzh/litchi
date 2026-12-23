@@ -59,12 +59,7 @@ type CellText = (litchi_odt::body::TextPropertyUpdate, Option<TextAlign>);
 /// absent properties in a step, or serializing a map.
 #[derive(Default)]
 pub(crate) struct Groups<'a> {
-    style: StyleGroups<'a>,
     cell: Option<Option<Box<CellText>>>,
-}
-
-#[derive(Default)]
-struct StyleGroups<'a> {
     paragraph: Option<&'a ParagraphProperties<'static>>,
     text: Option<&'a TextProperties<'static>>,
     numbering: Option<Option<litchi_odt::body::Numbering>>,
@@ -201,7 +196,7 @@ impl<'a> Props<'a> {
     pub(crate) fn get(&mut self, index: usize, groups: &mut Groups<'a>) -> Option<Value<'a>> {
         match self {
             Self::Body(kind @ (Kind::Paragraph | Kind::Heading | Kind::Run), leaf) => {
-                styled_value(*kind, leaf, index, &mut groups.style)
+                styled_value(*kind, leaf, index, groups)
             },
             Self::Table(odt, leaf) if index == 7 => super::parts::column_widths(odt, *leaf),
             Self::Table(_, leaf) => body_value(Kind::Table, *leaf, index),
@@ -329,7 +324,7 @@ fn styled_value<'a>(
     kind: Kind,
     leaf: &mut LeafNodeRef<'a>,
     index: usize,
-    groups: &mut StyleGroups<'a>,
+    groups: &mut Groups<'a>,
 ) -> Option<Value<'a>> {
     let slot = match (kind, index) {
         (_, 0) => return leaf.node.text().ok().map(Value::Text),
@@ -373,7 +368,7 @@ fn styled_value<'a>(
 /// The compound query already knows the kind and property indexes. Keep
 /// its leaf and requested groups together, without building a Format.
 #[derive(Default)]
-pub(crate) struct StyledProperties<'a>(Option<(LeafNodeRef<'a>, StyleGroups<'a>)>);
+pub(crate) struct StyledProperties<'a>(Option<(LeafNodeRef<'a>, Groups<'a>)>);
 
 impl<'a> StyledProperties<'a> {
     pub(super) fn conflicting(&self, index: usize) -> bool {
@@ -388,7 +383,7 @@ impl<'a> StyledProperties<'a> {
     pub(super) fn get(&mut self, node: &Node<'a>, index: usize) -> Option<Value<'a>> {
         let (leaf, groups) = match &mut self.0 {
             Some(pair) => pair,
-            slot => slot.insert((LeafNodeRef::new(node.leaf()?), StyleGroups::default())),
+            slot => slot.insert((LeafNodeRef::new(node.leaf()?), Groups::default())),
         };
         styled_value(node.kind, leaf, index, groups)
     }

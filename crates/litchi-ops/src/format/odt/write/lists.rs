@@ -1,4 +1,5 @@
 //! Decode the entire list request against one original paragraph.
+use super::paragraph::matches_any;
 use super::{Code, Node, Props, Result, add_int, coerce_text, find_prop, refusal, wrong};
 use crate::node::Value;
 use litchi_odt::body::Numbering;
@@ -74,27 +75,31 @@ pub(super) fn request(
     }
     if let Some(v) = kind {
         let raw = coerce_text(v, "listStyle")?.unwrap_or_else(|| "none".to_owned());
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "none" | "clear" | "remove" => {
-                if depth.is_some() || first.is_some() {
-                    return Err(unsupported(if first.is_some() {
-                        "start"
-                    } else {
-                        "numLevel"
-                    }));
-                }
-                if restricted {
-                    return Err(unsupported(supplied));
-                }
-                return Ok(leaf
-                    .is_some_and(|p| p.is_numbered())
-                    .then_some(Numbering::None));
-            },
-            "bullet" | "ul" | "unordered" => bullet = true,
-            "ordered" | "ol" | "numbered" | "decimal" => bullet = false,
-            "upperletter" | "lowerletter" | "roman" | "lowerroman" | "upperroman" | "alpha"
-            | "loweralpha" | "upperalpha" => return Err(unsupported("listStyle")),
-            _ => return Err(wrong("listStyle")),
+        let name = raw.trim();
+        if matches_any(name, "none clear remove") {
+            if depth.is_some() || first.is_some() {
+                return Err(unsupported(if first.is_some() {
+                    "start"
+                } else {
+                    "numLevel"
+                }));
+            }
+            if restricted {
+                return Err(unsupported(supplied));
+            }
+            return Ok(leaf
+                .is_some_and(|p| p.is_numbered())
+                .then_some(Numbering::None));
+        }
+        bullet = matches_any(name, "bullet ul unordered");
+        if !bullet && !matches_any(name, "ordered ol numbered decimal") {
+            if matches_any(
+                name,
+                "upperLetter lowerLetter roman lowerRoman upperRoman alpha lowerAlpha upperAlpha",
+            ) {
+                return Err(unsupported("listStyle"));
+            }
+            return Err(wrong("listStyle"));
         }
     }
     if bullet && first.is_some() {

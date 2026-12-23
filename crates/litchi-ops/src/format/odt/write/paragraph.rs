@@ -1,6 +1,13 @@
 //! Check aliases and compound assignments before comparing individual values.
 use super::{Code, Kind, PropValue, Props, Result, refusal, spec};
 
+#[inline(never)]
+pub(super) fn matches_any(name: &str, names: &str) -> bool {
+    names
+        .split_ascii_whitespace()
+        .any(|s| s.eq_ignore_ascii_case(name))
+}
+
 pub(super) fn spelling(name: &str) -> &str {
     if name.eq_ignore_ascii_case("tabstops") {
         "tabs"
@@ -32,10 +39,7 @@ pub(super) fn check(seen: &mut u64, index: usize, v: &PropValue<'_>, supplied: &
 
 #[cold]
 pub(super) fn unsupported(name: &str) -> crate::Error {
-    if matches!(
-        name.to_ascii_lowercase().as_str(),
-        "spacebeforeauto" | "spaceafterauto"
-    ) {
+    if matches_any(name, "spaceBeforeAuto spaceAfterAuto") {
         refusal(
             Code::UnsupportedProperty,
             "automatic before and after spacing have no ODF paragraph equivalent",
