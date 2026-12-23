@@ -11,6 +11,8 @@ use litchi_odraw::{
 };
 
 const ONE: i32 = 65536;
+// [MS-ODRAW] 2.3.4.15 associates wzTooltip with the shape's hyperlink.
+const TOOLTIP: u16 = 0x038d;
 const BUTTON: u16 = 0x03bf;
 type Changes = Vec<(u16, Option<Property>)>;
 
@@ -51,9 +53,17 @@ impl Edit {
         let current = PictureFormat::read(object, &defaults, &self.base.raw_record_limits()?);
         let edits = changes(object, &current, &defaults, change, format)?;
         if !edits.is_empty() {
-            block
+            if block
                 .anchor_offset(object.obj.ok_or_else(unsupported)?.1, Some(object.shape_id))
-                .ok_or_else(unsupported)?;
+                .is_none()
+            {
+                // An absent link or crop can be cleared even on a preview.
+                // Delegate the remaining properties to the ordinary drawing editor.
+                if edits.iter().all(|(id, _)| matches!(id, 4 | 0x380 | 0x381)) {
+                    return self.set_drawing(sheet, true, index, change);
+                }
+                return Err(unsupported());
+            }
             let (start, end, bytes) = rewrite(&block.ds, object, &edits)?;
             if bytes != block.ds[start..end] {
                 self.step()?;
@@ -105,20 +115,26 @@ fn changes(
     if !edits.is_empty() && (l + r >= i64::from(ONE) || t + b >= i64::from(ONE)) {
         return Err(refused(
             RefusalKind::InvalidValue,
-            "opposite crop edges must leave visible image area",
+            "opposite crop edges must leave some of the picture visible",
         ));
     }
     if let Some(link) = &format.hyperlink {
         let id = Id::Hyperlink.raw();
         let clear = link.is_empty();
-        if clear && object.prop(id).is_some() {
-            edits.push((id, None));
-        } else if !clear
-            && (current.hyperlink.as_ref() != Some(link)
-                || object.props.iter().filter(|p| p.id == id).any(|p| {
-                    p.complex.as_deref() != object.prop(id).and_then(|v| v.complex.as_deref())
-                }))
+        if clear {
+            for field in [id, TOOLTIP] {
+                if object.prop(field).is_some() {
+                    edits.push((field, None));
+                }
+            }
+        } else if current.hyperlink.as_ref() != Some(link)
+            || object
+                .props
+                .iter()
+                .filter(|p| p.id == id)
+                .any(|p| p.complex.as_deref() != object.prop(id).and_then(|v| v.complex.as_deref()))
         {
+            PictureFormat::validate_hyperlink(link)?;
             let bytes = encode::hyperlink(&encode::HyperlinkSpec {
                 area: Area::cell(0, 0),
                 url: Some(link.clone()),

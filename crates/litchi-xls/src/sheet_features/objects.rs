@@ -866,6 +866,14 @@ impl Edit {
                 break;
             }
             let next = grow(stop as u32)? as usize;
+            // Other drawing operations require an uncontinued object. Keep
+            // existing continuations editable without introducing new ones.
+            if index == first + 1 && next - cursor > 8224 {
+                return Err(refused(
+                    RefusalKind::UnsupportedProperty,
+                    "the picture properties would require a continued drawing record",
+                ));
+            }
             let mut chunks = ds[cursor..next].chunks(8224);
             out.extend(stream::record(
                 MSO_DRAWING,
