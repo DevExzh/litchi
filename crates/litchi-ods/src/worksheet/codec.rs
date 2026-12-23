@@ -60,7 +60,6 @@ struct Attributes {
     default_cell_style_name: Option<String>,
     value: CellValue,
     degraded: Option<u16>,
-    string_value: Option<String>,
     formula: Option<String>,
     range_source: Option<CellRange>,
     rows_repeated: usize,
@@ -81,7 +80,6 @@ impl Default for Attributes {
             default_cell_style_name: None,
             value: CellValue::Empty,
             degraded: None,
-            string_value: None,
             formula: None,
             range_source: None,
             rows_repeated: 1,
@@ -209,7 +207,7 @@ impl Attributes {
                 }
             } else if namespace == OFFICE_NAMESPACE.as_bytes() {
                 match local {
-                    b"string-value" => result.string_value = Some(value.into_owned()),
+                    b"string-value" => lexical.string_value = Some(value),
                     b"value-type" => lexical.value_type = Some(value),
                     b"value" => lexical.value = Some(value),
                     b"date-value" => lexical.date_value = Some(value),
@@ -229,8 +227,7 @@ impl Attributes {
         // A set of the displayed text must also fix a stale string-value.
         let mut text = text;
         let value = match self.value {
-            CellValue::Text(_) | CellValue::Empty if self.string_value.is_some() => {
-                let value = self.string_value.unwrap_or_default();
+            CellValue::Text(value) if !value.is_empty() => {
                 if text.is_empty() {
                     text.clone_from(&value);
                 }
@@ -271,6 +268,7 @@ impl Attributes {
 #[derive(Default)]
 struct ValueAttributes<'a> {
     value_type: Option<Cow<'a, str>>,
+    string_value: Option<Cow<'a, str>>,
     value: Option<Cow<'a, str>>,
     date_value: Option<Cow<'a, str>>,
     time_value: Option<Cow<'a, str>>,
@@ -290,8 +288,10 @@ impl ValueAttributes<'_> {
         };
         let value_type = self.value_type.as_deref();
         let value = match value_type {
-            None => CellValue::Empty,
-            Some("string") => CellValue::Text(String::new()),
+            None if self.string_value.is_none() => CellValue::Empty,
+            None | Some("string") => {
+                CellValue::Text(self.string_value.unwrap_or_default().into_owned())
+            },
             Some(kind @ ("float" | "double" | "decimal")) => {
                 match finite_float(self.value.as_deref()) {
                     Some(value) => CellValue::Number(value),
@@ -564,15 +564,32 @@ impl OpenCell {
                 "ODS cell text exceeds the worksheet text safety limit".to_string(),
             ));
         }
+        // A short initial fragment is often followed by inline controls.
+        // Reserve enough for the rest of a small cell on its first allocation.
+        let extra = if self.text.capacity() == 0 {
+            extra.max(16)
+        } else {
+            extra
+        };
         self.text
             .try_reserve(extra)
             .map_err(|_| Error::InvalidFormat("ODS cell text allocation failed".to_string()))
     }
 
-    fn append_characters(&mut self, value: &str) -> Result<()> {
+    // Both readers consume UTF-8 XML. Collapsing raw whitespace already
+    // handles CR and CRLF, so no separate line-ending pass is needed.
+    fn append_data(&mut self, raw: &[u8]) -> Result<()> {
         if self.paragraph_open && self.annotation_depth == 0 && self.note_depth == 0 {
-            self.reserve(value.len())?;
-            self.whitespace.push(&mut self.text, value);
+            self.reserve(raw.len())?;
+            if let [byte @ b'!'..=b'~'] = raw {
+                self.text.push(char::from(*byte));
+                self.whitespace = Whitespace::Content;
+            } else {
+                let value = std::str::from_utf8(raw).map_err(|error| {
+                    Error::InvalidFormat(format!("invalid ODS cell text: {error}"))
+                })?;
+                self.whitespace.push(&mut self.text, value);
+            }
         }
         Ok(())
     }
@@ -594,7 +611,7 @@ impl OpenCell {
             return Ok(());
         }
         let mut encoded = [0_u8; 4];
-        self.append_characters(character.encode_utf8(&mut encoded))
+        self.append_data(character.encode_utf8(&mut encoded).as_bytes())
     }
 
     fn end_text(&mut self, local: &[u8]) -> Result<()> {
@@ -1014,18 +1031,12 @@ fn parse_impl(
             },
             Event::Text(text) => {
                 if let Some(cell) = current_cell.as_mut() {
-                    let value = text.xml_content(XmlVersion::Explicit1_0).map_err(|error| {
-                        Error::InvalidFormat(format!("invalid ODS cell text: {error}"))
-                    })?;
-                    cell.append_characters(&value)?;
+                    cell.append_data(text.as_ref())?;
                 }
             },
             Event::CData(text) => {
                 if let Some(cell) = current_cell.as_mut() {
-                    let value = text.decode().map_err(|error| {
-                        Error::InvalidFormat(format!("invalid ODS cell text: {error}"))
-                    })?;
-                    cell.append_characters(&value)?;
+                    cell.append_data(text.as_ref())?;
                 }
             },
             Event::GeneralRef(reference) => {
@@ -2000,18 +2011,12 @@ impl WorksheetHandler {
             },
             Event::Text(text) => {
                 if let Some(cell) = self.current_cell.as_mut() {
-                    let value = text.xml_content(XmlVersion::Explicit1_0).map_err(|error| {
-                        Error::InvalidFormat(format!("invalid ODS cell text: {error}"))
-                    })?;
-                    cell.append_characters(&value)?;
+                    cell.append_data(text.as_ref())?;
                 }
             },
             Event::CData(text) => {
                 if let Some(cell) = self.current_cell.as_mut() {
-                    let value = text.decode().map_err(|error| {
-                        Error::InvalidFormat(format!("invalid ODS cell text: {error}"))
-                    })?;
-                    cell.append_characters(&value)?;
+                    cell.append_data(text.as_ref())?;
                 }
             },
             Event::GeneralRef(reference) => {

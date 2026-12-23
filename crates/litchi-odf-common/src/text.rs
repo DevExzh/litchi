@@ -25,14 +25,8 @@ impl Whitespace {
     /// Append raw character data. Only XML whitespace collapses, so a
     /// non-breaking space remains part of the surrounding word.
     pub fn push(&mut self, out: &mut String, value: &str) {
-        match value.as_bytes() {
-            [] => return,
-            [b'!'..=u8::MAX] => {
-                out.push_str(value);
-                *self = Self::Content;
-                return;
-            },
-            _ => {},
+        if value.is_empty() {
+            return;
         }
         let initial = out.len();
         let mut start = 0;
