@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- ODS and FODS users can read, add, and format cell text runs and edit sheet autofilter ranges. Dumps warn when they omit run formatting.
+- ODS and FODS users can read, add, and format cell text runs across scripts, remove rich-text cells, and edit sheet autofilter ranges. Dumps warn when they omit run formatting.
 - ODS users can edit embedded chart titles across scripts, legends, axes, gridlines and bar spacing. Dumps warn when a sheet contains charts.
 - DOCX users can add and edit shapes and text boxes in body paragraphs, including single shapes Word wraps in alternate content. Text edits keep soft breaks and formatting. Edits update the VML fallback or remove the legacy shape when necessary, including when moving a line. Only shapes with a text box story now count toward `/body/textbox[N]`, so saved paths may shift.
 - Find and replace text in Pages, Numbers and Keynote, including shapes and text boxes. Match case or whole words and undo all replacements in one step.
