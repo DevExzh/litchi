@@ -261,6 +261,13 @@ impl Run {
             return true;
         }
         let BodyPlan { id, range, staged } = plan;
+        if plan.operations() == 0
+            && (!self.styles.is_empty()
+                || self.touched.contains_key(&range.start)
+                || self.formatting == Some(*id))
+        {
+            return true;
+        }
         if self.has_appends() {
             return self.appended.contains_key(&NodeId::BODY)
                 || self.appended.contains_key(id)
@@ -332,6 +339,10 @@ impl Run {
                 return Ok(changed);
             },
         };
+        if plan.operations() == 0 {
+            self.first_index.get_or_insert(index);
+            return Ok(false);
+        }
         let operations = self.operations.saturating_add(plan.operations());
         bound(
             LimitKind::Operations,

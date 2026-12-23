@@ -323,6 +323,7 @@ fn check_style(body: litchi_odt::body::Body<'_>, name: &str, kind: Kind) -> Resu
 /// Translate one set call's properties for a node of `kind`.
 fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) -> Result<Staged> {
     let mut staged = Staged::default();
+    let mut seen = 0_u64;
     let specs = spec::SPEC.elements[kind as usize].props;
     for (key, value) in props.iter() {
         let name = key.as_str();
@@ -344,6 +345,22 @@ fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) ->
             );
         }
         let key = spec.name;
+        if matches!(kind, Kind::Run | Kind::Paragraph | Kind::Heading) {
+            let bit = 1_u64 << index;
+            if seen & bit != 0 {
+                return Err(refusal(Code::UnsupportedProperty, "repeated ODT property")
+                    .with_property_wire(name));
+            }
+            seen |= bit;
+            if let Some(offset) = formatting::script_slot(kind, index) {
+                formatting::script(offset, name, value, &mut staged.text_properties)?;
+                continue;
+            }
+            if key == "font" && find_prop(props, "font.latin").is_some() {
+                required(text_of(coerce(value, spec.ty, key)?, key)?, key)?;
+                continue;
+            }
+        }
         let coerced = coerce(value, spec.ty, key)?;
         if spec::table_key(kind, index).is_some() || (kind == Kind::Table && index >= 8) {
             staged
@@ -581,6 +598,9 @@ pub(crate) fn set_with_limits<'p, 'v>(
             ));
         };
         let staged = translate(node.element_kind(), &props, body)?;
+        if formatting::unchanged(node, &props, &staged)? {
+            continue;
+        }
         operations = operations.saturating_add(staged.operations());
         staged_bytes = staged_bytes.saturating_add(staged.bytes());
         bound(LimitKind::Operations, operations, limits.max_operations())?;
@@ -1653,7 +1673,10 @@ pub(crate) fn plan(
     let (Some(id), Some(leaf)) = (node.id(), node.leaf()) else {
         return Ok(None);
     };
-    let staged = translate(node.element_kind(), props, file.body()?)?;
+    let mut staged = translate(node.element_kind(), props, file.body()?)?;
+    if formatting::unchanged(&node, props, &staged)? {
+        staged.text_properties = TextPropertyUpdate::default();
+    }
     // Table styles and widths can depend on the preceding edit.
     if leaf.kind() == LeafKind::Table
         && (staged.table.is_some() || find_prop(props, "style").is_some())

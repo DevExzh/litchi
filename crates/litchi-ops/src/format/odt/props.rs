@@ -62,7 +62,7 @@ type CellText = (litchi_odt::body::TextPropertyUpdate, Option<TextAlign>);
 #[derive(Default)]
 pub(crate) struct Groups<'a> {
     paragraph: Option<ParagraphProperties<'a>>,
-    text: Option<TextProperties<'a>>,
+    pub(super) text: Option<TextProperties<'a>>,
     cell: Option<Option<Box<CellText>>>,
 }
 
@@ -322,8 +322,11 @@ fn styled_value<'a>(
     let slot = match (kind, index) {
         (_, 0) => return leaf.node.text().ok().map(Value::Text),
         (_, 1) => return text(leaf.common_name()),
-        (Kind::Heading, 26) => return int(leaf.node.attribute(Attribute::OutlineLevel)),
-        (Kind::Run, 2..=13) => index - 2,
+        (Kind::Heading, i) if i == super::spec::PARAGRAPH_PROPS.len() => {
+            return int(leaf.node.attribute(Attribute::OutlineLevel));
+        },
+        (Kind::Run, 2..) => index - 2,
+        (Kind::Paragraph | Kind::Heading, 26..) => index - 14,
         (Kind::Paragraph | Kind::Heading, 12..=23) => index - 12,
         (Kind::Paragraph | Kind::Heading, 2..=11 | 24..=25) => {
             let style = leaf.effective()?;
@@ -341,6 +344,17 @@ fn styled_value<'a>(
         9 => properties.subscript().map(Value::Bool),
         10 => properties.caps().map(Value::Bool),
         11 => properties.small_caps().map(Value::Bool),
+        12 => character(properties, 6),
+        13 | 14 => {
+            properties.script_fonts()[slot - 13].map(|s| Value::Text(Cow::Owned(s.to_owned())))
+        },
+        15 => properties.complex_bold().map(Value::Bool),
+        16 => properties.complex_italic().map(Value::Bool),
+        17 => typed_length(properties.complex_size(), font_size),
+        18..=20 => properties
+            .language(slot - 18)
+            .map(|s| Value::Text(Cow::Owned(s))),
+        21 => typed_length(properties.letter_spacing(), length),
         _ => character(properties, slot),
     }
 }

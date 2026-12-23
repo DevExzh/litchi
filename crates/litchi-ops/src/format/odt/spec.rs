@@ -354,6 +354,16 @@ pub(crate) static HEADING_PROPS: &[PropSpec] = &{
         run[13],
         create("keepLines", ValueType::Bool),
         create("widowControl", ValueType::Bool),
+        run[14],
+        run[15],
+        run[16],
+        run[17],
+        run[18],
+        run[19],
+        run[20],
+        run[21],
+        run[22],
+        run[23],
         create("level", ValueType::Int),
     ]
 };

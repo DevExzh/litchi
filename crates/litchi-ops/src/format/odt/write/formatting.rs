@@ -62,3 +62,106 @@ pub(super) fn set(
     }
     Ok(())
 }
+
+pub(super) fn script_slot(kind: Kind, index: usize) -> Option<usize> {
+    let base = match kind {
+        Kind::Run => 14,
+        Kind::Paragraph | Kind::Heading if index < spec::PARAGRAPH_PROPS.len() => 26,
+        _ => return None,
+    };
+    index.checked_sub(base)
+}
+
+pub(super) fn script(
+    offset: usize,
+    supplied: &str,
+    value: &super::PropValue<'_>,
+    text: &mut TextPropertyUpdate,
+) -> Result<()> {
+    let property = &spec::RUN_PROPS[14 + offset];
+    let key = property.name;
+    let value =
+        super::coerce(value, property.ty, key).map_err(|e| e.with_property_wire(supplied))?;
+    let unsupported = || {
+        super::refusal(
+            super::Code::UnsupportedProperty,
+            "the value cannot be represented by this ODT character property",
+        )
+        .with_property_wire(supplied)
+    };
+    let font = |value| {
+        let name = required(text_of(value, key)?, key)?;
+        if name.trim().is_empty() {
+            return Err(wrong(key));
+        }
+        if name.len() > 256 {
+            return Err(unsupported());
+        }
+        Ok(name)
+    };
+    if offset == 0 {
+        text.font = Some(font(value)?);
+        return Ok(());
+    }
+    let scripts = text.scripts.get_or_insert_with(Box::default);
+    match offset {
+        1 | 2 => scripts.fonts[offset - 1] = Some(font(value)?),
+        3 => scripts.bold = Some(bool_of(value, key)?),
+        4 => scripts.italic = Some(bool_of(value, key)?),
+        5 => scripts.size = Some(length_of(value, key)?),
+        6..=8 => {
+            let tag = required(text_of(value, key)?, key)?;
+            if !litchi_odt::body::ScriptUpdate::valid_language(&tag) {
+                return Err(unsupported());
+            }
+            scripts.languages[offset - 6] = Some(tag);
+        },
+        9 => scripts.letter_spacing = Some(length_of(value, key)?),
+        _ => return Err(wrong(key)),
+    }
+    Ok(())
+}
+
+/// Compare the entire call against the original style before dropping an edit.
+pub(super) fn unchanged(
+    node: &super::Node<'_>,
+    props: &super::Props<'_>,
+    staged: &super::Staged,
+) -> Result<bool> {
+    if staged.text_properties.is_empty() || staged.operations() != 1 || staged.cell_text {
+        return Ok(false);
+    }
+    let mut source = super::super::props::Props::of(node)?;
+    let mut groups = super::super::props::Groups::default();
+    let specs = spec::SPEC.elements[node.element_kind() as usize].props;
+    for (key, value) in props.iter() {
+        let Some((index, spec)) = specs
+            .iter()
+            .enumerate()
+            .find(|(_, spec)| spec.name.eq_ignore_ascii_case(key.as_str()))
+        else {
+            return Ok(false);
+        };
+        if spec.name == "font" && super::find_prop(props, "font.latin").is_some() {
+            continue;
+        }
+        let Some(current) = source.get(index, &mut groups) else {
+            return Ok(false);
+        };
+        if !value.with_coerced(spec.ty, |v| {
+            use crate::value::{LengthStyle, Scalar};
+            Ok(match (v, current.as_scalar()) {
+                (Some(Scalar::Length(new)), Scalar::Length(old)) if new.emu() % 127 == 0 => {
+                    new.display(LengthStyle::Points) == old.display(LengthStyle::Points)
+                },
+                (v, old) => v == Some(old),
+            })
+        })? {
+            return Ok(false);
+        }
+    }
+    Ok(!groups
+        .text
+        .as_ref()
+        .is_some_and(|t| t.has_conflicting_attributes(&staged.text_properties)))
+}

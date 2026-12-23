@@ -1,0 +1,133 @@
+use super::{FileFormat, prop, regressions::document, reopen, text};
+use litchi_ops::{BatchItem, BatchMode, Props};
+
+const P: &str = "/body/p[1]";
+const RUN: &str = "/body/p[1]/r[1]";
+const BODY: &str = r#"<text:p><text:span text:style-name="T">one</text:span><text:span text:style-name="T">two</text:span></text:p><text:p>three</text:p>"#;
+const STYLE: &str = r#"<style:style style:name="T" style:family="text"><style:text-properties style:font-name-asian="Original" style:font-size-complex="120%" fo:language="de" fo:country="DE"/></style:style>"#;
+const SCRIPT: &[(&str, &str)] = &[
+    ("font.latin", "Liberation Serif"),
+    ("font.ea", "Noto Sans"),
+    ("font.cs", "Amiri"),
+    ("bold.cs", "false"),
+    ("italic.cs", "true"),
+    ("size.cs", "17pt"),
+    ("lang.latin", "en-GB"),
+    ("lang.ea", "zh-Hant-TW"),
+    ("lang.cs", "ar-EG"),
+    ("charSpacing", "-1pt"),
+];
+
+#[test]
+fn script_overrides_apply_together_and_round_trip() {
+    for path in [RUN, P] {
+        for reverse in [false, true] {
+            let file = document(STYLE, BODY);
+            let before = file.to_bytes().unwrap();
+            let mut pairs = vec![
+                ("font", "Ignored"),
+                ("bold", "true"),
+                ("italic", "false"),
+                ("size", "12pt"),
+            ];
+            pairs.extend_from_slice(SCRIPT);
+            if reverse {
+                pairs.reverse();
+            }
+            let mut item = BatchItem::new("set");
+            item.path = Some(path.into());
+            item.props = Some(Props::from_wire(pairs.iter().copied()));
+            let change = file.batch(&[item], BatchMode::Atomic).unwrap();
+            let edited = reopen(change.file());
+            let again = edited.set(path, Props::from_wire(pairs)).unwrap();
+            assert_eq!(again.to_bytes().unwrap(), edited.to_bytes().unwrap());
+            let restored = change.patch().inverse().apply(change.file()).unwrap();
+            assert_eq!(restored.to_bytes().unwrap(), before);
+            let blank = litchi_ops::create(FileFormat::Odt).unwrap();
+            let dump = edited.dump().unwrap();
+            let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+            for current in [&edited, replay.file()] {
+                for &(key, value) in SCRIPT {
+                    assert_eq!(
+                        prop(current, path, key).as_deref(),
+                        Some(value),
+                        "{path} {key}"
+                    );
+                    let same = current.set(path, Props::from_wire([(key, value)])).unwrap();
+                    assert_eq!(
+                        same.to_bytes().unwrap(),
+                        current.to_bytes().unwrap(),
+                        "{path} {key}"
+                    );
+                }
+                assert_eq!(prop(current, path, "bold").as_deref(), Some("true"));
+                assert_eq!(
+                    prop(current, path, "font").as_deref(),
+                    Some("Liberation Serif")
+                );
+                assert_eq!(prop(current, path, "size").as_deref(), Some("12pt"));
+                assert_eq!(text(current, P), "onetwo");
+            }
+            assert_eq!(
+                prop(&edited, "/body/p[1]/r[2]", "font.ea").as_deref(),
+                Some("Original")
+            );
+            assert_eq!(prop(&edited, "/body/p[2]", "font.ea"), None);
+        }
+    }
+}
+
+#[test]
+fn later_assignments_compare_with_the_staged_script_values() {
+    let file = document(STYLE, BODY)
+        .set(RUN, Props::from_wire(SCRIPT.iter().copied()))
+        .unwrap();
+    let other = [
+        "Arial", "SimSun", "Arial", "true", "false", "10pt", "de", "ja-JP", "he-IL", "2pt",
+    ];
+    for (&(key, a), b) in SCRIPT.iter().zip(other) {
+        let items = [b, a].map(|value| {
+            let mut item = BatchItem::new("set");
+            item.path = Some(RUN.into());
+            item.props = Some(Props::from_wire([(key, value)]));
+            item
+        });
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let changed = file.batch(&items, mode).unwrap();
+            assert_eq!(prop(changed.file(), RUN, key).as_deref(), Some(a), "{key}");
+        }
+    }
+}
+
+#[test]
+fn cloned_style_drops_only_competing_declarations() {
+    let source = document("", BODY).to_bytes().unwrap();
+    let source=String::from_utf8(source).unwrap().replace("<office:automatic-styles/>",r##"<office:automatic-styles><style:style style:name="T" style:family="text"><style:text-properties style:font-name="A" fo:font-family="B" style:font-name-asian="East" style:font-name-complex="C" style:font-size-complex="120%" style:font-size-rel-complex="2pt" style:use-window-font-color="true" fo:color="#336699" fo:font-weight="bold" style:font-weight-complex="normal" style:text-scale="118%"/></style:style></office:automatic-styles>"##).replace(" style:", " s:").replace("<style:", "<s:").replace("</style:", "</s:").replace("xmlns:style=","xmlns:s=").replace("xmlns:fo=","xmlns:f=").replace("fo:", "f:");
+    let file = super::open_bytes(source.into_bytes()).unwrap();
+    assert_eq!(prop(&file, RUN, "size.cs"), None);
+    let props = Props::from_wire([
+        ("font", "A"),
+        ("font.ea", "New"),
+        ("font.cs", "Complex"),
+        ("size.cs", "14pt"),
+        ("color", "#336699"),
+        ("bold", "true"),
+    ]);
+    let edited = file.set(RUN, props.clone()).unwrap();
+    let xml = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
+    for key in [
+        "s:font-name=",
+        "s:font-name-asian=",
+        "s:font-name-complex=",
+        "s:font-size-rel-complex=",
+        "s:use-window-font-color=",
+    ] {
+        assert_eq!(xml.matches(key).count(), 1, "{key} {xml}");
+    }
+    assert_eq!(xml.matches("s:text-scale=\"118%\"").count(), 2);
+    assert_eq!(prop(&edited, RUN, "bold.cs").as_deref(), Some("true"));
+    assert_eq!(
+        edited.set(RUN, props).unwrap().to_bytes().unwrap(),
+        xml.as_bytes()
+    );
+}
