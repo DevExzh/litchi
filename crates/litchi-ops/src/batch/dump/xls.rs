@@ -75,13 +75,7 @@ pub(super) fn workbook(
             .iter()
             .any(|(k, _)| k.as_str().starts_with("extended."));
     if added
-        && let Err(limit) = budget::plan(
-            &mut out.items,
-            &sheet_settings,
-            &settings,
-            &metadata,
-            locking,
-        )
+        && let Err(limit) = budget::plan(&out.items, &sheet_settings, &settings, &metadata, locking)
     {
         settings = settings
             .into_iter()

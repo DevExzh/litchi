@@ -23,7 +23,7 @@ fn split(props: &Props<'_>) -> bool {
 /// Reserve all existing items first. The batch header occupies a wire
 /// slot, and the metadata transaction counts each assignment.
 pub(super) fn plan(
-    items: &mut [BatchItem<'static>],
+    items: &[BatchItem<'static>],
     sheets: &[Sheet],
     settings: &Props<'_>,
     metadata: &Props<'_>,
@@ -40,17 +40,16 @@ pub(super) fn plan(
         return Err("batch item limit");
     }
     let mut cost = History::default();
-    for (i, item) in items.iter().enumerate() {
+    for item in items {
         let Some(props) = &item.props else { continue };
         let path = item.path.as_deref().unwrap_or_default();
         if let Some(value) = props.get(Key::wire("value")) {
-            cost.cell(i, path, value);
+            cost.cell(path, value);
         } else if path.contains("/row[") {
             // Layout comes before cell insertion, so these rows are new
             // and the native editor stages them in one run.
             cost.image += 32;
-            cost.bytes += 512;
-            cost.run += 512;
+            cost.stage(512);
         } else {
             cost.finish_run();
             // A new sheet needs a full template. For a format change
@@ -80,15 +79,6 @@ pub(super) fn plan(
         return Err("replay history limit");
     }
 
-    // In a fresh workbook every stored cell has a unique address. An add
-    // at that address ends the preceding scalar run without spending an
-    // extra batch item or changing the order of the cells.
-    for i in cost.breaks {
-        let item = &mut items[i];
-        item.command = "add".into();
-        item.parent = item.path.take();
-        item.kind = Some("cell".into());
-    }
     Ok(())
 }
 
@@ -100,7 +90,6 @@ struct History {
     image: usize,
     run: usize,
     row: Option<usize>,
-    breaks: Vec<usize>,
 }
 
 impl Default for History {
@@ -111,7 +100,6 @@ impl Default for History {
             image: 8192,
             run: 0,
             row: None,
-            breaks: Vec::new(),
         }
     }
 }
@@ -144,7 +132,7 @@ impl History {
         self.row = None;
     }
 
-    fn cell(&mut self, index: usize, path: &str, value: &PropValue<'_>) {
+    fn cell(&mut self, path: &str, value: &PropValue<'_>) {
         let text = value.as_text().unwrap_or_default();
         // Both cell insertion and interning a new shared string carry
         // the text in their forward and inverse operations. Allow space
@@ -157,12 +145,6 @@ impl History {
                 _ => 1,
             })
             .sum::<usize>();
-        let payload = 768 + 4 * escaped;
-        let separate = self.run + payload > PATCH;
-        if separate {
-            self.finish_run();
-            self.breaks.push(index);
-        }
         let row = path
             .rsplit_once(|c: char| !c.is_ascii_digit())
             .and_then(|(_, r)| r.parse().ok());
@@ -175,11 +157,18 @@ impl History {
         let width = if text.is_ascii() { 1 } else { 2 };
         let string = width * text.len();
         self.image = self.image.saturating_add(24 + string + string / 64);
-        self.bytes = self.bytes.saturating_add(payload);
-        self.run += payload;
-        if separate {
+        self.stage(768 + 4 * escaped);
+    }
+
+    fn stage(&mut self, payload: usize) {
+        // The native XLS editor splits an oversized patch, halving the
+        // candidate run on a refusal. Reserve history for those snapshots
+        // without adding commands or breaking up the actual batch.
+        if self.run.saturating_add(payload) > PATCH / 2 {
             self.finish_run();
         }
+        self.bytes = self.bytes.saturating_add(payload);
+        self.run = self.run.saturating_add(payload);
     }
 }
 
@@ -194,17 +183,17 @@ mod tests {
     #[test]
     fn item_limit_accounts_for_only_the_required_splits() {
         let limit = SemanticLimits::default().max_operations();
-        let mut items = vec![BatchItem::new("set"); limit - 2];
+        let items = vec![BatchItem::new("set"); limit - 2];
         let mut sheets = vec![(
             "/sheet[1]".to_owned(),
             Props::new()
                 .with(Key::wire("printArea"), "A1:C3")
                 .with(Key::wire("zoom"), 120),
         )];
-        assert!(plan(&mut items, &sheets, &lock(), &Props::new(), true).is_ok());
+        assert!(plan(&items, &sheets, &lock(), &Props::new(), true).is_ok());
         sheets[0].1.push(Key::wire("protect"), true);
         assert_eq!(
-            plan(&mut items, &sheets, &lock(), &Props::new(), true),
+            plan(&items, &sheets, &lock(), &Props::new(), true),
             Err("batch item limit")
         );
     }
@@ -225,13 +214,9 @@ mod tests {
             48
         ];
         assert_eq!(
-            plan(&mut items, &sheets, &lock(), &Props::new(), true),
+            plan(&items, &sheets, &lock(), &Props::new(), true),
             Err("replay history limit")
         );
-        assert!(items.iter().all(|i| i.path.is_some()));
-        plan(&mut items, &[], &lock(), &Props::new(), true).unwrap();
-        for run in items.split(|i| i.kind.as_deref() == Some("cell") && i.parent.is_some()) {
-            assert!(run.len() * 4096 * 4 < PATCH);
-        }
+        plan(&items, &[], &lock(), &Props::new(), true).unwrap();
     }
 }
