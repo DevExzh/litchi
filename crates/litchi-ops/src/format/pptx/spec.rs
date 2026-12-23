@@ -886,7 +886,7 @@ props! {
 
 props! {
     /// A run (`RunToNode`).
-    RUN_PROPS, RunKey {
+    RUN_FIELDS, RunKey {
         FontLatin = "font.latin": ValueType::Text,
         FontEa = "font.ea": ValueType::Text,
         FontCs = "font.cs": ValueType::Text,
@@ -1091,7 +1091,7 @@ props! {
     /// The presentation theme (`PowerPointHandler.Theme.cs` `GetThemeNode`):
     /// the color scheme's twelve slots, the major and minor
     /// fonts, and the color scheme's name.
-    THEME_PROPS, ThemeKey {
+    THEME_FIELDS, ThemeKey {
         Dark1 = "dk1": DRAWING_COLOR,
         Light1 = "lt1": DRAWING_COLOR,
         Dark2 = "dk2": DRAWING_COLOR,
@@ -1210,7 +1210,9 @@ pub(super) static ROOT_READ: &[PropSpec] = &{
         entries[i + j + k] = keys::ROOT[k];
         k += 1;
     }
-    entries
+    crate::format::metadata::root_capability::<
+        { ROOT_PROPS.len() + ROOT_THEME.len() + keys::ROOT.len() },
+    >(&entries)
 };
 pub(super) static PRESENTATION_PROPS: &[PropSpec] =
     ROOT_READ.split_at(ROOT_READ.len() - keys::ROOT.len()).0;
@@ -2111,13 +2113,13 @@ const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
     spec
 }
 
-const RUN_WRITE_COUNT: usize = RUN_PROPS.len() + 2;
+const RUN_WRITE_COUNT: usize = RUN_FIELDS.len() + 2;
 const fn run_write_entries() -> [crate::registry::Entry<TextSetter>; RUN_WRITE_COUNT] {
     use crate::registry::Entry;
-    let mut entries = [Entry::read(RUN_PROPS[0]); RUN_WRITE_COUNT];
+    let mut entries = [Entry::read(RUN_FIELDS[0]); RUN_WRITE_COUNT];
     let mut index = 0;
-    while index < RUN_PROPS.len() {
-        let spec = RUN_PROPS[index];
+    while index < RUN_FIELDS.len() {
+        let spec = RUN_FIELDS[index];
         entries[index] = if index == RunKey::FontLatin as usize {
             text_add_entry(spec, TextSetter::FontLatin)
         } else if index == RunKey::Size as usize {
@@ -2157,16 +2159,16 @@ const fn run_write_entries() -> [crate::registry::Entry<TextSetter>; RUN_WRITE_C
         };
         index += 1;
     }
-    entries[RUN_PROPS.len()] =
+    entries[RUN_FIELDS.len()] =
         text_add_entry(write_only("text", ValueType::Text), TextSetter::Text);
-    entries[RUN_PROPS.len() + 1] =
+    entries[RUN_FIELDS.len() + 1] =
         text_add_entry(write_only("font", ValueType::Text), TextSetter::Font);
     entries
 }
 /// OfficeCLI's run aliases of writable properties (`run.json`).
 const RUN_WRITE_ALIASES: [crate::registry::Alias; 3] = {
     use crate::registry::Alias;
-    let font = RUN_PROPS.len() + 1;
+    let font = RUN_FIELDS.len() + 1;
     [
         Alias {
             name: "fontname",
@@ -2187,9 +2189,11 @@ pub(super) const RUN_WRITE_TABLE: crate::registry::Table<TextSetter, RUN_WRITE_C
 pub(crate) static RUN_CAPABILITY_PROPS: &[PropSpec] =
     &keys::extend::<{ RUN_WRITE_COUNT + keys::TEXT.len() - 2 }>(
         &RUN_WRITE_TABLE.readable(),
-        RUN_PROPS.len(),
+        RUN_FIELDS.len(),
         keys::TEXT,
     );
+
+pub(super) static RUN_PROPS: &[PropSpec] = RUN_CAPABILITY_PROPS.split_at(RUN_FIELDS.len()).0;
 
 const PARAGRAPH_WRITE_COUNT: usize = PARAGRAPH_PROPS.len() + 7;
 const fn paragraph_write_entries() -> [crate::registry::Entry<TextSetter>; PARAGRAPH_WRITE_COUNT] {
@@ -3549,14 +3553,14 @@ pub(crate) const NODE_CAPABILITY_PROPS: &[PropSpec] = &NODE_WRITE_TABLE.readable
 
 /// Theme assignments: every theme property is settable; the
 /// setter is the key it writes.
-const fn theme_write_entries() -> [crate::registry::Entry<ThemeKey>; THEME_PROPS.len()] {
+const fn theme_write_entries() -> [crate::registry::Entry<ThemeKey>; THEME_FIELDS.len()] {
     use crate::registry::{Access, Constraint, Entry};
-    let mut entries = [Entry::read(THEME_PROPS[0]); THEME_PROPS.len()];
+    let mut entries = [Entry::read(THEME_FIELDS[0]); THEME_FIELDS.len()];
     let mut index = 0;
-    while index < THEME_PROPS.len() {
+    while index < THEME_FIELDS.len() {
         let key = ThemeKey::ALL[index];
         entries[index] = Entry {
-            spec: THEME_PROPS[index],
+            spec: THEME_FIELDS[index],
             access: Access::Set(key),
             constraint: if matches!(key, ThemeKey::Name) {
                 Constraint::NotEmpty
@@ -3595,9 +3599,10 @@ const THEME_WRITE_ALIASES: [crate::registry::Alias; 14] = {
         alias("minorFont.cs", ThemeKey::BodyFontComplexScript),
     ]
 };
-pub(super) const THEME_WRITE_TABLE: crate::registry::Table<ThemeKey, { THEME_PROPS.len() }, 14> =
+pub(super) const THEME_WRITE_TABLE: crate::registry::Table<ThemeKey, { THEME_FIELDS.len() }, 14> =
     crate::registry::Table::new(theme_write_entries(), THEME_WRITE_ALIASES);
-pub(crate) const THEME_CAPABILITY_PROPS: &[PropSpec] = &THEME_WRITE_TABLE.readable();
+pub(crate) static THEME_CAPABILITY_PROPS: &[PropSpec] = &THEME_WRITE_TABLE.readable();
+pub(super) use THEME_CAPABILITY_PROPS as THEME_PROPS;
 
 const fn background_constraint(field: usize) -> crate::registry::Constraint {
     use crate::registry::Constraint;

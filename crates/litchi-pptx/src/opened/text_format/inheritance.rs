@@ -58,31 +58,8 @@ impl TextStyles {
     ///
     /// # Errors
     /// Returns an error for malformed XML.
-    pub fn cell(xml: &[u8], row: u32, column: u32) -> crate::Result<Self> {
-        let node = root(xml)?;
-        let scope = element_scope(xml, &node, &NamespaceResolver::default())?;
-        let frame = Element { xml, node, scope };
-        let mut styles = Self::default();
-        let table = frame
-            .a(b"graphic")
-            .and_then(|g| g.a(b"graphicData"))
-            .and_then(|g| g.a(b"tbl"));
-        let cell = table
-            .and_then(|t| {
-                t.kids(Drawing)
-                    .filter(|e| e.node.local(xml) == b"tr")
-                    .nth(row as usize)
-            })
-            .and_then(|r| {
-                r.kids(Drawing)
-                    .filter(|e| e.node.local(xml) == b"tc")
-                    .nth(column as usize)
-            });
-        styles.local.list(
-            cell.and_then(|e| e.a(b"txBody"))
-                .and_then(|b| b.a(b"lstStyle")),
-        );
-        Ok(styles)
+    pub fn cell(cell: crate::table::Cell<'_>) -> crate::Result<Self> {
+        Self::scoped(cell.xml()?, cell.scoped_reader(None)?.resolver())
     }
 
     /// Select the layout placeholder by index, including the default zero.
@@ -107,11 +84,18 @@ impl TextStyles {
     /// # Errors
     /// Returns an error for malformed XML.
     pub fn read(xml: &[u8]) -> crate::Result<Self> {
+        Self::scoped(xml, &NamespaceResolver::default())
+    }
+
+    fn scoped(xml: &[u8], inherited: &NamespaceResolver) -> crate::Result<Self> {
         let node = root(xml)?;
-        let scope = element_scope(xml, &node, &NamespaceResolver::default())?;
+        let scope = element_scope(xml, &node, inherited)?;
         let owner = Element { xml, node, scope };
         let mut styles = Self::default();
         match owner.node.local(xml) {
+            b"tc" => styles
+                .local
+                .list(owner.a(b"txBody").and_then(|b| b.a(b"lstStyle"))),
             b"presentation" => styles.local.list(owner.p(b"defaultTextStyle")),
             b"sldMaster" | b"sldLayout" => {
                 if let Some(tx) = owner.p(b"txStyles") {
@@ -230,11 +214,14 @@ impl<'a> Element<'a> {
             })
     }
     fn a(&self, local: &[u8]) -> Option<Self> {
-        self.kids(Drawing).find(|e| e.node.local(self.xml) == local)
+        self.child(Drawing, local)
     }
     fn p(&self, local: &[u8]) -> Option<Self> {
-        self.kids(Presentation)
-            .find(|e| e.node.local(self.xml) == local)
+        self.child(Presentation, local)
+    }
+    #[inline(never)]
+    fn child(&self, ns: guard::Namespace, local: &[u8]) -> Option<Self> {
+        self.kids(ns).find(|e| e.node.local(self.xml) == local)
     }
     fn attr(&self, key: &[u8]) -> Option<String> {
         element_attribute(&self.xml[self.node.span.clone()], key).ok()?

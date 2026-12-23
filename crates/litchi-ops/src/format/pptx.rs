@@ -164,11 +164,6 @@ pub(crate) const SETTABLE: &[&str] = &[
     "equation",
 ];
 
-/// The root's capability table: its document-property keys are settable on
-/// `/`.
-static PRESENTATION_CAPABILITY_PROPS: [crate::node::spec::PropSpec; spec::ROOT_READ.len()] =
-    crate::format::metadata::root_capability(spec::ROOT_READ);
-
 /// The non-slide elements `add` creates when the owner admits shape adds.
 pub(crate) const SHAPE_ADDABLE: &[&str] = &[
     "shape",
@@ -234,7 +229,7 @@ pub(crate) const REMOVABLE: &[&str] = &[
 /// its read table; `None` keeps the spec's.
 pub(crate) fn capability_props(element: &str) -> Option<&'static [crate::node::spec::PropSpec]> {
     Some(match element {
-        "presentation" => &PRESENTATION_CAPABILITY_PROPS,
+        "presentation" => spec::ROOT_READ,
         "shape" => SHAPE_CAPABILITY_PROPS,
         "placeholder" => PLACEHOLDER_CAPABILITY_PROPS,
         "slide" => SLIDE_CAPABILITY_PROPS,

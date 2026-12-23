@@ -81,20 +81,22 @@ pub(super) fn read(node: &Node<'_>) -> Values {
         ),
         _ => return vec![],
     };
-    let local = tree
-        .handle
-        .view()
-        .self_contained_xml()
-        .ok()
-        .and_then(|xml| {
-            match cell {
-                Some((row, col)) => TextStyles::cell(&xml, row, col),
-                None => TextStyles::read(&xml),
-            }
+    let local = match cell {
+        Some((row, col)) => tree
+            .handle
+            .table()
             .ok()
-        })
-        .unwrap_or_default()
-        .local;
+            .and_then(|table| table.cell(row as usize, col as usize).ok().flatten())
+            .and_then(|cell| TextStyles::cell(cell).ok()),
+        None => tree
+            .handle
+            .view()
+            .self_contained_xml()
+            .ok()
+            .and_then(|xml| TextStyles::read(&xml).ok()),
+    }
+    .unwrap_or_default()
+    .local;
     let p = paragraph.map(|p| &p.properties);
     let level = p.and_then(|p| p.level).unwrap_or(0);
     let mut values = vec![None; COUNT * 2 + 2];
