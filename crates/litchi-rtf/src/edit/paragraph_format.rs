@@ -162,14 +162,20 @@ pub(super) fn layout_controls(
             continue;
         }
         let mut control = Vec::new();
-        let names = property.names();
+        let name = |i| {
+            property
+                .names()
+                .get(i)
+                .copied()
+                .ok_or(Error::Internal("missing RTF paragraph property control"))
+        };
         let toggle = matches!(
             property,
             KeepTogether | KeepWithNext | PageBreakBefore | Contextual
         );
         if !(toggle && new == 0 || property == OutlineLevel && new < 0) {
             control.push(b'\\');
-            control.extend_from_slice(names[usize::from(property == Widow && new == 0)]);
+            control.extend_from_slice(name(usize::from(property == Widow && new == 0))?);
             if !toggle && property != Widow {
                 let _ = write!(control, "{new}");
             }
@@ -183,7 +189,7 @@ pub(super) fn layout_controls(
             if let Some(slot) = slot {
                 *slot = new;
                 control.push(b'\\');
-                control.extend_from_slice(names[1]);
+                control.extend_from_slice(name(1)?);
                 let _ = write!(control, "{new}");
             }
         }
