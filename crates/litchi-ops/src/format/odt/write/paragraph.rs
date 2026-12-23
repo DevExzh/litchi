@@ -90,6 +90,7 @@ pub(super) fn equal(
                 use crate::value::LengthStyle;
                 new.display(LengthStyle::Points) == old.display(LengthStyle::Points)
             },
+            (Some(Scalar::Text("")), Scalar::List(items)) => items.is_empty(),
             (Some(Scalar::Text(text)), Scalar::List(items)) => text
                 .split(',')
                 .map(str::trim)

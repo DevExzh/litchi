@@ -175,7 +175,9 @@ impl<'a> Props<'a> {
     /// Skip contiguous blocks of absent layout and list keys during iteration.
     pub(crate) fn next_paragraph_property(&mut self, index: usize) -> usize {
         if let Self::Body(Kind::Paragraph | Kind::Heading, leaf) = self {
-            if index == 26 && leaf.effective().is_some_and(Style::has_paragraph_layout) {
+            if (index == 2 && leaf.effective().is_some())
+                || (index == 26 && leaf.effective().is_some_and(Style::has_paragraph_layout))
+            {
                 return index;
             }
             return if leaf.node.is_numbered() { 42 } else { 46 };
