@@ -719,6 +719,7 @@ pub(super) fn target_error(props: &crate::Props<'_>, error: Error) -> Error {
             .iter()
             .any(|entry| key.eq_ignore_ascii_case(entry.name))
             || key.eq_ignore_ascii_case("hidden")
+            || error.code() == Code::DocumentProtected && key.eq_ignore_ascii_case("underline")
         {
             return unsupported(key.as_str(), error.message());
         }

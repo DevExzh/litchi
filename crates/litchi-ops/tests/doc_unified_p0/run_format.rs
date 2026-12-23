@@ -295,3 +295,28 @@ fn note_and_cell_shortcuts_exclude_marks_and_neighbors() {
         );
     }
 }
+
+#[test]
+fn protected_underline_is_a_named_refusal() {
+    let file = open_bytes(
+        include_bytes!("../../../../test-data/microsoft-office/word/word-document-protection.doc")
+            .to_vec(),
+    )
+    .unwrap();
+    let mut item = BatchItem::new("set");
+    item.path = Some("/body/p[1]/r[1]".into());
+    item.props = Some(Props::from_wire([
+        ("UnderLine", "dashLongHeavy"),
+        ("lang.cs", "ar-SA"),
+    ]));
+    let result = file
+        .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+        .unwrap();
+    assert_eq!(result.value().warnings.len(), 1);
+    assert_eq!(
+        result.value().warnings[0].property_wire(),
+        Some("UnderLine")
+    );
+    assert_eq!(result.value().warnings[0].code(), Code::UnsupportedProperty);
+    assert!(file.to_bytes().unwrap() == result.file().to_bytes().unwrap());
+}
