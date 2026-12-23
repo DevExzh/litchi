@@ -97,6 +97,7 @@ src/drawable/shape_style/native.rs raw
 src/drawable/shape_style/tests.rs test
 src/keynote/build_creation.rs bounded buffa_keynote_build_creation_generated
 src/keynote/document.rs lazy buffa_keynote_document_generated
+src/keynote/document/tests.rs test
 src/keynote/media.rs lazy buffa_data_reference_generated
 src/keynote/media_creation.rs bounded buffa_keynote_media_creation_generated
 src/keynote/media_lifecycle.rs lazy buffa_keynote_media_lifecycle_generated
