@@ -24,6 +24,8 @@ mod format;
 mod layout;
 mod patch_size;
 use layout::patch::{append_layout_semantic, apply_layout_semantic, verify_layout_readback};
+pub(crate) use layout::{STANDARD_WIDTH, default_column_width};
+pub(crate) use structural::gutters::sync_guts;
 mod record_group;
 mod structural;
 pub(crate) use structural::{references_name_from, write_run_string};
@@ -3469,6 +3471,9 @@ impl Edit {
         if change.is_empty() {
             return Ok(());
         }
+        if change.quote_prefix.is_some() {
+            self.source.inner.source_policy.require()?;
+        }
         let sheet = self.require_sheet(selector, "cell format")?;
         if self.structural_index.cell(sheet, reference).is_some() {
             return Err(Error::refused(
@@ -3869,10 +3874,14 @@ impl Edit {
     }
 
     fn has_xf_dependency(&self, payload: &[u8]) -> bool {
-        // fLocked and fHidden are values, not references to workbook resources.
+        // Cell protection and f123Prefix are local XF values. Only fStyle,
+        // the parent, the font and the number format identify dependencies.
         fn dependencies(payload: &[u8]) -> Option<[u8; 6]> {
             let mut fields = <[u8; 6]>::try_from(payload.get(..6)?).ok()?;
             fields[4] &= !3;
+            if fields[4] & 4 == 0 {
+                fields[4] &= !8;
+            }
             Some(fields)
         }
         let Some(expected) = dependencies(payload) else {
@@ -3880,7 +3889,7 @@ impl Edit {
         };
         // A new cell XF can be the first to use its parent style's font
         // and number format together. Check that pair against the style
-        // itself, leaving quote-prefixed XFs to the exact match below.
+        // itself before searching existing cell formats.
         let flags = u16::from_le_bytes([expected[4], expected[5]]);
         if flags & 0xf == 0
             && let Some(parent) = self.effective_xf_payload(StyleIndex(flags >> 4))
@@ -5372,7 +5381,7 @@ fn transfer_unsafe_record(kind: u16) -> bool {
     )
 }
 
-fn transfer_protected_record(kind: u16, payload: &[u8]) -> bool {
+pub(crate) fn transfer_protected_record(kind: u16, payload: &[u8]) -> bool {
     match kind {
         // WINDOWPROTECT, PROTECT, OBJECTPROTECT, SCENPROTECT, and
         // PROTECTIONREV4 carry a checked BIFF Boolean.  The writer emits

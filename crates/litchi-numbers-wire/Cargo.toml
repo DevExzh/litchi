@@ -9,6 +9,7 @@ repository.workspace   = true
 rust-version.workspace = true
 
 [dependencies]
+litchi-iwa-codecs = { workspace = true }
 litchi-iwa-common = { workspace = true }
 litchi-iwa-protos = { workspace = true }
 ryu = { workspace = true }

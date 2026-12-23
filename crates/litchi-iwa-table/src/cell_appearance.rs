@@ -708,9 +708,9 @@ fn decode_property(properties: &[u8], kind: Kind) -> Result<Option<Property>> {
     Ok(match kind {
         Kind::Fill => message(properties, PROPERTY_FILL)?
             .map(|fill| {
-                let stored = litchi_iwa_protos::shape_style_codec::native::fill(
+                let stored = litchi_iwa_codecs::drawable::shape_style::native::fill(
                     fill,
-                    litchi_iwa_protos::chart_style_codec::Limits::DEFAULT,
+                    litchi_iwa_codecs::chart::style::Limits::DEFAULT,
                 )
                 .map_err(wire("malformed cell fill"))?;
                 litchi_iwa_style::drawing::fill(&stored)
@@ -1461,9 +1461,9 @@ fn decode_run(raw: &[u8], axis_length: u32) -> Result<Run> {
 
 fn decode_stroke(raw: &[u8]) -> Result<Option<Stroke>> {
     let stroke = message(raw, RUN_STROKE)?.ok_or(invalid("a stroke run has no stroke"))?;
-    let stored = litchi_iwa_protos::shape_style_codec::native::stroke(
+    let stored = litchi_iwa_codecs::drawable::shape_style::native::stroke(
         stroke,
-        litchi_iwa_protos::chart_style_codec::Limits::DEFAULT,
+        litchi_iwa_codecs::chart::style::Limits::DEFAULT,
     )
     .map_err(wire("malformed cell border"))?;
     litchi_iwa_style::drawing::stroke(&stored).map_err(wire("unsupported cell border"))

@@ -175,6 +175,7 @@
       "litchi-pages"
     ],
     "litchi-iwa-style": [
+      "litchi-iwa-codecs",
       "litchi-iwa-common",
       "litchi-iwa-core",
       "litchi-iwa-protos",
@@ -184,6 +185,7 @@
     "litchi-iwa-table": [
       "litchi-core",
       "litchi-iwa-archive",
+      "litchi-iwa-codecs",
       "litchi-iwa-common",
       "litchi-iwa-core",
       "litchi-iwa-protos",
@@ -204,6 +206,7 @@
     "litchi-keynote": [
       "litchi-core",
       "litchi-iwa-archive",
+      "litchi-iwa-codecs",
       "litchi-iwa-common",
       "litchi-iwa-core",
       "litchi-iwa-detect",
@@ -220,6 +223,7 @@
     "litchi-numbers": [
       "litchi-core",
       "litchi-iwa-archive",
+      "litchi-iwa-codecs",
       "litchi-iwa-common",
       "litchi-iwa-core",
       "litchi-iwa-detect",
@@ -231,6 +235,7 @@
       "litchi-numbers-wire"
     ],
     "litchi-numbers-wire": [
+      "litchi-iwa-codecs",
       "litchi-iwa-common",
       "litchi-iwa-protos"
     ],
@@ -375,6 +380,7 @@
     "litchi-pages": [
       "litchi-core",
       "litchi-iwa-archive",
+      "litchi-iwa-codecs",
       "litchi-iwa-common",
       "litchi-iwa-core",
       "litchi-iwa-detect",
