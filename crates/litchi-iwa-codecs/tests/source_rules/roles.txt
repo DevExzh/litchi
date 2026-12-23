@@ -189,7 +189,12 @@ src/pages/drawable_order/wire.rs wire
 src/pages/footnote.rs lazy buffa_pages_footnote_generated
 src/pages/footnote_graph.rs raw
 src/pages/footnote_marker.rs lazy buffa_pages_footnote_marker_generated
-src/pages/header_footer.rs lazy buffa_pages_drawable_order_generated
+src/pages/header_footer.rs wire
+src/pages/header_footer/iter.rs raw
+src/pages/header_footer/read.rs lazy buffa_pages_drawable_order_generated
+src/pages/header_footer/rewrite.rs raw
+src/pages/header_footer/tests.rs test
+src/pages/header_footer/wire.rs wire
 src/pages/media.rs lazy buffa_pages_media_generated
 src/pages/mod.rs structural
 src/pages/page_layout.rs lazy buffa_pages_body_generated
