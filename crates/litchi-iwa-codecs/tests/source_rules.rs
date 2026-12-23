@@ -38,6 +38,12 @@ fn generated_view(word: &str) -> bool {
     word.starts_with("buffa_") && word.ends_with("_generated")
 }
 
+fn test_module(parent: &str, name: &str) -> bool {
+    let declaration = format!("mod {name};");
+    parent.contains(&format!("#[cfg(test)]\n{declaration}"))
+        && !production_codec_source(parent).contains(&declaration)
+}
+
 fn check_source(path: &str, role: &[&str], source: &str) -> Result<(), &'static str> {
     // Standalone oracles can use owned schema messages just like inline tests.
     if role == ["test"] {
@@ -141,7 +147,17 @@ fn every_source_has_a_reviewed_role() {
     );
     for path in actual {
         let source = fs::read_to_string(&path).unwrap();
-        if let Err(reason) = check_source(&path, &roles[path.as_str()], &source) {
+        let role = &roles[path.as_str()];
+        if role.as_slice() == ["test"] && path.starts_with("src/") {
+            let file = Path::new(&path);
+            let parent = file.parent().unwrap().with_extension("rs");
+            let name = file.file_stem().unwrap().to_str().unwrap();
+            assert!(
+                test_module(&fs::read_to_string(parent).unwrap(), name),
+                "{path} must be declared with #[cfg(test)]"
+            );
+        }
+        if let Err(reason) = check_source(&path, role, &source) {
             panic!("{path}: {reason}");
         }
     }
@@ -224,4 +240,7 @@ fn test_files_can_use_owned_oracles_but_not_the_retired_runtime() {
     assert!(test("Message::decode(input)").is_ok());
     assert!(test("use prost::Message;").is_err());
     assert!(check_source("src/lib.rs", &["test"], "").is_err());
+    assert!(test_module("#[cfg(test)]\nmod tests;", "tests"));
+    assert!(!test_module("pub mod tests;", "tests"));
+    assert!(!test_module("#[cfg(test)]\nmod other;\nmod tests;", "tests"));
 }
