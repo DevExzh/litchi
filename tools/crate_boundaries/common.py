@@ -132,11 +132,14 @@ FACADE_PACKAGE = "litchi"
 FACADE_REQUIRED_NORMAL_DEPENDENCIES = frozenset({"litchi-core"})
 IWA_PROTOS_FACADE_SOURCE = Path("crates/litchi-iwa-protos/src/lib.rs")
 IWA_CODEC_ROLES = ROOT / "crates/litchi-iwa-codecs/tests/source_rules/roles.txt"
-IWA_CODEC_EXPOSED_VIEWS = frozenset(
-    fields[2]
-    for fields in map(str.split, IWA_CODEC_ROLES.read_text(encoding="utf-8").splitlines())
-    if len(fields) == 3
-)
+
+
+def iwa_codec_views(roles: str) -> frozenset[str]:
+    """Collect every projection following the path and role on each row."""
+    return frozenset(view for row in roles.splitlines() for view in row.split()[2:])
+
+
+IWA_CODEC_EXPOSED_VIEWS = iwa_codec_views(IWA_CODEC_ROLES.read_text(encoding="utf-8"))
 RETIRED_IWA_PROTOS_ROOT_ALIASES = frozenset(
     {
         "knsos",

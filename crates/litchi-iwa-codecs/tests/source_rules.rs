@@ -11,7 +11,7 @@ use guard::{
     production_codec_source, uses_retired_runtime,
 };
 
-// One row per source, with the view module only for codecs that use one.
+// Each row names a source, its role and all the generated views it uses.
 // The workspace boundary checker gets the exposed modules from the same rows.
 const ROLES: &str = include_str!("source_rules/roles.txt");
 
@@ -82,11 +82,15 @@ fn check_source(path: &str, role: &[&str], source: &str) -> Result<(), &'static 
         },
         [
             mode @ ("lazy" | "eager" | "bounded" | "lazy+bounded"),
-            module,
+            modules @ ..,
         ] => {
-            if !generated_view(module)
-                || !production.contains(&format!("litchi_iwa_protos::{module}::"))
-                || words.any(|word| generated_view(word) && word != *module)
+            if modules.is_empty()
+                || modules.iter().enumerate().any(|(index, module)| {
+                    !generated_view(module)
+                        || modules[..index].contains(module)
+                        || !production.contains(&format!("litchi_iwa_protos::{module}::"))
+                })
+                || words.any(|word| generated_view(word) && !modules.contains(&word))
             {
                 return Err("unexpected or missing projection");
             }
@@ -113,7 +117,7 @@ fn every_source_has_a_reviewed_role() {
         let mut fields = row.split_ascii_whitespace();
         let path = fields.next().unwrap();
         let role = fields.collect::<Vec<_>>();
-        if let [_, module] = role.as_slice() {
+        for module in role.iter().skip(1) {
             let declaration = format!("mod {module} {{");
             assert_eq!(schema.matches(&declaration).count(), 1, "{module}");
             assert!(
@@ -196,6 +200,22 @@ fn view_roles_require_their_projection_and_operations() {
     for marker in ["try_encoded_len", "try_encode_bounded"] {
         assert!(check("bounded", &bounded.replace(marker, "")).is_err());
     }
+}
+
+#[test]
+fn multiple_views_must_match_the_reviewed_set() {
+    let first = "buffa_first_generated";
+    let second = "buffa_second_generated";
+    let source = format!(
+        "use litchi_iwa_protos::{first}::A; use litchi_iwa_protos::{second}::B; decode_lazy_view(x)"
+    );
+    let check = |role: &[&str]| check_source("codec.rs", role, &source);
+    assert!(check(&["lazy", second, first]).is_ok());
+    assert!(check(&["lazy"]).is_err());
+    assert!(check(&["lazy", first]).is_err());
+    assert!(check(&["lazy", first, second, second]).is_err());
+    assert!(check(&["lazy", first, second, "buffa_unused_generated"]).is_err());
+    assert!(check(&["eager", first, second]).is_err());
 }
 
 #[test]

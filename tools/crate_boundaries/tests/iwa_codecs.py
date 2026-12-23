@@ -85,6 +85,14 @@ class IwaCodecBoundaryTests(unittest.TestCase):
                             if prefix + "protos" in rule:
                                 self.assertIn(prefix + "codecs", rule)
 
+    def test_all_views_from_each_role_are_reviewed(self):
+        roles = (
+            "src/lib.rs structural\n"
+            "src/one.rs lazy buffa_a_generated buffa_b_generated\n"
+            "src/two.rs bounded buffa_b_generated\n"
+        )
+        self.assertEqual(common.iwa_codec_views(roles), {"buffa_a_generated", "buffa_b_generated"})
+
     def test_only_schema_and_codec_crates_can_import_generated_views(self):
         view = min(common.IWA_CODEC_EXPOSED_VIEWS)
         statement = f"use litchi_iwa_protos::{view} as projection;\n"
