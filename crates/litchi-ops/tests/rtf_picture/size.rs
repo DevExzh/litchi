@@ -43,6 +43,7 @@ fn each_axis_uses_its_explicit_goal_or_the_image_units() {
     ] {
         for (goals, w, h) in [
             ("", 3000, 1200),
+            (r"\picwgoal0\pichgoal0", 3000, 1200),
             (r"\picwgoal4000", 2000, 1200),
             (r"\pichgoal2000", 3000, 800),
             (r"\picwgoal4000\pichgoal2000", 2000, 800),
@@ -73,6 +74,7 @@ fn unknown_units_need_explicit_extents_only_on_cropped_axes() {
     ] {
         for (goals, w, h) in [
             ("", None, None),
+            (r"\picwgoal0\pichgoal0", None, None),
             (r"\picwgoal4000", Some(2000), None),
             (r"\pichgoal2000", None, Some(800)),
             (r"\picwgoal4000\pichgoal2000", Some(2000), Some(800)),

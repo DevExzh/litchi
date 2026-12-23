@@ -176,19 +176,22 @@ impl Axis {
 
 impl Picture<'_> {
     fn axes(&self) -> [Axis; 2] {
-        let [w, h] = if self.goal_width.is_some() && self.goal_height.is_some() {
+        // Some producers spell a missing goal as zero on one or both axes.
+        let width = self.goal_width.filter(|n| *n > 0);
+        let height = self.goal_height.filter(|n| *n > 0);
+        let [w, h] = if width.is_some() && height.is_some() {
             [None, None]
         } else {
             intrinsic::size(self)
         };
         [
             Axis {
-                goal: self.goal_width.or(w),
+                goal: width.or(w),
                 scale: self.scale_x.unwrap_or(100),
                 edges: [self.crop.left.unwrap_or(0), self.crop.right.unwrap_or(0)],
             },
             Axis {
-                goal: self.goal_height.or(h),
+                goal: height.or(h),
                 scale: self.scale_y.unwrap_or(100),
                 edges: [self.crop.top.unwrap_or(0), self.crop.bottom.unwrap_or(0)],
             },
