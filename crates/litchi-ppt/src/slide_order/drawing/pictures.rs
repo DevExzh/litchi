@@ -357,7 +357,8 @@ pub(super) fn release_slots(
     let Some(store) = find_nested(document, STORE)? else {
         return Ok(None);
     };
-    let slots = usize::from(wire::record_instance(store)?);
+    let slots = image::Store::parse(store, Default::default()).map_err(PackageError::from)?;
+    let slots = usize::from(slots.len());
     let count = |page| {
         let mut counts = vec![0; slots + 1];
         let drawing = find_nested(page, &[RecordType::PPDrawing as u16])?.ok_or_else(missing)?;
@@ -486,6 +487,12 @@ impl FillStore {
             });
         }
         let changed = !edits.is_empty();
+        if !changed && !self.entries.is_empty() {
+            return Err(PackageError::Corrupted(
+                "new PPT pictures have no corresponding picture store update".into(),
+            )
+            .into());
+        }
         edits.push(update);
         if changed {
             edits.extend(self.stream);
