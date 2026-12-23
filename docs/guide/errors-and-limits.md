@@ -54,7 +54,7 @@ fn main() -> litchi::Result<()> {
 | `file_locked` | Another process holds the file. |
 | `file_exists` | The destination exists and the save was told not to replace it. |
 | `file_required` | The operation needs a file path, for example `save()` on a file opened from bytes. |
-| `io_error` | Reading or writing failed, or a file opened from a path changed after it was opened. |
+| `io_error` | Reading or writing failed, or a handle detected a change to a file it still reads. |
 | `unsupported_format` | Not an Office file, a format whose cargo feature is off, or a family view of a file of another family. |
 | `corrupt_file` | A container, record, XML part or payload is malformed. |
 | `invalid_input` | An input document or payload is invalid. |
@@ -84,6 +84,11 @@ fn main() -> litchi::Result<()> {
 | `cancelled` | The caller cancelled the operation. |
 | `stale_preview` | A PPT chart edit succeeded. Open and save the embedded chart to refresh the slide picture. |
 | `internal_error` | An allocation failure or a broken internal invariant. |
+
+An unedited, source-backed DOCX, PPTX or XLSX can report `io_error` if the
+source changes. A committed edit can still save its own snapshot. Saving at
+the original path overwrites intervening changes. See [Saving](saving.md)
+for the temporary storage used by DOCX and PPTX edits.
 
 ## Read limits
 
