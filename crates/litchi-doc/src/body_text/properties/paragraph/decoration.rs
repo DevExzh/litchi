@@ -83,14 +83,18 @@ pub(super) fn border_matches(p: &ParagraphProperties, side: u8, wanted: Border) 
     }
 }
 
-fn shading(out: &mut Vec<u8>, shade: Shading) {
+fn shading80(shade: Shading) -> [u8; 2] {
     let ico =
         |color: Option<(u8, u8, u8)>| color.map_or(0, |(r, g, b)| u16::from(nearest([r, g, b])));
     let old = ico(shade.foreground_color)
         | (ico(shade.background_color) << 5)
         | ((shade.pattern as u16) << 10);
+    old.to_le_bytes()
+}
+
+fn shading(out: &mut Vec<u8>, shade: Shading) {
     out.extend(op::SPRM_P_SHD80.to_le_bytes());
-    out.extend(old.to_le_bytes());
+    out.extend(shading80(shade));
     out.extend(op::SPRM_P_SHD.to_le_bytes());
     out.push(10);
     append_shading(out, Some(shade), false);
@@ -187,4 +191,52 @@ pub(super) fn encode(
         }
     }
     Ok(())
+}
+
+// [MS-DOC] 2.6.2. A later full-colour record can hide a stale Word 97
+// operand. Keep both when they agree, and keep the full record's effects
+// when only the fallback needs repair.
+pub(super) fn reconcile(
+    direct: &mut [u8],
+    records: &[crate::sprm::Sprm],
+    values: &[V],
+    p: &ParagraphProperties,
+) -> bool {
+    let mut changed = false;
+    for &value in values {
+        let (old, current) = match value {
+            V::Border(side, _) => {
+                let [a, b, _] = BORDERS[usize::from(side)];
+                (a, b)
+            },
+            V::Shading(_) | V::Foreground(_) | V::Background(_) | V::Pattern(_) | V::Fill(_) => {
+                (op::SPRM_P_SHD80, op::SPRM_P_SHD)
+            },
+            _ => continue,
+        };
+        let last = |code| records.iter().rev().find(|r| r.opcode == code);
+        let (Some(legacy), Some(full)) = (last(old), last(current)) else {
+            continue;
+        };
+        if legacy.offset > full.offset {
+            continue;
+        }
+        let dest = &mut direct[legacy.offset + 2..legacy.offset + legacy.size];
+        if old == op::SPRM_P_SHD80 {
+            if let Some(shade) = p.shading {
+                let expected = shading80(shade);
+                if dest != expected {
+                    dest.copy_from_slice(&expected);
+                    changed = true;
+                }
+            }
+        } else if full.operand.len() == 8
+            && let Ok(expected) = border80(&full.operand)
+            && dest != expected
+        {
+            dest.copy_from_slice(&expected);
+            changed = true;
+        }
+    }
+    changed
 }
