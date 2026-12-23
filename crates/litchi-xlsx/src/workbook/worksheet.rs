@@ -92,7 +92,11 @@ pub enum DataBarMarkup {
 
 impl DataBarMarkup {
     pub(crate) fn probe(xml: &[u8]) -> Self {
-        use memchr::memmem::{find, rfind};
+        // One shared copy: each inlined search costs hundreds of bytes.
+        #[inline(never)]
+        fn find(text: &[u8], needle: &[u8]) -> Option<usize> {
+            memchr::memmem::find(text, needle)
+        }
         if find(xml, b"dataBar").is_none() || find(xml, b"conditionalFormatting").is_none() {
             return Self::Absent;
         }
@@ -102,6 +106,7 @@ impl DataBarMarkup {
             return Self::Other;
         };
         // The text after an attribute's name and the opening quote.
+        #[inline(never)]
         fn value<'a>(tag: &'a [u8], name: &str) -> Option<&'a [u8]> {
             let rest = &tag[find(tag, name.as_bytes())? + name.len()..];
             let start = rest.iter().position(|b| !b" \t\r\n=\"'".contains(b))?;
@@ -125,7 +130,7 @@ impl DataBarMarkup {
             let tag = &xml[cursor..end];
             candidate |= on(tag, "gradient") != Some(false) && on(tag, "border") != Some(true);
             if on(tag, "negativeBarColorSameAsPositive") == Some(true)
-                && let Some(rule) = rfind(&xml[..start], b"cfRule")
+                && let Some(rule) = memchr::memmem::rfind(&xml[..start], b"cfRule")
                 && let Some(id) = value(&xml[rule..start], " id")
             {
                 let id = id.split(|b| b"\"'".contains(b)).next().unwrap_or_default();
