@@ -460,7 +460,7 @@ impl Pptx {
             return self.set_notes(target, &props, limits);
         }
         if let Some(kind) = text::classify(&target) {
-            return self.set_text(target, kind, &props, limits);
+            return self.set_text(target, kind, &props, limits, request.include_paragraph_mark);
         }
         if slides::accepts(&target, &props) {
             return self.set_slide_properties(target, &props, limits);

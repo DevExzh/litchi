@@ -1872,7 +1872,7 @@ pub const TAB_COLOR: PropKey<Color> = PropKey::new("tabColor");
 /// `tableCount` (int, read only): database, document, sheet in numbers, odb, pages.
 pub const TABLE_COUNT: PropKey<i64> = PropKey::new("tableCount");
 
-/// `tabs` (list): paragraph in docx.
+/// `tabs` (list): paragraph in docx, pptx.
 pub const TABS: PropKey<List> = PropKey::new("tabs");
 
 /// `tag` (string): element, sdt in docx, odf.
@@ -6835,7 +6835,7 @@ pub mod paragraph {
     pub const KINSOKU: PropKey<bool> = PropKey::new("kinsoku");
 
     /// `lang` (string), scoped to the `paragraph` element.
-    /// Declared by odp.
+    /// Declared by odp, pptx.
     pub const LANG: PropKey<Text> = PropKey::new("lang");
 
     /// `leftChars` (int), scoped to the `paragraph` element.
@@ -7019,7 +7019,7 @@ pub mod paragraph {
     pub const SUPPRESS_OVERLAP: PropKey<bool> = PropKey::new("suppressOverlap");
 
     /// `tabs` (list), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by docx, pptx.
     pub const TABS: PropKey<List> = PropKey::new("tabs");
 
     /// `text` (string), scoped to the `paragraph` element.

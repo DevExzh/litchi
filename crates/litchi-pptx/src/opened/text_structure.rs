@@ -105,7 +105,7 @@ fn validate(change: &Change<'_>, max_text_bytes: usize) -> Result<()> {
             if run {
                 "a new run takes text and character formatting only"
             } else {
-                "a new paragraph takes text, character formatting and alignment only"
+                "a new paragraph takes text, character formatting and paragraph properties only"
             }
             .into(),
         ));
@@ -140,7 +140,7 @@ fn validate(change: &Change<'_>, max_text_bytes: usize) -> Result<()> {
     Ok(())
 }
 
-/// The markup of a new paragraph: its alignment, then one text run per line
+/// The markup of a new paragraph holds its properties and one text run per line
 /// (line breaks between them), or, for empty text, the end-of-paragraph
 /// properties carrying the character formatting (as `PowerPoint` sizes an
 /// empty line by them).
@@ -155,6 +155,7 @@ fn new_paragraph(prefix: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u
     let formatting = TextProperties {
         text,
         // The explicit mark below carries all character properties once.
+        include_paragraph_mark: false,
         character: if text.is_some() {
             properties.character
         } else {
