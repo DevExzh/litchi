@@ -85,19 +85,77 @@ fn a_dump_of_a_text_heavy_sheet_with_row_heights_replays() {
     assert_eq!(replay.file().dump().unwrap().items(), dump.items());
 }
 
-/// Short texts and numbers still share runs of the native change limit.
-#[test]
-fn many_short_values_do_not_add_native_runs() {
-    let commit = blank()
+fn commits(file: &File, texts: impl Iterator<Item = String>) -> (usize, File) {
+    let commit = file
         .edit(|edit| {
-            for row in 0..4_000 {
-                edit.set(
-                    path(row).as_str(),
-                    props! { Key::wire("value") => row as f64 + 0.5 },
-                )?;
+            for (row, text) in texts.enumerate() {
+                edit.set(path(row).as_str(), props! { Key::wire("value") => text })?;
             }
             Ok::<_, litchi_ops::Error>(())
         })
         .unwrap();
-    assert_eq!(commit.diagnostics().commits(), 1);
+    (commit.diagnostics().commits(), commit.into_file())
+}
+
+/// Texts that fit one native patch stay in one run, whether they are all
+/// different or all the same.
+#[test]
+fn texts_that_fit_one_patch_do_not_add_native_runs() {
+    let distinct = (0..2_048).map(|row| format!("{row:06}{}", "x".repeat(294)));
+    assert_eq!(commits(&blank(), distinct).0, 1);
+    let repeated = (0..4_000).map(|_| "y".repeat(250));
+    assert_eq!(commits(&blank(), repeated).0, 1);
+}
+
+/// The patch repeats the sheet name in every operation.
+#[test]
+fn a_long_sheet_name_counts_toward_the_patch() {
+    let name = "漢".repeat(31);
+    let file = blank()
+        .edit(|edit| edit.set("/sheet[1]", props! { Key::wire("name") => name.as_str() }))
+        .unwrap()
+        .into_file();
+    let (_, file) = commits(&file, (0..4_000).map(|row| format!("old {row}")));
+    let (count, file) = commits(
+        &file,
+        (0..4_000).map(|row| format!("{row:06}{}", "x".repeat(294))),
+    );
+    assert!(count > 1);
+    let reopened = litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap();
+    for row in [0, 1_999, 2_000, 3_999] {
+        let text = reopened.get(path(row).as_str()).unwrap();
+        let text = text.view().text().unwrap().unwrap();
+        assert!(text.starts_with(&format!("{row:06}x")), "{row}");
+    }
+}
+
+/// A divided run fills each patch: about 5 MB of new text takes few commits.
+#[test]
+fn a_divided_run_fills_each_native_patch() {
+    let texts = (0..170).map(|row| format!("{row:05} {}", "text ".repeat(5_998)));
+    let (count, _) = commits(&blank(), texts);
+    assert!((2..=6).contains(&count), "{count}");
+}
+
+/// A refused command after a long run names its own item and changes nothing.
+#[test]
+fn a_failure_after_a_divided_run_keeps_its_item() {
+    let file = blank();
+    let before = file.to_bytes().unwrap();
+    let error = file
+        .edit(|edit| {
+            for row in 0..ROWS {
+                edit.set(
+                    path(row).as_str(),
+                    props! { Key::wire("value") => text(row, 't') },
+                )?;
+            }
+            edit.set(
+                path(ROWS).as_str(),
+                props! { Key::wire("value") => "t".repeat(CELL + 1) },
+            )
+        })
+        .unwrap_err();
+    assert_eq!(error.item(), Some(ROWS));
+    assert_eq!(file.to_bytes().unwrap(), before);
 }

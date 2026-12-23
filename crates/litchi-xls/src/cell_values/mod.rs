@@ -22,6 +22,7 @@
 
 mod format;
 mod layout;
+mod patch_size;
 use layout::patch::{append_layout_semantic, apply_layout_semantic, verify_layout_readback};
 pub(crate) use structural::gutters::sync_guts;
 mod record_group;
@@ -5909,6 +5910,7 @@ impl SemanticPatch {
         resource_changes: &[ResourceChange],
         layout_changes: &[&layout::LayoutChange],
     ) -> Result<Self> {
+        patch_size::check_texts(snapshot, changes, structural_changes, resource_changes)?;
         let limits = semantic_patch_limits();
         let mut operations = Vec::new();
         operations
@@ -10215,6 +10217,9 @@ fn resolve_shared_strings(sheets: &mut [SheetData], shared_strings: &[String]) -
 /// three bytes each.
 const MAX_CELL_TEXT_BYTES: usize = 32_767 * 3;
 
+/// The JSON size of the longest semantic cell patch.
+const MAX_PATCH_BYTES: usize = 4 * 1024 * 1024;
+
 fn semantic_patch_limits() -> PatchLimits {
     PatchLimits::new(
         BlobLimits::new(0, 0, 0),
@@ -10222,11 +10227,23 @@ fn semantic_patch_limits() -> PatchLimits {
         MAX_STAGED_CHANGES,
         8,
         MAX_CELL_TEXT_BYTES,
-        4_194_304,
+        MAX_PATCH_BYTES,
     )
 }
 
 fn patch_error(error: litchi_core::patch::PatchError) -> Error {
+    if let litchi_core::patch::PatchError::JsonLimit {
+        kind: litchi_core::patch::JsonLimitKind::PayloadBytes,
+        observed,
+        limit,
+    } = error
+    {
+        return Error::Limit {
+            kind: crate::LimitKind::PatchBytes,
+            observed: observed as u64,
+            maximum: limit as u64,
+        };
+    }
     Error::InvalidData(format!("durable XLS cell patch: {error}"))
 }
 

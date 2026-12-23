@@ -130,7 +130,6 @@ fn plan_merge(
             .max(areas.len() * WRITE_ENTRY_OVERHEAD),
         changed: !add || !areas.iter().all(exists),
         action: Action::Merge(areas, add),
-        patch_bytes: 0,
         original: CellProofState::Absent,
     }))
 }
@@ -269,7 +268,6 @@ pub(super) fn plan(
         action,
         changed,
         staged_bytes: bytes,
-        patch_bytes: 0,
         original: CellProofState::Absent,
     }))
 }
