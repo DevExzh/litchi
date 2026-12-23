@@ -473,7 +473,8 @@ impl Transaction {
         // texture is not necessarily the one inherited from the master.
         let local_image;
         let change = if inherited
-            && matches!(change.paint, Some(DrawingChange::KeepImage))
+            && (matches!(change.paint, Some(DrawingChange::KeepImage))
+                || change.paint.is_none() && change.tiled.is_some())
             && matches!(local.get_int(Id::FillType), Some(2 | 3))
             && local.get_bool(Id::Filled) != Some(false)
         {

@@ -189,3 +189,21 @@ fn native_shades_include_scheme_derived_and_reflected_colors() {
         }
     }
 }
+
+#[test]
+fn changing_placement_activates_the_local_texture_instead_of_the_master_shade() {
+    let file = open("govdocs1/ppt/498968.ppt");
+    let path = "/slide[1]";
+    assert_eq!(props(&file, path)["background.mode"], "tile");
+    let changed = set(&file, path, &["background.mode=stretch"]);
+    assert_eq!(props(&changed, path)["background.mode"], "stretch");
+    assert_eq!(
+        props(&changed, "/slideMaster[1]"),
+        props(&file, "/slideMaster[1]")
+    );
+    same(
+        &changed,
+        path,
+        &["background=image", "background.mode=stretch"],
+    );
+}
