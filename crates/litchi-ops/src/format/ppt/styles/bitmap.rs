@@ -1,5 +1,6 @@
 //! Presentation pattern presets and embedded picture fill values.
 use super::{Change, Code, Error, Result, invalid};
+
 fn color(text: &str) -> Result<[u8; 3]> {
     let parsed = super::Color::parse(text, super::ColorContext::Drawing).map_err(|_| invalid())?;
     match parsed.base() {
@@ -40,7 +41,13 @@ pub(super) fn image(text: &str, limit: usize) -> Result<Change> {
     } else {
         (text.strip_prefix("stretch:").unwrap_or(text), false)
     };
+    if path.is_empty() {
+        return Err(invalid());
+    }
     let bytes = super::super::write::picture::read(path, limit)?;
+    if bytes.is_empty() {
+        return Err(invalid());
+    }
     Change::image_fill(&bytes, tiled).map_err(|e| match e {
         litchi_ppt::slide_order::Refusal::UnsupportedElement { reason, .. } => {
             Error::new(Code::UnsupportedProperty, reason)
