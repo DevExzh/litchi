@@ -81,6 +81,13 @@ impl Edit {
                 self.source_ref()?.limits.max_text_bytes(),
             )?
             .ok_or_else(|| invalid("the new notes body did not receive its text"))?
+        } else if text.contains('\r') {
+            // XML would normalize a raw carriage return in the new notes run.
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::InvalidValue,
+                "set_notes_text",
+                "use a line feed for a new paragraph in speaker notes",
+            ));
         } else {
             crate::notes::write_text(text, self.notes_limits())?
         };
