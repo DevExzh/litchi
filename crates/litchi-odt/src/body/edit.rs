@@ -2036,7 +2036,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             &mut splices,
         )?;
         if let Some(label) = &edit.numbering {
-            numbering::wrap(target, label, &mut splices, first)?;
+            numbering::wrap(target, label, &mut splices, first);
         }
     }
     for (id, fragments) in std::mem::take(&mut edits.expansions) {
@@ -2240,6 +2240,9 @@ fn classify(bytes: String, start_tag: bool) -> Result<AuthoredXmlFragment> {
     } else if start_tag {
         AuthoredXmlFragment::start_tag(bytes.into_bytes())
     } else if bytes.starts_with("</") {
+        if let Some(i) = bytes.find("><") {
+            return AuthoredXmlFragment::sibling_boundary(&bytes[..=i], &bytes[i + 1..]);
+        }
         AuthoredXmlFragment::end_tag(bytes.into_bytes())
     } else if bytes.starts_with('<') {
         AuthoredXmlFragment::markup(bytes.into_bytes())

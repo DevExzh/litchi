@@ -118,6 +118,10 @@ impl Run {
         let Some(kind @ (Kind::Paragraph | Kind::Run)) = super::add_kind(node.kind_name()) else {
             return Ok(None);
         };
+        // A pending numbered paragraph can close at the insertion point.
+        if kind == Kind::Paragraph && !self.replaced.is_empty() {
+            return Ok(None);
+        }
         let Ok(parent) = super::body_node(&self.base, parent) else {
             return Ok(None);
         };

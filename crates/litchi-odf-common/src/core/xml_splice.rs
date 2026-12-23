@@ -1,5 +1,7 @@
 //! Provenance-bearing publication of bounded edits to source-loaded XML parts.
 
+mod boundary;
+
 use litchi_core::{Error, Result};
 use quick_xml::name::PrefixDeclaration;
 use quick_xml::{Reader, XmlVersion, events::Event};

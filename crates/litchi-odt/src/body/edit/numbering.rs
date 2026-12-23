@@ -237,14 +237,8 @@ fn check(node: Node<'_>, numbering: Numbering) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn wrap(
-    target: Node<'_>,
-    label: &str,
-    splices: &mut Vec<Splice>,
-    first: usize,
-) -> Result<()> {
+pub(super) fn wrap(target: Node<'_>, label: &str, splices: &mut Vec<Splice>, first: usize) {
     let range = target.range();
-    let source = target.body().content();
     if let Some(w) = target.wrapper() {
         splices.push(Splice {
             range: w.start as usize..w.open_end as usize,
@@ -259,28 +253,24 @@ pub(super) fn wrap(
             });
         }
     } else if !label.is_empty() {
-        let mut bytes = label.to_owned();
-        let mut cursor = range.start;
-        for change in splices.drain(first..) {
-            bytes.push_str(
-                source
-                    .get(cursor..change.range.start)
-                    .ok_or_else(|| invalid("overlapping paragraph edits"))?,
-            );
-            bytes.push_str(&change.bytes);
-            cursor = change.range.end;
+        // Keep the paragraph entirely source-owned. Joining adjacent label
+        // boundaries avoids two insertions at a single source offset.
+        if let Some(previous) = splices[..first].last_mut()
+            && previous.range == (range.start..range.start)
+            && previous.bytes.starts_with("</")
+        {
+            previous.bytes.push_str(label);
+        } else {
+            splices.push(Splice {
+                range: range.start..range.start,
+                bytes: label.to_owned(),
+                start_tag: true,
+            });
         }
-        bytes.push_str(&source[cursor..range.end]);
-        let _ = write!(
-            bytes,
-            "</{}:numbered-paragraph>",
-            target.body().prefixes().prefix(Ns::Text)
-        );
         splices.push(Splice {
-            range,
-            bytes,
+            range: range.end..range.end,
+            bytes: super::end_tag(label),
             start_tag: false,
         });
     }
-    Ok(())
 }
