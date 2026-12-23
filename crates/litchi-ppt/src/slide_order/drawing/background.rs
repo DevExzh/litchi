@@ -259,8 +259,8 @@ fn reflected_shade(props: &Props<'_>, defaults: &DrawingDefaults) -> Option<Draw
 }
 
 impl crate::Presentation {
-    /// Direct fill of a slide or master, including a dormant local override.
-    /// Unrepresentable or ambiguous backgrounds have no projection.
+    /// Local fill of a slide or master. A slide following its master exposes
+    /// only the legacy solid color or disabled fill, without placement or opacity.
     #[must_use]
     pub fn local_background(&self, persist: u32) -> Option<BackgroundEdit> {
         let page = self.persisted_record_bytes(persist).ok()?;
@@ -269,8 +269,29 @@ impl crate::Presentation {
         if read_payload_u32(sp, 12).ok()? & 0x400 == 0 {
             return None;
         }
-        let props =
-            properties(shape, crate::odraw::limits_for_source(self.source_limits())).ok()?;
+        let limits = crate::odraw::limits_for_source(self.source_limits());
+        let atom = find_nested(page, ATOM).ok()??;
+        if wire::record_type(page).ok()? == RecordType::Slide.as_u16()
+            && read_payload_u32(atom, 8).ok()? != 2
+            && *atom.get(28)? & FOLLOW_BACKGROUND != 0
+        {
+            // Preserve the original solid-color projection. An identical
+            // repeated scalar (e.g. fillRectRight) is readable, even though
+            // the writer must refuse an ambiguous property table.
+            let opt = find_nested(shape, &[RecordKind::Opt.raw()]).ok()??;
+            let (record, _) = Record::parse(opt, 0, limits).ok()?;
+            let props = Props::parse(&record, limits).ok()?;
+            if props.get_bool(Id::Filled) != Some(false)
+                && (props.get_int(Id::FillType).unwrap_or(0) != 0
+                    || props.get_color(Id::FillColor).is_none())
+            {
+                return None;
+            }
+            let mut fill = read(&props, page, self).ok()?;
+            fill.opacity = None;
+            return Some(fill);
+        }
+        let props = properties(shape, limits).ok()?;
         if let Some(mode @ 2..=3) = props.get_int(Id::FillType)
             && props.get_bool(Id::Filled) != Some(false)
         {
@@ -463,23 +484,6 @@ impl Transaction {
         let main = wire::record_type(&page)? == RecordType::MainMaster.as_u16();
         let inherited = !main && atom[28] & FOLLOW_BACKGROUND != 0;
         let current = effective(&self.working, &page, atom, &local, &reader)?;
-        // The read projection identifies the local picture. A dormant
-        // texture is not necessarily the one inherited from the master.
-        let local_image;
-        let change = if inherited
-            && (matches!(change.paint, Some(DrawingChange::KeepImage))
-                || change.paint.is_none() && change.tiled.is_some())
-            && matches!(local.get_int(Id::FillType), Some(2 | 3))
-            && local.get_bool(Id::Filled) != Some(false)
-        {
-            local_image = BackgroundEdit {
-                paint: Some(read(&local, &page, &reader)?.paint.ok_or_else(missing)?),
-                ..change.clone()
-            };
-            &local_image
-        } else {
-            change
-        };
         let edits = change.edits(&current, inherited, &local)?;
         if edits.is_empty() {
             return Ok(());

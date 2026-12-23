@@ -887,3 +887,24 @@ fn a_broken_master_reference_does_not_create_a_theme_error() {
     assert_eq!(file.get("/theme").unwrap_err().code(), Code::PathNotFound);
     assert_eq!(file.query("theme").unwrap().count(), 0);
 }
+
+#[test]
+fn repeated_identical_fill_dimensions_do_not_hide_the_inherited_slides_color() {
+    let bytes = patch_document(MASTERS, |doc| {
+        // Repeat fillRectRight in place of fillRectBottom in the local FOPT.
+        assert_eq!(&doc[9437..9439], &0x0193u16.to_le_bytes());
+        assert_eq!(&doc[9443..9445], &0x0194u16.to_le_bytes());
+        doc.copy_within(9437..9443, 9443);
+    });
+    let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    assert_eq!(projected(&file, PATH), "#FFFFFF");
+    assert!(
+        file.get(PATH)
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .all(|v| v.key() != "background.alpha")
+    );
+    reject_background(&bytes, 0);
+}

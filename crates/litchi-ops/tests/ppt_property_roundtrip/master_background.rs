@@ -191,21 +191,34 @@ fn native_shades_include_scheme_derived_and_reflected_colors() {
 }
 
 #[test]
-fn changing_placement_activates_the_local_texture_instead_of_the_master_shade() {
+fn an_inherited_shade_hides_the_local_texture_and_its_placement() {
+    use litchi_ops::{Code, props::wire_entries};
     let file = open("govdocs1/ppt/498968.ppt");
     let path = "/slide[1]";
-    assert_eq!(props(&file, path)["background.mode"], "tile");
-    let changed = set(&file, path, &["background.mode=stretch"]);
-    assert_eq!(props(&changed, path)["background.mode"], "stretch");
+    let before = file.to_bytes().unwrap();
+    assert!(
+        !props(&file, path)
+            .keys()
+            .any(|key| key.starts_with("background"))
+    );
+    for setting in [
+        "background=image",
+        "background.mode=stretch",
+        "background.mode=tile",
+    ] {
+        let err = file.set(path, wire_entries([setting])).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+    }
+    let changed = set(&file, path, &["background.alpha=40"]);
+    let values = props(&changed, path);
     assert_eq!(
-        props(&changed, "/slideMaster[1]"),
-        props(&file, "/slideMaster[1]")
+        values["background"],
+        props(&file, "/slideMaster[1]")["background"]
     );
-    same(
-        &changed,
-        path,
-        &["background=image", "background.mode=stretch"],
-    );
+    assert_eq!(values["background.alpha"], "40");
+    assert!(!values.contains_key("background.mode"));
+    same(&changed, path, &["background.alpha=40"]);
+    assert!(file.to_bytes().unwrap() == before);
 }
 
 #[test]
