@@ -9,6 +9,7 @@
 //! worksheet-only `LCXBCLP1` envelope is never used to represent a package
 //! patch.
 
+mod formula;
 mod runs;
 
 use super::worksheet::{
@@ -544,6 +545,7 @@ impl Edit {
     /// family, and a new formula while the workbook keeps an opaque
     /// calculation chain this owner cannot extend.
     pub fn set_formula_text(&mut self, reference: Reference, formula: &str) -> Result<bool> {
+        let expression = formula;
         let parsed = crate::package::formula::text::Compiler::compile(formula).map_err(|error| {
             if let Error::UnresolvedDependency(_message) = error {
                 Error::refused(litchi_core::edit::RefusalKind::UnsupportedContent, "edit_cell_values", "the formula needs workbook context; only formulas within the sheet are compiled")
@@ -589,8 +591,10 @@ impl Edit {
             )?;
             return Ok(true);
         };
-        if current.formula().is_some() {
-            if current.formula() == Some(&formula) {
+        if let Some(stored) = current.formula() {
+            if stored == &formula
+                || formula::matches_display(stored, expression, self.base.raw_limits_value())
+            {
                 return Ok(false);
             }
             self.raw_mut()?.set_formula(reference, formula)?;
