@@ -24,12 +24,13 @@ use litchi_docx::properties::{
 use litchi_docx::styles::Defaults;
 use litchi_docx::{InlineHyperlink, RunUnderlineColor};
 
+use super::control::SDT_PROPS;
 use super::nav::Nav;
 use super::node::{Node, Value};
 use super::setters::character::Character;
 use super::spec::{
     CELL_PROPS, DOCUMENT_PROPS, HYPERLINK_PROPS, Kind, PARAGRAPH_PROPS, ROW_PROPS, RUN_PROPS,
-    SDT_PROPS, TABLE_PROPS, index_of,
+    TABLE_PROPS, index_of,
 };
 use crate::error::Result;
 use crate::node::{

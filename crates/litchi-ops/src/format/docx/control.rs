@@ -6,6 +6,11 @@ use super::{
     write::Commit,
 };
 use crate::{Result, props::Props, registry::Operation, value::Scalar};
+use crate::{
+    node::spec::PropSpec,
+    registry::Constraint,
+    value::{Tokens, ValueType},
+};
 use litchi_ooxml_common::mce::InScopeNamespaces;
 use quick_xml::{
     events::Event,
@@ -13,6 +18,23 @@ use quick_xml::{
     reader::NsReader,
 };
 use std::ops::Range;
+
+static SDT_LOCK: Tokens = Tokens::new(
+    "content control lock",
+    &["unlocked", "sdtLocked", "contentLocked", "sdtContentLocked"],
+    &[],
+);
+
+// `SdtBlockToNode`: the content control's identity.
+crate::registry::registry! {
+    pub(crate) SDT_PROPS, SDT_REGISTRY: () {
+    crate::registry::Entry::read(PropSpec::new("type", ValueType::Text)),
+    crate::registry::Entry {spec: PropSpec::new("lock", ValueType::Token(&SDT_LOCK)), access:crate::registry::Access::Set(()), constraint:Constraint::None, clear:false},
+    crate::registry::Entry::read(PropSpec::new("alias", ValueType::Text)),
+    crate::registry::Entry::read(PropSpec::new("tag", ValueType::Text)),
+    crate::registry::Entry::read(PropSpec::new("sdtId", ValueType::Int)),
+    }
+}
 
 impl Docx {
     pub(super) fn set_controls(
@@ -24,7 +46,7 @@ impl Docx {
     ) -> Result<Commit> {
         let mut lock = None;
         for (k, v) in props.iter() {
-            let (_, entry) = super::spec::SDT_REGISTRY.resolve(k.as_str())?;
+            let (_, entry) = SDT_REGISTRY.resolve(k.as_str())?;
             entry.prepare(Operation::Set, v, |(), val| {
                 if let Some(Scalar::Token(token)) = val {
                     lock = Some(token);
