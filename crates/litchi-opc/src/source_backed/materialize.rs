@@ -187,3 +187,135 @@ fn unequal_to(bytes: &[u8]) -> Arc<Vec<u8>> {
     different.push(0);
     Arc::new(different)
 }
+
+impl SourceBackedPackage {
+    /// Transfer source archive provenance into an already materialized graph.
+    ///
+    /// The source bytes supplied by the conversion are shared with the owning
+    /// package. The source manifest and relationship members are captured
+    /// before the archive is attached, so a later eager edit can use targeted
+    /// preservation for every untouched member. The OPC catalog is reused;
+    /// only the bounded physical ZIP member scan needed by the publication
+    /// provenance is performed. The preserving conversion supplies a bounded
+    /// source copy for positional inputs; ordinary materialization supplies a
+    /// source allocation only when one already exists in memory.
+    pub(crate) fn attach_owned_source_preservation(
+        &self,
+        package: &mut OpcPackage,
+        exact: bool,
+        source: Arc<Vec<u8>>,
+        removed: &[PackURI],
+        accounting: Option<&mut OpcOperationAccounting>,
+    ) -> Result<()> {
+        let content_types = self.capture_manifests(package, accounting)?;
+        package.attach_owned_source_preservation(
+            source,
+            Some(content_types),
+            Some(Arc::clone(&self.catalog.content_types)),
+            self.limits,
+            exact,
+            removed,
+        )?;
+        Ok(())
+    }
+
+    fn capture_manifests(
+        &self,
+        package: &mut OpcPackage,
+        mut accounting: Option<&mut OpcOperationAccounting>,
+    ) -> Result<Arc<Vec<u8>>> {
+        let content_types = self
+            .content_types_data_with_limit_and_accounting(
+                self.limits.max_content_types_bytes(),
+                accounting.as_deref_mut(),
+            )?
+            .into_arc()?;
+
+        let package_uri = PackURI::new(PACKAGE_URI).map_err(OpcError::InvalidPackUri)?;
+        let package_relationships = package.rels().clone();
+        let source_package_rels_match =
+            package_relationships.semantically_eq(&self.catalog.package_relationships);
+        if source_package_rels_match
+            && let Some(data) = self.relationships_data_for_with_limit_and_accounting(
+                &package_uri,
+                self.limits.max_relationship_xml_bytes(),
+                accounting.as_deref_mut(),
+            )?
+        {
+            package.retain_relationships_xml(
+                package_uri.clone(),
+                data.into_arc()?,
+                &package_relationships,
+            )?;
+        }
+
+        for source_part in &self.catalog.parts {
+            // Metadata only: a deferred payload stays in the archive.
+            let Some(current) = package.part_metadata(&source_part.partname) else {
+                continue;
+            };
+            if !current.rels().semantically_eq(&source_part.relationships) {
+                continue;
+            }
+            if let Some(data) = self.relationships_data_for_with_limit_and_accounting(
+                &source_part.partname,
+                self.limits.max_relationship_xml_bytes(),
+                accounting.as_deref_mut(),
+            )? {
+                let relationships = current.rels().clone();
+                package.retain_relationships_xml(
+                    source_part.partname.clone(),
+                    data.into_arc()?,
+                    &relationships,
+                )?;
+            }
+        }
+
+        Ok(content_types)
+    }
+
+    /// Materialize an editable graph with the original manifest XML. For a
+    /// positional source, unchanged ZIP members can be copied directly from
+    /// the open archive during publication. If it has changed before writing,
+    /// the writer uses the materialized parts instead. A change detected
+    /// during streaming fails the write and the sink may contain a prefix.
+    ///
+    /// # Errors
+    /// Returns the errors of [`Self::to_opc_package`] or of reading the
+    /// relationship and content type members under the package limits.
+    pub fn to_opc_package_with_source_members(&self) -> Result<OpcPackage> {
+        if self.owned_source_shared().is_some() {
+            return self.to_opc_package_preserving_source();
+        }
+        let mut package = self.to_opc_package()?;
+        let content_types = self.capture_manifests(&mut package, None)?;
+        package.preserve_source_members(
+            self.source_artifact(),
+            content_types,
+            Arc::clone(&self.catalog.content_types),
+            self.limits,
+        )?;
+        self.finish_stage(Ok(package))
+    }
+}
+
+impl SourceArtifact {
+    pub(crate) fn member_index(
+        &self,
+    ) -> Result<Option<soapberry_zip::PreservationIndex<'_, SourceReader>>> {
+        self.snapshot.ensure_current()?;
+        let mut scratch = vec![0; soapberry_zip::RECOMMENDED_BUFFER_SIZE];
+        let index = self.archive.preservation_index(
+            &mut scratch,
+            soapberry_zip::office::ArchiveLimits::default(),
+        );
+        self.snapshot.ensure_current()?;
+        Ok(index
+            .ok()
+            .filter(|index| index.archive_end_offset() == self.len()))
+    }
+
+    pub(crate) fn check_publication_source(&self) -> Result<()> {
+        self.snapshot.ensure_current()
+    }
+}

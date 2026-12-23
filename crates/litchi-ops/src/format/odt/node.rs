@@ -188,7 +188,7 @@ impl<'f> Node<'f> {
         let (Kind::Style, Target::Style(style)) = (self.kind, self.target) else {
             return None;
         };
-        match style.name()? {
+        match style_step(style)? {
             Cow::Borrowed(name) => Some(name),
             Cow::Owned(name) => match self.spelled.get_or_init(|| Spelled::Name(name.into())) {
                 Spelled::Name(name) => Some(name),
@@ -237,6 +237,9 @@ impl<'f> Node<'f> {
     ///
     /// Returns `corrupt_file` when the node's markup cannot be read.
     pub fn text(&self) -> Result<Option<Cow<'f, str>>> {
+        if let Target::Style(style) = self.target {
+            return Ok(style.display_name());
+        }
         if let Target::Part(part) = self.target {
             return super::parts::text(self.odt, part);
         }
@@ -431,3 +434,18 @@ const _: () = {
     assert_send_sync::<Node<'static>>();
     assert!(size_of::<Node<'static>>() <= 256);
 };
+
+/// Keep the usual ID path unless another family uses the same ID.
+pub(super) fn style_step(style: Style<'_>) -> Option<Cow<'_, str>> {
+    let name = style.name()?;
+    if !style.shared_name() {
+        return Some(name);
+    }
+    let family = style.family()?;
+    let prefix = if family == "text" {
+        "character"
+    } else {
+        &family
+    };
+    Some(Cow::Owned(format!("{prefix}:{name}")))
+}

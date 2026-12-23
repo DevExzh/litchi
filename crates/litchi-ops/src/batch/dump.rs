@@ -533,6 +533,13 @@ impl Out {
                 );
                 continue;
             }
+            #[cfg(feature = "odt")]
+            if self.format == FileFormat::Odt
+                && !crate::format::odt::write::replayable(key, prop.value())
+            {
+                dropped.push(key);
+                continue;
+            }
             let value = match prop.value() {
                 Value::Bool(value) => PropValue::Bool(*value),
                 Value::Int(value) => PropValue::Int(*value),
@@ -839,6 +846,15 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
 /// source style leaves unset, so rewriting them would not reproduce the
 /// source either.
 fn styles(out: &mut Out, styles: &Node<'_>, defaults: &mut Vec<String>) -> Result<()> {
+    // The flat batch has no style catalogue operation. ODT names are
+    // family-scoped and may refer forward. Emit inherited formatting on
+    // body nodes instead of replaying dangling or ambiguous references.
+    if out.format == FileFormat::Odt {
+        if children(styles).next().transpose()?.is_some() {
+            out.skip(styles);
+        }
+        return Ok(());
+    }
     let style_add = out
         .capabilities
         .element(ElementKind::Style)
@@ -1006,6 +1022,8 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
         // any layout, so absent indents and spacing stay absent on replay.
         group_doc_settings(out, first_item, paragraphs, &single_runs);
     }
+    #[cfg(feature = "odt")]
+    odt::group(out, first_item);
     Ok(())
 }
 

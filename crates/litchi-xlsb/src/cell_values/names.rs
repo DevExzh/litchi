@@ -272,7 +272,12 @@ pub(crate) fn worksheet_link(
     ))
 }
 
-fn area_formula(ixti: u16, ranges: &[Range], raw_limits: RawLimits) -> Result<Vec<u8>> {
+fn area_formula(
+    ixti: u16,
+    ranges: &[Range],
+    raw_limits: RawLimits,
+    setting: Option<BuiltinName>,
+) -> Result<Vec<u8>> {
     let mut rgce = Vec::new();
     for (index, range) in ranges.iter().enumerate() {
         let first_column = u16::try_from(range.col_first)
@@ -297,6 +302,14 @@ fn area_formula(ixti: u16, ranges: &[Range], raw_limits: RawLimits) -> Result<Ve
         if index != 0 {
             rgce.push(crate::formula::ptg_types::PTG_UNION);
         }
+    }
+    if setting == Some(BuiltinName::PrintTitles) && ranges.len() == 2 {
+        // Excel wraps the union of two PtgArea3d tokens in PtgMemFunc.
+        let length = u16::try_from(rgce.len()).map_err(|_error| {
+            Error::InvalidFormula("print titles exceed the memory token length")
+        })?;
+        let [lo, hi] = length.to_le_bytes();
+        rgce.splice(..0, [crate::formula::ptg_types::PTG_MEM_FUNC, lo, hi]);
     }
     Ok(ParsedFormula {
         rgce,
@@ -336,7 +349,7 @@ pub(super) fn apply(
         name,
         scope,
         ranges,
-        false,
+        None,
     )?;
     if changes.is_empty() {
         return Ok(false);
@@ -351,7 +364,7 @@ pub(crate) fn rewrite(
     name: &str,
     scope: Option<usize>,
     target: Option<(usize, &[Range])>,
-    builtin: bool,
+    setting: Option<BuiltinName>,
 ) -> Result<Vec<(PackURI, Vec<u8>)>> {
     let book = package.main_document_part()?;
     let stream = book.blob();
@@ -386,13 +399,22 @@ pub(crate) fn rewrite(
                 "unknown built-in name identity",
             ));
         }
+        if setting == Some(BuiltinName::PrintTitles)
+            && binding.scope == NameScope::from_sheet(scope)
+            && binding.builtin.is_none()
+            && binding.spelling.eq_ignore_ascii_case("_xlnm.Print_Titles")
+        {
+            return Err(Error::UnsupportedFeature(
+                "an unmarked Print_Titles name already exists",
+            ));
+        }
         table.push_binding(binding);
     }
     // Textual callers select a built-in explicitly with the SpreadsheetML
-    // prefix. A settings edit already supplies the Print_Area identity.
+    // prefix. A settings edit already supplies the built-in identity.
     let scope = NameScope::from_sheet(scope);
-    let identity = if builtin {
-        NameBinding::new(0, scope, Some(BuiltinName::PrintArea), name.to_owned())
+    let identity = if setting.is_some() {
+        NameBinding::new(0, scope, setting, name.to_owned())
     } else {
         NameBinding::from_xml(0, scope, name)
     };
@@ -499,12 +521,24 @@ pub(crate) fn rewrite(
             let sheet = u32::try_from(sheet)
                 .map_err(|_error| Error::InvalidFormat("sheet position exceeds the Xti field"))?;
             let ixti = sheet_xti(stream, &records, sheet, &mut splices, raw_limits)?;
-            let formula = area_formula(ixti, range, raw_limits)?;
             match existing {
                 Some(index) => {
                     let payload = &stream[records[index].payload.clone()];
                     let start = formula_offset(payload)?;
-                    let (_, consumed) = ParsedFormula::parse(&payload[start..], raw_limits)?;
+                    let (parsed, consumed) = ParsedFormula::parse(&payload[start..], raw_limits)?;
+                    let merged;
+                    let range = if setting == Some(BuiltinName::PrintTitles) {
+                        let Some(bands) =
+                            crate::sheet::settings::titles::merge(parsed, ixti, range, raw_limits)?
+                        else {
+                            return Ok(Vec::new());
+                        };
+                        merged = bands;
+                        merged.as_slice()
+                    } else {
+                        range
+                    };
+                    let formula = area_formula(ixti, range, raw_limits, setting)?;
                     let old = payload
                         .get(start..start + consumed)
                         .ok_or(Error::InvalidFormat("BrtName formula is truncated"))?;
@@ -520,6 +554,7 @@ pub(crate) fn rewrite(
                     });
                 },
                 None => {
+                    let formula = area_formula(ixti, range, raw_limits, setting)?;
                     crate::named_ranges::validate_name(name)?;
                     let mut payload = Vec::new();
                     {

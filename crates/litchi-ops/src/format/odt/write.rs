@@ -47,9 +47,13 @@ use crate::value::{Base, Color, Length, Scalar, ValueType};
 
 pub(crate) mod coalesce;
 pub(crate) mod find;
+mod formatting;
 mod metadata;
 pub(crate) mod refresh;
+mod styles;
 mod table;
+
+pub(crate) use styles::replayable;
 
 /// The leaf proof and immutable endpoints of one ODT write.
 pub(crate) struct Commit {
@@ -60,6 +64,8 @@ pub(crate) struct Commit {
     pub(crate) snapshot_bytes: usize,
 }
 
+#[cold]
+#[inline(never)]
 fn refusal(code: Code, message: &'static str) -> Error {
     Error::new(code, message).with_format(FileFormat::Odt)
 }
@@ -102,6 +108,7 @@ pub(crate) fn bound(kind: LimitKind, observed: usize, maximum: usize) -> Result<
 }
 
 /// Commit `edit` and adopt its package, charging the retained endpoint.
+#[inline(never)]
 pub(crate) fn finish(
     file: &Odt,
     edit: Edit,
@@ -340,12 +347,26 @@ fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) ->
                 .push(kind, index, key, coerced)?;
             continue;
         }
-        let paragraph = &mut staged.paragraph_properties;
-        let character = &mut staged.text_properties;
+        if let Some(slot) = formatting::slot(kind, index) {
+            formatting::set(
+                slot,
+                coerced,
+                &mut staged.text_properties,
+                &mut staged.paragraph_properties,
+            )?;
+            continue;
+        }
         match key {
             "text" => staged.text = Some(required(text_of(coerced, key)?, key)?),
             "style" => {
                 let value = text_of(coerced, key)?;
+                let value = if matches!(kind, Kind::Paragraph | Kind::Heading | Kind::Run) {
+                    value
+                        .map(|name| styles::application(body, &name, kind))
+                        .transpose()?
+                } else {
+                    value
+                };
                 if let Some(style) = &value {
                     if kind == Kind::Table && body.style_in_family(style, "table").is_none() {
                         return Err(wrong(key));
@@ -354,34 +375,6 @@ fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) ->
                 }
                 staged.attributes.push((Attribute::StyleName, value));
             },
-            "align" => {
-                paragraph.align = Some(typed(&required(text_of(coerced, key)?, key)?, key)?);
-            },
-            "spaceBefore" => paragraph.space_before = Some(length_of(coerced, key)?),
-            "spaceAfter" => paragraph.space_after = Some(length_of(coerced, key)?),
-            "indent" => paragraph.indent = Some(length_of(coerced, key)?),
-            "rightIndent" => paragraph.right_indent = Some(length_of(coerced, key)?),
-            "firstLineIndent" => paragraph.first_line_indent = Some(length_of(coerced, key)?),
-            "lineSpacing" => {
-                paragraph.line_height = Some(typed(&required(text_of(coerced, key)?, key)?, key)?);
-            },
-            "keepNext" => paragraph.keep_next = Some(bool_of(coerced, key)?),
-            "keepLines" => paragraph.keep_lines = Some(bool_of(coerced, key)?),
-            "widowControl" => paragraph.widow_control = Some(bool_of(coerced, key)?),
-            "pageBreakBefore" => paragraph.page_break_before = Some(bool_of(coerced, key)?),
-            "shading" => paragraph.shading = Some(color_of(coerced, key)?.into()),
-            "bold" => character.bold = Some(bool_of(coerced, key)?),
-            "italic" => character.italic = Some(bool_of(coerced, key)?),
-            "underline" => character.underline = Some(bool_of(coerced, key)?),
-            "strike" => character.strike = Some(bool_of(coerced, key)?),
-            "superscript" => character.superscript = Some(bool_of(coerced, key)?),
-            "subscript" => character.subscript = Some(bool_of(coerced, key)?),
-            "caps" => character.caps = Some(bool_of(coerced, key)?),
-            "smallcaps" => character.small_caps = Some(bool_of(coerced, key)?),
-            "size" => character.size = Some(length_of(coerced, key)?),
-            "color" => character.color = Some(color_of(coerced, key)?),
-            "highlight" => character.highlight = Some(color_of(coerced, key)?.into()),
-            "font" => character.font = Some(required(text_of(coerced, key)?, key)?),
             "level" => {
                 let level = match required(coerced, key)? {
                     Coerced::Int(level) if (1..=10).contains(&level) => level,
@@ -491,7 +484,7 @@ fn resolve_targets<'f>(
 ) -> Result<Vec<Node<'f>>> {
     let mut nodes = Vec::new();
     if let Some(path) = target.path() {
-        nodes.push(crate::path::resolve::get(&Nav::new(file), path)?);
+        nodes.push(crate::path::resolve::get(&Nav::writing(file), path)?);
     } else if let Some(query) = target.query() {
         let walk = crate::query::run(Nav::new(file), query)?;
         if !walk.plan().diagnostics().is_empty() {
@@ -530,6 +523,9 @@ pub(crate) fn set_with_limits<'p, 'v>(
     file.check_source()?;
     let props = Props::from_props(props)?;
     let nodes = resolve_targets(file, &target, limits.max_expanded_targets())?;
+    if nodes.iter().any(|node| node.element_kind() == Kind::Style) {
+        return styles::modify(file, &nodes, Some(&props), limits);
+    }
     if nodes
         .iter()
         .any(|node| matches!(node.element_kind(), Kind::Document | Kind::Metadata))
@@ -910,7 +906,7 @@ fn metadata_error(error: litchi_odf_common::Error) -> Error {
 
 /// The unified node at a body-backed path.
 fn body_node<'f>(file: &'f Odt, path: &PathArg<'_>) -> Result<Node<'f>> {
-    let node = crate::path::resolve::get(&Nav::new(file), path)?;
+    let node = crate::path::resolve::get(&Nav::writing(file), path)?;
     if node.id().is_none() {
         return Err(refusal(
             Code::UnsupportedType,
@@ -1080,10 +1076,9 @@ fn new_node(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) -> 
                     .with_property_wire(name.to_owned()));
                 }
             }
-            let style = add_text(props, "style")?;
-            if let Some(style) = &style {
-                check_style(body, style, kind)?;
-            }
+            let style = add_text(props, "style")?
+                .map(|name| styles::application(body, &name, kind))
+                .transpose()?;
             if kind == Kind::Heading {
                 let level = add_int(props, "level")?.unwrap_or(1);
                 let level = u8::try_from(level)
@@ -1241,6 +1236,18 @@ pub(crate) fn add_with_limits<'p, 'n>(
             "the element type is not an ODT element",
         )
     })?;
+    if kind == Kind::Style {
+        let parent = crate::path::resolve::get(&Nav::new(file), &parent)?;
+        if !matches!(parent.kind, Kind::Document | Kind::Styles)
+            || !matches!(node.placement(), None | Some(Placement::End))
+        {
+            return Err(refusal(
+                Code::UnsupportedType,
+                "append ODT styles under /styles",
+            ));
+        }
+        return styles::add(file, node.props(), limits);
+    }
     if kind == Kind::Tab {
         let parent = match node.placement() {
             Some(Placement::Into(path, _)) => body_node(file, path)?,
@@ -1357,6 +1364,9 @@ pub(crate) fn remove_with_limits<'p>(
 ) -> Result<Commit> {
     file.check_source()?;
     let nodes = resolve_targets(file, &target, limits.max_expanded_targets())?;
+    if nodes.iter().any(|node| node.element_kind() == Kind::Style) {
+        return styles::modify(file, &nodes, None, limits);
+    }
     if nodes.iter().any(|node| node.element_kind().is_part()) {
         if nodes.iter().all(|node| node.element_kind() == Kind::Tab) {
             return remove_tabs(file, &nodes, limits);
@@ -1561,16 +1571,24 @@ pub(crate) fn table_columns(table: LeafNode<'_>) -> usize {
         .fold(0usize, usize::saturating_add)
 }
 
-/// One direct-path set of one body node, planned against a run's base
-/// handle.
-pub(crate) struct Planned {
+/// A body or style assignment planned against the run's source handle.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "only one plan lives at a time and boxing the body would allocate per paragraph"
+)]
+pub(crate) enum Planned {
+    Body(BodyPlan),
+    Style(Box<styles::Set>),
+}
+
+pub(crate) struct BodyPlan {
     pub(crate) id: NodeId,
     /// The node's source byte range.
     pub(crate) range: std::ops::Range<usize>,
     pub(crate) staged: Staged,
 }
 
-impl Planned {
+impl BodyPlan {
     pub(crate) fn operations(&self) -> usize {
         self.staged.operations()
     }
@@ -1600,7 +1618,10 @@ pub(crate) fn plan(
     if props.is_empty() {
         return Ok(None);
     }
-    let node = crate::path::resolve::get(&Nav::new(file), path)?;
+    let node = crate::path::resolve::get(&Nav::writing(file), path)?;
+    if let super::node::Target::Style(style) = node.target {
+        return styles::plan(file, style, props);
+    }
     let (Some(id), Some(leaf)) = (node.id(), node.leaf()) else {
         return Ok(None);
     };
@@ -1617,9 +1638,9 @@ pub(crate) fn plan(
     if staged.text.is_some() && leaf.kind() == LeafKind::Span && leaf.encloses_indexed() {
         return Ok(None);
     }
-    Ok(Some(Planned {
+    Ok(Some(Planned::Body(BodyPlan {
         id,
         range: leaf.range(),
         staged,
-    }))
+    })))
 }

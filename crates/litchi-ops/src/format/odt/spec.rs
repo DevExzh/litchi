@@ -2,6 +2,10 @@
 //! static table path resolution, query compilation, the node view and the
 //! capability report read.
 
+mod styles;
+
+pub(crate) use styles::STYLE_PROPS;
+
 use crate::node::spec::{
     Access, ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, check_format_spec,
 };
@@ -510,19 +514,6 @@ pub(crate) const COMMENT_PROPS: &[PropSpec] = &[
 ];
 
 pub(crate) const BOOKMARK_PROPS: &[PropSpec] = &[create("name", ValueType::Text)];
-
-pub(crate) const STYLE_PROPS: &[PropSpec] = &[
-    read("name", ValueType::Text),
-    read("displayName", ValueType::Text),
-    read("family", ValueType::Text),
-    read("parent", ValueType::Text),
-    read("align", ValueType::Token(&ALIGN)),
-    read("bold", ValueType::Bool),
-    read("italic", ValueType::Bool),
-    read("size", SIZE),
-    read("color", COLOR),
-    read("font", ValueType::Text),
-];
 
 pub(crate) static METADATA_PROPS: &[PropSpec] = &[
     write("title", ValueType::Text),
@@ -1324,6 +1315,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "r",
     "ruby",
     "section",
+    "style",
     "tab",
     "tbl",
     "tc",
@@ -1344,6 +1336,7 @@ pub(crate) const ADDABLE: &[&str] = &[
     "p",
     "r",
     "section",
+    "style",
     "tab",
     "tbl",
     "tr",
@@ -1364,6 +1357,7 @@ pub(crate) const REMOVABLE: &[&str] = &[
     "picture",
     "r",
     "section",
+    "style",
     "tab",
     "tbl",
     "textbox",
@@ -1390,7 +1384,7 @@ const fn operation_gap(
 }
 
 /// The write operations the ODT adapter refuses, with their follow-ups.
-pub(crate) static WRITE_GAPS: [GapSpec; 12] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
     operation_gap(
         "remove",
         "cell",
@@ -1432,13 +1426,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 12] = [
         "drawing-resources",
         "ODT drawing and media edits",
         "frames are created with their content (image or text box), which the body edits do not author yet",
-    ),
-    operation_gap(
-        "set",
-        "style",
-        "common-styles",
-        "ODT style definitions",
-        "common styles in styles.xml are read-only; paragraph and run formatting derives automatic styles instead",
     ),
     operation_gap(
         "set",
