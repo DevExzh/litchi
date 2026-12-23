@@ -206,6 +206,16 @@ impl File {
             file => file,
         } {
             doc_fonts(&mut out, doc)?;
+            if let Some(key) = out.doc_border_effect {
+                out.warnings.push(
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        "DOC paragraph borders replay without shadow or frame effects",
+                    )
+                    .with_format(FileFormat::Doc)
+                    .with_property_wire(key),
+                );
+            }
         }
         Ok(Dump {
             items: out.items,
@@ -332,6 +342,8 @@ struct Out {
     doc_font_indices: std::collections::BTreeSet<u16>,
     #[cfg(feature = "doc")]
     doc_inherited_slots: [bool; 4],
+    #[cfg(feature = "doc")]
+    doc_border_effect: Option<&'static str>,
     items: Vec<BatchItem<'static>>,
     warnings: Vec<Error>,
 }
@@ -372,6 +384,8 @@ impl Out {
             doc_font_indices: std::collections::BTreeSet::new(),
             #[cfg(feature = "doc")]
             doc_inherited_slots: [false; 4],
+            #[cfg(feature = "doc")]
+            doc_border_effect: None,
             items: Vec::new(),
             warnings: Vec::new(),
         }
@@ -455,6 +469,14 @@ impl Out {
             && element == ElementKind::Cell
         {
             Some(ods.dump_props(&mut self.omitted_cell_styles)?)
+        } else {
+            format
+        };
+        #[cfg(feature = "doc")]
+        let format = if element == ElementKind::Paragraph
+            && let Node::Doc(doc) = node
+        {
+            Some(doc.dump_paragraph(&mut dropped, &mut self.doc_border_effect)?)
         } else {
             format
         };
@@ -790,6 +812,8 @@ fn text(node: &Node<'_>) -> Result<String> {
 
 /// What the format's write verbs can rebuild of a word-processing body.
 struct Doc {
+    #[cfg(feature = "docx")]
+    blank_section: Option<litchi_docx::IndexedBlock>,
     /// Runs are added one by one (DOCX, ODT, RTF). Otherwise a paragraph is
     /// added with its text and its first run takes the run formatting
     /// (DOC).
@@ -808,11 +832,20 @@ struct Doc {
 
 fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     let blank = crate::create(format)?;
+    #[cfg(feature = "docx")]
+    let mut blank_section = None;
     let existing = match blank.get("/body") {
         Ok(body) => {
             let mut count = 0;
             for child in children(&body) {
-                if child?.kind() == ElementKind::Paragraph {
+                let child = child?;
+                #[cfg(feature = "docx")]
+                if child.kind() == ElementKind::Section
+                    && let Some(node) = child.as_docx()
+                {
+                    blank_section = node.block()?;
+                }
+                if child.kind() == ElementKind::Paragraph {
                     count += 1;
                 }
             }
@@ -821,6 +854,8 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         Err(_) => 0,
     };
     let mut doc = Doc {
+        #[cfg(feature = "docx")]
+        blank_section,
         // DOC replay needs whole paragraphs before layout. Adding runs
         // individually splits the text pieces and inherits adjacent formatting.
         runs: format != FileFormat::Doc
@@ -864,9 +899,17 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         let child = child?;
         if child.kind() == ElementKind::Body {
             body(out, &child, "/body", &doc)?;
+        } else if format == FileFormat::Docx
+            && matches!(child.kind(), ElementKind::Footnotes | ElementKind::Endnotes)
+        {
+            out.skip(&child);
         }
         // Other resources and stories (numbering, headers, notes,
         // comments) are not rebuilt; the created document has its own.
+    }
+    #[cfg(feature = "odt")]
+    if format == FileFormat::Odt {
+        odt::document_properties(out, root, &blank)?;
     }
     Ok(())
 }
@@ -977,6 +1020,9 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
 }
 
 fn doc_layout(key: &str) -> bool {
+    if key.starts_with("pbdr.") {
+        return true;
+    }
     matches!(
         key,
         "align"
@@ -1005,6 +1051,12 @@ fn doc_layout(key: &str) -> bool {
             | "suppressOverlap"
             | "direction"
             | "lineRule"
+            | "shading.pattern"
+            | "shading.fill"
+            | "shading.color"
+            | "tabs"
+            | "snapToGrid"
+            | "adjustRightInd"
             | "fill"
     )
 }
@@ -1014,6 +1066,8 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
     let mut single_runs = std::collections::BTreeSet::new();
     let mut paragraphs = 0_usize;
     let mut tables = 0_usize;
+    #[cfg(feature = "docx")]
+    let mut warned_layout = false;
     for child in children(body) {
         let child = child?;
         match child.kind() {
@@ -1035,8 +1089,28 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
                 tables += 1;
                 table(out, &child, path, tables, doc)?;
             },
-            // Every created document has its final section already.
-            ElementKind::Section => {},
+            // Avoid loading the section inventory or adding a replay
+            // operation when the template already supplies this layout.
+            ElementKind::Section => {
+                #[cfg(feature = "docx")]
+                if !warned_layout
+                    && let Some(node) = child.as_docx()
+                    && let Some(section) = node.block()?
+                    && doc
+                        .blank_section
+                        .as_ref()
+                        .is_none_or(|blank| blank.xml_bytes() != section.xml_bytes())
+                    && [b"pgSz".as_slice(), b"pgMar", b"cols", b"docGrid"]
+                        .iter()
+                        .any(|name| memchr::memmem::find(section.xml_bytes(), name).is_some())
+                {
+                    out.warnings.push(Error::new(
+                        Code::UnsupportedElement,
+                        "the page layout of the final section is not replayed",
+                    ));
+                    warned_layout = true;
+                }
+            },
             _ => out.skip(&child),
         }
     }
@@ -1232,11 +1306,18 @@ fn paragraph(
     doc: &Doc,
 ) -> Result<bool> {
     let excluded = paragraph_excluded(out);
-    if node
-        .view()
-        .format()?
-        .any(|prop| matches!(prop.key(), "numId" | "listStyle" | "start"))
-    {
+    // A plain DOCX paragraph has no formatting to split between add
+    // and set. The numbering check already visits every property in it.
+    let mut plain_docx = out.format == FileFormat::Docx;
+    let numbered = match node {
+        #[cfg(feature = "doc")]
+        Node::Doc(p) => p.has_list_binding()?,
+        _ => node.view().format()?.any(|prop| {
+            plain_docx = false;
+            matches!(prop.key(), "numId" | "listStyle" | "start")
+        }),
+    };
+    if numbered {
         out.warnings.push(Error::new(
             Code::UnsupportedProperty,
             format!(
@@ -1284,7 +1365,9 @@ fn paragraph(
     } else {
         // Keep DOC insertion separate so replay can batch the plain text
         // before applying layout. Otherwise each add inherits the last PAPX.
-        let (add, rest) = if out.format == FileFormat::Doc {
+        let (add, rest) = if plain_docx {
+            (Props::new(), Props::new())
+        } else if out.format == FileFormat::Doc {
             (
                 Props::new(),
                 out.props(node, ElementKind::Paragraph, Command::Set, excluded)?,
@@ -1351,6 +1434,10 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
             },
             _ => out.skip(&child),
         }
+    }
+    #[cfg(feature = "odt")]
+    if runs == 1 && odt::single_text_run(paragraph) {
+        return Ok(());
     }
     if any && rebuilt != text(paragraph)? {
         // Text without a child node of its own (a field result, a content
