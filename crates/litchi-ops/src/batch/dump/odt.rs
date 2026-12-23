@@ -24,14 +24,12 @@ pub(super) fn group(out: &mut Out, first: usize) {
 fn group_inlines(out: &mut Out, first: usize) {
     // Body paragraphs have no text assignment here. Their inline children
     // address the finished paragraph sequence, independently of layout.
-    let mut children = Vec::new();
-    for item in out.items.split_off(first) {
-        if body_inline(&item) {
-            children.push(item);
-        } else {
-            out.items.push(item);
-        }
-    }
+    // Extract only the children. The other items stay in the dump's
+    // allocation, which still has room to append the children again.
+    let children: Vec<_> = out
+        .items
+        .extract_if(first.., |item| body_inline(item))
+        .collect();
     out.items.extend(children);
 }
 
