@@ -486,7 +486,10 @@ mod tests {
         assert!(!edit.set(0, 0, same).unwrap());
         assert_eq!(rules[1].formula1.as_deref(), Some("$A1"));
         assert_eq!(rules[1].formula2.as_deref(), Some("SUM(B$2:$C3)"));
-        assert_eq!(rules[1].formula1_binary.as_ref().unwrap().rgce[0], 0x4c);
+        assert_eq!(
+            rules[1].formula1_binary.as_ref().unwrap().rgce,
+            [0x4c, 0xfc, 0xff, 0x0f, 0, 0, 0x80]
+        );
         assert_eq!(rules[1].formula2_binary.as_ref().unwrap().rgce[0], 0x2d);
     }
 
