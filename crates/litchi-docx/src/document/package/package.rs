@@ -301,7 +301,11 @@ impl Document {
         let rels = main_part.rels();
 
         // Look for footnotes relationship
-        match rels.part_with_reltype(relationship_type::FOOTNOTES) {
+        match rels
+            .part_with_reltype(relationship_type::FOOTNOTES)
+            .or_else(|_| {
+                rels.part_with_reltype(crate::document::NoteKind::Footnote.relationship(true))
+            }) {
             Ok(rel) => {
                 let target = rel.target_partname()?;
                 let footnotes_part = self.opc.get_part(&target)?;
@@ -341,7 +345,11 @@ impl Document {
         let rels = main_part.rels();
 
         // Look for endnotes relationship
-        match rels.part_with_reltype(relationship_type::ENDNOTES) {
+        match rels
+            .part_with_reltype(relationship_type::ENDNOTES)
+            .or_else(|_| {
+                rels.part_with_reltype(crate::document::NoteKind::Endnote.relationship(true))
+            }) {
             Ok(rel) => {
                 let target = rel.target_partname()?;
                 let endnotes_part = self.opc.get_part(&target)?;

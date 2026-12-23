@@ -837,3 +837,99 @@ fn ordered_note_updates_invert_across_body_edits() {
         assert!(endnotes.contains(r#"<w:u w:val="double"/>"#), "{endnotes}");
     }
 }
+#[test]
+fn script_and_paragraph_slots_reach_each_note_target() {
+    let content = r#"<w:r><w:rPr><w:rFonts w:asciiTheme="majorAscii" w:cstheme="minorBidi"/><w:b/></w:rPr><w:t>A</w:t></w:r></w:p><w:p><w:r><w:rPr><w:i/><w:szCs w:val="18"/></w:rPr><w:t>B</w:t></w:r>"#;
+    let assignments = [
+        ("direction", "rtl"),
+        ("align", "center"),
+        ("font.latin", "Latin"),
+        ("font.ea", "East"),
+        ("font.cs", "Arabic"),
+        ("bold.cs", "true"),
+        ("italic.cs", "true"),
+        ("size.cs", "14pt"),
+    ];
+    for kind in ["footnote", "endnote"] {
+        for ns in [W, STRICT] {
+            let bytes = package(kind, &notes(kind, content).replace(W, ns), false);
+            let path = format!("/{kind}[7]");
+            let file = open(false, bytes.clone());
+            let edit = file
+                .edit(|tx| tx.set(path.as_str(), props(&assignments)))
+                .unwrap_or_else(|e| panic!("{kind} {ns}: {e}"));
+            let result = edit.file().to_bytes().unwrap();
+            let xml = part(&result, &format!("word/{kind}s.xml"));
+            for pattern in [
+                "<w:bidi",
+                "w:val=\"center\"",
+                "w:ascii=\"Latin\"",
+                "w:hAnsi=\"Latin\"",
+                "w:eastAsia=\"East\"",
+                "w:cs=\"Arabic\"",
+                "<w:bCs",
+                "<w:iCs",
+                "w:val=\"28\"",
+            ] {
+                assert_eq!(xml.matches(pattern).count(), 2, "{xml}");
+            }
+            assert!(!xml.contains("majorAscii") && !xml.contains("minorBidi"));
+            assert!(xml.contains("<w:i/>") && xml.contains("<w:b/>"));
+            assert_eq!(
+                edit.patch()
+                    .inverse()
+                    .apply(edit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                bytes
+            );
+            assert_eq!(
+                open(true, result.clone())
+                    .set(path.as_str(), props(&assignments))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                result
+            );
+            for mut keys in [
+                [("font", "A"), ("font.cs", "B")],
+                [("bold", "true"), ("bold.cs", "false")],
+                [("size.cs", "12pt"), ("SIZE.CS", "12pt")],
+            ] {
+                for _ in 0..2 {
+                    assert!(file.set(path.as_str(), props(&keys)).is_err());
+                    keys.reverse();
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn note_add_can_format_the_new_part() {
+    for kind in ["footnote", "endnote"] {
+        let file = litchi_ops::create(litchi_core::FileFormat::Docx)
+            .unwrap()
+            .add("/body", litchi_ops::NewNode::wire("paragraph"))
+            .unwrap()
+            .file;
+        let added = file
+            .add(
+                "/body/p[1]",
+                litchi_ops::NewNode::wire(kind)
+                    .with_props(props(&[
+                        ("text", "New"),
+                        ("align", "center"),
+                        ("size.cs", "12pt"),
+                    ]))
+                    .unwrap(),
+            )
+            .unwrap();
+        let xml = part(
+            &added.file.to_bytes().unwrap(),
+            &format!("word/{kind}s.xml"),
+        );
+        assert!(xml.contains("center") && xml.contains("szCs"), "{xml}");
+    }
+}
