@@ -21,6 +21,8 @@ use crate::placement::Placement;
 use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 
+pub(super) mod columns;
+
 const BIFF8_ROWS: usize = 65_536;
 const BIFF8_COLUMNS: usize = 256;
 
@@ -509,6 +511,11 @@ pub(crate) fn set_layout(
     let Some((axis, targets)) = resolve_layout_targets(file, target, limits)? else {
         return Ok(None);
     };
+    if axis == Axis::Column
+        && let Some(format) = columns::admit(props)?
+    {
+        return columns::set(file, &targets, format, limits).map(Some);
+    }
     let assignments = admit_layout(axis, props)?;
     let outline = assignments.level.is_some() || assignments.collapsed.is_some();
     if props.is_empty() || targets.is_empty() {
@@ -579,6 +586,19 @@ pub(crate) fn set_layout(
     }
     let native = edit.commit().map_err(native_edit_error)?;
     finish_commit(file, native, 1, limits).map(Some)
+}
+
+fn dump_number_format(file: &Xls, xf: u16) -> Option<String> {
+    number_format(file, xf)
+        .map(|v| v.to_string())
+        .filter(|code| {
+            !code.eq_ignore_ascii_case("General") && litchi_xls::NumberFormat::is_valid_code(code)
+        })
+}
+
+pub(super) fn number_format(file: &Xls, xf: u16) -> Option<crate::node::Value<'static>> {
+    let style = super::node::styles(file).ok()?.resolve(xf);
+    super::style::value(&style, super::spec::CellKey::NumberFormat)
 }
 
 impl super::Node<'_> {
@@ -653,33 +673,37 @@ impl super::Node<'_> {
                 }
             }
             // Inspect the existing ColInfo spans once. Most sheets have
-            // no column outlines and need no per-column lookup.
+            // no outlines or column formats and need no per-column lookup.
             let default_width = worksheet
                 .layout()
                 .default_column_width_chars()
                 .saturating_mul(256);
             let mut omitted = false;
-            let mut outlined = false;
+            let mut has_column_edits = false;
             for span in worksheet.column_layouts() {
                 if span.first_column() > u16::from(u8::MAX) {
                     continue;
                 }
-                if span.outline_level() > 0 || span.is_collapsed() {
-                    outlined = true;
+                if span.outline_level() > 0
+                    || span.is_collapsed()
+                    || dump_number_format(self.file(), span.format_index()).is_some()
+                {
+                    has_column_edits = true;
                 } else {
                     omitted |= span.is_hidden()
                         || span.is_user_set()
                         || span.width_256ths() != default_width;
                 }
             }
-            if !outlined {
+            if !has_column_edits {
                 return Ok((skip_heights, omitted));
             }
             for column in 0..=u8::MAX {
                 let Some(layout) = worksheet.column_layout(column) else {
                     continue;
                 };
-                if layout.outline_level() == 0 && !layout.is_collapsed() {
+                let format = dump_number_format(self.file(), layout.format_index());
+                if layout.outline_level() == 0 && !layout.is_collapsed() && format.is_none() {
                     continue;
                 }
                 let mut props = flags(
@@ -687,6 +711,9 @@ impl super::Node<'_> {
                     layout.outline_level(),
                     layout.is_collapsed(),
                 );
+                if let Some(code) = format {
+                    props.push(Key::wire("numberformat"), code);
+                }
                 if (layout.is_user_set() || layout.width_256ths() != default_width)
                     && layout.width_256ths() <= 255 * 256
                 {

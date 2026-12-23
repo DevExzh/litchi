@@ -5,6 +5,7 @@
 //! intentionally outside this owner and remain with the package host.
 
 mod codec;
+mod fill;
 mod model;
 #[cfg(test)]
 mod tests;
