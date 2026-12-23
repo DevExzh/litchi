@@ -226,6 +226,7 @@ impl PictureBitmapMetadata {
 
 /// Extracted picture from RTF document.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Picture<'a> {
     /// Image type
     pub image_type: ImageType,
