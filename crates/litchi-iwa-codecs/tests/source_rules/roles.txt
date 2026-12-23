@@ -191,6 +191,7 @@ src/pages/drawable_order/rewrite.rs raw
 src/pages/drawable_order/tests.rs test
 src/pages/drawable_order/wire.rs wire
 src/pages/footnote.rs lazy buffa_pages_footnote_generated
+src/pages/footnote/tests.rs test
 src/pages/footnote_graph.rs raw
 src/pages/footnote_marker.rs lazy buffa_pages_footnote_marker_generated
 src/pages/header_footer.rs wire
