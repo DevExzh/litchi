@@ -160,9 +160,9 @@ in `Dump::warnings`.
 A dump groups standalone quote prefixes into one range per column. If
 those cells form separate runs within a column, the dump keeps the cell
 values, skips those prefixes and reports a warning. Column formats, quote
-prefixes and merges are also left out, with a warning per sheet, when a
-workbook holds so much text that their replay would exceed the default
-history limit.
+prefixes and merges are also left out, with a warning per sheet, when they
+would take the replay beyond the batch item limit or, in a workbook with
+much text, the default history limit.
 
 Set `workbook.date1904` on `/` to switch the date system in a workbook
 with a stored date setting. Serial numbers stay the same, so displayed

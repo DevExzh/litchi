@@ -172,17 +172,23 @@ impl XlsLayout {
         self.late_slots.end = out.items.len();
     }
 
-    /// Drop the late items when their edit could take the replay beyond the
-    /// history limit, so the values and layout still replay.
-    fn fit_history(&mut self, out: &mut Out, source: usize) {
+    /// Drop the late items when they take the replay beyond its item or history
+    /// limit. What the dump writes without them has priority.
+    fn fit_late(&mut self, out: &mut Out, source: usize) {
         if self.late_slots.is_empty() {
             return;
         }
-        let limit = crate::transaction::SemanticLimits::default().max_snapshot_bytes();
-        // The estimate can be about a tenth low.
-        if super::replay_cost::snapshot_bytes(&out.items, source) <= limit / 8 * 7 {
+        let limits = crate::transaction::SemanticLimits::default();
+        let limit = if out.items.len() > limits.max_operations() {
+            "batch item limit"
+        } else if super::replay_cost::snapshot_bytes(&out.items, source)
+            // The estimate can be about a tenth low.
+            > limits.max_snapshot_bytes() / 8 * 7
+        {
+            "replay history limit"
+        } else {
             return;
-        }
+        };
         let kept = self.extras.len() - self.late_slots.len();
         for group in self.extras[kept..].chunk_by(|a, b| a.sheet == b.sheet) {
             let dropped: Vec<_> = [
@@ -200,17 +206,17 @@ impl XlsLayout {
             .collect();
             out.skip_sheet_format(
                 group[0].sheet,
-                &format!("XLS {} at the replay history limit", dropped.join(", ")),
+                &format!("XLS {} at the {limit}", dropped.join(", ")),
             );
         }
         self.extras.truncate(kept);
         out.items.drain(self.late_slots.clone());
-        self.write_unformatted(out);
+        self.write_unformatted(out, limit);
     }
 
     /// Put the layout of columns that lost their format where it would stand
     /// without one. As for other columns, only outlined ones are written.
-    fn write_unformatted(&mut self, out: &mut Out) {
+    fn write_unformatted(&mut self, out: &mut Out, limit: &str) {
         let mut columns = std::mem::take(&mut self.unformatted);
         let mut skipped = 0;
         columns.retain(|column| {
@@ -221,7 +227,7 @@ impl XlsLayout {
                 skipped = column.sheet;
                 out.skip_sheet_format(
                     column.sheet,
-                    "XLS width or visibility of formatted columns at the replay history limit",
+                    &format!("XLS width or visibility of formatted columns at the {limit}"),
                 );
             }
             outlined
@@ -259,7 +265,7 @@ impl XlsLayout {
 
     /// `source` is the size of the dumped file.
     pub(super) fn finish(mut self, out: &mut Out, source: usize) {
-        self.fit_history(out, source);
+        self.fit_late(out, source);
         let limit = crate::transaction::SemanticLimits::default().max_operations();
         if out.items.len() <= limit || self.extras.is_empty() {
             return;
@@ -286,12 +292,6 @@ impl XlsLayout {
             if drop.len() > start {
                 let skipped = if !keep_heights && drop.len() - start == heights {
                     "XLS empty-row heights at the batch item limit"
-                } else if drop[start..].iter().any(|&i| {
-                    ["merge", "quotePrefix"]
-                        .iter()
-                        .any(|key| super::replay_cost::assigns(&out.items[i], key))
-                }) {
-                    "XLS layout, merged ranges or quote prefixes at the batch item limit"
                 } else {
                     "XLS row and column layout at the batch item limit"
                 };

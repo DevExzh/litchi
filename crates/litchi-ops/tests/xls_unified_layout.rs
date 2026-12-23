@@ -12,6 +12,8 @@ mod merges;
 
 #[path = "xls_unified_layout/format.rs"]
 mod format;
+#[path = "xls_unified_layout/item_limit.rs"]
+mod item_limit;
 #[path = "xls_unified_layout/replay.rs"]
 mod replay;
 #[path = "xls_unified_layout/width.rs"]
