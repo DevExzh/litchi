@@ -412,8 +412,8 @@ pub(super) fn line_segment(
     drawable: u64,
     message_index: usize,
 ) -> Result<litchi_iwa_common::shape::line::Segment, Error> {
+    use litchi_iwa_codecs::drawable::shape_style as codec;
     use litchi_iwa_common::shape::geometry::{Point, Size};
-    use litchi_iwa_protos::shape_style_codec as codec;
     let payload = payload(workspace, drawable, message_index)?;
     let stored = codec::line(&payload, codec::Limits::DEFAULT)
         .map_err(|_| Error::InvalidSource)?
@@ -447,7 +447,7 @@ pub(super) fn set_line_segment(
     message_type: u32,
     segment: litchi_iwa_common::shape::line::Segment,
 ) -> Result<(), Error> {
-    use litchi_iwa_protos::shape_style_codec as codec;
+    use litchi_iwa_codecs::drawable::shape_style as codec;
     let source = payload(workspace, drawable, message_index)?;
     let stored = codec::line(&source, codec::Limits::DEFAULT)
         .map_err(|_| Error::InvalidSource)?

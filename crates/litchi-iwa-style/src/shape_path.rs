@@ -518,8 +518,8 @@ pub fn preset(shape_info: &[u8], limits: WireLimits) -> Result<Option<Preset>> {
 pub fn line_segment(
     shape_info: &[u8],
 ) -> Result<Option<(litchi_iwa_common::shape::line::Segment, bool)>> {
+    use litchi_iwa_codecs::drawable::shape_style as line_codec;
     use litchi_iwa_common::shape::geometry::{Point, Size};
-    use litchi_iwa_protos::shape_style_codec as line_codec;
     let Some(stored) = line_codec::line(shape_info, line_codec::Limits::DEFAULT)
         .map_err(|_error| invalid("the line path is malformed"))?
     else {

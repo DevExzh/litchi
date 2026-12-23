@@ -20,8 +20,6 @@
 | `numbers_table_header_settings_codec` | Read and rewrite table dimensions and header settings. |
 | `numbers_table_title_codec` | Read and rewrite table-title settings. |
 | `table_model_discovery_codec` | Locate the canonical table model. |
-| `comment_storage_codec` | Read and rewrite stored comment threads. |
-| `comment_storage_reply_codec` | Read and rewrite direct replies to comments. |
 | `keynote_chart_title_codec` | Read and rewrite Keynote chart titles. |
 | `chart_data_codec` | Read and rewrite stored chart data. |
 | `chart_grid_creation_codec` | Encode and decode a generated chart grid. |
@@ -41,7 +39,6 @@
 | `numbers_table_cell_date_time_format_codec` | Read and write date time format in Numbers cells. |
 | `numbers_table_cell_custom_format_codec` | Read and rewrite the custom cell-format registry. |
 | `numbers_table_cell_duration_format_codec` | Read and write duration format in Numbers cells. |
-| `movie_playback_codec` | Read and rewrite movie playback settings. |
 | `keynote_movie_geometry_codec` | Read and rewrite Keynote movie geometry. |
 | `keynote_table_physical_sort_codec` | Read and rewrite a Keynote table's physical sort. |
 | `package_metadata_media_codec` | Read and rewrite media entries in package metadata. |
