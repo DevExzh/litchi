@@ -64,11 +64,7 @@ impl<'a> Node<'a> {
     pub fn numbering(self) -> Option<Numbering> {
         let (name, level, start) = if let Some(w) = self.wrapper() {
             let tag = &self.body.content[w.start as usize..w.open_end as usize];
-            let attr = |key| {
-                xml::attributes(tag)
-                    .find(|(k, _)| self.body.prefixes().is(k.as_bytes(), Ns::Text, key))
-                    .map(|(_, v)| xml::unescape(v))
-            };
+            let attr = |key| xml::attribute(tag, self.body.prefixes(), Ns::Text, key);
             (
                 attr("style-name")?,
                 attr("level")

@@ -150,6 +150,7 @@ impl Prefixes {
     }
 
     /// Whether the qualified `name` is `ns:local`.
+    #[inline(never)]
     pub(crate) fn is(&self, name: &[u8], ns: Ns, local: &str) -> bool {
         let prefix = self.prefix(ns).as_bytes();
         name.len() == prefix.len() + 1 + local.len()
@@ -165,6 +166,7 @@ impl Prefixes {
     }
 
     /// Write `ns:local` into `out`.
+    #[inline(never)]
     pub(crate) fn push_name(&self, out: &mut String, ns: Ns, local: &str) {
         out.push_str(self.prefix(ns));
         out.push(':');

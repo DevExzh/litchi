@@ -89,11 +89,7 @@ pub(super) fn rewrite(
     prefixes: &Prefixes,
     mut changes: Vec<(Ns, &'static str, Option<String>)>,
 ) -> String {
-    let read = |ns, key| {
-        xml::attributes(tag)
-            .find(|(name, _)| prefixes.is(name.as_bytes(), ns, key))
-            .map(|(_, raw)| xml::unescape(raw))
-    };
+    let read = |ns, key| xml::attribute(tag, prefixes, ns, key);
     let mut touched = 0;
     for (_, name, _) in &changes {
         if let Some(i) = SIDES

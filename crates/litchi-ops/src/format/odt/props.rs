@@ -348,25 +348,24 @@ fn styled_value<'a>(
 /// The compound query already knows the kind and property indexes. Keep
 /// its leaf and requested groups together, without building a Format.
 #[derive(Default)]
-pub(crate) struct StyledProperties<'a> {
-    leaf: Option<LeafNodeRef<'a>>,
-    groups: StyleGroups<'a>,
-}
+pub(crate) struct StyledProperties<'a>(Option<(LeafNodeRef<'a>, StyleGroups<'a>)>);
 
 impl<'a> StyledProperties<'a> {
     pub(super) fn conflicting(&self, index: usize) -> bool {
         (28..=39).contains(&index)
             && self
-                .groups
-                .paragraph
+                .0
+                .as_ref()
+                .and_then(|(_, g)| g.paragraph)
                 .is_some_and(|p| super::write::edges::conflicting(p, index))
     }
 
     pub(super) fn get(&mut self, node: &Node<'a>, index: usize) -> Option<Value<'a>> {
-        if self.leaf.is_none() {
-            self.leaf = Some(LeafNodeRef::new(node.leaf()?));
-        }
-        styled_value(node.kind, self.leaf.as_mut()?, index, &mut self.groups)
+        let (leaf, groups) = match &mut self.0 {
+            Some(pair) => pair,
+            slot => slot.insert((LeafNodeRef::new(node.leaf()?), StyleGroups::default())),
+        };
+        styled_value(node.kind, leaf, index, groups)
     }
 }
 
