@@ -276,31 +276,3 @@ pub(in crate::format::doc) fn read(
         _ => return None,
     })
 }
-
-// Emit each edge and shading channel once. The numeric pattern also covers
-// binary values without a WordprocessingML name. Inset and outset have no
-// Word 97 encoding, so replay cannot reproduce them in both border records.
-pub(crate) fn omit_from_dump(
-    key: &'static str,
-    value: &Value<'_>,
-    dropped: &mut Vec<&'static str>,
-) -> bool {
-    if key.starts_with("border.")
-        || matches!(
-            key,
-            "shading" | "shading.foreground" | "shd" | "shading.val" | "fill"
-        )
-    {
-        return true;
-    }
-    if (key.starts_with("pbdr.")
-        && matches!(value, Value::Text(line) if
-        line.starts_with("inset;") || line.starts_with("outset;") ||
-        !line.split(';').nth(1).and_then(width).is_some_and(|w| (2..=96).contains(&w))))
-        || (key == "tabs" && matches!(value, Value::List(stops) if stops.len() > 64))
-    {
-        dropped.push(key);
-        return true;
-    }
-    false
-}
