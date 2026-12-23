@@ -104,6 +104,11 @@ impl Operand {
         let inner = if before == "(" {
             // PtgParen explicitly wraps the operand, including at the root.
             Some(["(", self.text(&native[self.start..], 0), ")"].concat())
+        } else if matches!(before, "+" | "-")
+            && matches!(self.op, Some(BinaryOp::Range | BinaryOp::Intersect))
+        {
+            // Reference operators bind more tightly than a prefix sign.
+            Some([before, self.text(&native[self.start..], 0)].concat())
         } else {
             self.inner.map(|text| [before, &text, after].concat())
         };
@@ -123,6 +128,7 @@ impl Operand {
             .filter(|_| {
                 (self.op.is_none() && text[self.start..].starts_with('('))
                     || text.matches('(').nth(1).is_some()
+                    || !text.contains("'!")
             })
             .map(|_| Arc::from(self.text(&text[self.start..], 0)));
         Rendered {

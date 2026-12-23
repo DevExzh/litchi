@@ -20,6 +20,9 @@
 //! Tokens: [Ref(A1), Ref(B1), Int(2), Mul, Add]
 //! ```
 
+mod array_range;
+#[cfg(test)]
+mod grouping;
 mod numbers;
 
 use super::super::Error;
@@ -378,12 +381,16 @@ impl Rpn {
         Ok(())
     }
 
+    fn last_ungrouped(&self) -> Option<&Ptg> {
+        self.pending.iter().rev().find(|t| !matches!(t, Ptg::Paren))
+    }
+
     fn ends_in_reference_operator(&self) -> bool {
-        !self.bytes.is_empty() && matches!(self.pending.as_slice(), [] | [Ptg::Paren])
+        !self.bytes.is_empty() && self.last_ungrouped().is_none()
     }
 
     fn require_reference(&self) -> Result<(), Error> {
-        if matches!(self.pending.last(), Some(Ptg::Ref(_) | Ptg::Range))
+        if matches!(self.last_ungrouped(), Some(Ptg::Ref(_) | Ptg::Range))
             || self.ends_in_reference_operator()
         {
             Ok(())
@@ -478,7 +485,6 @@ impl FormulaTokenizer {
         }
 
         let mut operators = Vec::new();
-        let mut numbers = numbers::Numbers::default();
         let mut i = 0;
         let mut expect_operand = true;
         let chars: Vec<char> = formula.chars().collect();
@@ -518,7 +524,7 @@ impl FormulaTokenizer {
                     i += 1;
                 }
                 let num_str: String = chars[start..i].iter().collect();
-                output.push(numbers.token(&num_str)?);
+                output.push(numbers::token(&num_str)?);
                 expect_operand = false;
                 continue;
             }
@@ -613,7 +619,6 @@ impl FormulaTokenizer {
 
             match op_str.as_str() {
                 "(" => {
-                    numbers.open_group();
                     operators.push(("(", 0, 0));
                     expect_operand = true;
                 },
@@ -639,7 +644,9 @@ impl FormulaTokenizer {
                         output.push(Ptg::Func(func_idx, argc));
                     } else if expect_operand {
                         return Err(Error::InvalidFormula("Empty parentheses".into()));
-                    } else if numbers.close_group(&output.pending) {
+                    } else {
+                        // Readers use this token when reconstructing infix order.
+                        // A call's own parentheses are encoded by its function.
                         output.push(Ptg::Paren);
                     }
                     expect_operand = false;
@@ -750,8 +757,6 @@ impl FormulaTokenizer {
                     output.bytes.push(0x0f);
                 } else {
                     output.bytes.push(0x10);
-                    // Preserve the union as one argument in spreadsheet applications.
-                    output.push(Ptg::Paren);
                 }
                 return Ok(());
             },
@@ -951,18 +956,12 @@ pub(crate) fn compile_array_formula(
         .try_reserve_exact(tokens.len())
         .map_err(|_error| Error::Allocation("normalizing array-formula tokens"))?;
     for token in tokens {
-        if matches!(token, Ptg::Range) {
-            let Some(Ptg::Ref(last)) = normalized.pop() else {
-                return Err(Error::InvalidFormula(
-                    "array formula contains a non-rectangular range expression".to_string(),
-                ));
-            };
-            let Some(Ptg::Ref(first)) = normalized.pop() else {
-                return Err(Error::InvalidFormula(
-                    "array formula contains a non-rectangular range expression".to_string(),
-                ));
-            };
-            normalized.push(Ptg::Area(Area::new(first, last)?));
+        if matches!(token, Ptg::Range)
+            && let [.., Ptg::Ref(first), Ptg::Ref(last)] = normalized.as_slice()
+        {
+            let area = Area::new(*first, *last)?;
+            normalized.truncate(normalized.len() - 2);
+            normalized.push(Ptg::Area(area));
         } else {
             normalized.push(token);
         }
@@ -1011,7 +1010,15 @@ fn array_operand_classes(
                 }
                 stack.push(Some(index));
             },
-            Ptg::UnaryPlus | Ptg::UnaryMinus | Ptg::Percent | Ptg::Paren => {
+            // PtgParen leaves the reference or value class to its consumer.
+            Ptg::Paren => {
+                if stack.is_empty() {
+                    return Err(Error::InvalidFormula(
+                        "array group is missing its operand".into(),
+                    ));
+                }
+            },
+            Ptg::UnaryPlus | Ptg::UnaryMinus | Ptg::Percent => {
                 let operand = stack.pop().ok_or_else(|| {
                     Error::InvalidFormula("array formula is missing an operand".to_string())
                 })?;
@@ -1072,7 +1079,8 @@ fn array_operand_classes(
                 }
                 stack.push(None);
             },
-            Ptg::Range | Ptg::Area3d(..) => {
+            Ptg::Range => array_range::classify(tokens, &mut stack, &mut classes, index)?,
+            Ptg::Area3d(..) => {
                 return Err(Error::UnsupportedFeature(
                     "unsupported reference token in authored array formula".to_string(),
                 ));
@@ -1106,7 +1114,7 @@ fn assign_array_class(
         } else {
             ArrayOperandClass::Value
         }),
-        Ptg::Area(_) => Some(if reference {
+        Ptg::Area(_) | Ptg::Range => Some(if reference {
             ArrayOperandClass::Reference
         } else {
             ArrayOperandClass::Array
@@ -1121,7 +1129,7 @@ fn try_encode_array_tokens(
     byte_limit: usize,
 ) -> Result<Vec<u8>, Error> {
     let mut length = 0usize;
-    for token in tokens {
+    for (index, token) in tokens.iter().enumerate() {
         let token_length = match token {
             Ptg::Int(_) => 3,
             Ptg::Num(value) => {
@@ -1153,6 +1161,7 @@ fn try_encode_array_tokens(
             Ptg::Bool(_) => 2,
             Ptg::Ref(_) => 5,
             Ptg::Area(_) => 9,
+            Ptg::Range if classes[index] == Some(ArrayOperandClass::Array) => 4,
             Ptg::Add
             | Ptg::Sub
             | Ptg::Mul
@@ -1257,7 +1266,8 @@ fn try_encode_array_tokens(
                 bytes.extend_from_slice(&[0x42, *arguments]);
                 bytes.extend_from_slice(&function.to_le_bytes());
             },
-            Ptg::Range | Ptg::Area3d(..) => {
+            Ptg::Range => array_range::emit(&mut bytes, &tokens[..index], classes[index])?,
+            Ptg::Area3d(..) => {
                 return Err(Error::UnsupportedFeature(
                     "unsupported token in authored array formula".to_string(),
                 ));
@@ -1430,39 +1440,19 @@ mod tests {
     use super::*;
 
     fn assert_round_trip(input: &str, encoded: &[u8]) {
-        let rendered = crate::formula::render_formula(encoded, None)
+        // The native diagnostic text wraps every binary operator. Only
+        // the cell spelling distinguishes written and implicit groups.
+        let rendered = crate::formula::render_cell(encoded, None)
             .unwrap_or_else(|| panic!("cannot decompile {input}"));
         let reparsed = FormulaTokenizer::new()
-            .compile_cell(&rendered[1..])
+            .compile_cell(rendered.display())
             .unwrap();
-        assert_eq!(reparsed, encoded, "{input} -> {rendered}");
+        assert_eq!(reparsed, encoded, "{input} -> {}", rendered.display());
     }
 
     #[test]
     fn excel_operator_order_round_trips() {
         let tokenizer = FormulaTokenizer::new();
-        for (formula, grouped) in [
-            ("2^3^2", "(2^3)^2"),
-            ("-2^2", "(-2)^2"),
-            ("2^-3^2", "(2^(-3))^2"),
-            ("-2%^2", "((-2)%)^2"),
-            ("2^3%*4", "(2^(3%))*4"),
-            ("8/4*2", "(8/4)*2"),
-            ("3-2+1", "(3-2)+1"),
-            ("A1&B1+2&C1", "(A1&(B1+2))&C1"),
-            ("A1<=B1<>C1&D1", "(A1<=B1)<>(C1&D1)"),
-            ("1=2<3>4>=5", "(((1=2)<3)>4)>=5"),
-            ("SUM(A1:B2 B1:C3)", "SUM((A1:B2) (B1:C3))"),
-            ("SUM((A1,B1 C1:D2),E1)", "SUM((A1,(B1 (C1:D2))),E1)"),
-        ] {
-            let tokens = tokenizer.compile_cell(formula).unwrap();
-            assert_eq!(
-                tokens,
-                tokenizer.compile_cell(grouped).unwrap(),
-                "{formula}"
-            );
-            assert_round_trip(formula, &tokens);
-        }
         for (expr, suffix) in [
             ("SUM(A1 B1)", &[0x0f, 0x42, 1, 4, 0][..]),
             ("SUM((A1,B1))", &[0x10, 0x15, 0x42, 1, 4, 0]),
@@ -1734,10 +1724,17 @@ mod tests {
     fn test_tokenize_parentheses() {
         let tokenizer = FormulaTokenizer::new();
         let tokens = tokenizer.tokenize("(A1+B1)*C1").unwrap();
-        // Should be: A1, B1, +, C1, * (RPN)
-        assert_eq!(tokens.len(), 5);
-        assert!(matches!(tokens[2], Ptg::Add));
-        assert!(matches!(tokens[4], Ptg::Mul));
+        assert!(matches!(
+            tokens.as_slice(),
+            [
+                Ptg::Ref(_),
+                Ptg::Ref(_),
+                Ptg::Add,
+                Ptg::Paren,
+                Ptg::Ref(_),
+                Ptg::Mul
+            ]
+        ));
     }
 
     #[test]

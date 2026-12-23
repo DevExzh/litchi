@@ -398,14 +398,14 @@ fn written_parentheses_keep_replayable_numeric_literals() {
 }
 
 #[test]
-fn large_integers_keep_their_spelling_and_replay_to_identical_tokens() {
+fn written_groups_and_numbers_replay_to_identical_tokens() {
     use litchi_ops::{BatchMode, Key, create};
 
     fn tokens(bytes: &[u8]) -> Vec<u8> {
         let package = litchi_xls::Package::from_bytes(bytes).unwrap();
         let sheet = package.reader_ref().unwrap().xls_worksheet(0).unwrap();
         sheet
-            .get_cell(0, 1)
+            .get_cell(0, 3)
             .unwrap()
             .formula_bytes()
             .unwrap()
@@ -413,33 +413,42 @@ fn large_integers_keep_their_spelling_and_replay_to_identical_tokens() {
     }
 
     let blank = create(litchi_core::FileFormat::Xls).unwrap();
+    let data = blank
+        .set("/Sheet1/A1", props! {Key::wire("value") => 2})
+        .unwrap()
+        .set("/Sheet1/B1", props! {Key::wire("value") => 3})
+        .unwrap();
     for (source, expected) in [
         ("A1*100000.0", "A1*100000"),
-        ("ROUND(+(A1/1000000.0)*100,2)", "ROUND((A1/1000000)*100,2)"),
+        ("ROUND((A1/1000000.0)*100,2)", "ROUND((A1/1000000)*100,2)"),
         ("A1*65536.0", "A1*65536"),
         ("A1*65535", "A1*65535"),
+        ("(A1+B1)*2", "(A1+B1)*2"),
+        ("(A1+B1)%", "(A1+B1)%"),
+        ("A1-(B1-C1)", "A1-(B1-C1)"),
+        ("2^(3^2)", "2^(3^2)"),
+        ("SUM(100000,(A1+1)*2)", "SUM(100000,(A1+1)*2)"),
+        ("(A1+1)*100000", "(A1+1)*100000"),
+        ("((A1+B1))*2", "((A1+B1))*2"),
+        ("SUM((A1,B1,C1))", "SUM((A1,B1,C1))"),
+        ("SUM(((A1,B1),C1))", "SUM(((A1,B1),C1))"),
+        ("SUM((A1,B1,C1,A2))", "SUM((A1,B1,C1,A2))"),
+        ("(A1:B1)%", "(A1:B1)%"),
+        ("(A1:B2 B2:C2)%", "(A1:B2 B2:C2)%"),
+        ("(A1^2)%", "(A1^2)%"),
+        ("-(A1^2)", "-(A1^2)"),
+        ("(-A1)^2", "(-A1)^2"),
+        ("-(A1%)", "-(A1%)"),
     ] {
-        // Seed the large constants as PtgNum, as in imported workbooks.
-        let mut bytes = blank
-            .set("/Sheet1/B1", props! {Key::wire("formula") => source})
+        let bytes = data
+            .set("/Sheet1/D1", props! {Key::wire("formula") => source})
             .unwrap()
             .to_bytes()
             .unwrap();
-        if source.starts_with("ROUND") {
-            // Model a written pair around the division, as in a BIFF import.
-            // PtgUplus and PtgParen occupy the same byte after PtgDiv.
-            let original = tokens(&bytes);
-            let start = bytes
-                .windows(original.len())
-                .position(|b| b == original)
-                .unwrap();
-            let div = original.windows(2).position(|b| b == [0x06, 0x12]).unwrap();
-            bytes[start + div + 1] = 0x15;
-        }
         for eager in [false, true] {
             let file = open_owner(&bytes, eager);
             assert_eq!(
-                property(&file, "/Sheet1/B1", "formula").as_deref(),
+                property(&file, "/Sheet1/D1", "formula").as_deref(),
                 Some(expected)
             );
             let dump = file.dump().unwrap();
