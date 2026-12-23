@@ -1,115 +1,10 @@
 //! Find the body mark independently of destination text and emit only the
 //! properties that change. A group keeps inherited state on the next paragraph.
 
-use super::{
-    Bump, ControlWord as C, Error, Lexer, Package, Token, control_name, opens_destination,
-    sets_state,
-};
+use super::{Error, Package, scope::Scope};
 use crate::edit::{self, BoundedVec, ParagraphLayout};
 use crate::types::Paragraph;
 use crate::write::Writer;
-use std::ops::Range;
-
-pub(super) struct Scope {
-    pub at: usize,
-    pub close: Option<usize>,
-    unsafe_reset: bool,
-    aligned: bool,
-}
-
-pub(super) fn scope(source: &Package, input: &str, range: Range<usize>) -> Result<Scope, Error> {
-    let segment = input
-        .get(range.clone())
-        .ok_or(Error::unsupported_source("invalid RTF paragraph span"))?;
-    let arena = Bump::new();
-    let mut lexer = Lexer::new_with_limits(segment, &arena, source.limits())
-        .with_leniency(source.options().leniency_value());
-    let (tokens, spans) = lexer.tokenize_with_spans()?;
-    let mut depth = 0usize;
-    let mut destination = None;
-    let mut mark = None;
-    for (token, span) in tokens.iter().zip(&spans) {
-        match token {
-            Token::OpenBrace => {
-                depth += 1;
-                if destination.is_none()
-                    && opens_destination(segment.as_bytes().get(span.end..).unwrap_or_default())
-                {
-                    destination = Some(depth);
-                }
-            },
-            Token::CloseBrace => {
-                if destination == Some(depth) {
-                    destination = None;
-                }
-                depth = depth.saturating_sub(1);
-            },
-            _ if destination.is_some() => {},
-            Token::Control(C::Par) => {
-                mark = Some(span.end);
-                break;
-            },
-            Token::Control(_)
-                if matches!(
-                    control_name(segment.as_bytes().get(span.clone()).unwrap_or_default()),
-                    b"sect" | b"sectd"
-                ) =>
-            {
-                return Err(Error::unsupported_source(
-                    "RTF paragraph edit would cross a section break (\\sect or \\sectd)",
-                ));
-            },
-            _ => {},
-        }
-    }
-    let mut scope = Scope {
-        at: range.start,
-        close: mark.filter(|_| depth == 0).map(|end| range.start + end),
-        unsafe_reset: false,
-        aligned: false,
-    };
-    for (token, span) in tokens.iter().zip(spans) {
-        let raw = segment.as_bytes().get(span.clone()).unwrap_or_default();
-        match token {
-            Token::OpenBrace
-                if depth > 0
-                    && !opens_destination(
-                        segment.as_bytes().get(span.end..).unwrap_or_default(),
-                    ) =>
-            {
-                depth -= 1
-            },
-            Token::Control(C::Pard) => {
-                scope.unsafe_reset = false;
-                scope.aligned = false;
-            },
-            Token::Control(word) if sets_state(raw) => {
-                let name = control_name(raw);
-                scope.aligned |= matches!(name, b"ql" | b"qr" | b"qj" | b"qc");
-                scope.unsafe_reset |= matches!(word, C::Unknown(..))
-                    || matches!(
-                        name,
-                        b"qd"
-                            | b"qt"
-                            | b"qk"
-                            | b"qnatural"
-                            | b"hyphpar"
-                            | b"level"
-                            | b"collapsed"
-                            | b"spv"
-                            | b"subdocument"
-                    );
-            },
-            Token::Text(s) if s.trim().is_empty() => {},
-            _ => break,
-        }
-        scope.at = range.start + span.end;
-    }
-    if depth != 0 {
-        return Err(Error::unsupported_source("unbalanced RTF paragraph"));
-    }
-    Ok(scope)
-}
 
 pub(super) fn controls(
     source: &Package,
@@ -147,7 +42,7 @@ pub(super) fn controls(
         || replaces(&x.bar, &y.bar)
         || replaces(&x.between, &y.between);
     if reset {
-        if scope.unsafe_reset {
+        if scope.active.unsafe_reset {
             return Err(Error::unsupported_source(
                 "RTF paragraph reset would discard unmodeled controls",
             ));
@@ -156,7 +51,7 @@ pub(super) fn controls(
         write_paragraph(
             &mut out,
             after,
-            scope.aligned || before.alignment != after.alignment,
+            scope.active.aligned || before.alignment != after.alignment,
         )?;
         if source.model().document_widow_control && !after.widow_control {
             out.append(br"\nowidctlpar")?;

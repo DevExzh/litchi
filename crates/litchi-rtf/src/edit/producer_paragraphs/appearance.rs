@@ -148,7 +148,11 @@ impl ParagraphAppearance {
             p.spacing.line_multiple = rule == LineRule::Multiple;
         }
         if let Some(tabs) = self.tabs.as_deref() {
-            p.tab_stops = *tabs;
+            let mut sorted = p.tab_stops;
+            sorted.sort_by_position();
+            if sorted != *tabs {
+                p.tab_stops = *tabs;
+            }
         }
         if let Some(direction) = self.direction {
             p.direction = direction;
@@ -251,8 +255,11 @@ impl Edit {
         let input = std::str::from_utf8(bytes).map_err(|_| {
             Error::unsupported_source("RTF paragraph formatting requires ASCII or UTF-8 transport")
         })?;
-        let cut = super::segments_with(&source, input, true)?;
-        let ranges = &cut.ranges;
+        let arena = super::Bump::new();
+        let mut lexer = super::Lexer::new_with_limits(input, &arena, source.limits())
+            .for_document(source.options().leniency_value());
+        let (tokens, spans) = lexer.tokenize_with_spans()?;
+        let ranges = super::segment_tokens(input, true, &tokens, &spans)?.ranges;
         let paragraphs: Vec<_> = source.body().paragraphs().collect();
         let run_map = if changes.iter().any(|(_, _, effect)| !effect.new.is_empty()) {
             edit::mapped_run_sources(&source, true).ok()
@@ -265,6 +272,7 @@ impl Edit {
             .limits()
             .max_input_bytes()
             .saturating_sub(bytes.len());
+        let mut history = super::scope::History::default();
         for (i, p, run) in &changes {
             let range = ranges
                 .get(*i)
@@ -278,7 +286,7 @@ impl Edit {
                     "RTF paragraph uses legacy numbering (\\pn)",
                 ));
             }
-            let scope = controls::scope(&source, input, range.clone())?;
+            let scope = history.locate(bytes, &tokens, &spans, range.clone())?;
             let mut prefix = controls::controls(&source, &scope, original, p, room)?;
             room = room.saturating_sub(prefix.len() + 1);
             let mark = scope.close;

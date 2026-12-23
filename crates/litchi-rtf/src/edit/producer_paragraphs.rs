@@ -41,6 +41,7 @@
 pub(super) mod appearance;
 mod controls;
 mod insert;
+mod scope;
 pub(super) mod style;
 use std::borrow::Cow;
 use std::ops::Range;
@@ -2353,6 +2354,15 @@ fn segments_with(source: &Package, input: &str, inner_boundaries: bool) -> Resul
     let mut lexer = Lexer::new_with_limits(input, &arena, source.limits())
         .for_document(source.options().leniency_value());
     let (tokens, spans) = lexer.tokenize_with_spans()?;
+    segment_tokens(input, inner_boundaries, &tokens, &spans)
+}
+
+fn segment_tokens(
+    input: &str,
+    inner_boundaries: bool,
+    tokens: &[Token<'_>],
+    spans: &[Range<usize>],
+) -> Result<Segments, Error> {
     let bytes = input.as_bytes();
     let mut depth = 0_usize;
     let mut boundaries = Vec::new();
@@ -2376,7 +2386,7 @@ fn segments_with(source: &Package, input: &str, inner_boundaries: bool) -> Resul
     // Where the paragraph a `\par` inside a formatting group ended would
     // end if the group continues; see `inner_boundaries`.
     let mut pending_boundary = 0usize;
-    for (token, span) in tokens.iter().zip(&spans) {
+    for (token, span) in tokens.iter().zip(spans) {
         if state == RootState::Section {
             match token {
                 Token::Control(control) if depth == 1 && !matches!(control, ControlWord::Pard) => {

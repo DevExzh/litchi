@@ -268,3 +268,87 @@ fn undo_restores_the_source_exactly_and_redo_restores_the_style_splices() {
         commit.file().to_bytes().unwrap()
     );
 }
+
+#[test]
+fn the_mark_can_be_in_its_own_run_or_in_a_group_that_continues() {
+    for body in [
+        r"\pard\plain {\i A}{\b\par }B\par",
+        r"\pard\plain {\b A\par B\par}C\par",
+        r"\pard{\i A}{\footnote\pard F\par}{\b\par}\pard B\par",
+    ] {
+        let f = open_bytes(document(body)).unwrap();
+        let next = f.set(P, props! {Key::wire("fill")=>"123456"}).unwrap();
+        assert_eq!(value(&next, P, "fill"), "#123456", "{body}");
+        assert!(get(&next, "/body/p[2]", "fill").is_none(), "{body}");
+        assert_eq!(f.text().unwrap(), next.text().unwrap());
+    }
+}
+
+#[test]
+fn a_reset_does_not_drop_inherited_controls() {
+    for body in [
+        r"\qd\tx720 A\par B\par",
+        r"\pard\hyphpar0\tx720 A\par B\par",
+    ] {
+        let f = open_bytes(document(body)).unwrap();
+        assert!(
+            f.set("/body/p[2]", props! {Key::wire("tabs")=>PropValue::Null})
+                .is_err(),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn inherited_unsupported_properties_are_named() {
+    for (word, kind) in [
+        (r"\ulc1", "ulc"),
+        (r"\charscalex80", "charscalex"),
+        (r"\ls1", "ls"),
+        (r"\shad", "shadow"),
+        (r"\lang1033", "language"),
+    ] {
+        let bytes = format!(
+            r"{{\rtf1{{\colortbl;\red255;}}{{\stylesheet{{\s1{word} Title;}}{{\s2\sbasedon1 Child;}}}}\pard X\par}}"
+        );
+        let f = open_bytes(bytes.into_bytes()).unwrap();
+        let err = f.set(P, props! {Key::wire("style")=>"Child"}).unwrap_err();
+        assert!(err.message().contains(kind), "{word} {err}");
+    }
+}
+
+#[test]
+fn manual_line_height_survives_a_style_with_proportional_spacing() {
+    let f =
+        open_bytes(br"{\rtf1{\stylesheet{\s1\sl360\slmult1 Head;}}\pard\sl-300 Own\par}".to_vec())
+            .unwrap();
+    let next = f.set(P, props! {Key::wire("style")=>"Head"}).unwrap();
+    assert_eq!(value(&next, P, "lineSpacing"), "15pt");
+    assert_eq!(value(&next, P, "lineRule"), "exact");
+}
+
+#[test]
+fn a_list_label_precedes_the_numbered_paragraph_controls() {
+    let f = open_bytes(document(
+        r"{\listtext\pard\plain 1.\tab}\pard\fi-360\li720\ls1{\fs12 A\par}\pard B\par",
+    ))
+    .unwrap();
+    let edited = f.set(P, props! {Key::wire("fill")=>"123456"}).unwrap();
+    assert_eq!(value(&edited, P, "fill"), "#123456");
+    assert_eq!(value(&edited, P, "numId"), value(&f, P, "numId"));
+    assert_eq!(f.text().unwrap(), edited.text().unwrap());
+}
+
+#[test]
+fn nested_inheritance_and_unsorted_stops_survive_edits() {
+    let f = open_bytes(document(
+        r"{\pard\hyphpar0\tx720\tx360 A\par B\par}\pard C\par",
+    ))
+    .unwrap();
+    assert!(
+        f.set("/body/p[2]", props! {Key::wire("tabs")=>PropValue::Null})
+            .is_err()
+    );
+    let same = f.set(P, props! {Key::wire("tabs")=>"720,360"}).unwrap();
+    assert_eq!(same.to_bytes().unwrap(), f.to_bytes().unwrap());
+}
