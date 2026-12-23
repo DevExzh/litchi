@@ -333,6 +333,15 @@ pub(super) fn txo_text(stream_bytes: &[u8], records: &[Raw], at: usize) -> Optio
 impl Block {
     /// The drawing of `sheet`, when it has one.
     pub(super) fn parse(stream_bytes: &[u8], sheet: &Sheet) -> Result<Option<Self>> {
+        Self::parse_layout(stream_bytes, sheet, false)
+    }
+
+    // Picture properties are rewritten over the reassembled drawing stream.
+    pub(super) fn parse_layout(
+        stream_bytes: &[u8],
+        sheet: &Sheet,
+        recut: bool,
+    ) -> Result<Option<Self>> {
         let Some(first) = sheet
             .tail()
             .find(|(_, record)| record.kind == MSO_DRAWING)
@@ -423,7 +432,8 @@ impl Block {
                 })
                 .map(|_| index)
         };
-        let mut canonical = spgr_end == dg_end && dg_end == ds.len() && !overrun && !continued;
+        let mut canonical =
+            spgr_end == dg_end && dg_end == ds.len() && !overrun && (recut || !continued);
         let mut owned: Vec<Vec<usize>> = vec![Vec::new(); spans.len()];
         let mut shares_header = vec![false; spans.len()];
         for (offset, index) in (first..end).enumerate() {

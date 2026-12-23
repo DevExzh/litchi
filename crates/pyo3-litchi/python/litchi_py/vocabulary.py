@@ -3630,6 +3630,7 @@ SlideProps = TypedDict(
         "name": str,
         "text": str,
         "title": str,
+        "transition": str,
     },
     total=False,
 )

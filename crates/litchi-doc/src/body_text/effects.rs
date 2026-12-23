@@ -598,17 +598,26 @@ impl Edit {
     }
 
     /// Only ordinary text with private physical coverage can take a run override.
-    pub(super) fn checked_run_papx(&self, span: &SourceSpan) -> Result<Vec<u8>> {
+    pub(super) fn checked_run_papx(&mut self, span: &SourceSpan) -> Result<Vec<u8>> {
         let TextTarget::BodySpan { paragraph, .. } = span.target else {
             return Err(dependency());
         };
         let (start, end) = (span.start_cp, span.end_cp);
-        if !self
-            .editor
-            .can_format_run(start, end)
-            .map_err(Error::Invalid)?
-        {
+        if !self.can_format_run(start, end)? {
             return Err(dependency());
+        }
+        if let Some(index) = self.format_index()
+            && index.field_free
+            && index.revision_free
+        {
+            let (_, _, papx) = self.untracked_paragraph(paragraph)?;
+            if index.paragraphs[paragraph.get()]
+                .text
+                .contains(['\u{b}', '\u{c}'])
+            {
+                return Err(dependency());
+            }
+            return Ok(papx);
         }
         // Check the text as well as PlcffldMom. A missing begin marker
         // would otherwise expose part of a field result as plain text.
@@ -662,7 +671,7 @@ impl Edit {
     /// Validate the mapping and style cascade before staging. Return true
     /// when the effective setting is already present, including inheritance.
     pub(super) fn check_run_effect(
-        &self,
+        &mut self,
         span: &SourceSpan,
         property: CharacterValueProperty,
         fragment: &mut Vec<u8>,

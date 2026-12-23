@@ -207,12 +207,9 @@ fn parse_url_moniker(cursor: &mut Cursor<'_>) -> Result<UrlMoniker> {
                 "URLMoniker serial version must be zero, got {serial_version}"
             ));
         }
+        // The upper half is reserved and must be ignored ([MS-OSHARED]
+        // 2.3.7.7). Excel sets bits there in the links of drawing objects.
         let uri_flags = u32::from_le_bytes(data[length - 4..].try_into().unwrap());
-        if uri_flags & 0xFFFF_0000 != 0 {
-            return invalid(format!(
-                "URLMoniker URI flags contain reserved bits: {uri_flags:#010x}"
-            ));
-        }
         (&data[..length - 24], Some(uri_flags))
     } else {
         (data, None)

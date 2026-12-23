@@ -39,10 +39,10 @@ pub const ADJ: PropKey<Text> = PropKey::new("adj");
 /// `adjustRightInd` (bool): paragraph in doc, docx.
 pub const ADJUST_RIGHT_IND: PropKey<bool> = PropKey::new("adjustRightInd");
 
-/// `advanceClick` (bool): slide in ppt, pptx.
+/// `advanceClick` (bool): slide in odp, ppt, pptx.
 pub const ADVANCE_CLICK: PropKey<bool> = PropKey::new("advanceClick");
 
-/// `advanceTime` (int): slide in ppt, pptx.
+/// `advanceTime` (int): slide in odp, ppt, pptx.
 pub const ADVANCE_TIME: PropKey<i64> = PropKey::new("advanceTime");
 
 /// `alias` (string): sdt in docx.
@@ -141,7 +141,7 @@ pub const AXIS_TITLE: PropKey<Text> = PropKey::new("axisTitle");
 /// `axisVisible` (bool): chart in docx, ods, pptx, xlsb, xlsx.
 pub const AXIS_VISIBLE: PropKey<bool> = PropKey::new("axisVisible");
 
-/// `background` (string): slide, slideLayout, slideMaster in ppt, pptx.
+/// `background` (string): slide, slideLayout, slideMaster in odp, ppt, pptx.
 pub const BACKGROUND: PropKey<Text> = PropKey::new("background");
 
 /// `bandedCols` (bool): table in docx, odp, pptx, xls, xlsb, xlsx.
@@ -417,10 +417,10 @@ pub const COLSPAN: PropKey<i64> = PropKey::new("colspan");
 /// `columnCount` (int): detectedtable, query, slicer, table in numbers, odb, xls, xlsb, xlsx.
 pub const COLUMN_COUNT: PropKey<i64> = PropKey::new("columnCount");
 
-/// `columnSpace` (length): section in doc, docx, rtf.
+/// `columnSpace` (length): document, section in doc, docx, odm, odt, oth, rtf.
 pub const COLUMN_SPACE: PropKey<Length> = PropKey::new("columnSpace");
 
-/// `columns` (int | string): detectedtable, drawing, placeholder, section, shape, table in doc, docx, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `columns` (int | string): detectedtable, document, drawing, placeholder, section, shape, table in doc, docx, odm, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const COLUMNS: PropKey<i64> = PropKey::new("columns");
 
 /// `comboSplit` (int): chart in docx, pptx, xlsx.
@@ -465,16 +465,16 @@ pub const CRITERIA0: PropKey<Text> = PropKey::new("criteria0");
 /// `crop` (string): picture in docx, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const CROP: PropKey<Text> = PropKey::new("crop");
 
-/// `cropBottom` (number | string): picture in docx, ppt, pptx, rtf, xlsx.
+/// `cropBottom` (number | string): picture in docx, ppt, pptx, rtf, xls, xlsx.
 pub const CROP_BOTTOM: PropKey<f64> = PropKey::new("cropBottom");
 
-/// `cropLeft` (number | string): picture in docx, ppt, pptx, rtf, xlsx.
+/// `cropLeft` (number | string): picture in docx, ppt, pptx, rtf, xls, xlsx.
 pub const CROP_LEFT: PropKey<f64> = PropKey::new("cropLeft");
 
-/// `cropRight` (number | string): picture in docx, ppt, pptx, rtf, xlsx.
+/// `cropRight` (number | string): picture in docx, ppt, pptx, rtf, xls, xlsx.
 pub const CROP_RIGHT: PropKey<f64> = PropKey::new("cropRight");
 
-/// `cropTop` (number | string): picture in docx, ppt, pptx, rtf, xlsx.
+/// `cropTop` (number | string): picture in docx, ppt, pptx, rtf, xls, xlsx.
 pub const CROP_TOP: PropKey<f64> = PropKey::new("cropTop");
 
 /// `crossBetween` (string): chart in docx, pptx, xlsb, xlsx.
@@ -864,7 +864,7 @@ pub const HEADING_FONT: PropKey<Text> = PropKey::new("headingFont");
 /// `headings` (bool): sheet in ods, xls, xlsb, xlsx.
 pub const HEADINGS: PropKey<bool> = PropKey::new("headings");
 
-/// `hidden` (bool): column, namedrange, picture, placeholder, row, run, section, shape, sheet, slide, style in doc, docx, keynote, odm, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
+/// `hidden` (bool): column, namedrange, picture, placeholder, row, run, section, shape, sheet, slide, style in doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
 /// `hideMark` (bool): cell in docx, rtf.
@@ -1104,7 +1104,7 @@ pub const MANUAL: PropKey<bool> = PropKey::new("manual");
 /// `margin` (string): placeholder, shape in odp, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const MARGIN: PropKey<Text> = PropKey::new("margin");
 
-/// `marginBottom` (length): document, section in doc, docx, rtf.
+/// `marginBottom` (length): document, section in doc, docx, odm, odt, oth, rtf.
 pub const MARGIN_BOTTOM: PropKey<Length> = PropKey::new("marginBottom");
 
 /// `marginFooter` (length): document, section in doc, docx, rtf.
@@ -1116,13 +1116,13 @@ pub const MARGIN_GUTTER: PropKey<Length> = PropKey::new("marginGutter");
 /// `marginHeader` (length): document, section in doc, docx, rtf.
 pub const MARGIN_HEADER: PropKey<Length> = PropKey::new("marginHeader");
 
-/// `marginLeft` (length): document, paragraph, placeholder, section, shape in doc, docx, odp, ppt, pptx, rtf.
+/// `marginLeft` (length): document, paragraph, placeholder, section, shape in doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
 pub const MARGIN_LEFT: PropKey<Length> = PropKey::new("marginLeft");
 
-/// `marginRight` (length): document, paragraph, placeholder, section, shape in doc, docx, odp, pptx, rtf.
+/// `marginRight` (length): document, paragraph, placeholder, section, shape in doc, docx, odm, odp, odt, oth, pptx, rtf.
 pub const MARGIN_RIGHT: PropKey<Length> = PropKey::new("marginRight");
 
-/// `marginTop` (length): document, section in doc, docx, rtf.
+/// `marginTop` (length): document, section in doc, docx, odm, odt, oth, rtf.
 pub const MARGIN_TOP: PropKey<Length> = PropKey::new("marginTop");
 
 /// `mark` (string): endnote, footnote in pages.
@@ -1245,7 +1245,7 @@ pub const NODE_COUNT: PropKey<i64> = PropKey::new("nodeCount");
 /// `noproof` (bool): paragraph, run in doc, docx, rtf.
 pub const NOPROOF: PropKey<bool> = PropKey::new("noproof");
 
-/// `notes` (string): slide in ppt, pptx.
+/// `notes` (string): slide in odp, ppt, pptx.
 pub const NOTES: PropKey<Text> = PropKey::new("notes");
 
 /// `notesHeight` (length): presentation in ppt.
@@ -1329,7 +1329,7 @@ pub const PAGE_BREAK_BEFORE: PropKey<bool> = PropKey::new("pageBreakBefore");
 /// `pageCount` (int, read only): drawing in odg.
 pub const PAGE_COUNT: PropKey<i64> = PropKey::new("pageCount");
 
-/// `pageHeight` (length): document, section in doc, docx, rtf.
+/// `pageHeight` (length): document, section in doc, docx, odm, odt, oth, rtf.
 pub const PAGE_HEIGHT: PropKey<Length> = PropKey::new("pageHeight");
 
 /// `pageLayout` (string, read only): slideMaster in odp.
@@ -1338,7 +1338,7 @@ pub const PAGE_LAYOUT: PropKey<Text> = PropKey::new("pageLayout");
 /// `pageNumChapterStyle` (int): section in docx.
 pub const PAGE_NUM_CHAPTER_STYLE: PropKey<i64> = PropKey::new("pageNumChapterStyle");
 
-/// `pageNumFmt` (enum | string): section in doc, docx, rtf.
+/// `pageNumFmt` (enum | string): document, section in doc, docx, odm, odt, oth, rtf.
 pub const PAGE_NUM_FMT: PropKey<Text> = PropKey::new("pageNumFmt");
 
 /// `pageNumbers` (bool): toc in doc, docx, odm, odt, oth, rtf.
@@ -1347,7 +1347,7 @@ pub const PAGE_NUMBERS: PropKey<bool> = PropKey::new("pageNumbers");
 /// `pageStart` (int): section in doc, docx, rtf.
 pub const PAGE_START: PropKey<i64> = PropKey::new("pageStart");
 
-/// `pageWidth` (length): document, section in doc, docx, rtf.
+/// `pageWidth` (length): document, section in doc, docx, odm, odt, oth, rtf.
 pub const PAGE_WIDTH: PropKey<Length> = PropKey::new("pageWidth");
 
 /// `paperSize` (int): sheet in xlsb, xlsx.
@@ -1959,7 +1959,7 @@ pub const TOTAL_ROW: PropKey<bool> = PropKey::new("totalRow");
 /// `trackRevisions` (bool): document in docx.
 pub const TRACK_REVISIONS: PropKey<bool> = PropKey::new("trackRevisions");
 
-/// `transition` (string): slide in ppt, pptx.
+/// `transition` (string): slide in odp, ppt, pptx.
 pub const TRANSITION: PropKey<Text> = PropKey::new("transition");
 
 /// `transparency` (number): chart in docx, pptx, xlsb, xlsx.
@@ -3690,7 +3690,7 @@ pub mod columns {
     /// `columns.equalWidth` (bool): document, section in docx.
     pub const EQUAL_WIDTH: PropKey<bool> = PropKey::new("columns.equalWidth");
 
-    /// `columns.separator` (bool): document, section in doc, docx, rtf.
+    /// `columns.separator` (bool): document, section in doc, docx, odm, odt, oth, rtf.
     pub const SEPARATOR: PropKey<bool> = PropKey::new("columns.separator");
 }
 
@@ -4337,6 +4337,14 @@ pub mod document {
     /// Declared by docx.
     pub const CHAR_SPACING_CONTROL: PropKey<tokens::document::CharSpacingControl> = PropKey::new("charSpacingControl");
 
+    /// `columnSpace` (length), scoped to the `document` element.
+    /// Declared by odm, odt, oth.
+    pub const COLUMN_SPACE: PropKey<Length> = PropKey::new("columnSpace");
+
+    /// `columns` (int), scoped to the `document` element.
+    /// Declared by odm, odt, oth.
+    pub const COLUMNS: PropKey<i64> = PropKey::new("columns");
+
     /// `created` (string), scoped to the `document` element.
     /// Declared by docx, odm, odt, oth.
     pub const CREATED: PropKey<Text> = PropKey::new("created");
@@ -4348,6 +4356,10 @@ pub mod document {
     /// `description` (string), scoped to the `document` element.
     /// Declared by docx, odm, odt, oth.
     pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
+
+    /// `direction` (enum), scoped to the `document` element.
+    /// Declared by odm, odt, oth.
+    pub const DIRECTION: PropKey<tokens::document::Direction> = PropKey::new("direction");
 
     /// `displayBackgroundShape` (bool), scoped to the `document` element.
     /// Declared by docx.
@@ -4386,7 +4398,7 @@ pub mod document {
     pub const LAST_MODIFIED_BY: PropKey<Text> = PropKey::new("lastModifiedBy");
 
     /// `marginBottom` (length), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const MARGIN_BOTTOM: PropKey<Length> = PropKey::new("marginBottom");
 
     /// `marginFooter` (length), scoped to the `document` element.
@@ -4402,15 +4414,15 @@ pub mod document {
     pub const MARGIN_HEADER: PropKey<Length> = PropKey::new("marginHeader");
 
     /// `marginLeft` (length), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const MARGIN_LEFT: PropKey<Length> = PropKey::new("marginLeft");
 
     /// `marginRight` (length), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const MARGIN_RIGHT: PropKey<Length> = PropKey::new("marginRight");
 
     /// `marginTop` (length), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const MARGIN_TOP: PropKey<Length> = PropKey::new("marginTop");
 
     /// `mirrorMargins` (bool), scoped to the `document` element.
@@ -4422,7 +4434,7 @@ pub mod document {
     pub const MODIFIED: PropKey<Text> = PropKey::new("modified");
 
     /// `orientation` (enum), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const ORIENTATION: PropKey<tokens::document::Orientation> = PropKey::new("orientation");
 
     /// `overflowPunct` (bool), scoped to the `document` element.
@@ -4430,11 +4442,15 @@ pub mod document {
     pub const OVERFLOW_PUNCT: PropKey<bool> = PropKey::new("overflowPunct");
 
     /// `pageHeight` (length), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const PAGE_HEIGHT: PropKey<Length> = PropKey::new("pageHeight");
 
+    /// `pageNumFmt` (enum), scoped to the `document` element.
+    /// Declared by odm, odt, oth.
+    pub const PAGE_NUM_FMT: PropKey<tokens::document::PageNumFmt> = PropKey::new("pageNumFmt");
+
     /// `pageWidth` (length), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const PAGE_WIDTH: PropKey<Length> = PropKey::new("pageWidth");
 
     /// `paragraphCount` (int, read only), scoped to the `document` element.
@@ -4506,7 +4522,7 @@ pub mod document {
     pub const EQUAL_WIDTH: PropKey<bool> = PropKey::new("columns.equalWidth");
 
     /// `columns.separator` (bool), scoped to the `document` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const SEPARATOR: PropKey<bool> = PropKey::new("columns.separator");
 
     /// `compatibility.mode` (string), scoped to the `document` element.
@@ -7522,19 +7538,19 @@ pub mod picture {
     pub const CROP: PropKey<Text> = PropKey::new("crop");
 
     /// `cropBottom` (number | string), scoped to the `picture` element.
-    /// Declared by docx, ppt, pptx, rtf, xlsx.
+    /// Declared by docx, ppt, pptx, rtf, xls, xlsx.
     pub const CROP_BOTTOM: PropKey<f64> = PropKey::new("cropBottom");
 
     /// `cropLeft` (number | string), scoped to the `picture` element.
-    /// Declared by docx, ppt, pptx, rtf, xlsx.
+    /// Declared by docx, ppt, pptx, rtf, xls, xlsx.
     pub const CROP_LEFT: PropKey<f64> = PropKey::new("cropLeft");
 
     /// `cropRight` (number | string), scoped to the `picture` element.
-    /// Declared by docx, ppt, pptx, rtf, xlsx.
+    /// Declared by docx, ppt, pptx, rtf, xls, xlsx.
     pub const CROP_RIGHT: PropKey<f64> = PropKey::new("cropRight");
 
     /// `cropTop` (number | string), scoped to the `picture` element.
-    /// Declared by docx, ppt, pptx, rtf, xlsx.
+    /// Declared by docx, ppt, pptx, rtf, xls, xlsx.
     pub const CROP_TOP: PropKey<f64> = PropKey::new("cropTop");
 
     /// `decorative` (bool), scoped to the `picture` element.
@@ -7606,7 +7622,7 @@ pub mod picture {
     pub const ID: PropKey<i64> = PropKey::new("id");
 
     /// `link` (string), scoped to the `picture` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const LINK: PropKey<Text> = PropKey::new("link");
 
     /// `name` (string), scoped to the `picture` element.
@@ -7614,7 +7630,7 @@ pub mod picture {
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `opacity` (number | string), scoped to the `picture` element.
-    /// Declared by ods, pptx, xls, xlsb, xlsx.
+    /// Declared by odp, ods, pptx, xls, xlsb, xlsx.
     pub const OPACITY: PropKey<Text> = PropKey::new("opacity");
 
     /// `progId` (string, read only), scoped to the `picture` element.
@@ -8024,7 +8040,7 @@ pub mod placeholder {
     pub const LINE_WIDTH: PropKey<Length> = PropKey::new("lineWidth");
 
     /// `link` (string), scoped to the `placeholder` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const LINK: PropKey<Text> = PropKey::new("link");
 
     /// `list` (string), scoped to the `placeholder` element.
@@ -10159,7 +10175,7 @@ pub mod shape {
     pub const LINE_WIDTH: PropKey<Length> = PropKey::new("lineWidth");
 
     /// `link` (string), scoped to the `shape` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const LINK: PropKey<Text> = PropKey::new("link");
 
     /// `list` (string), scoped to the `shape` element.
@@ -10584,15 +10600,15 @@ pub mod slide {
     use super::*;
 
     /// `advanceClick` (bool), scoped to the `slide` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const ADVANCE_CLICK: PropKey<bool> = PropKey::new("advanceClick");
 
     /// `advanceTime` (int), scoped to the `slide` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const ADVANCE_TIME: PropKey<i64> = PropKey::new("advanceTime");
 
     /// `background` (string), scoped to the `slide` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const BACKGROUND: PropKey<Text> = PropKey::new("background");
 
     /// `duplicateFrom` (int), scoped to the `slide` element.
@@ -10604,7 +10620,7 @@ pub mod slide {
     pub const FROM: PropKey<Text> = PropKey::new("from");
 
     /// `hidden` (bool), scoped to the `slide` element.
-    /// Declared by keynote, ppt, pptx.
+    /// Declared by keynote, odp, ppt, pptx.
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
     /// `layout` (string), scoped to the `slide` element.
@@ -10628,7 +10644,7 @@ pub mod slide {
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `notes` (string), scoped to the `slide` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const NOTES: PropKey<Text> = PropKey::new("notes");
 
     /// `slideNumber` (int, read only), scoped to the `slide` element.
@@ -10636,7 +10652,7 @@ pub mod slide {
     pub const SLIDE_NUMBER: PropKey<i64> = PropKey::new("slideNumber");
 
     /// `text` (string), scoped to the `slide` element.
-    /// Declared by pptx.
+    /// Declared by odp, pptx.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `title` (string), scoped to the `slide` element.
@@ -10644,7 +10660,7 @@ pub mod slide {
     pub const TITLE: PropKey<Text> = PropKey::new("title");
 
     /// `transition` (string), scoped to the `slide` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const TRANSITION: PropKey<Text> = PropKey::new("transition");
 
     /// `transitionSpeed` (enum), scoped to the `slide` element.
@@ -12902,6 +12918,12 @@ pub mod odp {
         /// `underline` in `odp`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");
+    }
+    pub mod picture {
+        use super::super::*;
+        /// `opacity` in `odp`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const OPACITY: PropKey<f64> = PropKey::new("opacity");
     }
     pub mod placeholder {
         use super::super::*;
