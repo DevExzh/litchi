@@ -39,6 +39,7 @@ mod index;
 mod inheritance_tests;
 mod kept;
 mod names;
+mod numbering;
 pub mod parts;
 mod properties;
 mod size;
@@ -56,6 +57,7 @@ pub use edit::table::TableProperty;
 pub(crate) use edit::{BodyEdits, apply as apply_body_edits};
 pub use edit::{Location, NewNode, Placement, admits};
 pub use fields::{TextField, fields, text_fields};
+pub use numbering::Numbering;
 pub use parts::{Parts, PartsView};
 pub use properties::{
     CellProperties, ParagraphProperties, ParagraphPropertyUpdate, TabStopSpec, TextProperties,
@@ -198,6 +200,8 @@ pub struct Tree {
     prefixes: Prefixes,
     style_prefixes: Prefixes,
     nodes: Vec<NodeData>,
+    numbered: Vec<numbering::Wrapper>,
+    lists: std::sync::OnceLock<Option<Box<Parts>>>,
     styles: Vec<StyleData>,
     /// Automatic style indexes sorted by name.
     automatic_names: Vec<(Box<str>, u32)>,

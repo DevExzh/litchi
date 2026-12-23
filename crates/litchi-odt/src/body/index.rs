@@ -18,6 +18,7 @@ enum Open {
     /// Outside `office:text`, or an element without index meaning.
     Plain,
     HeaderRows,
+    Numbered(u32),
     /// An indexed element.
     Node(u32),
     /// A subtree the index skips (tracked changes, forms, declarations).
@@ -36,6 +37,7 @@ struct Builder<'x> {
     xml: &'x str,
     prefixes: Prefixes,
     nodes: Vec<NodeData>,
+    numbered: Vec<super::numbering::Wrapper>,
     styles: Vec<StyleData>,
     stack: Vec<Open>,
     /// The open character-data run and its container.
@@ -54,6 +56,7 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
         xml: content,
         prefixes: Prefixes::of_root(content),
         nodes: Vec::new(),
+        numbered: Vec::new(),
         styles: Vec::new(),
         stack: Vec::new(),
         segment: None,
@@ -96,6 +99,8 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
         prefixes: builder.prefixes,
         style_prefixes,
         nodes: builder.nodes,
+        numbered: builder.numbered,
+        lists: Default::default(),
         styles: styles_out,
         automatic_names,
         common_names,
@@ -174,7 +179,7 @@ impl Builder<'_> {
                 Open::Node(id) => return Some((*id, direct)),
                 Open::Excluded => return None,
                 Open::Body => return Some((0, direct)),
-                Open::Plain | Open::HeaderRows | Open::Space => direct = false,
+                Open::Plain | Open::HeaderRows | Open::Space | Open::Numbered(_) => direct = false,
                 Open::AutomaticStyles | Open::Style(_) => return None,
             }
         }
@@ -240,6 +245,17 @@ impl Builder<'_> {
         }
         if (ns, local) == (Ns::Table, b"table-header-rows".as_slice()) {
             return Ok(Open::HeaderRows);
+        }
+        if !empty && ns == Ns::Text && local == b"numbered-paragraph" {
+            let i = self.numbered.len();
+            self.numbered.push(super::numbering::Wrapper {
+                node: self.nodes.len() as u32,
+                start,
+                open_end: end,
+                close: end,
+                end,
+            });
+            return Ok(Open::Numbered(i as u32));
         }
         let Some(kind) = self.kind(ns, local, start, end) else {
             return Ok(Open::Plain);
@@ -410,6 +426,11 @@ impl Builder<'_> {
 
     fn close(&mut self, open: Open, start: u32, end: u32) {
         match open {
+            Open::Numbered(i) => {
+                let wrapper = &mut self.numbered[i as usize];
+                wrapper.close = start;
+                wrapper.end = end;
+            },
             Open::Node(id) => {
                 let data = &mut self.nodes[id as usize];
                 data.close_start = start;

@@ -15,6 +15,7 @@ mod cell;
 pub(super) mod edges;
 mod layout;
 pub(super) mod named;
+mod numbering;
 mod paragraph;
 pub(super) mod ruby;
 pub(super) mod table;
@@ -245,6 +246,7 @@ struct NodeEdit {
     kept: Vec<Kept>,
     text_properties: Option<TextPropertyUpdate>,
     paragraph_properties: Option<ParagraphPropertyUpdate>,
+    numbering: Option<super::Numbering>,
     table: Vec<(table::TableProperty, String)>,
     cell_paragraph: Option<String>,
     update_headers: bool,
@@ -662,11 +664,19 @@ impl BodyEdits {
                 target.kind()
             )));
         }
+        if let Some(n) = properties.numbering {
+            numbering::check(target, n)?;
+        }
         self.claim(body, id, start_tag_range(target), Claim::StartTag)?;
-        self.edit_mut(id)
-            .paragraph_properties
-            .get_or_insert_with(ParagraphPropertyUpdate::default)
-            .merge(properties);
+        let edit = self.edit_mut(id);
+        let paragraph = edit.paragraph_properties.get_or_insert_default();
+        paragraph.merge(properties);
+        if let Some(list) = paragraph.numbering.take() {
+            edit.numbering = Some(list);
+            if paragraph.is_empty() {
+                edit.paragraph_properties = None;
+            }
+        }
         Ok(())
     }
 
@@ -768,7 +778,7 @@ impl BodyEdits {
                 target.kind()
             )));
         }
-        let range = target.range();
+        let range = target.block_range();
         if overlaps(&parent.range(), &range) && parent.range().start >= range.start {
             return Err(invalid("an ODT body node cannot move into itself"));
         }
@@ -802,7 +812,7 @@ impl BodyEdits {
         let b = node(body, right)?;
         check_detachable(a)?;
         check_detachable(b)?;
-        let (ra, rb) = (a.range(), b.range());
+        let (ra, rb) = (a.block_range(), b.block_range());
         if overlaps(&ra, &rb) {
             return Err(invalid(
                 "one ODT body node cannot swap with a node it contains",
@@ -872,10 +882,14 @@ impl BodyEdits {
         let (offset, prepend) = match placement {
             Placement::Start => (first_offset(parent), true),
             Placement::End => (last_offset(parent), false),
-            Placement::Before(anchor) => {
-                (Some(child_of(body, parent, anchor)?.range().start), false)
-            },
-            Placement::After(anchor) => (Some(child_of(body, parent, anchor)?.range().end), true),
+            Placement::Before(anchor) => (
+                Some(child_of(body, parent, anchor)?.block_range().start),
+                false,
+            ),
+            Placement::After(anchor) => (
+                Some(child_of(body, parent, anchor)?.block_range().end),
+                true,
+            ),
         };
         if self
             .nodes
@@ -927,6 +941,10 @@ impl BodyEdits {
         let prefixes = body.prefixes();
         let t = prefixes.prefix(Ns::Text);
         let mut out = String::new();
+        if !matches!(new,NewNode::FormattedParagraph{properties,..} if properties.1.numbering.is_some())
+        {
+            self.styles.lists.break_sequence();
+        }
         match new {
             NewNode::FormattedParagraph {
                 text,
@@ -1416,7 +1434,7 @@ fn first_offset(parent: Node<'_>) -> Option<usize> {
         return Some(parent.content_range().start);
     }
     match parent.children().next() {
-        Some(child) => Some(child.range().start),
+        Some(child) => Some(child.block_range().start),
         None => last_offset(parent),
     }
 }
@@ -1430,7 +1448,7 @@ fn last_offset(parent: Node<'_>) -> Option<usize> {
         return Some(parent.content_range().end);
     }
     if let Some(last) = parent.children().last() {
-        return Some(last.range().end);
+        return Some(last.block_range().end);
     }
     if matches!(parent.kind(), Kind::Footnote | Kind::Endnote) {
         let prefixes = parent.body().prefixes();
@@ -1684,6 +1702,7 @@ enum StyleFamily {
 #[derive(Debug, Default)]
 struct StyleAllocator {
     keys: std::collections::HashMap<String, String>,
+    lists: numbering::Lists,
     table_bytes: usize,
     shared: bool,
     definitions: Vec<String>,
@@ -2017,6 +2036,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             table::headers(target, &node_edits, &mut splices)?;
         }
         let expansion = edits.expansions.remove(id);
+        let first = splices.len();
         node_splices(
             body,
             target,
@@ -2025,6 +2045,10 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             &mut edits.styles,
             &mut splices,
         )?;
+        if let Some(list) = edit.numbering {
+            let label = edits.styles.label(body, Some(target), list)?;
+            numbering::wrap(target, label, &mut splices, first)?;
+        }
     }
     for (id, fragments) in std::mem::take(&mut edits.expansions) {
         let target = node(body, NodeId(id))?;
@@ -2256,7 +2280,7 @@ fn node_splices(
     match &edit.replacement {
         Some(Replacement::Remove) => {
             out.push(Splice {
-                range: target.range(),
+                range: target.block_range(),
                 bytes: String::new(),
                 start_tag: false,
             });
@@ -2264,7 +2288,7 @@ fn node_splices(
         },
         Some(Replacement::Bytes(range)) => {
             out.push(Splice {
-                range: target.range(),
+                range: target.block_range(),
                 bytes: content[range.clone()].to_owned(),
                 start_tag: false,
             });

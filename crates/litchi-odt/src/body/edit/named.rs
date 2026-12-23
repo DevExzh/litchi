@@ -141,6 +141,11 @@ impl BodyEdits {
             return Err(invalid("expected an outline level from 0 to 10"));
         }
         update.text.validate()?;
+        if update.paragraph.numbering.is_some() {
+            return Err(invalid(
+                "numbering applies to a paragraph, not a named style",
+            ));
+        }
         update.paragraph.validate()?;
         let mut root = Vec::new();
         if held.is_none() {

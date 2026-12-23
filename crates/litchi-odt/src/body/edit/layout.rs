@@ -3,12 +3,13 @@ use super::{NodeEdit, Splice};
 use litchi_odf_common::package::edit::MAX_CONTENT_REPLACEMENT_BYTES;
 
 pub(super) fn changes_layout(edit: &NodeEdit) -> bool {
-    edit.paragraph_properties.as_ref().is_some_and(|p| {
-        !p.edges.is_empty()
-            || p.tab_stops.is_some()
-            || p.contextual_spacing.is_some()
-            || p.shading.is_some()
-    })
+    edit.numbering.is_some()
+        || edit.paragraph_properties.as_ref().is_some_and(|p| {
+            !p.edges.is_empty()
+                || p.tab_stops.is_some()
+                || p.contextual_spacing.is_some()
+                || p.shading.is_some()
+        })
 }
 
 /// The single-member publisher checks the assembled XML against the exact

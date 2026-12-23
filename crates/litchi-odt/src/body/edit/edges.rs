@@ -9,6 +9,8 @@ use crate::body::properties::Field;
 pub(in crate::body) fn overlay<'a>(
     fields: &mut [Option<Field<'a>>],
     explicit: &mut u8,
+    declared: &mut u8,
+    conflicting: &mut u8,
     key: &[u8],
     value: Field<'a>,
 ) {
@@ -20,12 +22,34 @@ pub(in crate::body) fn overlay<'a>(
         } else {
             b"padding"
         };
-        if direct {
-            *explicit |= 1 << i;
+        if !direct && key != short {
+            continue;
         }
-        if direct || (key == short && *explicit & (1 << i) == 0) {
+        let bit = 1 << i;
+        if *declared & bit == 0 {
+            *conflicting &= !bit;
+        } else if fields[i].as_ref() != Some(&value) {
+            *conflicting |= bit;
+        }
+        *declared |= bit;
+        if direct {
+            *explicit |= bit;
+        }
+        if direct || *explicit & bit == 0 {
             fields[i] = Some(value.clone());
         }
+    }
+}
+
+impl crate::body::ParagraphProperties<'_> {
+    /// A shorthand and a side declare different values in the same style.
+    #[must_use]
+    pub fn conflicting_edge(&self, side: TableProperty) -> bool {
+        SIDES
+            .iter()
+            .chain(&PADDING)
+            .position(|k| *k == side)
+            .is_some_and(|i| self.conflicting_edges & (1 << i) != 0)
     }
 }
 

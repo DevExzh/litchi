@@ -25,14 +25,35 @@ impl BodyEdits {
         if !self.styles.shared {
             self.styles.keys.clear();
         }
-        let name = self.styles.derive(
-            body,
-            StyleFamily::AppendedParagraph,
-            base,
-            Some(character),
-            Some(paragraph),
-        )?;
-        render_paragraph(out, body.prefixes(), Some(&name), text);
+        let derived;
+        let style = if paragraph.numbering.is_some()
+            && character.is_empty()
+            && *paragraph
+                == (ParagraphPropertyUpdate {
+                    numbering: paragraph.numbering,
+                    ..Default::default()
+                }) {
+            base
+        } else {
+            derived = self.styles.derive(
+                body,
+                StyleFamily::AppendedParagraph,
+                base,
+                Some(character),
+                Some(paragraph),
+            )?;
+            Some(derived.as_str())
+        };
+        let label = paragraph
+            .numbering
+            .map(|n| self.styles.label(body, None, n))
+            .transpose()?
+            .unwrap_or_default();
+        out.push_str(&label);
+        render_paragraph(out, body.prefixes(), style, text);
+        if !label.is_empty() {
+            out.push_str(&super::end_tag(&label));
+        }
         Ok(())
     }
 }

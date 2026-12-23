@@ -240,6 +240,7 @@ impl<'a> TextProperties<'a> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ParagraphProperties<'a> {
     fields: Cow<'a, Slots<'a, 19>>,
+    pub(super) conflicting_edges: u8,
     keep_lines: Option<bool>,
     widows: Option<bool>,
     orphans: Option<bool>,
@@ -255,6 +256,7 @@ impl<'a> ParagraphProperties<'a> {
     fn overlay<'t>(&mut self, tag: &'t str, prefixes: &Prefixes, store: fn(&'t str) -> Field<'a>) {
         let fields = self.fields.to_mut();
         let mut sides = 0u8;
+        let mut declared = 0u8;
         let mut explicit = 0u8;
         let mut margin = None;
         let mut height = None;
@@ -281,6 +283,8 @@ impl<'a> ParagraphProperties<'a> {
                     super::edit::edges::overlay(
                         &mut fields[10..18],
                         &mut explicit,
+                        &mut declared,
+                        &mut self.conflicting_edges,
                         key,
                         store(raw),
                     );
@@ -341,7 +345,11 @@ impl<'a> ParagraphProperties<'a> {
     /// Whether to suppress spacing between paragraphs using this style.
     #[must_use]
     pub fn contextual_spacing(&self) -> Option<bool> {
-        self.fields[18].as_deref()?.parse().ok()
+        match self.fields[18].as_deref()? {
+            "true" | "1" => Some(true),
+            "false" | "0" => Some(false),
+            _ => None,
+        }
     }
 
     /// The alignment, normalized to [`TextAlign::Left`], [`TextAlign::Right`],
@@ -663,6 +671,8 @@ pub struct ParagraphPropertyUpdate {
     pub shading: Option<ColorOrTransparent>,
     /// Suppress spacing between adjacent paragraphs of the same style.
     pub contextual_spacing: Option<bool>,
+    /// List membership of a body paragraph.
+    pub numbering: Option<super::Numbering>,
     pub(super) edges: Vec<(super::TableProperty, String)>,
     /// The paragraph's tab stops (`style:tab-stops`), replacing the ones
     /// its automatic style declares; an empty list declares none.
@@ -779,6 +789,7 @@ impl ParagraphPropertyUpdate {
             page_break_before,
             shading,
             contextual_spacing,
+            numbering,
             tab_stops
         );
         for (side, value) in &later.edges {
@@ -811,6 +822,9 @@ impl ParagraphPropertyUpdate {
                 ));
             },
             Some(LineHeight::Percent(_)) | None => {},
+        }
+        if let Some(n) = self.numbering {
+            n.validate()?;
         }
         if let Some(stops) = &self.tab_stops {
             if stops.len() > 256 {
