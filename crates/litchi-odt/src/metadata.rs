@@ -48,6 +48,32 @@ impl Edit {
         }
     }
 
+    /// Start a document edit on a flat projection whose automatic styles
+    /// are shared by the content and styles parts.
+    #[must_use]
+    pub fn for_flat_projection(package: &crate::Package) -> Self {
+        Self {
+            inner: package.edit_flat_projection(),
+            fields: 0,
+        }
+    }
+
+    /// Change the first master page's layout using ODF attribute values.
+    /// Every master referencing this layout shares the edit.
+    ///
+    /// # Errors
+    /// Returns an error for ambiguous layouts or invalid properties.
+    pub fn set_page_properties(
+        &mut self,
+        changes: &[(crate::page_layout::Property, String)],
+    ) -> Result<&mut Self, Error> {
+        if !changes.is_empty() {
+            self.inner.set_page_properties(changes)?;
+            self.fields += changes.len();
+        }
+        Ok(self)
+    }
+
     /// Stage setting (`Some`) or removing (`None`) one property. A later
     /// assignment of the same field replaces an earlier one.
     ///

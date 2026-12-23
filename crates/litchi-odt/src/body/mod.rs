@@ -38,6 +38,7 @@ mod index;
 #[cfg(test)]
 mod inheritance_tests;
 mod kept;
+mod links;
 mod names;
 pub mod parts;
 mod properties;
@@ -56,6 +57,7 @@ pub use edit::table::TableProperty;
 pub(crate) use edit::{BodyEdits, apply as apply_body_edits};
 pub use edit::{Location, NewNode, Placement, admits};
 pub use fields::{TextField, fields, text_fields};
+pub use links::check_href;
 pub use parts::{Parts, PartsView};
 pub use properties::{
     CellProperties, ParagraphProperties, ParagraphPropertyUpdate, TabStopSpec, TextProperties,
@@ -198,6 +200,7 @@ pub struct Tree {
     prefixes: Prefixes,
     style_prefixes: Prefixes,
     nodes: Vec<NodeData>,
+    links: std::sync::OnceLock<links::Bindings>,
     styles: Vec<StyleData>,
     /// Automatic style indexes sorted by name.
     automatic_names: Vec<(Box<str>, u32)>,
@@ -606,6 +609,9 @@ impl<'a> Node<'a> {
     /// The decoded value of `attribute`, when the element carries it.
     #[must_use]
     pub fn attribute(self, attribute: Attribute) -> Option<Cow<'a, str>> {
+        if attribute == Attribute::Href && self.kind() == Kind::Hyperlink {
+            return self.href().map(|(_, value)| xml::unescape(value));
+        }
         let (ns, local) = attribute.qualified(self.kind())?;
         self.raw_attribute(ns, local)
     }
