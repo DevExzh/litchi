@@ -334,6 +334,8 @@ struct Published {
     /// The item index of the run's first command, for error attribution.
     first: Option<usize>,
     step: Step,
+    /// The steps that continue `step`, for a run one native edit cannot hold.
+    following: Vec<Step>,
     /// Item changes the run reported at its commit.
     reported: Vec<(usize, bool)>,
 }
@@ -365,6 +367,7 @@ impl RunState {
                         Ok(Some(Published {
                             first,
                             step,
+                            following: Vec::new(),
                             reported,
                         }))
                     })
@@ -443,11 +446,19 @@ impl RunState {
                     .and_then(|(base, commit)| wrap_xlsb(&base, commit, ())),
             ),
             #[cfg(feature = "xls")]
-            Self::XlsCells(run) => published(
-                run.first_index(),
-                run.commit()
-                    .and_then(|(base, commit)| wrap_xls(&base, commit, ())),
-            ),
+            Self::XlsCells(run) => {
+                let first = run.first_index();
+                let located = |error| (error, first);
+                let (base, commit, following) = run.commit().map_err(located)?;
+                let mut published = published(first, wrap_xls(&base, commit, ()))?;
+                if let Some(published) = &mut published {
+                    for commit in following {
+                        let (step, ()) = wrap_xls(&base, commit, ()).map_err(located)?;
+                        published.following.push(step);
+                    }
+                }
+                Ok(published)
+            },
             #[cfg(feature = "xlsx")]
             Self::XlsxCells(run) => published(
                 run.first_index(),
@@ -463,6 +474,7 @@ impl RunState {
                         Ok(Some(Published {
                             first,
                             step,
+                            following: Vec::new(),
                             reported,
                         }))
                     })
@@ -527,6 +539,7 @@ fn published(
         Ok((step, ())) => Ok(Some(Published {
             first,
             step,
+            following: Vec::new(),
             reported: Vec::new(),
         })),
         Err(error) => Err((error, first)),
@@ -3309,12 +3322,18 @@ impl Edit {
                 let Some(Published {
                     first,
                     step,
+                    following,
                     reported,
                 }) = published
                 else {
                     return Ok(());
                 };
                 self.admit_published(step, reported)
+                    .and_then(|()| {
+                        following
+                            .into_iter()
+                            .try_for_each(|step| self.admit_published(step, Vec::new()))
+                    })
                     .map_err(|error| (error, first))
             });
         result.map_err(|(error, index)| self.poison(error, index.unwrap_or(self.operations)))

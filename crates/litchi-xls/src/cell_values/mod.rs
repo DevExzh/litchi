@@ -10219,6 +10219,18 @@ fn semantic_patch_limits() -> PatchLimits {
 }
 
 fn patch_error(error: litchi_core::patch::PatchError) -> Error {
+    if let litchi_core::patch::PatchError::JsonLimit {
+        kind: litchi_core::patch::JsonLimitKind::PayloadBytes,
+        observed,
+        limit,
+    } = error
+    {
+        return Error::Limit {
+            kind: crate::LimitKind::PatchBytes,
+            observed: observed as u64,
+            maximum: limit as u64,
+        };
+    }
     Error::InvalidData(format!("durable XLS cell patch: {error}"))
 }
 
