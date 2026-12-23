@@ -158,6 +158,7 @@ fn crop_errors_are_attributed_before_the_batch_is_committed() {
             ("CrOp.Bottom", "101%", Code::InvalidValue),
             ("cropRight", "bad", Code::InvalidValue),
             ("crop", "1cm,2cm,3cm", Code::InvalidValue),
+            ("crop", "10%,bad", Code::InvalidValue),
         ] {
             let command = item(PICTURE, &[(key, value), ("name", "N")]);
             let error = file.apply(&command).unwrap_err();

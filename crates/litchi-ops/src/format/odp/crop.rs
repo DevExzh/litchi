@@ -31,31 +31,45 @@ pub(super) struct Crop {
     aggregate: bool,
 }
 
-fn edge(value: &str) -> Result<Length> {
+// None denotes a valid percentage that requires the source image size.
+// Check every edge before deciding whether warning mode can skip this key.
+fn edge(value: &str) -> Result<Option<Length>> {
     let value = value.trim();
     if value == "auto" {
-        return Ok(Length::from_emu(0));
+        return Ok(Some(Length::from_emu(0)));
     }
     if let Ok(n) = value.strip_suffix('%').unwrap_or(value).parse::<f64>() {
-        if n == 0.0 {
-            return Ok(Length::from_emu(0));
-        }
         if (0.0..=100.0).contains(&n) {
-            return Err(Error::new(
-                Code::UnsupportedProperty,
-                "ODP crop uses source-image lengths",
-            ));
+            return Ok((n == 0.0).then_some(Length::from_emu(0)));
         }
         return Err(Error::new(
             Code::InvalidValue,
             "crop percentage outside 0 to 100",
         ));
     }
-    Length::parse(value).map_err(|_| Error::new(Code::InvalidValue, "a crop edge needs a length"))
+    Length::parse(value)
+        .map(Some)
+        .map_err(|_| Error::new(Code::InvalidValue, "a crop edge needs a length"))
 }
 
 impl Crop {
     pub(super) fn set(&mut self, index: usize, value: &str) -> Result<()> {
+        let mut values = [None; 4];
+        let mut count = 0;
+        let invalid = || Error::new(Code::InvalidValue, "crop takes one, two or four lengths");
+        for part in value.split(',') {
+            *values.get_mut(count).ok_or_else(invalid)? = edge(part)?;
+            count += 1;
+        }
+        if count == 3 || index != 0 && count != 1 {
+            return Err(invalid());
+        }
+        if values[..count].contains(&None) {
+            return Err(Error::new(
+                Code::UnsupportedProperty,
+                "ODP crop uses source-image lengths",
+            ));
+        }
         if self.aggregate || index == 0 && self.edges.iter().any(Option::is_some) {
             return Err(Error::new(
                 Code::UnsupportedProperty,
@@ -63,27 +77,14 @@ impl Crop {
             ));
         }
         if index == 0 {
-            let mut parts = value.split(',');
-            let a = edge(parts.next().unwrap_or_default())?;
-            self.edges = match (parts.next(), parts.next(), parts.next(), parts.next()) {
-                (None, None, None, None) => [Some(a); 4],
-                (Some(b), None, None, None) => {
-                    let b = edge(b)?;
-                    [Some(b), Some(a), Some(b), Some(a)]
-                },
-                (Some(b), Some(c), Some(d), None) => {
-                    [Some(a), Some(edge(b)?), Some(edge(c)?), Some(edge(d)?)]
-                },
-                _ => {
-                    return Err(Error::new(
-                        Code::InvalidValue,
-                        "crop takes one, two or four lengths",
-                    ));
-                },
+            self.edges = match values {
+                [a, None, ..] => [a; 4],
+                [a, b, None, ..] => [b, a, b, a],
+                all => all,
             };
             self.aggregate = true;
         } else {
-            self.edges[index - 1] = Some(edge(value)?);
+            self.edges[index - 1] = values[0];
         }
         Ok(())
     }

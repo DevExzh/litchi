@@ -138,12 +138,19 @@ fn crop_edges_are_source_lengths_and_update_independently() {
                 .set(PATH, props! {Key::wire("cropTop")=>"5mm"})
                 .unwrap();
             assert_eq!(edited.to_bytes().unwrap(), same.to_bytes().unwrap());
-            let keys = if reverse {
-                ["crop", "crop.top"]
+            let (first_key, second_key) = if reverse {
+                ("crop", "crop.top")
             } else {
-                ["crop.top", "crop"]
+                ("crop.top", "crop")
             };
-            assert!(first.set(PATH,props!{Key::wire(keys[0])=>"1cm,2cm,3cm,4cm",Key::wire(keys[1])=>"1cm,2cm,3cm,4cm"}).is_err());
+            let error = first
+                .set(
+                    PATH,
+                    props! {Key::wire(first_key)=>"1cm",Key::wire(second_key)=>"2cm"},
+                )
+                .unwrap_err();
+            assert_eq!(error.code(), litchi_ops::Code::UnsupportedProperty);
+            assert_eq!(error.property_wire(), Some(second_key));
         }
         assert!(
             first
