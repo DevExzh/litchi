@@ -40,34 +40,38 @@ impl Node<'_> {
         };
         let p = paragraph.properties();
         let len = visible(p);
-        let omit = dump.map(|(dropped, effect)| {
+        let omit = if len < EDGES {
+            // The same mask that omits duplicate names on replay also
+            // skips all eight empty border and colour getters on reads.
+            Some(0)
+        } else if let Some((dropped, effect)) = dump {
             let mut mask = 0u8;
-            if len > EDGES {
-                let b = &p.borders;
-                for (i, line) in [b.top, b.left, b.bottom, b.right, b.between, b.bar]
-                    .into_iter()
-                    .enumerate()
+            let b = &p.borders;
+            for (i, line) in [b.top, b.left, b.bottom, b.right, b.between, b.bar]
+                .into_iter()
+                .enumerate()
+            {
+                let Some(line) = line else {
+                    continue;
+                };
+                let key = spec::PARAGRAPH_PROPS[EDGES + i].name;
+                if !(2..=96).contains(&line.width)
+                    || matches!(line.style, BorderStyle::Inset | BorderStyle::Outset)
                 {
-                    let Some(line) = line else {
-                        continue;
-                    };
-                    let key = spec::PARAGRAPH_PROPS[EDGES + i].name;
-                    if !(2..=96).contains(&line.width)
-                        || matches!(line.style, BorderStyle::Inset | BorderStyle::Outset)
-                    {
-                        mask |= 1 << i;
-                        dropped.push(key);
-                    } else if line.shadow || line.frame {
-                        effect.get_or_insert(key);
-                    }
-                }
-                if p.tab_stops.len() > 64 {
-                    mask |= OMIT_TABS;
-                    dropped.push(spec::PARAGRAPH_PROPS[TABS].name);
+                    mask |= 1 << i;
+                    dropped.push(key);
+                } else if line.shadow || line.frame {
+                    effect.get_or_insert(key);
                 }
             }
-            mask
-        });
+            if p.tab_stops.len() > 64 {
+                mask |= OMIT_TABS;
+                dropped.push(spec::PARAGRAPH_PROPS[TABS].name);
+            }
+            Some(mask)
+        } else {
+            None
+        };
         let source = NodeProps::Paragraph {
             paragraph,
             doc: self.doc,

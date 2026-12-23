@@ -130,7 +130,7 @@ impl Assignment {
                 seen[slot] = Some((key, assignment.formats.len()));
                 assignment.formats.push(format);
             } else if name.eq_ignore_ascii_case("tabs") {
-                decoration::tabs(value, &mut assignment.layout)?;
+                decoration::tabs(name, value, &mut assignment.layout)?;
             } else if let Some(layout) = paragraph_value(name, value)? {
                 assignment.layout.push(layout);
             } else if ["style", "styleId", "styleName"]
@@ -323,7 +323,7 @@ pub(super) fn paragraph_value(name: &str, value: &PropValue<'_>) -> Result<Optio
             )? == "rtl",
         )
     } else if name.eq_ignore_ascii_case("fill") {
-        ParagraphValue::Background(Some(fill(value)?.into()))
+        ParagraphValue::Background(Some(fill(name, value)?.into()))
     } else if name.eq_ignore_ascii_case("lineRule") {
         use litchi_doc::parts::pap::LineSpacingType;
         ParagraphValue::LineRule(match value.as_text() {
@@ -371,7 +371,7 @@ pub(super) fn paragraph_value(name: &str, value: &PropValue<'_>) -> Result<Optio
             .zip(FLAGS)
             .find(|(spec, _)| spec.name.eq_ignore_ascii_case(name))
         else {
-            return decoration::parse(name, value);
+            return decoration::parse(name, value).map_err(|err| err.with_property_wire(name));
         };
         ParagraphValue::Flag(flag, boolean(value, spec.name)?)
     };
