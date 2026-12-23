@@ -7,6 +7,21 @@ use super::{
 };
 use litchi_core::FileFormat;
 
+// Bound the text held for a retry even when the input is a lazy iterator.
+// An oversized item still goes through normal single-command admission.
+pub(super) fn input_bytes(item: &BatchItem<'_>) -> usize {
+    let base = size_of::<BatchItem<'_>>()
+        + item.path.as_deref().map_or(0, str::len)
+        + item.parent.as_deref().map_or(0, str::len);
+    item.props.as_ref().map_or(base, |props| {
+        props.iter().fold(base, |bytes, (key, value)| {
+            bytes
+                .saturating_add(key.as_str().len())
+                .saturating_add(value.as_text().map_or(0, str::len))
+        })
+    })
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Run {
     Rows,
@@ -22,10 +37,10 @@ impl Run {
                 .then_some(Self::Drawing);
         }
         let (_, last) = item.path.as_deref()?.rsplit_once('/')?;
-        if verb == Verb::Set && last.starts_with("row[") {
+        let (name, _) = last.split_once('[')?;
+        if verb == Verb::Set && name.eq_ignore_ascii_case("row") {
             return Some(Self::Rows);
         }
-        let (name, _) = last.split_once('[')?;
         (matches!(verb, Verb::Set | Verb::Remove)
             && (name.eq_ignore_ascii_case("picture") || name.eq_ignore_ascii_case("shape")))
         .then_some(Self::Drawing)
@@ -41,7 +56,9 @@ impl Run {
                 .as_deref()
                 .and_then(|p| p.rsplit_once('/'))
                 .is_some_and(|(_, last)| {
-                    last.starts_with("row[") || litchi_sheet::Cell::from_a1(last).is_ok()
+                    last.get(..4)
+                        .is_some_and(|s| s.eq_ignore_ascii_case("row["))
+                        || litchi_sheet::Cell::from_a1(last).is_ok()
                 })
     }
 

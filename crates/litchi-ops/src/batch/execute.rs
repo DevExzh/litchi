@@ -238,7 +238,9 @@ impl File {
     /// group. XLSB batches group distinct direct cell payload assignments and
     /// removals; ranges, queries, and repeated cells close the group. PPTX
     /// batches group distinct direct shape text/geometry sets; repeated shapes
-    /// and selectors close the group. Best effort isolates every item.
+    /// and selectors close the group. XLSX row and drawing commands can share
+    /// a worksheet edit. A failed group is divided in order until the
+    /// individual failing command is isolated, including in best-effort mode.
     ///
     /// DOCX command run text sets update the first direct text node literally,
     /// retaining later text and control elements. Cached-result edits mark
@@ -383,13 +385,19 @@ impl File {
                         .is_some_and(|(i, next)| *i < limits.max_operations() && run.accepts(next))
                 {
                     edit.flush_pending()?;
+                    let mut remaining = limits
+                        .max_staged_bytes()
+                        .saturating_sub(xlsx::input_bytes(&item));
                     let mut group = vec![item];
-                    while let Some((_, next)) =
-                        items.next_if(|(i, next)| *i < limits.max_operations() && run.accepts(next))
-                    {
+                    while let Some((_, next)) = items.next_if(|(i, next)| {
+                        *i < limits.max_operations()
+                            && run.accepts(next)
+                            && xlsx::input_bytes(next) <= remaining
+                    }) {
                         group
                             .try_reserve(1)
                             .map_err(|source| TransactionError::Allocation { source })?;
+                        remaining -= xlsx::input_bytes(&next);
                         group.push(next);
                     }
                     results

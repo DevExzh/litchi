@@ -665,9 +665,8 @@ pub(crate) fn row_batch(
         check_target_count(1, staged, limits).ok()?;
         apply_rows(&mut edit, &resolved.targets, &assignments).ok()?;
     }
-    if rows.is_empty() {
-        return None;
-    }
+    // A divided run can contain only cells. Keep them together through
+    // the existing scalar coalescer when retrying the prefix.
     let native = edit.commit().ok()?;
     for change in native.patch().changes() {
         if let Some((row, ..)) = change.row() {
