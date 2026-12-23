@@ -10,6 +10,24 @@ impl Document {
     /// Returns an error for invalid XML or a document over its input limit.
     #[cold]
     pub fn with_style_container(&self) -> Result<Option<Self>> {
+        self.with_container("styles", &[b"automatic-styles", b"master-styles", b"body"])
+    }
+
+    /// Ensure the two style containers needed to create the first page
+    /// layout exist. Return `None` if neither needs inserting.
+    ///
+    /// # Errors
+    /// Returns an error for invalid XML or a document over its input limit.
+    pub fn with_page_containers(&self) -> Result<Option<Self>> {
+        let automatic = self.with_container("automatic-styles", &[b"master-styles", b"body"])?;
+        let masters = automatic
+            .as_ref()
+            .unwrap_or(self)
+            .with_container("master-styles", &[b"body"])?;
+        Ok(masters.or(automatic))
+    }
+
+    fn with_container(&self, name: &str, before: &[&[u8]]) -> Result<Option<Self>> {
         use crate::body::xml::{Ns, Prefixes};
         let xml = self.xml();
         let prefixes = Prefixes::of_root(xml);
@@ -27,9 +45,9 @@ impl Document {
                         && let Some((Ns::Office, local)) = prefixes.resolve(tag.name().as_ref())
                     {
                         match local {
-                            b"styles" => return Ok(None),
-                            b"automatic-styles" | b"master-styles" | b"body" => {
-                                let tag = format!("<{}:styles/>", prefixes.prefix(Ns::Office));
+                            _ if local == name.as_bytes() => return Ok(None),
+                            _ if before.contains(&local) => {
+                                let tag = format!("<{}:{name}/>", prefixes.prefix(Ns::Office));
                                 let length = xml.len() + tag.len();
                                 if length > self.limits.max_document_bytes {
                                     return Err(self.limits.input_exceeded(length));

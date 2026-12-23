@@ -170,6 +170,10 @@ impl Schema {
 /// Only tables declared with aliases appear here; a new aliased table adds
 /// its arm (the `aliased_tables_are_exported` test lists them).
 pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropAlias] {
+    #[cfg(feature = "rtf")]
+    if adapter == Adapter::Rtf && matches!(canonical, "p" | "paragraph") {
+        return crate::format::rtf::PARAGRAPH_ALIASES;
+    }
     #[cfg(feature = "docx")]
     if adapter == Adapter::Docx && canonical == "p" {
         return crate::format::docx::PARAGRAPH_ALIASES;
@@ -188,7 +192,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
             "workbook" => XLSX_WORKBOOK_ALIASES,
             "sparkline" => SPARKLINE_ALIASES,
             "cell" | "range" => XLSX_CELL_ALIASES,
-            "run" => XLSX_RUN_ALIASES,
+            "run" => SHEET_RUN_ALIASES,
             "row" => XLSX_ROW_ALIASES,
             "col" => XLSX_COLUMN_ALIASES,
             "picture" => XLSX_PICTURE_ALIASES,
@@ -230,6 +234,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
         return match canonical {
             "workbook" => XLS_WORKBOOK_ALIASES,
             "chart" => XLS_CHART_ALIASES,
+            "picture" => XLS_PICTURE_ALIASES,
             "cell" => XLS_CELL_ALIASES,
             "run" => XLS_RUN_ALIASES,
             "row" => XLS_ROW_ALIASES,
@@ -241,6 +246,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
     if adapter == Adapter::Ods {
         return match canonical {
             "cell" | "range" => ODS_CELL_ALIASES,
+            "run" => SHEET_RUN_ALIASES,
             _ => &[],
         };
     }
@@ -253,6 +259,8 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
 static XLSB_WORKBOOK_ALIASES: &[PropAlias] = &crate::format::xlsb::WORKBOOK_TABLE.prop_aliases();
 #[cfg(feature = "xlsb")]
 const XLSB_CELL_ALIASES: &[PropAlias] = &crate::format::xlsb::CELL_WRITE_TABLE.prop_aliases();
+#[cfg(feature = "xls")]
+static XLS_PICTURE_ALIASES: &[PropAlias] = &crate::format::xls::PICTURE_TABLE.prop_aliases();
 #[cfg(feature = "xls")]
 static XLS_WORKBOOK_ALIASES: &[PropAlias] =
     &crate::format::xls::WORKBOOK_WRITE_TABLE.prop_aliases();
@@ -279,8 +287,9 @@ static SPARKLINE_ALIASES: &[PropAlias] =
 const XLSX_CELL_ALIASES: &[PropAlias] = &crate::format::xlsx::CELL_WRITE_TABLE.prop_aliases();
 #[cfg(feature = "xlsx")]
 const XLSX_ROW_ALIASES: &[PropAlias] = &crate::format::xlsx::ROW_WRITE_TABLE.prop_aliases();
-#[cfg(feature = "xlsx")]
-const XLSX_RUN_ALIASES: &[PropAlias] = &crate::format::xlsx::RUN_WRITE_TABLE.prop_aliases();
+#[cfg(any(feature = "xlsx", feature = "ods"))]
+static SHEET_RUN_ALIASES: &[PropAlias] =
+    &crate::format::workbook::runs::RUN_WRITE_TABLE.prop_aliases();
 #[cfg(feature = "xlsx")]
 static XLSX_PICTURE_ALIASES: &[PropAlias] = &crate::format::xlsx::PICTURE_TABLE.prop_aliases();
 #[cfg(feature = "xlsx")]

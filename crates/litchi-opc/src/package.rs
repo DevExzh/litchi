@@ -4651,13 +4651,6 @@ fn try_owned_string(value: &str) -> Option<String> {
     Some(owned)
 }
 
-fn try_owned_bytes(value: &[u8]) -> Option<Vec<u8>> {
-    let mut owned = Vec::new();
-    owned.try_reserve_exact(value.len()).ok()?;
-    owned.extend_from_slice(value);
-    Some(owned)
-}
-
 fn targets_any(relationship: &crate::Relationship, infrastructure: &HashSet<PackURI>) -> bool {
     if relationship.is_external() {
         return false;

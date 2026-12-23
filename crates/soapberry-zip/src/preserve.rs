@@ -254,7 +254,7 @@ pub struct PreservedEntry {
     id: PreservationEntryId,
     local_span: Range<u64>,
     central_record: Range<u64>,
-    central_bytes: Vec<u8>,
+    central_bytes: Box<[u8]>,
     wayfinder: crate::ZipArchiveEntryWayfinder,
     central_local_header_offset_patch: CentralLocalHeaderOffsetPatch,
     compression_method: CompressionMethod,
@@ -1013,7 +1013,7 @@ where
                 id,
                 local_span: record.local_header_offset()..record.local_header_offset(),
                 central_record: central_offset..central_end,
-                central_bytes,
+                central_bytes: central_bytes.into_boxed_slice(),
                 wayfinder,
                 central_local_header_offset_patch,
                 compression_method: central_fixed.compression_method.as_method(),
@@ -2337,7 +2337,7 @@ impl PreparedCentral {
         match self {
             Self::Copy(index) => entries
                 .get(*index)
-                .map(|entry| entry.central_bytes.as_slice())
+                .map(|entry| entry.central_bytes.as_ref())
                 .ok_or_else(|| unsupported("invalid prepared central record")),
             Self::Generated(bytes) => Ok(bytes),
             Self::Shared { bytes, range } => bytes

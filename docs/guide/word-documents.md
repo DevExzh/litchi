@@ -107,6 +107,12 @@ fn main() -> litchi::Result<()> {
 sections, styles, comments, hyperlinks and the other elements each format
 supports.
 
+On RTF paragraphs, `style` selects an existing paragraph style by name or
+number. Direct formatting is preserved. The Heading, Title and Subtitle styles
+Word normally writes cannot be applied yet because they use separate fonts
+for different scripts. With `--unsupported warn`, the CLI skips a style it
+cannot apply and keeps the other supported edits in the command.
+
 On DOCX paragraphs, `markRPr.bold`, `markRPr.size` and the other `markRPr.*`
 keys format the paragraph mark independently of the text runs. Use `tabs` to
 replace the direct tab stops. It accepts comma-separated positions in twips
@@ -287,6 +293,20 @@ Check its warnings for omitted style definitions, read-only formatting or
 separate script-specific defaults. Conflicting records for the same font
 name prevent a dump. Ordinary `set` commands on existing documents still
 require a font already in the table.
+
+## ODT and FODT page layout
+
+At `/`, read or set `pageWidth`, `pageHeight`, `orientation`, `marginTop`,
+`marginBottom`, `marginLeft`, `marginRight`, `columns`, `columnSpace`,
+`columns.separator`, `pageNumFmt` and `direction`. The root uses the first
+master page declared in the document. The first paragraph can select a
+different master through `style:master-page-name`. All masters sharing
+the edited layout change together.
+
+With a header, `marginTop` measures the distance from the page edge to
+the header. Without a header it measures the distance to the body text.
+LibreOffice can save individual column widths. Those layouts keep their
+column count and gap. A single column can store a gap for later use.
 
 ## DOCX section breaks
 

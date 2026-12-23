@@ -20,20 +20,27 @@ impl Docx {
     /// policy and its final source fence; no filesystem rename or
     /// synchronization is implemented here.
     pub(crate) fn save_to(&self, path: &Path, options: &SaveOptions) -> Result<u64> {
-        self.owner().check_source()?;
+        let fence = || -> Result<()> {
+            self.owner().ensure_current()?;
+            if let Some(revision) = &self.0.one_shot
+                && let Some(path) = self.origin()
+            {
+                revision.check(&path)?;
+            }
+            Ok(())
+        };
+        fence()?;
         let result = (|| {
             if self.signature() == Signature::RemovalAuthorized {
                 let mut package = self.unsigned_package()?;
                 let context = source_context(self.owner());
-                publish_owned(&mut package, path, options, context.as_ref(), || {
-                    self.owner().check_source()
-                })
+                publish_owned(&mut package, path, options, context.as_ref(), fence)
             } else {
                 match self.owner() {
-                    DocxOwner::Source(package) => publish_source(package, path, options),
+                    DocxOwner::Source(package) => publish_source(package, path, options, fence),
                     DocxOwner::Eager(package) => {
                         let mut package = package.clone();
-                        publish_owned(&mut package, path, options, None, || Ok(()))
+                        publish_owned(&mut package, path, options, None, fence)
                     },
                 }
             }
@@ -64,6 +71,7 @@ fn publish_source(
     package: &litchi_docx::source_backed::Package,
     path: &Path,
     options: &SaveOptions,
+    fence: impl FnOnce() -> Result<()>,
 ) -> Result<u64> {
     #[cfg(feature = "encryption")]
     if options.reencrypt.is_some() {
@@ -78,7 +86,6 @@ fn publish_source(
         bytes = counted.written;
         Ok(())
     };
-    let fence = || package.check_source().map_err(Error::from);
     publish_atomic(path, options, context.as_ref(), write, fence)?;
     Ok(bytes)
 }

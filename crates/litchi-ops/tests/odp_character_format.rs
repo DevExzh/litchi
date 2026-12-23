@@ -743,8 +743,13 @@ fn references_take_priority_in_either_attribute_order() {
             ("font.cs", "CS"),
         ] {
             assert_eq!(prop(&file, BOX, key).as_deref(), Some(want));
-            let same = file.set(BOX, props! {Key::wire(key)=>want}).unwrap();
-            assert_eq!(file.to_bytes().unwrap(), same.to_bytes().unwrap());
+            let edited = file.set(BOX, props! {Key::wire(key)=>want}).unwrap();
+            assert_eq!(
+                file.to_bytes().unwrap() == edited.to_bytes().unwrap(),
+                key == "lang"
+            );
+            let same = edited.set(BOX, props! {Key::wire(key)=>want}).unwrap();
+            assert_eq!(edited.to_bytes().unwrap(), same.to_bytes().unwrap());
         }
         let edited = file.set(BOX, props! {Key::wire("lang")=>"ca-ES"}).unwrap();
         assert_ne!(file.to_bytes().unwrap(), edited.to_bytes().unwrap());
@@ -762,7 +767,11 @@ fn old_and_new_inherited_values_are_exact_noops() {
         let edited = file.set(BOX, props! {Key::wire(key)=>value}).unwrap();
         assert!(edited.to_bytes().unwrap() == bytes, "{key}");
     }
-    let file = litchi_ops::open_bytes(FLAT.as_bytes().to_vec()).unwrap();
+    let source = FLAT.replace(
+        r#"fo:font-weight="bold""#,
+        r#"fo:font-weight="bold" style:font-weight-asian="bold" style:font-weight-complex="bold""#,
+    );
+    let file = litchi_ops::open_bytes(source.into_bytes()).unwrap();
     for props in [
         props! {Key::wire("bold")=>true,Key::wire("align")=>"center"},
         props! {Key::wire("align")=>"center",Key::wire("bold")=>true},
@@ -943,3 +952,6 @@ fn independent_replacements_keep_new_text_and_overrides_in_one_batch() {
 
 #[path = "odp_character_format/batches.rs"]
 mod batches;
+
+#[path = "odp_character_format/scripts.rs"]
+mod scripts;
