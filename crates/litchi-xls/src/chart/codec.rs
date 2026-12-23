@@ -54,14 +54,25 @@ pub(super) fn parse_chart(input: &[u8], limits: Limits) -> Result<Chart> {
 pub(super) fn parse_with_details(
     input: &[u8],
     limits: Limits,
+    details: Option<&mut super::ChartDetails>,
+    workbook_offset: usize,
+    repairs: &mut crate::ToleranceReport,
+) -> Result<Chart> {
+    parse_formats(input, limits, details, workbook_offset, repairs, false)
+}
+
+pub(super) fn parse_formats(
+    input: &[u8],
+    limits: Limits,
     mut details: Option<&mut super::ChartDetails>,
     workbook_offset: usize,
     repairs: &mut crate::ToleranceReport,
+    graph: bool,
 ) -> Result<Chart> {
     let records = ranges_with(input, limits.max_records_per_chart)?;
     if records
         .first()
-        .is_none_or(|v| v.kind != BOF || !is_chart_bof(&input[v.body_start..v.body_end]))
+        .is_none_or(|v| v.kind != BOF || !graph && !is_chart_bof(&input[v.body_start..v.body_end]))
         || records.last().is_none_or(|v| v.kind != EOF)
     {
         return invalid(BOF, "chart substream must be bounded by chart BOF and EOF");
@@ -240,6 +251,9 @@ pub(super) fn parse_with_details(
                 current_series = Some(chart.series.len() - 1);
                 series_depth = Some(depth + 1);
             },
+            // Graph links point into its datasheet. The plot codec has already
+            // decoded them and its Label records under MS-OGRAPH.
+            BRAI | LABEL if graph => {},
             BRAI => {
                 if let Some(series) = current_series {
                     let link = parse_link(data, limits)?;

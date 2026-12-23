@@ -13,34 +13,44 @@ use crate::node::{
     spec::{GapSpec, PropSpec},
 };
 use crate::path::navigate::{Lookup, Select};
-use crate::value::{Color, ColorContext, Length, LengthSpec, ValueType};
+use crate::value::{Color, Length, ValueType};
 use litchi_xlsb::{
     package::{SharedString, styles_table::StylesTable},
     styles::Font,
 };
 use std::borrow::Cow;
 
-pub(super) const PROPS: &[PropSpec] = &[
+const fn run_font_prop(name: &'static str, index: usize) -> PropSpec {
+    let mut prop = super::spec::CELL_WRITE_PROPS[index];
+    prop.name = name;
+    prop.access.add = false;
+    prop
+}
+
+pub(super) static PROPS: &[PropSpec] = &[
     {
         let mut p = PropSpec::new("text", ValueType::Text);
-        p.access.get = true;
         p.access.set = true;
         p
     },
-    PropSpec::new("bold", ValueType::Bool),
-    PropSpec::new("italic", ValueType::Bool),
+    run_font_prop("bold", 3),
+    run_font_prop("italic", 4),
     PropSpec::new("strike", ValueType::Bool),
     PropSpec::new("underline", ValueType::Bool),
-    PropSpec::new("font", ValueType::Text),
-    PropSpec::new("size", ValueType::Length(LengthSpec::FONT_SIZE)),
-    PropSpec::new("color", ValueType::Color(ColorContext::Spreadsheet)),
+    run_font_prop("font", 7),
+    run_font_prop("size", 8),
+    run_font_prop("color", 9),
+    run_font_prop("superscript", 29),
+    run_font_prop("subscript", 30),
 ];
+
 #[derive(Clone)]
 pub(crate) struct Run {
     pub(super) row: u32,
     pub(super) column: u32,
     pub(super) text: String,
     font: Option<Font>,
+    script: u16,
 }
 impl Run {
     pub(super) fn value(&self, index: usize) -> Option<Value<'_>> {
@@ -60,6 +70,8 @@ impl Run {
                 let [a, r, g, b] = f.color?.to_be_bytes();
                 Value::Color(Color::rgba(r, g, b, a))
             },
+            7 if self.script == 1 => Value::Bool(true),
+            8 if self.script == 2 => Value::Bool(true),
             _ => return None,
         })
     }
@@ -70,22 +82,30 @@ fn spans(
     styles: &StylesTable,
     row: u32,
     column: u32,
+    details: &dyn Fn(u16) -> Result<Option<litchi_xlsb::styles::FontDetails>>,
 ) -> Result<Vec<Feature>> {
-    Ok(string
+    string
         .text_runs()?
         .into_iter()
         .enumerate()
-        .map(|(index, (text, font))| Feature {
-            kind: Kind::Run,
-            index: index as u32,
-            data: Data::Run(Box::new(Run {
-                row,
-                column,
-                text: text.to_owned(),
-                font: font.and_then(|id| styles.get_font(usize::from(id)).cloned()),
-            })),
+        .map(|(index, (text, font))| {
+            Ok(Feature {
+                kind: Kind::Run,
+                index: index as u32,
+                data: Data::Run(Box::new(Run {
+                    row,
+                    column,
+                    text: text.to_owned(),
+                    script: font
+                        .map(details)
+                        .transpose()?
+                        .flatten()
+                        .map_or(0, |d| d.script),
+                    font: font.and_then(|id| styles.get_font(usize::from(id)).cloned()),
+                })),
+            })
         })
-        .collect())
+        .collect()
 }
 
 pub(super) fn list(node: &Node<'_>) -> Result<Vec<Feature>> {
@@ -99,7 +119,7 @@ pub(super) fn list(node: &Node<'_>) -> Result<Vec<Feature>> {
         return Ok(Vec::new());
     };
     let index = cell.shared_string_index();
-    let read = |s: &SharedString, styles: &StylesTable| spans(s, styles, cell.row(), cell.column());
+    let (row, column) = (cell.row(), cell.column());
     match &handle {
         SheetHandle::Eager { .. } => {
             let book = handle.eager()?;
@@ -107,7 +127,9 @@ pub(super) fn list(node: &Node<'_>) -> Result<Vec<Feature>> {
                 .rich_string()
                 .or_else(|| index.and_then(|i| book.shared_strings().get(i)));
             match s {
-                Some(s) => read(s, book.styles()),
+                Some(s) => spans(s, book.styles(), row, column, &|id| {
+                    Ok(book.style_details().font(usize::from(id)))
+                }),
                 None => Ok(Vec::new()),
             }
         },
@@ -121,7 +143,9 @@ pub(super) fn list(node: &Node<'_>) -> Result<Vec<Feature>> {
                 .rich_string()
                 .or_else(|| index.and_then(|i| shared.as_ref()?.get(i)));
             match s {
-                Some(s) if !s.runs.is_empty() => read(s, &*sheet.styles()?),
+                Some(s) if !s.runs.is_empty() => spans(s, &*sheet.styles()?, row, column, &|id| {
+                    sheet.run_font_details(id).map_err(Error::from)
+                }),
                 _ => Ok(Vec::new()),
             }
         },
@@ -172,13 +196,11 @@ impl Xlsb {
             return Ok(None);
         };
         let mut change = None;
+        let mut font = crate::Props::new();
         for (k, v) in props.iter() {
             if !k.as_str().eq_ignore_ascii_case("text") {
-                return Err(Error::new(
-                    Code::UnsupportedProperty,
-                    "the XLSB run setter accepts text",
-                )
-                .with_property_wire(k.as_str().to_owned()));
+                font.push(k.reborrow(), v.reborrow());
+                continue;
             }
             if change
                 .replace(
@@ -193,6 +215,13 @@ impl Xlsb {
                     "run text was supplied twice",
                 ));
             }
+        }
+        let font = super::write::cell::run_font(&font, limits)?;
+        if change == Some("") && !font.is_empty() {
+            return Err(Error::new(
+                Code::InvalidArgument,
+                "cannot format a removed rich-text run",
+            ));
         }
         let sheet = node.sheet_position();
         let source = super::write::package_from_editor(self.editor_for_write()?);
@@ -209,12 +238,12 @@ impl Xlsb {
             )?
             .resolve()?
             .ok_or_else(|| Error::new(Code::PathNotFound, "missing worksheet"))?;
+        let reference = litchi_xlsb::cell_values::Reference::new(run.row, run.column)?;
+        if !font.is_empty() {
+            edit.set_run_format(reference, f.index as usize, &font)?;
+        }
         if let Some(text) = change {
-            edit.set_run_text(
-                litchi_xlsb::cell_values::Reference::new(run.row, run.column)?,
-                f.index as usize,
-                text,
-            )?;
+            edit.set_run_text(reference, f.index as usize, text)?;
         }
         super::write::Commit::from_cell_native(
             self,

@@ -79,8 +79,14 @@ mod package;
 #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx", feature = "xlsb"))]
 mod parts;
 mod validate;
-#[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx", feature = "xlsb"))]
-mod xpath;
+#[cfg(any(
+    feature = "docx",
+    feature = "xlsx",
+    feature = "pptx",
+    feature = "xlsb",
+    feature = "ods"
+))]
+pub(crate) mod xpath;
 
 #[cfg(test)]
 mod tests;

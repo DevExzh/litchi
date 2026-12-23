@@ -11,8 +11,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - PPTX users can edit slide, layout and master backgrounds, control when slides advance and draw table borders around merged cells.
+- ODS users can edit embedded chart titles across scripts, legends, axes, gridlines and bar spacing. Dumps warn when a sheet contains charts.
 - DOCX users can add and edit shapes and text boxes in body paragraphs, including single shapes Word wraps in alternate content. Text edits keep soft breaks and formatting. Edits update the VML fallback or remove the legacy shape when necessary, including when moving a line. Only shapes with a text box story now count toward `/body/textbox[N]`, so saved paths may shift.
 - Find and replace text in Pages, Numbers and Keynote, including shapes and text boxes. Match case or whole words and undo all replacements in one step.
+- XLSB users can edit pattern fills, diagonal borders, cell locks, hyperlink labels, subscript, superscript and rich-text runs. As in XLSX, `fill` now reads and recolors the foreground of a patterned cell. `fill=null` clears the foreground but keeps the pattern. Use `fillPattern=none` to remove it.
 - Edit chart plot options in DOCX, PPTX, XLSX and XLSB, and position XLSX charts with cell ranges.
 - RTF edits can add fonts and colors, apply run effects and fills, and set paragraph spacing, hanging indents, outline levels and widow control. Dumps now replay fonts, colors and highlights. Paragraphs under a document-wide `\widowctrl` now report widow control, and DOCX and ODT exports keep it.
 - RTF users can format existing tables, rows and cells, including column widths, borders, Word-compatible cell padding and exact or minimum row heights.
@@ -20,8 +22,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODS and FODS users can edit whole-cell hyperlinks, tooltips and display text, merge ranges by cell address, and unmerge them from their anchor cells. Dumps omit links and merges with one warning per sheet.
 - ODS and FODS users can set cell borders, alignment, text decoration, locking and common number formats. Dumps warn once per sheet when they omit these properties.
 - DOCX users can format cell text, fills, borders and diagonals, control wrapping and fitting, and span unused trailing columns. Cell reads now show explicitly disabled `nowrap`, `tcFitText` and `hideMark` flags as `false`.
+- PPT users can read Microsoft Graph series and edit existing chart titles, axes, gridlines and bar spacing. The CLI warns when the slide preview needs refreshing. When slides share a chart object, each of them now lists it, so later charts on such a slide move up by one in `chart[N]`.
 - XLS users can edit existing axis titles, linear scales, axis order, gridlines, bar spacing and overlap, and point color variation on embedded charts and chart sheets.
 - RTF users can select document fonts, colors and highlights for runs and new paragraphs. When a style’s character formatting changes, existing text keeps its own formatting.
+- PPT users can read and set the proofing language (`lang`) of text runs, paragraphs, shapes, placeholders and new text boxes. Text formats that PPT cannot store are refused with the reason.
 - Binary PowerPoint users can name slides, edit solid master backgrounds, add unattached connectors and read connector endpoints, picture IDs and embedded theme fonts. The `/theme` read now reports values shared across slide masters and overriding slides. Corrected colors and scheme names come from the active palette, ignoring alternate palettes. Legacy scheme colors are editable in decks without embedded themes or color maps.
 - Binary PowerPoint now reports row heights and column widths in slide units for offset and scaled tables. Users can resize rows and columns, edit existing borders and set table alt text. Slides with unique drawing IDs and unshared shape IDs support adding, positioning and styling shapes and text boxes even when a new ID cluster is needed.
 - ODP users can set fonts, highlights, capitalization, strikeout and letter spacing on shapes, text boxes and runs, adjust paragraph alignment, margins, indentation and line spacing, and raise or lower individual runs.
@@ -39,8 +43,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLSX users can repeat pivot labels, select classic layout and set subtotals for outer fields or all axis fields. They can also inspect theme names and change theme colours and fonts.
 - DOC edits can insert formatted paragraphs, write Word 97-compatible alignment and indents, and set outline levels, pagination, spacing, underlines, superscripts and subscripts.
 - DOC users can insert a run at a chosen position in a body paragraph and apply an existing character style with direct formatting.
+- DOC users can format top-level tables, rows and cells with inline or Data stream properties. Edits keep Word’s compatibility copy in sync for older readers.
 - DOC users can set text direction and solid fills on paragraphs and runs, change line spacing rules, and preserve direct alignment and indents when changing style and direction together. Runs support automatic text color over a style, script-specific fonts from the document, complex-script bold, italic and size, proofing, kerning and baseline position.
-- DOC users can format tables, rows and cells when row properties are stored inline, as in Word 97, LibreOffice and litchi files. Edits are unavailable when the Data stream holds a second copy, as Word 2000 and later usually write.
 - DOCX users can add section breaks that preserve the current layout and edit borders, page and line numbering, footnotes and endnotes per section.
 - DOCX users can set and clear custom tab stops and paragraph-mark formatting, change text direction, and adjust line breaking and spacing.
 - PPTX users can set the outline level, left and right margins, first-line or hanging indent, line spacing, tab stops, list style and default language of new and existing paragraphs. Dump warns once per slide when replay would lose individual paragraph formatting.
@@ -799,6 +803,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- XLS batches can write more than about 1 MB of text in a row, so dumps of text-heavy sheets replay. A cell accepts 32,767 characters in every script.
 - DOCX picture crops outside 0 to 100 percent, as Word stores them, can be set back from the value a read reports. Adding a picture with both an alignment and an offset on the same axis is refused, and a picture whose layout cannot be edited is reported as unsupported, not as an invalid value.
 - RTF hyperlinks, `INCLUDEPICTURE` and other fields no longer show hexadecimal picture data as their text, including in DOCX and ODT conversions.
 - DOCX Markdown export reads self-closing `w:hyperlink` elements. With `--keep-empty`, it retains hyperlinks without runs in table cells.
