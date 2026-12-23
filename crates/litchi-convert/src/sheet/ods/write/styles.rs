@@ -1,6 +1,6 @@
 //! Automatic styles shared by cells, rich text runs and sheet dimensions.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::shared::odf::{
@@ -15,6 +15,7 @@ use super::numfmt::{Kind, data_style};
 
 pub(super) struct Styles {
     pub xml: String,
+    pub faces: String,
     pub data: String,
     cells: HashMap<u32, (String, Kind)>,
     fonts: HashMap<u32, String>,
@@ -45,6 +46,7 @@ impl Styles {
         let mut formats: HashMap<String, (String, Kind)> = HashMap::new();
         let mut result = Self {
             xml: String::new(),
+            faces: String::new(),
             data: String::new(),
             fonts: HashMap::new(),
             cells: HashMap::new(),
@@ -111,16 +113,30 @@ impl Styles {
             );
         }
         rec.converted(Category::CellStyles, cell_styles.len() as u64);
+        let mut faces = HashSet::new();
         for string in &book.strings {
             for run in &string.runs {
                 if let Some(font) = book.styles.fonts.get(run.font as usize) {
                     result.fonts.entry(run.font).or_insert_with(|| {
+                        if !font.name.is_empty() && faces.insert(font.name.clone()) {
+                            if result.faces.is_empty() {
+                                result.faces.push_str("<office:font-face-decls>");
+                            }
+                            let name = escaped(&font.name);
+                            let _ = write!(
+                                result.faces,
+                                r#"<style:font-face style:name="{name}" svg:font-family="{name}"/>"#
+                            );
+                        }
                         text_styles
-                            .name(&text_properties(book, font), &mut names)
+                            .name(&text_properties(book, font, true), &mut names)
                             .to_owned()
                     });
                 }
             }
+        }
+        if !result.faces.is_empty() {
+            result.faces.push_str("</office:font-face-decls>");
         }
         for (props, name) in text_styles.iter() {
             let _ = write!(
@@ -196,17 +212,36 @@ fn color(book: &Workbook, c: Color) -> Option<String> {
     Some(litchi_odf_common::value::format_color(rgb))
 }
 
-fn text_properties(book: &Workbook, font: &Font) -> String {
-    let mut s = format!(
-        r#"<style:text-properties fo:font-family="{}" fo:font-size="{}""#,
-        escaped(&font.name),
-        twips_to_pt(i64::from(font.height))
-    );
+#[inline(never)]
+fn text_properties(book: &Workbook, font: &Font, run: bool) -> String {
+    let family = escaped(&font.name);
+    let size = twips_to_pt(i64::from(font.height));
+    let mut s =
+        format!(r#"<style:text-properties fo:font-family="{family}" fo:font-size="{size}""#);
+    // Calc resolves span typefaces through content.xml's face declarations.
+    if run {
+        if !family.is_empty() {
+            let _ = write!(
+                s,
+                r#" style:font-name="{family}" style:font-name-asian="{family}" style:font-name-complex="{family}""#
+            );
+        }
+        let _ = write!(
+            s,
+            r#" style:font-size-asian="{size}" style:font-size-complex="{size}""#
+        );
+    }
     if font.bold {
         s.push_str(r#" fo:font-weight="bold""#);
+        if run {
+            s.push_str(r#" style:font-weight-asian="bold" style:font-weight-complex="bold""#);
+        }
     }
     if font.italic {
         s.push_str(r#" fo:font-style="italic""#);
+        if run {
+            s.push_str(r#" style:font-style-asian="italic" style:font-style-complex="italic""#);
+        }
     }
     if font.strike {
         s.push_str(r#" style:text-line-through-style="solid""#);
@@ -380,7 +415,46 @@ fn cell_properties(book: &Workbook, xf: &Xf) -> (String, bool) {
             font.underline,
             Underline::SingleAccounting | Underline::DoubleAccounting
         );
-        s.push_str(&text_properties(book, font));
+        s.push_str(&text_properties(book, font, false));
     }
     (s, approximate)
+}
+
+#[cfg(test)]
+#[test]
+fn rich_fonts_share_a_face_and_apply_to_all_scripts() {
+    let mut book = Workbook::default();
+    for bold in [false, true] {
+        let font = book.styles.fonts.len() as u32;
+        book.styles.fonts.push(Font {
+            name: "A & B".into(),
+            height: 400,
+            bold,
+            italic: true,
+            ..Font::default()
+        });
+        book.strings.push(RichText {
+            text: "Latin東京سلام".into(),
+            runs: vec![Run { start: 0, font }],
+            phonetic: None,
+        });
+    }
+    let styles = Styles::new(&book, &mut Recorder::new(&crate::Options::new())).unwrap();
+    assert_eq!(styles.faces.matches("<style:font-face ").count(), 1);
+    assert!(styles.faces.contains(r#"svg:font-family="A &amp; B""#));
+    assert!(styles.xml.contains(r#"style:font-name="A &amp; B""#));
+    for script in ["asian", "complex"] {
+        for (key, value) in [
+            ("name", "A &amp; B"),
+            ("weight", "bold"),
+            ("style", "italic"),
+            ("size", "20pt"),
+        ] {
+            assert!(
+                styles
+                    .xml
+                    .contains(&format!(r#"style:font-{key}-{script}="{value}""#))
+            );
+        }
+    }
 }
