@@ -2031,6 +2031,10 @@ fn admit_slide_props(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<SlideValues> {
+    if props.len() > 1 {
+        crate::format::presentation_values::check_background_alpha(props)
+            .map_err(|e| e.with_format(FileFormat::Ppt))?;
+    }
     let mut values = SlideValues::default();
     let mut seen_properties = 0_u128;
     for (key, value) in props.iter() {

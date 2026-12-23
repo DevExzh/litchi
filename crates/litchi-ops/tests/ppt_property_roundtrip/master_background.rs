@@ -218,3 +218,46 @@ fn a_cleared_title_master_does_not_show_the_main_masters_color() {
     assert_eq!(&props(&restored, slide)["background"], paint);
     same(&restored, slide, &[&change]);
 }
+
+#[test]
+fn rgba_conflict_skips_only_the_separate_alpha_in_both_orders() {
+    use litchi_ops::{
+        BatchItem, Code, Props,
+        batch::{Options, Unsupported},
+    };
+    let options = Options::new().unsupported(Unsupported::Warn);
+    let check = |deck: &litchi_ops::File, path: &str| {
+        let mut fields = [
+            ("background", "FF000080"),
+            ("BackGround.Alpha", "40"),
+            ("name", "Updated"),
+        ];
+        for _ in 0..2 {
+            let mut item = BatchItem::new("set");
+            item.path = Some(path.into());
+            item.props = Some(Props::from_wire(fields));
+            let err = deck.apply(&item).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(err.property_wire(), Some("BackGround.Alpha"));
+            let changed = deck.apply_with(&item, &options).unwrap();
+            let warnings = &changed.value().warnings;
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(warnings[0].property_wire(), Some("BackGround.Alpha"));
+            let values = props(changed.file(), path);
+            assert_eq!(values["name"], "Updated");
+            assert_eq!(values["background.alpha"], "50");
+            fields.reverse();
+        }
+    };
+    let deck = open(DECK);
+    for path in ["/slide[1]", "/slideMaster[1]", "/slideMaster[3]"] {
+        check(&deck, path);
+    }
+    #[cfg(feature = "pptx")]
+    {
+        let xml = open("ooxml/pptx/shapes.pptx");
+        for path in ["/slide[1]", "/slideMaster[1]", "/slideLayout[1]"] {
+            check(&xml, path);
+        }
+    }
+}

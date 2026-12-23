@@ -35,6 +35,43 @@ pub(crate) fn decimal(value: f64, places: usize) -> String {
     text
 }
 
+/// A trailing alpha byte owns the opacity. Warning mode can then drop
+/// the redundant property and keep the complete color in either key order.
+pub(crate) fn check_background_alpha(props: &crate::Props<'_>) -> crate::Result<()> {
+    use crate::value::{Scalar, ValueType};
+    use crate::{Code, Error};
+    let Some((key, alpha)) = props
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("background.alpha"))
+    else {
+        return Ok(());
+    };
+    if !props.iter().any(|(k, v)| {
+        k.eq_ignore_ascii_case("background")
+            && v.as_text().is_some_and(|s| {
+                let hex = s.trim().trim_start_matches('#');
+                hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+    }) {
+        return Ok(());
+    }
+    alpha
+        .with_coerced(ValueType::Int, |value| {
+            Err(if matches!(value, Some(Scalar::Int(0..=100))) {
+                Error::new(
+                    Code::UnsupportedProperty,
+                    "the background color already supplies an alpha channel",
+                )
+            } else {
+                Error::new(
+                    Code::InvalidValue,
+                    "expected a background opacity from 0 to 100",
+                )
+            })
+        })
+        .map_err(|e| e.with_property_wire(key.as_str()))
+}
+
 /// Presentation tab stops use twips for bare numbers. Alignment follows
 /// the [MS-PPT] TextTabTypeEnum order (left, center, right, decimal).
 pub(crate) fn tab_stops(value: Option<crate::value::Scalar<'_>>) -> crate::Result<Vec<(i32, u16)>> {
