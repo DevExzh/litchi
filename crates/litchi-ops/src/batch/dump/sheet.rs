@@ -46,6 +46,18 @@ pub(super) struct XlsLayout {
     late: Vec<(usize, String, crate::Props<'static>)>,
     /// Where those items are in the dump. The last extras are theirs.
     late_slots: std::ops::Range<usize>,
+    /// The layout of formatted columns, to write if their formats are dropped.
+    unformatted: Vec<Unformatted>,
+}
+
+/// A column item without its number format.
+#[cfg(feature = "xls")]
+struct Unformatted {
+    /// Where the sheet's layout belongs in the dump.
+    slot: usize,
+    sheet: usize,
+    path: String,
+    props: crate::Props<'static>,
 }
 
 #[cfg(feature = "xls")]
@@ -66,6 +78,20 @@ impl XlsLayout {
         let (skipped_heights, skipped_columns) =
             node.dump_layout(sheet, &mut |path, props, extra| {
                 if props.get(crate::Key::wire("numberformat")).is_some() {
+                    let mut rest = crate::Props::new();
+                    for (key, value) in props.iter() {
+                        if !key.eq_ignore_ascii_case("numberformat") {
+                            rest.push(key.clone(), value.clone());
+                        }
+                    }
+                    if !rest.is_empty() {
+                        self.unformatted.push(Unformatted {
+                            slot: out.items.len(),
+                            sheet,
+                            path: path.to_owned(),
+                            props: rest,
+                        });
+                    }
                     self.late.push((sheet, path.to_owned(), props));
                     return;
                 }
@@ -153,19 +179,82 @@ impl XlsLayout {
             return;
         }
         let limit = crate::transaction::SemanticLimits::default().max_snapshot_bytes();
-        // The estimate can be a few percent low.
-        if super::replay_cost::snapshot_bytes(&out.items, source) <= limit / 16 * 15 {
+        // The estimate can be about a tenth low.
+        if super::replay_cost::snapshot_bytes(&out.items, source) <= limit / 8 * 7 {
             return;
         }
         let kept = self.extras.len() - self.late_slots.len();
         for group in self.extras[kept..].chunk_by(|a, b| a.sheet == b.sheet) {
+            let dropped: Vec<_> = [
+                ("numberformat", "column number formats"),
+                ("quotePrefix", "quote prefixes"),
+                ("merge", "merged ranges"),
+            ]
+            .into_iter()
+            .filter(|(key, _)| {
+                group
+                    .iter()
+                    .any(|extra| super::replay_cost::assigns(&out.items[extra.slot], key))
+            })
+            .map(|(_, name)| name)
+            .collect();
             out.skip_sheet_format(
                 group[0].sheet,
-                "XLS column formats, quote prefixes and merged ranges at the replay history limit",
+                &format!("XLS {} at the replay history limit", dropped.join(", ")),
             );
         }
         self.extras.truncate(kept);
         out.items.drain(self.late_slots.clone());
+        self.write_unformatted(out);
+    }
+
+    /// Put the layout of columns that lost their format where it would stand
+    /// without one. As for other columns, only outlined ones are written.
+    fn write_unformatted(&mut self, out: &mut Out) {
+        let mut columns = std::mem::take(&mut self.unformatted);
+        let mut skipped = 0;
+        columns.retain(|column| {
+            let outlined = ["outlineLevel", "collapsed"]
+                .iter()
+                .any(|key| column.props.get(crate::Key::wire(*key)).is_some());
+            if !outlined && skipped != column.sheet {
+                skipped = column.sheet;
+                out.skip_sheet_format(
+                    column.sheet,
+                    "XLS width or visibility of formatted columns at the replay history limit",
+                );
+            }
+            outlined
+        });
+        if columns.is_empty() {
+            return;
+        }
+        let mut columns = columns.into_iter().peekable();
+        let mut extras = std::mem::take(&mut self.extras).into_iter().peekable();
+        for (slot, item) in std::mem::take(&mut out.items).into_iter().enumerate() {
+            while let Some(column) = columns.next_if(|column| column.slot == slot) {
+                self.write_column(out, column);
+            }
+            if let Some(extra) = extras.next_if(|extra| extra.slot == slot) {
+                self.extras.push(Extra {
+                    slot: out.items.len(),
+                    ..extra
+                });
+            }
+            out.items.push(item);
+        }
+        for column in columns {
+            self.write_column(out, column);
+        }
+    }
+
+    fn write_column(&mut self, out: &mut Out, column: Unformatted) {
+        self.extras.push(Extra {
+            slot: out.items.len(),
+            sheet: column.sheet,
+            height_only: false,
+        });
+        out.set(&column.path, column.props);
     }
 
     /// `source` is the size of the dumped file.

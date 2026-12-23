@@ -5,7 +5,7 @@
 //! estimate lets a dump leave out formatting instead of failing the replay.
 
 use super::BatchItem;
-use crate::{Key, PropValue};
+use crate::Key;
 
 /// The workbook a replay starts from.
 const EMPTY_BOOK: usize = 4096;
@@ -36,77 +36,125 @@ pub(super) fn assigns(item: &BatchItem<'_>, key: &'static str) -> bool {
         .is_some_and(|props| props.get(Key::wire(key)).is_some())
 }
 
-fn kind(item: &BatchItem<'_>) -> Kind {
-    let has = |key| assigns(item, key);
-    if has("numberformat") && item.path.as_deref().is_some_and(|p| p.contains("/col["))
-        || has("merge")
-        || has("quotePrefix") && item.props.as_ref().is_some_and(|props| props.len() == 1)
-    {
-        Kind::Feature
-    } else if has("height") {
-        Kind::Height
-    } else if has("value") {
-        Kind::Value
-    } else {
-        Kind::Single
+/// What one item adds to a replay.
+struct Cost {
+    kind: Kind,
+    /// The value in a patch, which stores it as JSON.
+    escaped: usize,
+    /// The bytes the item adds to the workbook.
+    stored: usize,
+}
+
+/// Read an item once. The names are the ones the dump itself writes.
+fn cost(item: &BatchItem<'_>) -> Cost {
+    let mut kind = Kind::Single;
+    let mut text = "";
+    let props = item
+        .props
+        .as_ref()
+        .map_or(&[][..], |props| props.as_slice());
+    for (key, value) in props {
+        kind = match key.as_str() {
+            "merge" => Kind::Feature,
+            "numberformat" if item.path.as_deref().is_some_and(|p| p.contains("/col[")) => {
+                Kind::Feature
+            },
+            "quotePrefix" if props.len() == 1 => Kind::Feature,
+            "height" if kind != Kind::Feature => Kind::Height,
+            "value" => {
+                text = value.as_text().unwrap_or_default();
+                if kind == Kind::Single {
+                    Kind::Value
+                } else {
+                    kind
+                }
+            },
+            _ => kind,
+        };
+    }
+    let (escaped, stored) = text_bytes(text);
+    Cost {
+        kind,
+        escaped,
+        stored: if item.command.as_str() == "add" {
+            SHEET
+        } else {
+            stored + RECORD
+        },
     }
 }
 
-/// The text of a value and the bytes it takes in the file.
-fn content(item: &BatchItem<'_>) -> (usize, usize) {
-    let text = item
-        .props
-        .as_ref()
-        .and_then(|props| props.get(Key::wire("value")))
-        .and_then(PropValue::as_text)
-        .unwrap_or_default();
-    let stored = if text.chars().all(|c| u32::from(c) < 256) {
+/// The bytes of a text inside a JSON string, and in the shared string table.
+fn text_bytes(text: &str) -> (usize, usize) {
+    // At most five more bytes for each byte keep a block's sum in a `u8`.
+    let mut escapes = 0;
+    let mut ascii = true;
+    for block in text.as_bytes().chunks(48) {
+        let mut more = 0_u8;
+        let mut high = 0_u8;
+        for &byte in block {
+            let short = matches!(byte, b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 8 | 12);
+            more += if short {
+                1
+            } else if byte < 0x20 {
+                5
+            } else {
+                0
+            };
+            high |= byte;
+        }
+        escapes += usize::from(more);
+        ascii &= high < 0x80;
+    }
+    let stored = if ascii {
+        text.len()
+    } else if text.chars().all(|c| u32::from(c) < 256) {
         text.chars().count()
     } else {
         2 * text.encode_utf16().count()
     };
-    (text.len(), stored + RECORD)
+    (text.len() + escapes, stored)
 }
 
 /// The history charge of all `items`, for a source file of `source` bytes.
 pub(super) fn snapshot_bytes(items: &[BatchItem<'_>], source: usize) -> usize {
-    let added = |item: &BatchItem<'_>| {
-        if item.command.as_str() == "add" {
-            SHEET
-        } else {
-            content(item).1
-        }
-    };
-    let total = items.iter().map(added).sum::<usize>() + EMPTY_BOOK;
-    // Repeated texts are stored once. The file bounds the replayed size,
-    // unless it holds less than the empty workbook does.
-    let ratio = if source > EMPTY_BOOK && source < total {
-        source as f64 / total as f64
-    } else {
-        1.0
-    };
-    let both_copies = |size: usize| (2.0 * ratio * size as f64) as usize;
     let mut size = EMPTY_BOOK;
-    let mut charge = 0_usize;
+    // The sizes of the workbook at each edit, and all patches.
+    let mut sizes = 0_usize;
+    let mut patches = 0_usize;
     let mut patch = 0;
     let mut run = Kind::Single;
     for item in items {
-        let next = kind(item);
-        let bytes = CHANGE + TEXT_COPIES * content(item).0;
+        let Cost {
+            kind,
+            escaped,
+            stored,
+        } = cost(item);
+        let bytes = CHANGE + TEXT_COPIES * escaped;
         let joins =
-            next == run && run != Kind::Single && !(run == Kind::Value && patch + bytes > RUN);
+            kind == run && run != Kind::Single && !(run == Kind::Value && patch + bytes > RUN);
         if !joins && patch > 0 {
-            charge = charge.saturating_add(both_copies(size) + patch);
+            sizes = sizes.saturating_add(size);
+            patches = patches.saturating_add(patch);
             patch = 0;
         }
-        run = next;
-        size += added(item);
+        run = kind;
+        size += stored;
         patch += bytes;
     }
     if patch > 0 {
-        charge = charge.saturating_add(both_copies(size) + patch);
+        sizes = sizes.saturating_add(size);
+        patches = patches.saturating_add(patch);
     }
-    charge
+    // Repeated texts are stored once. The file bounds the replayed size,
+    // unless it holds less than the empty workbook does.
+    let ratio = if source > EMPTY_BOOK && source < size {
+        source as f64 / size as f64
+    } else {
+        1.0
+    };
+    // An edit keeps the workbook before and after it.
+    patches.saturating_add((2.0 * ratio * sizes as f64) as usize)
 }
 
 #[cfg(test)]
@@ -149,5 +197,19 @@ mod tests {
             .map(|row| set(&format!("/sheet[1]/A{row}"), "height", "12"))
             .collect();
         assert!(snapshot_bytes(&items, 5000) < snapshot_bytes(&items, 0));
+    }
+
+    #[test]
+    fn text_is_counted_as_a_patch_and_a_workbook_store_it() {
+        for (text, stored) in [
+            (String::new(), 0),
+            ("plain".into(), 5),
+            ("\"\\\n\r\t\u{8}\u{c}\u{1}\u{1f}".repeat(40), 360),
+            ("é\"".into(), 2),
+            ("日本\u{1f600}\\".into(), 10),
+        ] {
+            let json = serde_json::to_string(&text).unwrap();
+            assert_eq!(text_bytes(&text), (json.len() - 2, stored), "{text:?}");
+        }
     }
 }

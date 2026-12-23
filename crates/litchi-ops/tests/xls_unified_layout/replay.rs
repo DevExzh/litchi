@@ -14,6 +14,30 @@ fn source(
     len: usize,
     prefix: bool,
 ) -> File {
+    text_book(
+        sheets,
+        columns,
+        format,
+        rows,
+        cells,
+        &"a".repeat(len),
+        prefix,
+        0,
+    )
+}
+
+/// Column A has this outline level when a format is given.
+#[allow(clippy::too_many_arguments)]
+fn text_book(
+    sheets: usize,
+    columns: u32,
+    format: u16,
+    rows: u32,
+    cells: u32,
+    text: &str,
+    prefix: bool,
+    outline: u8,
+) -> File {
     let mut book = Book::default();
     book.styles.number_formats.push((164, "General".into()));
     book.styles.cell_xfs.push(Xf {
@@ -29,7 +53,7 @@ fn source(
                 last: columns - 1,
                 width: Some(15.),
                 hidden: false,
-                outline: 0,
+                outline,
                 collapsed: false,
                 xf: Some(1),
             });
@@ -40,10 +64,7 @@ fn source(
                     row,
                     column,
                     xf: 0,
-                    value: Value::Text(RichText::plain(format!(
-                        "{k}-{row}-{column}-{}",
-                        "a".repeat(len)
-                    ))),
+                    value: Value::Text(RichText::plain(format!("{k}-{row}-{column}-{text}"))),
                     formula: None,
                 });
             }
@@ -355,7 +376,7 @@ fn a_dump_near_the_history_limit_keeps_the_values_and_drops_formats() {
     let skipped = dump
         .warnings()
         .iter()
-        .filter(|warning| warning.to_string().contains("replay history limit"))
+        .filter(|warning| warning.to_string().contains("column number formats"))
         .count();
     assert_eq!(skipped, 14);
     let replay = create(FileFormat::Xls)
@@ -363,4 +384,47 @@ fn a_dump_near_the_history_limit_keeps_the_values_and_drops_formats() {
         .batch(dump.items(), BatchMode::Atomic)
         .unwrap();
     assert_eq!(replay.file().text().unwrap(), book.text().unwrap());
+}
+
+#[test]
+fn a_dump_with_many_escaped_characters_stays_within_the_history_limit() {
+    // A patch stores each of these characters as two bytes, so the replay
+    // costs far more than the length of the texts.
+    let text = "\"\\".repeat(500);
+    let book = text_book(1, 4, 49, 160, 50, &text, true, 2);
+    let dump = book.dump().unwrap();
+    let keys = |path: &str| -> Vec<String> {
+        let item = dump
+            .items()
+            .iter()
+            .find(|item| item.path.as_deref() == Some(path))
+            .unwrap_or_else(|| panic!("no item for {path}"));
+        let props = item.props.as_ref().unwrap();
+        props
+            .iter()
+            .map(|(key, _)| key.as_str().to_owned())
+            .collect()
+    };
+    // The format is dropped, and the layout stays before the cells.
+    assert_eq!(keys("/sheet[1]/col[A]"), ["outlineLevel", "width"]);
+    let at = |path: &str| {
+        let found = |item: &litchi_ops::BatchItem<'_>| item.path.as_deref() == Some(path);
+        dump.items().iter().position(found).unwrap()
+    };
+    assert!(at("/sheet[1]/col[A]") < at("/sheet[1]/A1"));
+    let warnings: Vec<_> = dump.warnings().iter().map(ToString::to_string).collect();
+    let expected = "XLS column number formats, quote prefixes at the replay history limit";
+    assert!(
+        warnings.iter().any(|text| text.contains(expected)),
+        "{warnings:?}"
+    );
+    let replay = create(FileFormat::Xls)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(replay.file().text().unwrap(), book.text().unwrap());
+    assert_eq!(
+        property(replay.file(), "/sheet[1]/col[A]", "outlineLevel").as_deref(),
+        Some("2")
+    );
 }
