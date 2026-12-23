@@ -854,6 +854,18 @@
           "set": true,
           "get": true
         },
+        "pattern": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "image": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "line": {
           "type": "string",
           "add": true,
