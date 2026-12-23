@@ -268,7 +268,10 @@ fn ordinary_reports_hide_native_selection_fields() {
                 let paragraph_initial_run = element.name() == "paragraph"
                     && matches!(
                         property.name(),
-                        "font.latin"
+                        "font"
+                            | "rtl"
+                            | "vertAlign"
+                            | "font.latin"
                             | "font.ascii"
                             | "font.hAnsi"
                             | "font.ea"
@@ -309,9 +312,16 @@ fn ordinary_reports_hide_native_selection_fields() {
                     );
                 if paragraph_initial_run {
                     assert!(!property.get(), "{}", property.name());
-                    assert!(!property.set(), "{}", property.name());
+                    assert_eq!(
+                        property.set(),
+                        property.name() == "font",
+                        "{}",
+                        property.name()
+                    );
                     assert!(property.add(), "{}", property.name());
-                } else if property.name() == "text" {
+                } else if property.name() == "text"
+                    || element.name() == "run" && property.name() == "font"
+                {
                     assert!(!property.get());
                     assert!(property.set());
                     assert!(property.add());

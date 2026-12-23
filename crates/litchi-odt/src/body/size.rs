@@ -1,7 +1,7 @@
 //! How much audited XML an appended node or formatting change authors.
 
 use super::xml::{Ns, Prefixes};
-use super::{Body, ParagraphPropertyUpdate, TextPropertyUpdate};
+use super::{Body, NewNode, ParagraphPropertyUpdate, TextPropertyUpdate};
 
 /// The charge for one element or attribute besides its value, with prefixes
 /// of ordinary length. No generated name is longer. The charge exceeds the
@@ -29,6 +29,42 @@ pub fn authored_size(
     paragraph: &ParagraphPropertyUpdate,
 ) -> usize {
     size(body.prefixes(), text, character, paragraph)
+}
+
+impl NewNode {
+    /// Audited markup for a paragraph or run that can share an append transaction.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn append_size(&self, body: Body<'_>) -> Option<usize> {
+        let p = body.prefixes();
+        let (text, style, properties) = match self {
+            Self::Span { text, properties } => {
+                return Some(size(p, text, properties, &Default::default()));
+            },
+            Self::Paragraph { text, style } => (text, style, None),
+            Self::FormattedParagraph {
+                text,
+                style,
+                properties,
+            } => (text, style, Some(properties)),
+            _ => return None,
+        };
+        let mut bytes = match properties {
+            Some(pair) => size(p, text, &pair.0, &pair.1),
+            None => size(p, text, &Default::default(), &Default::default()),
+        };
+        if let Some(name) = style {
+            bytes = bytes.saturating_add(size(p, name, &Default::default(), &Default::default()));
+            // Deriving from an automatic style also copies its markup.
+            if properties.is_some()
+                && let Some(base) =
+                    body.family_style(&body.tree().automatic_names, name, "paragraph")
+            {
+                bytes = bytes.saturating_add(base.xml().len());
+            }
+        }
+        Some(bytes)
+    }
 }
 
 fn size(
@@ -129,6 +165,37 @@ mod tests {
         }
         // Ordinary prose costs about its own length.
         assert!(escaped(&plain, ITEM) < plain.len() + 2 * ITEM);
+    }
+
+    #[test]
+    fn paragraph_appends_charge_the_cloned_base_and_direct_formatting() {
+        let padding = " ".repeat(2048);
+        let content = format!(
+            r#"<office:document-content xmlns:office="{}" xmlns:style="{}">
+            <office:automatic-styles>
+              <style:style style:name="P" style:family="text"/>
+              <style:style style:name="P" style:family="paragraph">{padding}</style:style>
+            </office:automatic-styles><office:body><office:text/></office:body></office:document-content>"#,
+            Ns::Office.uri(),
+            Ns::Style.uri(),
+        );
+        let tree = crate::body::Tree::build(&content, None).unwrap();
+        let body = tree.view(&content, None);
+        let character = TextPropertyUpdate {
+            bold: Some(true),
+            ..Default::default()
+        };
+        let paragraph = ParagraphPropertyUpdate {
+            keep_lines: Some(true),
+            ..Default::default()
+        };
+        let direct = authored_size(body, "x", &character, &paragraph);
+        let add = NewNode::FormattedParagraph {
+            text: "x".into(),
+            style: Some("P".into()),
+            properties: Box::new((character, paragraph)),
+        };
+        assert!(add.append_size(body).unwrap() >= direct + padding.len());
     }
 
     #[test]

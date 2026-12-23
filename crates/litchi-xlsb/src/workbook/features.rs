@@ -9,6 +9,23 @@ use crate::package::error::Result;
 use crate::sheet::{FeatureSet, Features};
 
 impl Workbook {
+    /// Refresh the link tables after appending a worksheet reference.
+    pub(crate) fn sparkline_context(
+        &self,
+        stream: &[u8],
+    ) -> Result<crate::package::formula::Context> {
+        let mut records = crate::raw::Records::new(stream, self.raw_limits);
+        let info = Self::read_workbook(
+            &mut records,
+            &mut crate::ToleranceReport::default(),
+            self.raw_limits,
+        )?;
+        let mut context = self.formula_context.clone();
+        context.supporting_links = info.supporting_links.into();
+        context.external_sheets = info.external_sheets.into();
+        Ok(context)
+    }
+
     /// Render a sparkline's data reference in the selected sheet's workbook context.
     pub fn sparkline_source(
         &self,

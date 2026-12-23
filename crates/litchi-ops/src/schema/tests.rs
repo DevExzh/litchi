@@ -30,7 +30,7 @@ fn aliased_tables_are_exported() {
         ("col", &COLUMN_WRITE_TABLE.prop_aliases()),
         (
             "sparkline",
-            &crate::format::xlsx::SPARKLINE_TABLE.prop_aliases(),
+            &crate::format::workbook::objects::sparkline::TABLE.prop_aliases(),
         ),
     ];
     let xlsx = schema(FileFormat::Xlsx);

@@ -62,6 +62,14 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 ## XLSB worksheet layout
 
+On a sheet such as `/Sheet1`, set `printTitleRows` to `1:2` and
+`printTitleCols` to `A:C` to repeat those bands on every printed page.
+You can set either band independently. Both keys are write-only.
+
+On `/Sheet1/picture[1]`, set `src` to an image file path or a base64
+data URI to replace an embedded image while keeping its anchor. The edit
+refuses linked images and shared image relationships.
+
 Use `set` with a single row or column path, such as `/Sheet1/row[3]` or
 `/Sheet1/col[B]`. Layout edits require an unprotected worksheet with full
 cell data. They are unavailable on sheets that expose only cached values.
@@ -277,7 +285,7 @@ replaced with an external link, or cleared.
 A dump skips pictures and warns once per sheet whose drawing references
 images. This includes images used for fills or fallbacks.
 
-## XLSX sparklines
+## XLSX and XLSB sparklines
 
 Add a `sparkline` under a worksheet with a destination `location` such as
 `F2` and a `dataRange` such as `B2:E2` or `'Sales Data'!B2:E2`. The source
@@ -289,13 +297,14 @@ worksheet order. Setting `location` or `dataRange` changes only that member.
 All other settings, including `type` (`line`, `column` or `winloss`), markers,
 axis options and colours, apply to its whole group. Colours accept RGB or
 a theme with an optional tint, for example `#4472C4` or `accent2+tint-25`.
-Use null to clear an individual group setting. Removing a member leaves
-the rest of its group in place.
+Use null to reset an individual group setting. XLSB stores a colour for
+every marker, so resetting a colour restores its default. Removing a
+member leaves the rest of its group in place.
 
-`dateAxis` toggles use of an existing date range. Setting it to true has
-no visible effect until the group has a date range. Litchi preserves that
-range but cannot create or change it. A batch dump omits sparklines and
-warns once for each affected worksheet.
+`dateAxis` toggles use of an existing date range. Litchi preserves the
+range but cannot create or change it. Without a range, XLSB refuses to
+enable the date axis and XLSX stores the flag without a visible effect.
+A batch dump omits sparklines and warns once for each affected worksheet.
 
 ## XLSX cell selection
 
