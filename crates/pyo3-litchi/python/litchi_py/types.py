@@ -193,6 +193,7 @@ ErrorCodeName: TypeAlias = Literal[
     "unsupported_capability",
     "limit_exceeded",
     "cancelled",
+    "stale_preview",
 ]
 """The wire spelling of an error code: ``ErrorCode``'s values."""
 

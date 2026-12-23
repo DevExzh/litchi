@@ -10,8 +10,8 @@ impl<S: DeferredOpenState> Edit<'_, S> {
     ///
     /// # Errors
     ///
-    /// Refuses indirect, shared, oversized, tracked or complex row marks,
-    /// invalid properties and columns outside the row.
+    /// Refuses ambiguous property lists, shared row marks, oversized or
+    /// complex rows, tracked changes and invalid properties or columns.
     pub fn set_row_values(
         &mut self,
         row: &crate::Row,

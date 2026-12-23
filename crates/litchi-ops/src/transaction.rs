@@ -339,6 +339,9 @@ struct Published {
     /// The item index of the run's first command, for error attribution.
     first: Option<usize>,
     step: Step,
+    /// What continues `step`, for a run one native edit cannot hold.
+    #[cfg(feature = "xls")]
+    rest: Option<crate::format::xls::write::coalesce::Parts>,
     /// Item changes the run reported at its commit.
     reported: Vec<(usize, bool)>,
 }
@@ -370,6 +373,8 @@ impl RunState {
                         Ok(Some(Published {
                             first,
                             step,
+                            #[cfg(feature = "xls")]
+                            rest: None,
                             reported,
                         }))
                     })
@@ -448,11 +453,15 @@ impl RunState {
                     .and_then(|(base, commit)| wrap_xlsb(&base, commit, ())),
             ),
             #[cfg(feature = "xls")]
-            Self::XlsCells(run) => published(
-                run.first_index(),
-                run.commit()
-                    .and_then(|(base, commit)| wrap_xls(&base, commit, ())),
-            ),
+            Self::XlsCells(run) => {
+                let first = run.first_index();
+                let (base, commit, rest) = run.commit().map_err(|error| (error, first))?;
+                let mut published = published(first, wrap_xls(&base, commit, ()))?;
+                if let Some(published) = &mut published {
+                    published.rest = rest;
+                }
+                Ok(published)
+            },
             #[cfg(feature = "xlsx")]
             Self::DataBars(run, extends) => {
                 published(Some(run.first), data_bars::publish(*run, extends))
@@ -472,6 +481,8 @@ impl RunState {
                         Ok(Some(Published {
                             first,
                             step,
+                            #[cfg(feature = "xls")]
+                            rest: None,
                             reported,
                         }))
                     })
@@ -536,6 +547,8 @@ fn published(
         Ok((step, ())) => Ok(Some(Published {
             first,
             step,
+            #[cfg(feature = "xls")]
+            rest: None,
             reported: Vec::new(),
         })),
         Err(error) => Err((error, first)),
@@ -3354,13 +3367,29 @@ impl Edit {
                 let Some(Published {
                     first,
                     step,
+                    #[cfg(feature = "xls")]
+                    rest,
                     reported,
                 }) = published
                 else {
                     return Ok(());
                 };
                 self.admit_published(step, reported)
-                    .map_err(|error| (error, first))
+                    .map_err(|error| (error, first))?;
+                #[cfg(feature = "xls")]
+                if let Some(mut parts) = rest {
+                    // Each part is appended before the next one is built, so
+                    // only one intermediate workbook is in memory.
+                    while let Some((index, commit)) =
+                        parts.next().map_err(|error| (error, first))?
+                    {
+                        let before = commit.before.clone();
+                        wrap_xls(&before, commit, ())
+                            .and_then(|(step, ())| self.admit_published(step, Vec::new()))
+                            .map_err(|error| (error, Some(index)))?;
+                    }
+                }
+                Ok(())
             });
         result.map_err(|(error, index)| self.poison(error, index.unwrap_or(self.operations)))
     }
