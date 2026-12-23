@@ -252,3 +252,41 @@ fn blank_slide_names_and_agreeing_font_keys_are_accepted() {
         }
     }
 }
+
+#[test]
+fn background_replaces_transparency_and_visibility_and_clears_lone_colours() {
+    let original = r##"d:fill="solid" d:fill-color="#abcdef""##;
+    for attrs in [
+        format!(r#"{original} d:opacity="30%""#),
+        format!(r#"{original} d:opacity-name="faded""#),
+        format!(r#"{original} p:background-visible="false""#),
+        r##"d:fill-color="#00ff00""##.into(),
+    ] {
+        for file in presentations(&FLAT.replace(original, &attrs)) {
+            for (input, expected) in [("ABCDEF", "#ABCDEF"), ("none", "none")] {
+                let edited = file
+                    .set(FIRST, props! {Key::wire("background")=>input})
+                    .unwrap();
+                let data = xml(&edited);
+                let copy = data
+                    .rsplit_once("<style:drawing-page-properties ")
+                    .unwrap()
+                    .1
+                    .split_once("/>")
+                    .unwrap()
+                    .0;
+                assert!(
+                    !copy.contains("d:opacity")
+                        && !copy.contains(r#"p:background-visible="false""#)
+                );
+                assert_eq!(copy.contains("d:fill-color"), input != "none");
+                assert!(data.contains(&attrs));
+                check(&edited, FIRST, "background", expected);
+                let same = edited
+                    .set(FIRST, props! {Key::wire("background")=>expected})
+                    .unwrap();
+                assert_eq!(edited.to_bytes().unwrap(), same.to_bytes().unwrap());
+            }
+        }
+    }
+}

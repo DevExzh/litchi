@@ -59,15 +59,30 @@ impl Scene {
                 .find(|(_, t, sub)| kind == *t && subtype.as_deref().is_none_or(|s| s == *sub))
                 .map(|e| e.0),
         };
+        let fill = get(&p.draw, "fill");
+        let color = get(&p.draw, "fill-color");
+        let opacity = get(&p.draw, "opacity");
+        // A disabled or translucent fill cannot be described by an opaque
+        // RGB value. Impress also paints a lone fill-color as a solid fill.
+        let background = if matches!(
+            presentation("background-visible").as_deref(),
+            Some("false" | "0")
+        ) || get(&p.draw, "opacity-name").is_some()
+            || opacity.as_deref().is_some_and(|v| {
+                v.strip_suffix('%').and_then(|n| n.parse::<f64>().ok()) != Some(100.)
+            }) {
+            None
+        } else {
+            match (fill.as_deref(), color.as_deref()) {
+                (Some("none"), _) => Some(None),
+                (None, None) if opacity.is_none() => Some(None),
+                (None | Some("solid"), Some(value)) => parse_color(value).ok().map(Some),
+                _ => None,
+            }
+        };
         PageSettings {
             hidden: Some(presentation("visibility").as_deref() == Some("hidden")),
-            background: match get(&p.draw, "fill").as_deref() {
-                None | Some("none") => Some(None),
-                Some("solid") => get(&p.draw, "fill-color")
-                    .and_then(|v| parse_color(&v).ok())
-                    .map(Some),
-                _ => None,
-            },
+            background,
             transition: transition.map(str::to_owned),
             advance_click: Some(!auto),
             advance_time: if auto {
@@ -91,6 +106,11 @@ impl Planner<'_> {
         let draw = self.prefix(prefixes.draw.as_ref(), "drawing")?;
         let mut out = Vec::new();
         if let Some(fill) = new.background.filter(|_| new.background != old.background) {
+            if let Some(p) = &prefixes.presentation {
+                out.push((format!("{p}:background-visible"), Some("true".into())));
+            }
+            out.push((format!("{draw}:opacity"), None));
+            out.push((format!("{draw}:opacity-name"), None));
             out.push((format!("{draw}:fill"), fill.map(|_| "solid".into())));
             out.push((
                 format!("{draw}:fill-color"),
