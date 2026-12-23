@@ -10,7 +10,6 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLSX users can add, edit and clear glow, outer shadows, reflections and soft edges on shapes and pictures, plus linear gradients and external hyperlinks on shapes.
 - DOCX users can set the final section’s layout from the document root, override note formatting by script, edit control aliases and tags, and batch run additions in a table cell. Warning mode keeps supported edits when layout or control changes are unavailable.
 - DOC users can set paragraph borders, patterned shading, tab stops and grid alignment, adjust right indents automatically, and append paragraphs to files saved by LibreOffice.
 - ODT and FODT users can read and edit the title, subject, description, author, last editor and keywords at `/`, and read the creation date, modification date and revision number.
@@ -20,6 +19,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLSB users can set sheet gridlines, headings, paper size, page fitting and margins, and read manual page breaks and sheet protection details.
 - DOCX users can set fonts, kerning, shading, borders, emphasis marks, direction and vertical alignment on runs, set the font of a whole paragraph, and add borders, shading and East Asian line breaking to styles. Dumps replay these properties and warn when a shading color loses its theme reference. Long documents with many formatted runs now replay in one batch.
 - ODS and FODS users can format shape text, alignment and margins, adjust picture opacity, and set shadows on shapes and pictures.
+- XLSX users can add, edit and clear glow, outer shadows, reflections and soft edges on shapes and pictures, plus linear gradients and external hyperlinks on shapes.
 - XLSX data bars can now use custom negative and axis colors, axis positions, and display directions.
 - ODS users can edit embedded chart titles across scripts, legends, axes, gridlines and bar spacing. Dumps warn when a sheet contains charts.
 - DOCX users can add and edit shapes and text boxes in body paragraphs, including single shapes Word wraps in alternate content. Text edits keep soft breaks and formatting. Edits update the VML fallback or remove the legacy shape when necessary, including when moving a line. Only shapes with a text box story now count toward `/body/textbox[N]`, so saved paths may shift.
