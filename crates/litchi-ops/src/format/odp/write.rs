@@ -83,6 +83,8 @@ pub(crate) struct Plan {
 struct Values {
     text: Option<String>,
     name: Option<String>,
+    alt: Option<String>,
+    link: Option<String>,
     page: litchi_odp::scene::PageSettings,
     geometry: [Option<String>; 4],
     /// Character formatting (paragraphs and runs).
@@ -472,6 +474,17 @@ fn plan_node(
             }
         },
         Item::Object(object, kind) => {
+            if let Some(link) = values.link {
+                plan.staged = plan.staged.saturating_add(link.len());
+                plan.changes.push(shape_click_change(node.file(), object, &link)?);
+            }
+            if let Some(alt) = values.alt {
+                plan.staged = plan.staged.saturating_add(alt.len());
+                plan.changes.push(Change::SetPictureAlt {
+                    object: object.clone(),
+                    alt,
+                });
+            }
             if let Some(text) = values.text {
                 if *kind != Kind::Shape || node.own_story().is_none() {
                     return Err(unsupported_target(
@@ -705,7 +718,7 @@ fn commit_scene(
     }
     let styles_changed = file.is_flat()
         && (formatting
-            || changes.iter().any(|c| {
+            || cell_text.iter().chain(changes).any(|c| {
                 matches!(
                     c,
                     Change::InsertStyledTextBox { .. }
@@ -805,7 +818,8 @@ pub(crate) fn add_with_limits(
             let commit = if values.page == Default::default() {
                 commit_changes(file, &insert, limits)?
             } else {
-                commit_scene(file, &insert, &[Change::SetPageSettings {page:index, settings:values.page}], limits)?
+                let settings = Change::SetPageSettings { page: index, settings: values.page };
+                commit_scene(file, &insert, &[settings], limits)?
             };
             let path = crate::path::Path::from_steps([crate::path::Step::new("slide")
                 .with(crate::path::Predicate::Index(Position::new(index)))]);
@@ -842,7 +856,14 @@ pub(crate) fn add_with_limits(
                         .filter(|object| object_kind(object) == Kind::Shape)
                         .count()
                 });
-            let commit = commit_changes(file, &[change], limits)?;
+            let commit = if let Some(link) = values.link {
+                let count = scene.page(*page).ok_or_else(|| unsupported_target("missing ODP slide"))?.objects().len();
+                let object = litchi_odp::scene::ObjectRef::new(*page, count);
+                let click = shape_click_change(file, &object, &link)?;
+                commit_scene(file, &[change], &[click], limits)?
+            } else {
+                commit_changes(file, &[change], limits)?
+            };
             let mut steps = parent.steps().to_vec();
             steps.push(crate::node::PathStep::at("shape", Position::new(ordinal)));
             Ok((commit, owned_path(&steps)))

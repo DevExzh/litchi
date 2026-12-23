@@ -289,6 +289,7 @@ pub(super) static SHAPE_PLAIN: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     raw("id", ValueType::Text),
     PropSpec::new("alt", ValueType::Text),
+    PropSpec::new("link", ValueType::Text),
     PropSpec::new("shapeType", ValueType::Text),
     PropSpec::new("placeholderType", ValueType::Text),
     PropSpec::new("isTitle", ValueType::Bool),
@@ -690,7 +691,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[],
             SHAPE_IDS,
             &["/slide[N]/picture[N]"],
-            FRAME_PROPS,
+            super::registry::PICTURE_PROPS,
         ),
         element(
             Kind::Table,

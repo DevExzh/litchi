@@ -16,6 +16,7 @@ mod graphic;
 mod nav;
 mod node;
 mod parts;
+mod picture;
 mod registry;
 mod slide;
 mod spec;

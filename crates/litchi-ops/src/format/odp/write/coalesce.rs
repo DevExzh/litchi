@@ -29,6 +29,8 @@ enum Footprint {
     Run(StoryRef, usize, usize),
     Attribute(ObjectRef, Attribute),
     Graphic(ObjectRef),
+    Alt(ObjectRef),
+    Click(ObjectRef),
     Table(StoryRef),
     PageName(usize),
     /// Paragraph and run formatting can affect a read of the same paragraph.
@@ -51,6 +53,8 @@ impl Footprint {
             Change::SetAttribute {
                 object, attribute, ..
             } => Self::Attribute(object.clone(), *attribute),
+            Change::SetPictureAlt { object, .. } => Self::Alt(object.clone()),
+            Change::SetShapeClick { object, .. } => Self::Click(object.clone()),
             Change::SetGraphicProperties { object, .. } => Self::Graphic(object.clone()),
             Change::SetTableProperties { target, .. } => Self::Table(target.clone()),
             Change::SetPageSettings { page, .. } | Change::SetPageName { page, .. } => {
@@ -87,6 +91,8 @@ impl StoryWrites {
 struct Index {
     stories: HashMap<StoryRef, StoryWrites>,
     pages: HashSet<usize>,
+    renamed: bool,
+    linked: bool,
     /// Paragraphs with pending formatting, or a whole table cell.
     formats: HashMap<StoryRef, StoryWrites>,
     /// Positions of replaceable text and derived graphic styles.
@@ -125,7 +131,9 @@ impl Index {
             },
             Footprint::Attribute(..) => false,
             // A second edit of the same object reads its new graphic style.
-            Footprint::Graphic(_) => self.positions.contains_key(footprint),
+            Footprint::Alt(_) | Footprint::Click(_) | Footprint::Graphic(_) => {
+                self.positions.contains_key(footprint)
+            },
             Footprint::Table(target) => {
                 self.positions.contains_key(footprint) || self.stories.contains_key(target)
             },
@@ -154,7 +162,10 @@ impl Index {
                     .runs
                     .insert(*paragraph);
             },
-            Footprint::Attribute(..) | Footprint::Graphic(_) => {},
+            Footprint::Attribute(..)
+            | Footprint::Alt(_)
+            | Footprint::Click(_)
+            | Footprint::Graphic(_) => {},
             Footprint::PageName(page) => {
                 self.pages.insert(*page);
             },
@@ -267,6 +278,13 @@ impl Run {
             return true;
         }
         plan.changes.iter().any(|change| {
+            // A slide jump uses the target's current name. A rename must
+            // also see references introduced earlier in this batch.
+            if self.index.renamed && matches!(change, Change::SetShapeClick { .. })
+                || self.index.linked && matches!(change, Change::SetPageName { .. })
+            {
+                return true;
+            }
             Footprint::of(change).is_none_or(|footprint| self.index.overlaps(&footprint))
         })
     }
@@ -277,6 +295,8 @@ impl Run {
         self.first_index.get_or_insert(index);
         self.staged = self.staged.saturating_add(plan.staged);
         for change in plan.changes {
+            self.index.renamed |= matches!(change, Change::SetPageName { .. });
+            self.index.linked |= matches!(change, Change::SetShapeClick { .. });
             let Some(footprint) = Footprint::of(&change) else {
                 continue;
             };
@@ -286,6 +306,8 @@ impl Run {
                     | Footprint::Paragraph(..)
                     | Footprint::Run(..)
                     | Footprint::Graphic(_)
+                    | Footprint::Click(_)
+                    | Footprint::Alt(_)
                     | Footprint::Table(_)
             );
             if indexed {

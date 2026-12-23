@@ -40,8 +40,9 @@ pub(super) fn admit(
         let key = key.as_str();
         let property_entry;
         let (index, entry) = match kind {
-            Kind::Picture | Kind::Chart | Kind::Ole | Kind::Media => FRAME_WRITE_TABLE.resolve(key),
+            Kind::Chart | Kind::Ole | Kind::Media => FRAME_WRITE_TABLE.resolve(key),
             Kind::Slide
+            | Kind::Picture
             | Kind::Shape
             | Kind::Placeholder
             | Kind::Paragraph
@@ -170,7 +171,29 @@ pub(super) fn admit(
                             values.format.align = litchi_odf_common::value::TextAlign::parse(s);
                         }
                     },
+                    Setter::Alt | Setter::Link => {
+                        let Some(Scalar::Text(s)) = value else {
+                            unreachable!("drawing text")
+                        };
+                        bound(LimitKind::StagedBytes, s.len(), limits.max_staged_bytes())?;
+                        if setter == Setter::Alt {
+                            values.alt = Some(s.to_owned());
+                        } else {
+                            values.link = Some(s.to_owned());
+                        }
+                    },
                     Setter::Graphic(key) => {
+                        if key == litchi_odf_common::drawing::GraphicAttribute::ImageOpacity
+                            && let Some(node) = target
+                        {
+                            values.reads_style = true;
+                            if super::super::node::Props::new(node)?
+                                .get(index)
+                                .is_some_and(|v| Some(v.as_scalar()) == value)
+                            {
+                                return Ok(());
+                            }
+                        }
                         super::super::graphic::stage(
                             &mut values.graphic,
                             target,

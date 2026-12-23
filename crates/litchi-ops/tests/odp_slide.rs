@@ -159,3 +159,64 @@ fn slide_timing_uses_both_keys_and_independent_slides_commit_together() {
         check(changed.file(), SECOND, "advanceTime", "4321");
     }
 }
+
+#[test]
+fn picture_metadata_and_clicks_are_independent_of_the_image_source() {
+    let picture = r#"<d:frame d:name="Image" svg:width="2cm" svg:height="2cm"><d:image xlink:href="Pictures/one.png"/><svg:desc>Old</svg:desc></d:frame>"#;
+    let data = FLAT.replace("<p:notes>", &format!("{picture}<p:notes>"));
+    let path = "/slide[1]/picture[1]";
+    for file in presentations(&data) {
+        let edit = file.edit(|tx| {
+            tx.set(path, props!{Key::wire("alt")=>"A & B", Key::wire("name")=>"Logo", Key::wire("opacity")=>0.65, Key::wire("link")=>"slide[2]"})?;
+            tx.set("/slide[1]/shape[1]",props!{Key::wire("link")=>"https://example.org/"})?;
+            Ok(())
+        }).unwrap();
+        assert_eq!(edit.diagnostics().commits(), 1);
+        assert!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == file.to_bytes().unwrap()
+        );
+        let edited = litchi_ops::open_bytes(edit.file().to_bytes().unwrap()).unwrap();
+        for (key, want) in [
+            ("name", "Logo"),
+            ("alt", "A & B"),
+            ("opacity", "0.65"),
+            ("link", "slide[2]"),
+        ] {
+            check(&edited, path, key, want);
+            let same = edited.set(path, props! {Key::wire(key)=>want}).unwrap();
+            assert!(
+                same.to_bytes().unwrap() == edited.to_bytes().unwrap(),
+                "{key}"
+            );
+        }
+        check(&edited, path, "source", "Pictures/one.png");
+        check(
+            &edited,
+            "/slide[1]/shape[1]",
+            "link",
+            "https://example.org/",
+        );
+        let source = xml(&edited);
+        assert!(source.contains("<svg:desc>A &amp; B</svg:desc>"));
+        assert!(source.contains(r#"d:image-opacity="65%""#));
+        assert!(
+            edited
+                .set(
+                    path,
+                    props! {Key::wire("name")=>"Invalid", Key::wire("link")=>"file:bad"}
+                )
+                .is_err()
+        );
+        let cleared = edited
+            .set(path, props! {Key::wire("link")=>"none"})
+            .unwrap();
+        assert!(!xml(&cleared).contains("#Two"));
+        check(&cleared, path, "source", "Pictures/one.png");
+    }
+}

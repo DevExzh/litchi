@@ -259,6 +259,13 @@ pub enum Change {
         /// Presentation attributes and their XML lexical values.
         properties: Vec<(super::ShowAttribute, String)>,
     },
+    /// Replace a picture's accessible title or its description when no title exists.
+    SetPictureAlt {
+        /// The picture frame.
+        object: ObjectRef,
+        /// The new alternative text.
+        alt: String,
+    },
     /// Override the direct drawing-page settings of a slide.
     SetPageSettings {
         /// Zero-based page position.
@@ -726,6 +733,16 @@ impl<'a> Planner<'a> {
                 }
                 Ok(())
             },
+            Change::SetPictureAlt { object, alt } => {
+                let frame = self.object(object)?;
+                if frame.content() != super::FrameContent::Image || alt.trim() != alt {
+                    return Err(invalid(
+                        "picture alt text requires an image and no outer whitespace",
+                    ));
+                }
+                let desc = frame.title().is_none() && frame.description().is_some();
+                self.frame_title(frame, alt, desc)
+            },
             Change::SetPageName { page, name } => self.set_page_name(*page, name),
             Change::InsertTextBox { page, text_box } => {
                 self.insert_text_box(*page, text_box, None, None, None)
@@ -993,6 +1010,11 @@ impl<'a> Planner<'a> {
         match click {
             None => {
                 self.push(whole, Fragment::Relocated(object.range.clone()));
+                Ok(())
+            },
+            Some(ShapeAction::Page(name))
+                if current.href().and_then(|s| s.strip_prefix('#')) == Some(name) =>
+            {
                 Ok(())
             },
             Some(ShapeAction::Url(url)) => {

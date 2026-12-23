@@ -29,15 +29,20 @@ impl<'a> Planner<'a> {
     }
 
     // ODF places the title after replacement images and before the description.
-    fn table_title(&mut self, frame: &Object, value: &str) -> Result<()> {
-        if frame.title() == Some(value) {
+    pub(super) fn frame_title(&mut self, frame: &Object, value: &str, desc: bool) -> Result<()> {
+        let (local, old) = if desc {
+            ("desc", frame.description())
+        } else {
+            ("title", frame.title())
+        };
+        if old == Some(value) {
             return Ok(());
         }
         let svg = self.prefix(self.scene.prefixes.svg.as_ref(), "svg")?;
         let children = parts::direct_children(self.xml, frame);
         let mut range = frame.start_tag.end..frame.start_tag.end;
         for (name, child) in children {
-            if name == "title" && frame.title().is_some() {
+            if name == local && old.is_some() {
                 range = child;
                 break;
             }
@@ -49,7 +54,7 @@ impl<'a> Planner<'a> {
         self.push(
             range,
             Fragment::Markup(format!(
-                "<{svg}:title>{}</{svg}:title>",
+                "<{svg}:{local}>{}</{svg}:{local}>",
                 escape_attribute(value)
             )),
         );
@@ -211,7 +216,7 @@ impl<'a> Planner<'a> {
             }
             for (key, value) in properties {
                 match key {
-                    Attr::Title => self.table_title(frame, value)?,
+                    Attr::Title => self.frame_title(frame, value, false)?,
                     Attr::ColumnWidth | Attr::RowHeight => {
                         let column = *key == Attr::ColumnWidth;
                         let style = self.prefix(prefixes.style.as_ref(), "style")?;

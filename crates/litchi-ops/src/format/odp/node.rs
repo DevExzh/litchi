@@ -799,11 +799,19 @@ impl<'a> Props<'a> {
                 "notes" => owned(page.notes()?.text()),
                 _ => super::slide::read(file, page, index),
             },
+            PropValues::Object(object, _, file, _) if key == "link" => {
+                owned(super::picture::link(file, object))
+            },
             PropValues::Object(object, _, file, graphic)
                 if matches!(self.kind, Kind::Shape | Kind::Placeholder)
-                    && index >= super::spec::SHAPE_BASE.len() =>
+                    && index >= super::spec::SHAPE_BASE.len()
+                    || self.kind == Kind::Picture && key == "opacity" =>
             {
-                let attr = super::graphic::SHAPE[index - super::spec::SHAPE_BASE.len()].0;
+                let attr = if self.kind == Kind::Picture {
+                    litchi_odf_common::drawing::GraphicAttribute::ImageOpacity
+                } else {
+                    super::graphic::SHAPE[index - super::spec::SHAPE_BASE.len()].0
+                };
                 if attr == litchi_odf_common::drawing::GraphicAttribute::WritingMode {
                     let vertical = file.scene().ok()?.vertical_text(
                         file.content_xml().ok()?,
