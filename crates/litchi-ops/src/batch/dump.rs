@@ -1763,12 +1763,17 @@ fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
 fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Result<()> {
     #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
     charts::warn_skipped(out, sheet, index);
+    #[cfg(feature = "xlsb")]
+    let (xlsb_sparklines, xlsb_layout) = match sheet {
+        Node::Xlsb(node) => node.dump_omissions()?,
+        _ => (false, false),
+    };
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     if match sheet {
         #[cfg(feature = "xlsx")]
         Node::Xlsx(node) => node.dump_omits_sparklines(),
         #[cfg(feature = "xlsb")]
-        Node::Xlsb(node) => node.dump_omits_sparklines(),
+        Node::Xlsb(_) => xlsb_sparklines,
         _ => false,
     } {
         out.warnings.push(Error::new(
@@ -1785,9 +1790,7 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
         out.skip_sheet_format(index, skipped);
     }
     #[cfg(feature = "xlsb")]
-    if let Node::Xlsb(node) = sheet
-        && node.dump_omits_layout()?
-    {
+    if xlsb_layout {
         out.warnings.push(Error::new(
             Code::UnsupportedProperty,
             format!("dump skipped XLSB row and column layout on /sheet[{index}]"),

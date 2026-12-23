@@ -140,21 +140,6 @@ pub(super) fn filter_reference(filter: xlsb::auto_filter::AutoFilter) -> String 
     .to_owned()
 }
 
-impl Node<'_> {
-    pub(crate) fn dump_omits_sparklines(&self) -> bool {
-        let Item::Sheet(sheet) = self.item() else {
-            return false;
-        };
-        match &sheet.handle {
-            SheetHandle::Source { sheet, .. } => sheet.has_sparklines().unwrap_or(false),
-            handle if handle.is_grid() => handle
-                .eager()
-                .is_ok_and(|b| b.has_sparklines(sheet.position).unwrap_or(false)),
-            _ => false,
-        }
-    }
-}
-
 impl Feature {
     /// The node's last path step.
     pub(super) fn step(&self) -> PathStep<'static> {

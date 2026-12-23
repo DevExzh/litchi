@@ -26,14 +26,6 @@ impl Workbook {
         Ok(context)
     }
 
-    /// Whether the worksheet stream contains a sparkline collection.
-    pub fn has_sparklines(&self, sheet: usize) -> Result<bool> {
-        let uri = crate::part_edit::worksheet_uri(self, sheet)?;
-        Ok(crate::sparkline::worksheet::has_groups(
-            self.package.get_part(&uri)?.blob(),
-        ))
-    }
-
     /// Render a sparkline's data reference in the selected sheet's workbook context.
     pub fn sparkline_source(
         &self,
