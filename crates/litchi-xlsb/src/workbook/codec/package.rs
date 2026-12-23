@@ -11,6 +11,7 @@ use crate::external_link::Kind;
 use crate::merged_cells::{MAX_MERGED_CELL_RANGES, MergedCell};
 use crate::package::error::Result;
 use crate::package::formula::ExternalBook;
+use crate::part_edit::{Rank, SheetLayout, splice};
 use crate::raw::{Records, kind};
 use litchi_core::binary;
 use litchi_ooxml_common::external_link::EXTERNAL_WORKBOOK_RELATIONSHIP_TYPES;
@@ -28,8 +29,21 @@ const OLE_DATA_SOURCE_RELATIONSHIP_TYPES: &[&str] = &[
 #[derive(Debug)]
 pub(crate) struct MergeBlockLayout {
     pub(crate) ranges: Vec<MergedCell>,
-    pub(crate) block_span: Option<(usize, usize)>,
-    pub(crate) insertion_offset: usize,
+    block_span: Option<(usize, usize)>,
+}
+
+impl MergeBlockLayout {
+    pub(crate) fn edit_span(
+        &self,
+        data: &[u8],
+        limits: crate::raw::Limits,
+    ) -> Result<(usize, usize)> {
+        if let Some(span) = self.block_span {
+            return Ok(span);
+        }
+        let at = SheetLayout::scan_with_limits(data, limits)?.insertion(Rank::MergeCells);
+        Ok((at, at))
+    }
 }
 
 impl Workbook {
@@ -122,15 +136,13 @@ impl Workbook {
         let uri = self.worksheet_uri(worksheet_index)?;
         let original = self.package.get_part(&uri)?.blob().to_vec();
         let layout = Self::inspect_merge_block(&original, self.raw_limits)?;
+        if ranges.is_empty() && layout.ranges.is_empty() {
+            return Ok(());
+        }
         let normalized = Self::normalize_merge_ranges(ranges)?;
         let replacement = Self::serialize_merge_block(&normalized, self.raw_limits)?;
-        let (start, end) = layout
-            .block_span
-            .unwrap_or((layout.insertion_offset, layout.insertion_offset));
-        let mut updated = Vec::with_capacity(original.len() - (end - start) + replacement.len());
-        updated.extend_from_slice(&original[..start]);
-        updated.extend_from_slice(&replacement);
-        updated.extend_from_slice(&original[end..]);
+        let (start, end) = layout.edit_span(&original, self.raw_limits)?;
+        let updated = splice(&original, start..end, &replacement);
         Self::inspect_merge_block(&updated, self.raw_limits)?;
         if updated == original {
             return Ok(());
@@ -289,6 +301,7 @@ impl Workbook {
         let mut ranges = Vec::new();
         let mut in_block = false;
         let mut saw_end_sheet_data = false;
+        let mut in_user_views = false;
         let mut end_sheet_offset = None;
         let mut first_post_merge_offset = None;
         while let Some(record) = records.next() {
@@ -360,6 +373,10 @@ impl Workbook {
                     }
                     saw_end_sheet_data = true;
                 },
+                // A custom view has its own margins and print settings.
+                // Only top-level settings must follow the merge collection.
+                kind::BEGIN_USER_SH_VIEWS if !in_block => in_user_views = true,
+                kind::END_USER_SH_VIEWS if !in_block => in_user_views = false,
                 kind::END_SHEET => {
                     if in_block || end_sheet_offset.replace(start).is_some() {
                         return Err(crate::package::error::Error::Unrecognized {
@@ -376,6 +393,7 @@ impl Workbook {
                         });
                     }
                     if saw_end_sheet_data
+                        && !in_user_views
                         && first_post_merge_offset.is_none()
                         && Self::is_post_merge_record(record_type)
                     {
@@ -389,9 +407,9 @@ impl Workbook {
                 "BrtMergeCells collection",
             ));
         }
-        let end_sheet_offset = end_sheet_offset.ok_or(
-            crate::package::error::Error::UnexpectedEndOfStream("BrtEndSheet"),
-        )?;
+        end_sheet_offset.ok_or(crate::package::error::Error::UnexpectedEndOfStream(
+            "BrtEndSheet",
+        ))?;
         if !saw_end_sheet_data {
             return Err(crate::package::error::Error::UnexpectedEndOfStream(
                 "BrtEndSheetData",
@@ -408,11 +426,7 @@ impl Workbook {
                 });
             }
         }
-        Ok(MergeBlockLayout {
-            ranges,
-            block_span,
-            insertion_offset: first_post_merge_offset.unwrap_or(end_sheet_offset),
-        })
+        Ok(MergeBlockLayout { ranges, block_span })
     }
 
     pub(crate) fn serialize_merge_block(
