@@ -95,6 +95,26 @@ These versions support read-only navigation.
 
 LibreOffice Impress does not display ODP cell diagonals (`border.tl2br` and `border.tr2bl`) and removes them when saving.
 
+## Drawing order and connections in PPTX
+
+Use `zorder=1` or `back` to put a drawing behind its siblings. Use `front`
+to bring it above them, or `forward` and `backward` to move one position.
+The count includes shapes, text boxes, pictures, connectors, tables, charts
+and groups. Group members move within their own group. Set `keepAspect=true`
+with a group's width or height to scale the other dimension proportionally.
+Supplying both dimensions sets the exact size.
+
+Paths follow document order. Moving `/slide[1]/shape[2]` to the back makes
+it `/slide[1]/shape[1]`. Each batch item uses the order left by the previous
+item. The drawing's read-only `id` stays the same. A dump emits the shapes
+it can recreate in drawing order.
+
+On a connector, set `from` and `to` to drawing paths on the same slide.
+Use `fromSide` or `toSide` to choose `top`, `bottom`, `left`, `right` or
+`center`. For a specific zero-based connection site, use `fromIdx` or
+`toIdx` in place of that side. Use `none` to detach an end. Read the
+connections through `startShape`, `startIdx`, `endShape` and `endIdx`.
+
 ## PPTX shape fills and effects
 
 Use these properties when adding a shape or editing one at a path such as
