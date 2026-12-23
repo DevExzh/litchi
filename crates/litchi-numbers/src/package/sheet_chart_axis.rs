@@ -2,7 +2,7 @@
 //! the axis-style switches of one sheet chart's primary value or category
 //! axis (line, gridlines, minor tick marks, the value axis's minimum label,
 //! the major tick-mark location) on the shared chart style codec
-//! (`litchi_iwa_protos::chart_style_codec`).
+//! (`litchi_iwa_codecs::chart::style`).
 //!
 //! Each property is one field of the axis style's generated extension; a
 //! write rewrites the primary axis style in place when only this chart uses
@@ -13,10 +13,10 @@
 
 use std::fmt;
 
+use litchi_iwa_codecs::chart::style::{self as codec, Archive, Limits};
 use litchi_iwa_common::chart::axis::Axis;
 use litchi_iwa_common::chart::axis::style::Visibility;
 use litchi_iwa_core::RawMessage;
-use litchi_iwa_protos::chart_style_codec::{self as codec, Archive, Limits};
 use litchi_iwa_style::chart_style::axis as engine;
 use litchi_iwa_style::series::{Refusal as EngineRefusal, SymbolError};
 use thiserror::Error as ThisError;

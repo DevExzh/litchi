@@ -11,7 +11,7 @@ use super::model::{
 };
 use crate::error::{Error, Result};
 
-fn write_color(xml: &mut String, color: &BackgroundColor) {
+pub(super) fn write_color(xml: &mut String, color: &BackgroundColor) {
     match color {
         BackgroundColor::Rgb(value) => {
             xml.push_str("<a:srgbClr val=\"");

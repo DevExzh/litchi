@@ -16,11 +16,11 @@ use std::time::Duration;
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::{Catalog, Entry, EntryEdit, ExactArtifacts};
+use litchi_iwa_codecs::drawable::movie_playback as movie_playback_codec;
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes, varint::encoded_len, wire::WireView,
 };
 use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
-use litchi_iwa_protos::movie_playback_codec;
 use thiserror::Error as ThisError;
 
 use super::{Package, PhysicalSource, ReadError, SemanticLimitKind};

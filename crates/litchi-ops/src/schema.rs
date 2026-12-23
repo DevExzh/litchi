@@ -261,7 +261,7 @@ const XLS_CELL_ALIASES: &[PropAlias] = &crate::format::xls::CELL_WRITE_TABLE.pro
 #[cfg(feature = "xls")]
 static XLS_ROW_ALIASES: &[PropAlias] = &crate::format::xls::ROW_WRITE_TABLE.prop_aliases();
 #[cfg(feature = "xls")]
-static XLS_COLUMN_ALIASES: &[PropAlias] = &crate::format::xls::COLUMN_WRITE_TABLE.prop_aliases();
+static XLS_COLUMN_ALIASES: &[PropAlias] = crate::format::xls::COLUMN_ALIASES;
 #[cfg(feature = "ods")]
 const ODS_CELL_ALIASES: &[PropAlias] = &crate::format::ods::CELL_WRITE_TABLE.prop_aliases();
 

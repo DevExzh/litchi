@@ -9,6 +9,7 @@
 use std::{io, path::PathBuf};
 
 use litchi_iwa_archive::package::Catalog;
+use litchi_iwa_codecs::drawable::movie_playback as codec;
 use litchi_iwa_common::{
     WireLimits,
     media::playback::{MediaLoopMode, MediaPlaybackSettings, MediaVolume},
@@ -16,7 +17,7 @@ use litchi_iwa_common::{
 };
 use litchi_iwa_core::{Archive, SnappyStream};
 use litchi_iwa_protos::Message as _;
-use litchi_iwa_protos::{movie_playback_codec as codec, tsd};
+use litchi_iwa_protos::tsd;
 use litchi_numbers::Package;
 use litchi_numbers::cell::Value;
 use litchi_numbers::sheet::drawable::DrawableSelector;
