@@ -155,3 +155,43 @@ fn crop_edges_are_source_lengths_and_update_independently() {
         );
     }
 }
+
+#[test]
+fn inserting_media_preserves_manifest_extensions_and_indentation() {
+    use litchi_odf_common::core::package::Package;
+    use std::io::{Cursor, Write};
+    let [file, _] = presentations(FLAT);
+    let bytes = file.to_bytes().unwrap();
+    let source = Package::new(&bytes).unwrap();
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let marker = "\n  <!--foreign entry-->\n  ";
+    let manifest = "META-INF/manifest.xml";
+    let mut files = source.files().unwrap();
+    files.sort_by_key(|path| path != "mimetype");
+    for path in files {
+        let mut data = source.get_file(&path).unwrap();
+        if path == manifest {
+            let xml = String::from_utf8(data).unwrap();
+            data =
+                format!("\u{feff}{}", xml.replacen("><", &format!(">{marker}<"), 1)).into_bytes();
+        }
+        writer.start_file(path, options).unwrap();
+        writer.write_all(&data).unwrap();
+    }
+    let file = litchi_ops::open_bytes(writer.finish().unwrap().into_inner()).unwrap();
+    let added = file
+        .add(FIRST, picture(PNG))
+        .unwrap()
+        .file
+        .to_bytes()
+        .unwrap();
+    let archive = Package::new(&added).unwrap();
+    let updated = String::from_utf8(archive.get_file(manifest).unwrap()).unwrap();
+    assert!(updated.contains(marker));
+    assert_eq!(
+        archive.manifest().get_media_type("Pictures/image1.png"),
+        Some("image/png")
+    );
+}

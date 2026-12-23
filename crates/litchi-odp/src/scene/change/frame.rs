@@ -114,11 +114,6 @@ impl Planner<'_> {
 // Keep the scene splice's checked XML intact while adding the image and
 // manifest entry. A frame can also refer to an existing image without a copy.
 pub(in crate::scene) fn embed(bytes: Vec<u8>, changes: &[super::Change]) -> Result<Vec<u8>> {
-    use litchi_odf_common::{
-        core::OwnedPackage,
-        media::authoring::validate_payload,
-        package::{Addition, rebuild_package},
-    };
     let mut pictures = Vec::new();
     for change in changes {
         if let super::Change::InsertPicture {
@@ -126,32 +121,34 @@ pub(in crate::scene) fn embed(bytes: Vec<u8>, changes: &[super::Change]) -> Resu
             ..
         } = change
         {
-            let format = validate_payload(bytes)?;
-            if !path.starts_with("Pictures/")
-                || !path.ends_with(format.extension())
-                || pictures.iter().any(|p: &Addition| p.path == *path)
-            {
-                return Err(super::invalid("invalid or duplicate image path"));
-            }
-            pictures.push(Addition {
-                path: path.clone(),
-                bytes: bytes.as_ref().clone(),
-                media_type: format.media_type().to_owned(),
-            });
+            pictures.push((path.as_str(), bytes.as_slice()));
         }
     }
     if pictures.is_empty() {
         return Ok(bytes);
     }
-    let package = OwnedPackage::from_bytes(bytes)?;
-    let archive = package.package()?;
-    if pictures
-        .iter()
-        .any(|p| archive.has_file(&p.path) || archive.manifest().entries.contains_key(&p.path))
-    {
-        return Err(super::invalid("the image path is already in use"));
+    let package = crate::core::OwnedPackage::from_bytes(bytes)?;
+    litchi_odf_common::package::edit::append_pictures(&package, &pictures)
+}
+
+// The scene splice and metadata writers audit new XML fragments in these
+// parts. An image addition also splices the retained manifest.
+pub(crate) fn audited_parts(operations: &[crate::content::Operation]) -> &'static [&'static str] {
+    use crate::content::Operation;
+    for op in operations {
+        if let Operation::SpliceScene { changes } = op
+            && changes.iter().any(|c| {
+                matches!(
+                    c,
+                    super::Change::InsertPicture {
+                        source: PictureSource::Embedded { .. },
+                        ..
+                    }
+                )
+            })
+        {
+            return &["content.xml", "meta.xml", "META-INF/manifest.xml"];
+        }
     }
-    let xml = package.get_file("content.xml")?;
-    let xml = std::str::from_utf8(&xml).map_err(|_| super::invalid("invalid content encoding"))?;
-    rebuild_package(&package, xml, pictures, Vec::new(), [], [])
+    &["content.xml", "meta.xml"]
 }
