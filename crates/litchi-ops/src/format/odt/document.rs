@@ -25,7 +25,7 @@ static NUMBERS: Tokens = Tokens::new(
     &[],
 );
 const EXTENT: ValueType = ValueType::Length(LengthSpec::EXTENT);
-pub(super) static PAGE_KEYS: [P; 9] = [
+pub(super) static PAGE_KEYS: [P; 12] = [
     P::Width,
     P::Height,
     P::Orientation,
@@ -35,8 +35,11 @@ pub(super) static PAGE_KEYS: [P; 9] = [
     P::Right,
     P::NumberFormat,
     P::WritingMode,
+    P::Columns,
+    P::Gap,
+    P::Separator,
 ];
-pub(super) static PAGE_PROPS: [PropSpec; 9] = [
+pub(super) static PAGE_PROPS: [PropSpec; 12] = [
     write("pageWidth", EXTENT),
     write("pageHeight", EXTENT),
     write("orientation", ValueType::Token(&ORIENTATION)),
@@ -46,6 +49,9 @@ pub(super) static PAGE_PROPS: [PropSpec; 9] = [
     write("marginRight", EXTENT),
     write("pageNumFmt", ValueType::Token(&NUMBERS)),
     write("direction", ValueType::Token(&DIRECTION)),
+    write("columns", ValueType::Int),
+    write("columnSpace", EXTENT),
+    write("columns.separator", ValueType::Bool),
 ];
 
 static NUMBER_CODES: &[&str] = &["1", "I", "i", "A", "a"];
@@ -71,6 +77,19 @@ pub(super) fn valid_length(key: P, length: Length) -> bool {
 pub(super) fn page_value(page: &Geometry<'_>, key: P) -> Option<Value<'static>> {
     let raw = page.get(key)?;
     let token = match key {
+        P::Columns => {
+            return raw
+                .parse::<i64>()
+                .ok()
+                .filter(|n| (1..=45).contains(n))
+                .map(Value::Int);
+        },
+        P::Gap | P::Separator
+            if !matches!(page_value(page, P::Columns), Some(Value::Int(2..=45))) =>
+        {
+            return None;
+        },
+        P::Separator => return Some(Value::Bool(raw == "true")),
         P::NumberFormat => NUMBERS.values()[NUMBER_CODES.iter().position(|&v| v == raw)?],
         P::WritingMode => match raw.as_ref() {
             "lr-tb" | "lr" => "ltr",
@@ -114,11 +133,22 @@ pub(super) static PROPS: &[PropSpec] = &{
 };
 
 impl Node<'_> {
-    pub(crate) fn has_page_properties(&self) -> Result<bool> {
-        Ok(self
-            .odt
-            .page_geometry()?
-            .is_some_and(|page| PAGE_KEYS.iter().any(|k| page.get(*k).is_some())))
+    /// Whether there is a page assignment to replay and whether the
+    /// document uses additional layouts or unrepresentable values.
+    pub(crate) fn page_dump(&self) -> Result<(bool, bool)> {
+        let Some(page) = self.odt.page_geometry()? else {
+            return Ok((false, false));
+        };
+        let mut writable = false;
+        let mut omitted = page.has_other_layouts() || page.has_explicit_columns();
+        for &key in &PAGE_KEYS {
+            if page_value(&page, key).is_some() {
+                writable = true;
+            } else if key != P::Separator && page.get(key).is_some() {
+                omitted = true;
+            }
+        }
+        Ok((writable, omitted))
     }
 
     /// Borrow the metadata already retained at open for dump planning.

@@ -46,6 +46,9 @@ fn creates_a_layout_and_replays_it_with_metadata_in_one_root_edit() {
         ("marginRight", "4cm"),
         ("direction", "rtl"),
         ("pageNumFmt", "upperRoman"),
+        ("columns", "3"),
+        ("columnSpace", "1cm"),
+        ("columns.separator", "true"),
         ("title", "Title"),
     ];
     for file in [create(FileFormat::Odt).unwrap(), flat("<o:meta/>")] {
@@ -181,4 +184,76 @@ fn refused_format_names_the_original_key_and_invalid_sizes_are_fatal() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn equal_columns_toggle_the_rule_without_touching_other_page_children() {
+    let file = flat(
+        r#"<o:automatic-styles><s:page-layout s:name="P">
+    <s:page-layout-properties><s:columns f:column-count="2" f:column-gap="1cm"/>
+    <s:footnote-sep s:width="1pt"/></s:page-layout-properties></s:page-layout></o:automatic-styles>
+    <o:master-styles><s:master-page s:name="Default" s:page-layout-name="P"/></o:master-styles>"#,
+    );
+    for mut pairs in [
+        [("columns", "3"), ("columns.separator", "true")],
+        [("columns.separator", "true"), ("columns", "3")],
+    ] {
+        let edited = file.set("/", Props::from_wire(pairs)).unwrap();
+        assert_eq!(prop(&edited, "columns.separator").as_deref(), Some("true"));
+        assert_eq!(prop(&edited, "columnSpace").as_deref(), Some("1cm"));
+        pairs.reverse();
+        assert_eq!(
+            edited
+                .set("/", Props::from_wire(pairs))
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            edited.to_bytes().unwrap()
+        );
+        let off = edited
+            .set("/", Props::from_wire([("columns.separator", "false")]))
+            .unwrap();
+        assert_eq!(prop(&off, "columns.separator").as_deref(), Some("false"));
+        assert!(
+            String::from_utf8(off.to_bytes().unwrap())
+                .unwrap()
+                .contains(r#"<s:footnote-sep s:width="1pt"/>"#)
+        );
+    }
+}
+
+#[test]
+fn ambiguous_or_custom_page_settings_are_never_silently_replaced() {
+    let xml = r#"<o:meta/><o:automatic-styles><s:page-layout s:name="P">
+    <s:page-layout-properties><s:columns f:column-count="2"><s:column s:rel-width="1*"/><s:column s:rel-width="2*"/></s:columns></s:page-layout-properties></s:page-layout></o:automatic-styles>
+    <o:master-styles><s:master-page s:name="Default" s:page-layout-name="P"/></o:master-styles>"#;
+    for (file, name, value) in [
+        (flat(xml), "ColumnSpace", "2cm"),
+        (
+            flat(&xml.replace(
+                "<s:page-layout-properties>",
+                r#"<s:page-layout-properties xmlns:f="urn:other">"#,
+            )),
+            "MARGINTOP",
+            "3cm",
+        ),
+    ] {
+        let mut item = BatchItem::new("set");
+        item.path = Some("/".into());
+        item.props = Some(Props::from_wire([("title", "kept"), (name, value)]));
+        let error = file
+            .batch(std::slice::from_ref(&item), BatchMode::Atomic)
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some(name));
+        let next = file
+            .batch_with(&[item], &Options::new().unsupported(Unsupported::Warn))
+            .unwrap();
+        assert_eq!(prop(next.file(), "title").as_deref(), Some("kept"));
+        assert!(
+            String::from_utf8(next.file().to_bytes().unwrap())
+                .unwrap()
+                .contains(r#"<s:column s:rel-width="2*"/>"#)
+        );
+    }
 }

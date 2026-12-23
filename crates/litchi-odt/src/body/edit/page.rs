@@ -1,24 +1,42 @@
 //! Splice one page layout into styles.xml and the matching flat projection.
 
-use super::{Body, BodyEdits, Ns, Result, end_tag, invalid, open_form, push_attribute, xml};
+mod columns;
+
+use super::{
+    Body, BodyEdits, Ns, Result, Splice, end_tag, invalid, open_form, push_attribute, xml,
+};
 use crate::page_layout::{Geometry, Property as P};
 use litchi_odf_common::value::parse_length;
 
-fn splice(tag: &str, mut range: std::ops::Range<usize>, child: String) -> super::Splice {
-    let bytes = if tag.ends_with("/>") {
-        format!(
-            "{}{child}{}",
-            open_form(&super::normalize_tag(tag)),
-            end_tag(tag)
-        )
+fn expand(tag: String, child: Option<String>) -> String {
+    match child {
+        Some(child) => format!("{}{child}{}", open_form(&tag), end_tag(&tag)),
+        None => tag,
+    }
+}
+
+fn replace(source: &str, edits: &mut Vec<Splice>, old: &str, tag: String, child: Option<String>) {
+    let start = old.as_ptr() as usize - source.as_ptr() as usize;
+    let end = start + old.len();
+    let empty = old.ends_with("/>");
+    let bytes = if empty {
+        expand(tag, child)
     } else {
-        range.start = range.end;
-        child
+        if let Some(bytes) = child {
+            edits.push(Splice {
+                range: end..end,
+                bytes,
+                start_tag: false,
+            });
+        }
+        tag
     };
-    super::Splice {
-        range,
-        bytes,
-        start_tag: false,
+    if old != bytes {
+        edits.push(Splice {
+            range: start..end,
+            bytes,
+            start_tag: !empty,
+        });
     }
 }
 
@@ -36,6 +54,8 @@ impl BodyEdits {
             .map_or_else(|| format!("<{s}:page-layout-properties/>"), str::to_owned);
         for (i, (key, value)) in changes.iter().enumerate() {
             let valid = match key {
+                P::Columns => value.parse::<u8>().is_ok_and(|n| (1..=45).contains(&n)),
+                P::Separator => matches!(value.as_str(), "true" | "false"),
                 P::Orientation => matches!(value.as_str(), "portrait" | "landscape"),
                 P::WritingMode => matches!(value.as_str(), "lr-tb" | "rl-tb"),
                 P::NumberFormat => matches!(value.as_str(), "1" | "i" | "I" | "a" | "A"),
@@ -82,7 +102,9 @@ impl BodyEdits {
             if !prefixes.is_bound(ns) || !prefixes.is_bound(Ns::Style) {
                 return Err(invalid("unbound page property namespace"));
             }
-            set(ns, local, Some(value));
+            if !matches!(key, P::Columns | P::Gap | P::Separator) {
+                set(ns, local, Some(value));
+            }
         }
         // Attribute spacing from a pretty printer may need compacting for
         // the authored fragment audit. Leave ordinary attributes byte-exact.
@@ -93,26 +115,41 @@ impl BodyEdits {
         {
             props = super::normalize_tag(&props);
         }
-        let range = |tag: &str| {
-            let start = tag.as_ptr() as usize - body.styles.as_ptr() as usize;
-            start..start + tag.len()
-        };
-        let splice = if let Some(tag) = page.properties {
-            super::Splice {
-                range: range(tag),
-                bytes: props,
-                start_tag: !tag.ends_with("/>"),
-            }
-        } else if let Some(tag) = page.layout {
-            splice(tag, range(tag), props)
+        let mut edits = Vec::new();
+        let columns = columns::update(&page, changes, body.styles, &mut edits)?;
+        if let Some(tag) = page.properties {
+            replace(body.styles, &mut edits, tag, props, columns);
         } else {
-            let layout = format!(r#"<{s}:page-layout {s}:name="pm1">{props}</{s}:page-layout>"#);
-            let master =
-                format!(r#"<{s}:master-page {s}:name="Standard" {s}:page-layout-name="pm1"/>"#);
-            self.named_splices
-                .push(splice(page.masters, range(page.masters), master));
-            splice(page.automatic, range(page.automatic), layout)
-        };
+            let props = expand(props, columns);
+            if let Some(tag) = page.layout {
+                replace(
+                    body.styles,
+                    &mut edits,
+                    tag,
+                    super::normalize_tag(tag),
+                    Some(props),
+                );
+            } else {
+                let layout =
+                    format!(r#"<{s}:page-layout {s}:name="pm1">{props}</{s}:page-layout>"#);
+                let master =
+                    format!(r#"<{s}:master-page {s}:name="Standard" {s}:page-layout-name="pm1"/>"#);
+                replace(
+                    body.styles,
+                    &mut self.named_splices,
+                    page.masters,
+                    super::normalize_tag(page.masters),
+                    Some(master),
+                );
+                replace(
+                    body.styles,
+                    &mut edits,
+                    page.automatic,
+                    super::normalize_tag(page.automatic),
+                    Some(layout),
+                );
+            }
+        }
         if self.styles.shared {
             let error = || invalid("missing matching automatic styles in flat document");
             let anchor = match body.tree.automatic_insert {
@@ -122,22 +159,24 @@ impl BodyEdits {
             };
             let styles_anchor = body.tree.shared_automatic.as_ref().ok_or_else(error)?.start;
             let delta = anchor as isize - styles_anchor as isize;
-            let start = splice
-                .range
-                .start
-                .checked_add_signed(delta)
-                .ok_or_else(error)?;
-            let target = start..start + splice.range.len();
-            if body.content.get(target.clone()) != Some(&body.styles[splice.range.clone()]) {
-                return Err(error());
+            for splice in &edits {
+                let start = splice
+                    .range
+                    .start
+                    .checked_add_signed(delta)
+                    .ok_or_else(error)?;
+                let target = start..start + splice.range.len();
+                if body.content.get(target.clone()) != Some(&body.styles[splice.range.clone()]) {
+                    return Err(error());
+                }
+                self.flat_page.push(Splice {
+                    range: target,
+                    bytes: splice.bytes.clone(),
+                    start_tag: splice.start_tag,
+                });
             }
-            self.flat_page = Some(super::Splice {
-                range: target,
-                bytes: splice.bytes.clone(),
-                start_tag: splice.start_tag,
-            });
         }
-        self.named_splices.push(splice);
+        self.named_splices.extend(edits);
         Ok(())
     }
 }

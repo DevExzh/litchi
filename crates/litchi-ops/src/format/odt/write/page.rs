@@ -34,10 +34,15 @@ impl<'a> Page<'a> {
         }
         let spec = &PAGE_PROPS[i];
         let value = coerce(value, spec.ty, spec.name).map_err(|error| {
-            if PAGE_KEYS[i] == P::NumberFormat
+            if (matches!(PAGE_KEYS[i], P::Top | P::Bottom)
                 && value
                     .as_text()
-                    .is_some_and(|s| s.trim().parse::<crate::tokens::PageNumFmt>().is_ok())
+                    .and_then(|s| Length::parse(s).ok())
+                    .is_some_and(|l| l.emu() < 0))
+                || PAGE_KEYS[i] == P::NumberFormat
+                    && value
+                        .as_text()
+                        .is_some_and(|s| s.trim().parse::<crate::tokens::PageNumFmt>().is_ok())
             {
                 unsupported(name)
             } else {
@@ -47,6 +52,8 @@ impl<'a> Page<'a> {
         self.requested[i] = Some(match required(value, spec.name)? {
             Coerced::Length(v) if document::valid_length(PAGE_KEYS[i], v) => Value::Length(v),
             Coerced::Token(token) => Value::Token(token),
+            Coerced::Int(n @ 1..=45) => Value::Int(n),
+            Coerced::Bool(value) => Value::Bool(value),
             _ => return Err(wrong(spec.name).with_property_wire(name.to_owned())),
         });
         Ok(true)
@@ -78,6 +85,24 @@ impl<'a> Page<'a> {
             self.requested[0].get_or_insert(Value::Length(width));
             self.requested[1].get_or_insert(Value::Length(height));
         }
+        if !matches!(
+            self.requested[9].as_ref().or(current[9].as_ref()),
+            Some(Value::Int(2..=45))
+        ) {
+            for i in [10, 11] {
+                if let Some(name) = self.names[i] {
+                    return Err(if self.names[9].is_some() {
+                        refusal(
+                            Code::InvalidValue,
+                            "column spacing and separators require multiple columns",
+                        )
+                        .with_property_wire(name.to_owned())
+                    } else {
+                        unsupported(name)
+                    });
+                }
+            }
+        }
         let mut changes = Vec::new();
         for (i, requested) in self.requested.into_iter().enumerate() {
             if requested == current[i] {
@@ -88,9 +113,13 @@ impl<'a> Page<'a> {
                 // Six fractional digits keep the EMU value after parsing.
                 Some(Value::Length(v)) => format!("{:.6}pt", v.points()),
                 Some(Value::Token(token)) => document::odf_token(i, token).to_owned(),
+                Some(Value::Int(n)) => n.to_string(),
+                Some(Value::Bool(b)) => b.to_string(),
                 _ => return Err(wrong(PAGE_PROPS[i].name)),
             };
-            if !geometry.supports(PAGE_KEYS[i]) {
+            if !geometry.supports(PAGE_KEYS[i])
+                || (matches!(PAGE_KEYS[i], P::Columns | P::Gap) && geometry.has_explicit_columns())
+            {
                 return Err(unsupported(
                     self.names[i].or(self.names[2]).unwrap_or(first),
                 ));

@@ -25,6 +25,12 @@ pub enum Property {
     NumberFormat,
     /// Page writing mode.
     WritingMode,
+    /// Number of text columns.
+    Columns,
+    /// Space between equal-width columns.
+    Gap,
+    /// Whether the columns have a visible separator.
+    Separator,
 }
 
 impl Property {
@@ -39,8 +45,20 @@ impl Property {
             Self::Right => (Ns::Fo, "margin-right"),
             Self::NumberFormat => (Ns::Style, "num-format"),
             Self::WritingMode => (Ns::Style, "writing-mode"),
+            Self::Columns => (Ns::Fo, "column-count"),
+            Self::Gap => (Ns::Fo, "column-gap"),
+            Self::Separator => (Ns::Style, "style"),
         }
     }
+}
+
+#[derive(Default)]
+struct Layout {
+    start: usize,
+    properties: Option<usize>,
+    columns: Option<usize>,
+    separator: Option<usize>,
+    explicit: bool,
 }
 
 /// Start tags in styles.xml. The registry reader already visits these.
@@ -50,39 +68,79 @@ pub(crate) struct Index {
     root: usize,
     automatic: Option<usize>,
     masters: Option<usize>,
-    in_automatic: bool,
-    in_layout: bool,
+    container: usize,
+    in_masters: bool,
     first: Option<usize>,
-    layouts: Vec<(usize, Option<usize>)>,
+    layouts: Vec<Layout>,
+
     invalid: bool,
 }
 
 impl Index {
-    pub(crate) fn record(&mut self, depth: usize, local: &[u8], offset: usize) {
-        if depth == 1 {
-            self.in_automatic = local == b"automatic-styles";
+    /// Only follow direct children along the automatic-styles / page-layout /
+    /// page-layout-properties / columns path. Most style descendants can be skipped.
+    #[inline]
+    pub(crate) fn record(
+        &mut self,
+        depth: usize,
+        tag: &quick_xml::events::BytesStart<'_>,
+        xml: &str,
+    ) {
+        if depth > self.container + 1 && !(depth == 2 && self.in_masters) {
+            return;
         }
-        if depth == 2 {
-            self.in_layout = self.in_automatic && local == b"page-layout";
-        }
-        match (depth, local) {
-            (0, _) => self.root = offset,
-            (1, b"automatic-styles") => self.invalid |= self.automatic.replace(offset).is_some(),
-            (1, b"master-styles") => self.invalid |= self.masters.replace(offset).is_some(),
-            (2, b"master-page") => {
+        let offset = tag.as_ptr() as usize - xml.as_ptr() as usize - 1;
+        let name = tag.local_name();
+        let local = name.as_ref();
+        if depth == 0 {
+            self.root = offset;
+        } else if depth == 1 {
+            self.in_masters = local == b"master-styles";
+            self.container = usize::from(local == b"automatic-styles");
+            if self.in_masters {
+                self.invalid |= self.masters.replace(offset).is_some();
+            }
+            if self.container == 1 {
+                self.invalid |= self.automatic.replace(offset).is_some();
+            }
+        } else if self.in_masters {
+            if local == b"master-page" {
                 self.first.get_or_insert(offset);
-            },
-            (2, b"page-layout") if self.in_layout => self.layouts.push((offset, None)),
-            (3, b"page-layout-properties") if self.in_layout => {
-                if let Some((_, props)) = self.layouts.last_mut() {
-                    self.invalid |= props.replace(offset).is_some();
+            }
+        } else {
+            self.container = depth - 1;
+            if depth == 2 {
+                if local == b"page-layout" {
+                    self.layouts.push(Layout {
+                        start: offset,
+                        ..Layout::default()
+                    });
+                    self.container = 2;
                 }
-            },
-            _ => {},
+                return;
+            }
+            let Some(layout) = self.layouts.last_mut() else {
+                return;
+            };
+            let slot = match (depth, local) {
+                (3, b"page-layout-properties") => &mut layout.properties,
+                (4, b"columns") => &mut layout.columns,
+                (5, b"column-sep") => &mut layout.separator,
+                (5, b"column") => {
+                    layout.explicit = true;
+                    return;
+                },
+                _ => return,
+            };
+            self.container = depth;
+            self.invalid |= slot.replace(offset).is_some();
         }
     }
 
     pub(crate) fn resolve<'a>(&self, xml: &'a str) -> Option<Geometry<'a>> {
+        if self.invalid || self.automatic.is_none() || self.masters.is_none() {
+            return None;
+        }
         let root = &xml[self.root..xml::tag_end(xml.as_bytes(), self.root)?];
         let p = Prefixes::of_root(root);
         // With two prefixes for the same attribute namespace, spelling a
@@ -105,23 +163,30 @@ impl Index {
                 && !tag.contains("xmlns:"))
             .then_some(tag)
         };
-        if self.invalid {
-            return None;
-        }
         let automatic = tag(self.automatic?, Ns::Office, "automatic-styles")?;
         let masters = tag(self.masters?, Ns::Office, "master-styles")?;
         let mut layout = None;
         let mut properties = None;
+        let mut columns = None;
+        let mut separator = None;
+        let mut explicit = false;
         if let Some(at) = self.first {
             let master = tag(at, Ns::Style, "master-page")?;
             let name = attribute(master, &p, Ns::Style, "page-layout-name")?;
-            for &(at, props) in &self.layouts {
-                let candidate = tag(at, Ns::Style, "page-layout")?;
+            for row in &self.layouts {
+                let candidate = tag(row.start, Ns::Style, "page-layout")?;
                 if attribute(candidate, &p, Ns::Style, "name").as_deref() == Some(&name) {
                     if layout.replace(candidate).is_some() {
                         return None;
                     }
-                    if let Some(offset) = props {
+                    explicit = row.explicit;
+                    if let Some(at) = row.columns {
+                        columns = Some(tag(at, Ns::Style, "columns")?);
+                    }
+                    if let Some(at) = row.separator {
+                        separator = Some(tag(at, Ns::Style, "column-sep")?);
+                    }
+                    if let Some(offset) = row.properties {
                         properties = Some(tag(offset, Ns::Style, "page-layout-properties")?);
                     }
                 }
@@ -136,6 +201,10 @@ impl Index {
             masters,
             layout,
             properties,
+            columns,
+            separator,
+            explicit,
+            additional: self.layouts.len() > 1,
         })
     }
 }
@@ -157,21 +226,48 @@ pub struct Geometry<'a> {
     pub(crate) masters: &'a str,
     pub(crate) layout: Option<&'a str>,
     pub(crate) properties: Option<&'a str>,
+    pub(crate) columns: Option<&'a str>,
+    pub(crate) separator: Option<&'a str>,
+    explicit: bool,
+    additional: bool,
 }
 
 impl<'a> Geometry<'a> {
+    /// Whether a dump of the first layout would omit another layout.
+    #[must_use]
+    pub fn has_other_layouts(&self) -> bool {
+        self.additional
+    }
+
     /// Whether the layout declares the namespaces required for this property.
     #[must_use]
     pub fn supports(&self, key: Property) -> bool {
         self.prefixes.is_bound(Ns::Style) && self.prefixes.is_bound(key.attribute().0)
     }
 
+    /// A count or gap change cannot replace explicitly sized columns.
+    #[must_use]
+    pub fn has_explicit_columns(&self) -> bool {
+        self.explicit
+    }
+
     /// The decoded ODF value, including a shorthand margin if present.
+    /// Separator visibility is represented as `true` or `false`.
     #[must_use]
     pub fn get(&self, key: Property) -> Option<Cow<'a, str>> {
         let (ns, local) = key.attribute();
         if !self.supports(key) {
             return None;
+        }
+        if matches!(key, Property::Columns | Property::Gap) {
+            return attribute(self.columns?, &self.prefixes, ns, local);
+        }
+        if key == Property::Separator {
+            self.columns?;
+            let visible = self.separator.is_some_and(|sep| {
+                attribute(sep, &self.prefixes, ns, local).as_deref() != Some("none")
+            });
+            return Some(Cow::Borrowed(if visible { "true" } else { "false" }));
         }
         let tag = self.properties?;
         if local.starts_with("margin-")

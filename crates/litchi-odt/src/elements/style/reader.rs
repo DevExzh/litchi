@@ -24,10 +24,7 @@ impl StyleRegistry {
             let event = reader.read_event();
             match &event {
                 Ok(Event::Start(e) | Event::Empty(e)) => {
-                    if depth <= 3 {
-                        let offset = e.as_ptr() as usize - xml_content.as_ptr() as usize - 1;
-                        pages.record(depth, e.local_name().as_ref(), offset);
-                    }
+                    pages.record(depth, e, xml_content);
                     depth += usize::from(matches!(event, Ok(Event::Start(_))));
                 },
                 Ok(Event::End(_)) => depth = depth.saturating_sub(1),

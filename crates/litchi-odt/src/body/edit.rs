@@ -301,7 +301,7 @@ pub(crate) struct BodyEdits {
     /// Header and footer text and shared flat styles in `styles.xml`.
     regions: Vec<(Range<usize>, String)>,
     named_splices: Vec<Splice>,
-    flat_page: Option<Splice>,
+    flat_page: Vec<Splice>,
     named_inserts: String,
     pub(crate) named_style: bool,
     /// The part index, built on the first region edit.
@@ -2004,7 +2004,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     let mut edits = edits;
     let mut splices = std::mem::take(&mut edits.ruby_edits);
     let ruby_changed = !splices.is_empty();
-    splices.extend(edits.flat_page.take());
+    splices.append(&mut edits.flat_page);
     edits.expand_cells(body)?;
     let node_edits = std::mem::take(&mut edits.nodes);
     for (id, edit) in &node_edits {

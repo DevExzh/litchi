@@ -183,6 +183,29 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "columns": {
+          "type": "int",
+          "constraint": {
+            "min": 1,
+            "max": 45
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "columnSpace": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "columns.separator": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
         }
       }
     },
