@@ -100,10 +100,14 @@ src/keynote/document.rs lazy buffa_keynote_document_generated
 src/keynote/document/tests.rs test
 src/keynote/media.rs lazy buffa_data_reference_generated
 src/keynote/media_creation.rs bounded buffa_keynote_media_creation_generated
-src/keynote/media_lifecycle.rs lazy buffa_keynote_media_lifecycle_generated
+src/keynote/media_lifecycle.rs wire
+src/keynote/media_lifecycle/emit.rs raw
 src/keynote/media_lifecycle/node_cache.rs lazy buffa_keynote_media_lifecycle_generated
 src/keynote/media_lifecycle/node_cache/tests.rs test
+src/keynote/media_lifecycle/read.rs lazy buffa_keynote_media_lifecycle_generated
+src/keynote/media_lifecycle/rewrite.rs raw
 src/keynote/media_lifecycle/tests.rs test
+src/keynote/media_lifecycle/wire.rs wire
 src/keynote/media_properties.rs wire
 src/keynote/media_properties/emit.rs raw
 src/keynote/media_properties/limits.rs wire
