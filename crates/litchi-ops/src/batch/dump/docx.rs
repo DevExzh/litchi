@@ -9,9 +9,21 @@ pub(super) struct Tables {
     cells: usize,
     pub(super) merges: bool,
     pub(super) rows: bool,
+    pub(super) omit_regions: bool,
+    warned_budget: bool,
 }
 
 impl Tables {
+    fn warn_budget(out: &mut Out) {
+        if !out.docx_tables.warned_budget {
+            out.docx_tables.warned_budget = true;
+            out.warnings.push(Error::new(
+                Code::UnsupportedProperty,
+                "dump skipped DOCX row and cell formatting to fit the replay history limit",
+            ));
+        }
+    }
+
     // Every additional cell edit keeps two complete XML snapshots. Reserve
     // room for generated paragraphs, table markup and XML escaping. If the
     // edit budget is tight, keep all of the original content operations.
@@ -55,10 +67,7 @@ impl Tables {
                         .collect();
                 }
             }
-            out.warnings.push(Error::new(
-                Code::UnsupportedProperty,
-                "dump skipped DOCX row and cell formatting to fit the replay history limit",
-            ));
+            Self::warn_budget(out);
         }
     }
 
@@ -75,22 +84,23 @@ impl Tables {
             .saturating_add(rows.saturating_mul(cols));
         out.docx_tables.merges = false;
         out.docx_tables.rows = false;
+        out.docx_tables.omit_regions = false;
         if let Some(block) = table.block()? {
             let bytes = block.xml_bytes();
-            // Count opening and closing tags before allocating a set per row.
+            // Count tags before allocating per-row and per-cell commands that
+            // would exceed the snapshot budget. Paired tags count twice.
+            let capacity = crate::transaction::SemanticLimits::default().max_snapshot_bytes()
+                / 128
+                / rows
+                / cols;
             let marks = memchr::memmem::find_iter(bytes, b"trPr").count();
-            if marks
-                > crate::transaction::SemanticLimits::default().max_snapshot_bytes()
-                    / 128
-                    / rows
-                    / cols
-            {
-                out.warnings.push(Error::new(
-                    Code::UnsupportedProperty,
-                    "dump skipped DOCX row formatting to fit the replay history limit",
-                ));
-            } else {
-                out.docx_tables.rows = marks != 0;
+            out.docx_tables.rows = marks > 0 && marks <= capacity;
+            out.docx_tables.omit_regions = rows.saturating_mul(cols) > capacity / 2
+                && memchr::memmem::find_iter(bytes, b"cnfStyle")
+                    .nth(capacity)
+                    .is_some();
+            if marks > capacity || out.docx_tables.omit_regions {
+                Self::warn_budget(out);
             }
             if memchr::memmem::find(bytes, b"vMerge").is_some()
                 || memchr::memmem::find(bytes, b"hMerge").is_some()

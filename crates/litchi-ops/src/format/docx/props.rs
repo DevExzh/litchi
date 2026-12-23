@@ -1884,6 +1884,7 @@ impl Node<'_> {
         &self,
         width: u32,
         merges: bool,
+        omit_regions: bool,
     ) -> Result<Option<crate::Props<'static>>> {
         let Value::Cell(source) = &self.value else {
             return Ok(None);
@@ -1904,7 +1905,7 @@ impl Node<'_> {
                 }
             }
         }
-        if let Some(style) = direct.conditional_style {
+        if !omit_regions && let Some(style) = direct.conditional_style {
             props.push(
                 crate::Key::wire("cnfStyle"),
                 format!("{:012b}", style.mask()),

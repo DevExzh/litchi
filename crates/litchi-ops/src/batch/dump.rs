@@ -1654,7 +1654,11 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
                     .get(c)
                     .copied()
                     .unwrap_or_else(|| (9360 / columns).max(1) as u32);
-                match docx.dump_cell_layout(width, out.docx_tables.merges) {
+                match docx.dump_cell_layout(
+                    width,
+                    out.docx_tables.merges,
+                    out.docx_tables.omit_regions,
+                ) {
                     Ok(Some(props))
                         if props.iter().all(|(key, _)| {
                             matches!(key.as_str(), "width" | "cnfStyle" | "vmerge" | "hmerge")
