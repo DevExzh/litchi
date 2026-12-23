@@ -3,6 +3,7 @@ use crate::{ColorScheme, ColorSchemeAtom, ColorSchemeAtomKind, Presentation, Rec
 
 #[derive(Default)]
 pub(crate) struct Defaults<'a> {
+    pub(crate) group: Option<&'a [u8]>,
     environment: Option<&'a Record>,
     pub(crate) scheme: Option<ColorScheme>,
     pub(crate) masters: Vec<&'a Record>,
@@ -41,13 +42,14 @@ impl<'a> Defaults<'a> {
                     .find(|atom| atom.kind == ColorSchemeAtomKind::SlideScheme)
                     .map(|atom| atom.scheme)
             });
+        let document = presentation.live_document_ref().ok();
         Self {
             scheme,
             masters,
-            environment: presentation
-                .live_document_ref()
-                .ok()
-                .and_then(|d| d.find_child(RecordType::Environment)),
+            group: document
+                .and_then(|d| d.find_child(RecordType::PPDrawingGroup))
+                .map(|r| r.data.as_ref()),
+            environment: document.and_then(|d| d.find_child(RecordType::Environment)),
         }
     }
 }

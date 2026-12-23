@@ -178,6 +178,40 @@ fn absent_print_records_are_inserted_in_stream_order() {
 }
 
 #[test]
+fn new_print_records_precede_the_worksheet_uid_or_end() {
+    let excel =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-visual-analytics.xlsb");
+    let plain = include_bytes!("../../../test-data/ooxml/xlsb/date.xlsb");
+    for (source, tail) in [
+        (excel.as_slice(), &[37, 3072, 38, 130][..]),
+        (plain.as_slice(), &[130][..]),
+    ] {
+        let mut setup = features(source).page_setup.unwrap();
+        setup.paper_size = Some(9);
+        setup.print_gridlines = true;
+        let bare = rewrite(source, |list| {
+            list.retain(|(k, _)| !matches!(*k, kind::PRINT_OPTIONS | kind::MARGINS));
+        });
+        let before = records(&bare);
+        let at = before.len() - tail.len();
+        assert!(
+            before[at..]
+                .iter()
+                .map(|(k, _)| k.get())
+                .eq(tail.iter().copied())
+        );
+        let (edited, _) = edit(&bare, &setup).unwrap();
+        let mut after = records(&edited);
+        let inserted: Vec<_> = after.drain(at..at + 3).map(|(k, _)| k).collect();
+        assert_eq!(
+            inserted,
+            [kind::PRINT_OPTIONS, kind::MARGINS, kind::PAGE_SETUP]
+        );
+        assert_eq!(after, before);
+    }
+}
+
+#[test]
 fn malformed_print_records_are_typed_errors() {
     let cases: [(Kind, usize); 3] = [
         (kind::PRINT_OPTIONS, 1),
