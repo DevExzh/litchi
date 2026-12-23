@@ -410,3 +410,20 @@ fn table_snapshots_near_the_history_limit_keep_every_body_item() {
     let plain = with_body("", &body).dump().unwrap();
     assert_eq!(dump.items(), plain.items());
 }
+
+#[test]
+fn a_bare_run_does_not_hide_an_unrepresented_field_in_its_paragraph() {
+    let file = with_body(
+        METADATA,
+        "<t:p>A &amp; B</t:p><t:p>x<t:page-number>1</t:page-number></t:p>",
+    );
+    let dump = file.dump().unwrap();
+    assert_eq!(dump.warnings().len(), 1);
+    assert!(dump.warnings()[0].message().contains("/body/p[2]"));
+    let replay = create(FileFormat::Odt)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert!(replay.file().text().unwrap().contains("A & B"));
+    assert_eq!(property(replay.file(), "title").as_deref(), Some("Report"));
+}

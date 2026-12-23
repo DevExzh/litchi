@@ -3,7 +3,7 @@ mod history;
 mod metadata;
 pub(super) use metadata::document_properties;
 
-use super::{BatchItem, ElementKind, Out};
+use super::{BatchItem, ElementKind, Node, Out};
 use litchi_core::FileFormat;
 
 pub(super) fn group(out: &mut Out, first: usize) {
@@ -38,4 +38,17 @@ fn body_inline(item: &BatchItem<'_>) -> bool {
         .as_deref()
         .or(item.path.as_deref())
         .is_some_and(|path| path.starts_with("/body/p["))
+}
+
+/// A bare run spanning the paragraph is already the full text. The leaf
+/// decodes exactly the same source range for both, including references.
+pub(super) fn single_text_run(paragraph: &Node<'_>) -> bool {
+    let Some(leaf) = paragraph.as_odt().and_then(|node| node.leaf()) else {
+        return false;
+    };
+    leaf.children().next().is_some_and(|child| {
+        child.kind() == litchi_odt::body::Kind::Text
+            && child.range() == leaf.content_range()
+            && child.next_sibling().is_none()
+    })
 }
