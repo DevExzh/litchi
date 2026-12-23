@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOCX users can set table padding, direction and style flags, format rows, and edit cell widths and merge markers. Dumps warn about omitted pictures.
 - DOCX users can set the final section’s layout from the document root, override note formatting by script, edit control aliases and tags, and batch run additions in a table cell. Warning mode keeps supported edits when layout or control changes are unavailable.
 - DOC users can set paragraph borders, patterned shading, tab stops and grid alignment, adjust right indents automatically, and append paragraphs to files saved by LibreOffice.
 - ODT and FODT users can read and edit the title, subject, description, author, last editor and keywords at `/`, and read the creation date, modification date and revision number.
