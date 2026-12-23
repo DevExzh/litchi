@@ -30,6 +30,8 @@ pub struct Batch {
     ids: BinaryHeap<(u32, usize)>,
     checked: bool,
     next_rel: usize,
+    rels: litchi_opc::Relationships,
+    changes: Vec<(PackURI, Option<BlobPart>)>,
     media: HashSet<String>,
     next_media: [usize; 5],
     references: HashMap<String, usize>,
@@ -86,6 +88,8 @@ impl Edit {
             ids,
             checked: false,
             next_rel: 1,
+            rels: rels.clone(),
+            changes: Vec::new(),
             next_media: [1; 5],
             media: self
                 .staged
@@ -226,17 +230,15 @@ impl Batch {
         };
         let media = PackURI::new(name).map_err(|_| unsupported_drawing())?;
         let object_id = self.next_id();
-        let opc = self.edit.staged.opc_mut()?;
-        let part = opc.get_part_mut(&self.drawing)?;
         let id = loop {
             let id = format!("rId{}", self.next_rel);
             self.next_rel += 1;
-            if part.rels().get(&id).is_none() {
+            if self.rels.get(&id).is_none() {
                 break id;
             }
         };
         let fragment = objects::picture_fragment(spec, object_id, &id, &self.limits)?;
-        part.rels_mut().add_relationship(
+        self.rels.add_relationship(
             if self.strict {
                 rt::STRICT_IMAGE
             } else {
@@ -247,13 +249,8 @@ impl Batch {
             id,
             false,
         );
-        opc.add_part(Box::new(BlobPart::new(
-            media.clone(),
-            spec.content_type.clone(),
-            spec.image.clone(),
-        )));
-        self.edit.staged.touch(&media);
-        self.edit.staged.touch(&self.drawing);
+        let image = BlobPart::new(media.clone(), spec.content_type.clone(), spec.image.clone());
+        self.changes.push((media.clone(), Some(image)));
         self.owners.insert(media.as_str().to_owned(), 1);
         self.append(ElementKind::Picture, spec.placement, fragment)
     }
@@ -377,9 +374,7 @@ impl Batch {
     }
 
     fn release(&mut self, id: &str) -> Result<()> {
-        self.edit.staged.touch(&self.drawing);
-        let part = self.edit.staged.opc_mut()?.get_part_mut(&self.drawing)?;
-        let Some(rel) = part.rels_mut().remove(id) else {
+        let Some(rel) = self.rels.remove(id) else {
             return Ok(());
         };
         if let Some(n) = id.strip_prefix("rId").and_then(|n| n.parse::<usize>().ok()) {
@@ -392,16 +387,18 @@ impl Batch {
         let name = target.as_str().to_ascii_lowercase();
         let count = self.owners.get_mut(&name).ok_or_else(unsupported_drawing)?;
         *count -= 1;
-        if *count == 0
-            && let Some(part) = self.edit.staged.opc().part_metadata(&target)
-        {
-            if !part.rels().is_empty() {
-                return Err(unsupported_drawing());
-            }
-            let stored = part.partname().clone();
-            self.edit.staged.touch(&stored);
-            self.edit.staged.opc_mut()?.remove_part(&stored);
-            self.media.remove(&name);
+        if *count == 0 && self.media.remove(&name) {
+            let stored = if let Some(part) = self.edit.staged.opc().part_metadata(&target) {
+                if !part.rels().is_empty() {
+                    return Err(unsupported_drawing());
+                }
+                let stored = part.partname().clone();
+                self.edit.staged.touch(&stored);
+                stored
+            } else {
+                target
+            };
+            self.changes.push((stored, None));
             if let Some((n, ext)) = name
                 .strip_prefix("/xl/media/image")
                 .and_then(|s| s.split_once('.'))
@@ -440,7 +437,27 @@ impl Batch {
                 &self.limits,
             )?;
         }
-        self.edit.staged.replace_blob(&self.drawing, data)?;
+        // One checked mutable graph borrow for the complete run. Acquiring
+        // one per image would walk all preceding relationships every time.
+        if data != xml || !self.changes.is_empty() {
+            let opc = self.edit.staged.opc_mut()?;
+            let part = opc.get_part_mut(&self.drawing)?;
+            part.set_blob(data);
+            *part.rels_mut() = self.rels;
+            for (name, change) in &mut self.changes {
+                if let Some(image) = change.take() {
+                    opc.add_part(Box::new(image));
+                } else {
+                    opc.remove_part(name);
+                }
+            }
+            self.edit.staged.touch(&self.drawing);
+            for (name, _) in self.changes {
+                if self.media.contains(&name.as_str().to_ascii_lowercase()) {
+                    self.edit.staged.touch(&name);
+                }
+            }
+        }
         self.edit.commit()
     }
 }
