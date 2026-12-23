@@ -81,6 +81,14 @@ impl MarkdownExport {
     }
 }
 
+#[cfg(any(document_view, workbook_view, presentation_view))]
+#[derive(Default)]
+struct ExportWarnings {
+    image_limit: std::cell::Cell<bool>,
+    #[cfg(feature = "docx")]
+    skipped_shapes: std::cell::Cell<usize>,
+}
+
 /// The document and the files its generated image links reference.
 #[derive(Debug, Default)]
 pub struct MarkdownOutput {
@@ -103,7 +111,7 @@ impl ToMarkdown for File {
     /// [`Code::DocumentProtected`] for a [`File::Locked`], and otherwise the
     /// errors the [crate documentation](crate#markdown) lists.
     fn to_markdown_with_options(&self, options: &MarkdownOptions) -> Result<String> {
-        Ok(self.render_markdown(options, None)?.text)
+        Ok(self.render_markdown(options, None)?.0.text)
     }
 }
 
@@ -112,6 +120,7 @@ impl File {
     /// Embedded pictures are resolved at document, slide and sheet anchors.
     /// Missing images fall back
     /// to their labels unless omitted. No filesystem writes are performed.
+    /// Use [`Self::export_markdown_with_warnings`] for a count of skipped DOCX shapes.
     ///
     /// # Errors
     ///
@@ -121,6 +130,20 @@ impl File {
         options: &MarkdownOptions,
         export: &MarkdownExport,
     ) -> Result<MarkdownOutput> {
+        Ok(self.export_markdown_with_warnings(options, export)?.0)
+    }
+
+    /// Like [`Self::export_markdown`], with an omission warning if the
+    /// document contains DOCX drawing shapes without text.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same projection and read errors as [`Self::export_markdown`].
+    pub fn export_markdown_with_warnings(
+        &self,
+        options: &MarkdownOptions,
+        export: &MarkdownExport,
+    ) -> Result<(MarkdownOutput, Vec<Error>)> {
         self.render_markdown(options, Some(export))
     }
 
@@ -135,7 +158,7 @@ impl File {
         &self,
         options: &MarkdownOptions,
         export: Option<&MarkdownExport>,
-    ) -> Result<MarkdownOutput> {
+    ) -> Result<(MarkdownOutput, Vec<Error>)> {
         #[cfg(any(document_view, workbook_view, presentation_view))]
         let budget = inline::ImageBudget::new(export);
         #[cfg(any(workbook_view, feature = "pages", presentation_view))]
@@ -187,13 +210,24 @@ impl File {
             )]
             other => Err(unsupported_format(other.format())),
         }?;
-        Ok(MarkdownOutput {
+        #[cfg(feature = "docx")]
+        let warnings = match budget.warnings.skipped_shapes.get() {
+            0 => Vec::new(),
+            1 => vec![unrepresentable("skipped 1 DOCX drawing shape without text")],
+            count => vec![unrepresentable(format!(
+                "skipped {count} DOCX drawing shapes without text"
+            ))],
+        };
+        #[cfg(not(feature = "docx"))]
+        let warnings = Vec::new();
+        let output = MarkdownOutput {
             text,
             #[cfg(any(workbook_view, document_view, presentation_view))]
             assets: budget.into_assets(),
             #[cfg(not(any(workbook_view, document_view, presentation_view)))]
             assets: Vec::new(),
-        })
+        };
+        Ok((output, warnings))
     }
 }
 
