@@ -92,6 +92,7 @@ impl EditOptions {
     }
 }
 pub(crate) use append::TextBoxCache;
+pub(crate) use text_format::advance::sync_advance;
 pub(crate) use text_format::guard as property_guard;
 pub use text_format::{
     CellFill, CellMargin, CharacterFormat, DrawingFormat, LinearGradient, ListStyle, MAX_FONT_SIZE,
@@ -104,8 +105,8 @@ pub(crate) use text_format::{
 };
 pub(crate) use transaction::inserted_location;
 pub use transaction::{
-    Commit, Diagnostics, Edit, InsertedKind, MediaFile, ModernCommentChange, PresentationSettings,
-    SmartArtParts,
+    BackgroundEdit, Commit, Diagnostics, Edit, InsertedKind, MediaFile, ModernCommentChange,
+    PresentationSettings, SmartArtParts,
 };
 
 pub(crate) use chunks::{
