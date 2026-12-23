@@ -429,7 +429,7 @@ impl Planner<'_> {
         derived: &mut DerivedStyles<'_>,
         targets: &HashMap<&str, GraphicEdit<'_>>,
     ) -> Result<()> {
-        use crate::scene::parts::{paint, property_value};
+        use crate::scene::parts::paint;
         let Some(base) = shape
             .text_style_name()
             .and_then(|name| derived.styles.get("paragraph", name))
@@ -437,15 +437,14 @@ impl Planner<'_> {
             return Ok(());
         };
         let raw = &self.xml[base.range()];
-        let Some((range, prefix)) = self.scene.paragraph_paint(raw) else {
+        let Some((_, paint)) = self.scene.paragraph_paint(raw) else {
             return Ok(());
         };
         let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
         let mut changes = Vec::new();
         for (key, value) in properties {
-            if paint::area(*key)
+            if let Some((prefix, old)) = paint.get(*key)
                 && let Some((_, local)) = self.scene.prefixes.graphic_name(*key)
-                && let Some(old) = property_value(&raw[range.clone()], prefix, local)
                 && !paint::equal(*key, &old, value)
             {
                 changes.push((format!("{prefix}:{local}"), Some(value.clone())));

@@ -6,8 +6,25 @@ use super::{AutomaticStyles, Object, property_value};
 use crate::scene::{Prefixes, Scene};
 use litchi_odf_common::drawing::GraphicAttribute as Attr;
 
-pub(crate) fn area(key: Attr) -> bool {
-    matches!(key, Attr::Fill | Attr::FillColor | Attr::Opacity)
+// Each draw attribute may have its own prefix, even on one element.
+#[derive(Debug)]
+pub(crate) struct Paint<'a> {
+    tag: &'a str,
+    prefixes: [Option<&'a str>; 3],
+}
+
+impl Paint<'_> {
+    pub(crate) fn get(&self, key: Attr) -> Option<(&str, std::borrow::Cow<'_, str>)> {
+        let i = match key {
+            Attr::Fill => 0,
+            Attr::FillColor => 1,
+            Attr::Opacity => 2,
+            _ => return None,
+        };
+        let prefix = self.prefixes[i]?;
+        let local = key.as_str().split_once(':')?.1;
+        Some((prefix, property_value(self.tag, prefix, local)?))
+    }
 }
 
 pub(crate) fn equal(key: Attr, old: &str, new: &str) -> bool {
@@ -28,7 +45,7 @@ pub(crate) fn equal(key: Attr, old: &str, new: &str) -> bool {
 pub struct GraphicProperties<'a> {
     prefixes: &'a Prefixes,
     tag: &'a str,
-    paint: Option<(&'a str, &'a str)>,
+    paint: Option<Paint<'a>>,
 }
 
 impl GraphicProperties<'_> {
@@ -36,11 +53,7 @@ impl GraphicProperties<'_> {
     #[must_use]
     pub fn get(&self, key: Attr) -> Option<String> {
         let (prefix, local) = self.prefixes.graphic_name(key)?;
-        if area(key)
-            && let Some(value) = self
-                .paint
-                .and_then(|(tag, draw)| property_value(tag, draw, local))
-        {
+        if let Some((_, value)) = self.paint.as_ref().and_then(|paint| paint.get(key)) {
             return Some(value.into_owned());
         }
         super::property(self.tag, prefix, local)
@@ -50,15 +63,12 @@ impl GraphicProperties<'_> {
         let Some((prefix, local)) = self.prefixes.graphic_name(key) else {
             return false;
         };
-        property_value(self.tag, prefix, local)
-            .or_else(|| {
-                let (tag, draw) = self.paint?;
-                if !area(key) {
-                    return None;
-                }
-                property_value(tag, draw, local)
-            })
-            .is_some_and(|current| equal(key, &current, value))
+        let explicit = property_value(self.tag, prefix, local)
+            .or_else(|| self.paint.as_ref()?.get(key).map(|(_, v)| v));
+        match explicit {
+            Some(current) => equal(key, &current, value),
+            None => key == Attr::Fill && value == "solid" && self.get(Attr::FillColor).is_some(),
+        }
     }
 }
 
@@ -69,12 +79,43 @@ impl Scene {
         self.prefixes.style.is_some() && self.prefixes.fo.is_some()
     }
 
+    /// Whether the paragraph copy of the requested area paint can be updated.
+    /// Alternate bindings elsewhere on a paragraph style matter only when
+    /// the style would actually need to be copied.
+    #[must_use]
+    pub fn can_sync_paint(
+        &self,
+        xml: &str,
+        styles: &AutomaticStyles,
+        object: &Object,
+        changes: &[(Attr, String)],
+    ) -> bool {
+        let Some(style) = object
+            .text_style_name()
+            .and_then(|n| styles.get("paragraph", n))
+            .filter(|s| s.aliased)
+        else {
+            return true;
+        };
+        let Some(raw) = xml.get(style.range()) else {
+            return false;
+        };
+        let Some((_, paint)) = self.paragraph_paint(raw) else {
+            return true;
+        };
+        changes.iter().all(|(key, value)| {
+            paint
+                .get(*key)
+                .is_none_or(|(_, old)| equal(*key, &old, value))
+        })
+    }
+
     // Resolve the paragraph style's own bindings and any declarations on
     // its properties child. Extension prefixes need not be on the root.
     pub(crate) fn paragraph_paint<'a>(
         &self,
         xml: &'a str,
-    ) -> Option<(std::ops::Range<usize>, &'a str)> {
+    ) -> Option<(std::ops::Range<usize>, Paint<'a>)> {
         use litchi_odf_common::namespace::{DRAWNS, LOEXTNS, STYLENS};
         use quick_xml::{
             NsReader,
@@ -111,16 +152,23 @@ impl Scene {
                         && matches!(ns, ResolveResult::Bound(u) if u.as_ref() == LOEXTNS.as_bytes() || u.as_ref() == STYLENS.as_bytes()) =>
                 {
                     let range = start..reader.buffer_position() as usize;
-                    for (key, _) in super::raw_attributes(xml[range.clone()].as_bytes()) {
+                    let tag = &xml[range.clone()];
+                    let mut prefixes = [None; 3];
+                    for (key, _) in super::raw_attributes(tag.as_bytes()) {
                         let (ns, local) = reader.resolver().resolve_attribute(QName(key));
-                        if matches!(local.as_ref(), b"fill" | b"fill-color" | b"opacity")
-                            && matches!(ns, ResolveResult::Bound(u) if u.as_ref() == DRAWNS.as_bytes())
+                        if !matches!(ns, ResolveResult::Bound(u) if u.as_ref() == DRAWNS.as_bytes())
                         {
-                            let (prefix, _) = std::str::from_utf8(key).ok()?.split_once(':')?;
-                            return Some((range, prefix));
+                            continue;
                         }
+                        let slot = match local.as_ref() {
+                            b"fill" => 0,
+                            b"fill-color" => 1,
+                            b"opacity" => 2,
+                            _ => continue,
+                        };
+                        prefixes[slot] = Some(std::str::from_utf8(key).ok()?.split_once(':')?.0);
                     }
-                    return None;
+                    return Some((range, Paint { tag, prefixes }));
                 },
                 Event::Start(_) => depth += 1,
                 Event::End(_) => depth = depth.checked_sub(1)?,
@@ -151,10 +199,7 @@ impl Scene {
             .text_style_name()
             .and_then(|name| styles.get("paragraph", name))
             .and_then(|base| xml.get(base.range()))
-            .and_then(|raw| {
-                self.paragraph_paint(raw)
-                    .map(|(range, draw)| (&raw[range], draw))
-            });
+            .and_then(|raw| self.paragraph_paint(raw).map(|(_, paint)| paint));
         if tag.is_none() && paint.is_none() {
             return None;
         }

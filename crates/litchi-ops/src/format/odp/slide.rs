@@ -97,7 +97,7 @@ pub(super) fn stage(
 
 // Valid OfficeCLI forms that a solid ODP fill cannot express.
 #[cold]
-fn other_background(s: &str) -> bool {
+pub(super) fn other_background(s: &str) -> bool {
     let s = s.trim().to_ascii_lowercase();
     if matches!(s.as_str(), "transparent" | "clear")
         || s.strip_prefix("image:")

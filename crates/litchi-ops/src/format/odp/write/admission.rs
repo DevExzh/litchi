@@ -84,7 +84,7 @@ pub(super) fn admit(
                 "an ODP property was assigned more than once",
             )
             .with_format(FileFormat::Odp)
-            .with_property_wire(entry.spec.name));
+            .with_property_wire(key));
         }
         seen |= bit;
         entry
@@ -232,6 +232,17 @@ pub(super) fn admit(
                                 node.file().automatic_styles()?,
                                 object,
                             );
+                            use litchi_odf_common::drawing::GraphicAttribute as Attr;
+                            if matches!(key, Attr::Fill | Attr::Opacity)
+                                && !node.scene().can_sync_paint(
+                                    node.file().content_xml()?,
+                                    node.file().automatic_styles()?,
+                                    object,
+                                    &values.graphic[before..],
+                                )
+                            {
+                                return Err(style_refusal());
+                            }
                             if !writable
                                 || key == litchi_odf_common::drawing::GraphicAttribute::ImageOpacity
                             {
@@ -346,15 +357,14 @@ pub(super) fn admit(
                 Ok(())
             })
             .map_err(|error| {
-                let error =
-                    if kind == Kind::Picture && entry.spec.name == "opacity" && percentage(value) {
-                        Error::new(
-                            Code::UnsupportedProperty,
-                            "ODP picture opacity requires a fraction from zero to one",
-                        )
-                    } else {
-                        error
-                    };
+                let error = if entry.spec.name == "opacity" && percentage(value) {
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        "ODP opacity requires a fraction from zero to one",
+                    )
+                } else {
+                    error
+                };
                 error.with_format(FileFormat::Odp).with_property_wire(key)
             })?;
     }
