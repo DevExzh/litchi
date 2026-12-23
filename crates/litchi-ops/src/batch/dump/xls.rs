@@ -15,7 +15,26 @@ pub(super) fn workbook(
     // Stage each property as replay would. The reader tolerates values
     // outside the writer's limits, and earlier text can change the code page.
     let mut target = litchi_ole_common::property_set::SummaryProperties::new();
-    for (key, value) in out.props(root, ElementKind::Workbook, Command::Set, &[])? {
+    let (projection, omitted) = root
+        .as_xls()
+        .ok_or_else(|| Error::new(Code::InternalError, "expected an XLS workbook"))?
+        .dump_workbook()?;
+    if let Some(what) = omitted {
+        out.warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                format!("dump skipped {what} at /"),
+            )
+            .with_format(format),
+        );
+    }
+    for (key, value) in out.props_from(
+        root,
+        ElementKind::Workbook,
+        Command::Set,
+        &[],
+        Some(projection),
+    )? {
         if key.as_str().starts_with("workbook.")
             || key.as_str().starts_with("calc.")
             || key.as_str() == "activeTab"

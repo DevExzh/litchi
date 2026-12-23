@@ -456,21 +456,40 @@ impl<'f> Node<'f> {
         self.file.finish(|| self.props_unfenced())
     }
 
+    // Reuse the same projection for the dump's loss warning. In particular,
+    // looking for mixed calculation fields must not scan the sheets twice.
+    pub(crate) fn dump_workbook(&self) -> Result<(Format<'_>, Option<&'static str>)> {
+        self.file.finish(|| self.workbook_format())
+    }
+
+    fn workbook_format(&self) -> Result<(Format<'_>, Option<&'static str>)> {
+        let metadata = Box::new(self.file.owner().metadata()?);
+        let date_1904 = self.file.date_1904()?;
+        let (settings, omitted) = match self.file.owner().workbook_settings() {
+            Ok(settings) => {
+                let reason = match (settings.has_password(), settings.inconsistent_calculation()) {
+                    (true, true) => Some(
+                        "the workbook password and calculation settings that differ between worksheets",
+                    ),
+                    (true, false) => Some("the workbook password"),
+                    (false, true) => Some("calculation settings that differ between worksheets"),
+                    _ => None,
+                };
+                (settings, reason)
+            },
+            Err(_) => (Default::default(), Some("unreadable workbook settings")),
+        };
+        let props = Props::Workbook {
+            metadata,
+            date_1904,
+            settings,
+        };
+        Ok((Format::new(WORKBOOK_PROPS, Source::Xls(props)), omitted))
+    }
+
     pub(super) fn props_unfenced(&self) -> Result<Format<'_>> {
         let (table, props) = match &self.item {
-            Item::Workbook => {
-                let metadata = self.file.owner().metadata()?;
-                (
-                    WORKBOOK_PROPS,
-                    Props::Workbook {
-                        metadata: Box::new(metadata),
-                        date_1904: self.file.date_1904()?,
-                        // A workbook may still expose metadata when a window or
-                        // calculation block cannot be projected.
-                        settings: self.file.owner().workbook_settings().unwrap_or_default(),
-                    },
-                )
-            },
+            Item::Workbook => return self.workbook_format().map(|(format, _)| format),
             Item::Sheet(sheet) => {
                 let view = sheet
                     .handle

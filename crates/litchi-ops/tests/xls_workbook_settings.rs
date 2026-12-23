@@ -208,3 +208,33 @@ fn chart_sheet_is_addressed_by_tab_position() {
         .unwrap();
     assert_eq!(value(&back, "activeTab").as_deref(), Some("2"));
 }
+
+#[test]
+fn omitted_password_and_mixed_calculation_share_one_warning() {
+    let mut builder = litchi_xls::Builder::new();
+    builder.add_worksheet("North").unwrap();
+    builder.add_worksheet("South").unwrap();
+    builder.protect_workbook(Some("example"), true, false);
+    let mut bytes = builder.build().unwrap().to_bytes().unwrap();
+    // Set just the last worksheet's CalcMode to manual.
+    let block = [13, 0, 2, 0, 1, 0, 12, 0, 2, 0, 100, 0];
+    let at = bytes
+        .windows(block.len())
+        .rposition(|s| s == block)
+        .unwrap();
+    bytes[at + 4] = 0;
+    let source = open_bytes(bytes).unwrap();
+    assert_eq!(value(&source, "calc.mode"), None);
+    let dump = source.dump().unwrap();
+    assert_eq!(dump.warnings().len(), 1);
+    let warning = dump.warnings()[0].message();
+    assert!(warning.contains("password") && warning.contains("calculation"));
+    let replay = create(FileFormat::Xls)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(
+        value(replay.file(), "workbook.lockStructure").as_deref(),
+        Some("true")
+    );
+}
