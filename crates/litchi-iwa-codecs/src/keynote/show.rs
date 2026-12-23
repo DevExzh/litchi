@@ -1,4 +1,4 @@
-//! Private-type Buffa projection for `KN.ShowArchive`.
+//! Hidden Buffa projection for `KN.ShowArchive`.
 //!
 //! A strict, allocation-free wire preflight completes before Buffa sees the
 //! payload. The generated lazy view then projects only direct references,

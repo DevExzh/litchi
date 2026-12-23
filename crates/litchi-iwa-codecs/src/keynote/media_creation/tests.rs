@@ -129,7 +129,7 @@ fn read_varint(source: &[u8], cursor: &mut usize) -> Option<u64> {
     None
 }
 
-// Every length-delimited field in this private projection is another
+// Every length-delimited field in this projection is another
 // projection message (there are no bytes/string fields).  Counting the
 // emitted wire fields recursively gives an independent census for the
 // report constants and catches a future field omission in preflight.

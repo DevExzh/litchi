@@ -1,4 +1,4 @@
-//! Private-type Buffa projection for the Keynote root document.
+//! Hidden Buffa projection for the Keynote root document.
 //!
 //! The generated projection contains only `KN.DocumentArchive.show` and its
 //! three scalar `TSP.Reference` fields. The caller must first validate the root

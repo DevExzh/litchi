@@ -13,6 +13,12 @@
 //!   and `caption_graph`.
 //! - [`theme`] handles the [theme archive](theme::archive) and its `presets`.
 //!
+//! [Keynote](keynote) also has presentation codecs (`document`, `show`, `soundtrack_settings`
+//! and `theme`), slide codecs (`slide_background`, `slide_drawables`, `slide_number`,
+//! `slide_transition`, `placeholder_text` and `speaker_notes`), media codecs (`media`,
+//! `media_properties`, `media_lifecycle`, `movie_caption` and `movie_geometry`), and
+//! creation codecs (`build_creation`, `media_creation` and `shape_creation`).
+//!
 //! The schema and generated views live in `litchi-iwa-protos`.
 
 pub mod chart;

@@ -1,4 +1,4 @@
-//! Private-type Buffa projection and opaque validator for Keynote transitions.
+//! Hidden Buffa projection and opaque validator for Keynote transitions.
 //!
 //! Strict handwritten parsing establishes singularity, wire types, and
 //! canonical encodings before Buffa observes a selected transition field.
