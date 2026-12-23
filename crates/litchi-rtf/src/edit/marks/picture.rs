@@ -8,7 +8,8 @@ use crate::edit::{
 use crate::{ImageType, Picture, PictureCompatibilityKind as Wrapper};
 use std::ops::Range;
 
-mod raster;
+mod geometry;
+use geometry::{Controls, fields};
 
 type Splices = Vec<(Range<usize>, Vec<u8>)>;
 
@@ -25,64 +26,7 @@ pub struct PicturePatch {
     pub data: Option<Vec<u8>>,
 }
 
-fn ratio(value: i32, multiplier: i32, divisor: i32) -> Option<i32> {
-    if divisor <= 0 {
-        return None;
-    }
-    let n = i64::from(value) * i64::from(multiplier);
-    let d = i64::from(divisor);
-    i32::try_from((n + n.signum() * (d / 2)) / d).ok()
-}
-
 impl Picture<'_> {
-    /// Scaled goal extents in twips, falling back to the stored dimensions.
-    #[must_use]
-    pub fn display_twips(&self) -> [Option<i32>; 2] {
-        let scaled = |goal: Option<i32>, scale: Option<i32>| {
-            i32::try_from(i64::from(goal?) * i64::from(scale.unwrap_or(100)) / 100).ok()
-        };
-        [
-            scaled(self.goal_width, self.scale_x).or(self.width),
-            scaled(self.goal_height, self.scale_y).or(self.height),
-        ]
-    }
-
-    fn goals(&self) -> [Option<i32>; 2] {
-        [
-            self.goal_width.or(self.width),
-            self.goal_height.or(self.height),
-        ]
-    }
-
-    fn edges(&self) -> [Option<i32>; 4] {
-        [
-            self.crop.left,
-            self.crop.top,
-            self.crop.right,
-            self.crop.bottom,
-        ]
-    }
-
-    /// Crop distances as fractions of the original picture, in thousandths of a percent.
-    #[must_use]
-    pub fn crop_percentages(&self) -> Option<[i32; 4]> {
-        let edges = self.edges();
-        if edges.iter().all(Option::is_none) {
-            return None;
-        }
-        let mut result = [0; 4];
-        let [w, h] =
-            raster::twips(self.data()).map_or_else(|| self.goals(), |sizes| sizes.map(Some));
-        for ((slot, edge), size) in result.iter_mut().zip(edges).zip([w, h, w, h]) {
-            if let Some(n) = edge
-                && n != 0
-            {
-                *slot = ratio(n, 100_000, size?)?;
-            }
-        }
-        Some(result)
-    }
-
     /// The scalar OfficeArt description of the picture.
     #[must_use]
     pub fn alt_text(&self) -> Option<&str> {
@@ -99,17 +43,7 @@ impl PicturePatch {
     /// Whether an assignment differs from the original displayed properties.
     #[must_use]
     pub fn changes(&self, picture: &Picture<'_>) -> bool {
-        let extent = picture.display_twips();
-        let crop = picture.crop_percentages().unwrap_or_default();
-        self.extent
-            .iter()
-            .zip(extent)
-            .any(|(v, old)| v.is_some() && *v != old)
-            || self
-                .crop
-                .iter()
-                .zip(crop)
-                .any(|(v, old)| v.is_some_and(|v| v != old))
+        geometry::resolve(picture, self).map_or(true, |v| v != [None; 8])
             || self
                 .alt
                 .as_deref()
@@ -152,11 +86,16 @@ impl Edit {
         let package = self.source.clone();
         let pictures = package.pictures();
         let mut pending = vec![None; pictures.len()];
-        for (index, patch) in updates {
+        let mut controls = Vec::with_capacity(updates.len());
+        for (ordinal, (index, patch)) in updates.iter().enumerate() {
+            controls.push(geometry::resolve(
+                pictures.get(*index).ok_or(INVALID)?,
+                patch,
+            )?);
             if pending
                 .get_mut(*index)
                 .ok_or(INVALID)?
-                .replace(patch)
+                .replace((ordinal, patch))
                 .is_some()
             {
                 return Err(Error::PatchConflict);
@@ -170,7 +109,7 @@ impl Edit {
                 continue;
             }
             let index = anchor.index;
-            let Some(patch) = *pending.get(index).ok_or(INVALID)? else {
+            let Some((ordinal, patch)) = *pending.get(index).ok_or(INVALID)? else {
                 continue;
             };
             found += 1;
@@ -192,7 +131,7 @@ impl Edit {
                 && next.offset == anchor.offset
             {
                 self.charge_replacement(charge)?;
-                *pending.get_mut(next.index).ok_or(INVALID)? = Some(patch);
+                *pending.get_mut(next.index).ok_or(INVALID)? = Some((ordinal, patch));
             }
         }
         if found != updates.len() {
@@ -214,7 +153,7 @@ impl Edit {
         let mut groups = source.groups.iter().enumerate();
         for anchor in anchors {
             let index = anchor.index;
-            let Some(patch) = *pending.get(index).ok_or(INVALID)? else {
+            let Some((ordinal, patch)) = *pending.get(index).ok_or(INVALID)? else {
                 continue;
             };
             let (g, group) = groups
@@ -230,6 +169,7 @@ impl Edit {
                 nested.get(..end).ok_or(INVALID)?,
                 pictures.get(index).ok_or(INVALID)?,
                 patch,
+                *controls.get(ordinal).ok_or(INVALID)?,
                 &mut out,
             )?;
         }
@@ -251,8 +191,8 @@ impl Edit {
             return Err(INVALID);
         }
         for ((old, new), patch) in pictures.iter().zip(next.pictures()).zip(pending) {
-            if let Some(patch) = patch {
-                let expected = geometry(old, patch)?;
+            if let Some((ordinal, patch)) = patch {
+                let expected = controls.get(ordinal).ok_or(INVALID)?;
                 if expected
                     .iter()
                     .zip(fields(new))
@@ -288,83 +228,12 @@ static WORDS: [&[u8]; 8] = [
     b"piccropb",
 ];
 
-fn fields(p: &Picture<'_>) -> [Option<i32>; 8] {
-    let [l, t, r, b] = p.edges();
-    [
-        p.goal_width,
-        p.goal_height,
-        p.scale_x,
-        p.scale_y,
-        l,
-        t,
-        r,
-        b,
-    ]
-}
-
-// Resolve extents first, then project all affected crop percentages onto the
-// final unscaled rectangle, including explicitly repeated percentages.
-fn geometry(p: &Picture<'_>, patch: &PicturePatch) -> Result<[Option<i32>; 8], Error> {
-    let [old_w, old_h] = p.display_twips();
-    let [w, h] = patch.extent;
-    let w = w.filter(|v| Some(*v) != old_w);
-    let h = h.filter(|v| Some(*v) != old_h);
-    if w.is_some_and(|v| v <= 0) || h.is_some_and(|v| v <= 0) {
-        return Err(INVALID);
-    }
-    let old_raster = raster::twips(p.data());
-    let [old_w, old_h] = old_raster.map_or_else(|| p.goals(), |sizes| sizes.map(Some));
-    let [gw, gh] = p.goals();
-    let replacement = patch.data.as_deref().map_or(old_raster, raster::twips);
-    let [new_w, new_h] = replacement.map_or([w.or(gw), h.or(gh)], |sizes| sizes.map(Some));
-    let dx = new_w.filter(|v| Some(*v) != old_w);
-    let dy = new_h.filter(|v| Some(*v) != old_h);
-    let [cl, ct, cr, cb] = patch.crop;
-    let [l, t, r, b] = p.edges();
-    let edge = |old: Option<i32>,
-                percent: Option<i32>,
-                goal: Option<i32>,
-                new: Option<i32>|
-     -> Result<Option<i32>, Error> {
-        let old = old.unwrap_or(0);
-        let value = if let Some(percent) = percent {
-            if new.is_none()
-                && (old == 0 && percent == 0
-                    || goal.and_then(|g| ratio(old, 100_000, g)) == Some(percent))
-            {
-                return Ok(None);
-            }
-            let n = ratio(percent, new.or(goal).ok_or(INVALID)?, 100_000).ok_or(INVALID)?;
-            if (new.is_none() && n == old) || (n == 0 && percent != 0) {
-                return Err(INVALID);
-            }
-            n
-        } else if let Some(size) = new
-            && old != 0
-        {
-            ratio(old, size, goal.ok_or(INVALID)?).ok_or(INVALID)?
-        } else {
-            return Ok(None);
-        };
-        Ok((value != old).then_some(value))
-    };
-    Ok([
-        w,
-        h,
-        w.and(p.scale_x).map(|_| 100),
-        h.and(p.scale_y).map(|_| 100),
-        edge(l, cl, old_w, dx)?,
-        edge(t, ct, old_h, dy)?,
-        edge(r, cr, old_w, dx)?,
-        edge(b, cb, old_h, dy)?,
-    ])
-}
-
 fn splice_picture(
     source: &Source<'_>,
     groups: &[Group],
     picture: &Picture<'_>,
     patch: &PicturePatch,
+    mut changes: Controls,
     out: &mut Splices,
 ) -> Result<(), Error> {
     use std::io::Write as _;
@@ -423,7 +292,11 @@ fn splice_picture(
             out.push((uid.range.clone(), Vec::new()));
         }
     }
-    let mut changes = geometry(picture, patch)?;
+    for (new, old) in changes.iter_mut().zip(fields(picture)) {
+        if *new == old {
+            *new = None;
+        }
+    }
     let mut depth = 0usize;
     let mut replaced = false;
     let range = root.open + 2..root.close;

@@ -35,19 +35,15 @@ fn word_pair_is_one_picture_and_updates_both_copies() {
     let next = commit.file();
     assert_eq!(property(next, "width"), "5.08cm");
     assert_eq!(property(next, "height"), "5.08cm");
-    assert_eq!(property(next, "crop"), "10,20,5,0");
+    assert_crop(next, [10., 20., 5., 0.]);
     assert_eq!(property(next, "alt"), alt);
     let bytes = next.to_bytes().unwrap();
     let rtf = std::str::from_utf8(&bytes).unwrap();
-    for control in [
-        r"\picscalex100",
-        r"\piccropl288",
-        r"\piccropr144",
-        r"\piccropt576",
-        r"\pichgoal2880",
-        r"\sn wzDescription",
-    ] {
-        assert_eq!(rtf.matches(control).count(), 2, "{control}");
+    assert_eq!(rtf.matches(r"\sn wzDescription").count(), 2);
+    let package = litchi_rtf::Package::from_bytes(&bytes).unwrap();
+    for copy in &package.pictures()[..2] {
+        assert_eq!(copy.display_twips(), [Some(2880), Some(2880)]);
+        assert_eq!(copy.crop, package.pictures()[0].crop);
     }
     assert!(rtf.ends_with(r"B{\pict\pngblip\picwgoal30 00}\par}"));
     assert!(rtf.contains(r"{\sp{\sn wzName}{\sv name}}"));
@@ -76,7 +72,7 @@ fn resolve_equal_edges_against_the_final_extent_in_both_orders() {
     let equal = file
         .set(
             FIRST,
-            wire_props! {"width"=>"2.54cm","crop"=>"10,0,0,0","alt"=>"old"},
+            wire_props! {"width"=>property(&file,"width"),"crop"=>"10,0,0,0","alt"=>"old"},
         )
         .unwrap();
     assert_eq!(equal.to_bytes().unwrap(), PAIR.as_bytes());
@@ -90,7 +86,7 @@ fn resolve_equal_edges_against_the_final_extent_in_both_orders() {
         assert_eq!(
             String::from_utf8(next.to_bytes().unwrap())
                 .unwrap()
-                .matches(r"\piccropl432")
+                .matches(r"\piccropl960")
                 .count(),
             2
         );
@@ -115,8 +111,8 @@ fn binary_data_and_nested_groups_stay_verbatim() {
     bytes.extend_from_slice(br"}}Y\par}");
     let file = open_bytes(bytes.clone()).unwrap();
     let result = file.set(FIRST, wire_props! {"width"=>"2in"}).unwrap();
-    let start = bytes.windows(4).position(|s| s == b"1440").unwrap();
-    bytes[start..start + 4].copy_from_slice(b"2880");
+    let start = bytes.windows(5).position(|s| s == br"\pict").unwrap() + 5;
+    bytes.splice(start..start, br"\picscalex200 ".iter().copied());
     assert_eq!(result.to_bytes().unwrap(), bytes);
 }
 
@@ -170,46 +166,157 @@ fn selection_compares_each_picture_and_preserves_untouched_targets() {
     let all = Query::parse("picture")
         .unwrap()
         .with_scope(Scope::Path(Box::new(Path::parse("/").unwrap())));
-    let result = file.set(all, wire_props! {"width"=>"1in"}).unwrap();
+    let result = file
+        .set(all, wire_props! {"width"=>property(&file,"width")})
+        .unwrap();
     assert_eq!(
         String::from_utf8(result.to_bytes().unwrap()).unwrap(),
-        PAIR.replace("picwgoal30 ", "picwgoal1440 ")
+        PAIR.replace(r"\pict\pngblip", r"\pict\picscalex4320 \pngblip")
     );
 }
 
+fn assert_crop(file: &File, expected: [f64; 4]) {
+    let crop = property(file, "crop");
+    for (part, n) in crop.split(',').zip(expected) {
+        assert!((part.parse::<f64>().unwrap() - n).abs() < 0.05, "{crop}");
+    }
+}
+
 #[test]
-fn word_crop_uses_the_source_image_even_after_resizing() {
+fn word_crop_uses_the_unscaled_goal_even_after_resizing() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../test-data/microsoft-office/word/word-visual-objects.rtf"
     );
     let file = open_bytes(std::fs::read(path).unwrap()).unwrap();
     let picture = "/body/p[3]/picture[1]";
-    let edited = file
-        .set(
-            picture,
-            wire_props! {"width"=>"2in","height"=>"1.5in","crop"=>"10,5,10,5"},
-        )
-        .unwrap();
-    let bytes = edited.to_bytes().unwrap();
-    // The 1024 by 768 JPEG has no specified density. Its displayed
-    // width changes, but each copy still crops 10% of the source width.
-    for control in [br"\piccropl1536".as_slice(), br"\piccropt576"] {
-        assert_eq!(
-            bytes
-                .windows(control.len())
-                .filter(|w| *w == control)
-                .count(),
-            2
-        );
+    for props in [
+        wire_props! {"crop"=>"10,0,10,0","width"=>"2in"},
+        wire_props! {"width"=>"2in","crop"=>"10,0,10,0"},
+    ] {
+        let edited = file.set(picture, props).unwrap();
+        let bytes = edited.to_bytes().unwrap();
+        let package = litchi_rtf::Package::from_bytes(&bytes).unwrap();
+        for pic in &package.pictures()[..2] {
+            let width = pic.goal_width.unwrap();
+            let edge = (width + 5) / 10;
+            assert_eq!(pic.crop.left, Some(edge));
+            assert_eq!(pic.crop.right, Some(edge));
+            assert_eq!((width - 2 * edge) * pic.scale_x.unwrap_or(100) / 100, 2880);
+        }
     }
+    let cropped = file.set(picture, wire_props! {"cropLeft"=>10}).unwrap();
+    let package = litchi_rtf::Package::from_bytes(&cropped.to_bytes().unwrap()).unwrap();
+    let pic = &package.pictures()[0];
+    assert_eq!(pic.display_twips()[0], Some(4300));
+    assert_eq!(pic.crop.left, Some((pic.goal_width.unwrap() + 5) / 10));
+    assert_ne!(pic.scale_x.unwrap_or(100), 100);
+}
+
+#[test]
+fn word_negative_crops_extend_the_drawn_image_to_match_the_docx_twin() {
+    use std::io::Read;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/microsoft-office/word");
+    let mut twin =
+        zip::ZipArchive::new(std::fs::File::open(root.join("word-vector-diagram.docx")).unwrap())
+            .unwrap();
+    let mut xml = String::new();
+    twin.by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    assert!(xml.contains(r#"<wp:extent cx="5486400" cy="3200400""#));
+    let file = open_bytes(std::fs::read(root.join("word-vector-diagram.rtf")).unwrap()).unwrap();
+    let target = "/body/p[7]/picture[1]";
+    let prop = |name: &str| {
+        file.get(target)
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .find(|p| p.key() == name)
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(prop("crop"), "0,-126.735,0,-128.163");
+    let original = file.to_bytes().unwrap();
     assert_eq!(
-        bytes,
-        edited
-            .set(picture, wire_props! {"crop"=>"10,5,10,5"})
-            .unwrap()
-            .to_bytes()
-            .unwrap()
+        file.set(
+            target,
+            wire_props! {"height"=>prop("height"),"crop"=>prop("crop")}
+        )
+        .unwrap()
+        .to_bytes()
+        .unwrap(),
+        original
+    );
+    let native = litchi_rtf::Package::from_bytes(&original).unwrap();
+    let (i, _) = native.inline_pictures_from(0, 0).nth(1).unwrap();
+    for copy in &native.pictures()[i..i + 2] {
+        // Word rounded the two RTF scale factors to 96% and 97%.
+        let height = (1470 + 1863 + 1884) * copy.scale_y.unwrap() / 100;
+        assert_eq!(copy.display_twips()[1], Some(height));
+        assert!(height.abs_diff(3_200_400 / 635) < 53);
+    }
+    let resized = file.set(target, wire_props! {"height"=>"3in"}).unwrap();
+    let native = litchi_rtf::Package::from_bytes(&resized.to_bytes().unwrap()).unwrap();
+    for copy in &native.pictures()[i..i + 2] {
+        assert_eq!(copy.display_twips()[1], Some(4320));
+        assert_eq!(copy.crop, native.pictures()[i].crop);
+    }
+    file.set(target, wire_props! {"crop"=>10}).unwrap();
+}
+
+#[test]
+fn png_density_cannot_change_goal_based_crop_or_drawn_width() {
+    // A PNG header with a pHYs chunk and a 1440-twip RTF goal.
+    let mut png =
+        b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x02X\0\0\x01,\x08\x02\0\0\0\0\0\0\0\0\0\0\x09pHYs"
+            .to_vec();
+    for density in [2835_u32, 5669, 5906, 11811] {
+        let start = png.len();
+        png.extend(density.to_be_bytes().repeat(2));
+        png.extend([1, 0, 0, 0, 0]);
+        let payload = png.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let raw = format!(
+            r"{{\rtf1\ansi\pard X{{\pict\picscalex50\picwgoal1440\pichgoal1440\pngblip {payload}}}\par}}"
+        );
+        let file = open_bytes(raw.into_bytes()).unwrap();
+        let result = file.set(FIRST, wire_props! {"crop"=>"10,0,25,0"}).unwrap();
+        assert_eq!(property(&result, "width"), property(&file, "width"));
+        assert_eq!(property(&result, "crop"), "10,0,25,0");
+        let native = litchi_rtf::Package::from_bytes(&result.to_bytes().unwrap()).unwrap();
+        let pic = &native.pictures()[0];
+        assert_eq!(pic.goal_width, Some(1440));
+        assert_eq!(pic.crop.left, Some(144));
+        assert_eq!(pic.crop.right, Some(360));
+        assert_eq!(pic.scale_x, Some(77));
+        png.truncate(start);
+    }
+}
+
+#[test]
+fn repeating_a_rounded_crop_is_a_noop_and_does_not_block_alt_text() {
+    let file = open_bytes(
+        br"{\rtf1\ansi\pard X{\pict\picscalex50\picwgoal1440\pichgoal1440\pngblip 00}\par}"
+            .to_vec(),
+    )
+    .unwrap();
+    let first = file.set(FIRST, wire_props! {"cropLeft"=>"12.345"}).unwrap();
+    assert_ne!(property(&first, "crop"), "12.345,0,0,0");
+    let same = first
+        .set(FIRST, wire_props! {"cropLeft"=>"12.345"})
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), first.to_bytes().unwrap());
+    let updated = first
+        .set(FIRST, wire_props! {"cropLeft"=>"12.345","alt"=>"hi"})
+        .unwrap();
+    assert_eq!(property(&updated, "alt"), "hi");
+    assert_eq!(property(&updated, "crop"), property(&first, "crop"));
+    assert!(
+        file.set(FIRST, wire_props! {"cropLeft"=>60,"cropRight"=>60})
+            .is_err()
     );
 }
 
@@ -223,5 +330,5 @@ fn typed_crop_edges_use_percent_units() {
             props! {picture::CROP_LEFT => 12.5, picture::CROP_TOP => 5.0},
         )
         .unwrap();
-    assert_eq!(property(&edited, "crop"), "12.5,5,0,0");
+    assert_crop(&edited, [12.5, 5., 0., 0.]);
 }
