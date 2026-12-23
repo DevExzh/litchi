@@ -848,6 +848,12 @@
           "set": true,
           "get": true
         },
+        "gradient": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "line": {
           "type": "string",
           "add": true,

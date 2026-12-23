@@ -2433,6 +2433,9 @@ fn stage_plans(
     let package = file.editable_package_for_write_with_snapshot_limit(snapshot_budget)?;
     let mut edit = package.edit().map_err(native_edit_error)?;
     picture::stage(&mut edit, &plans, limits)?;
+    if plans.len() > 1 && spans.is_empty() && coalesce::stage_gradients(&mut edit, &plans)? {
+        return edit.commit().map_err(native_edit_error);
+    }
     for &(target, start, length, format) in spans {
         edit.set_text_style(target, None, start..start + length, &format)
             .map_err(native_edit_error)?;

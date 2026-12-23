@@ -1,5 +1,7 @@
 //! Shared units for direct OfficeArt properties on shapes, frames and cells.
 
+mod gradient;
+
 use crate::node::Value;
 use crate::value::{Color, ColorContext, Length, Scalar, Tokens};
 use crate::{Code, Error, Result};
@@ -336,6 +338,7 @@ pub(super) fn admit(changes: &mut Vec<Change>, key: &str, value: Option<Scalar<'
         ("keepAspect", crate::value::Scalar::Bool(b)) => LockAspect(b),
         ("autoFit", crate::value::Scalar::Token(t)) => FitShapeToText(t == "shape"),
         ("shadow", crate::value::Scalar::Text(s)) => shadow(changes, s)?,
+        ("gradient", crate::value::Scalar::Text(s)) => Gradient(gradient::parse(s)?),
         ("fill", crate::value::Scalar::Text(s)) => Fill(paint(s)?),
         ("line" | "color", crate::value::Scalar::Text(s)) => Line(paint(s)?),
         ("geometry", crate::value::Scalar::Text(s)) => {
@@ -427,6 +430,16 @@ pub(super) fn admit(changes: &mut Vec<Change>, key: &str, value: Option<Scalar<'
     push(changes, next)
 }
 fn push(changes: &mut Vec<Change>, change: Change) -> Result<()> {
+    if matches!(change, Change::Fill(_) | Change::Gradient(_))
+        && changes
+            .iter()
+            .any(|c| matches!(c, Change::Fill(_) | Change::Gradient(_)))
+    {
+        return Err(Error::new(
+            Code::InvalidArgument,
+            "set either fill or gradient",
+        ));
+    }
     if let Change::Scalar(id, _) = change
         && changes
             .iter()
@@ -446,6 +459,9 @@ pub(super) fn read(
     defaults: &litchi_ppt::slide_order::DrawingDefaults,
 ) -> Vec<(&'static str, Value<'static>)> {
     let mut values = Vec::new();
+    if let Some(shade) = litchi_ppt::slide_order::LinearGradient::read(props, defaults) {
+        values.push(("gradient", Value::Text(gradient::format(shade).into())));
+    }
     for (key, id, unit) in PROPERTIES {
         let Some(n) = props.get_int(*id).or_else(|| defaults.scalar(*id)) else {
             continue;
