@@ -464,6 +464,11 @@ impl<'a> Source<'a> {
     allow(dead_code, reason = "constructed by the format adapters")
 )]
 impl<'a> Format<'a> {
+    #[cfg(feature = "xlsx")]
+    pub(crate) fn implicit_xlsx_fit(&self) -> bool {
+        matches!(&self.source, Source::Xlsx(crate::format::xlsx::Props::Sheet { settings, .. }) if settings.implicit_fit())
+    }
+
     #[cfg(feature = "pptx")]
     pub(crate) fn for_pptx_dump(mut self, element: ElementKind, omitted: &mut bool) -> Self {
         if let Source::Pptx(props) = &mut self.source {

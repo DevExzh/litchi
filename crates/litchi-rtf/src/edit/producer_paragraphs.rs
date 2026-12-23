@@ -38,12 +38,18 @@
 //! table row; every section must read back with its properties and headers
 //! unchanged.
 
+pub(super) mod appearance;
+mod control_names;
+mod controls;
+mod insert;
+mod scope;
+pub(super) mod style;
 use std::borrow::Cow;
 use std::ops::Range;
 
 use bumpalo::Bump;
 
-use super::paragraph_format::{layout_controls, paragraph_start};
+use super::paragraph_format::layout_controls;
 use super::{Commit, Error, Operation, Package, semantic_changes};
 use crate::lexer::{ControlWord, Lexer, Token};
 
@@ -128,6 +134,7 @@ enum Slot<'a> {
     New(&'a str),
     /// A source paragraph that reads back with the given paragraph format.
     Reformatted(usize, &'a crate::types::Paragraph),
+    Styled(usize, &'a crate::types::Paragraph, &'a style::Characters),
 }
 
 fn paragraph_segments(source: &Package) -> Result<(Cow<'_, [u8]>, Segments), Error> {
@@ -165,98 +172,6 @@ fn paragraph_segments(source: &Package) -> Result<(Cow<'_, [u8]>, Segments), Err
         ));
     }
     Ok((source_bytes, cut))
-}
-
-impl super::Edit {
-    /// Insert a formatted body paragraph as one source-bound edit.
-    ///
-    /// The new paragraph starts with default paragraph and character formatting.
-    /// An empty paragraph can have layout but has no run to format.
-    ///
-    /// # Errors
-    /// Returns an error for conflicting staged work, invalid input or limits,
-    /// or if the source boundary or the resulting formatting cannot be verified.
-    pub fn commit_formatted_paragraph(
-        mut self,
-        position: litchi_core::Position,
-        text: &str,
-        alignment: Option<crate::Alignment>,
-        layout: super::ParagraphLayoutPatch,
-        run: super::RunFormatPatch,
-    ) -> Result<Commit, Error> {
-        if !self.marks.is_empty() {
-            return Err(Error::unsupported_operation(
-                "formatted paragraph insertion requires a fresh edit",
-            ));
-        }
-        self.insert_paragraph(position, text)?;
-        let run = run.resolved(&crate::types::Formatting::default());
-        let source = self.source;
-        super::ensure_changed_publication_allowed(&source)?;
-        let index = position.get();
-        let count = source.paragraph_count();
-        let (bytes, offset, terminate) = if count == 0 {
-            let bytes = source.source_bytes().ok_or(Error::unsupported_operation(
-                "snapshot has no exact RTF source",
-            ))?;
-            let span =
-                super::ordinary_paragraph_body_source_span(bytes, source.text(), source.options())?;
-            (Cow::Borrowed(bytes), span.start, false)
-        } else {
-            let (bytes, cut) = paragraph_segments(&source)?;
-            match cut.ranges.get(index) {
-                Some(range) => (bytes, range.start, false),
-                None => (
-                    bytes,
-                    cut.blocks
-                        .last()
-                        .ok_or(Error::unsupported_source("missing final block"))?
-                        .range
-                        .end,
-                    cut.unterminated_last,
-                ),
-            }
-        };
-
-        // RTF 1.9.1, Paragraph Formatting Properties. Scope both resets
-        // and the paragraph mark so the following block inherits its old state.
-        let mut group = super::BoundedVec::new(source.limits().max_input_bytes());
-        if terminate {
-            group.append(br"\par")?;
-        }
-        let after = paragraph_start(&mut group, &source, alignment, layout)?;
-        // Keep the paragraph mark outside the run. In particular, a
-        // superscript mark makes Writer apply the preceding alignment.
-        group.append(b"{")?;
-        group.append(&super::encoded_run_format_controls(run, source.limits())?)?;
-        super::Writer::new(&mut group)
-            .write_text(text)
-            .map_err(|error| group.map_io_error(error))?;
-        group.append(br"}\par}")?;
-        let output = super::splice_body(&bytes, offset..offset, &group.bytes, source.limits())?;
-        let snapshot = Package::from_bytes_with_options(&output, source.options())?;
-        let mut order: Vec<_> = (0..count).map(Slot::Source).collect();
-        order.insert(index, Slot::New(text));
-        verify(&source, &snapshot, &order, None)?;
-        let inserted = snapshot
-            .body()
-            .paragraphs()
-            .nth(index)
-            .ok_or(Error::unsupported_source("missing inserted paragraph"))?;
-        if inserted.format().layout() != after
-            || alignment.is_some_and(|a| a != inserted.format().alignment())
-            || (!run.is_empty() && inserted.runs().next().is_none())
-            || inserted
-                .runs()
-                .any(|r| super::RunFormatPatch::from_format(r.format().raw(), run) != run)
-        {
-            return Err(Error::unsupported_source(
-                "inserted paragraph formatting did not survive readback",
-            ));
-        }
-        let delta = semantic_changes(&self.operations, &[]);
-        Ok(Commit::new(source, snapshot, 1, delta))
-    }
 }
 
 /// Publishes one paragraph insertion, removal, move or swap on a producer
@@ -586,7 +501,7 @@ pub(super) enum Property {
 impl Property {
     /// The control words that set the property. `\qnatural` is Cocoa's
     /// natural alignment, which Apple readers apply when it comes last.
-    fn names(self) -> &'static [&'static [u8]] {
+    pub(super) fn names(self) -> &'static [&'static [u8]] {
         match self {
             Self::Alignment => &[b"ql", b"qc", b"qr", b"qj", b"qd", b"qt", b"qk", b"qnatural"],
             Self::SpaceBefore => &[b"sb"],
@@ -2440,6 +2355,15 @@ fn segments_with(source: &Package, input: &str, inner_boundaries: bool) -> Resul
     let mut lexer = Lexer::new_with_limits(input, &arena, source.limits())
         .for_document(source.options().leniency_value());
     let (tokens, spans) = lexer.tokenize_with_spans()?;
+    segment_tokens(input, inner_boundaries, &tokens, &spans)
+}
+
+fn segment_tokens(
+    input: &str,
+    inner_boundaries: bool,
+    tokens: &[Token<'_>],
+    spans: &[Range<usize>],
+) -> Result<Segments, Error> {
     let bytes = input.as_bytes();
     let mut depth = 0_usize;
     let mut boundaries = Vec::new();
@@ -2463,7 +2387,7 @@ fn segments_with(source: &Package, input: &str, inner_boundaries: bool) -> Resul
     // Where the paragraph a `\par` inside a formatting group ended would
     // end if the group continues; see `inner_boundaries`.
     let mut pending_boundary = 0usize;
-    for (token, span) in tokens.iter().zip(&spans) {
+    for (token, span) in tokens.iter().zip(spans) {
         if state == RootState::Section {
             match token {
                 Token::Control(control) if depth == 1 && !matches!(control, ControlWord::Pard) => {
@@ -2936,49 +2860,7 @@ fn control_name(raw: &[u8]) -> &[u8] {
 /// paragraph formatting) rather than producing text or a break.
 fn sets_state(raw: &[u8]) -> bool {
     let word = control_name(raw);
-    !word.is_empty()
-        && !matches!(
-            word,
-            b"par"
-                | b"line"
-                | b"lbr"
-                | b"tab"
-                | b"u"
-                | b"bin"
-                | b"page"
-                | b"column"
-                | b"sect"
-                | b"cell"
-                | b"row"
-                | b"nestcell"
-                | b"nestrow"
-                | b"emdash"
-                | b"endash"
-                | b"emspace"
-                | b"enspace"
-                | b"qmspace"
-                | b"bullet"
-                | b"lquote"
-                | b"rquote"
-                | b"ldblquote"
-                | b"rdblquote"
-                | b"zwj"
-                | b"zwnj"
-                | b"zwbo"
-                | b"zwnbo"
-                | b"ltrmark"
-                | b"rtlmark"
-                | b"chdate"
-                | b"chdpl"
-                | b"chdpa"
-                | b"chtime"
-                | b"chpgn"
-                | b"sectnum"
-                | b"chftn"
-                | b"chatn"
-                | b"chftnsep"
-                | b"chftnsepc"
-        )
+    !word.is_empty() && !control_names::produces_content(word)
 }
 
 /// The end of a paragraph boundary whose `\par` (or closing brace) ends at
@@ -3004,67 +2886,7 @@ fn boundary_end(input: &str, end: usize) -> usize {
 /// another story or to no story.
 pub(super) fn opens_destination(after: &[u8]) -> bool {
     let after = after.trim_ascii_start();
-    let Some(rest) = after.strip_prefix(b"\\") else {
-        return false;
-    };
-    if rest.starts_with(b"*") {
-        return true;
-    }
-    let word: Vec<u8> = rest
-        .iter()
-        .take_while(|byte| byte.is_ascii_alphabetic())
-        .copied()
-        .collect();
-    matches!(
-        word.as_slice(),
-        b"header"
-            | b"headerl"
-            | b"headerr"
-            | b"headerf"
-            | b"footer"
-            | b"footerl"
-            | b"footerr"
-            | b"footerf"
-            | b"footnote"
-            | b"annotation"
-            | b"atnid"
-            | b"pict"
-            | b"object"
-            | b"shp"
-            | b"shpgrp"
-            | b"shptxt"
-            | b"field"
-            | b"fldinst"
-            | b"fldrslt"
-            | b"info"
-            | b"fonttbl"
-            | b"colortbl"
-            | b"stylesheet"
-            | b"listtable"
-            | b"listoverridetable"
-            | b"revtbl"
-            | b"nonshppict"
-            | b"shppict"
-            | b"txe"
-            | b"xe"
-            | b"tc"
-            | b"bkmkstart"
-            | b"bkmkend"
-            | b"do"
-            | b"result"
-            | b"mmathPr"
-            | b"rsidtbl"
-            | b"pgdsctbl"
-            | b"filetbl"
-            | b"latentstyles"
-            | b"themedata"
-            | b"colorschememapping"
-            | b"datastore"
-            | b"xmlnstbl"
-            | b"wgrffmtfilter"
-            | b"defchp"
-            | b"defpap"
-    )
+    after.starts_with(br"\*") || control_names::destination(control_name(after))
 }
 
 /// Whether the source between the last `\par` and the root's closing brace
@@ -3301,7 +3123,7 @@ fn verify_with_copies(
                 }
                 continue;
             },
-            Slot::Source(index) | Slot::Reformatted(index, _) => index,
+            Slot::Source(index) | Slot::Reformatted(index, _) | Slot::Styled(index, _, _) => index,
         };
         let expected = expected.get(*index).ok_or(Error::unsupported_source(
             "paragraph order is outside the source",
@@ -3312,7 +3134,7 @@ fn verify_with_copies(
             ));
         }
         let expected_format = match slot {
-            Slot::Reformatted(_, format) => **format,
+            Slot::Reformatted(_, format) | Slot::Styled(_, format, _) => **format,
             _ => *expected.format().raw(),
         };
         if *observed.format().raw() != expected_format {
@@ -3325,8 +3147,13 @@ fn verify_with_copies(
         loop {
             match (left.next(), right.next()) {
                 (Some(left), Some(right))
-                    if left.text() == right.text()
-                        && left.format().raw() == right.format().raw() => {},
+                    if left.text() == right.text() && {
+                        let mut required = *right.format().raw();
+                        if let Slot::Styled(_, _, patch) = slot {
+                            patch.for_text(&required).apply_to(&mut required);
+                        }
+                        *left.format().raw() == required
+                    } => {},
                 (None, None) => break,
                 _ => {
                     return Err(Error::unsupported_source(
