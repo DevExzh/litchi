@@ -224,6 +224,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
     #[cfg(feature = "xls")]
     if adapter == Adapter::Xls {
         return match canonical {
+            "workbook" => XLS_WORKBOOK_ALIASES,
             "chart" => XLS_CHART_ALIASES,
             "picture" => XLS_PICTURE_ALIASES,
             "cell" => XLS_CELL_ALIASES,
@@ -251,6 +252,9 @@ static XLSB_WORKBOOK_ALIASES: &[PropAlias] = &crate::format::xlsb::WORKBOOK_TABL
 const XLSB_CELL_ALIASES: &[PropAlias] = &crate::format::xlsb::CELL_WRITE_TABLE.prop_aliases();
 #[cfg(feature = "xls")]
 static XLS_PICTURE_ALIASES: &[PropAlias] = &crate::format::xls::PICTURE_TABLE.prop_aliases();
+#[cfg(feature = "xls")]
+static XLS_WORKBOOK_ALIASES: &[PropAlias] =
+    &crate::format::xls::WORKBOOK_WRITE_TABLE.prop_aliases();
 #[cfg(feature = "xls")]
 static XLS_CHART_ALIASES: &[PropAlias] = &crate::format::xls::CHART_TABLE.prop_aliases();
 #[cfg(feature = "xls")]

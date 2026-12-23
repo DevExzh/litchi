@@ -2,8 +2,8 @@
 
 use super::{
     Access, BOOL, GapSpec, INT, NUMBER, PropSpec, SCALAR, TEXT, Table, Value, alias, anchor_mode,
-    clearable, effect_gap, entry, flip, geometry, int, owned, read, rotation, sf, text, write_only,
-    xls_gap,
+    clearable, effect_gap, entry, flip, geometry, int, owned, read, rotation, sf, text,
+    unsupported_effect, write_only, xls_gap,
 };
 
 static PICTURE_TITLE_GAP: GapSpec = xls_gap(
@@ -27,9 +27,9 @@ const fn picture_effect(key: &'static str) -> GapSpec {
 }
 
 static PICTURE_SHADOW_GAP: GapSpec = picture_effect("shadow");
-static PICTURE_GLOW_GAP: GapSpec = picture_effect("glow");
-static PICTURE_REFLECTION_GAP: GapSpec = picture_effect("reflection");
-static PICTURE_SOFT_EDGE_GAP: GapSpec = picture_effect("softEdge");
+static PICTURE_GLOW_GAP: GapSpec = unsupported_effect("picture", "glow");
+static PICTURE_REFLECTION_GAP: GapSpec = unsupported_effect("picture", "reflection");
+static PICTURE_SOFT_EDGE_GAP: GapSpec = unsupported_effect("picture", "softEdge");
 
 /// Picture keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

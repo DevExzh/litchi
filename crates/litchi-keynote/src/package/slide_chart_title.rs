@@ -15,6 +15,11 @@ use litchi_iwa_archive::{
     SourceCatalog,
     package::{EntryEdit, ExactArtifacts},
 };
+use litchi_iwa_codecs::chart::title::{
+    ChartTitleWrite, DecodeError as ChartTitleDecodeError, DecodeLimit as ChartTitleDecodeLimit,
+    DecodeOptions, WireResourceLimit as ChartTitleWireResourceLimit, decode_visible_chart_title,
+    rewrite_chart_title as rewrite_chart_title_payload,
+};
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes, encode_varint_into,
     varint::encoded_len,
@@ -23,11 +28,6 @@ use litchi_iwa_common::{
 use litchi_iwa_core::{
     Archive, ArchiveObject, ArchiveReferenceKind, ArchiveReferenceOccurrence,
     ArchiveReferenceScope, RawMessage, SnappyStream,
-};
-use litchi_iwa_protos::keynote_chart_title_codec::{
-    ChartTitleWrite, DecodeError as ChartTitleDecodeError, DecodeLimit as ChartTitleDecodeLimit,
-    DecodeOptions, WireResourceLimit as ChartTitleWireResourceLimit, decode_visible_chart_title,
-    rewrite_chart_title as rewrite_chart_title_payload,
 };
 use thiserror::Error as ThisError;
 
@@ -1786,7 +1786,7 @@ impl ChartGraphScanBudget {
 
     pub(super) fn charge_chart_metadata_report(
         &mut self,
-        report: litchi_iwa_protos::chart_metadata_codec::DecodeReport,
+        report: litchi_iwa_codecs::chart::metadata::DecodeReport,
     ) -> Result<(), Error> {
         let amount = report
             .source_bytes()

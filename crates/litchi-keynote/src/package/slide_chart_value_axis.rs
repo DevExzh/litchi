@@ -14,15 +14,15 @@ use litchi_iwa_archive::{
     SourceCatalog,
     package::{EntryEdit, ExactArtifacts},
 };
+use litchi_iwa_codecs::chart::axis_value_settings::{
+    DecodeError as CodecError, DecodeLimit as CodecLimit, DecodeOptions as CodecOptions,
+    DecodeReport as CodecReport, RewriteExecutionRequirements as CodecRequirements,
+    decode_axis_value_settings_with_report, prepare_axis_value_settings_rewrite,
+};
 use litchi_iwa_common::{WireLimits, encode_varint_into, varint::encoded_len, wire::WireField};
 use litchi_iwa_core::{
     Archive, ArchiveInfo, ArchiveObject, FieldInfo, FieldPath, MessageInfo, RawMessage,
     SnappyLimits, SnappyStream,
-};
-use litchi_iwa_protos::keynote_chart_axis_value_settings_codec::{
-    DecodeError as CodecError, DecodeLimit as CodecLimit, DecodeOptions as CodecOptions,
-    DecodeReport as CodecReport, RewriteExecutionRequirements as CodecRequirements,
-    decode_axis_value_settings_with_report, prepare_axis_value_settings_rewrite,
 };
 use litchi_iwa_style::value_axis;
 use thiserror::Error as ThisError;

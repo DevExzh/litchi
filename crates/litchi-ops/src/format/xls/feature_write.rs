@@ -198,6 +198,7 @@ macro_rules! publish {
 #[path = "name_write.rs"]
 mod name_write;
 pub(super) mod picture;
+pub(crate) mod workbook;
 
 // ---------------------------------------------------------------------------
 // Property admission
@@ -498,35 +499,6 @@ impl Xls {
     ) -> Result<WriteCommit> {
         let (commit, ()) = publish!(self, limits, |edit| {
             edit.set_cell_appearance(targets, change).map_err(native)?;
-        });
-        Ok(commit)
-    }
-
-    pub(super) fn set_workbook(
-        &self,
-        props: &Props<'_>,
-        limits: &SemanticLimits,
-    ) -> Result<WriteCommit> {
-        use super::spec::{WORKBOOK_WRITE_TABLE, WorkbookKey::Date1904};
-
-        let admitted = admit(&WORKBOOK_WRITE_TABLE, Operation::Set, props)?;
-        if !admitted.iter().any(|(key, _, _)| *key == Date1904) {
-            return self.set_metadata(props, limits);
-        }
-        let [(Date1904, _, Arg::Bool(enabled))] = admitted.as_slice() else {
-            return Err(error(
-                Code::InvalidArgument,
-                "set workbook metadata separately from the XLS date system",
-            ));
-        };
-        if limits.max_staged_bytes() < 1 {
-            return Err(error(
-                Code::LimitExceeded,
-                "the date system exceeds the staging budget",
-            ));
-        }
-        let (commit, ()) = publish!(self, limits, |edit| {
-            edit.set_date_1904(*enabled).map_err(native)?;
         });
         Ok(commit)
     }

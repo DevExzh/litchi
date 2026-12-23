@@ -634,6 +634,15 @@ const fn effect_gap(element: &'static str, key: &'static str) -> GapSpec {
     )
 }
 
+const fn unsupported_effect(element: &'static str, key: &'static str) -> GapSpec {
+    xls_gap(
+        element,
+        key,
+        "wontfix (format)",
+        "BIFF8 drawings cannot store glow, reflection or soft edges",
+    )
+}
+
 const fn text_gap(key: &'static str) -> GapSpec {
     xls_gap(
         "shape",
@@ -645,9 +654,9 @@ const fn text_gap(key: &'static str) -> GapSpec {
 
 static SHAPE_GRADIENT_GAP: GapSpec = effect_gap("shape", "gradientFill");
 static SHAPE_SHADOW_GAP: GapSpec = effect_gap("shape", "shadow");
-static SHAPE_GLOW_GAP: GapSpec = effect_gap("shape", "glow");
-static SHAPE_REFLECTION_GAP: GapSpec = effect_gap("shape", "reflection");
-static SHAPE_SOFT_EDGE_GAP: GapSpec = effect_gap("shape", "softEdge");
+static SHAPE_GLOW_GAP: GapSpec = unsupported_effect("shape", "glow");
+static SHAPE_REFLECTION_GAP: GapSpec = unsupported_effect("shape", "reflection");
+static SHAPE_SOFT_EDGE_GAP: GapSpec = unsupported_effect("shape", "softEdge");
 static SHAPE_FONT_GAP: GapSpec = text_gap("font");
 static SHAPE_SIZE_GAP: GapSpec = text_gap("size");
 static SHAPE_BOLD_GAP: GapSpec = text_gap("bold");

@@ -223,6 +223,82 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "activeTab": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "extended.manager": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "extended.company": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "calc.mode": {
+          "type": "enum",
+          "values": [
+            "auto",
+            "manual",
+            "autoExceptTables"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "calc.iterate": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "calc.iterateCount": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "calc.iterateDelta": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "calc.fullPrecision": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "workbook.showObjects": {
+          "type": "enum",
+          "values": [
+            "all",
+            "placeholders",
+            "none"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "workbook.lockStructure": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "workbook.lockWindows": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
         }
       }
     },
@@ -3101,14 +3177,6 @@
       "code": "unsupported_capability",
       "followUp": "not supported yet",
       "reason": "text, outline and cell statistics cover ordinary worksheets; chart and macro payloads remain unprojected"
-    },
-    {
-      "subject": "property",
-      "element": "workbook",
-      "key": "activeTab",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the legacy XLS Package read bridge does not project the workbook window selection"
     },
     {
       "subject": "property",

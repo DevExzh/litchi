@@ -15,10 +15,10 @@ use std::sync::Arc;
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::{OwnedExactArtifacts, SharedBytes};
+use litchi_iwa_codecs::chart::data as codec;
 use litchi_iwa_common::chart::data::ChartData;
 use litchi_iwa_common::decode_varint_from_bytes;
 use litchi_iwa_common::varint::encoded_len;
-use litchi_iwa_protos::chart_data_codec as codec;
 
 use super::Package;
 use super::chart_arrangement::{
