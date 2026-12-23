@@ -31,9 +31,10 @@ fn palette(file: &Rtf, color: Color) -> Result<u16> {
         })
 }
 
-static LINES: &[(&str, Line)] = &[
+pub(in crate::format::rtf) static LINES: &[(&str, Line)] = &[
     ("single", Line::Single),
     ("solid", Line::Single),
+    ("thin", Line::Single),
     ("none", Line::None),
     ("nil", Line::None),
     ("thick", Line::Thick),
@@ -47,35 +48,58 @@ static LINES: &[(&str, Line)] = &[
 ];
 
 /// OfficeCLI border size is in eighths of a point, spacing in points.
-fn border(file: &Rtf, text: &str) -> Result<Border> {
+pub(in crate::format::rtf) fn border(
+    file: &Rtf,
+    text: &str,
+    tables: Option<&mut super::RunTables>,
+) -> Result<Border> {
+    let invalid = || Error::new(Code::InvalidValue, "invalid RTF border value");
     let mut fields = text.split(';').map(str::trim);
     let name = fields.next().ok_or_else(invalid)?;
-    let mut b = Border::new(
-        LINES
-            .iter()
-            .find(|(key, _)| key.eq_ignore_ascii_case(name))
-            .ok_or_else(invalid)?
-            .1,
-    );
+    let style = LINES.iter().find(|(key, _)| super::name_eq(key, name));
+    let paragraph = tables.is_some();
+    // Check the numeric and color components even for a Word-only line.
+    let mut b = Border::new(style.map_or(Line::Single, |&(_, line)| line));
     let size = fields
         .next()
         .filter(|s| !s.is_empty())
-        .map_or(Ok(if b.style == Line::Thick { 12 } else { 4 }), |s| {
-            s.parse::<u16>()
+        .map_or(Some(if b.style == Line::Thick { 12 } else { 4 }), |s| {
+            if let Some(points) = s.strip_suffix("pt") {
+                let n = points.parse::<f64>().ok()? * 8.;
+                return (1.0..=30.0).contains(&n).then(|| n.round() as u16);
+            }
+            s.parse::<u16>().ok()
         })
-        .map_err(|_| invalid())?;
+        .ok_or_else(invalid)?;
     b.width = (i32::from(size) * 5 + 1) / 2;
     if let Some(s) = fields.next().filter(|s| !s.is_empty()) {
-        b.color_ref = palette(
-            file,
-            Color::parse(s, ColorContext::Word).map_err(|_| invalid())?,
-        )?;
+        let color = Color::parse(s, ColorContext::Word).map_err(|_| invalid())?;
+        b.color_ref = match tables {
+            Some(tables) => tables.color_index(super::super::paragraph::paint(color)?)?,
+            None => palette(file, color)?,
+        };
     }
     if let Some(s) = fields.next() {
         b.space = i32::from(s.parse::<u16>().map_err(|_| invalid())?) * 20;
     }
     if fields.next().is_some() || b.validate_table().is_err() {
         return Err(invalid());
+    }
+    if style.is_none() {
+        if !paragraph || size == 0 {
+            return Err(invalid());
+        }
+        const WORD_LINES: &str = "thinThickSmallGap thickThinSmallGap thinThickThinSmallGap thinThickMediumGap thickThinMediumGap thinThickThinMediumGap thinThickLargeGap thickThinLargeGap thinThickThinLargeGap doubleWave dashSmallGap dashDotStroked threeDEmboss threeDEngrave outset inset medium wavy wavyDouble wavyHeavy 3demboss 3dengrave";
+        return Err(
+            if WORD_LINES
+                .split_ascii_whitespace()
+                .any(|line| super::name_eq(line, name))
+            {
+                Error::new(Code::UnsupportedProperty, "unsupported RTF border style")
+            } else {
+                invalid()
+            },
+        );
     }
     Ok(b)
 }
@@ -199,7 +223,7 @@ fn assign(
         (Table(_), 8..=14, Text(s)) | (Cell(..), 15..=21, Text(s)) => {
             let table = matches!(target, Table(_));
             let edge = index - if table { 8 } else { 15 };
-            let b = border(file, s)?;
+            let b = border(file, s, None)?;
             if edge == 0 {
                 for slot in patch.borders.iter_mut().take(if table { 6 } else { 4 }) {
                     slot.get_or_insert(b);
