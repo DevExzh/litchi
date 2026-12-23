@@ -245,7 +245,8 @@ static XLSB_WORKBOOK_ALIASES: &[PropAlias] = &crate::format::xlsb::WORKBOOK_TABL
 #[cfg(feature = "xlsb")]
 const XLSB_CELL_ALIASES: &[PropAlias] = &crate::format::xlsb::CELL_WRITE_TABLE.prop_aliases();
 #[cfg(feature = "xls")]
-static XLS_WORKBOOK_ALIASES: &[PropAlias] = &crate::format::xls::WORKBOOK_WRITE_TABLE.prop_aliases();
+static XLS_WORKBOOK_ALIASES: &[PropAlias] =
+    &crate::format::xls::WORKBOOK_WRITE_TABLE.prop_aliases();
 #[cfg(feature = "xls")]
 static XLS_CHART_ALIASES: &[PropAlias] = &crate::format::xls::CHART_TABLE.prop_aliases();
 #[cfg(feature = "xls")]
