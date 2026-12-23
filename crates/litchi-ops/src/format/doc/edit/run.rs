@@ -650,6 +650,15 @@ impl super::Assignment {
 
 impl Format {
     pub(super) fn named_error(&self, error: Error, props: &crate::Props<'_>) -> Error {
+        match self {
+            Self::Character(_) | Self::HighAnsi(_) | Self::Ascii(_) | Self::ScriptFont(..) => {
+                self.shortcut_error(error, props)
+            },
+            _ => error,
+        }
+    }
+
+    fn shortcut_error(&self, error: Error, props: &crate::Props<'_>) -> Error {
         let Some(key) = self.run_only_key() else {
             return error;
         };
@@ -695,7 +704,8 @@ impl super::Assignment {
                 .is_some_and(|f| matches!(f, Format::Style(_)) && !f.holds(run, None, false));
             for format in &self.formats {
                 if switching || !format.matches_saved(doc.reader()?, run)? {
-                    self.stage_run(format, edit, span, run, props, false)?;
+                    self.stage_run(format, edit, span, run, props, false)
+                        .map_err(|error| format.shortcut_error(error, props))?;
                 }
             }
         }
