@@ -886,6 +886,10 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         // Other resources and stories (numbering, headers, notes,
         // comments) are not rebuilt; the created document has its own.
     }
+    #[cfg(feature = "odt")]
+    if format == FileFormat::Odt {
+        odt::document_properties(out, root, &blank)?;
+    }
     Ok(())
 }
 
@@ -1382,6 +1386,10 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
             },
             _ => out.skip(&child),
         }
+    }
+    #[cfg(feature = "odt")]
+    if runs == 1 && odt::single_text_run(paragraph) {
+        return Ok(());
     }
     if any && rebuilt != text(paragraph)? {
         // Text without a child node of its own (a field result, a content
