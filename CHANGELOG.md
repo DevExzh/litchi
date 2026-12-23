@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - Edit chart plot options in DOCX, PPTX, XLSX and XLSB, and position XLSX charts with cell ranges.
+- RTF edits can add fonts and colors, apply run effects and fills, and set paragraph spacing, hanging indents, outline levels and widow control. Dumps now replay fonts, colors and highlights. Paragraphs under a document-wide `\widowctrl` now report widow control, and DOCX and ODT exports keep it.
 - RTF users can format existing tables, rows and cells, including column widths, borders, Word-compatible cell padding and exact or minimum row heights.
 - `litchi markdown` now prints embedded pictures from PowerPoint, Excel, OpenDocument, RTF and iWork as `data:` URIs on standard output. With `--output`, the Markdown links to image files under `assets/`.
 - ODS and FODS users can edit whole-cell hyperlinks, tooltips and display text, merge ranges by cell address, and unmerge them from their anchor cells. Dumps omit links and merges with one warning per sheet.
@@ -20,6 +21,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - RTF users can select document fonts, colors and highlights for runs and new paragraphs. When a style’s character formatting changes, existing text keeps its own formatting.
 - Binary PowerPoint users can name slides, edit solid master backgrounds, add unattached connectors and read connector endpoints, picture IDs and embedded theme fonts. The `/theme` read now reports values shared across slide masters and overriding slides. Corrected colors and scheme names come from the active palette, ignoring alternate palettes. Legacy scheme colors are editable in decks without embedded themes or color maps.
 - Binary PowerPoint now reports row heights and column widths in slide units for offset and scaled tables. Users can resize rows and columns, edit existing borders and set table alt text. Slides with unique drawing IDs and unshared shape IDs support adding, positioning and styling shapes and text boxes even when a new ID cluster is needed.
+- ODP users can set fonts, highlights, capitalization, strikeout and letter spacing on shapes, text boxes and runs, adjust paragraph alignment, margins, indentation and line spacing, and raise or lower individual runs.
 - ODT users can apply named character styles to runs, format paragraphs and headings, keep lines together and control widows and orphans.
 - ODT, ODM and OTH users can format tables and cell text, set column widths and row heights, and repeat header rows across pages.
 - `litchi markdown` exports a file or ZIP with deduplicated images, preserves Word picture frames, converts legacy images, skips empty links, and supports dollar or LaTeX math.

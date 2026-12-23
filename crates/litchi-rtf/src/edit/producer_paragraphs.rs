@@ -43,6 +43,7 @@ use std::ops::Range;
 
 use bumpalo::Bump;
 
+use super::paragraph_format::{layout_controls, paragraph_start};
 use super::{Commit, Error, Operation, Package, semantic_changes};
 use crate::lexer::{ControlWord, Lexer, Token};
 
@@ -223,19 +224,7 @@ impl super::Edit {
         if terminate {
             group.append(br"\par")?;
         }
-        group.append(br"{\pard\plain\uc1")?;
-        let default = crate::types::Paragraph::default();
-        let before = super::ParagraphLayout::from_raw(&default);
-        let mut after = before;
-        layout.apply(&mut after);
-        let (changes, _) = layout_controls(default, before, after)?;
-        for change in changes {
-            group.append(&change.control)?;
-        }
-        group.append(b" ")?;
-        if alignment.is_some() {
-            super::write_alignment(&mut group, alignment)?;
-        }
+        let after = paragraph_start(&mut group, &source, alignment, layout)?;
         // Keep the paragraph mark outside the run. In particular, a
         // superscript mark makes Writer apply the preceding alignment.
         group.append(b"{")?;
@@ -586,6 +575,11 @@ pub(super) enum Property {
     KeepTogether,
     KeepWithNext,
     PageBreakBefore,
+    Contextual,
+    AutoAfter,
+    AutoBefore,
+    OutlineLevel,
+    Widow,
     Frame,
 }
 
@@ -603,6 +597,11 @@ impl Property {
             Self::KeepTogether => &[b"keep"],
             Self::KeepWithNext => &[b"keepn"],
             Self::PageBreakBefore => &[b"pagebb"],
+            Self::Widow => &[b"widctlpar", b"nowidctlpar"],
+            Self::OutlineLevel => &[b"outlinelevel"],
+            Self::AutoBefore => &[b"sbauto"],
+            Self::AutoAfter => &[b"saauto"],
+            Self::Contextual => &[b"contextualspace"],
             Self::Frame => &[
                 b"absw",
                 b"absh",
@@ -669,7 +668,15 @@ impl Property {
             Self::LeftIndent => Some(br"\li0"),
             Self::RightIndent => Some(br"\ri0"),
             Self::FirstLineIndent => Some(br"\fi0"),
-            Self::KeepTogether | Self::KeepWithNext | Self::PageBreakBefore | Self::Frame => None,
+            Self::KeepTogether
+            | Self::KeepWithNext
+            | Self::PageBreakBefore
+            | Self::Widow
+            | Self::OutlineLevel
+            | Self::AutoBefore
+            | Self::AutoAfter
+            | Self::Contextual
+            | Self::Frame => None,
         }
     }
 
@@ -696,6 +703,11 @@ impl Property {
             Self::KeepTogether => style.keep_together,
             Self::KeepWithNext => style.keep_next,
             Self::PageBreakBefore => style.page_break_before,
+            Self::Widow => style.widow_control,
+            Self::OutlineLevel => style.outline_level.is_some(),
+            Self::AutoBefore => style.spacing_policy.automatic_before,
+            Self::AutoAfter => style.spacing_policy.automatic_after,
+            Self::Contextual => style.spacing_policy.contextual_spacing,
             Self::Frame => style.frame.is_some(),
         }
     }
@@ -716,8 +728,8 @@ struct NestedReset {
 /// One property a splice sets on the target paragraph: the control words
 /// that write its new value (none to switch it off).
 pub(super) struct PropertyChange {
-    property: Property,
-    control: Vec<u8>,
+    pub(super) property: Property,
+    pub(super) control: Vec<u8>,
 }
 
 /// The property changes and the expected read-back paragraph format for a
@@ -753,12 +765,18 @@ pub(super) fn check_layout_change(
     before: super::ParagraphLayout,
     after: super::ParagraphLayout,
 ) -> Result<(), Error> {
-    if before.space_before() != after.space_before() && raw.spacing_policy.automatic_before {
+    if before.space_before() != after.space_before()
+        && raw.spacing_policy.automatic_before
+        && after.automatic_before
+    {
         return Err(Error::unsupported_source(
             "the paragraph's space before is automatic (\\sbauto), which overrides \\sb",
         ));
     }
-    if before.space_after() != after.space_after() && raw.spacing_policy.automatic_after {
+    if before.space_after() != after.space_after()
+        && raw.spacing_policy.automatic_after
+        && after.automatic_after
+    {
         return Err(Error::unsupported_source(
             "the paragraph's space after is automatic (\\saauto), which overrides \\sa",
         ));
@@ -791,114 +809,6 @@ pub(super) fn layout_changes(
     after: super::ParagraphLayout,
 ) -> Result<(Vec<PropertyChange>, crate::types::Paragraph), Error> {
     layout_controls(*paragraph_format(source, position)?, before, after)
-}
-
-fn layout_controls(
-    raw: crate::types::Paragraph,
-    before: super::ParagraphLayout,
-    after: super::ParagraphLayout,
-) -> Result<(Vec<PropertyChange>, crate::types::Paragraph), Error> {
-    let mut expected = raw;
-    let mut changes = Vec::new();
-    let number = |name: &str, value: i32| format!("\\{name}{value}").into_bytes();
-    if before.space_before() != after.space_before() {
-        expected.spacing.before = after.space_before();
-        changes.push(PropertyChange {
-            property: Property::SpaceBefore,
-            control: number("sb", after.space_before()),
-        });
-    }
-    if before.space_after() != after.space_after() {
-        expected.spacing.after = after.space_after();
-        changes.push(PropertyChange {
-            property: Property::SpaceAfter,
-            control: number("sa", after.space_after()),
-        });
-    }
-    let logical = raw.logical_indentation;
-    // A logical indent in effect is written with the physical one, so the
-    // two agree whichever a reader applies last.
-    if before.left_indent() != after.left_indent() {
-        expected.indentation.left = after.left_indent();
-        let mut control = number("li", after.left_indent());
-        if logical.start.is_some() {
-            expected.logical_indentation.start = Some(after.left_indent());
-            control.extend_from_slice(&number("lin", after.left_indent()));
-        }
-        changes.push(PropertyChange {
-            property: Property::LeftIndent,
-            control,
-        });
-    }
-    if before.right_indent() != after.right_indent() {
-        expected.indentation.right = after.right_indent();
-        let mut control = number("ri", after.right_indent());
-        if logical.end.is_some() {
-            expected.logical_indentation.end = Some(after.right_indent());
-            control.extend_from_slice(&number("rin", after.right_indent()));
-        }
-        changes.push(PropertyChange {
-            property: Property::RightIndent,
-            control,
-        });
-    }
-    if before.first_line_indent() != after.first_line_indent() {
-        expected.indentation.first_line = after.first_line_indent();
-        changes.push(PropertyChange {
-            property: Property::FirstLineIndent,
-            control: number("fi", after.first_line_indent()),
-        });
-    }
-    let toggles = [
-        (
-            Property::KeepTogether,
-            before.keep_together(),
-            after.keep_together(),
-            br"\keep".as_slice(),
-        ),
-        (
-            Property::KeepWithNext,
-            before.keep_with_next(),
-            after.keep_with_next(),
-            br"\keepn".as_slice(),
-        ),
-        (
-            Property::PageBreakBefore,
-            before.page_break_before(),
-            after.page_break_before(),
-            br"\pagebb".as_slice(),
-        ),
-    ];
-    for (property, old, new, control) in toggles {
-        if old != new {
-            changes.push(PropertyChange {
-                property,
-                control: if new { control.to_vec() } else { Vec::new() },
-            });
-        }
-    }
-    expected.keep_together = after.keep_together();
-    expected.keep_next = after.keep_with_next();
-    expected.page_break_before = after.page_break_before();
-    if before.frame() != after.frame() {
-        if raw.drop_cap.is_some() {
-            return Err(Error::unsupported_source(
-                "the paragraph's frame carries a drop cap",
-            ));
-        }
-        expected.frame = after.frame();
-        let mut control = Vec::new();
-        if let Some(frame) = after.frame() {
-            crate::write::Writer::new(&mut control)
-                .write_paragraph_frame(frame, None)
-                .map_err(|error| Error::Write(error.to_string()))?;
-        }
-        changes.push(PropertyChange {
-            property: Property::Frame,
-            control,
-        });
-    }
-    Ok((changes, expected))
 }
 
 fn paragraph_format(source: &Package, position: usize) -> Result<&crate::types::Paragraph, Error> {
@@ -1678,7 +1588,7 @@ fn opens_header_table(after: &[u8]) -> bool {
         .take_while(|byte| byte.is_ascii_alphabetic())
         .count();
     let word = rest.get(..length).unwrap_or_default();
-    word == b"info" || super::info::HEADER_TABLES.contains(&word)
+    word == b"info" || super::header::HEADER_TABLES.contains(&word)
 }
 
 /// The document-formatting, section-formatting, default-font, character-set
@@ -1686,7 +1596,7 @@ fn opens_header_table(after: &[u8]) -> bool {
 /// (less `\adjustright`, which it lists with section formatting but
 /// producers write with each paragraph's properties), sorted: state that
 /// neither `\pard` nor `\plain` resets. The header's own controls are
-/// [`super::info::HEADER_CONTROLS`].
+/// [`super::header::HEADER_CONTROLS`].
 const DOCUMENT_CONTROLS: [&[u8]; 420] = [
     b"ApplyBrkRules",
     b"aenddoc",
@@ -2115,7 +2025,7 @@ const DOCUMENT_CONTROLS: [&[u8]; 420] = [
 /// neither a `\pard` nor a `\plain` resets.
 fn is_document_level(raw: &[u8]) -> bool {
     let name = control_name(raw);
-    super::info::HEADER_CONTROLS.contains(&name) || DOCUMENT_CONTROLS.binary_search(&name).is_ok()
+    super::header::HEADER_CONTROLS.contains(&name) || DOCUMENT_CONTROLS.binary_search(&name).is_ok()
 }
 
 /// Whether the control word at `raw` sets character formatting the reader
