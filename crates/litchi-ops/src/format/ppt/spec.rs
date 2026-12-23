@@ -514,7 +514,11 @@ const SHAPE_PROPS: &[PropSpec] = &[
     PropSpec::new("fill", ValueType::Text),
     PropSpec::new("gradient", ValueType::Text),
     PropSpec::new("pattern", ValueType::Text),
-    PropSpec::new("image", ValueType::Text),
+    {
+        let mut image = PropSpec::new("image", ValueType::Text);
+        image.access.get = false;
+        image
+    },
     PropSpec::new("line", ValueType::Text),
     length("lineWidth", LengthSpec::EXTENT),
     PropSpec::new("geometry", ValueType::Text),

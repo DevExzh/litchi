@@ -971,7 +971,7 @@
         },
         "image": {
           "add": true,
-          "get": true,
+          "get": false,
           "set": true,
           "type": "string"
         },

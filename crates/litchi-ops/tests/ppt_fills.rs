@@ -6,7 +6,7 @@ use litchi_ops::{File, Key, NewNode, props::wire_entries};
 const RECT: &str = "/slide[1]/shape[3]";
 const OTHER: &str = "/slide[1]/shape[4]";
 const PATTERN: &str = "pattern=diagCross:#1144CC:#BBBBBB";
-const STOPS: &str = "gradient=FF0000@0%,00FF00@25%,0000FF@100%,angle=45deg";
+const STOPS: &str = "gradient=FF0000@0,00FF00@25,0000FF@100,angle=45deg";
 
 fn source() -> File {
     litchi_ops::open_bytes(include_bytes!("../../../test-data/ole/ppt/text_shapes.ppt").to_vec())
@@ -48,7 +48,20 @@ fn compound_fills_round_trip_in_either_order_and_undo_exactly() {
                 .unwrap();
             let bytes = commit.file().to_bytes().unwrap();
             let after = litchi_ops::open_bytes(bytes.clone()).unwrap();
-            assert_eq!(value(&after, RECT, k).as_deref(), Some(v));
+            if k == "image" {
+                assert_eq!(value(&after, RECT, "fill").as_deref(), Some("image"));
+                assert!(value(&after, RECT, "image").is_none());
+                assert!(
+                    after
+                        .set(RECT, wire_entries(&["fill=image"][..]))
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap()
+                        == bytes
+                );
+            } else {
+                assert_eq!(value(&after, RECT, k).as_deref(), Some(v));
+            }
             assert_eq!(value(&after, OTHER, k), None);
             assert!(
                 after
@@ -154,8 +167,8 @@ fn added_picture_fill_accepts_a_file_and_an_equal_data_uri() {
         })
         .unwrap();
     assert_eq!(
-        value(commit.file(), "/slide[1]/shape[6]", "image"),
-        Some(image())
+        value(commit.file(), "/slide[1]/shape[6]", "fill").as_deref(),
+        Some("image")
     );
 }
 
@@ -179,7 +192,13 @@ fn replacing_a_store_fill_keeps_the_other_consumer() {
     bytes[entry + 6] = 2;
     let path = "/slide[1]/shape[1]";
     let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
-    let uri = value(&file, path, "image").unwrap();
+    assert_eq!(value(&file, path, "fill").as_deref(), Some("image"));
+    let pkg = litchi_ppt::Package::from_bytes(&bytes).unwrap();
+    let reader = pkg.presentation().unwrap();
+    let uri = format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(reader.image_at(2).unwrap().unwrap().data().unwrap())
+    );
     assert!(uri.starts_with("data:image/png;base64,"));
     assert!(
         file.set(path, wire_entries(&[format!("image={uri}")][..]))
@@ -299,3 +318,6 @@ fn bitmap_paint_can_be_cleared_or_replaced_without_touching_other_fills() {
         }
     }
 }
+
+#[path = "ppt_fills/bitmap.rs"]
+mod bitmap;

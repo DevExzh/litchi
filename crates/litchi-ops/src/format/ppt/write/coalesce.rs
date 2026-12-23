@@ -30,6 +30,7 @@ use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::{Code, Error, Result};
 
 struct Fill {
+    linked: bool,
     inherited_stops: bool,
     paint: Option<DrawingChange>,
     opacity: Option<i32>,
@@ -105,6 +106,7 @@ pub(crate) struct Run {
     edit: litchi_ppt::package::edit::Edit,
     items: Vec<Item>,
     seen: HashSet<(usize, usize)>,
+    fill_images: HashSet<Arc<[u8]>>,
     staged_bytes: usize,
     target_count: usize,
     native_operations: usize,
@@ -147,6 +149,7 @@ impl Run {
             edit,
             items: Vec::new(),
             seen: HashSet::new(),
+            fill_images: HashSet::new(),
             staged_bytes: 0,
             target_count: 0,
             native_operations: 0,
@@ -166,8 +169,18 @@ impl Run {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<Plan>> {
-        self.base
-            .shape_plan_cached(target, props, limits, &mut self.scene)
+        let mut plan = self
+            .base
+            .shape_plan_cached(target, props, limits, &mut self.scene)?;
+        // Compare the admitted bytes: a path can change between assignments.
+        if let Some(item) = &mut plan
+            && let Some((DrawingChange::Image { data, .. }, _)) = item.fill.as_deref_mut()
+            && let Some(stored) = self.fill_images.get(data)
+        {
+            item.staged_bytes = size_of::<super::Plan>().saturating_add(size_of::<DrawingChange>());
+            *data = Arc::clone(stored);
+        }
+        Ok(plan)
     }
 
     /// The first wire index in this run, used to attribute an unrecoverable
@@ -234,6 +247,9 @@ impl Run {
         let changed = plan.changed;
         if let Some(scene) = plan.scene.take() {
             self.scene = Some(*scene);
+        }
+        if let Some((DrawingChange::Image { data, .. }, _)) = plan.fill.as_deref() {
+            self.fill_images.insert(Arc::clone(data));
         }
         self.seen.insert(plan.key());
         self.staged_bytes = self.staged_bytes.saturating_add(plan.charge());
@@ -499,6 +515,9 @@ pub(crate) fn shape_plan(
                 let props = entry.props();
                 let defaults = reader.drawing_defaults(&page, props).unwrap_or_default();
                 fills.push(Fill {
+                    linked: props
+                        .get_int(Id::FillBlipFlags)
+                        .is_some_and(|v| v & 12 != 0),
                     inherited_stops: defaults.has_shade_stops(props)
                         && props.get(Id::FillShadeColors).is_none(),
                     paint: if defaults.stale_shade_colors(props) {
@@ -522,6 +541,11 @@ pub(crate) fn shape_plan(
             return Ok(None);
         };
         if current.opacity.is_none()
+            || current.linked
+                && matches!(
+                    shade,
+                    DrawingChange::Pattern(..) | DrawingChange::Image { .. }
+                )
             || (current.inherited_stops && matches!(shade, DrawingChange::Gradient(_)))
         {
             return Ok(None);

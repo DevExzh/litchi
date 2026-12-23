@@ -13,12 +13,9 @@
 
 #[cfg(any(feature = "xls", feature = "ppt"))]
 mod biff_chart;
-#[cfg(any(
-    feature = "ppt",
-    all(
-        feature = "markdown",
-        any(feature = "doc", feature = "rtf", feature = "xls")
-    )
+#[cfg(all(
+    feature = "markdown",
+    any(feature = "doc", feature = "rtf", feature = "ppt", feature = "xls")
 ))]
 pub(crate) mod bitmap;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls", feature = "ods"))]

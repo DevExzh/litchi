@@ -3,7 +3,9 @@ use std::collections::HashMap;
 
 use litchi_odraw::image::{self, builder::BlipBuilder};
 
-use super::{Error, PackageError, Refusal, Result, Target, Transaction, invalid, wire};
+use super::{
+    DrawingChange, Error, PackageError, Refusal, Result, Target, Transaction, invalid, wire,
+};
 use crate::slide_order::{
     blank::{find_nested, replace_nested},
     build_picture_fbse, picture_stream, read_payload_u32,
@@ -123,6 +125,30 @@ fn retarget(shape: &[u8], previous: u32, next: u32, out: &mut Vec<u8>) -> Result
     Ok(())
 }
 
+fn stored_images<'a>(
+    blocks: &[image::Block<'a>],
+    delay: image::Delay<'a>,
+) -> HashMap<&'a [u8], usize> {
+    // Inactive slots can still own a delayed BLIP retained for undo.
+    // Match the actual bytes too, since a producer can repeat a UID.
+    let mut stored = HashMap::new();
+    for (i, block) in blocks.iter().enumerate() {
+        if let image::Block::Entry(entry) = block
+            && entry.size() != 0
+            && let Some(offset) = entry.delay_offset()
+            && let Ok(image::Block::Blip(blip)) = delay.at(offset)
+            && entry.size() as usize == blip.record().len() as usize + 8
+            && entry.win() == blip.kind()
+            && blip
+                .uids()
+                .is_some_and(|ids| ids.effective() == entry.uid())
+        {
+            stored.insert(blip.data(), i + 1);
+        }
+    }
+    stored
+}
+
 fn append_bitmap(
     pictures: &mut Vec<u8>,
     slots: usize,
@@ -167,23 +193,7 @@ impl Transaction {
         let delay = image::Delay::new(&original, Default::default());
         let context = image::Context::new().with_delay(delay);
         let mut pictures = original.clone();
-        // Inactive slots can still own a delayed BLIP retained for undo.
-        // Match the actual bytes too, since a producer can repeat a UID.
-        let mut stored = HashMap::new();
-        for (i, block) in blocks.iter().enumerate() {
-            if let image::Block::Entry(entry) = block
-                && entry.size() != 0
-                && let Some(offset) = entry.delay_offset()
-                && let Ok(image::Block::Blip(blip)) = delay.at(offset)
-                && entry.size() as usize == blip.record().len() as usize + 8
-                && entry.win() == blip.kind()
-                && blip
-                    .uids()
-                    .is_some_and(|ids| ids.effective() == entry.uid())
-            {
-                stored.insert(blip.data(), i + 1);
-            }
-        }
+        let mut stored = stored_images(&blocks, delay);
         let mut changed = Vec::new();
         let mut pages = vec![Vec::new(); self.working.document.slides().len()];
         let positions: HashMap<_, _> = self
@@ -275,7 +285,7 @@ impl Transaction {
                     let child = if let Some(name) = name {
                         renamed = super::rewrite(
                             child,
-                            &[super::DrawingChange::Name(name.to_owned())],
+                            &[DrawingChange::Name(name.to_owned())],
                             limits,
                             &Default::default(),
                             false,
@@ -327,11 +337,14 @@ impl Transaction {
 pub(super) fn has_store_fill(reader: &Presentation, persist: u32) -> bool {
     reader
         .record_bytes_in_snapshot(persist)
-        .is_ok_and(|bytes| bytes.windows(2).any(|pair| pair == [0x86, 0x41]))
+        .is_ok_and(has_reference)
 }
 
-// [MS-ODRAW] 2.3.7.7 permits an inline BLIP even in a presentation
-// without a Pictures stream. Only slots losing a reference need a new cRef.
+fn has_reference(bytes: &[u8]) -> bool {
+    bytes.windows(2).any(|pair| pair == [0x86, 0x41])
+}
+
+// Update only changed slots, counting references from live persist owners.
 pub(super) fn release_slots(
     reader: &Presentation,
     document: Option<&[u8]>,
@@ -378,4 +391,107 @@ pub(super) fn release_slots(
         result[offset..offset + 4].copy_from_slice(&refs.to_le_bytes());
     }
     Ok(Some(result))
+}
+
+/// One slot per edit and the store additions for the entire slide.
+/// OfficeArt fillBlip_complex can be ignored by PowerPoint.
+#[derive(Default)]
+pub(super) struct FillStore {
+    slots: Vec<u32>,
+    entries: Vec<Vec<u8>>,
+    stream: Option<Rewrite>,
+}
+
+impl FillStore {
+    pub(super) fn register(reader: &Presentation, changes: &[&DrawingChange]) -> Result<Self> {
+        let original = reader.pictures_bytes()?;
+        let source = original.unwrap_or_default();
+        let blocks = reader
+            .image_store()?
+            .map(|store| store.iter().collect::<std::result::Result<Vec<_>, _>>())
+            .transpose()
+            .map_err(PackageError::from)?
+            .unwrap_or_default();
+        let payloads = changes
+            .iter()
+            .map(|c| c.bitmap_payload())
+            .collect::<Vec<_>>();
+        let mut stored = stored_images(&blocks, image::Delay::new(source, Default::default()));
+        let mut result = Self::default();
+        let mut pictures = Vec::new();
+        for item in &payloads {
+            let Some((kind, payload)) = item else {
+                result.slots.push(0);
+                continue;
+            };
+            let id = if let Some(&id) = stored.get(payload.as_ref()) {
+                id
+            } else {
+                if result.entries.is_empty() {
+                    pictures.extend_from_slice(source);
+                }
+                let n = blocks.len() + result.entries.len();
+                result
+                    .entries
+                    .push(append_bitmap(&mut pictures, n, *kind, payload)?);
+                stored.insert(payload.as_ref(), n + 1);
+                n + 1
+            };
+            result.slots.push(id as u32);
+        }
+        if !result.entries.is_empty() {
+            result.stream = Some(Rewrite {
+                owner: if original.is_some() {
+                    Owner::Pictures
+                } else {
+                    Owner::NewPictures
+                },
+                before: source.into(),
+                after: pictures.into(),
+            });
+        }
+        Ok(result)
+    }
+
+    pub(super) fn slot(&self, index: usize) -> u32 {
+        self.slots.get(index).copied().unwrap_or_default()
+    }
+
+    pub(super) fn publish(
+        self,
+        tx: &mut Transaction,
+        reader: &Presentation,
+        update: Rewrite,
+    ) -> Result<()> {
+        let document = tx.working.document.bytes();
+        let expanded;
+        let after = if self.entries.is_empty() {
+            document
+        } else {
+            let group = find_nested(document, &STORE[..1])?.ok_or_else(missing)?;
+            let bytes =
+                crate::slide_order::append_officeart_bstore(wire::payload(group)?, &self.entries)?;
+            expanded = replace_nested(document, &STORE[..1], &bytes)?;
+            expanded.as_slice()
+        };
+        let mut edits = Vec::with_capacity(3);
+        if (!self.slots.is_empty() || has_reference(&update.before))
+            && let Some(after) = release_slots(reader, Some(after), &update.before, &update.after)?
+            && after != document
+        {
+            edits.push(Rewrite {
+                owner: Owner::Document,
+                before: document.into(),
+                after: after.into(),
+            });
+        }
+        let changed = !edits.is_empty();
+        edits.push(update);
+        if changed {
+            edits.extend(self.stream);
+        }
+        tx.publish_pages(edits)?;
+        tx.live_document_changed |= changed;
+        Ok(())
+    }
 }

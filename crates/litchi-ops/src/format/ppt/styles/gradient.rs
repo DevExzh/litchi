@@ -125,7 +125,7 @@ pub(super) fn format(change: &Change) -> Option<String> {
                     let pct = f64::from(stop.position().raw()) * 100. / 65536.;
                     write!(
                         s,
-                        "@{}%,",
+                        "@{},",
                         crate::format::presentation_values::decimal(pct, 3)
                     )
                     .ok()?;

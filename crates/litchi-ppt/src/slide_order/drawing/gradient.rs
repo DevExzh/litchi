@@ -1,13 +1,9 @@
 //! OfficeArt shades in the clockwise DrawingML angle convention.
 use super::{
     DrawingChange, DrawingDefaults, Fields, Id, Props, Refusal, Result, ShapeEnum, Transaction,
-    invalid, rewrite, wire,
+    invalid, rewrite_fill, wire,
 };
-use crate::slide_order::{
-    Position, blank,
-    effective::Defaults,
-    records::{Owner, Rewrite},
-};
+use crate::slide_order::{Position, blank, effective::Defaults};
 use std::collections::HashMap;
 
 /// Two RGB endpoints of a linear shade. Zero degrees runs left to right.
@@ -58,7 +54,8 @@ impl LinearGradient {
 }
 
 impl DrawingDefaults {
-    pub(super) fn filled(&self, props: &Props<'_>) -> bool {
+    /// Whether a shape has an enabled fill after applying inherited flags.
+    pub fn filled(&self, props: &Props<'_>) -> bool {
         props.get_bool(Id::Filled).or_else(|| {
             self.scalar(Id::from(0x1bf))
                 .filter(|flags| flags & (16 << 16) != 0)
@@ -115,7 +112,7 @@ impl DrawingDefaults {
 // Drop only shade-specific descriptors and their complex payloads. In
 // particular fillOpacity still applies to the new solid paint.
 pub(super) fn shade_field(id: u16) -> bool {
-    matches!(id, 0x183 | 0x184 | 0x18b..=0x190 | 0x196 | 0x197 | 0x19c)
+    matches!(id, 0x183 | 0x184 | 0x18b..=0x194 | 0x196 | 0x197 | 0x19c)
 }
 
 impl Fields<'_> {
@@ -144,24 +141,27 @@ impl Fields<'_> {
             Scalar(Id::FillOpacity, n) => Some(*n),
             _ => None,
         });
-        if let Some(bitmap) = changes.iter().find(|c| c.is_bitmap()) {
-            if shade {
-                self.0.retain(|&id, _| !shade_field(id));
-            }
-            if matches!(bitmap, DrawingChange::Pattern(..)) {
-                self.set(Id::FillBackOpacity, opacity.unwrap_or(alpha))?;
-            }
-            return Ok(true);
-        }
         let clear = match current {
             Some(1) => changes.contains(&DrawingChange::ClearPattern),
             Some(2 | 3) => changes.contains(&DrawingChange::ClearImage),
             Some(4..=8) => changes.contains(&ClearGradient),
             _ => false,
         };
+        if (clear || solid || changes.iter().any(DrawingChange::is_shape_fill))
+            && self.flag(defaults, 0x1bf, 2)? == Some(true)
+        {
+            self.bit(0x1bf, 2, false)?;
+        }
+        if let Some(bitmap) = changes.iter().find(|c| c.is_bitmap()) {
+            self.0.retain(|&id, _| !shade_field(id));
+            if matches!(bitmap, DrawingChange::Pattern(..)) {
+                self.set(Id::FillBackOpacity, opacity.unwrap_or(alpha))?;
+            }
+            return Ok(true);
+        }
         let bitmap = matches!(current, Some(1..=3));
         if bitmap && (clear || solid || gradient) {
-            self.0.remove(&Id::FillBlip.raw());
+            self.drop_bitmap();
         }
         if !gradient && (clear || solid && (shade || bitmap)) {
             self.set(Id::FillType, 0)?;
@@ -205,7 +205,9 @@ impl Fields<'_> {
         if shade.angle >= 360 {
             return Err(invalid("expected a gradient angle below 360 degrees"));
         }
-        self.0.remove(&Id::FillShadeColors.raw());
+        // A linear shade replaces preset colors and any old focal geometry.
+        self.0
+            .retain(|&id, _| !matches!(id, 0x18d..=0x194 | 0x196 | 0x197 | 0x19c));
         self.set(Id::FillType, 4)?;
         // [MS-ODRAW] 2.3.7.14 and 2.3.7.15 measure from the vertical.
         // Positive angles with focus zero start at the background color.
@@ -263,6 +265,15 @@ impl Transaction {
         }
         let limits = crate::odraw::limits_for_source(self.source.limits());
         let defaults = Defaults::for_slide(&reader, &slide);
+        let store = if changes.iter().any(|(_, paint, _)| paint.is_bitmap()) {
+            let paints = changes
+                .iter()
+                .map(|(_, paint, _)| paint)
+                .collect::<Vec<_>>();
+            super::pictures::FillStore::register(&reader, &paints)?
+        } else {
+            super::pictures::FillStore::default()
+        };
         let update = self.rewrite_frames(
             &reader,
             source,
@@ -274,39 +285,19 @@ impl Transaction {
                     shade.clone(),
                     DrawingChange::Scalar(Id::FillOpacity, alpha.unwrap_or_default()),
                 ];
-                output.extend_from_slice(&rewrite(
+                output.extend_from_slice(&rewrite_fill(
                     child,
                     &edits[..1 + usize::from(alpha.is_some())],
                     limits,
                     &defaults,
                     false,
+                    store.slot(slot),
                 )?);
                 Ok(())
             },
         )?;
         if let Some(update) = update {
-            let document = self.working.document.bytes();
-            let store = if super::pictures::has_store_fill(&reader, persist) {
-                super::pictures::release_slots(
-                    &reader,
-                    Some(document),
-                    &update.before,
-                    &update.after,
-                )?
-            } else {
-                None
-            };
-            let mut edits = vec![update];
-            if let Some(after) = store {
-                edits.push(Rewrite {
-                    owner: Owner::Document,
-                    before: document.into(),
-                    after: after.into(),
-                });
-            }
-            let changed = edits.len() > 1;
-            self.publish_pages(edits)?;
-            self.live_document_changed |= changed;
+            store.publish(self, &reader, update)?;
         }
         Ok(())
     }

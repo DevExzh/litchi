@@ -864,7 +864,7 @@
           "type": "string",
           "add": true,
           "set": true,
-          "get": true
+          "get": false
         },
         "line": {
           "type": "string",
