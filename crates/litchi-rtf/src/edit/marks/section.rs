@@ -1,6 +1,9 @@
 //! Section page setup and its RTF source controls.
-use super::{Error, Package, Range, Source, Splice, Token, control_name};
-use crate::{PageOrientation, SectionBreakType, SectionProperties, VerticalAlignment};
+use super::{Error, Mark, Package, Range, Source, Splice, Token, control_name};
+use crate::{
+    PageNumberFormat, PageNumberRestart, PageOrientation, SectionBreakType,
+    SectionLineNumberRestart as Restart, SectionProperties, TextDirection, VerticalAlignment,
+};
 
 /// One page-setup value of a section ([`crate::edit::Edit::set_section_values`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +40,22 @@ pub enum SectionValue {
     TitlePage(bool),
     /// Vertical alignment (`\vertalt`, `\vertalc`, `\vertalj`, `\vertalb`).
     VerticalAlignment(VerticalAlignment),
+    /// First page number, with explicit restart.
+    PageStart(i32),
+    /// Numbering style for page fields.
+    PageFormat(PageNumberFormat),
+    /// Text direction for section columns.
+    Direction(TextDirection),
+    /// Where line numbering starts again.
+    LineRestart(Restart),
+    /// Show a number at this interval.
+    LineCount(u16),
+    /// Gap between the text and the line numbers in twips.
+    LineDistance(i32),
+    /// First page paper tray.
+    FirstTray(u16),
+    /// Subsequent page paper tray.
+    OtherTray(u16),
 }
 
 impl SectionValue {
@@ -74,6 +93,12 @@ impl SectionValue {
                 }
                 Ok(())
             },
+            Self::PageStart(i32::MIN..=-1) | Self::LineCount(0) => {
+                Err(Error::unsupported_source("invalid RTF numbering value"))
+            },
+            Self::LineDistance(n) if !(0..=31_680).contains(&n) => Err(Error::unsupported_source(
+                "invalid RTF line number distance",
+            )),
             _ => Ok(()),
         }
     }
@@ -94,6 +119,19 @@ impl SectionValue {
             Self::FooterDistance(value) => properties.footer_distance = value,
             Self::Columns(count) => properties.columns.count = count,
             Self::ColumnSpacing(value) => properties.columns.default_spacing = value,
+            Self::PageStart(n) => {
+                if properties.page_number_start != n {
+                    properties.page_number_start = n;
+                    properties.page_number_restart = Some(PageNumberRestart::Restart);
+                }
+            },
+            Self::PageFormat(f) => properties.page_number_format = f,
+            Self::Direction(d) => properties.direction = Some(d),
+            Self::LineRestart(r) => properties.line_numbering.restart = Some(r),
+            Self::LineCount(n) => properties.line_numbering.increment = Some(n),
+            Self::FirstTray(n) => properties.paper_source.first = Some(n),
+            Self::OtherTray(n) => properties.paper_source.other = Some(n),
+            Self::LineDistance(n) => properties.line_numbering.distance = Some(n),
             Self::TitlePage(on) => properties.title_page = on,
             Self::VerticalAlignment(alignment) => properties.vertical_alignment = alignment,
         }
@@ -131,6 +169,32 @@ fn section_breaks(source: &Source<'_>) -> Vec<Range<usize>> {
 /// control names of its family (replaced by it).
 fn section_control(value: SectionValue) -> (String, &'static [&'static [u8]]) {
     match value {
+        SectionValue::PageStart(n) => (
+            format!("\\pgnstarts{n}\\pgnrestart"),
+            &[b"pgnstarts", b"pgnrestart", b"pgncont"],
+        ),
+        SectionValue::PageFormat(f) => (format!("\\{}", f.control_word()), &[b"pgndec"]),
+        SectionValue::Direction(d) => (
+            match d {
+                TextDirection::RightToLeft => "\\rtlsect",
+                TextDirection::LeftToRight => "\\ltrsect",
+            }
+            .to_owned(),
+            &[b"rtlsect", b"ltrsect"],
+        ),
+        SectionValue::LineRestart(r) => (
+            match r {
+                Restart::Page => "\\lineppage",
+                Restart::Section => "\\linerestart",
+                Restart::Continuous => "\\linecont",
+            }
+            .to_owned(),
+            &[b"lineppage", b"linerestart", b"linecont"],
+        ),
+        SectionValue::LineCount(n) => (format!("\\linemod{n}"), &[b"linemod"]),
+        SectionValue::LineDistance(n) => (format!("\\linex{n}"), &[b"linex"]),
+        SectionValue::FirstTray(n) => (format!("\\binfsxn{n}"), &[b"binfsxn"]),
+        SectionValue::OtherTray(n) => (format!("\\binsxn{n}"), &[b"binsxn"]),
         SectionValue::BreakType(kind) => (
             match kind {
                 SectionBreakType::Continuous => "\\sbknone".to_owned(),
@@ -185,38 +249,44 @@ fn section_control(value: SectionValue) -> (String, &'static [&'static [u8]]) {
 /// `\sectd`, else opens the region's first paragraph.
 pub(super) fn section_splices(
     source: &Source<'_>,
-    region: &Range<usize>,
+    region: &[usize],
     values: &[SectionValue],
     out: &mut Vec<Splice>,
 ) -> Result<(), Error> {
     let bytes = source.bytes();
-    let mut depth = 0usize;
-    let mut controls: Vec<(Vec<u8>, Range<usize>)> = Vec::new();
-    let mut anchor: Option<usize> = None;
-    let mut first_pard: Option<usize> = None;
-    for (token, span) in source.tokens.iter().zip(&source.spans) {
-        match token {
-            Token::OpenBrace => depth += 1,
-            Token::CloseBrace => depth = depth.saturating_sub(1),
-            Token::Control(_)
-                if depth == 1 && span.start >= region.start && span.start < region.end =>
-            {
-                let raw = bytes.get(span.clone()).unwrap_or_default();
-                let name = control_name(raw).to_vec();
-                if name == b"sectd" {
-                    anchor.get_or_insert(span.end);
-                } else if name == b"pard" {
-                    first_pard.get_or_insert(span.start);
-                }
-                let end = if bytes.get(span.end) == Some(&b' ') && !raw.ends_with(b" ") {
-                    span.end + 1
-                } else {
-                    span.end
-                };
-                controls.push((name, span.start..end));
-            },
-            _ => {},
+    let mut controls = Vec::new();
+    let mut anchor = None;
+    let mut first_pard = None;
+    for &i in region {
+        let span = source
+            .spans
+            .get(i)
+            .ok_or(Error::Internal("missing RTF section span"))?;
+        let raw = bytes
+            .get(span.clone())
+            .ok_or(Error::Internal("invalid RTF section span"))?;
+        // All of the page format controls belong to a single family.
+        let name = if matches!(
+            source.tokens.get(i),
+            Some(Token::Control(crate::lexer::ControlWord::PageNumberFormat(
+                _
+            )))
+        ) {
+            b"pgndec".as_slice()
+        } else {
+            control_name(raw)
+        };
+        if name == b"sectd" {
+            anchor.get_or_insert(span.end);
+        } else if name == b"pard" {
+            first_pard.get_or_insert(span.start);
         }
+        let end = if bytes.get(span.end) == Some(&b' ') && !raw.ends_with(b" ") {
+            span.end + 1
+        } else {
+            span.end
+        };
+        controls.push((name, span.start..end));
     }
     let anchor = anchor.or(first_pard).ok_or(Error::unsupported_source(
         "the RTF section has no \\sectd or paragraph to place page setup at",
@@ -226,11 +296,13 @@ pub(super) fn section_splices(
         let (control, family) = section_control(*value);
         let mut placed = false;
         for (name, range) in &controls {
-            if family.contains(&name.as_slice()) {
+            if family.contains(name) {
                 let spaced = bytes.get(range.end.wrapping_sub(1)) == Some(&b' ');
+                // A page start also removes a following restart or continue
+                // control, which may have supplied the only text delimiter.
                 let replacement = if placed || control.is_empty() {
                     String::new()
-                } else if spaced {
+                } else if spaced || matches!(value, SectionValue::PageStart(_)) {
                     format!("{control} ")
                 } else {
                     control.clone()
@@ -260,13 +332,8 @@ pub(super) fn section_splices(
     Ok(())
 }
 
-/// Resolve a retained section definition through the parser's actual body
-/// boundaries. Inherited sections need not have separate definitions.
-pub(super) fn section_region(
-    package: &Package,
-    source: &Source<'_>,
-    section: usize,
-) -> Result<Range<usize>, Error> {
+/// Group root control tokens by retained section once per transaction.
+pub(super) fn regions(package: &Package, source: &Source<'_>) -> Result<Vec<Vec<usize>>, Error> {
     let breaks = section_breaks(source);
     let boundaries = package.raw().section_breaks().collect::<Vec<_>>();
     if breaks.len() != boundaries.len() {
@@ -274,32 +341,63 @@ pub(super) fn section_region(
             "section source boundaries do not match the main story",
         ));
     }
-    let previous = if section == 0 {
-        None
-    } else {
-        Some(
-            boundaries
-                .iter()
-                .position(|b| b.next_section == Some(section))
-                .ok_or(Error::unsupported_source(
-                    "section definition has no matching body boundary",
-                ))?,
-        )
-    };
-    let start = match previous {
-        Some(index) => {
-            breaks
-                .get(index)
-                .ok_or(Error::unsupported_source(
-                    "section source boundary is missing",
-                ))?
-                .end
-        },
-        None => 0,
-    };
-    let next = previous.map_or(0, |i| i + 1);
-    let end = breaks
-        .get(next)
-        .map_or(source.input.len(), |span| span.start);
-    Ok(start..end)
+    let mut result = vec![Vec::new(); package.sections().len()];
+    let mut section = Some(0);
+    let mut depth = 0usize;
+    let mut next = 0;
+    for (i, (token, span)) in source.tokens.iter().zip(&source.spans).enumerate() {
+        if breaks.get(next) == Some(span) {
+            section = boundaries.get(next).and_then(|b| b.next_section);
+            next += 1;
+            continue;
+        }
+        match token {
+            Token::OpenBrace => depth += 1,
+            Token::CloseBrace => depth = depth.saturating_sub(1),
+            Token::Control(_) if depth == 1 => {
+                if let Some(controls) = section.and_then(|n| result.get_mut(n)) {
+                    controls.push(i);
+                }
+            },
+            _ => {},
+        }
+    }
+    Ok(result)
+}
+
+impl crate::edit::Edit {
+    /// Publish one page setup per selected section in a single source pass.
+    ///
+    /// # Errors
+    /// Refuses duplicate sections, invalid properties, mixed edits and limit violations.
+    pub fn commit_sections(
+        mut self,
+        updates: Vec<(usize, Vec<SectionValue>)>,
+    ) -> Result<super::Commit, Error> {
+        if !self.operations.is_empty() || !self.marks.is_empty() {
+            return Err(Error::PatchConflict);
+        }
+        self.ensure_operation_room_for(updates.len())?;
+        let mut seen = vec![false; self.source.sections().len()];
+        for (section, values) in updates {
+            let slot = seen
+                .get_mut(section)
+                .ok_or(Error::DestinationOutOfRange("section"))?;
+            if std::mem::replace(slot, true) {
+                return Err(Error::PatchConflict);
+            }
+            if self.marks.len() >= super::MAX_MARKS {
+                return Err(Error::Limit {
+                    kind: crate::edit::SemanticLimitKind::Operations,
+                    observed: self.marks.len() + 1,
+                    maximum: super::MAX_MARKS,
+                });
+            }
+            let mark = Mark::SectionValues { section, values };
+            super::admit(&self.source, &[], &mark)?;
+            self.charge_replacement(mark.replacement_bytes())?;
+            self.marks.push(mark);
+        }
+        self.commit()
+    }
 }

@@ -31,7 +31,7 @@ pub(super) const MAX_MARKS: usize = 4_096;
 
 mod section;
 pub use section::SectionValue;
-use section::{section_region, section_splices};
+use section::section_splices;
 
 impl super::Edit {
     fn stage_mark(&mut self, mark: Mark) -> Result<&mut Self, Error> {
@@ -727,7 +727,7 @@ fn tab_splices(
 }
 
 /// Apply `splices` to `input`; they must not overlap.
-fn assemble(input: &str, mut splices: Vec<Splice>) -> Result<Vec<u8>, Error> {
+fn assemble(input: &str, bytes: &[u8], mut splices: Vec<Splice>) -> Result<Vec<u8>, Error> {
     splices.sort_by_key(|splice| (splice.range.start, splice.range.end));
     for pair in splices.windows(2) {
         if let [left, right] = pair
@@ -738,7 +738,14 @@ fn assemble(input: &str, mut splices: Vec<Splice>) -> Result<Vec<u8>, Error> {
             ));
         }
     }
-    let bytes = input.as_bytes();
+    if bytes.len() != input.len() {
+        super::byte_offsets(
+            input,
+            &mut splices
+                .iter_mut()
+                .flat_map(|s| [&mut s.range.start, &mut s.range.end]),
+        )?;
+    }
     let outside = || Error::unsupported_source("an RTF mark splice falls outside the source");
     let mut out = Vec::with_capacity(input.len() + 64);
     let mut cursor = 0;
@@ -756,6 +763,7 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
     let arena = Bump::new();
     let source = Source::new(package, input, &arena)?;
     let mut splices = Vec::new();
+    let mut regions: Option<Vec<Vec<usize>>> = None;
     let mut paragraphs: Option<Vec<Range<usize>>> = None;
     for mark in marks {
         match mark {
@@ -815,12 +823,24 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
                 tab_splices(&source, &range, stops, &mut splices);
             },
             Mark::SectionValues { section, values } => {
-                let region = section_region(package, &source, *section)?;
-                section_splices(&source, &region, values, &mut splices)?;
+                let regions = match &regions {
+                    Some(index) => index,
+                    None => regions.insert(section::regions(package, &source)?),
+                };
+                let region = regions
+                    .get(*section)
+                    .ok_or(Error::DestinationOutOfRange("section"))?;
+                section_splices(&source, region, values, &mut splices)?;
             },
         }
     }
-    assemble(input, splices)
+    assemble(
+        input,
+        package
+            .source_bytes()
+            .ok_or(Error::Internal("missing RTF source"))?,
+        splices,
+    )
 }
 
 /// Where a paragraph's text starts in its segment: after its root-level
@@ -873,6 +893,18 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
     if source.text() != candidate.text() {
         return refuse("the RTF mark edit changed the body text");
     }
+    let mut updates = vec![None; source.sections().len()];
+    let mut all_sections = true;
+    for mark in marks {
+        if let Mark::SectionValues { section, values } = mark {
+            *updates
+                .get_mut(*section)
+                .ok_or(Error::DestinationOutOfRange("section"))? = Some(values);
+        } else {
+            all_sections = false;
+        }
+    }
+    let marks = if all_sections { &[][..] } else { marks };
     let before: Vec<_> = source.body().paragraphs().collect();
     let after: Vec<_> = candidate.body().paragraphs().collect();
     if before.len() != after.len() {
@@ -982,18 +1014,14 @@ fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> Result<(), E
     if sections_before.len() != sections_after.len() {
         return refuse("the RTF mark edit changed the section count");
     }
-    for (index, (left, right)) in sections_before.iter().zip(sections_after).enumerate() {
+    for ((left, right), update) in sections_before.iter().zip(sections_after).zip(updates) {
         let mut expected = left.properties.clone();
-        for mark in marks {
-            if let Mark::SectionValues { section, values } = mark
-                && *section == index
-            {
-                for value in values {
-                    value.apply(&mut expected);
-                }
+        if let Some(values) = update {
+            for value in values {
+                value.apply(&mut expected);
             }
         }
-        if format!("{expected:?}") != format!("{:?}", right.properties)
+        if expected != right.properties
             || format!("{:?}", left.headers_footers) != format!("{:?}", right.headers_footers)
         {
             return refuse("an RTF section does not read back as staged");
@@ -1034,9 +1062,20 @@ pub(super) fn commit(
             "RTF mark edits refuse compressed RTF",
         ));
     }
-    let input = std::str::from_utf8(source_bytes).map_err(|_error| {
-        Error::unsupported_source("RTF mark edits require an ASCII or UTF-8 transport")
-    })?;
+    let view = if marks
+        .iter()
+        .all(|m| matches!(m, Mark::SectionValues { .. }))
+    {
+        super::run_transport(source_bytes)?
+    } else {
+        None
+    };
+    let input = view
+        .as_deref()
+        .or_else(|| std::str::from_utf8(source_bytes).ok())
+        .ok_or_else(|| {
+            Error::unsupported_source("RTF mark edits require an ASCII or UTF-8 transport")
+        })?;
     let bytes = splice(&source, input, marks)?;
     if bytes == source_bytes {
         return Ok(Commit::new(
