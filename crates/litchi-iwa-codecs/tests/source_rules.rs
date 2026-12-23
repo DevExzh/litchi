@@ -9,6 +9,8 @@ mod chart;
 mod guard;
 #[path = "source_rules/keynote.rs"]
 mod keynote;
+#[path = "source_rules/pages.rs"]
+mod pages;
 #[path = "source_rules/projections.rs"]
 mod projections;
 

@@ -5,7 +5,6 @@
 | `numbers_table_model` | Read Numbers table models and their cell storage. |
 | `numbers_tile_storage` | Decode Numbers cell-storage tiles and row offsets. |
 | `numbers_formula_archive` | Decode and rewrite stored Numbers formulas. |
-| `pages_section_codec` | Read and rewrite Pages section settings. |
 | `pages_section_text_codec` | Read and rewrite text in Pages sections. |
 | `pages_body_footnote_codec` | Read and rewrite footnotes in the document body. |
 | `pages_footnote_graph_codec` | Check links between Pages footnotes and their text. |

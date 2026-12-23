@@ -15,6 +15,7 @@
 | `keynote_chart_title_codec` | Read and rewrite Keynote chart titles. |
 | `keynote_movie_caption` | Read and rewrite Keynote movie captions. |
 | `keynote_movie_geometry_codec` | Read and rewrite Keynote movie geometry. |
+| `pages_section_codec` | Read and rewrite Pages section settings. |
 
 ```sh
 cargo +nightly fuzz run <target>

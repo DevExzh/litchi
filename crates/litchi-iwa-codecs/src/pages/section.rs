@@ -2,7 +2,7 @@
 //!
 //! The established pagination decoder still projects only
 //! `TP.SectionArchive` fields 20--22. The aggregate decoder independently
-//! validates fields 17--26, 28, and 29 before a private lazy view borrows the
+//! validates fields 17--26, 28, and 29 before a hidden lazy view borrows the
 //! optional name and graph references. Callers retain and rewrite the original
 //! payload; this module never owns or re-encodes unrelated section fields.
 
@@ -10,7 +10,7 @@ use std::{fmt, num::NonZeroU64};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_pages_section_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_pages_section_generated::LitchiIwaProjection as projection;
 
 /// Finite limits established by the caller's strict wire preflight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,7 +67,7 @@ impl DecodeOptions {
     }
 }
 
-/// Borrow-free scalar result of the private Pages projection.
+/// Borrow-free scalar result of the hidden Pages projection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PaginationSnapshot {
     /// Optional native section-start discriminant.
@@ -125,7 +125,7 @@ pub enum DecodeLimit {
     NameBytes { observed: usize, maximum: usize },
 }
 
-/// Failure from a private Pages section projection decoder.
+/// Failure from a hidden Pages section projection decoder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeError {
     kind: DecodeErrorKind,
@@ -694,7 +694,7 @@ fn charge_nested_reference_work(
     budget: &mut Budget,
 ) -> Result<(), DecodeError> {
     if let Some(source) = source {
-        // The private lazy `.get()` below traverses this selected nested
+        // The hidden lazy `.get()` below traverses this selected nested
         // message. Charge the same payload once for the Buffa pass as the
         // strict pass charged before parsing it. Unselected root payloads
         // remain covered only by each full-root pass.
@@ -955,12 +955,12 @@ mod tests {
 
     #[test]
     fn canonical_native_section_matches_projection() -> Result<(), Box<dyn std::error::Error>> {
-        let source = crate::tp::SectionArchive {
+        let source = litchi_iwa_protos::tp::SectionArchive {
             section_start_kind: Some(2),
             section_page_number_kind: Some(1),
             section_page_number_start: Some(42),
             name: Some("opaque to this projection".to_owned()),
-            ..crate::tp::SectionArchive::default()
+            ..litchi_iwa_protos::tp::SectionArchive::default()
         }
         .encode_to_vec();
         assert_eq!(
@@ -1151,27 +1151,27 @@ mod tests {
     #[test]
     fn aggregate_projection_reads_graph_references_without_reencoding_unknowns()
     -> Result<(), Box<dyn std::error::Error>> {
-        let source = crate::tp::SectionArchive {
-            first_section_template_page: Some(crate::tsp::Reference {
+        let source = litchi_iwa_protos::tp::SectionArchive {
+            first_section_template_page: Some(litchi_iwa_protos::tsp::Reference {
                 identifier: 41,
                 deprecated_type: Some(-7),
                 deprecated_is_external: Some(false),
             }),
-            even_section_template_page: Some(crate::tsp::Reference {
+            even_section_template_page: Some(litchi_iwa_protos::tsp::Reference {
                 identifier: 42,
                 deprecated_type: Some(9),
                 deprecated_is_external: Some(true),
             }),
-            odd_section_template_page: Some(crate::tsp::Reference {
+            odd_section_template_page: Some(litchi_iwa_protos::tsp::Reference {
                 identifier: 43,
-                ..crate::tsp::Reference::default()
+                ..litchi_iwa_protos::tsp::Reference::default()
             }),
             name: Some("Graph section".to_owned()),
-            user_defined_guide_storage: Some(crate::tsp::Reference {
+            user_defined_guide_storage: Some(litchi_iwa_protos::tsp::Reference {
                 identifier: 44,
-                ..crate::tsp::Reference::default()
+                ..litchi_iwa_protos::tsp::Reference::default()
             }),
-            ..crate::tp::SectionArchive::default()
+            ..litchi_iwa_protos::tp::SectionArchive::default()
         }
         .encode_to_vec();
         let mut with_unknown = source.clone();
@@ -1215,7 +1215,7 @@ mod tests {
 
     #[test]
     fn aggregate_reference_work_is_exact_and_inclusive() {
-        let reference = crate::tsp::Reference {
+        let reference = litchi_iwa_protos::tsp::Reference {
             identifier: 41,
             deprecated_type: Some(-7),
             deprecated_is_external: Some(false),
@@ -1308,9 +1308,9 @@ mod tests {
 
     #[test]
     fn graph_reference_projection_rejects_duplicate_or_malformed_nested_values() {
-        let reference = crate::tsp::Reference {
+        let reference = litchi_iwa_protos::tsp::Reference {
             identifier: 41,
-            ..crate::tsp::Reference::default()
+            ..litchi_iwa_protos::tsp::Reference::default()
         }
         .encode_to_vec();
         let mut duplicate = Vec::new();

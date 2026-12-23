@@ -3,11 +3,11 @@
 use std::hint::black_box;
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::Message as _;
-use litchi_iwa_protos::pages_section_codec::{
+use litchi_iwa_codecs::pages::section::{
     DecodeError, DecodeOptions, SectionReferenceSnapshot, decode_pagination, decode_section_name,
     decode_section_settings, decode_section_settings_with_report,
 };
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tp::SectionArchive;
 use litchi_iwa_protos::tsp::Reference;
 
@@ -288,7 +288,7 @@ fn exercise_limit_profiles(source: &[u8], aggregate_ok: bool, has_nonempty_name:
 }
 
 fn assert_snapshot_matches(
-    snapshot: litchi_iwa_protos::pages_section_codec::SectionSettingsSnapshot<'_>,
+    snapshot: litchi_iwa_codecs::pages::section::SectionSettingsSnapshot<'_>,
     archive: &SectionArchive,
 ) {
     assert_eq!(

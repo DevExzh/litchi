@@ -1,14 +1,14 @@
 //! Strict raw-preserving codec for `TP.SectionArchive.background_fill`.
 //!
 //! Handwritten canonical wire routing owns validation and publication. The
-//! private Buffa lazy projection is used only as an independent borrowed
+//! hidden Buffa lazy projection is used only as an independent borrowed
 //! semantic parity oracle after that preflight succeeds.
 
 use core::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_pages_section_background_generated::LitchiIwaPagesBackgroundProjection as projection;
+use litchi_iwa_protos::buffa_pages_section_background_generated::LitchiIwaPagesBackgroundProjection as projection;
 
 const SECTION_BACKGROUND_FIELD: u32 = 30;
 const FILL_COLOR_FIELD: u32 = 1;
@@ -1584,7 +1584,7 @@ mod tests {
 
     #[test]
     fn source_projection_never_uses_prost_or_generated_encoding() {
-        let source = include_str!("pages_section_background_codec.rs")
+        let source = include_str!("section_background.rs")
             .split_once("#[cfg(test)]")
             .unwrap()
             .0;

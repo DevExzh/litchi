@@ -36,13 +36,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "pages_section_codec"
-path = "fuzz_targets/pages_section_codec.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "pages_section_text_codec"
 path = "fuzz_targets/pages_section_text_codec.rs"
 test = false

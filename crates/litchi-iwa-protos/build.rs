@@ -75,10 +75,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/pages_footnote_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_footnote_marker_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_footnote_graph_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_section_background_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_document_settings_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_page_layout_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_section_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_hidden_state_codec.rs");
     println!("cargo:rerun-if-changed=src/production_codec_guard.rs");
     println!("cargo:rerun-if-changed=src/table_info_codec.rs");
@@ -2461,16 +2459,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "src/table_info_codec.rs",
             "crate::buffa_table_info_generated::",
             "mod buffa_table_info_generated {",
-        ),
-        (
-            "src/pages_section_codec.rs",
-            "crate::buffa_pages_section_generated::",
-            "mod buffa_pages_section_generated {",
-        ),
-        (
-            "src/pages_section_background_codec.rs",
-            "crate::buffa_pages_section_background_generated::",
-            "mod buffa_pages_section_background_generated {",
         ),
         (
             "src/pages_body_codec.rs",
@@ -6939,46 +6927,17 @@ fn enforce_pages_section_projection_provenance(
     const PAGINATION_PROJECTION: &str = "message PagesSectionPaginationArchive {\n  optional uint32 section_start_kind = 20;\n  optional uint32 section_page_number_kind = 21;\n  optional uint32 section_page_number_start = 22;\n}";
     const SETTINGS_PROJECTION: &str = "message PagesSectionSettingsArchive {\n  optional bool inherit_previous_header_footer = 17;\n  optional bool section_template_first_page_different = 18;\n  optional bool section_template_even_odd_pages_different = 19;\n  optional uint32 section_start_kind = 20;\n  optional uint32 section_page_number_kind = 21;\n  optional uint32 section_page_number_start = 22;\n  optional .LitchiIwaProjection.Reference first_section_template_page = 23;\n  optional .LitchiIwaProjection.Reference even_section_template_page = 24;\n  optional .LitchiIwaProjection.Reference odd_section_template_page = 25;\n  optional string name = 26;\n  optional bool section_template_first_page_hides_header_footer = 28;\n  optional .LitchiIwaProjection.Reference user_defined_guide_storage = 29;\n}";
     const REFERENCE_PROJECTION: &str = "message Reference {\n  required uint64 identifier = 1;\n  optional int32 deprecated_type = 2;\n  optional bool deprecated_is_external = 3;\n}";
-    const ROUTER_DECLARATIONS: [&str; 17] = [
-        "const INHERIT_HEADER_FOOTER_FIELD: u32 = 17;",
-        "const FIRST_PAGE_DIFFERENT_FIELD: u32 = 18;",
-        "const EVEN_ODD_PAGES_DIFFERENT_FIELD: u32 = 19;",
-        "const SECTION_START_FIELD: u32 = 20;",
-        "const PAGE_NUMBERING_FIELD: u32 = 21;",
-        "const STARTING_PAGE_NUMBER_FIELD: u32 = 22;",
-        "const FIRST_TEMPLATE_FIELD: u32 = 23;",
-        "const EVEN_TEMPLATE_FIELD: u32 = 24;",
-        "const ODD_TEMPLATE_FIELD: u32 = 25;",
-        "const SECTION_NAME_FIELD: u32 = 26;",
-        "const FIRST_PAGE_HIDES_HEADER_FOOTER_FIELD: u32 = 28;",
-        "const GUIDE_STORAGE_FIELD: u32 = 29;",
-        "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
-        "const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;",
-        "const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;",
-        "const MAX_RECURSION: u32 = 64;",
-        "const MAX_FIELD_NUMBER: u32 = 0x1fff_ffff;",
-    ];
 
     let pages = fs::read_to_string(proto_directory.join("TPArchives.proto"))?;
     let projection = fs::read_to_string(projection_directory.join("TPSectionArchive.proto"))?;
-    let codec = fs::read_to_string("src/pages_section_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     if !CANONICAL_FIELDS
         .iter()
         .all(|declaration| pages.matches(declaration).count() == 1)
         || projection.matches(PAGINATION_PROJECTION).count() != 1
         || projection.matches(SETTINGS_PROJECTION).count() != 1
         || projection.matches(REFERENCE_PROJECTION).count() != 1
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| codec.matches(declaration).count() == 1)
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
-        || production_codec.contains("prost")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err(
             "derived Pages section projections drifted from TP.SectionArchive fields 17--29 (excluding 27), exceeded their 2 KiB source budget, introduced generated repeated storage, or added Prost/generated production encoding"
@@ -7008,12 +6967,6 @@ fn enforce_pages_section_background_projection_provenance(
         "optional float a = 6 [default = 1];",
         "optional .TSP.Color.RGBColorSpace rgbspace = 12;",
     ];
-    const CODEC_MARKERS: [&str; 4] = [
-        "const SECTION_BACKGROUND_FIELD: u32 = 30;",
-        "const FILL_COLOR_FIELD: u32 = 1;",
-        "const COLOR_MODEL_FIELD: u32 = 1;",
-        "const COLOR_SPACE_FIELD: u32 = 12;",
-    ];
 
     let pages = fs::read_to_string(proto_directory.join("TPArchives.proto"))?;
     let drawing = fs::read_to_string(proto_directory.join("TSDArchives.proto"))?;
@@ -7024,24 +6977,14 @@ fn enforce_pages_section_background_projection_provenance(
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    let codec = fs::read_to_string("src/pages_section_background_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     if pages.matches(SECTION_FIELD).count() != 1
         || !FILL_FIELDS.iter().all(|field| drawing.contains(field))
         || !COLOR_FIELDS
             .iter()
             .all(|field| common.matches(field).count() == 1)
-        || !CODEC_MARKERS
-            .iter()
-            .all(|marker| codec.matches(marker).count() == 1)
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
         || projection_digest != EXPECTED_PROJECTION_DIGEST
-        || production_codec.contains("prost::")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err("Pages section-background projection/codec drifted from TP field 30, TSD Fill fields 1--3, or TSP Color fields 1/3--6/12; exceeded its source budget, introduced repeated storage, Prost, or generated production encoding".into());
     }
