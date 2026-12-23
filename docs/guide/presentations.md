@@ -102,7 +102,8 @@ to bring it above them, or `forward` and `backward` to move one position.
 The count includes shapes, text boxes, pictures, connectors, tables, charts
 and groups. Group members move within their own group. Set `keepAspect=true`
 with a group's width or height to scale the other dimension proportionally.
-Supplying both dimensions sets the exact size.
+Supplying both dimensions sets the exact size. Child font sizes stay the
+same, so text can wrap when the group shrinks.
 
 Paths follow document order. Moving `/slide[1]/shape[2]` to the back makes
 it `/slide[1]/shape[1]`. Each batch item uses the order left by the previous
