@@ -14,6 +14,7 @@ mod dimensions;
 pub use dimensions::Layout;
 mod page;
 pub(crate) mod print;
+pub(crate) mod titles;
 pub use print::{HeaderFooter, HeaderFooterSettings, PrintContent};
 
 family!("worksheet settings");
@@ -140,7 +141,7 @@ impl Edit {
             "Print_Area",
             Some(sheet),
             (!ranges.is_empty()).then_some((sheet, ranges.as_slice())),
-            true,
+            Some(litchi_sheet::names::BuiltinName::PrintArea),
         )?;
         // Only fixed-width name indices change in worksheets. Their cached
         // cell values and binary-index record offsets stay identical.

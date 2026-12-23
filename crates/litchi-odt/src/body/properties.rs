@@ -11,54 +11,121 @@ use litchi_odf_common::value::{
 
 use super::xml::{self, Ns, Prefixes};
 
+mod effective;
+pub(super) use effective::Resolved;
+
+type Slots<'a> = [Option<Field<'a>>; 12];
+
+// A direct read borrows the XML. A cached declaration outlives the view
+// and shares its allocation with every style that inherits the value.
+#[derive(Clone, Debug, Eq)]
+enum Field<'a> {
+    Local(&'a str),
+    Shared(std::sync::Arc<str>),
+}
+
+impl std::ops::Deref for Field<'_> {
+    type Target = str;
+    fn deref(&self) -> &str {
+        match self {
+            Self::Local(value) => value,
+            Self::Shared(value) => value,
+        }
+    }
+}
+
+impl PartialEq for Field<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+fn local(raw: &str) -> Field<'_> {
+    match xml::unescape(raw) {
+        Cow::Borrowed(value) => Field::Local(value),
+        Cow::Owned(value) => Field::Shared(value.into()),
+    }
+}
+
+fn shared(raw: &str) -> Field<'static> {
+    Field::Shared(xml::unescape(raw).as_ref().into())
+}
+
 /// Character properties a style sets (`style:text-properties`), as written.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextProperties<'a> {
-    font_weight: Option<Cow<'a, str>>,
-    font_style: Option<Cow<'a, str>>,
-    underline: Option<Cow<'a, str>>,
-    line_through: Option<Cow<'a, str>>,
-    font_size: Option<Cow<'a, str>>,
-    color: Option<Cow<'a, str>>,
-    font_name: Option<Cow<'a, str>>,
-    font_family: Option<Cow<'a, str>>,
-    background: Option<Cow<'a, str>>,
-    position: Option<Cow<'a, str>>,
-    transform: Option<Cow<'a, str>>,
-    variant: Option<Cow<'a, str>>,
+    fields: Cow<'a, Slots<'a>>,
 }
 
 impl<'a> TextProperties<'a> {
     pub(crate) fn read(tag: &'a str, prefixes: &Prefixes) -> Self {
-        let mut properties = Self::default();
-        for (name, value) in xml::attributes(tag) {
+        let mut values = Self::default();
+        values.overlay(tag, prefixes, local);
+        values
+    }
+
+    fn overlay<'t>(&mut self, tag: &'t str, prefixes: &Prefixes, store: fn(&'t str) -> Field<'a>) {
+        let fields = self.fields.to_mut();
+        let mut local_font = false;
+        let mut size = None;
+        let mut color = None;
+        for (name, raw) in xml::attributes(tag) {
             let Some((ns, local)) = prefixes.resolve(name.as_bytes()) else {
                 continue;
             };
             let slot = match (ns, local) {
-                (Ns::Fo, b"font-weight") => &mut properties.font_weight,
-                (Ns::Fo, b"font-style") => &mut properties.font_style,
-                (Ns::Style, b"text-underline-style") => &mut properties.underline,
-                (Ns::Style, b"text-line-through-style") => &mut properties.line_through,
-                (Ns::Fo, b"font-size") => &mut properties.font_size,
-                (Ns::Fo, b"color") => &mut properties.color,
-                (Ns::Style, b"font-name") => &mut properties.font_name,
-                (Ns::Fo, b"font-family") => &mut properties.font_family,
-                (Ns::Fo, b"background-color") => &mut properties.background,
-                (Ns::Style, b"text-position") => &mut properties.position,
-                (Ns::Fo, b"text-transform") => &mut properties.transform,
-                (Ns::Fo, b"font-variant") => &mut properties.variant,
+                (Ns::Fo, b"font-weight") => 0,
+                (Ns::Fo, b"font-style") => 1,
+                (Ns::Style, b"text-underline-style") => 2,
+                (Ns::Style, b"text-line-through-style") => 3,
+                (Ns::Fo, b"font-size") => {
+                    size = Some(raw);
+                    continue;
+                },
+                (Ns::Fo, b"color") => {
+                    color = Some(raw);
+                    continue;
+                },
+                (Ns::Style, b"font-name") => 6,
+                (Ns::Fo, b"font-family") => 7,
+                (Ns::Fo, b"background-color") => 8,
+                (Ns::Style, b"text-position") => 9,
+                (Ns::Fo, b"text-transform") => 10,
+                (Ns::Fo, b"font-variant") => 11,
+                // A relative size and an automatic color displace absolute values.
+                (Ns::Style, b"font-size-rel") => {
+                    fields[4] = None;
+                    continue;
+                },
+                (Ns::Style, b"use-window-font-color")
+                    if matches!(&*xml::unescape(raw), "true" | "1") =>
+                {
+                    fields[5] = None;
+                    continue;
+                },
                 _ => continue,
             };
-            *slot = Some(xml::unescape(value));
+            if !local_font && matches!(slot, 6 | 7) {
+                fields[6] = None;
+                fields[7] = None;
+                local_font = true;
+            }
+            fields[slot] = Some(store(raw));
         }
-        properties
+        // Alternate declarations mask inherited values. Explicit values
+        // on the same tag take precedence independent of attribute order.
+        if let Some(raw) = size {
+            fields[4] = Some(store(raw));
+        }
+        if let Some(raw) = color {
+            fields[5] = Some(store(raw));
+        }
     }
 
     /// Whether the weight is bold (`fo:font-weight` `bold` or 600 and up).
     #[must_use]
     pub fn bold(&self) -> Option<bool> {
-        self.font_weight.as_deref().map(|weight| match weight {
+        self.fields[0].as_deref().map(|weight| match weight {
             "bold" => true,
             "normal" => false,
             numeric => numeric.parse::<u16>().is_ok_and(|weight| weight >= 600),
@@ -68,7 +135,7 @@ impl<'a> TextProperties<'a> {
     /// Whether the posture is italic or oblique.
     #[must_use]
     pub fn italic(&self) -> Option<bool> {
-        self.font_style
+        self.fields[1]
             .as_deref()
             .map(|style| matches!(style, "italic" | "oblique"))
     }
@@ -77,32 +144,32 @@ impl<'a> TextProperties<'a> {
     /// `none`).
     #[must_use]
     pub fn underline(&self) -> Option<bool> {
-        self.underline.as_deref().map(|style| style != "none")
+        self.fields[2].as_deref().map(|style| style != "none")
     }
 
     /// `style:text-underline-style`; `None` when absent or not an ODF line
     /// style.
     #[must_use]
     pub fn underline_style(&self) -> Option<LineStyle> {
-        self.underline.as_deref().and_then(LineStyle::parse)
+        self.fields[2].as_deref().and_then(LineStyle::parse)
     }
 
     /// Whether text is struck through.
     #[must_use]
     pub fn strike(&self) -> Option<bool> {
-        self.line_through.as_deref().map(|style| style != "none")
+        self.fields[3].as_deref().map(|style| style != "none")
     }
 
     /// `fo:font-size` (`12pt`, `120%`); `None` when absent or malformed.
     #[must_use]
     pub fn size(&self) -> Option<LengthOrPercent> {
-        self.font_size.as_deref().and_then(|size| size.parse().ok())
+        self.fields[4].as_deref().and_then(|size| size.parse().ok())
     }
 
     /// `fo:color`; `None` when absent or not `#rrggbb`.
     #[must_use]
     pub fn color(&self) -> Option<RGBColor> {
-        self.color
+        self.fields[5]
             .as_deref()
             .and_then(|color| parse_color(color).ok())
     }
@@ -110,8 +177,8 @@ impl<'a> TextProperties<'a> {
     /// The font: `style:font-name`, else `fo:font-family` without quotes.
     #[must_use]
     pub fn font(&self) -> Option<&str> {
-        self.font_name.as_deref().or_else(|| {
-            self.font_family
+        self.fields[6].as_deref().or_else(|| {
+            self.fields[7]
                 .as_deref()
                 .map(|family| family.trim_matches(|c| c == '\'' || c == '"'))
         })
@@ -121,7 +188,7 @@ impl<'a> TextProperties<'a> {
     /// absent or malformed.
     #[must_use]
     pub fn highlight(&self) -> Option<ColorOrTransparent> {
-        self.background
+        self.fields[8]
             .as_deref()
             .and_then(|color| color.parse().ok())
     }
@@ -130,7 +197,7 @@ impl<'a> TextProperties<'a> {
     /// positive offset).
     #[must_use]
     pub fn superscript(&self) -> Option<bool> {
-        self.position.as_deref().map(|position| {
+        self.fields[9].as_deref().map(|position| {
             let offset = position.split_whitespace().next().unwrap_or("0%");
             offset == "super"
                 || offset
@@ -144,7 +211,7 @@ impl<'a> TextProperties<'a> {
     /// offset).
     #[must_use]
     pub fn subscript(&self) -> Option<bool> {
-        self.position.as_deref().map(|position| {
+        self.fields[9].as_deref().map(|position| {
             let offset = position.split_whitespace().next().unwrap_or("0%");
             offset == "sub"
                 || offset
@@ -157,52 +224,67 @@ impl<'a> TextProperties<'a> {
     /// Whether letters are capitalized (`fo:text-transform` `uppercase`).
     #[must_use]
     pub fn caps(&self) -> Option<bool> {
-        self.transform.as_deref().map(|value| value == "uppercase")
+        self.fields[10].as_deref().map(|value| value == "uppercase")
     }
 
     /// Whether letters are small capitals (`fo:font-variant`).
     #[must_use]
     pub fn small_caps(&self) -> Option<bool> {
-        self.variant.as_deref().map(|value| value == "small-caps")
+        self.fields[11]
+            .as_deref()
+            .map(|value| value == "small-caps")
     }
 }
 
 /// Paragraph properties a style sets (`style:paragraph-properties`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ParagraphProperties<'a> {
-    align: Option<Cow<'a, str>>,
-    margin_top: Option<Cow<'a, str>>,
-    margin_bottom: Option<Cow<'a, str>>,
-    margin_left: Option<Cow<'a, str>>,
-    margin_right: Option<Cow<'a, str>>,
-    text_indent: Option<Cow<'a, str>>,
-    line_height: Option<Cow<'a, str>>,
-    keep_with_next: Option<Cow<'a, str>>,
+    fields: Cow<'a, Slots<'a>>,
     keep_lines: Option<bool>,
     widows: Option<bool>,
     orphans: Option<bool>,
-    break_before: Option<Cow<'a, str>>,
-    background: Option<Cow<'a, str>>,
 }
 
 impl<'a> ParagraphProperties<'a> {
     pub(crate) fn read(tag: &'a str, prefixes: &Prefixes) -> Self {
-        let mut properties = Self::default();
-        for (name, value) in xml::attributes(tag) {
+        let mut values = Self::default();
+        values.overlay(tag, prefixes, local);
+        values
+    }
+
+    fn overlay<'t>(&mut self, tag: &'t str, prefixes: &Prefixes, store: fn(&'t str) -> Field<'a>) {
+        let fields = self.fields.to_mut();
+        let mut sides = 0u8;
+        let mut margin = None;
+        let mut height = None;
+        for (name, raw) in xml::attributes(tag) {
             let Some((ns, local)) = prefixes.resolve(name.as_bytes()) else {
                 continue;
             };
             let slot = match (ns, local) {
-                (Ns::Fo, b"text-align") => &mut properties.align,
-                (Ns::Fo, b"margin-top") => &mut properties.margin_top,
-                (Ns::Fo, b"margin-bottom") => &mut properties.margin_bottom,
-                (Ns::Fo, b"margin-left") => &mut properties.margin_left,
-                (Ns::Fo, b"margin-right") => &mut properties.margin_right,
-                (Ns::Fo, b"text-indent") => &mut properties.text_indent,
-                (Ns::Fo, b"line-height") => &mut properties.line_height,
-                (Ns::Fo, b"keep-with-next") => &mut properties.keep_with_next,
+                (Ns::Fo, b"text-align") => 0,
+                (Ns::Fo, b"margin-top") => 1,
+                (Ns::Fo, b"margin-bottom") => 2,
+                (Ns::Fo, b"margin-left") => 3,
+                (Ns::Fo, b"margin-right") => 4,
+                (Ns::Fo, b"text-indent") => 5,
+                (Ns::Fo, b"line-height") => {
+                    height = Some(raw);
+                    continue;
+                },
+                (Ns::Fo, b"keep-with-next") => 7,
+                (Ns::Fo, b"break-before") => 8,
+                (Ns::Fo, b"background-color") => 9,
+                (Ns::Fo, b"margin") => {
+                    margin = Some(store(raw));
+                    continue;
+                },
+                (Ns::Style, b"line-height-at-least" | b"line-spacing") => {
+                    fields[6] = None;
+                    continue;
+                },
                 (Ns::Fo, b"keep-together") => {
-                    properties.keep_lines = match xml::unescape(value).as_ref() {
+                    self.keep_lines = match xml::unescape(raw).as_ref() {
                         "always" => Some(true),
                         "auto" => Some(false),
                         _ => None,
@@ -210,21 +292,31 @@ impl<'a> ParagraphProperties<'a> {
                     continue;
                 },
                 (Ns::Fo, b"widows" | b"orphans") => {
-                    let control = xml::unescape(value).parse::<u32>().ok().map(|n| n >= 2);
+                    let control = xml::unescape(raw).parse::<u32>().ok().map(|n| n >= 2);
                     if local == b"widows" {
-                        properties.widows = control;
+                        self.widows = control;
                     } else {
-                        properties.orphans = control;
+                        self.orphans = control;
                     }
                     continue;
                 },
-                (Ns::Fo, b"break-before") => &mut properties.break_before,
-                (Ns::Fo, b"background-color") => &mut properties.background,
                 _ => continue,
             };
-            *slot = Some(xml::unescape(value));
+            if (1..=4).contains(&slot) {
+                sides |= 1 << slot;
+            }
+            fields[slot] = Some(store(raw));
         }
-        properties
+        if let Some(raw) = height {
+            fields[6] = Some(store(raw));
+        }
+        if let Some(value) = margin {
+            for (side, slot) in fields[1..=4].iter_mut().enumerate() {
+                if sides & (2 << side) == 0 {
+                    *slot = Some(value.clone());
+                }
+            }
+        }
     }
 
     /// The alignment, normalized to [`TextAlign::Left`], [`TextAlign::Right`],
@@ -232,7 +324,7 @@ impl<'a> ParagraphProperties<'a> {
     /// and `end` as right); `None` when absent or out of vocabulary.
     #[must_use]
     pub fn align(&self) -> Option<TextAlign> {
-        self.align
+        self.fields[0]
             .as_deref()
             .and_then(TextAlign::parse)
             .map(|align| match align {
@@ -245,47 +337,45 @@ impl<'a> ParagraphProperties<'a> {
     /// `fo:margin-top`; `None` when absent or malformed.
     #[must_use]
     pub fn space_before(&self) -> Option<LengthOrPercent> {
-        parse_value(self.margin_top.as_deref())
+        parse_value(self.fields[1].as_deref())
     }
 
     /// `fo:margin-bottom`; `None` when absent or malformed.
     #[must_use]
     pub fn space_after(&self) -> Option<LengthOrPercent> {
-        parse_value(self.margin_bottom.as_deref())
+        parse_value(self.fields[2].as_deref())
     }
 
     /// `fo:margin-left`; `None` when absent or malformed.
     #[must_use]
     pub fn indent(&self) -> Option<LengthOrPercent> {
-        parse_value(self.margin_left.as_deref())
+        parse_value(self.fields[3].as_deref())
     }
 
     /// `fo:margin-right`; `None` when absent or malformed.
     #[must_use]
     pub fn right_indent(&self) -> Option<LengthOrPercent> {
-        parse_value(self.margin_right.as_deref())
+        parse_value(self.fields[4].as_deref())
     }
 
     /// `fo:text-indent`; `None` when absent or malformed.
     #[must_use]
     pub fn first_line_indent(&self) -> Option<LengthOrPercent> {
-        parse_value(self.text_indent.as_deref())
+        parse_value(self.fields[5].as_deref())
     }
 
     /// `fo:line-height` (`normal`, `115%`, `0.5cm`); `None` when absent or
     /// malformed.
     #[must_use]
     pub fn line_height(&self) -> Option<LineHeight> {
-        parse_value(self.line_height.as_deref())
+        parse_value(self.fields[6].as_deref())
     }
 
     /// Whether the paragraph keeps with the next (`fo:keep-with-next`
     /// `always`).
     #[must_use]
     pub fn keep_next(&self) -> Option<bool> {
-        self.keep_with_next
-            .as_deref()
-            .map(|value| value == "always")
+        self.fields[7].as_deref().map(|value| value == "always")
     }
 
     /// Whether the lines stay together across page breaks (`fo:keep-together`).
@@ -305,13 +395,13 @@ impl<'a> ParagraphProperties<'a> {
     /// `page`).
     #[must_use]
     pub fn page_break_before(&self) -> Option<bool> {
-        self.break_before.as_deref().map(|value| value == "page")
+        self.fields[8].as_deref().map(|value| value == "page")
     }
 
     /// `fo:background-color`; `None` when absent or malformed.
     #[must_use]
     pub fn shading(&self) -> Option<ColorOrTransparent> {
-        parse_value(self.background.as_deref())
+        parse_value(self.fields[9].as_deref())
     }
 }
 
@@ -390,6 +480,12 @@ pub struct TextPropertyUpdate {
     pub small_caps: Option<bool>,
 }
 
+// The same token assignments are emitted for automatic and named styles.
+#[inline(never)]
+fn push_token(out: &mut Vec<(Ns, &'static str, String)>, ns: Ns, local: &'static str, token: &str) {
+    out.push((ns, local, token.to_owned()));
+}
+
 impl TextPropertyUpdate {
     /// An edit that changes nothing.
     #[must_use]
@@ -448,28 +544,28 @@ impl TextPropertyUpdate {
         let mut out = Vec::new();
         if let Some(bold) = self.bold {
             let value = if bold { "bold" } else { "normal" };
-            out.push((Ns::Fo, "font-weight", value.to_string()));
-            out.push((Ns::Style, "font-weight-asian", value.to_string()));
-            out.push((Ns::Style, "font-weight-complex", value.to_string()));
+            push_token(&mut out, Ns::Fo, "font-weight", value);
+            push_token(&mut out, Ns::Style, "font-weight-asian", value);
+            push_token(&mut out, Ns::Style, "font-weight-complex", value);
         }
         if let Some(italic) = self.italic {
             let value = if italic { "italic" } else { "normal" };
-            out.push((Ns::Fo, "font-style", value.to_string()));
-            out.push((Ns::Style, "font-style-asian", value.to_string()));
-            out.push((Ns::Style, "font-style-complex", value.to_string()));
+            push_token(&mut out, Ns::Fo, "font-style", value);
+            push_token(&mut out, Ns::Style, "font-style-asian", value);
+            push_token(&mut out, Ns::Style, "font-style-complex", value);
         }
         if let Some(underline) = self.underline {
             if underline {
-                out.push((Ns::Style, "text-underline-style", "solid".to_string()));
-                out.push((Ns::Style, "text-underline-width", "auto".to_string()));
-                out.push((Ns::Style, "text-underline-color", "font-color".to_string()));
+                push_token(&mut out, Ns::Style, "text-underline-style", "solid");
+                push_token(&mut out, Ns::Style, "text-underline-width", "auto");
+                push_token(&mut out, Ns::Style, "text-underline-color", "font-color");
             } else {
-                out.push((Ns::Style, "text-underline-style", "none".to_string()));
+                push_token(&mut out, Ns::Style, "text-underline-style", "none");
             }
         }
         if let Some(strike) = self.strike {
             let value = if strike { "solid" } else { "none" };
-            out.push((Ns::Style, "text-line-through-style", value.to_string()));
+            push_token(&mut out, Ns::Style, "text-line-through-style", value);
         }
         if let Some(size) = self.size {
             out.push((Ns::Fo, "font-size", size.to_string()));
@@ -491,20 +587,20 @@ impl TextPropertyUpdate {
             out.push((Ns::Fo, "background-color", highlight.to_string()));
         }
         match (self.superscript, self.subscript) {
-            (Some(true), _) => out.push((Ns::Style, "text-position", "super 58%".to_string())),
-            (_, Some(true)) => out.push((Ns::Style, "text-position", "sub 58%".to_string())),
+            (Some(true), _) => push_token(&mut out, Ns::Style, "text-position", "super 58%"),
+            (_, Some(true)) => push_token(&mut out, Ns::Style, "text-position", "sub 58%"),
             (Some(false), _) | (_, Some(false)) => {
-                out.push((Ns::Style, "text-position", "0% 100%".to_string()));
+                push_token(&mut out, Ns::Style, "text-position", "0% 100%");
             },
             (None, None) => {},
         }
         if let Some(caps) = self.caps {
             let value = if caps { "uppercase" } else { "none" };
-            out.push((Ns::Fo, "text-transform", value.to_string()));
+            push_token(&mut out, Ns::Fo, "text-transform", value);
         }
         if let Some(small_caps) = self.small_caps {
             let value = if small_caps { "small-caps" } else { "normal" };
-            out.push((Ns::Fo, "font-variant", value.to_string()));
+            push_token(&mut out, Ns::Fo, "font-variant", value);
         }
         out
     }
@@ -725,7 +821,7 @@ impl ParagraphPropertyUpdate {
                 TextAlign::Right => TextAlign::End,
                 other => other,
             };
-            out.push((Ns::Fo, "text-align", value.as_str().to_owned()));
+            push_token(&mut out, Ns::Fo, "text-align", value.as_str());
         }
         for (value, local) in [
             (self.space_before, "margin-top"),
@@ -747,17 +843,17 @@ impl ParagraphPropertyUpdate {
         ] {
             if let Some(keep) = keep {
                 let value = if keep { "always" } else { "auto" };
-                out.push((Ns::Fo, local, value.to_string()));
+                push_token(&mut out, Ns::Fo, local, value);
             }
         }
         if let Some(control) = self.widow_control {
             let count = if control { "2" } else { "0" };
-            out.push((Ns::Fo, "widows", count.to_owned()));
-            out.push((Ns::Fo, "orphans", count.to_owned()));
+            push_token(&mut out, Ns::Fo, "widows", count);
+            push_token(&mut out, Ns::Fo, "orphans", count);
         }
         if let Some(page) = self.page_break_before {
             let value = if page { "page" } else { "auto" };
-            out.push((Ns::Fo, "break-before", value.to_string()));
+            push_token(&mut out, Ns::Fo, "break-before", value);
         }
         if let Some(color) = self.shading {
             out.push((Ns::Fo, "background-color", color.to_string()));
