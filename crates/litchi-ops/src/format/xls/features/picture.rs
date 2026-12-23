@@ -199,10 +199,10 @@ pub(crate) fn picture_props(
         || [anchor.top_left(), anchor.bottom_right()]
             .iter()
             .any(|point| point.x() != 0 || point.y() != 0);
-    let [l, t, r, b] = frame.format.crop.map(|v| i64::from(v.unwrap_or(0)));
-    if l + r >= 65536 || t + b >= 65536 {
-        return None;
-    }
+    frame
+        .format
+        .validate_crop(&sf::PictureFormat::default())
+        .ok()?;
     let mut props = crate::Props::new();
     let mut size = 0;
     for (&key, spec) in PICTURE_KEYS.iter().zip(PICTURE_PROPS) {

@@ -23,6 +23,28 @@ fn unsupported() -> Error {
     )
 }
 
+impl PictureFormat {
+    /// Check the rectangle left by applying all specified edges together.
+    ///
+    /// # Errors
+    /// Refuses a changed rectangle with no visible width or height.
+    pub fn validate_crop(&self, current: &Self) -> Result<()> {
+        let before = current.crop.map(Option::unwrap_or_default);
+        let mut after = before;
+        for (edge, value) in after.iter_mut().zip(self.crop) {
+            *edge = value.unwrap_or(*edge);
+        }
+        let [l, t, r, b] = after.map(i64::from);
+        if before != after && (l + r >= i64::from(ONE) || t + b >= i64::from(ONE)) {
+            return Err(refused(
+                RefusalKind::InvalidValue,
+                "opposite crop edges must leave some of the picture visible",
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl Edit {
     /// Apply a picture format and any accompanying drawing changes together.
     ///
@@ -94,29 +116,21 @@ fn changes(
     format: &PictureFormat,
 ) -> Result<Changes> {
     let mut edits = Vec::new();
-    let mut crop = current.crop.map(|v| v.unwrap_or(0));
+    format.validate_crop(current)?;
     for (i, id) in SIDES.into_iter().enumerate() {
         if let Some(value) = format.crop[i]
-            && (value != crop[i]
+            && (value != current.crop[i].unwrap_or(0)
                 || object
                     .props
                     .iter()
                     .any(|p| p.id == id.raw() && p.value as i32 != value))
         {
-            crop[i] = value;
             edits.push((
                 id.raw(),
                 (value != 0 || inherited.crop[i].unwrap_or(0) != 0)
                     .then_some(Property::Simple(value as u32)),
             ));
         }
-    }
-    let [l, t, r, b] = crop.map(i64::from);
-    if !edits.is_empty() && (l + r >= i64::from(ONE) || t + b >= i64::from(ONE)) {
-        return Err(refused(
-            RefusalKind::InvalidValue,
-            "opposite crop edges must leave some of the picture visible",
-        ));
     }
     if let Some(link) = &format.hyperlink {
         let id = Id::Hyperlink.raw();

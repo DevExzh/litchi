@@ -1410,7 +1410,7 @@ impl Xls {
         limits: &SemanticLimits,
     ) -> Result<WriteCommit> {
         let (drawing, current) = match &feature.data {
-            Data::Picture(frame) => (&frame.drawing, frame.format.hyperlink.as_deref()),
+            Data::Picture(frame) => (&frame.drawing, Some(&frame.format)),
             Data::Drawing(drawing) => (drawing.as_ref(), None),
             _ => {
                 return Err(error(

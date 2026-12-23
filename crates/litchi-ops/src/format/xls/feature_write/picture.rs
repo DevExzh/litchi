@@ -13,7 +13,7 @@ pub(in crate::format::xls) fn replayable(props: &Props<'_>) -> bool {
 pub(super) fn parse(
     op: Operation,
     props: &Props<'_>,
-    current: Option<&str>,
+    current: Option<&sf::PictureFormat>,
 ) -> Result<(Fields, sf::PictureFormat)> {
     let mut args = admit(&features::PICTURE_TABLE, op, props)?;
     let mut format = sf::PictureFormat::default();
@@ -45,15 +45,17 @@ pub(super) fn parse(
         };
         match key {
             PictureKey::Hyperlink => {
-                format.hyperlink = Some(if current == Some(&raw) {
-                    raw
-                } else if raw.is_empty() || raw.eq_ignore_ascii_case("none") {
-                    String::new()
-                } else {
-                    sf::PictureFormat::validate_hyperlink(&raw)
-                        .map_err(|e| native(e).with_property_wire(wire))?;
-                    raw
-                });
+                format.hyperlink = Some(
+                    if current.and_then(|f| f.hyperlink.as_deref()) == Some(&raw) {
+                        raw
+                    } else if raw.is_empty() || raw.eq_ignore_ascii_case("none") {
+                        String::new()
+                    } else {
+                        sf::PictureFormat::validate_hyperlink(&raw)
+                            .map_err(|e| native(e).with_property_wire(wire))?;
+                        raw
+                    },
+                );
             },
             PictureKey::Crop if s.contains('=') => {
                 for pair in s.split(',') {
@@ -101,6 +103,13 @@ pub(super) fn parse(
             .iter()
             .any(|(k, ..)| matches!(k, PictureKey::Src | PictureKey::AnchorMode))
     {
+        // An invalid crop is still an error, even when warning mode could
+        // otherwise keep the source or anchor change.
+        if let Some(previous) = current {
+            format
+                .validate_crop(previous)
+                .map_err(|e| failure(props, e))?;
+        }
         return Err(error(
             Code::UnsupportedProperty,
             "set picture formatting separately from src or anchorMode",

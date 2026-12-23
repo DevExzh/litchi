@@ -140,6 +140,13 @@ fn warnings_keep_the_other_assignments() {
 
 #[test]
 fn invalid_values_do_not_become_warnings() {
+    exercise(
+        "ole/xls/SimpleWithImages.xls",
+        "set",
+        json!({"anchorMode":"absolute","srcRect":"99"}),
+        "srcRect",
+        None,
+    );
     for (key, value) in [
         ("crop", "99"),
         ("crop.r", "garbage"),
