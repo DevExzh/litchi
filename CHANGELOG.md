@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLS users can crop pictures, set or clear external picture links, and replay embedded PNG and JPEG pictures from a dump.
+- XLS users can crop pictures and add, replace or clear external hyperlinks. Dumps can replay embedded PNG and JPEG pictures.
 - PPTX users can set slide, layout and master backgrounds, advance slides by time or click, and apply table borders around merged cells.
 - XLSB users can replace embedded pictures in place, move pictures while keeping their sub-cell offsets, and set rows and columns to repeat on every printed page.
 - XLSB users can set sheet gridlines, headings, paper size, page fitting and margins, and read manual page breaks and sheet protection details.
