@@ -28,7 +28,7 @@ pub(super) fn normalize(data: &[u8], limits: Limits) -> Result<Vec<u8>> {
             let info: &[u8; 18] = record
                 .payload()
                 .try_into()
-                .map_err(|_| Error::InvalidFormat("invalid column info length"))?;
+                .map_err(|_length| Error::InvalidFormat("invalid column info length"))?;
             let first = read_u32_le_at(info, 0)?;
             let last = read_u32_le_at(info, 4)?;
             if first > last || last >= COLUMNS {
