@@ -23,6 +23,7 @@
 mod character;
 mod effects;
 mod equations;
+mod index;
 use character::append_fill;
 pub use character::{CharacterValue, CharacterValueProperty, ScriptFont};
 pub use effects::CharacterEffect;
@@ -1988,6 +1989,7 @@ pub(crate) struct Edit {
     editor: RevisionEditor,
     signed: bool,
     changes: Vec<Change>,
+    index: index::Index,
     replacement_units: usize,
     auxiliary_changed: bool,
     auxiliary_operations: usize,
@@ -2015,6 +2017,7 @@ impl Edit {
             editor,
             signed,
             changes: Vec::new(),
+            index: index::Index::Empty,
             replacement_units: 0,
             auxiliary_changed: false,
             auxiliary_operations: 0,
@@ -3622,7 +3625,7 @@ impl Edit {
         property: CharacterProperty,
         value: Option<bool>,
     ) -> Result<()> {
-        let span = resolve_target(&self.editor, target)?;
+        let span = self.format_span(target)?;
         if span.start_cp == span.end_cp {
             return Err(Error::Refused(Refusal::EmptyParagraph));
         }
@@ -3632,7 +3635,9 @@ impl Edit {
         if has_structural_content(&span.text) {
             return Err(Error::Refused(Refusal::StructuralContent));
         }
-        if text_revision_intersects(&self.editor, span.start_cp, span.end_cp)? {
+        if !self.revision_free()
+            && text_revision_intersects(&self.editor, span.start_cp, span.end_cp)?
+        {
             return Err(Error::Refused(Refusal::TrackedText));
         }
         let before = uniform_property_override(&self.editor, span.start_cp, span.end_cp, property)
@@ -5922,6 +5927,15 @@ fn resolve_body_span(
     let source = paragraphs
         .get(paragraph.get())
         .ok_or(Error::Refused(Refusal::TargetNotFound))?;
+    paragraph_span(source, target, start, end)
+}
+
+fn paragraph_span(
+    source: &SourceParagraph,
+    target: TextTarget,
+    start: u32,
+    end: u32,
+) -> Result<SourceSpan> {
     let mut units = 0u32;
     let mut start_byte = None;
     let mut end_byte = None;
@@ -6135,7 +6149,7 @@ fn cp_overflow() -> Error {
 fn visit_source_paragraphs(
     editor: &RevisionEditor,
     mut visit: impl FnMut(u32, u32, &str),
-) -> Result<()> {
+) -> Result<String> {
     let text = editor.main_story_text().map_err(Error::Invalid)?;
     let mut start_cp = 0u32;
     let mut start_byte = 0usize;
@@ -6165,24 +6179,29 @@ fn visit_source_paragraphs(
             "decoded main story has an inconsistent CP length".to_string(),
         )));
     }
-    Ok(())
+    Ok(text)
 }
 
 fn source_paragraphs(editor: &RevisionEditor) -> Result<Vec<SourceParagraph>> {
+    source_text_and_paragraphs(editor).map(|(_, paragraphs)| paragraphs)
+}
+
+fn source_text_and_paragraphs(editor: &RevisionEditor) -> Result<(String, Vec<SourceParagraph>)> {
     let mut paragraphs = Vec::new();
-    visit_source_paragraphs(editor, |start_cp, end_cp, text| {
+    let text = visit_source_paragraphs(editor, |start_cp, end_cp, text| {
         paragraphs.push(SourceParagraph {
             start_cp,
             end_cp,
             text: text.to_owned(),
         });
     })?;
-    Ok(paragraphs)
+    Ok((text, paragraphs))
 }
 
 /// Original ordinary-paragraph CP ranges and a Fenwick tree of UTF-16
 /// length changes. Text edits preserve paragraph and cell marks. All other
 /// package operations discard the index before accessing the mutable editor.
+#[derive(Clone)]
 pub(crate) struct ParagraphPositions {
     ranges: Vec<(u32, u32)>,
     shifts: Vec<i64>,

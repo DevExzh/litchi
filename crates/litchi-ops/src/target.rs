@@ -527,6 +527,9 @@ mod tests {
         let excel = TargetArg::parse("Sheet1!row[Amount>5000]").expect("sheet query");
         assert!(excel.is_selector());
 
+        // A worksheet may itself be named "styles".
+        assert!(TargetArg::parse("/styles/row cell").unwrap().is_selector());
+
         let rooted = TargetArg::parse("Sheet1/row[3]").expect("rooted path");
         assert_eq!(
             rooted.path().map(ToString::to_string),

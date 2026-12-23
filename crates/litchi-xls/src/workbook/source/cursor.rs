@@ -172,6 +172,7 @@ impl CellCursor {
         let batch = &mut self.batch;
         let mut sink = Batch {
             visit: VisitCells {
+                formulas: Default::default(),
                 visitor: |cell: SourceBackedCell| {
                     batch.push_back(cell);
                     count.set(count.get().saturating_add(1));

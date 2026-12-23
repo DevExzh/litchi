@@ -2,7 +2,7 @@
 
 use super::{
     Change, CharacterEffect, Edit, Error, Refusal, Result, TextTarget, character_edit_error,
-    drawing_dependency, has_structural_content, resolve_target, text_revision_intersects,
+    drawing_dependency, has_structural_content, text_revision_intersects,
 };
 use crate::parts::chp::{HighlightColor, UnderlineStyle};
 
@@ -489,7 +489,7 @@ impl Edit {
         defer_pages: bool,
         explicit: bool,
     ) -> Result<()> {
-        let span = resolve_target(&self.editor, target)?;
+        let span = self.format_span(target)?;
         if span.start_cp == span.end_cp {
             return Err(Error::Refused(Refusal::EmptyParagraph));
         }
@@ -528,7 +528,9 @@ impl Edit {
             self.checked_run_papx(&span)?;
             None
         } else {
-            if text_revision_intersects(&self.editor, span.start_cp, span.end_cp)? {
+            if !self.revision_free()
+                && text_revision_intersects(&self.editor, span.start_cp, span.end_cp)?
+            {
                 return Err(Error::Refused(Refusal::TrackedText));
             }
             None

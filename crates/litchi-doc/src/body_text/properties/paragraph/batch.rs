@@ -1,14 +1,14 @@
-//! Stage direct PAPX changes against stable paragraph positions. Each original
-//! page is read once at publication even for a long sequence of layout sets.
+//! Stage PAPX changes against stable paragraph positions. Plain assignments
+//! keep their individual page writes. Decorations share a final repack.
 
 use super::super::{PARAGRAPH_REVISIONS, table::external};
 use super::{
-    Edit, Error, MAX_PAPX_BYTES, ParagraphValue, Position, Refusal, Result, SPRM_P_HUGE_PAPX,
-    papx_body_sprms,
+    Edit, Error, MAX_PAPX_BYTES, MarkChange, ParagraphValue, Position, Refusal, Result,
+    SPRM_P_HUGE_PAPX, papx_body_sprms,
 };
-use crate::body_text::ParagraphPositions;
+use crate::body_text::{Change, ParagraphPositions};
 use crate::parts::styles::StyleSheet;
-use crate::tracked_revision::Revision;
+use crate::tracked_revision::{PapxRun, Revision};
 use std::collections::BTreeMap;
 
 const DEPENDENCY: Error = Error::Refused(Refusal::ParagraphLayoutDependency);
@@ -22,6 +22,10 @@ pub(crate) struct Layouts {
     spans: Vec<(u32, u32, u32, usize)>,
     appended_bytes: usize,
     operations: usize,
+    /// The editor holds the runs as the pages store them.
+    reloaded: bool,
+    /// Those runs, kept while assignments change nothing.
+    stored: Option<Vec<PapxRun>>,
 }
 
 impl Layouts {
@@ -35,7 +39,107 @@ impl Layouts {
             spans: Vec::new(),
             appended_bytes: 0,
             operations: 0,
+            reloaded: false,
+            stored: None,
         })
+    }
+
+    /// Plain assignments retain a change per paragraph and append a new
+    /// bin table per change. Combining them into a single page rewrite
+    /// would alter both the patch and the bytes of the compound file.
+    pub(crate) fn stage_direct(
+        &mut self,
+        edit: &mut Edit,
+        position: Position,
+        values: &[ParagraphValue],
+    ) -> Result<Option<bool>> {
+        if !self.revisions.is_empty() {
+            return Ok(None);
+        }
+        if self.reloaded {
+            return self.stage_direct_run(edit, position, values);
+        }
+        // The page writer uses the runs as the pages store them. The general
+        // writer must still see the list in memory when nothing was staged.
+        let stored = match self.stored.take() {
+            Some(runs) => runs,
+            None => edit
+                .editor
+                .stored_paragraph_runs()
+                .map_err(Error::Invalid)?,
+        };
+        let memory = edit.editor.swap_paragraph_runs(stored);
+        let result = self.stage_direct_run(edit, position, values);
+        self.reloaded = matches!(result, Ok(Some(true)));
+        if !self.reloaded {
+            let stored = edit.editor.swap_paragraph_runs(memory);
+            self.pieces.clear();
+            if matches!(result, Ok(Some(false))) {
+                self.stored = Some(stored);
+            }
+        }
+        result
+    }
+
+    fn stage_direct_run(
+        &mut self,
+        edit: &mut Edit,
+        position: Position,
+        values: &[ParagraphValue],
+    ) -> Result<Option<bool>> {
+        let slot = position.get();
+        let (start, mark) = self
+            .positions
+            .range(slot)
+            .ok_or(Error::Refused(Refusal::ParagraphNotFound))?;
+        self.spans.clear();
+        if !edit
+            .editor
+            .plan_paragraph_layout(slot, start, mark, &mut self.pieces, &mut self.spans)
+            .unwrap_or(false)
+        {
+            return Ok(None);
+        }
+        let &[(_, begin, limit, _)] = self.spans.as_slice() else {
+            return Ok(None);
+        };
+        let before = edit.editor.paragraph_grpprl(mark).map_err(Error::Invalid)?;
+        if papx_body_sprms(before.get(2..).ok_or(DEPENDENCY)?)?
+            .iter()
+            .any(|s| PARAGRAPH_REVISIONS.contains(&s.opcode))
+        {
+            return Err(Error::Refused(Refusal::TrackedText));
+        }
+        let after = Edit::updated_layout(&before, None, values, &self.sheet)?;
+        if after == before {
+            return Ok(Some(false));
+        }
+        if after.len() > MAX_PAPX_BYTES {
+            return Err(DEPENDENCY);
+        }
+        edit.ensure_operation_capacity()?;
+        if !edit
+            .editor
+            .stage_direct_page(start, begin, limit, &after)
+            .map_err(Error::Invalid)?
+        {
+            return Ok(None);
+        }
+        edit.changes.push(Change::Mark(MarkChange::ParagraphLayout {
+            position,
+            before,
+            after,
+        }));
+        self.operations += 1;
+        Ok(Some(true))
+    }
+
+    pub(crate) fn publish_direct(&mut self, edit: &mut Edit) -> Result<()> {
+        if self.operations > 0 {
+            edit.editor.commit().map_err(Error::Invalid)?;
+            self.operations = 0;
+        }
+        Ok(())
     }
 
     pub(crate) fn stage(
