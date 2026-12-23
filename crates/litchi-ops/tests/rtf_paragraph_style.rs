@@ -1,5 +1,7 @@
 #![cfg(feature = "rtf")]
 
+#[path = "rtf_paragraph_style/boundaries.rs"]
+mod boundaries;
 #[path = "rtf_paragraph_style/preservation.rs"]
 mod preservation;
 
