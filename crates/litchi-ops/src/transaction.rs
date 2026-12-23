@@ -13,6 +13,8 @@ use sha2::{Digest as _, Sha256};
 use crate::path::{IntoPath, Path};
 use crate::{Code, File, IntoNode, IntoPlacement, IntoProps, IntoTarget, Result};
 
+#[cfg(feature = "xlsx")]
+mod data_bars;
 mod import;
 mod limits;
 mod merge;
@@ -301,6 +303,9 @@ enum RunState {
     Odt(crate::format::odt::write::coalesce::Run),
     #[cfg(feature = "xlsx")]
     XlsxCells(crate::format::xlsx::write::coalesce::Run),
+    #[cfg(feature = "xlsx")]
+    /// Data bars, and whether they extend an earlier step.
+    DataBars(Box<crate::format::xlsx::data_bars::Run>, bool),
     #[cfg(feature = "xlsb")]
     XlsbCells(crate::format::xlsb::write::coalesce::Run),
     #[cfg(feature = "xls")]
@@ -456,6 +461,10 @@ impl RunState {
                     published.rest = rest;
                 }
                 Ok(published)
+            },
+            #[cfg(feature = "xlsx")]
+            Self::DataBars(run, extends) => {
+                published(Some(run.first), data_bars::publish(*run, extends))
             },
             #[cfg(feature = "xlsx")]
             Self::XlsxCells(run) => published(
@@ -1397,6 +1406,21 @@ impl Edit {
         node: impl IntoNode<'n>,
         _item: usize,
     ) -> Result<Option<Path<'static>>> {
+        #[cfg(feature = "xlsx")]
+        if let File::Xlsx(handle) = &self.current {
+            let parent = parent.into_path()?;
+            let node = node.into_node()?;
+            let Some((sheet, reference)) =
+                crate::format::xlsx::data_bars::add_target(handle, &parent, &node)?
+            else {
+                return Ok(None);
+            };
+            let path = self
+                .data_bars(_item)?
+                .add(sheet, reference.as_deref(), node.props())?;
+            self.operations += 1;
+            return Ok(Some(path));
+        }
         #[cfg(feature = "rtf")]
         if let File::Rtf(handle) = &self.current {
             use crate::format::rtf::write::append::Appends;
@@ -1523,6 +1547,10 @@ impl Edit {
 
     /// Whether this edit currently owns a format with an add coalescer.
     pub(crate) fn supports_coalesced_add(&self) -> bool {
+        #[cfg(feature = "xlsx")]
+        if matches!(self.current, File::Xlsx(_)) {
+            return true;
+        }
         #[cfg(feature = "rtf")]
         if matches!(self.current, File::Rtf(_)) {
             // Ordinary RTF appends inherit the preceding run. A dump names each
@@ -3000,6 +3028,23 @@ impl Edit {
         }
         #[cfg(feature = "xlsx")]
         if let File::Xlsx(handle) = &self.current {
+            if let Some((sheet, index)) =
+                crate::format::xlsx::data_bars::set_target(handle, _target, _props)?
+            {
+                let run = self.data_bars(_index)?;
+                if run.holds(sheet, index)? {
+                    let changed = run.set(sheet, index, _props)?;
+                    self.operations += 1;
+                    return Ok(Some(changed));
+                }
+                // The ordinary path names the missing rule.
+                self.flush_pending()?;
+                return Ok(None);
+            }
+            if matches!(self.pending, RunState::DataBars(..)) {
+                self.flush_pending()?;
+                return Ok(None);
+            }
             let planned = match &self.pending {
                 RunState::XlsxCells(run) => run.cell_plan(_target, _props, &self.limits),
                 _ => handle.cell_plan_with_snapshot_limit(
