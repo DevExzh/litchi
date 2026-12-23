@@ -1,4 +1,4 @@
-//! Expression parsing (tokens + recursive descent parser).
+//! Expression parsing with explicit operator and operand stacks.
 
 use super::ast::{BinaryOp, Expr};
 use super::literal::parse_literal;
@@ -33,25 +33,7 @@ enum Token {
 /// primary := ATOM        // literal, reference, or function name
 ///          | "(" expr ")"
 pub fn parse_expression(current_sheet: &str, input: &str) -> Option<Expr> {
-    let tokens = tokenize(input)?;
-    if tokens.is_empty() {
-        return None;
-    }
-
-    let mut parser = ExprParser {
-        tokens,
-        pos: 0,
-        current_sheet,
-    };
-
-    let expr = parser.parse_expr()?;
-
-    // All tokens must be consumed for a valid expression.
-    if parser.peek().is_some() {
-        return None;
-    }
-
-    Some(expr)
+    checked_expression(current_sheet, input).ok().flatten()
 }
 
 /// Recognize a call even within another expression, without treating a
@@ -199,227 +181,171 @@ fn tokenize(input: &str) -> Option<Vec<Token>> {
     Some(tokens)
 }
 
-struct ExprParser<'a> {
-    tokens: Vec<Token>,
-    pos: usize,
-    current_sheet: &'a str,
+// Grouping does not add an AST node. Account for operators as they are
+// reduced, including left-associated chains that don't nest in the text.
+// Function dispatch uses several more frames than a scalar operation.
+const MAX_DEPTH: usize = 256;
+const CALL_COST: usize = 4;
+
+struct Operand {
+    expr: Expr,
+    depth: usize,
 }
 
-impl<'a> ExprParser<'a> {
-    fn peek(&self) -> Option<&Token> {
-        self.tokens.get(self.pos)
-    }
-
-    fn next(&mut self) -> Option<&Token> {
-        let tok = self.tokens.get(self.pos);
-        if tok.is_some() {
-            self.pos += 1;
+impl Operand {
+    fn checked(expr: Expr, depth: usize) -> litchi_core::sheet::Result<Self> {
+        if depth > MAX_DEPTH {
+            return Err(litchi_core::sheet::Error::Limit {
+                kind: litchi_core::sheet::LimitKind::Depth,
+                observed: depth,
+                maximum: MAX_DEPTH,
+            });
         }
-        tok
+        Ok(Self { expr, depth })
     }
+}
 
-    fn parse_expr(&mut self) -> Option<Expr> {
-        // Lowest-precedence level: comparison operators. These operate on the
-        // results of additive/subtractive expressions.
-        let mut node = self.parse_add_sub()?;
+enum Pending {
+    Minus,
+    Binary(BinaryOp, u8),
+    Group {
+        function: Option<String>,
+        start: usize,
+    },
+}
 
-        loop {
-            match self.peek() {
-                Some(Token::Eq) => {
-                    self.next();
-                    let rhs = self.parse_add_sub()?;
-                    node = Expr::Binary {
-                        op: BinaryOp::Eq,
-                        left: Box::new(node),
-                        right: Box::new(rhs),
+fn atom(sheet: &str, text: String) -> Expr {
+    if let Some(range) = parse_range_reference(sheet, &text) {
+        Expr::Range(range)
+    } else if let Some((sheet, row, col)) = parse_single_cell_reference(sheet, &text) {
+        Expr::Reference { sheet, row, col }
+    } else {
+        Expr::Name(text)
+    }
+}
+
+pub(crate) fn checked_expression(
+    sheet: &str,
+    input: &str,
+) -> litchi_core::sheet::Result<Option<Expr>> {
+    let Some(tokens) = tokenize(input) else {
+        return Ok(None);
+    };
+    let mut tokens = tokens.into_iter().peekable();
+    let mut pending = Vec::new();
+    let mut values = Vec::<Operand>::new();
+    let mut needs_operand = true;
+    loop {
+        let token = tokens.next();
+        if needs_operand {
+            match token {
+                Some(Token::Minus) => pending.push(Pending::Minus),
+                Some(Token::LParen) => pending.push(Pending::Group {
+                    function: None,
+                    start: values.len(),
+                }),
+                Some(Token::Atom(text)) => {
+                    let expr = if let Some(value) = parse_literal(&text) {
+                        Expr::Literal(value)
+                    } else if tokens.next_if(|t| matches!(t, Token::LParen)).is_some() {
+                        let name = text.to_uppercase();
+                        if tokens.next_if(|t| matches!(t, Token::RParen)).is_none() {
+                            pending.push(Pending::Group {
+                                function: Some(name),
+                                start: values.len(),
+                            });
+                            continue;
+                        }
+                        Expr::FunctionCall {
+                            name,
+                            args: Vec::new(),
+                        }
+                    } else {
+                        atom(sheet, text)
                     };
+                    values.push(Operand { expr, depth: 0 });
+                    needs_operand = false;
                 },
-                Some(Token::Ne) => {
-                    self.next();
-                    let rhs = self.parse_add_sub()?;
-                    node = Expr::Binary {
-                        op: BinaryOp::Ne,
-                        left: Box::new(node),
-                        right: Box::new(rhs),
-                    };
-                },
-                Some(Token::Gt) => {
-                    self.next();
-                    let rhs = self.parse_add_sub()?;
-                    node = Expr::Binary {
-                        op: BinaryOp::Gt,
-                        left: Box::new(node),
-                        right: Box::new(rhs),
-                    };
-                },
-                Some(Token::Ge) => {
-                    self.next();
-                    let rhs = self.parse_add_sub()?;
-                    node = Expr::Binary {
-                        op: BinaryOp::Ge,
-                        left: Box::new(node),
-                        right: Box::new(rhs),
-                    };
-                },
-                Some(Token::Lt) => {
-                    self.next();
-                    let rhs = self.parse_add_sub()?;
-                    node = Expr::Binary {
-                        op: BinaryOp::Lt,
-                        left: Box::new(node),
-                        right: Box::new(rhs),
-                    };
-                },
-                Some(Token::Le) => {
-                    self.next();
-                    let rhs = self.parse_add_sub()?;
-                    node = Expr::Binary {
-                        op: BinaryOp::Le,
-                        left: Box::new(node),
-                        right: Box::new(rhs),
-                    };
-                },
-                _ => break,
+                _ => return Ok(None),
             }
+            continue;
         }
-
-        Some(node)
-    }
-
-    fn parse_add_sub(&mut self) -> Option<Expr> {
-        let mut node = self.parse_term()?;
-
-        loop {
-            match self.peek() {
-                Some(Token::Plus) => {
-                    self.next();
-                    let rhs = self.parse_term()?;
-                    node = Expr::Binary {
-                        op: BinaryOp::Add,
-                        left: Box::new(node),
-                        right: Box::new(rhs),
-                    };
-                },
-                Some(Token::Minus) => {
-                    self.next();
-                    let rhs = self.parse_term()?;
-                    node = Expr::Binary {
-                        op: BinaryOp::Sub,
-                        left: Box::new(node),
-                        right: Box::new(rhs),
-                    };
-                },
-                _ => break,
-            }
-        }
-
-        Some(node)
-    }
-
-    fn parse_term(&mut self) -> Option<Expr> {
-        let mut node = self.parse_factor()?;
-
-        loop {
-            match self.peek() {
-                Some(Token::Star) => {
-                    self.next();
-                    let rhs = self.parse_factor()?;
-                    node = Expr::Binary {
-                        op: BinaryOp::Mul,
-                        left: Box::new(node),
-                        right: Box::new(rhs),
-                    };
-                },
-                Some(Token::Slash) => {
-                    self.next();
-                    let rhs = self.parse_factor()?;
-                    node = Expr::Binary {
-                        op: BinaryOp::Div,
-                        left: Box::new(node),
-                        right: Box::new(rhs),
-                    };
-                },
-                _ => break,
-            }
-        }
-
-        Some(node)
-    }
-
-    fn parse_factor(&mut self) -> Option<Expr> {
-        match self.peek() {
-            Some(Token::Minus) => {
-                // Unary minus
-                self.next();
-                let inner = self.parse_factor()?;
-                Some(Expr::UnaryMinus(Box::new(inner)))
-            },
-            Some(Token::LParen) => {
-                self.next();
-                let expr = self.parse_expr()?;
-                match self.next() {
-                    Some(Token::RParen) => Some(expr),
-                    _ => None,
-                }
-            },
-            Some(Token::Atom(_)) => self.parse_atom(),
-            _ => None,
-        }
-    }
-
-    fn parse_atom(&mut self) -> Option<Expr> {
-        let atom = match self.next() {
-            Some(Token::Atom(s)) => s.clone(),
-            _ => return None,
+        let (op, strength) = match token {
+            Some(Token::Eq) => (Some(BinaryOp::Eq), 1),
+            Some(Token::Ne) => (Some(BinaryOp::Ne), 1),
+            Some(Token::Gt) => (Some(BinaryOp::Gt), 1),
+            Some(Token::Ge) => (Some(BinaryOp::Ge), 1),
+            Some(Token::Lt) => (Some(BinaryOp::Lt), 1),
+            Some(Token::Le) => (Some(BinaryOp::Le), 1),
+            Some(Token::Plus) => (Some(BinaryOp::Add), 2),
+            Some(Token::Minus) => (Some(BinaryOp::Sub), 2),
+            Some(Token::Star) => (Some(BinaryOp::Mul), 3),
+            Some(Token::Slash) => (Some(BinaryOp::Div), 3),
+            Some(Token::Comma | Token::RParen) | None => (None, 0),
+            _ => return Ok(None),
         };
-
-        // Literal value
-        if let Some(lit) = parse_literal(&atom) {
-            return Some(Expr::Literal(lit));
-        }
-
-        // Function call: NAME(expr, expr, ...)
-        if matches!(self.peek(), Some(Token::LParen)) {
-            let name = atom.to_uppercase();
-            // Consume '('
-            self.next();
-
-            let mut args = Vec::new();
-            // Handle empty argument list: NAME()
-            if !matches!(self.peek(), Some(Token::RParen)) {
-                loop {
-                    let expr = self.parse_expr()?;
-                    args.push(expr);
-                    match self.peek() {
-                        Some(Token::Comma) => {
-                            self.next();
-                        },
-                        Some(Token::RParen) => {
-                            self.next();
-                            break;
-                        },
-                        _ => return None,
+        while let Some(last) = pending.last() {
+            let result = match *last {
+                Pending::Group { .. } => break,
+                Pending::Binary(op, priority) => {
+                    if priority < strength {
+                        break;
                     }
-                }
-            } else {
-                // Consume ')'
-                self.next();
+                    let (Some(right), Some(left)) = (values.pop(), values.pop()) else {
+                        return Ok(None);
+                    };
+                    Operand::checked(
+                        Expr::Binary {
+                            op,
+                            left: Box::new(left.expr),
+                            right: Box::new(right.expr),
+                        },
+                        1 + left.depth.max(right.depth),
+                    )?
+                },
+                Pending::Minus => {
+                    let Some(inner) = values.pop() else {
+                        return Ok(None);
+                    };
+                    Operand::checked(Expr::UnaryMinus(Box::new(inner.expr)), 1 + inner.depth)?
+                },
+            };
+            pending.pop();
+            values.push(result);
+        }
+        if let Some(op) = op {
+            pending.push(Pending::Binary(op, strength));
+            needs_operand = true;
+        } else if matches!(token, Some(Token::Comma)) {
+            if !matches!(
+                pending.last(),
+                Some(Pending::Group {
+                    function: Some(_),
+                    ..
+                })
+            ) {
+                return Ok(None);
             }
-
-            return Some(Expr::FunctionCall { name, args });
+            needs_operand = true;
+        } else if token.is_none() {
+            return Ok(if pending.is_empty() && values.len() == 1 {
+                values.pop().map(|value| value.expr)
+            } else {
+                None
+            });
+        } else {
+            let Some(Pending::Group { function, start }) = pending.pop() else {
+                return Ok(None);
+            };
+            if let Some(name) = function {
+                let depth = values[start..].iter().map(|v| v.depth).max().unwrap_or(0);
+                let args = values.drain(start..).map(|v| v.expr).collect();
+                values.push(Operand::checked(
+                    Expr::FunctionCall { name, args },
+                    depth + CALL_COST,
+                )?);
+            }
         }
-
-        // Range reference
-        if let Some(range) = parse_range_reference(self.current_sheet, &atom) {
-            return Some(Expr::Range(range));
-        }
-
-        // Single-cell reference
-        if let Some((sheet, row, col)) = parse_single_cell_reference(self.current_sheet, &atom) {
-            return Some(Expr::Reference { sheet, row, col });
-        }
-
-        Some(Expr::Name(atom))
     }
 }
 
@@ -467,5 +393,26 @@ mod tests {
             "parser failed on SUMXMY2 with ranges; tokens: {:?}",
             tokenize("SUMXMY2(A1:A2,B1:B2)")
         );
+    }
+}
+
+#[test]
+fn nesting_limits_apply_to_the_evaluated_tree() {
+    use litchi_core::sheet::{Error, LimitKind};
+
+    let grouped = format!("{}1{}", "(".repeat(100_000), ")".repeat(100_000));
+    assert!(matches!(
+        checked_expression("Sheet1", &grouped),
+        Ok(Some(Expr::Literal(_)))
+    ));
+    for (prefix, suffix) in [("SUM(", ")"), ("-", ""), ("1+", "")] {
+        let input = format!("{}1{}", prefix.repeat(100_000), suffix.repeat(100_000));
+        assert!(matches!(
+            checked_expression("Sheet1", &input),
+            Err(Error::Limit {
+                kind: LimitKind::Depth,
+                ..
+            })
+        ));
     }
 }

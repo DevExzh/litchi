@@ -972,8 +972,8 @@ impl<'f> Grid<'f> {
             Err(SheetError::Limit {
                 kind: SheetLimitKind::Depth,
                 observed,
-                ..
-            }) => Err(limit(LimitKind::Depth, observed, self.max_depth)),
+                maximum,
+            }) => Err(limit(LimitKind::Depth, observed, maximum)),
             Err(error) if error == MISSING_SHEET => Err(crate::Error::new(
                 Code::NotFound,
                 MISSING_SHEET

@@ -1077,7 +1077,7 @@ where
         // TEXTJOIN("-",TRUE,A1:A3)). This uses the small expression parser
         // and runtime engine. If parsing fails, fall back to returning an
         // Error cell rather than panicking.
-        if let Some(expr) = parser::parse_expression(sheet_name, body) {
+        if let Some(expr) = parser::expr::checked_expression(sheet_name, body)? {
             if is_array && self.array_filter.is_some_and(|accept| !accept(&expr)) {
                 return Err(UNSUPPORTED_FORMULA);
             }
