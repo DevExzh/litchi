@@ -170,7 +170,7 @@ pub(super) fn parse(name: &str, value: &PropValue<'_>) -> Result<Option<V>> {
         31 | 61 => V::Background(color(value)?.map(Into::into)),
         32 | 62 => V::Foreground(color(value)?.map(Into::into)),
         33 => V::Pattern(
-            u8::try_from(super::super::marks_write::int(value, key)?)
+            u8::try_from(marks_write::int(value, key)?)
                 .ok()
                 .and_then(ShadingPattern::from_u8)
                 .ok_or_else(|| invalid("unknown DOC shading code", key))?,

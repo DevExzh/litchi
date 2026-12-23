@@ -1,5 +1,5 @@
 use super::{
-    CharacterFormatting, ParagraphFormatting,
+    ParagraphFormatting,
     layout::{built, replay},
     layout_doc, prop, reopen,
 };
@@ -62,7 +62,7 @@ fn paragraph_decoration_replays_and_undo_restores_source() {
 #[test]
 fn style_changes_and_explicit_channels_are_order_independent() {
     let mut builder = Builder::new();
-    let style = builder
+    builder
         .add_style(
             StyleDefinition::new(StyleKind::Paragraph, "Tint")
                 .with_base_style(0)
@@ -76,17 +76,17 @@ fn style_changes_and_explicit_channels_are_order_independent() {
         )
         .unwrap();
     builder.add_paragraph("plain").unwrap();
-    builder
-        .add_paragraph_with_format(
-            "tinted",
-            CharacterFormatting::default(),
-            ParagraphFormatting {
-                style_index: Some(style),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    let file = built(builder);
+    builder.add_paragraph("tinted").unwrap();
+    // Use the PAPX style index. A builder style override writes sprmPIstd,
+    // which deliberately takes precedence over a new header style.
+    let file = reopen(
+        &built(builder)
+            .set(
+                SECOND,
+                props! {Key::wire("style")=>"Tint", Key::wire("keepNext")=>true},
+            )
+            .unwrap(),
+    );
     let equal = props! {Key::wire("shd")=>"pct25;040506;010203", Key::wire("tabs")=>"720",Key::wire("snapToGrid")=>true};
     assert_eq!(
         file.set(SECOND, equal).unwrap().to_bytes().unwrap(),
@@ -104,7 +104,7 @@ fn style_changes_and_explicit_channels_are_order_independent() {
         if !reverse {
             props.push(Key::wire("style"), "Normal");
         }
-        let changed = reopen(&file.set(SECOND, props).unwrap());
+        let changed = reopen(&file.set(SECOND, props).unwrap_or_else(|e| panic!("{e}")));
         assert_eq!(
             prop(&changed, SECOND, "shd").as_deref(),
             Some("pct25;040506")

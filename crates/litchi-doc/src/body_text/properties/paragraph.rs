@@ -211,7 +211,7 @@ impl ParagraphValue {
             Self::Flag(flag, v) => Ok(flag.value(p) == v),
             Self::Fill([r, g, b]) => match p.shading {
                 None => Ok(false),
-                Some(shade) if shade.pattern == crate::parts::pap::ShadingPattern::Auto => {
+                Some(shade) if shade.pattern == ShadingPattern::Auto => {
                     Ok(shade.background_color == Some((r, g, b)))
                 },
                 Some(_) => Err(Error::Refused(Refusal::ParagraphLayoutDependency)),
