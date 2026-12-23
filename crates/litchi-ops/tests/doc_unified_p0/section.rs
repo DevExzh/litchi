@@ -435,6 +435,12 @@ fn producer_dop_extension_survives_field_edits() {
     let mut expected = dop(bytes);
     assert_eq!(expected.len(), 610);
     let file = open_bytes(bytes.to_vec()).unwrap();
+    let position = prop(&file, FIRST, "footnotePr.pos").unwrap();
+    assert_eq!(position, "pageBottom");
+    let same = file
+        .set(FIRST, Props::from_wire([("footnotePr.pos", position)]))
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), bytes);
     let changed = file
         .set("/", Props::from_wire([("defaultTabStop", "501")]))
         .unwrap()

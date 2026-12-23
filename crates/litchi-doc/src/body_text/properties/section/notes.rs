@@ -61,18 +61,22 @@ pub(super) fn update(
         if old == number {
             continue;
         }
-        // A blank modern document has zeroed legacy numbering fields.
-        // An implicit section default needs no repair until a note exists
-        // for a compatibility reader to display.
+        // A producer can retain a different DOP fallback even without
+        // notes. Do not materialize or repair an implicit section default
+        // unless a compatibility reader has a note to display.
         if !legacy
-            && old == 0
-            && matches!(
-                (field, number),
-                (F::FootnoteStart | F::EndnoteStart, 1) | (F::EndnoteFormat, 2)
-            )
-            && editor
-                .story_range(if field == F::FootnoteStart { 1 } else { 5 })
-                .is_ok_and(|(a, b)| a == b)
+            && let Some((opcode, story)) = match (field, number) {
+                (F::FootnotePosition, 1) => Some((0x303b, 1)),
+                (F::FootnoteStart, 1) => Some((0x503f, 1)),
+                (F::EndnoteStart, 1) => Some((0x5041, 5)),
+                (F::EndnoteFormat, 2) => Some((0x5042, 5)),
+                _ => None,
+            }
+            && editor.story_range(story).is_ok_and(|(a, b)| a == b)
+            && !crate::sprm::Grpprl::parse(before)
+                .map_err(|_framing| invalid("malformed SEPX"))?
+                .iter()
+                .any(|s| s.opcode == opcode)
         {
             continue;
         }
