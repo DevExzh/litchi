@@ -8768,7 +8768,7 @@ fn ordinary_run_source_map(source: &Package) -> Result<Vec<OrdinaryRunSource>, E
     if let Some(view) = transport.as_deref() {
         byte_offsets(
             view,
-            result
+            &mut result
                 .iter_mut()
                 .flat_map(|run| [&mut run.source.start, &mut run.source.end]),
         )?;
@@ -8860,7 +8860,7 @@ fn ordinary_run_paragraph_source_boundaries(source: &Package) -> Result<Vec<usiz
         ));
     }
     if let Some(view) = transport.as_deref() {
-        byte_offsets(view, boundaries.iter_mut())?;
+        byte_offsets(view, &mut boundaries.iter_mut())?;
     }
     Ok(boundaries)
 }
@@ -12044,7 +12044,10 @@ fn body_opaque_source_offsets(source: &Package) -> Result<Vec<usize>, Error> {
         source.options(),
     )?;
     if let Some(view) = transport.as_deref() {
-        byte_offsets(view, [&mut body_span.start, &mut body_span.end].into_iter())?;
+        byte_offsets(
+            view,
+            &mut [&mut body_span.start, &mut body_span.end].into_iter(),
+        )?;
     }
     let mut search_start = body_span.start;
     let mut offsets = Vec::new();

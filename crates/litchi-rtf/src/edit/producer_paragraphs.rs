@@ -586,7 +586,7 @@ pub(super) enum Property {
 impl Property {
     /// The control words that set the property. `\qnatural` is Cocoa's
     /// natural alignment, which Apple readers apply when it comes last.
-    fn names(self) -> &'static [&'static [u8]] {
+    pub(super) fn names(self) -> &'static [&'static [u8]] {
         match self {
             Self::Alignment => &[b"ql", b"qc", b"qr", b"qj", b"qd", b"qt", b"qk", b"qnatural"],
             Self::SpaceBefore => &[b"sb"],

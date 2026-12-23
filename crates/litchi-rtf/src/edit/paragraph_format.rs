@@ -100,132 +100,94 @@ pub(super) fn layout_controls(
     before: super::ParagraphLayout,
     after: super::ParagraphLayout,
 ) -> Result<(Vec<PropertyChange>, crate::types::Paragraph), Error> {
+    use Property::*;
+    use std::io::Write as _;
     let mut expected = raw;
+    after.apply_to(&mut expected);
     let mut changes = Vec::new();
-    let number = |name: &str, value: i32| format!("\\{name}{value}").into_bytes();
-    if before.space_before() != after.space_before() {
-        expected.spacing.before = after.space_before();
-        changes.push(PropertyChange {
-            property: Property::SpaceBefore,
-            control: number("sb", after.space_before()),
-        });
-    }
-    if before.space_after() != after.space_after() {
-        expected.spacing.after = after.space_after();
-        changes.push(PropertyChange {
-            property: Property::SpaceAfter,
-            control: number("sa", after.space_after()),
-        });
-    }
-    let logical = raw.logical_indentation;
-    // A logical indent in effect is written with the physical one, so the
-    // two agree whichever a reader applies last.
-    if before.left_indent() != after.left_indent() {
-        expected.indentation.left = after.left_indent();
-        let mut control = number("li", after.left_indent());
-        if logical.start.is_some() {
-            expected.logical_indentation.start = Some(after.left_indent());
-            control.extend_from_slice(&number("lin", after.left_indent()));
-        }
-        changes.push(PropertyChange {
-            property: Property::LeftIndent,
-            control,
-        });
-    }
-    if before.right_indent() != after.right_indent() {
-        expected.indentation.right = after.right_indent();
-        let mut control = number("ri", after.right_indent());
-        if logical.end.is_some() {
-            expected.logical_indentation.end = Some(after.right_indent());
-            control.extend_from_slice(&number("rin", after.right_indent()));
-        }
-        changes.push(PropertyChange {
-            property: Property::RightIndent,
-            control,
-        });
-    }
-    if before.first_line_indent() != after.first_line_indent() {
-        expected.indentation.first_line = after.first_line_indent();
-        changes.push(PropertyChange {
-            property: Property::FirstLineIndent,
-            control: number("fi", after.first_line_indent()),
-        });
-    }
-    let toggles = [
+    // The names used to find a property are also its spelling on output.
+    // Keep the insertion order stable for newly formatted paragraphs.
+    for (property, old, new) in [
+        (SpaceBefore, before.space_before(), after.space_before()),
+        (SpaceAfter, before.space_after(), after.space_after()),
+        (LeftIndent, before.left_indent(), after.left_indent()),
+        (RightIndent, before.right_indent(), after.right_indent()),
         (
-            Property::KeepTogether,
-            before.keep_together(),
-            after.keep_together(),
-            br"\keep".as_slice(),
+            FirstLineIndent,
+            before.first_line_indent(),
+            after.first_line_indent(),
         ),
         (
-            Property::KeepWithNext,
-            before.keep_with_next(),
-            after.keep_with_next(),
-            br"\keepn".as_slice(),
+            KeepTogether,
+            before.keep_together().into(),
+            after.keep_together().into(),
         ),
         (
-            Property::PageBreakBefore,
-            before.page_break_before(),
-            after.page_break_before(),
-            br"\pagebb".as_slice(),
+            KeepWithNext,
+            before.keep_with_next().into(),
+            after.keep_with_next().into(),
         ),
-    ];
-    for (property, old, new, control) in toggles {
-        if old != new {
-            changes.push(PropertyChange {
-                property,
-                control: if new { control.to_vec() } else { Vec::new() },
-            });
+        (
+            PageBreakBefore,
+            before.page_break_before().into(),
+            after.page_break_before().into(),
+        ),
+        (
+            Widow,
+            before.widow_control.into(),
+            after.widow_control.into(),
+        ),
+        (
+            OutlineLevel,
+            before.outline_level.map_or(-1, i32::from),
+            after.outline_level.map_or(-1, i32::from),
+        ),
+        (
+            AutoBefore,
+            before.automatic_before.into(),
+            after.automatic_before.into(),
+        ),
+        (
+            AutoAfter,
+            before.automatic_after.into(),
+            after.automatic_after.into(),
+        ),
+        (
+            Contextual,
+            before.contextual_spacing.into(),
+            after.contextual_spacing.into(),
+        ),
+    ] {
+        if old == new {
+            continue;
         }
-    }
-    expected.keep_together = after.keep_together();
-    expected.keep_next = after.keep_with_next();
-    expected.page_break_before = after.page_break_before();
-    if before.widow_control != after.widow_control {
-        expected.widow_control = after.widow_control;
-        changes.push(PropertyChange {
-            property: Property::Widow,
-            control: if after.widow_control {
-                br"\widctlpar".to_vec()
-            } else {
-                br"\nowidctlpar".to_vec()
-            },
-        });
-    }
-    if before.outline_level != after.outline_level {
-        expected.outline_level = after.outline_level;
-        changes.push(PropertyChange {
-            property: Property::OutlineLevel,
-            control: after
-                .outline_level
-                .map_or_else(Vec::new, |level| number("outlinelevel", i32::from(level))),
-        });
-    }
-    if before.automatic_before != after.automatic_before {
-        expected.spacing_policy.automatic_before = after.automatic_before;
-        changes.push(PropertyChange {
-            property: Property::AutoBefore,
-            control: number("sbauto", i32::from(after.automatic_before)),
-        });
-    }
-    if before.automatic_after != after.automatic_after {
-        expected.spacing_policy.automatic_after = after.automatic_after;
-        changes.push(PropertyChange {
-            property: Property::AutoAfter,
-            control: number("saauto", i32::from(after.automatic_after)),
-        });
-    }
-    if before.contextual_spacing != after.contextual_spacing {
-        expected.spacing_policy.contextual_spacing = after.contextual_spacing;
-        changes.push(PropertyChange {
-            property: Property::Contextual,
-            control: if after.contextual_spacing {
-                br"\contextualspace".to_vec()
-            } else {
-                Vec::new()
-            },
-        });
+        let mut control = Vec::new();
+        let names = property.names();
+        let toggle = matches!(
+            property,
+            KeepTogether | KeepWithNext | PageBreakBefore | Contextual
+        );
+        if !(toggle && new == 0 || property == OutlineLevel && new < 0) {
+            control.push(b'\\');
+            control.extend_from_slice(names[usize::from(property == Widow && new == 0)]);
+            if !toggle && property != Widow {
+                let _ = write!(control, "{new}");
+            }
+            // Keep physical and logical indents in agreement.
+            let logical = &mut expected.logical_indentation;
+            let slot = match property {
+                LeftIndent => logical.start.as_mut(),
+                RightIndent => logical.end.as_mut(),
+                _ => None,
+            };
+            if let Some(slot) = slot {
+                *slot = new;
+                control.push(b'\\');
+                control.extend_from_slice(names[1]);
+                let _ = write!(control, "{new}");
+            }
+        }
+        changes.push(PropertyChange { property, control });
     }
     if before.frame() != after.frame() {
         if raw.drop_cap.is_some() {
@@ -233,7 +195,6 @@ pub(super) fn layout_controls(
                 "the paragraph's frame carries a drop cap",
             ));
         }
-        expected.frame = after.frame();
         let mut control = Vec::new();
         if let Some(frame) = after.frame() {
             crate::write::Writer::new(&mut control)
@@ -241,7 +202,7 @@ pub(super) fn layout_controls(
                 .map_err(|error| Error::Write(error.to_string()))?;
         }
         changes.push(PropertyChange {
-            property: Property::Frame,
+            property: Frame,
             control,
         });
     }

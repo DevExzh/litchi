@@ -10,6 +10,7 @@ use std::num::NonZeroU16;
 pub struct RunTables {
     pub(super) source: Package,
     layout: Option<header::InfoLayout>,
+    existing_only: bool,
     fonts: HashMap<String, Option<NonZeroU16>>,
     colors: HashMap<Value, NonZeroU16>,
     names: Vec<u8>,
@@ -31,10 +32,19 @@ impl RunTables {
         Self {
             source: source.clone(),
             layout: None,
+            existing_only: false,
             fonts: HashMap::new(),
             colors: HashMap::new(),
             names: Vec::new(),
             palette: Vec::new(),
+        }
+    }
+
+    /// Select only existing slots, as required for style edits.
+    pub fn existing(source: &Package) -> Self {
+        Self {
+            existing_only: true,
+            ..Self::new(source)
         }
     }
 
@@ -94,6 +104,11 @@ impl RunTables {
             patch.font = Some(id);
             return Ok(patch);
         }
+        if self.existing_only {
+            return Err(Error::unsupported_source(
+                "use a unique primary font name from the RTF font table",
+            ));
+        }
         if self.fonts.contains_key(name) || !Self::can_append_font(name) {
             return Err(Error::unsupported_source(
                 "expected an unambiguous RTF font name without semicolons or control characters",
@@ -127,6 +142,11 @@ impl RunTables {
         }
         if let Some(&id) = self.colors.get(&paint) {
             return Ok(id);
+        }
+        if self.existing_only {
+            return Err(Error::unsupported_source(
+                "use a color from the RTF color table",
+            ));
         }
         if self.palette.is_empty() {
             let n = self.source.colors().len();
@@ -371,8 +391,20 @@ impl RunTables {
     /// Refuses a different source, invalid entries or a failed native edit.
     pub fn commit(
         self,
-        mut edit: Edit,
+        edit: Edit,
         publish: impl FnOnce(Edit) -> Result<Commit, Error>,
+    ) -> Result<Commit, Error> {
+        // Keep the public FnOnce interface while sharing the publication path.
+        let mut publish = Some(publish);
+        self.commit_with(edit, &mut |edit| {
+            publish.take().ok_or(Error::Internal("already published"))?(edit)
+        })
+    }
+
+    fn commit_with(
+        self,
+        mut edit: Edit,
+        publish: &mut dyn FnMut(Edit) -> Result<Commit, Error>,
     ) -> Result<Commit, Error> {
         if !edit.source.same_snapshot(&self.source) {
             return Err(Error::PatchConflict);

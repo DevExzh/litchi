@@ -695,9 +695,9 @@ pub(super) fn run_transport(bytes: &[u8]) -> Result<Option<String>, Error> {
     }
 }
 
-pub(super) fn byte_offsets<'a>(
+pub(super) fn byte_offsets(
     view: &str,
-    offsets: impl Iterator<Item = &'a mut usize>,
+    offsets: &mut dyn Iterator<Item = &mut usize>,
 ) -> Result<(), Error> {
     let (mut from, mut to) = (0, 0);
     for offset in offsets {

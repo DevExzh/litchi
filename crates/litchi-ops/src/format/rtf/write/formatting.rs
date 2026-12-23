@@ -95,7 +95,7 @@ pub(super) fn run_format_patch(
         if name.eq_ignore_ascii_case("text") {
             continue;
         }
-        patch = run_property(file, patch, current, name, value, Some(tables))?;
+        patch = run_property(file, patch, current, name, value, tables)?;
     }
     Ok(patch)
 }
@@ -106,7 +106,7 @@ pub(super) fn run_property(
     current: Resources<'_>,
     name: &str,
     value: &PropValue<'_>,
-    tables: Option<&mut RunTables>,
+    tables: &mut RunTables,
 ) -> Result<RunFormatPatch> {
     use litchi_rtf::edit::Script;
     let unsupported = || {
@@ -124,16 +124,8 @@ pub(super) fn run_property(
         .ok_or_else(unsupported)?;
     let flag = || run_bool(value, spec.name);
     let source = &file.0.package;
-    match index {
-        21 => return Ok(patch.with_shadow(flag()?)),
-        22 => return Ok(patch.with_emboss(flag()?)),
-        23 => return Ok(patch.with_imprint(flag()?)),
-        24 => return Ok(patch.with_no_proof(flag()?)),
-        25 => return Ok(patch.with_rtl(flag()?)),
-        _ => {},
-    }
-    Ok(match spec.name {
-        "font" => {
+    Ok(match index {
+        1 => {
             let name = value.as_text().ok_or_else(|| {
                 Error::new(Code::InvalidValue, "expected an RTF font name")
                     .with_property_wire(spec.name)
@@ -143,21 +135,11 @@ pub(super) fn run_property(
             if current.font == Some(name) && patch.font_name(source).is_none() {
                 return Ok(patch);
             }
-            if let Some(tables) = tables {
-                return tables
-                    .font(patch, name)
-                    .map_err(|e| Error::from(e).with_property_wire(spec.name));
-            }
-            patch.with_font(source, name).ok_or_else(|| {
-                Error::new(
-                    Code::UnsupportedCapability,
-                    "use a unique primary font name from the RTF font table",
-                )
-                .with_property_wire(spec.name)
-                .with_format(FileFormat::Rtf)
-            })?
+            tables
+                .font(patch, name)
+                .map_err(|e| Error::from(e).with_property_wire(spec.name))?
         },
-        "color" | "highlight" | "underline.color" | "fill" => value
+        5 | 18..=20 => value
             .with_coerced(spec.ty, |v| {
                 use crate::value::{Base, Color};
                 use litchi_rtf::color::{Color as Rgb, Value};
@@ -176,64 +158,44 @@ pub(super) fn run_property(
                         ));
                     },
                 };
-                if index == 19 || index == 20 {
-                    let tables = tables.ok_or_else(unsupported)?;
-                    if index == 19 {
-                        if current.underline == Some(paint) {
-                            return Ok(patch);
-                        }
-                        return tables.underline(patch, paint).map_err(Error::from);
-                    }
-                    if current.fill == Some(paint) {
-                        return Ok(patch);
-                    }
-                    return tables.fill(patch, paint).map_err(Error::from);
+                let already = match index {
+                    5 => current.color == Some(paint) && patch.foreground(source).is_none(),
+                    18 => current.highlight == Some(paint) && patch.highlight(source).is_none(),
+                    19 => current.underline == Some(paint),
+                    _ => current.fill == Some(paint),
+                };
+                if already {
+                    return Ok(patch);
                 }
-                if spec.name == "color" {
-                    if current.color == Some(paint) && patch.foreground(source).is_none() {
-                        return Ok(patch);
-                    }
-                    if let Some(tables) = tables {
-                        return tables.foreground(patch, paint).map_err(Error::from);
-                    }
-                    patch.with_foreground(source, paint)
-                } else {
-                    if current.highlight == Some(paint) && patch.highlight(source).is_none() {
-                        return Ok(patch);
-                    }
-                    if let Some(tables) = tables {
-                        return tables.highlight(patch, paint).map_err(Error::from);
-                    }
-                    patch.with_highlight(source, paint)
+                match index {
+                    5 => tables.foreground(patch, paint),
+                    18 => tables.highlight(patch, paint),
+                    19 => tables.underline(patch, paint),
+                    _ => tables.fill(patch, paint),
                 }
-                .ok_or_else(|| {
-                    Error::new(
-                        Code::UnsupportedCapability,
-                        "use a color from the RTF color table",
-                    )
-                })
+                .map_err(Error::from)
             })
             .map_err(|e| e.with_format(FileFormat::Rtf).with_property_wire(spec.name))?,
-        "size" => patch.with_size(run_size(value)?),
-        "bold" => patch.with_bold(flag()?),
-        "italic" => patch.with_italic(flag()?),
-        "underline" => patch.with_underline(run_underline(value)?),
-        "strike" => patch.with_strike(flag()?),
-        "dstrike" => patch.with_double_strike(flag()?),
-        "vanish" => patch.with_hidden(flag()?),
-        "caps" => patch.with_all_caps(flag()?),
-        "smallcaps" => patch.with_small_caps(flag()?),
-        "outline" => patch.with_outline(flag()?),
-        "superscript" | "subscript" | "vertAlign" => {
-            let script = match spec.name {
-                "superscript" => {
+        2 => patch.with_size(run_size(value)?),
+        3 => patch.with_bold(flag()?),
+        4 => patch.with_italic(flag()?),
+        6 => patch.with_underline(run_underline(value)?),
+        7 => patch.with_strike(flag()?),
+        8 => patch.with_double_strike(flag()?),
+        9 => patch.with_hidden(flag()?),
+        10 => patch.with_all_caps(flag()?),
+        11 => patch.with_small_caps(flag()?),
+        12 => patch.with_outline(flag()?),
+        14..=16 => {
+            let script = match index {
+                14 => {
                     if flag()? {
                         Script::Super
                     } else {
                         Script::ClearSuper
                     }
                 },
-                "subscript" => {
+                15 => {
                     if flag()? {
                         Script::Sub
                     } else {
@@ -266,7 +228,7 @@ pub(super) fn run_property(
                 patch.with_script(script)
             }
         },
-        "charSpacing" => {
+        17 => {
             let twips = length_twips(value, spec.name, spec.ty, "run character spacing")?;
             let spacing = i16::try_from(twips)
                 .ok()
@@ -281,6 +243,11 @@ pub(super) fn run_property(
                 })?;
             patch.with_expansion(litchi_rtf::text::Expansion::Twips(spacing))
         },
+        21 => patch.with_shadow(flag()?),
+        22 => patch.with_emboss(flag()?),
+        23 => patch.with_imprint(flag()?),
+        24 => patch.with_no_proof(flag()?),
+        25 => patch.with_rtl(flag()?),
         _ => return Err(unsupported()),
     })
 }
@@ -434,7 +401,7 @@ pub(super) fn paragraph_fields<'a>(
                 Resources::default(),
                 key.as_str(),
                 value,
-                Some(tables),
+                tables,
             )?;
             continue;
         }
@@ -471,80 +438,52 @@ pub(super) fn paragraph_fields<'a>(
 
     let mut layout = ParagraphLayoutPatch::new();
     let mut has_layout = false;
-    if let Some(value) = props.get(crate::Key::wire("spaceBefore")) {
-        layout = layout.with_space_before(paragraph_twips(value, "spaceBefore", true)?);
-        has_layout = true;
-    }
-    if let Some(value) = props.get(crate::Key::wire("spaceAfter")) {
-        layout = layout.with_space_after(paragraph_twips(value, "spaceAfter", true)?);
-        has_layout = true;
-    }
-    if let Some(value) = props.get(crate::Key::wire("indent")) {
-        layout = layout.with_left_indent(paragraph_twips(value, "indent", false)?);
-        has_layout = true;
-    }
-    if let Some(value) = props.get(crate::Key::wire("rightIndent")) {
-        layout = layout.with_right_indent(paragraph_twips(value, "rightIndent", false)?);
-        has_layout = true;
-    }
-    if let Some(value) = props.get(crate::Key::wire("firstLineIndent")) {
-        layout = layout.with_first_line_indent(paragraph_twips(value, "firstLineIndent", false)?);
-        has_layout = true;
-    }
-    if let Some(value) = props.get(crate::Key::wire("hangingIndent")) {
-        if props.get(crate::Key::wire("firstLineIndent")).is_some() {
-            return Err(Error::new(
-                Code::InvalidValue,
-                "firstLineIndent and hangingIndent set the same RTF indent",
-            )
-            .with_property_wire("hangingIndent"));
-        }
-        let twips = paragraph_twips(value, "hangingIndent", true)?;
-        layout = if twips == 0 {
-            layout.clear_hanging_indent()
-        } else {
-            layout.with_first_line_indent(-twips)
+    // Read the last assignment from the same table used by the getter.
+    for index in [2, 3, 4, 5, 6, 15, 13, 14, 16, 17, 18, 7, 8, 9] {
+        let key = spec::PARAGRAPH_PROPS[index].name;
+        let Some(value) = props.get(crate::Key::wire(key)) else {
+            continue;
         };
-        has_layout = true;
-    }
-    if let Some(value) = props.get(crate::Key::wire("outlineLvl")) {
-        let level = marks::integer(spec::PARAGRAPH_PROPS, "outlineLvl", value)?;
-        if !(0..=9).contains(&level) {
-            return Err(Error::new(
-                Code::InvalidValue,
-                "RTF outline levels range from 0 through 9",
-            )
-            .with_property_wire("outlineLvl"));
-        }
-        layout = layout.with_outline_level(level as u8);
-        has_layout = true;
-    }
-    if let Some(value) = props.get(crate::Key::wire("widowControl")) {
-        layout = layout.with_widow_control(paragraph_bool(value, "widowControl")?);
-        has_layout = true;
-    }
-    if let Some(value) = props.get(crate::Key::wire("spaceBeforeAuto")) {
-        layout = layout.with_automatic_before(paragraph_bool(value, "spaceBeforeAuto")?);
-        has_layout = true;
-    }
-    if let Some(value) = props.get(crate::Key::wire("spaceAfterAuto")) {
-        layout = layout.with_automatic_after(paragraph_bool(value, "spaceAfterAuto")?);
-        has_layout = true;
-    }
-    if let Some(value) = props.get(crate::Key::wire("contextualSpacing")) {
-        layout = layout.with_contextual_spacing(paragraph_bool(value, "contextualSpacing")?);
-        has_layout = true;
-    }
-    if let Some(value) = props.get(crate::Key::wire("keepNext")) {
-        layout = layout.with_keep_with_next(paragraph_bool(value, "keepNext")?);
-        has_layout = true;
-    }
-    if let Some(value) = props.get(crate::Key::wire("keepLines")) {
-        layout = layout.with_keep_together(paragraph_bool(value, "keepLines")?);
-        has_layout = true;
-    }
-    if let Some(value) = props.get(crate::Key::wire("pageBreakBefore")) {
-        layout = layout.with_page_break_before(paragraph_bool(value, "pageBreakBefore")?);
+        let twips = || paragraph_twips(value, key, matches!(index, 2 | 3 | 15));
+        let flag = || paragraph_bool(value, key);
+        layout = match index {
+            2 => layout.with_space_before(twips()?),
+            3 => layout.with_space_after(twips()?),
+            4 => layout.with_left_indent(twips()?),
+            5 => layout.with_right_indent(twips()?),
+            6 => layout.with_first_line_indent(twips()?),
+            7 => layout.with_keep_with_next(flag()?),
+            8 => layout.with_keep_together(flag()?),
+            9 => layout.with_page_break_before(flag()?),
+            13 => {
+                let level = marks::integer(spec::PARAGRAPH_PROPS, key, value)?;
+                if !(0..=9).contains(&level) {
+                    return Err(Error::new(
+                        Code::InvalidValue,
+                        "RTF outline levels range from 0 through 9",
+                    )
+                    .with_property_wire(key));
+                }
+                layout.with_outline_level(level as u8)
+            },
+            14 => layout.with_widow_control(flag()?),
+            15 => {
+                if props.get(crate::Key::wire("firstLineIndent")).is_some() {
+                    return Err(Error::new(
+                        Code::InvalidValue,
+                        "firstLineIndent and hangingIndent set the same RTF indent",
+                    )
+                    .with_property_wire(key));
+                }
+                match twips()? {
+                    0 => layout.clear_hanging_indent(),
+                    n => layout.with_first_line_indent(-n),
+                }
+            },
+            16 => layout.with_automatic_before(flag()?),
+            17 => layout.with_automatic_after(flag()?),
+            _ => layout.with_contextual_spacing(flag()?),
+        };
         has_layout = true;
     }
 

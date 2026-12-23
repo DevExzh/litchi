@@ -510,6 +510,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
             color: local(litchi_rtf::style::Property::Color).and_then(|f| f.foreground()),
             ..Resources::default()
         };
+        let mut tables = RunTables::existing(package);
         let mut patch = RunFormatPatch::new();
         for (key, value) in props.iter() {
             let name = key.as_str();
@@ -524,7 +525,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
                 .with_property_wire(name.to_owned())
                 .with_format(FileFormat::Rtf));
             }
-            patch = run_property(file, patch, current, name, value, None)?;
+            patch = run_property(file, patch, current, name, value, &mut tables)?;
         }
         let native = file
             .0
