@@ -848,6 +848,12 @@
           "set": true,
           "get": true
         },
+        "gradient": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "line": {
           "type": "string",
           "add": true,
@@ -1824,6 +1830,18 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "src": {
+          "type": "string",
+          "aliases": [
+            "path"
+          ],
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "propertyGaps": {

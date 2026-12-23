@@ -5,6 +5,7 @@
 
 /// Core DOC writer implementation
 mod core;
+pub(crate) use core::{append_paragraph_border, append_tab_changes};
 
 /// Strict field-table generation.
 mod fields;

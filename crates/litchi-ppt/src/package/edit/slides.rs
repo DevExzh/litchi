@@ -2,6 +2,76 @@
 use super::{Edit, Position, Result};
 
 impl Edit {
+    /// Apply linear gradients to distinct top-level shapes on one slide.
+    ///
+    /// # Errors
+    ///
+    /// Refuses missing or ambiguous shapes, targets with explicit shade stops
+    /// and changes to signed presentations.
+    pub fn set_gradients(
+        &mut self,
+        slide: Position,
+        changes: &[(Position, crate::slide_order::LinearGradient)],
+    ) -> Result<()> {
+        self.stage(changes.len(), |edit| {
+            let fills = changes
+                .iter()
+                .map(|&(index, shade)| (index, shade, None))
+                .collect::<Vec<_>>();
+            edit.set_gradients(slide, &fills)
+        })
+    }
+
+    /// Set linear gradients with optional uniform 16.16 opacity per shape.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::set_gradients`]. Opacity must be between 0 and 65536.
+    pub fn set_gradient_fills(
+        &mut self,
+        slide: Position,
+        changes: &[(Position, crate::slide_order::LinearGradient, Option<i32>)],
+    ) -> Result<()> {
+        self.stage(changes.len(), |edit| edit.set_gradients(slide, changes))
+    }
+
+    /// Replace embedded pictures on top-level slide frames in one edit.
+    /// Each source is a PNG, JPEG, BMP or TIFF file in memory.
+    /// Matching images reuse their picture slots. Replacing the last live
+    /// reference leaves the previous bytes in the Pictures stream because
+    /// earlier user edits can still refer to those offsets. Replacement
+    /// does not securely erase an image.
+    ///
+    /// # Errors
+    ///
+    /// Refuses missing, repeated, linked, or ambiguous frames and sources
+    /// that do not fit the presentation's picture store.
+    pub fn set_picture_sources(
+        &mut self,
+        sources: &[(crate::text_edit::Target, &[u8])],
+    ) -> Result<()> {
+        self.stage(sources.len(), |inner| {
+            let frames = sources
+                .iter()
+                .map(|&(target, data)| (target, data, None))
+                .collect::<Vec<_>>();
+            inner.set_picture_sources(&frames)
+        })
+    }
+
+    /// Replace pictures and optionally rename their frames in the same edit.
+    /// The storage and retention rules of [`Self::set_picture_sources`] apply.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::set_picture_sources`]. Names must be valid shape labels.
+    pub fn set_picture_frames(
+        &mut self,
+        sources: &[(crate::text_edit::Target, &[u8], Option<&str>)],
+    ) -> Result<()> {
+        self.stage(sources.len(), |edit| edit.set_picture_sources(sources))
+    }
+
     /// Set the explicit proofing language of a shape's UTF-16 range.
     /// The implicit final paragraph mark occupies one unit.
     ///
