@@ -122,6 +122,7 @@ mod pattern;
 mod pictures;
 mod stops;
 
+pub use background::{BackgroundEdit, BackgroundTarget};
 pub use gradient::LinearGradient;
 
 impl Transaction {

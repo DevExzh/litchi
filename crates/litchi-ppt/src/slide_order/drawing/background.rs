@@ -1,8 +1,8 @@
 //! SlideAtom controls master background and color scheme inheritance
 //! independently. The local background shape can be dormant.
 use super::{
-    DrawingChange, Id, Limits, PackageError, Position, Props, Record, RecordKind, Replacement,
-    Result, Transaction, rewrite, unsupported, wire,
+    DrawingChange, DrawingDefaults, Id, Limits, PackageError, Position, Props, Record, RecordKind,
+    Result, Transaction, unsupported, wire,
 };
 use crate::slide_order::{
     Error, Snapshot,
@@ -82,12 +82,8 @@ impl FillColor {
     }
 }
 
-/// Return a solid, opaque color only when its property ownership is clear.
-fn solid(shape: &[u8], limits: Limits) -> Result<Option<FillColor>> {
-    // OfficeArt fillColor defaults to white, independently of the scheme.
-    let default = FillColor::Rgb([255; 3]);
-    let mut color = Some(default);
-    let mut primary = false;
+fn properties(shape: &[u8], limits: Limits) -> Result<Props<'_>> {
+    let mut primary = None;
     for child in wire::children(shape)? {
         let child = child?;
         let kind = wire::record_type(child)?;
@@ -109,7 +105,7 @@ fn solid(shape: &[u8], limits: Limits) -> Result<Option<FillColor>> {
             }
             continue;
         }
-        if primary
+        if primary.is_some()
             || !props.duplicate_ids().is_empty()
             || props
                 .iter()
@@ -117,18 +113,17 @@ fn solid(shape: &[u8], limits: Limits) -> Result<Option<FillColor>> {
         {
             return Err(missing());
         }
-        primary = true;
-        let fill = props
-            .get_color(Id::FillColor)
-            .map(FillColor::parse)
-            .transpose()?
-            .unwrap_or(default);
-        color = (props.get_int(Id::FillType).unwrap_or(0) == 0
-            && props.get_int(Id::FillOpacity).unwrap_or(65536) == 65536
-            && props.get_bool(Id::Filled) != Some(false))
-        .then_some(fill);
+        primary = Some(props);
     }
-    Ok(color)
+    primary.ok_or_else(missing)
+}
+
+fn solid(props: &Props<'_>) -> Result<FillColor> {
+    props
+        .get_color(Id::FillColor)
+        .map(FillColor::parse)
+        .transpose()
+        .map(|c| c.unwrap_or(FillColor::Rgb([255; 3])))
 }
 
 fn scheme_rgb(page: &[u8], slot: u8) -> Result<[u8; 3]> {
@@ -152,21 +147,108 @@ fn scheme_rgb(page: &[u8], slot: u8) -> Result<[u8; 3]> {
     color.ok_or_else(missing)
 }
 
+/// An ordinary slide or a main or title master in the live presentation.
+#[derive(Debug, Clone, Copy)]
+pub enum BackgroundTarget {
+    /// Slide position in presentation order.
+    Slide(Position),
+    /// Master identifier from the document's master list.
+    Master(u32),
+}
+
+/// A background fill and its optional uniform opacity and picture placement.
+#[derive(Debug, Default, Clone)]
+pub struct BackgroundEdit {
+    /// A solid, gradient, pattern or image. `Fill(None)` clears the override.
+    pub paint: Option<DrawingChange>,
+    /// OfficeArt opacity from zero to 65536.
+    pub opacity: Option<i32>,
+    /// Tile a picture instead of stretching it.
+    pub tiled: Option<bool>,
+}
+
+fn read(props: &Props<'_>, page: &[u8], reader: &crate::Presentation) -> Result<BackgroundEdit> {
+    let mut defaults = DrawingDefaults::default();
+    let paint = if !defaults.filled(props) {
+        Some(DrawingChange::Fill(None))
+    } else if props.get_int(Id::FillType).unwrap_or(0) == 0 {
+        Some(DrawingChange::Fill(Some(match solid(props)? {
+            FillColor::Rgb(rgb) => rgb,
+            FillColor::Scheme(slot) => scheme_rgb(page, slot)?,
+        })))
+    } else {
+        for child in wire::children(page)? {
+            let child = child?;
+            if wire::record_type(child)? == 0x07f0 && wire::record_instance(child)? == 1 {
+                let (record, _) = crate::Record::parse(child, 0, &reader.source_limits())?;
+                defaults.scheme = Some(crate::ColorSchemeAtom::parse(&record)?.scheme);
+                break;
+            }
+        }
+        DrawingChange::read_gradient(props, &defaults).or_else(|| {
+            DrawingChange::read_bitmap(
+                props,
+                &defaults,
+                &mut crate::presentation::FillPictures::new(reader),
+            )
+        })
+    };
+    Ok(BackgroundEdit {
+        paint,
+        opacity: defaults.uniform_opacity(props),
+        tiled: None,
+    })
+}
+
+impl crate::Presentation {
+    /// Direct fill of a slide or master, including a dormant local override.
+    /// Unrepresentable or ambiguous backgrounds have no projection.
+    #[must_use]
+    pub fn local_background(&self, persist: u32) -> Option<BackgroundEdit> {
+        let page = self.persisted_record_bytes(persist).ok()?;
+        let shape = find_nested(page, PATH).ok()??;
+        let sp = find_nested(shape, &[RecordKind::Sp.raw()]).ok()??;
+        if read_payload_u32(sp, 12).ok()? & 0x400 == 0 {
+            return None;
+        }
+        let props =
+            properties(shape, crate::odraw::limits_for_source(self.source_limits())).ok()?;
+        if let Some(mode @ 2..=3) = props.get_int(Id::FillType)
+            && props.get_bool(Id::Filled) != Some(false)
+        {
+            return Some(BackgroundEdit {
+                paint: Some(DrawingChange::KeepImage),
+                tiled: Some(mode == 2),
+                opacity: Some(props.get_int(Id::FillOpacity).unwrap_or(65536)),
+            });
+        }
+        read(&props, page, self).ok()
+    }
+}
+
 fn effective(
     snapshot: &Snapshot,
     source: &[u8],
     atom: &[u8],
-    local: FillColor,
-    limits: Limits,
-) -> Result<Option<[u8; 3]>> {
+    local: &Props<'_>,
+    reader: &crate::Presentation,
+) -> Result<BackgroundEdit> {
+    let limits = crate::odraw::limits_for_source(snapshot.limits);
+    let needs_scheme = local.get_int(Id::FillType).unwrap_or(0) != 0
+        || matches!(solid(local)?, FillColor::Scheme(_));
     let mut fill_source = source;
     let mut scheme_source = source;
-    let flags = atom[28];
+    let flags = if wire::record_type(source)? == RecordType::MainMaster.as_u16() {
+        0
+    } else if read_payload_u32(atom, 8)? == 2 && local.get_bool(Id::Filled) != Some(false) {
+        // An enabled title-master rectangle can still paint over the main master.
+        atom[28] & !FOLLOW_BACKGROUND
+    } else {
+        atom[28]
+    };
     let master;
     let main;
-    if flags & FOLLOW_BACKGROUND != 0
-        || (flags & FOLLOW_SCHEME != 0 && matches!(local, FillColor::Scheme(_)))
-    {
+    if flags & FOLLOW_BACKGROUND != 0 || (flags & FOLLOW_SCHEME != 0 && needs_scheme) {
         let (parent, context) = master_record(
             snapshot,
             read_payload_u32(atom, 20)?,
@@ -190,7 +272,14 @@ fn effective(
                 // main master when both levels follow their parent. Only a
                 // missing background passes the main master's fill through.
                 // The scheme can come from a different level than the fill.
-                if inherited & FOLLOW_BACKGROUND != 0 && find_nested(&master, PATH)?.is_none() {
+                if inherited & FOLLOW_BACKGROUND != 0
+                    && match find_nested(&master, PATH)? {
+                        None => true,
+                        Some(shape) => {
+                            properties(shape, limits)?.get_bool(Id::Filled) == Some(false)
+                        },
+                    }
+                {
                     find_nested(&master, &PATH[..2])?.ok_or_else(missing)?;
                     fill_source = &main;
                 }
@@ -200,17 +289,11 @@ fn effective(
             }
         }
     }
-    let color = if flags & FOLLOW_BACKGROUND != 0 {
-        let Some(inherited) = solid(background(fill_source, snapshot.limits)?, limits)? else {
-            return Ok(None);
-        };
-        inherited
+    if flags & FOLLOW_BACKGROUND != 0 {
+        let props = properties(background(fill_source, snapshot.limits)?, limits)?;
+        read(&props, scheme_source, reader)
     } else {
-        local
-    };
-    match color {
-        FillColor::Rgb(rgb) => Ok(Some(rgb)),
-        FillColor::Scheme(slot) => scheme_rgb(scheme_source, slot).map(Some),
+        read(local, scheme_source, reader)
     }
 }
 
@@ -220,12 +303,19 @@ fn master_color(page: &[u8], limits: crate::SourceLimits) -> Result<[u8; 3]> {
     if atom.len() != 32 || title && atom[28] & FOLLOW_BACKGROUND != 0 {
         return Err(missing());
     }
-    match solid(
+    let props = properties(
         background(page, limits)?,
         crate::odraw::limits_for_source(limits),
-    )? {
-        Some(FillColor::Rgb(rgb)) => Ok(rgb),
-        Some(FillColor::Scheme(slot)) if !title || atom[28] & FOLLOW_SCHEME == 0 => {
+    )?;
+    if props.get_int(Id::FillType).unwrap_or(0) != 0
+        || props.get_int(Id::FillOpacity).unwrap_or(65536) != 65536
+        || props.get_bool(Id::Filled) == Some(false)
+    {
+        return Err(missing());
+    }
+    match solid(&props)? {
+        FillColor::Rgb(rgb) => Ok(rgb),
+        FillColor::Scheme(slot) if !title || atom[28] & FOLLOW_SCHEME == 0 => {
             scheme_rgb(page, slot)
         },
         _ => Err(missing()),
@@ -244,76 +334,196 @@ impl crate::Presentation {
     }
 }
 
+use crate::slide_order::records::{Owner, Rewrite};
+
 impl Transaction {
-    pub(crate) fn set_master_background(&mut self, id: u32, rgb: [u8; 3]) -> Result<()> {
-        use crate::slide_order::records::{Owner, Rewrite};
-        let (page, _) = master_record(&self.working, id, true)?;
-        let limits = self.working.limits;
-        if master_color(&page, limits)? == rgb {
+    fn page(&self, target: BackgroundTarget) -> Result<(Owner, Vec<u8>)> {
+        match target {
+            BackgroundTarget::Master(id) => {
+                let page = master_record(&self.working, id, true)?.0;
+                let owner = self
+                    .working
+                    .document
+                    .masters()
+                    .iter()
+                    .find(|m| m.master_id() == id)
+                    .ok_or_else(missing)?;
+                Ok((Owner::Persist(owner.persist_id()), page))
+            },
+            BackgroundTarget::Slide(position) => {
+                self.require_position(position)?;
+                let persist = self.document.slides()?[position.get()].persist_id();
+                let index = self
+                    .working
+                    .document
+                    .slides()
+                    .iter()
+                    .position(|s| s.persist_id() == persist)
+                    .ok_or(Error::Refused(
+                        crate::slide_order::Refusal::UncommittedSlideDependency,
+                    ))?;
+                let owner = Owner::Slide(Position::new(index));
+                Ok((
+                    owner,
+                    crate::slide_order::records::owner_record(&self.working, owner)?,
+                ))
+            },
+        }
+    }
+
+    pub(crate) fn set_master_name(&mut self, id: u32, name: &str) -> Result<()> {
+        let (owner, page) = self.page(BackgroundTarget::Master(id))?;
+        let after = crate::slide_order::layout::named_slide(&page, name)?;
+        if after == page {
             return Ok(());
         }
-        crate::slide_order::order::background(&page)?;
-        let shape = rewrite(
-            background(&page, limits)?,
-            &[DrawingChange::Fill(Some(rgb))],
-            crate::odraw::limits_for_source(limits),
-            &Defaults::default(),
-            false,
-        )?;
-        let after = replace_nested(&page, PATH, wire::payload(&shape)?)?;
-        if master_color(&after, limits)? != rgb {
-            return Err(missing());
-        }
-        let owner = self
-            .working
-            .document
-            .masters()
-            .iter()
-            .find(|m| m.master_id() == id)
-            .ok_or_else(missing)?;
         self.publish_pages(vec![Rewrite {
-            owner: Owner::Persist(owner.persist_id()),
+            owner,
             before: page.into(),
             after: after.into(),
         }])
     }
 
+    pub(crate) fn set_master_background(&mut self, id: u32, rgb: [u8; 3]) -> Result<()> {
+        self.set_background(BackgroundTarget::Master(id), &BackgroundEdit::opaque(rgb))
+    }
     pub(crate) fn set_slide_background(&mut self, position: Position, rgb: [u8; 3]) -> Result<()> {
-        let limits = crate::odraw::limits_for_source(self.source.limits());
-        self.stage_records(Some(position), false, |view| {
-            let source = view.slide.ok_or_else(missing)?.bytes;
-            crate::slide_order::order::background(source)?;
-            let atom = find_nested(source, ATOM)?.ok_or_else(missing)?;
-            if atom.len() != 32 || atom[..2] != [2, 0] {
-                return Err(missing());
+        self.set_background(
+            BackgroundTarget::Slide(position),
+            &BackgroundEdit::opaque(rgb),
+        )
+    }
+
+    pub(crate) fn set_background(
+        &mut self,
+        target: BackgroundTarget,
+        change: &BackgroundEdit,
+    ) -> Result<()> {
+        let (owner, page) = self.page(target)?;
+        crate::slide_order::order::background(&page)?;
+        let atom = find_nested(&page, ATOM)?.ok_or_else(missing)?;
+        if atom.len() != 32 || atom[..2] != [2, 0] {
+            return Err(missing());
+        }
+        let shape = background(&page, self.working.limits)?;
+        let limits = crate::odraw::limits_for_source(self.working.limits);
+        let local = properties(shape, limits)?;
+        let reader = self.working_presentation()?;
+        let clear = matches!(change.paint, Some(DrawingChange::Fill(None)));
+        let main = wire::record_type(&page)? == RecordType::MainMaster.as_u16();
+        let inherited = !main && atom[28] & FOLLOW_BACKGROUND != 0;
+        let current = effective(&self.working, &page, atom, &local, &reader)?;
+        let edits = change.edits(&current, inherited, &local)?;
+        if edits.is_empty() {
+            return Ok(());
+        }
+        let store = if let Some(bitmap) = edits.iter().find(|c| c.is_bitmap()) {
+            super::pictures::FillStore::register(&reader, &[bitmap])?
+        } else {
+            super::pictures::FillStore::default()
+        };
+        let result = super::rewrite_fill(
+            shape,
+            &edits,
+            limits,
+            &Defaults::default(),
+            false,
+            store.slot(0),
+        )?;
+        let mut after = replace_nested(&page, PATH, wire::payload(&result)?)?;
+        // SlideAtom is the first direct child. Only fMasterBackground changes.
+        if !main {
+            if clear {
+                after[36] |= FOLLOW_BACKGROUND;
+            } else {
+                after[36] &= !FOLLOW_BACKGROUND;
             }
-            let shape = background(source, view.snapshot.limits)?;
-            let local = solid(shape, limits)?
-                .ok_or_else(|| unsupported("the slide needs an opaque solid background"))?;
-            if effective(view.snapshot, source, atom, local, limits)? == Some(rgb) {
-                return Ok(Replacement::default());
+        }
+        if after == page {
+            return Ok(());
+        }
+        store.publish(
+            self,
+            &reader,
+            Rewrite {
+                owner,
+                before: page.into(),
+                after: after.into(),
+            },
+        )
+    }
+}
+
+impl BackgroundEdit {
+    fn opaque(rgb: [u8; 3]) -> Self {
+        Self {
+            paint: Some(DrawingChange::Fill(Some(rgb))),
+            opacity: Some(65536),
+            tiled: None,
+        }
+    }
+
+    fn edits(
+        &self,
+        current: &Self,
+        inherited: bool,
+        local: &Props<'_>,
+    ) -> Result<Vec<DrawingChange>> {
+        use DrawingChange::{Fill, Image, Scalar};
+        let mut paint = match self.paint.as_ref() {
+            Some(DrawingChange::KeepImage) if !matches!(current.paint, Some(Image { .. })) => {
+                return Err(unsupported("the page has no background image"));
+            },
+            None | Some(DrawingChange::KeepImage) => current.paint.clone().ok_or_else(missing)?,
+            Some(change) => change.clone(),
+        };
+        let clear = matches!(paint, Fill(None));
+        if clear {
+            if self.opacity.is_some() || self.tiled.is_some() || self.paint.is_none() {
+                return Err(unsupported(
+                    "clearing the background cannot set opacity or placement",
+                ));
             }
-            let result = rewrite(
-                shape,
-                &[DrawingChange::Fill(Some(rgb))],
-                limits,
-                &Defaults::default(),
-                false,
-            )?;
-            // Clearing fMasterBackground is itself an edit, even if the
-            // dormant shape already has exactly the requested RGB bytes.
-            let updated = replace_nested(source, PATH, wire::payload(&result)?)?;
-            let mut layout = wire::payload(atom)?.to_vec();
-            layout[20] &= !FOLLOW_BACKGROUND;
-            let slide = replace_nested(&updated, ATOM, &layout)?;
-            if solid(&result, limits)? != Some(FillColor::Rgb(rgb)) {
-                return Err(missing());
+            if local.get_bool(Id::Filled) == Some(false)
+                && (inherited || current.paint == Some(Fill(None)))
+            {
+                return Ok(Vec::new());
             }
-            Ok(Replacement {
-                slide: Some(slide),
-                document: None,
-            })
-        })
-        .map(drop)
+            return Ok(vec![paint]);
+        }
+        if !matches!(paint, Fill(Some(_))) && !paint.is_shape_fill() {
+            return Err(super::invalid("expected a background fill"));
+        }
+        if let Some(mode) = self.tiled {
+            let Image { tiled, .. } = &mut paint else {
+                return Err(unsupported("background mode requires a picture"));
+            };
+            *tiled = mode;
+        }
+        let same = current.paint.as_ref() == Some(&paint)
+            && !DrawingDefaults::default().stale_shade_colors(local);
+        let opacity = self.opacity.or_else(|| {
+            if same || matches!(self.paint, None | Some(DrawingChange::KeepImage)) {
+                current.opacity
+            } else {
+                Some(65536)
+            }
+        });
+        let equal = opacity == current.opacity
+            || current.opacity.is_some_and(|raw| {
+                let percent = (i64::from(raw) * 100 + 32768) / 65536;
+                opacity == Some(((percent * 65536 + 50) / 100) as i32)
+            });
+        if same && equal {
+            return Ok(Vec::new());
+        }
+        let mut edits = Vec::with_capacity(2);
+        if !same || inherited {
+            edits.push(paint);
+        }
+        if let Some(n) = opacity {
+            edits.push(Scalar(Id::FillOpacity, n));
+        }
+        Ok(edits)
     }
 }

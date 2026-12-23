@@ -8,8 +8,19 @@ impl Transaction {
         paragraph: Option<Position>,
         margin: Option<i16>,
         indent: Option<i16>,
+        tabs: Option<&[crate::TextTabStop]>,
     ) -> Result<()> {
         self.require_position(target.slide())?;
+        if let Some(stops) = tabs
+            && (stops.len() > u16::MAX as usize
+                || stops.iter().any(|s| s.alignment > 3)
+                || stops.windows(2).any(|w| w[0].position >= w[1].position))
+        {
+            return Err(Error::Refused(Refusal::InvalidElementValue {
+                element: "tabs",
+                reason: "use distinct ordered tab stops with valid alignments",
+            }));
+        }
         if margin.is_some_and(|m| m < 0) {
             return Err(Error::Refused(Refusal::InvalidElementValue {
                 element: "paragraph",
@@ -28,7 +39,9 @@ impl Transaction {
             .ok_or_else(missing_record)?;
         let index = paragraph.map(Position::get);
         let (old, delta) = body.indentation(&presentation, &slide, index);
-        if margin.is_none_or(|m| Some(m) == old)
+        let tabs = tabs.filter(|stops| Some(*stops) != body.tab_stops());
+        if tabs.is_none()
+            && margin.is_none_or(|m| Some(m) == old)
             && indent.is_none_or(|d| Some(i32::from(d)) == delta)
         {
             return Ok(());
@@ -43,7 +56,13 @@ impl Transaction {
         self.stage_records(Some(target.slide()), false, |view| {
             let bytes = view.slide.ok_or_else(missing_record)?.bytes;
             let slide = crate::text_edit::runs::rewrite_ruler(
-                bytes, id, &body, &defaults, index, margin, indent,
+                bytes,
+                id,
+                &body,
+                &defaults,
+                index,
+                (margin, indent),
+                tabs,
             )?;
             Ok(Replacement {
                 slide,

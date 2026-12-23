@@ -11,9 +11,10 @@ pub(crate) fn rewrite_ruler(
     body: &TextRuns,
     defaults: &crate::slide_order::effective::Defaults<'_>,
     paragraph: Option<usize>,
-    margin: Option<i16>,
-    indent: Option<i16>,
+    offsets: (Option<i16>, Option<i16>),
+    tabs: Option<&[crate::TextTabStop]>,
 ) -> Result<Option<Vec<u8>>> {
+    let (margin, indent) = offsets;
     if let Some(index) = outline_reference(slide, shape_id)? {
         let drawing = find_ppt_record(slide, RecordType::PPDrawing as u16, 0)?
             .ok_or(Error::Refused(Refusal::ShapeNotFound))?;
@@ -36,7 +37,11 @@ pub(crate) fn rewrite_ruler(
         if paragraph.is_none_or(|n| n == index) {
             // Some producers place master-only offsets in a TextPFRun.
             // A ruler must not compete with those local overrides.
-            if para.is_some_and(|(_, pf)| pf.left_margin().is_some() || pf.indent().is_some()) {
+            if para.is_some_and(|(_, pf)| {
+                pf.left_margin().is_some()
+                    || pf.indent().is_some()
+                    || (tabs.is_some() && pf.tab_stops().is_some())
+            }) {
                 return Err(Error::Refused(Refusal::UnsupportedDependency));
             }
             selected |= 1 << level;
@@ -44,7 +49,7 @@ pub(crate) fn rewrite_ruler(
             others |= 1 << level;
         }
     }
-    if selected == 0 || selected & others != 0 {
+    if selected == 0 || selected & others != 0 || tabs.is_some() && others != 0 {
         return Err(Error::Refused(Refusal::DependencyClosure));
     }
     rewrite_textbox(slide, shape_id, &|records| {
@@ -53,8 +58,15 @@ pub(crate) fn rewrite_ruler(
             Some(r) => r.clone(),
             None => crate::TextRuler::parse(&[0; 4])?,
         };
+        if let Some(stops) = tabs {
+            // [MS-PPT] TextPFRun forbids the tabStops mask. The single
+            // TextRulerAtom belongs to all levels of this ClientTextbox.
+            ruler.tab_stops_present = true;
+            ruler.mask |= 4;
+            ruler.tab_stops = stops.to_vec();
+        }
         for (i, entry) in ruler.levels.iter_mut().enumerate() {
-            if selected & (1 << i) == 0 {
+            if selected & (1 << i) == 0 || (margin.is_none() && indent.is_none()) {
                 continue;
             }
             let (left, first) = styles.offsets(i as u16);
@@ -98,4 +110,13 @@ pub(crate) fn rewrite_ruler(
         }
         Ok(Some(out))
     })
+}
+
+impl TextRuns {
+    /// Explicit tab stops shared by all paragraphs of this text body.
+    #[must_use]
+    pub fn tab_stops(&self) -> Option<&[crate::TextTabStop]> {
+        let ruler = self.ruler.as_ref()?;
+        ruler.tab_stops_present.then_some(&ruler.tab_stops)
+    }
 }
