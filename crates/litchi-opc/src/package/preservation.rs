@@ -31,11 +31,11 @@ impl PreservationProvenance {
         Self::from_members(package, removed, entry_count, &mut names)
     }
 
-    fn from_members<'a>(
+    fn from_members(
         package: &OpcPackage,
         removed: &[PackURI],
         entry_count: usize,
-        names: &mut dyn Iterator<Item = &'a [u8]>,
+        names: &mut dyn Iterator<Item = &[u8]>,
     ) -> Option<Self> {
         let content_types_xml = package.source_content_types_xml.as_ref()?.clone();
         let mut parts = HashMap::new();
