@@ -185,20 +185,32 @@ impl RevisionEditor {
         };
         let mut changes = Vec::with_capacity(entries.len());
         for (start, mark, after) in entries {
-            let Some(piece) = super::containing_piece(&self.pieces, *mark) else {
-                return Ok(false);
-            };
-            let begin_cp = (*start).max(piece.start);
-            let begin = self.fc_at_cp(begin_cp)?;
-            let (_, limit) = self.character_interval(*mark)?;
-            if self.private_layout(begin, limit, &range.pieces).is_none()
-                || self.cp_tables.iter().any(|t| {
-                    t.index == super::PLCFSED && t.cps.iter().any(|&cp| *start < cp && cp <= *mark)
-                })
-            {
+            if self.cp_tables.iter().any(|t| {
+                t.index == super::PLCFSED && t.cps.iter().any(|&cp| *start < cp && cp <= *mark)
+            }) {
                 return Ok(false);
             }
-            changes.push((*start, begin, limit, after.as_slice()));
+            // Word takes the PAPX at the mark ([MS-DOC] 2.4.6.1), while
+            // LibreOffice also consumes the PAPX covering each text piece.
+            // Update all the private copies together, preserving piece ends.
+            let original = self.paragraph_papx_at(*mark)?;
+            let mut cp = *start;
+            while cp <= *mark {
+                let Some(piece) = super::containing_piece(&self.pieces, cp) else {
+                    return Ok(false);
+                };
+                let end = piece.end.min(mark + 1);
+                let begin = self.fc_at_cp(cp)?;
+                let (_, limit) = self.character_interval(end - 1)?;
+                let Some(run) = self.private_layout(begin, limit, &range.pieces) else {
+                    return Ok(false);
+                };
+                if run.grpprl != original.grpprl {
+                    return Ok(false);
+                }
+                changes.push((*start, begin, limit, after.as_slice()));
+                cp = end;
+            }
         }
         self.write_layouts(&changes, appended)
     }

@@ -254,3 +254,31 @@ fn huge_paragraph_keeps_the_original_data_record() {
     );
     assert_eq!(prop(&changed, SECOND, "shd"), prop(&edited, SECOND, "shd"));
 }
+
+#[test]
+fn replaced_text_and_its_mark_both_carry_the_new_layout() {
+    let file = litchi_ops::create(litchi_core::FileFormat::Doc).unwrap();
+    let path = "/body/p[1]";
+    let edited = file
+        .set(path, props! { Key::wire("text") => "split text" })
+        .unwrap();
+    let saved = reopen(
+        &edited
+            .set(path, props! {Key::wire("pbdr.top")=>"double;8;123456"})
+            .unwrap(),
+    );
+    let bytes = saved.to_bytes().unwrap();
+    let current = [0x4e, 0xc6, 8, 0x12, 0x34, 0x56, 0, 8, 3, 0, 0];
+    assert_eq!(
+        bytes
+            .windows(current.len())
+            .filter(|b| *b == current)
+            .count(),
+        2
+    );
+    assert_eq!(super::text(&saved, path), "split text");
+    assert_eq!(
+        prop(&saved, path, "pbdr.top").as_deref(),
+        Some("double;8;123456;0")
+    );
+}
