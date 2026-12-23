@@ -300,6 +300,47 @@ content. Use `type=continuous` to continue on the same page when the layout
 allows it. To change the existing layout without adding a break, set properties
 on `/section[N]`, where `N` is the one-based section number.
 
+You can also edit the **final section** by setting these properties on
+the document root `/`.
+
+- Use `pageWidth`, `pageHeight` and `orientation` for the page size.
+- Use `marginTop`, `marginBottom`, `marginLeft`, `marginRight`,
+  `marginHeader`, `marginFooter` and `marginGutter` for page spacing.
+- Use `columns.equalWidth` and `columns.separator` for columns, and
+  `docGrid.type`, `docGrid.linePitch` and `docGrid.charSpace` for the grid.
+- Set `sectPr=present` to create an explicit final section if one is missing.
+
+Reading `/` leaves the document body unopened and omits these properties.
+Use the section path to read the layout. For example, to change the final
+section and check the result, run
+
+```sh
+litchi set report.docx / --prop orientation=landscape --prop marginTop=2cm --out wide.docx
+litchi get wide.docx '/section[last()]' --depth 0
+```
+
+## DOCX footnotes and endnotes
+
+Add a `footnote` or `endnote` with `text` under a body paragraph or run.
+Edit an existing note by position at `/footnotes/footnote[N]` or
+`/endnotes/endnote[N]`. For plain notes, `align` and `direction` apply to
+every paragraph. Run formatting leaves the reference mark unchanged.
+
+On add or set, `font` supplies the general font. Override individual scripts
+with `font.latin`, `font.ea` (East Asian) and `font.cs` (complex script).
+Likewise, `bold.cs`, `italic.cs` and `size.cs` override `bold`, `italic` and
+`size` for complex scripts. The specific setting wins in either order.
+
+## DOCX block content controls
+
+Read `/body/sdt[N]` to inspect the displayed text, control type, lock,
+placeholder state and, where applicable, choices, stored selection, date
+settings or checkbox state. Set `alias` to change the display name and
+`tag` to change the identifier used by applications. These edits preserve
+the displayed text and stored value. Changing either property requires
+an unlocked control with no data binding. Set `lock=unlocked` in a
+separate edit before renaming a locked control.
+
 ## Section settings in binary Word documents
 
 Binary DOC section edits accept `pageStart` from 0 through 32766, or `off` to continue numbering.

@@ -24,12 +24,13 @@ use litchi_docx::properties::{
 use litchi_docx::styles::Defaults;
 use litchi_docx::{InlineHyperlink, RunUnderlineColor};
 
+use super::control::SDT_PROPS;
 use super::nav::Nav;
 use super::node::{Node, Value};
 use super::setters::character::Character;
 use super::spec::{
     CELL_PROPS, DOCUMENT_PROPS, HYPERLINK_PROPS, Kind, PARAGRAPH_PROPS, ROW_PROPS, RUN_PROPS,
-    SDT_PROPS, TABLE_PROPS, index_of,
+    TABLE_PROPS, index_of,
 };
 use crate::error::Result;
 use crate::node::{
@@ -248,6 +249,7 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
                 alias: control.alias()?.map(str::to_owned),
                 tag: control.tag()?.map(str::to_owned),
                 id: litchi_docx::document::raw::content_control_id(&control)?,
+                control,
             })),
             None => Props::None,
         },
@@ -393,6 +395,7 @@ pub(crate) struct CommentProps {
 
 /// A content control's identity.
 pub(crate) struct SdtProps {
+    control: litchi_docx::document::BlockContentControl,
     kind: litchi_docx::content_control::Kind,
     lock: litchi_docx::content_control::Lock,
     alias: Option<String>,
@@ -1950,7 +1953,7 @@ fn sdt_value<'a>(sdt: &SdtProps, index: usize) -> Option<NodeValue<'a>> {
         S_ALIAS => sdt.alias.as_deref().map(owned),
         S_TAG => sdt.tag.as_deref().map(owned),
         S_ID => sdt.id.map(NodeValue::from),
-        _ => None,
+        _ => super::control::value(sdt.control.details().ok()?, sdt.kind, sdt.lock, index),
     }
 }
 

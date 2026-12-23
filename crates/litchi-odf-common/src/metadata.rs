@@ -254,13 +254,21 @@ impl Assignments {
     /// Returns [`Error::Core`] for a signed or encrypted package, or when the
     /// package cannot be read or rewritten.
     pub fn created_package(&self, package: &OwnedPackage) -> Result<Option<Vec<u8>>, Error> {
-        self.create_part(package, false)
+        // The text adapter can publish just this child into a flat document
+        // whose root binds different prefixes or has no DC or meta binding.
+        let start = concat!(
+            r#"<office:meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,
+            r#"xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" "#,
+            r#"xmlns:dc="http://purl.org/dc/elements/1.1/">"#
+        );
+        self.create_part(package, false, start)
     }
 
     fn create_part(
         &self,
         package: &OwnedPackage,
         match_version: bool,
+        meta_start: &str,
     ) -> Result<Option<Vec<u8>>, Error> {
         let mut children = String::new();
         for (field, value) in &self.fields {
@@ -283,7 +291,8 @@ impl Assignments {
             "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" office:version=\""
         ));
         xml.push_str(&version);
-        xml.push_str("\"><office:meta>");
+        xml.push_str("\">");
+        xml.push_str(meta_start);
         xml.push_str(&children);
         xml.push_str("</office:meta></office:document-meta>");
         let mut writer = crate::core::PackageWriter::new_bounded(
@@ -432,7 +441,8 @@ impl<P: Owner> Edit<P> {
             },
             Publication::Unchanged => None,
             Publication::MissingPart => {
-                self.assignments.create_part(&package, self.match_version)?
+                self.assignments
+                    .create_part(&package, self.match_version, "<office:meta>")?
             },
         };
         let Some(bytes) = bytes else {

@@ -7,6 +7,7 @@
 //! read. Every other value is the one native element the path selected,
 //! shared behind an `Arc` so cloning a node never copies document content.
 
+mod paragraph;
 mod run;
 mod table;
 pub(super) use run::run_fill;
@@ -501,17 +502,7 @@ impl<'f> Node<'f> {
         let doc = self.doc;
         let (props, source) = match &self.item {
             Item::BodyParagraph { .. } | Item::Paragraph(_) | Item::CellParagraph(..) => {
-                match self.native_paragraph()? {
-                    Some(paragraph) => (
-                        &spec::PARAGRAPH_PROPS[..spec::FLAG_START + spec::FLAGS.len() + 2],
-                        NodeProps::Paragraph {
-                            paragraph,
-                            doc,
-                            flags: None,
-                        },
-                    ),
-                    None => return Ok(Format::empty()),
-                }
+                return self.paragraph_format(None);
             },
             Item::Run { run, .. } => (run_props(run), NodeProps::Run { run, doc }),
             Item::Table(table) => (spec::TABLE_PROPS, NodeProps::Table(table)),
@@ -657,6 +648,7 @@ pub(crate) enum NodeProps<'a> {
     FormField(&'a litchi_doc::LegacyFormField),
     Paragraph {
         paragraph: &'a litchi_doc::Paragraph,
+        omit: Option<u8>,
         flags: Option<litchi_doc::parts::pap::ParagraphFlags>,
         doc: &'a Doc,
     },
@@ -721,6 +713,7 @@ impl<'a> NodeProps<'a> {
                 paragraph,
                 doc,
                 ref mut flags,
+                omit,
             } => {
                 use super::parts::{ParagraphKey as K, paragraph_value};
                 let properties = paragraph.properties();
@@ -748,7 +741,12 @@ impl<'a> NodeProps<'a> {
                     20 => paragraph_value(doc, paragraph, K::ListStyle),
                     21 => paragraph_value(doc, paragraph, K::Start),
                     22 => paragraph_value(doc, paragraph, K::Level),
+                    25..=32 | 52..=63 if omit.is_some_and(|mask| paragraph::skip(index, mask)) => {
+                        None
+                    },
                     23..=33 => super::parts::paragraph_layout(properties, index),
+                    53..=58 => super::parts::paragraph_layout(properties, index - 28),
+                    59..=65 => super::edit::decoration::read(properties, index),
                     34 => properties
                         .indent_first_line
                         .filter(|&n| n < 0)
@@ -761,12 +759,7 @@ impl<'a> NodeProps<'a> {
                             properties,
                         )
                         .map(|rtl| Value::Token(if rtl { "rtl" } else { "ltr" })),
-                    i if i == spec::FLAG_START + spec::FLAGS.len() + 1 => {
-                        let shade = properties.shading?;
-                        let (r, g, b) = shade.background_color?;
-                        (shade.pattern == litchi_doc::parts::pap::ShadingPattern::Auto)
-                            .then_some(Value::Color(Color::rgb(r, g, b)))
-                    },
+                    52 => super::parts::paragraph_layout(properties, 31),
                     spec::FLAG_START.. => flags
                         .get_or_insert_with(|| doc.parsed().paragraph_flags(paragraph))
                         .get(*spec::FLAGS.get(index - spec::FLAG_START)?, properties)

@@ -708,11 +708,14 @@ impl ParagraphProperties {
         })?;
         if pattern == ShadingPattern::Auto {
             // A clear pattern displays its background ([MS-DOC] 2.9.247).
-            return Ok((1..=16).contains(&ico_back).then(|| Shading {
-                foreground_color: None,
-                background_color: Some(Self::get_ico_color(ico_back)),
-                pattern,
-            }));
+            let rgb = |i| (1..=16).contains(&i).then(|| Self::get_ico_color(i));
+            return Ok(
+                (rgb(ico_back).is_some() || rgb(ico_fore).is_some()).then(|| Shading {
+                    foreground_color: rgb(ico_fore),
+                    background_color: rgb(ico_back),
+                    pattern,
+                }),
+            );
         }
         let palette_color = |index| match index {
             0 => Ok(None),
@@ -748,9 +751,9 @@ impl ParagraphProperties {
         if pattern == ShadingPattern::Auto {
             // ShdAuto and ShdNil both use an automatic background. An
             // explicit COLORREF under a clear pattern is a solid fill.
-            return Ok((data[7] == 0).then(|| Shading {
-                foreground_color: None,
-                background_color: Some((data[4], data[5], data[6])),
+            return Ok((data[7] == 0 || data[3] == 0).then(|| Shading {
+                foreground_color: (data[3] == 0).then_some((data[0], data[1], data[2])),
+                background_color: (data[7] == 0).then_some((data[4], data[5], data[6])),
                 pattern,
             }));
         }

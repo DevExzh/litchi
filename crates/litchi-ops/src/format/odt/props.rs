@@ -22,7 +22,7 @@ pub(crate) enum Props<'a> {
     Body(Kind, LeafNodeRef<'a>),
     Table(&'a super::Odt, LeafNode<'a>),
     Style(StyleRef<'a>),
-    Metadata(Box<Metadata>),
+    Metadata(Kind, Box<Metadata>),
     /// A part.
     Part(PartRef<'a>),
     Empty,
@@ -148,9 +148,19 @@ impl<'a> Props<'a> {
                 kind: node.kind,
                 part,
             }),
-            Target::Synthetic if node.kind == Kind::Metadata => {
-                Self::Metadata(Box::new(node.odt.metadata()?.unwrap_or_default()))
+            Target::Synthetic if node.kind == Kind::Document => {
+                // Damaged optional metadata must not make the root unreadable.
+                match node.odt.metadata() {
+                    Ok(Some(metadata)) => Self::Metadata(node.kind, Box::new(metadata)),
+                    Ok(None) => Self::Empty,
+                    Err(error) if error.code() == crate::Code::CorruptFile => Self::Empty,
+                    Err(error) => return Err(error),
+                }
             },
+            Target::Synthetic if node.kind == Kind::Metadata => Self::Metadata(
+                node.kind,
+                Box::new(node.odt.metadata()?.unwrap_or_default()),
+            ),
             Target::Synthetic => Self::Empty,
         })
     }
@@ -194,7 +204,10 @@ impl<'a> Props<'a> {
             },
             Self::Body(kind, leaf) => body_value(*kind, leaf.node, index),
             Self::Style(style) => style_value(style.0, index),
-            Self::Metadata(metadata) => metadata_value(metadata, index),
+            Self::Metadata(Kind::Document, metadata) => {
+                metadata_value(metadata, *super::document::INDICES.get(index)?)
+            },
+            Self::Metadata(_, metadata) => metadata_value(metadata, index),
             Self::Part(part) => super::parts::value(part.odt, part.kind, part.part, index),
             Self::Empty => None,
         }

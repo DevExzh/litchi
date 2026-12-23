@@ -212,12 +212,18 @@ enum Frame {
     Leaf,
 }
 
+pub(super) struct Paragraph {
+    pub range: Range<usize>,
+    pub bindings: NamespaceBindings,
+    pub style: Option<Option<String>>,
+}
+
 /// The admitted note: its direct runs.
 pub(super) struct Note {
     pub runs: Vec<Run>,
     /// Each paragraph's first own `w:pStyle`, which the paragraph property
     /// reader reads, and the style it names, if any.
-    pub paragraphs: Vec<Option<Option<String>>>,
+    pub paragraphs: Vec<Paragraph>,
 }
 
 struct Scan {
@@ -233,7 +239,7 @@ struct Scan {
     /// identifier.
     found: Vec<usize>,
     runs: Vec<Run>,
-    paragraphs: Vec<Option<Option<String>>>,
+    paragraphs: Vec<Paragraph>,
 }
 
 /// Whether a raw attribute value holds a character or entity reference.
@@ -345,7 +351,11 @@ impl Scan {
             },
             Some(Frame::Root | Frame::Other) => Frame::Other,
             Some(Frame::Note) if is_word && local == b"p" => {
-                self.paragraphs.push(None);
+                self.paragraphs.push(Paragraph {
+                    range,
+                    bindings: self.scopes.capture(resolver)?,
+                    style: None,
+                });
                 Frame::Paragraph
             },
             Some(Frame::Note | Frame::Paragraph) if is_word && INERT.contains(&local) => {
@@ -421,9 +431,10 @@ impl Scan {
                 // change snapshot's do not.
                 if local == b"pStyle"
                     && matches!(self.frames.iter().rev().nth(1), Some(Frame::Paragraph))
-                    && let Some(slot @ None) = self.paragraphs.last_mut()
+                    && let Some(p) = self.paragraphs.last_mut()
+                    && p.style.is_none()
                 {
-                    *slot = Some(Self::style(tag, resolver)?);
+                    p.style = Some(Self::style(tag, resolver)?);
                 }
                 match local {
                     b"rPr" => Frame::OtherRunProperties,
@@ -514,10 +525,12 @@ impl Note {
                         scan.frames.push(frame);
                     }
                 },
-                Event::End(_) => {
-                    if let Some(Frame::Run(at)) = scan.frames.pop() {
-                        scan.runs[at].range.end = end;
-                    }
+                Event::End(_) => match scan.frames.pop() {
+                    Some(Frame::Run(at)) => scan.runs[at].range.end = end,
+                    Some(Frame::Paragraph) => {
+                        scan.paragraphs.last_mut().ok_or_else(complex)?.range.end = end
+                    },
+                    _ => {},
                 },
                 Event::Text(_) | Event::CData(_) | Event::GeneralRef(_) => scan.text(&event)?,
                 Event::DocType(_) => return Err(complex()),
