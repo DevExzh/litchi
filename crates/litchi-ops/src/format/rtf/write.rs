@@ -563,7 +563,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
         &target,
         limits.max_expanded_targets(),
         Code::UnsupportedType,
-        |node| {
+        &mut |node| {
             if let Some(run) = node.native_run() {
                 before_text_bytes = before_text_bytes.saturating_add(run.text().len());
                 if compare_resources {
@@ -757,12 +757,13 @@ fn mutation_kind(node: &Node<'_>) -> Option<MutationKind> {
 /// stories, pictures) is rejected while it is being collected, so the
 /// selector is traversed once and no partially resolved native batch can be
 /// published.
+#[inline(never)]
 fn resolve_mutation_targets(
     file: &Rtf,
     target: &TargetArg<'_>,
     maximum: usize,
     unsupported_kind: Code,
-    mut selected: impl FnMut(Node<'_>),
+    selected: &mut dyn FnMut(Node<'_>),
 ) -> Result<MutationTargets> {
     let mut kind = None;
     let mut paragraphs = Vec::new();
@@ -1076,7 +1077,7 @@ pub(crate) fn remove_with_limits<'p>(
         &target,
         limits.max_expanded_targets(),
         Code::UnsupportedCapability,
-        |node| {
+        &mut |node| {
             let bytes = node.native_run().map_or_else(
                 || node.body_paragraph().map_or(0, |paragraph| paragraph.len()),
                 |run| run.text().len(),
