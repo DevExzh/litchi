@@ -5,6 +5,8 @@
 //! replacement unsafe, so the operation rejects them instead of silently
 //! discarding producer data.
 
+mod cell_text;
+
 use super::{Cell, CellValue, Sheet, codec, validation};
 use crate::model::structure::Visibility;
 use litchi_core::{Error, Result, xml::escape_xml};
@@ -917,6 +919,24 @@ fn changed_row_edits(
             ));
         }
 
+        // A plain text edit can leave the rest of the physical row
+        // (including comments and producer whitespace) in the source.
+        if matches!(mode, RowRewriteMode::Owned)
+            && old_end == prefix + 1
+            && new_end == old_end
+            && let Some(edit) = cell_text::splice(
+                xml,
+                spans,
+                rows[prefix],
+                &before.rows[prefix],
+                &after.rows[prefix],
+                max_output_bytes,
+            )?
+        {
+            edits.push(edit);
+            continue;
+        }
+
         // Cell edits can split a repeated row. Map visibility by logical
         // position within the splice, leaving unrelated rows untouched.
         let mut attrs = RowAttributes::default();
@@ -1175,6 +1195,13 @@ fn validate_rewritable_row(
                             || is_element(cell, TABLE_NAMESPACE, "covered-table-cell"))
                 })
             })
+        {
+            continue;
+        }
+        if child.namespace.as_deref() == Some(codec::TEXT_NAMESPACE)
+            && matches!(child.local.as_str(), "s" | "tab" | "line-break")
+            && parent.namespace.as_deref() == Some(codec::TEXT_NAMESPACE)
+            && matches!(parent.local.as_str(), "p" | "a")
         {
             continue;
         }
@@ -1460,7 +1487,8 @@ fn is_modeled_row_element(namespace: Option<&str>, local: &str, mode: RowRewrite
             "table-row" | "table-cell" | "covered-table-cell" | "cell-range-source"
         ))
         || (namespace == Some(codec::TEXT_NAMESPACE)
-            && (local == "p" || (allows_direct_hyperlinks(mode) && local == "a")))
+            && (matches!(local, "p" | "s" | "tab" | "line-break")
+                || (allows_direct_hyperlinks(mode) && local == "a")))
 }
 
 fn allows_direct_hyperlinks(mode: RowRewriteMode) -> bool {
@@ -1540,12 +1568,16 @@ fn validate_modeled_attributes(
                 matches!(
                     attribute_local.as_str(),
                     "value-type"
+                        | "string-value"
                         | "value"
                         | "date-value"
                         | "time-value"
                         | "boolean-value"
                         | "currency"
                 )
+            },
+            (Some(codec::TEXT_NAMESPACE), "s", Some(codec::TEXT_NAMESPACE)) => {
+                attribute_local == "c"
             },
             (Some(codec::TEXT_NAMESPACE), "p", Some(XML_NAMESPACE)) => attribute_local == "space",
             (Some(codec::TEXT_NAMESPACE), "p", _) => false,

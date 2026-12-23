@@ -9,6 +9,7 @@ use crate::model::source::CellRange;
 use crate::model::structure::Visibility;
 use litchi_core::{Error, Result, xml::escape_xml};
 use litchi_odf_common::leniency::{ContentDefect, DefectLocation, ToleranceReport};
+use litchi_odf_common::text::{Whitespace, space_count};
 use litchi_odf_common::{ResolvedReader, XmlStreamLimits};
 use quick_xml::{
     XmlVersion,
@@ -59,6 +60,7 @@ struct Attributes {
     default_cell_style_name: Option<String>,
     value: CellValue,
     degraded: Option<u16>,
+    string_value: Option<String>,
     formula: Option<String>,
     range_source: Option<CellRange>,
     rows_repeated: usize,
@@ -79,6 +81,7 @@ impl Default for Attributes {
             default_cell_style_name: None,
             value: CellValue::Empty,
             degraded: None,
+            string_value: None,
             formula: None,
             range_source: None,
             rows_repeated: 1,
@@ -206,6 +209,7 @@ impl Attributes {
                 }
             } else if namespace == OFFICE_NAMESPACE.as_bytes() {
                 match local {
+                    b"string-value" => result.string_value = Some(value.into_owned()),
                     b"value-type" => lexical.value_type = Some(value),
                     b"value" => lexical.value = Some(value),
                     b"date-value" => lexical.date_value = Some(value),
@@ -221,8 +225,17 @@ impl Attributes {
     }
 
     fn cell(self, text: String, hyperlinks: Vec<Link>) -> Result<(Cell, Option<u16>)> {
-        // String cells take their value from the complete paragraph text.
+        // Keep the explicit value separate from the displayed paragraphs.
+        // A set of the displayed text must also fix a stale string-value.
+        let mut text = text;
         let value = match self.value {
+            CellValue::Text(_) | CellValue::Empty if self.string_value.is_some() => {
+                let value = self.string_value.unwrap_or_default();
+                if text.is_empty() {
+                    text.clone_from(&value);
+                }
+                CellValue::Text(value)
+            },
             CellValue::Empty if !text.is_empty() => CellValue::Text(text.clone()),
             CellValue::Text(_) => CellValue::Text(text.clone()),
             value => value,
@@ -392,6 +405,7 @@ struct OpenCell {
     text: String,
     paragraph_count: usize,
     paragraph_open: bool,
+    whitespace: Whitespace,
     text_depth: usize,
     hyperlinks: Vec<Link>,
     open_hyperlink: Option<OpenHyperlink>,
@@ -442,6 +456,7 @@ impl OpenCell {
         element: &BytesStart<'_>,
         resolver: &NamespaceResolver,
         decoder: Decoder,
+        expansion: &mut usize,
     ) -> Result<()> {
         if self.annotation_depth > 0 || self.note_depth > 0 {
             return Ok(());
@@ -449,7 +464,8 @@ impl OpenCell {
         if local == b"p" {
             if parent == Some(Kind::Cell) {
                 if self.paragraph_count > 0 {
-                    self.append_characters("\n")?;
+                    self.reserve(1)?;
+                    self.text.push('\n');
                 }
                 self.paragraph_count = self.paragraph_count.checked_add(1).ok_or_else(|| {
                     Error::InvalidFormat("ODS cell paragraph count overflows usize".to_string())
@@ -485,9 +501,23 @@ impl OpenCell {
                         )
                     })?;
             }
+        } else if self.paragraph_open && matches!(local, b"s" | b"tab" | b"line-break") {
+            let (ch, count) = match local {
+                b"s" => (' ', space_count(element, resolver, decoder)?),
+                b"tab" => ('\t', 1),
+                _ => ('\n', 1),
+            };
+            if count > *expansion {
+                return Err(Error::InvalidFormat(
+                    "ODS space expansion exceeds the document limit".into(),
+                ));
+            }
+            self.reserve(count)?;
+            self.whitespace
+                .explicit(&mut self.text, ch, count, expansion)?;
         } else if self.open_hyperlink.is_some() {
             return Err(Error::InvalidFormat(
-                "ODS cell hyperlinks may contain character data only".to_string(),
+                "ODS cell hyperlinks may contain only text and whitespace".to_string(),
             ));
         }
         self.text_depth = self.text_depth.checked_add(1).ok_or_else(|| {
@@ -503,32 +533,27 @@ impl OpenCell {
         element: &BytesStart<'_>,
         resolver: &NamespaceResolver,
         decoder: Decoder,
+        expansion: &mut usize,
     ) -> Result<()> {
-        self.start_text(local, parent, element, resolver, decoder)?;
+        self.start_text(local, parent, element, resolver, decoder, expansion)?;
         self.end_text(local)
     }
 
-    fn append_characters(&mut self, value: &str) -> Result<()> {
-        if self.annotation_depth > 0 || self.note_depth > 0 {
-            return Ok(());
-        }
-        let next = self.text.len().checked_add(value.len()).ok_or_else(|| {
-            Error::InvalidFormat("ODS cell text length overflows usize".to_string())
-        })?;
-        if next > validation::MAX_TEXT_BYTES {
+    fn reserve(&mut self, extra: usize) -> Result<()> {
+        if extra > validation::MAX_TEXT_BYTES.saturating_sub(self.text.len()) {
             return Err(Error::InvalidFormat(
                 "ODS cell text exceeds the worksheet text safety limit".to_string(),
             ));
         }
-        self.text.try_reserve(value.len()).map_err(|_error| {
-            Error::InvalidFormat("ODS cell text allocation failed".to_string())
-        })?;
-        self.text.push_str(value);
-        if let Some(open) = self.open_hyperlink.as_mut() {
-            open.link.text.try_reserve(value.len()).map_err(|_error| {
-                Error::InvalidFormat("ODS hyperlink text allocation failed".to_string())
-            })?;
-            open.link.text.push_str(value);
+        self.text
+            .try_reserve(extra)
+            .map_err(|_| Error::InvalidFormat("ODS cell text allocation failed".to_string()))
+    }
+
+    fn append_characters(&mut self, value: &str) -> Result<()> {
+        if self.paragraph_open && self.annotation_depth == 0 && self.note_depth == 0 {
+            self.reserve(value.len())?;
+            self.whitespace.push(&mut self.text, value);
         }
         Ok(())
     }
@@ -537,6 +562,18 @@ impl OpenCell {
         let character = crate::xml_reference::decode(reference).map_err(|error| {
             Error::InvalidFormat(format!("invalid ODS XML character reference: {error}"))
         })?;
+        // Earlier spreadsheet writers also stored tabs and line endings
+        // as character references, distinct from literal XML whitespace.
+        if matches!(character, '\r' | '\t' | '\n')
+            && self.paragraph_open
+            && self.annotation_depth == 0
+            && self.note_depth == 0
+        {
+            self.reserve(1)?;
+            self.text.push(character);
+            self.whitespace = Whitespace::Content;
+            return Ok(());
+        }
         let mut encoded = [0_u8; 4];
         self.append_characters(character.encode_utf8(&mut encoded))
     }
@@ -551,11 +588,7 @@ impl OpenCell {
                 let anchor = self.text.get(range.clone()).ok_or_else(|| {
                     Error::InvalidFormat("ODS hyperlink range is not valid UTF-8".to_string())
                 })?;
-                if anchor != open.link.text {
-                    return Err(Error::InvalidFormat(
-                        "ODS hyperlink text does not match its cell text range".to_string(),
-                    ));
-                }
+                open.link.text = anchor.to_owned();
                 open.link.set_range(range);
                 open.link.validate_storage()?;
                 if self.hyperlinks.len() >= validation::MAX_PHYSICAL_RUNS {
@@ -583,6 +616,16 @@ impl OpenCell {
                 return Err(Error::InvalidFormat(
                     "ODS cell paragraph closed while a hyperlink is open".to_string(),
                 ));
+            }
+            self.whitespace.finish(&mut self.text);
+            // A trailing raw space can belong to an already closed anchor.
+            for link in self.hyperlinks.iter_mut().rev() {
+                let range = link.range();
+                if range.end <= self.text.len() {
+                    break;
+                }
+                link.text.pop();
+                link.set_range(range.start.min(self.text.len())..self.text.len());
             }
             self.paragraph_open = false;
         }
@@ -663,6 +706,7 @@ fn parse_impl(
     let mut current_sheet: Option<Sheet> = None;
     let mut current_row: Option<Row> = None;
     let mut current_cell: Option<OpenCell> = None;
+    let mut expansion = validation::MAX_CONTENT_XML_BYTES;
 
     loop {
         let (namespace, event) = reader
@@ -727,6 +771,7 @@ fn parse_impl(
                                 &element,
                                 reader.resolver(),
                                 reader.decoder(),
+                                &mut expansion,
                             )?;
                         }
                     },
@@ -788,6 +833,7 @@ fn parse_impl(
                             text: String::new(),
                             paragraph_count: 0,
                             paragraph_open: false,
+                            whitespace: Whitespace::Start,
                             text_depth: 0,
                             hyperlinks: Vec::new(),
                             open_hyperlink: None,
@@ -925,6 +971,7 @@ fn parse_impl(
                                 &element,
                                 reader.resolver(),
                                 reader.decoder(),
+                                &mut expansion,
                             )?;
                         }
                     },
@@ -1501,6 +1548,7 @@ pub(crate) struct WorksheetHandler {
     current_sheet: Option<Sheet>,
     current_row: Option<Row>,
     current_cell: Option<OpenCell>,
+    expansion: usize,
     tolerance: ToleranceReport,
 }
 
@@ -1518,6 +1566,7 @@ impl WorksheetHandler {
             current_sheet: None,
             current_row: None,
             current_cell: None,
+            expansion: validation::MAX_CONTENT_XML_BYTES,
             tolerance: ToleranceReport::default(),
         }
     }
@@ -1676,6 +1725,7 @@ impl WorksheetHandler {
                                 element,
                                 resolver,
                                 decoder,
+                                &mut self.expansion,
                             )?;
                         }
                     },
@@ -1751,6 +1801,7 @@ impl WorksheetHandler {
                             text: String::new(),
                             paragraph_count: 0,
                             paragraph_open: false,
+                            whitespace: Whitespace::Start,
                             text_depth: 0,
                             hyperlinks: Vec::new(),
                             open_hyperlink: None,
@@ -1900,6 +1951,7 @@ impl WorksheetHandler {
                                 element,
                                 resolver,
                                 decoder,
+                                &mut self.expansion,
                             )?;
                         }
                     },
@@ -3441,16 +3493,6 @@ fn write_cell_inner(
     Ok(())
 }
 
-// A literal CR becomes LF during XML input normalization.
-fn escape_cell_text(text: &str) -> String {
-    let escaped = escape_xml(text);
-    if escaped.contains('\r') {
-        escaped.replace('\r', "&#13;")
-    } else {
-        escaped
-    }
-}
-
 /// Writes cell text as one `text:p` per line: the reader joins a cell's
 /// paragraphs with LF, so each LF starts a new paragraph. A hyperlink that
 /// spans a break is written as one anchor per paragraph.
@@ -3482,7 +3524,7 @@ fn write_cell_paragraphs(
             let to = range.end.min(end);
             bounded_push(
                 output,
-                &escape_cell_text(&text[cursor..range.start.max(cursor)]),
+                &litchi_odf_common::text::inline(&text[cursor..range.start.max(cursor)]),
                 max_bytes,
             )?;
             if range.start >= start && range.end <= end {
@@ -3498,7 +3540,11 @@ fn write_cell_paragraphs(
             }
             links.next();
         }
-        bounded_push(output, &escape_cell_text(&text[cursor..end]), max_bytes)?;
+        bounded_push(
+            output,
+            &litchi_odf_common::text::inline(&text[cursor..end]),
+            max_bytes,
+        )?;
         bounded_push(output, "</text:p>", max_bytes)?;
         start = end + 1;
     }
@@ -3554,7 +3600,11 @@ fn write_link_bounded(output: &mut String, link: &Link, max_bytes: usize) -> Res
         bounded_push(output, "\"", max_bytes)?;
     }
     bounded_push(output, ">", max_bytes)?;
-    bounded_push(output, &escape_cell_text(&link.text), max_bytes)?;
+    bounded_push(
+        output,
+        &litchi_odf_common::text::inline(&link.text),
+        max_bytes,
+    )?;
     bounded_push(output, "</text:a>", max_bytes)
 }
 
