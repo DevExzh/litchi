@@ -55,6 +55,18 @@ fn mixed_appends_match_sequential_edits_and_replay() {
                 "{sequence}"
             );
         }
+        let dump = joined.file().dump().unwrap();
+        assert!(
+            !dump
+                .warnings()
+                .iter()
+                .any(|w| w.property_wire() == Some("listStyle"))
+        );
+        let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+        assert_eq!(
+            groups(&String::from_utf8(replay.file().to_bytes().unwrap()).unwrap()),
+            ids
+        );
         assert_eq!(
             joined
                 .patch()
@@ -94,6 +106,18 @@ fn changing_kind_reuses_the_right_group_and_clearing_does_not_grow_anchors() {
             props! {Key::wire("listStyle")=>"ordered"},
         )
         .unwrap();
+    let inserted = file
+        .add(
+            "/body",
+            litchi_ops::NewNode::wire("paragraph")
+                .prop(Key::wire("listStyle"), "bullet")
+                .at(litchi_ops::Placement::before("/body/p[2]").unwrap()),
+        )
+        .unwrap();
+    let xml = String::from_utf8(inserted.file.to_bytes().unwrap()).unwrap();
+    let ids = groups(&xml);
+    assert_ne!(ids[0], ids[1]);
+    assert_eq!(ids[0], ids[2]);
     let edit = file
         .edit(|tx| {
             tx.set("/body/p[2]", props! {Key::wire("listStyle")=>"bullet"})?;
