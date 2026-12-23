@@ -52,7 +52,7 @@ impl<'text> CommentStorageLeafTextRewrite<'text> {
 
     /// Expect the complete source payload to have the supplied stable
     /// fingerprint.  The fingerprint is the value returned by
-    /// [`comment_storage_source_fingerprint`].
+    /// [`comment_storage_source_fingerprint`](super::comment_storage_source_fingerprint).
     #[must_use]
     pub const fn with_fingerprint(expected_fingerprint: u64, replacement_text: &'text str) -> Self {
         Self {
