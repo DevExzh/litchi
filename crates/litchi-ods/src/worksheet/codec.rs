@@ -502,19 +502,7 @@ impl OpenCell {
                     })?;
             }
         } else if self.paragraph_open && matches!(local, b"s" | b"tab" | b"line-break") {
-            let (ch, count) = match local {
-                b"s" => (' ', space_count(element, resolver, decoder)?),
-                b"tab" => ('\t', 1),
-                _ => ('\n', 1),
-            };
-            if count > *expansion {
-                return Err(Error::InvalidFormat(
-                    "ODS space expansion exceeds the document limit".into(),
-                ));
-            }
-            self.reserve(count)?;
-            self.whitespace
-                .explicit(&mut self.text, ch, count, expansion)?;
+            self.control(local, element, resolver, decoder, expansion)?;
         } else if self.open_hyperlink.is_some() {
             return Err(Error::InvalidFormat(
                 "ODS cell hyperlinks may contain only text and whitespace".to_string(),
@@ -523,6 +511,30 @@ impl OpenCell {
         self.text_depth = self.text_depth.checked_add(1).ok_or_else(|| {
             Error::InvalidFormat("ODS cell inline text depth overflows usize".to_string())
         })?;
+        Ok(())
+    }
+
+    fn control(
+        &mut self,
+        local: &[u8],
+        element: &BytesStart<'_>,
+        resolver: &NamespaceResolver,
+        decoder: Decoder,
+        expansion: &mut usize,
+    ) -> Result<()> {
+        let (ch, count) = match local {
+            b"s" => (' ', space_count(element, resolver, decoder)?),
+            b"tab" => ('\t', 1),
+            _ => ('\n', 1),
+        };
+        if count > *expansion {
+            return Err(Error::InvalidFormat(
+                "ODS space expansion exceeds the document limit".into(),
+            ));
+        }
+        self.reserve(count)?;
+        self.whitespace
+            .explicit(&mut self.text, ch, count, expansion)?;
         Ok(())
     }
 
@@ -535,6 +547,13 @@ impl OpenCell {
         decoder: Decoder,
         expansion: &mut usize,
     ) -> Result<()> {
+        if self.paragraph_open
+            && self.annotation_depth == 0
+            && self.note_depth == 0
+            && matches!(local, b"s" | b"tab" | b"line-break")
+        {
+            return self.control(local, element, resolver, decoder, expansion);
+        }
         self.start_text(local, parent, element, resolver, decoder, expansion)?;
         self.end_text(local)
     }

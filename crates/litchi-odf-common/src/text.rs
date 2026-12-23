@@ -25,8 +25,14 @@ impl Whitespace {
     /// Append raw character data. Only XML whitespace collapses, so a
     /// non-breaking space remains part of the surrounding word.
     pub fn push(&mut self, out: &mut String, value: &str) {
-        if value.is_empty() {
-            return;
+        match value.as_bytes() {
+            [] => return,
+            [b'!'..=u8::MAX] => {
+                out.push_str(value);
+                *self = Self::Content;
+                return;
+            },
+            _ => {},
         }
         let initial = out.len();
         let mut start = 0;
@@ -71,10 +77,13 @@ impl Whitespace {
         *budget = budget.checked_sub(count).ok_or_else(|| {
             Error::InvalidFormat("ODF text control exceeds the expansion limit".into())
         })?;
-        if count != 0 {
-            out.extend(std::iter::repeat_n(ch, count));
-            *self = Self::Content;
+        match count {
+            0 => return Ok(()),
+            1 => out.push(ch),
+            2..=32 if ch == ' ' => out.push_str(&"                                "[..count]),
+            _ => out.extend(std::iter::repeat_n(ch, count)),
         }
+        *self = Self::Content;
         Ok(())
     }
 
@@ -96,6 +105,22 @@ pub fn space_count(
     resolver: &NamespaceResolver,
     decoder: Decoder,
 ) -> Result<usize> {
+    // With just the standard qualified attribute the prefix has already
+    // been resolved for the element itself. References and other spellings
+    // still go through the XML decoder.
+    let attrs = element.attributes_raw();
+    if attrs.is_empty() {
+        return Ok(1);
+    }
+    if element.name().as_ref() == b"text:s"
+        && let Some(digits) = attrs
+            .strip_prefix(b" text:c=\"")
+            .and_then(|s| s.strip_suffix(b"\""))
+        && let Ok(value) = std::str::from_utf8(digits)
+        && let Ok(n) = value.parse()
+    {
+        return Ok(n);
+    }
     for raw in element.attributes() {
         let attr = raw
             .map_err(|error| Error::InvalidFormat(format!("invalid text:s attribute: {error}")))?;
