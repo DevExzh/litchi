@@ -398,7 +398,12 @@ with open("presentation.pptx", "rb") as f:
 - **`File.add_dynamic(parent, type, props=None, ...)`**: `add` for a kind known only at run time
 - **`File.remove(target)`**, **`File.move(path, to=None, index=, after=, before=)`**, **`File.swap(path, path2)`**: Structural edits; each returns the new `File`
 - **`File.edit(fn=None)`**: A transaction: an `Edit` (a context manager), or run `fn(edit)` and return its `Commit`
-- **`File.batch(items, mode=BatchMode.Atomic)`**, **`File.apply(item)`**: OfficeCLI batch items (dicts or JSON text); return a `Commit` with one `ItemResult` per item
+- **`File.batch(items, mode=BatchMode.Atomic)`** and **`File.apply(item)`** return
+  a `Commit` with one `ItemResult` per command. Its `warnings` list contains
+  an `ItemWarning` for each notice, with `code`, `message`, `property`,
+  `suggestion` and `item`. Changing an embedded PPT chart keeps its old
+  preview. `File.set`, `File.apply` and committing an `Edit` also emit a
+  `UserWarning` when a chart needs refreshing.
 - **`File.import_csv(target, data, ...)`**, **`File.merge(data, ...)`**, **`File.refresh(...)`**: Import CSV/TSV, fill a template, recompute derived fields; return a `Commit` with an `ImportSummary`, `MergeSummary` or `RefreshSummary`
 - **`File.evaluate(path)`**, **`File.recalculate()`**: Evaluate one cell (an `Evaluated`), or every formula (a `Recalculation`)
 - **`File.dump(strict=False)`**: The document as batch items that rebuild it
