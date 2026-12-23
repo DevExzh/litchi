@@ -45,11 +45,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/keynote_chart_caption_graph_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_chart_title_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_chart_legend_codec.rs");
-    println!("cargo:rerun-if-changed=src/chart_arrangement_codec.rs");
-    println!("cargo:rerun-if-changed=src/chart_metadata_codec.rs");
-    println!("cargo:rerun-if-changed=src/chart_data_codec.rs");
-    println!("cargo:rerun-if-changed=src/chart_data_codec/rewrite.rs");
-    println!("cargo:rerun-if-changed=src/chart_grid_creation_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_chart_axis_title_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_chart_axis_value_settings_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_show_codec.rs");
@@ -2408,21 +2403,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_keynote_chart_legend_generated {",
         ),
         (
-            "src/chart_arrangement_codec.rs",
-            "crate::buffa_chart_arrangement_generated::",
-            "mod buffa_chart_arrangement_generated {",
-        ),
-        (
-            "src/chart_metadata_codec.rs",
-            "crate::buffa_chart_metadata_generated::",
-            "mod buffa_chart_metadata_generated {",
-        ),
-        (
-            "src/chart_data_codec.rs",
-            "crate::buffa_chart_data_generated::",
-            "mod buffa_chart_data_generated {",
-        ),
-        (
             "src/keynote_chart_axis_title_codec.rs",
             "crate::buffa_keynote_chart_axis_title_generated::",
             "mod buffa_keynote_chart_axis_title_generated {",
@@ -2676,11 +2656,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "src/keynote_build_creation_codec.rs",
             "crate::buffa_keynote_build_creation_generated::",
             "mod buffa_keynote_build_creation_generated {",
-        ),
-        (
-            "src/chart_grid_creation_codec.rs",
-            "crate::buffa_chart_data_generated::",
-            "mod buffa_chart_data_generated {",
         ),
     ];
     // This scalar projection deliberately uses Buffa's borrowed eager view
@@ -4274,22 +4249,8 @@ optional bool aspect_ratio_locked = 7;\n\
 message ChartDrawableArchive {\n\
 optional .LitchiIwaProjection.DrawableArchive super = 1;\n\
 }";
-    const ROUTER_DECLARATIONS: [&str; 12] = [
-        "const CHART_DRAWABLE_SUPER_FIELD: u32 = 1;",
-        "const DRAWABLE_LOCKED_FIELD: u32 = 5;",
-        "const DRAWABLE_ASPECT_RATIO_LOCKED_FIELD: u32 = 7;",
-        "const MAX_RECURSION_LIMIT: u32 = 64;",
-        "pub struct ChartArrangementSnapshot<'source>",
-        "pub struct ChartArrangementWrite",
-        "pub fn decode_chart_arrangement<'source>(",
-        "pub fn decode_chart_arrangement_with_report<'source>(",
-        "pub fn prepare_chart_arrangement_rewrite<'source>(",
-        "fn preflight_chart_arrangement<'source>(",
-        "pub fn rewrite_chart_arrangement(",
-        "decode_lazy_view(source)",
-    ];
-    const PRIVATE_MODULE_DECLARATIONS: [&str; 2] = [
-        "#[doc(hidden)]\nmod buffa_chart_arrangement_generated {",
+    const SHARED_MODULE_DECLARATIONS: [&str; 2] = [
+        "#[doc(hidden)]\npub mod buffa_chart_arrangement_generated {",
         "/buffa-chart-arrangement/iwa_chart_arrangement_buffa_protos.rs",
     ];
 
@@ -4297,8 +4258,6 @@ optional .LitchiIwaProjection.DrawableArchive super = 1;\n\
     let tsd = fs::read_to_string(proto_directory.join("TSDArchives.proto"))?;
     let projection =
         fs::read_to_string(projection_directory.join("TSCHChartArrangementArchive.proto"))?;
-    let codec = fs::read_to_string("src/chart_arrangement_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     let normalize = |source: &str| {
         source
@@ -4317,18 +4276,9 @@ optional .LitchiIwaProjection.DrawableArchive super = 1;\n\
         || normalize(&projection) != normalize(PROJECTION_SCHEMA)
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
-        || !PRIVATE_MODULE_DECLARATIONS
+        || !SHARED_MODULE_DECLARATIONS
             .iter()
             .all(|declaration| lib.matches(declaration).count() == 1)
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| production_codec.matches(declaration).count() == 1)
-        || production_codec.contains("prost")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
-        || production_codec.contains("IWorkPackage")
     {
         return Err(
             "derived chart-arrangement projection/router drifted from TSCH.ChartDrawableArchive.super and TSD.DrawableArchive fields 5/7, exposed generated ownership, or introduced production encoding".into(),
@@ -4373,20 +4323,8 @@ fn enforce_chart_metadata_projection_provenance(
     // provenance check scoped to the actual Reference declaration instead of
     // accepting an unrelated message that happens to use field 1.
     const TSP_REFERENCE: &str = "message Reference {\n  required uint64 identifier = 1;\n  optional int32 deprecated_type = 2;\n  optional bool deprecated_is_external = 3;\n}";
-    const ROUTER_MARKERS: [&str; 10] = [
-        "pub const MODERN_CHART_DRAWABLE_MESSAGE_TYPE: u32 = 5021;",
-        "pub const LEGACY_CHART_INFO_MESSAGE_TYPE: u32 = 5000;",
-        "pub const CHART_NON_STYLE_MESSAGE_TYPE: u32 = 5023;",
-        "pub struct ChartMetadataSnapshot<'source>",
-        "pub fn decode_modern<'source>(",
-        "pub fn decode_modern_with_report<'source>(",
-        "pub fn decode_legacy<'source>(",
-        "pub fn decode_legacy_with_report<'source>(",
-        "fn preflight_modern<'source>(",
-        "fn preflight_legacy<'source>(",
-    ];
-    const PRIVATE_MODULE_MARKERS: [&str; 2] = [
-        "mod buffa_chart_metadata_generated {",
+    const SHARED_MODULE_MARKERS: [&str; 2] = [
+        "#[doc(hidden)]\npub mod buffa_chart_metadata_generated {",
         "/buffa-chart-metadata/iwa_chart_metadata_buffa_protos.rs",
     ];
 
@@ -4397,8 +4335,6 @@ fn enforce_chart_metadata_projection_provenance(
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
     let projection =
         fs::read_to_string(projection_directory.join("TSCHChartMetadataArchive.proto"))?;
-    let codec = fs::read_to_string("src/chart_metadata_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
 
     let normalize = |source: &str| {
@@ -4422,18 +4358,9 @@ fn enforce_chart_metadata_projection_provenance(
         || tsp.matches(TSP_REFERENCE).count() != 1
         || !schema_matches
         || projection.len() > 8 * 1024
-        || !ROUTER_MARKERS
-            .iter()
-            .all(|marker| production_codec.matches(marker).count() == 1)
-        || !PRIVATE_MODULE_MARKERS
+        || !SHARED_MODULE_MARKERS
             .iter()
             .all(|marker| lib.matches(marker).count() == 1)
-        || production_codec.contains("prost")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
-        || production_codec.contains("IWorkPackage")
     {
         return Err(
             "derived chart-metadata projection/router drifted from canonical TSCH modern/legacy chart messages or introduced generated production encoding".into(),
@@ -4463,22 +4390,14 @@ fn enforce_chart_data_projection_provenance(
         "optional double duration_value = 3;",
         "optional double date_value = 4;",
     ];
-    const ROUTER_MARKERS: [&str; 4] = [
-        "pub fn decode_modern<'source>(",
-        "pub fn decode_modern_with_report<'source>(",
-        "pub fn decode_grid<'source>(",
-        "pub fn decode_grid_with_report<'source>(",
-    ];
-    const PRIVATE_MODULE_MARKERS: [&str; 2] = [
-        "mod buffa_chart_data_generated {",
+    const SHARED_MODULE_MARKERS: [&str; 2] = [
+        "#[doc(hidden)]\npub mod buffa_chart_data_generated {",
         "/buffa-chart-data/iwa_chart_data_buffa_protos.rs",
     ];
     let modern = fs::read_to_string(proto_directory.join("TSCHArchives.proto"))?;
     let modern_generated = fs::read_to_string(proto_directory.join("TSCHArchives.GEN.proto"))?;
     let common = fs::read_to_string(proto_directory.join("TSCHArchives.Common.proto"))?;
     let projection = fs::read_to_string(projection_directory.join("TSCHChartDataArchive.proto"))?;
-    let codec = fs::read_to_string("src/chart_data_codec.rs")?;
-    let rewrite = fs::read_to_string("src/chart_data_codec/rewrite.rs")?;
     let lib = fs::read_to_string("src/lib.rs")?;
     let normalize = |source: &str| {
         source
@@ -4494,19 +4413,9 @@ fn enforce_chart_data_projection_provenance(
     if !SOURCE_MARKERS.iter().all(|marker| source_has(marker))
         || normalize(&projection) != normalize(PROJECTION_SCHEMA)
         || projection.len() > 4 * 1024
-        || !ROUTER_MARKERS
-            .iter()
-            .all(|marker| production_codec_source(&codec).matches(marker).count() == 1)
-        || !PRIVATE_MODULE_MARKERS
+        || !SHARED_MODULE_MARKERS
             .iter()
             .all(|marker| lib.matches(marker).count() == 1)
-        || has_forbidden_codec_marker(&codec)
-        || has_forbidden_codec_marker(&rewrite)
-        || production_codec_source(&rewrite).contains("IWorkPackage")
-        || production_codec_source(&rewrite).contains("encode_to_vec")
-        || production_codec_source(&codec).contains("IWorkPackage")
-        || production_codec_source(&codec).contains("encode_to_vec")
-        || production_codec_source(&codec).contains("try_encode")
     {
         return Err(
             "derived chart-data projection/router drifted from the canonical modern chart grid or exposed generated/encoding ingress"

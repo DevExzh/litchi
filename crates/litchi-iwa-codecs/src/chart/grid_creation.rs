@@ -8,7 +8,7 @@
 //! keeps the request borrowed and emits the repeated framing directly into
 //! one caller-owned output allocation.
 //!
-//! The only generated value used here is the private Buffa `GridValueView`.
+//! The only generated value used here is the hidden Buffa `GridValueView`.
 //! It is a scalar `ViewEncode` leaf; rows, values, labels, and identifier-map
 //! entries never enter generated repeated vectors.  The writer's byte order
 //! and field defaults intentionally match the native source builder.
@@ -17,7 +17,7 @@ use std::{error::Error, fmt, mem::size_of};
 
 use buffa::ViewEncode as _;
 
-use crate::buffa_chart_data_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_chart_data_generated::LitchiIwaProjection as projection;
 
 const DEFAULT_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
 const DEFAULT_FIELDS: usize = 4 * 1024 * 1024;
@@ -1888,8 +1888,8 @@ fn overflow_limit(limit: EncodeLimit) -> EncodeError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tsch;
     use buffa::Message as _;
+    use litchi_iwa_protos::tsch;
 
     fn request<'source>(
         rows: &'source [String],
@@ -2066,3 +2066,6 @@ mod tests {
         assert_eq!(output.bytes(), legacy(&rows, &columns, &values, 0));
     }
 }
+
+#[cfg(test)]
+mod parity_tests;

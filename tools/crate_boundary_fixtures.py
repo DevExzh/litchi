@@ -2487,7 +2487,7 @@ def add_focused_chart_arrangement_owner_scaffolds(root: Path) -> None:
     numbers_owner = root / boundaries.NUMBERS_CHART_ARRANGEMENT_OWNER_SOURCE
     numbers_owner.parent.mkdir(parents=True, exist_ok=True)
     numbers_owner.write_text(
-        "use litchi_iwa_protos::chart_arrangement_codec as codec;\n"
+        "use litchi_iwa_codecs::chart::arrangement as codec;\n"
         "impl Package {\n"
         "    pub fn sheet_chart_arrangement<'sheet>(&self, sheet_selector: impl Into<SheetSelector<'sheet>>, chart_selector: impl Into<ChartSelector>) -> Result<ChartArrangement, Error> {\n"
         "        select_chart_with_budget(self, sheet_selector.into(), chart_selector.into())\n"
@@ -2533,7 +2533,7 @@ def add_focused_chart_arrangement_owner_scaffolds(root: Path) -> None:
     pages_owner = root / boundaries.PAGES_BODY_CHART_ARRANGEMENT_OWNER_SOURCE
     pages_owner.parent.mkdir(parents=True, exist_ok=True)
     pages_owner.write_text(
-        "use litchi_iwa_protos::chart_arrangement_codec as codec;\n"
+        "use litchi_iwa_codecs::chart::arrangement as codec;\n"
         "impl Package {\n"
         "    pub fn body_chart_arrangement(&self, selector: impl Into<BodyChartSelector>) -> Result<ChartArrangement, Error> {\n"
         "        resolve_target(self, selector.into())\n"

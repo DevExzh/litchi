@@ -3,7 +3,7 @@
 use std::{hint::black_box, ptr, sync::OnceLock};
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::chart_data_codec::{
+use litchi_iwa_codecs::chart::data::{
     ChartDataSnapshot, DecodeError, DecodeLimit, DecodeOptions, RewriteError,
     RewriteExecutionRequirements, decode_grid, decode_grid_with_report, decode_modern,
     decode_modern_with_report, prepare_chart_data_rewrite,
@@ -75,7 +75,7 @@ impl Route {
     ) -> Result<
         (
             ChartDataSnapshot<'source>,
-            litchi_iwa_protos::chart_data_codec::DecodeReport,
+            litchi_iwa_codecs::chart::data::DecodeReport,
         ),
         DecodeError,
     > {
@@ -441,7 +441,7 @@ fn observe_snapshot(snapshot: ChartDataSnapshot<'_>, source: SourceRange, route:
     assert_eq!(rows, snapshot.row_count());
 }
 
-fn assert_report(report: litchi_iwa_protos::chart_data_codec::DecodeReport, source_bytes: usize) {
+fn assert_report(report: litchi_iwa_codecs::chart::data::DecodeReport, source_bytes: usize) {
     assert_eq!(report.source_bytes(), source_bytes);
     assert!(report.source_bytes() <= MAX_INPUT_BYTES);
     assert!(report.fields() <= MAX_FIELDS);
@@ -457,7 +457,7 @@ fn assert_report(report: litchi_iwa_protos::chart_data_codec::DecodeReport, sour
 fn exercise_limit_failures(
     source: &[u8],
     route: Route,
-    report: litchi_iwa_protos::chart_data_codec::DecodeReport,
+    report: litchi_iwa_codecs::chart::data::DecodeReport,
 ) {
     let exact = DecodeOptions::new(
         report.source_bytes(),

@@ -1,9 +1,10 @@
-use super::chart_grid_creation_codec::{
+use super::{
     ChartGridCreationRequest, EncodeError, EncodeLimit, EncodeOptions, InvalidInput,
     PreparedChartGridCreation, prepare_chart_grid_creation,
 };
 
 use buffa::Message;
+use litchi_iwa_protos::tsch;
 
 fn request<'a>(
     row_labels: &'a [String],
@@ -23,12 +24,12 @@ fn native_grid(
     column_labels: &[String],
     values: &[Vec<Option<f64>>],
     seed: u64,
-) -> crate::tsch::ChartGridArchive {
+) -> tsch::ChartGridArchive {
     let row_id_map = row_labels
         .iter()
         .enumerate()
         .map(
-            |(index, _)| crate::tsch::chart_grid_archive::chart_grid_row_column_id_map::Entry {
+            |(index, _)| tsch::chart_grid_archive::chart_grid_row_column_id_map::Entry {
                 unique_id: deterministic_uuid(seed.wrapping_add(index as u64)),
                 index: index as u32,
             },
@@ -38,7 +39,7 @@ fn native_grid(
         .iter()
         .enumerate()
         .map(
-            |(index, _)| crate::tsch::chart_grid_archive::chart_grid_row_column_id_map::Entry {
+            |(index, _)| tsch::chart_grid_archive::chart_grid_row_column_id_map::Entry {
                 unique_id: deterministic_uuid(
                     seed.wrapping_add(1_u64 << 47).wrapping_add(index as u64),
                 ),
@@ -47,22 +48,22 @@ fn native_grid(
         )
         .collect();
 
-    crate::tsch::ChartGridArchive {
+    tsch::ChartGridArchive {
         row_name: row_labels.to_vec(),
         column_name: column_labels.to_vec(),
         grid_row: values
             .iter()
-            .map(|row| crate::tsch::GridRow {
+            .map(|row| tsch::GridRow {
                 value: row
                     .iter()
-                    .map(|value| crate::tsch::GridValue {
+                    .map(|value| tsch::GridValue {
                         numeric_value: *value,
                         ..Default::default()
                     })
                     .collect(),
             })
             .collect(),
-        id_map: Some(crate::tsch::chart_grid_archive::ChartGridRowColumnIdMap {
+        id_map: Some(tsch::chart_grid_archive::ChartGridRowColumnIdMap {
             row_id_map,
             column_id_map,
         }),
@@ -92,15 +93,14 @@ fn creation_matches_the_native_native_grid_byte_for_byte() {
     let values = vec![vec![Some(17.25), None], vec![Some(-8.5), Some(42.0)]];
     let request = request(&row_labels, &column_labels, &values, 0x0102_0304_0506_0708);
     let options = options(&request);
-    let output = super::chart_grid_creation_codec::encode_chart_grid(request, options)
-        .expect("encode chart grid");
+    let output = super::encode_chart_grid(request, options).expect("encode chart grid");
     let expected =
         native_grid(&row_labels, &column_labels, &values, 0x0102_0304_0506_0708).encode_to_vec();
 
     let encoded = output.into_bytes();
     assert_eq!(encoded, expected);
-    let decoded = crate::tsch::ChartGridArchive::decode_from_slice(encoded.as_slice())
-        .expect("native decode");
+    let decoded =
+        tsch::ChartGridArchive::decode_from_slice(encoded.as_slice()).expect("native decode");
     assert_eq!(
         decoded,
         native_grid(&row_labels, &column_labels, &values, 0x0102_0304_0506_0708,)
@@ -116,8 +116,7 @@ fn deterministic_ids_match_the_legacy_builder_across_wrapping_seeds() {
     for seed in [0, 1, (1_u64 << 47) - 1, 1_u64 << 47, u64::MAX - 1, u64::MAX] {
         let request = request(&row_labels, &column_labels, &values, seed);
         let options = options(&request);
-        let output = super::chart_grid_creation_codec::encode_chart_grid(request, options)
-            .expect("edge seed is valid");
+        let output = super::encode_chart_grid(request, options).expect("edge seed is valid");
         let encoded = output.into_bytes();
         assert_eq!(
             encoded,
@@ -137,11 +136,11 @@ fn signed_zero_and_missing_numeric_cells_keep_presence_and_bits() {
     let values = vec![vec![Some(-0.0), None, Some(0.0)]];
     let request = request(&row_labels, &column_labels, &values, 7);
     let options = options(&request);
-    let bytes = super::chart_grid_creation_codec::encode_chart_grid(request, options)
+    let bytes = super::encode_chart_grid(request, options)
         .expect("signed zero grid")
         .into_bytes();
     let decoded =
-        crate::tsch::ChartGridArchive::decode_from_slice(bytes.as_slice()).expect("native decode");
+        tsch::ChartGridArchive::decode_from_slice(bytes.as_slice()).expect("native decode");
     let cells = &decoded.grid_row[0].value;
     assert_eq!(
         cells[0].numeric_value.expect("negative zero").to_bits(),
@@ -161,11 +160,10 @@ fn unicode_labels_are_encoded_as_valid_utf8_without_normalization() {
     let values = vec![vec![Some(1.0), None], vec![None, Some(2.0)]];
     let request = request(&row_labels, &column_labels, &values, 19);
     let options = options(&request);
-    let output = super::chart_grid_creation_codec::encode_chart_grid(request, options)
-        .expect("unicode labels");
+    let output = super::encode_chart_grid(request, options).expect("unicode labels");
     let encoded = output.into_bytes();
-    let decoded = crate::tsch::ChartGridArchive::decode_from_slice(encoded.as_slice())
-        .expect("native decode");
+    let decoded =
+        tsch::ChartGridArchive::decode_from_slice(encoded.as_slice()).expect("native decode");
     assert_eq!(decoded.row_name, row_labels);
     assert_eq!(decoded.column_name, column_labels);
 }
@@ -368,8 +366,8 @@ fn one_output_allocation_handles_many_scalar_buffa_leaves() {
         .collect::<Vec<_>>();
     let request = request(&rows, &columns, &values, 31);
     let options = options(&request).with_max_allocations(1);
-    let output = super::chart_grid_creation_codec::encode_chart_grid(request, options)
-        .expect("one output allocation is enough");
+    let output =
+        super::encode_chart_grid(request, options).expect("one output allocation is enough");
     assert_eq!(output.report().allocations, 1);
     assert_eq!(
         output.bytes(),

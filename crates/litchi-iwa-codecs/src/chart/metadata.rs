@@ -4,7 +4,7 @@
 //! `10000`) carried by `TSCH.ChartDrawableArchive` (message route 5021). The
 //! legacy record is `TSCH.PreUFF.ChartInfoArchive` (message route 5000). This
 //! module scans those envelopes with one aggregate budget, then forces a
-//! private Buffa lazy view over the selected scalar/bytes closure. Labels and
+//! hidden Buffa lazy view over the selected scalar/bytes closure. Labels and
 //! row counts stay borrowed from the original bytes; no generated message or
 //! repeated-field allocation crosses this boundary.
 
@@ -12,7 +12,7 @@ use std::{fmt, num::NonZeroU64, str};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_chart_metadata_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_chart_metadata_generated::LitchiIwaProjection as projection;
 
 /// Native message route for `TSCH.ChartDrawableArchive`.
 pub const MODERN_CHART_DRAWABLE_MESSAGE_TYPE: u32 = 5021;

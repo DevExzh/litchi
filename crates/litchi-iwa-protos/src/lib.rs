@@ -524,19 +524,16 @@ mod buffa_keynote_chart_legend_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the selected shared chart Arrange
-/// controls. The chart drawable envelope carries only the nested drawable
-/// `super`; the lock booleans and every unrelated source byte remain owned by
-/// the strict handwritten codec.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_chart_arrangement_generated {
+pub mod buffa_chart_arrangement_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
@@ -549,23 +546,20 @@ mod buffa_chart_arrangement_generated {
     ));
 }
 
-/// Private Buffa lazy-view projections for the selected modern and legacy
-/// chart metadata messages.  The handwritten codec owns strict framing,
-/// extension routing, and source preservation; these generated views expose
-/// only the typed fields needed after that preflight.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_chart_metadata_generated {
+pub mod buffa_chart_metadata_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "The Buffa build output is private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -574,18 +568,16 @@ mod buffa_chart_metadata_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for modern chart data. Repeated grid
-/// rows and values are intentionally absent; the handwritten codec streams
-/// those source spans and forces only the selected `GridValue` scalars.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_chart_data_generated {
+pub mod buffa_chart_data_generated {
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "The Buffa build output is private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -1505,33 +1497,6 @@ pub mod keynote_chart_title_codec;
 /// types remain private and source bytes remain the preservation authority.
 #[doc(hidden)]
 pub mod keynote_chart_legend_codec;
-
-/// Internal strict shared chart Arrange-state projection. Generated types
-/// remain private and caller-owned source bytes remain the preservation
-/// authority.
-#[doc(hidden)]
-pub mod chart_arrangement_codec;
-
-/// Internal strict modern/legacy chart metadata projection. Generated types
-/// remain private and caller-owned source bytes are the preservation
-/// authority.
-#[doc(hidden)]
-pub mod chart_metadata_codec;
-
-/// Internal strict modern chart grid-data projection. Generated types remain
-/// private; labels and values are borrowed from caller-owned wire bytes.
-#[doc(hidden)]
-pub mod chart_data_codec;
-
-/// Internal bounded Buffa authoring for fresh inline chart grids. Generated
-/// scalar views remain private; repeated rows, values, labels, and identifier
-/// entries are streamed into one caller-owned output buffer.
-#[doc(hidden)]
-pub mod chart_grid_creation_codec;
-
-#[cfg(test)]
-#[path = "chart_grid_creation_codec/tests.rs"]
-mod chart_grid_creation_codec_tests;
 
 /// Internal strict Keynote chart-axis-title generated-extension projection.
 /// Generated types remain private and caller-owned source bytes remain the

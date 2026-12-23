@@ -1786,7 +1786,7 @@ impl ChartGraphScanBudget {
 
     pub(super) fn charge_chart_metadata_report(
         &mut self,
-        report: litchi_iwa_protos::chart_metadata_codec::DecodeReport,
+        report: litchi_iwa_codecs::chart::metadata::DecodeReport,
     ) -> Result<(), Error> {
         let amount = report
             .source_bytes()

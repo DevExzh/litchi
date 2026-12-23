@@ -12,7 +12,7 @@ use std::{fmt, str};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_chart_data_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_chart_data_generated::LitchiIwaProjection as projection;
 
 /// Native route for `TSCH.ChartDrawableArchive`.
 pub const MODERN_CHART_DRAWABLE_MESSAGE_TYPE: u32 = 5_021;

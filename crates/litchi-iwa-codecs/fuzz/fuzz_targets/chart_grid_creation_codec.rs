@@ -12,8 +12,8 @@
 use std::hint::black_box;
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::chart_data_codec::{DecodeOptions, decode_grid};
-use litchi_iwa_protos::chart_grid_creation_codec::{
+use litchi_iwa_codecs::chart::data::{DecodeOptions, decode_grid};
+use litchi_iwa_codecs::chart::grid_creation::{
     ChartGridCreationRequest, EncodeOptions, encode_chart_grid, prepare_chart_grid_creation,
 };
 

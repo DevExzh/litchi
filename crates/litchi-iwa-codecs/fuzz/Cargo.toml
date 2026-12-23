@@ -35,6 +35,27 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "chart_data_codec"
+path = "fuzz_targets/chart_data_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "chart_grid_creation_codec"
+path = "fuzz_targets/chart_grid_creation_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "chart_metadata_codec"
+path = "fuzz_targets/chart_metadata_codec.rs"
+test = false
+doc = false
+bench = false
+
 [profile.release]
 debug = 1
 codegen-units = 1

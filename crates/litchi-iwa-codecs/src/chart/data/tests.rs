@@ -196,29 +196,29 @@ fn modern_data_keeps_optional_numeric_presence_and_borrows_every_repetition() {
 
 #[test]
 fn direct_grid_matches_the_native_native_wire_oracle() {
-    let native = crate::tsch::ChartGridArchive {
+    let native = litchi_iwa_protos::tsch::ChartGridArchive {
         row_name: vec![String::from("North"), String::from("South")],
         column_name: vec![String::from("Q1"), String::from("Q2")],
         grid_row: vec![
-            crate::tsch::GridRow {
+            litchi_iwa_protos::tsch::GridRow {
                 value: vec![
-                    crate::tsch::GridValue {
+                    litchi_iwa_protos::tsch::GridValue {
                         numeric_value: Some(0.0),
                         ..Default::default()
                     },
-                    crate::tsch::GridValue {
+                    litchi_iwa_protos::tsch::GridValue {
                         date_value: Some(45_123.25),
                         ..Default::default()
                     },
                 ],
             },
-            crate::tsch::GridRow {
+            litchi_iwa_protos::tsch::GridRow {
                 value: vec![
-                    crate::tsch::GridValue {
+                    litchi_iwa_protos::tsch::GridValue {
                         duration_value: Some(3.5),
                         ..Default::default()
                     },
-                    crate::tsch::GridValue {
+                    litchi_iwa_protos::tsch::GridValue {
                         numeric_value: Some(-9.25),
                         ..Default::default()
                     },
@@ -228,8 +228,9 @@ fn direct_grid_matches_the_native_native_wire_oracle() {
         id_map: None,
     };
     let source = native.encode_to_vec();
-    let decoded_native = crate::tsch::ChartGridArchive::decode_from_slice(source.as_slice())
-        .expect("native should decode its own canonical fixture");
+    let decoded_native =
+        litchi_iwa_protos::tsch::ChartGridArchive::decode_from_slice(source.as_slice())
+            .expect("native should decode its own canonical fixture");
     assert_eq!(decoded_native, native);
 
     let snapshot = decode_grid(&source, &permissive(&source)).expect("grid data");

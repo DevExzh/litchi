@@ -4,14 +4,14 @@
 //! two optional `TSD.DrawableArchive` controls `locked` (field 5) and
 //! `aspect_ratio_locked` (field 7). The chart envelope, every unrelated
 //! drawable field, and all unknown source bytes remain caller-owned. This
-//! module performs bounded strict preflight before forcing a private Buffa
+//! module performs bounded strict preflight before forcing a hidden Buffa
 //! lazy view, and rewrites only the selected source spans.
 
 use std::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_chart_arrangement_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_chart_arrangement_generated::LitchiIwaProjection as projection;
 
 const CHART_DRAWABLE_SUPER_FIELD: u32 = 1;
 const DRAWABLE_LOCKED_FIELD: u32 = 5;
@@ -2188,8 +2188,8 @@ mod tests {
 
     #[test]
     fn generated_chart_drawable_wire_matches_the_strict_projection() {
-        use crate::{tsch, tsd};
         use buffa::Message as _;
+        use litchi_iwa_protos::{tsch, tsd};
 
         for locked in [None, Some(false), Some(true)] {
             for constrained in [None, Some(false), Some(true)] {

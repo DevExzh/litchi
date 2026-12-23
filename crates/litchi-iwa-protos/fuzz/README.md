@@ -21,8 +21,6 @@
 | `numbers_table_title_codec` | Read and rewrite table-title settings. |
 | `table_model_discovery_codec` | Locate the canonical table model. |
 | `keynote_chart_title_codec` | Read and rewrite Keynote chart titles. |
-| `chart_data_codec` | Read and rewrite stored chart data. |
-| `chart_grid_creation_codec` | Encode and decode a generated chart grid. |
 | `keynote_chart_legend_codec` | Read and rewrite Keynote chart legend settings. |
 | `keynote_chart_axis_title_codec` | Read and rewrite Keynote chart axis titles. |
 | `keynote_chart_axis_value_settings_codec` | Read and rewrite Keynote value-axis settings. |
@@ -43,7 +41,6 @@
 | `keynote_table_physical_sort_codec` | Read and rewrite a Keynote table's physical sort. |
 | `package_metadata_media_codec` | Read and rewrite media entries in package metadata. |
 | `pages_drawable_order_codec` | Read and rewrite Pages drawable stacking order. |
-| `chart_metadata_codec` | Read and rewrite stored chart metadata. |
 
 ```sh
 cargo +nightly fuzz run <target>
