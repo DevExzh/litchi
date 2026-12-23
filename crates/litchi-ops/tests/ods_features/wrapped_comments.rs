@@ -134,3 +134,15 @@ fn add_and_edit_after_wrapping_an_existing_annotation() {
         );
     }
 }
+
+#[test]
+fn added_annotation_precedes_paragraphs_in_the_cell() {
+    let book = workbook()
+        .set("/Sheet1", props! {Key::wire("printTitleRows")=>"1:1"})
+        .must();
+    let after = book.add("/Sheet1", note("A1")).must().file;
+    let xml = super::part(&after, "content.xml");
+    let row = xml.split_once("<table:table-header-rows>").unwrap().1;
+    assert!(row.find("<office:annotation").unwrap() < row.find("<text:p").unwrap());
+    assert_eq!(prop(&after, "/Sheet1/A1", "value").as_deref(), Some("1"));
+}

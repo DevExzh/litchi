@@ -47,7 +47,7 @@ enum Kind {
 pub(crate) struct Span {
     pub(crate) start: usize,
     pub(crate) end: usize,
-    pub(crate) close_start: Option<usize>,
+    pub(crate) insert_at: Option<usize>,
     pub(crate) qname: String,
 }
 
@@ -159,6 +159,15 @@ pub(crate) fn parse(xml: &str, limits: &XmlStreamLimits) -> Result<Parsed> {
         }
         if let Event::Start(element) | Event::Empty(element) = &event {
             validate_event_attributes(element, limits, &mut attributes)?;
+            // ODF table-cell-content puts the annotation after an optional
+            // cell-range-source, before detective and paragraph content.
+            if let Some(parent) = stack.last_mut()
+                && parent.kind == Kind::Cell
+                && !(namespace == NamespaceKind::Table
+                    && element.local_name().as_ref() == b"cell-range-source")
+            {
+                parent.span.insert_at.get_or_insert(event_start);
+            }
             if stack.len() >= validation::MAX_DEPTH.min(limits.max_depth()) {
                 return Err(invalid("ODS annotation XML exceeds the nesting limit"));
             }
@@ -174,7 +183,7 @@ pub(crate) fn parse(xml: &str, limits: &XmlStreamLimits) -> Result<Parsed> {
                 let span = Span {
                     start: event_start,
                     end: event_end,
-                    close_start: None,
+                    insert_at: None,
                     qname: qname(element.name().as_ref())?,
                 };
 
@@ -237,7 +246,7 @@ pub(crate) fn parse(xml: &str, limits: &XmlStreamLimits) -> Result<Parsed> {
                 let span = Span {
                     start: event_start,
                     end: event_end,
-                    close_start: None,
+                    insert_at: None,
                     qname: qname(element.name().as_ref())?,
                 };
 
@@ -309,8 +318,8 @@ pub(crate) fn parse(xml: &str, limits: &XmlStreamLimits) -> Result<Parsed> {
                     .pop()
                     .ok_or_else(|| invalid("ODS annotation XML element stack underflow"))?;
                 open.span.end = event_end;
-                if open.kind != Kind::Other {
-                    open.span.close_start = Some(event_start);
+                if open.kind == Kind::Cell {
+                    open.span.insert_at.get_or_insert(event_start);
                 }
 
                 if open.kind == Kind::Annotation {
@@ -771,7 +780,7 @@ pub(crate) fn serialize(annotation: &Annotation, limits: &XmlStreamLimits) -> Re
 }
 
 pub(crate) fn insert(source: &str, site: &Site, fragment: &str) -> Result<String> {
-    if let Some(at) = site.span.close_start {
+    if let Some(at) = site.span.insert_at {
         return apply_edit(source, at, at, fragment);
     }
     let raw = source

@@ -160,7 +160,7 @@ impl Edit {
         let source = codec::insert(self.draft.source_xml(), site, &fragment)?;
         let range = site
             .span
-            .close_start
+            .insert_at
             .map_or(site.span.start..site.span.end, |at| at..at);
         self.publish(source, Some(&cell), range)
     }
