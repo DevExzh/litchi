@@ -260,6 +260,8 @@ fn required<T>(value: Option<T>, key: &'static str) -> Result<T> {
     })
 }
 
+#[cold]
+#[inline(never)]
 fn wrong(key: &'static str) -> Error {
     refusal(Code::InvalidValue, "the property value has the wrong type").with_property_wire(key)
 }
@@ -1131,6 +1133,7 @@ fn child_path(parent: &Node<'_>, kind: Kind, ordinal: usize) -> Path<'static> {
     Path::from_steps(steps)
 }
 
+#[inline(never)]
 fn find_prop<'a, 'b>(props: &'b Props<'a>, key: &str) -> Option<&'b PropValue<'a>> {
     props
         .iter()

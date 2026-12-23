@@ -82,6 +82,19 @@ impl<'a> Style<'a> {
         self.data().effective.get_or_init(|| Box::new(base))
     }
 
+    /// Borrow both cached groups for the lifetime of a property query.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn resolved_properties(
+        self,
+    ) -> (
+        &'a ParagraphProperties<'static>,
+        &'a TextProperties<'static>,
+    ) {
+        let value = self.effective();
+        (&value.paragraph, &value.text)
+    }
+
     /// Local character properties with missing values inherited from parents.
     #[must_use]
     pub fn inherited_text_properties(self) -> TextProperties<'a> {

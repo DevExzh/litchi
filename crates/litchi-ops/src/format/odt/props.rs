@@ -55,14 +55,18 @@ pub(crate) struct LeafNodeRef<'a> {
 
 type CellText = (litchi_odt::body::TextPropertyUpdate, Option<TextAlign>);
 
-/// Decoded groups live on the stack while testing one candidate, skipping
-/// absent properties in a step, or serializing a map. The public iterator
-/// only retains the much smaller resolved style between steps.
+/// Borrow the resolved style groups while testing one candidate, skipping
+/// absent properties in a step, or serializing a map.
 #[derive(Default)]
 pub(crate) struct Groups<'a> {
-    paragraph: Option<ParagraphProperties<'a>>,
-    text: Option<TextProperties<'a>>,
+    style: StyleGroups<'a>,
     cell: Option<Option<Box<CellText>>>,
+}
+
+#[derive(Default)]
+struct StyleGroups<'a> {
+    paragraph: Option<&'a ParagraphProperties<'static>>,
+    text: Option<&'a TextProperties<'static>>,
     numbering: Option<Option<litchi_odt::body::Numbering>>,
 }
 
@@ -101,22 +105,22 @@ thread_local! {
     static STYLE_READS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
 }
 
-fn read_paragraph(style: Style<'_>) -> ParagraphProperties<'_> {
+fn read_paragraph<'a>(style: Style<'a>) -> &'a ParagraphProperties<'static> {
     #[cfg(test)]
     STYLE_READS.with(|counts| {
         let (paragraphs, text) = counts.get();
         counts.set((paragraphs + 1, text));
     });
-    style.inherited_paragraph_properties()
+    style.resolved_properties().0
 }
 
-fn read_text(style: Style<'_>) -> TextProperties<'_> {
+fn read_text<'a>(style: Style<'a>) -> &'a TextProperties<'static> {
     #[cfg(test)]
     STYLE_READS.with(|counts| {
         let (paragraphs, text) = counts.get();
         counts.set((paragraphs, text + 1));
     });
-    style.inherited_text_properties()
+    style.resolved_properties().1
 }
 
 impl std::fmt::Debug for LeafNodeRef<'_> {
@@ -172,7 +176,7 @@ impl<'a> Props<'a> {
     pub(crate) fn get(&mut self, index: usize, groups: &mut Groups<'a>) -> Option<Value<'a>> {
         match self {
             Self::Body(kind @ (Kind::Paragraph | Kind::Heading | Kind::Run), leaf) => {
-                styled_value(*kind, leaf, index, groups)
+                styled_value(*kind, leaf, index, &mut groups.style)
             },
             Self::Table(odt, leaf) if index == 7 => super::parts::column_widths(odt, *leaf),
             Self::Table(_, leaf) => body_value(Kind::Table, *leaf, index),
@@ -300,7 +304,7 @@ fn styled_value<'a>(
     kind: Kind,
     leaf: &mut LeafNodeRef<'a>,
     index: usize,
-    groups: &mut Groups<'a>,
+    groups: &mut StyleGroups<'a>,
 ) -> Option<Value<'a>> {
     let slot = match (kind, index) {
         (_, 0) => return leaf.node.text().ok().map(Value::Text),
@@ -346,7 +350,7 @@ fn styled_value<'a>(
 #[derive(Default)]
 pub(crate) struct StyledProperties<'a> {
     leaf: Option<LeafNodeRef<'a>>,
-    groups: Groups<'a>,
+    groups: StyleGroups<'a>,
 }
 
 impl<'a> StyledProperties<'a> {
@@ -355,7 +359,6 @@ impl<'a> StyledProperties<'a> {
             && self
                 .groups
                 .paragraph
-                .as_ref()
                 .is_some_and(|p| super::write::edges::conflicting(p, index))
     }
 
