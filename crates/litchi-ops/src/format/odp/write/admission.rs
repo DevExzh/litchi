@@ -73,7 +73,10 @@ pub(super) fn admit(
                 .with_property_wire(key.to_owned())
         })?;
         let bit = 1_u128 << (index % 128);
-        if seen & bit != 0 {
+        // New slides historically take the last supplied name.
+        if seen & bit != 0
+            && !(target.is_none() && kind == Kind::Slide && entry.spec.name == "name")
+        {
             return Err(Error::new(
                 Code::InvalidArgument,
                 "an ODP property was assigned more than once",
@@ -181,6 +184,12 @@ pub(super) fn admit(
                         };
                         bound(LimitKind::StagedBytes, s.len(), limits.max_staged_bytes())?;
                         if setter == Setter::Alt {
+                            if s.trim() != s {
+                                return Err(Error::new(
+                                    Code::InvalidValue,
+                                    "picture alt text cannot have outer whitespace",
+                                ));
+                            }
                             values.alt = Some(s.to_owned());
                         } else {
                             values.link = Some(s.to_owned());

@@ -216,6 +216,24 @@ fn summarize(element: &Element) -> Chart {
     Chart { series, axes }
 }
 
+/// Resolve a slide jump or check a proposed rename against the same snapshot.
+pub(super) fn page_named(file: &Odp, name: &str) -> Option<usize> {
+    let scene = file.scene().ok()?;
+    file.0
+        .page_names
+        .get_or_init(|| {
+            let mut pages = std::collections::HashMap::new();
+            for (index, page) in scene.pages().iter().enumerate() {
+                if let Some(name) = page.name() {
+                    pages.entry(name.to_owned()).or_insert(index);
+                }
+            }
+            pages
+        })
+        .get(name)
+        .copied()
+}
+
 /// The DOCX/PPTX `link` value of a shape's click action: a URL,
 /// `slide[N]` for a page jump, or the PresentationML jump names.
 pub(crate) fn click_link(file: &Odp, click: &litchi_odp::scene::parts::Click) -> Option<String> {
@@ -223,17 +241,7 @@ pub(crate) fn click_link(file: &Odp, click: &litchi_odp::scene::parts::Click) ->
         None | Some("show") => {
             let href = click.href()?;
             if let Some(name) = href.strip_prefix('#') {
-                let scene = file.scene().ok()?;
-                let pages = file.0.page_names.get_or_init(|| {
-                    let mut pages = std::collections::HashMap::new();
-                    for (index, page) in scene.pages().iter().enumerate() {
-                        if let Some(name) = page.name() {
-                            pages.entry(name.to_owned()).or_insert(index);
-                        }
-                    }
-                    pages
-                });
-                return Some(match pages.get(name) {
+                return Some(match page_named(file, name) {
                     Some(page) => format!("slide[{}]", page + 1),
                     None => href.to_owned(),
                 });

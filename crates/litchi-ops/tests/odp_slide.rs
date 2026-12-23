@@ -377,3 +377,45 @@ fn transition_type_alone_does_not_establish_equality() {
         }
     }
 }
+
+#[test]
+fn drawing_and_slide_refusals_identify_the_responsible_batch_item() {
+    let source = FLAT.replace(
+        "<d:g>",
+        r#"<d:rect/><d:frame><d:image xlink:type="simple" xlink:href="logo.png"/></d:frame><d:g>"#,
+    );
+    for file in presentations(&source) {
+        for (target, key, value) in [
+            ("/slide[1]/picture[1]", "alt", " x "),
+            ("/slide[1]/shape[2]", "link", "https://example.org/"),
+            (SECOND, "name", "One"),
+            (SECOND, "name", "Pending"),
+        ] {
+            let error = file
+                .edit(|tx| {
+                    tx.set(FIRST, props! {Key::wire("hidden")=>true})?;
+                    tx.set(SECOND, props! {Key::wire("background")=>"112233"})?;
+                    if value == "Pending" {
+                        tx.set(FIRST, props! {Key::wire("name")=>"Pending"})?;
+                    }
+                    tx.set(target, props! {Key::wire(key)=>value})
+                })
+                .unwrap_err();
+            assert_eq!(
+                error.item(),
+                Some(if value == "Pending" { 3 } else { 2 }),
+                "{error}"
+            );
+            check(&file, FIRST, "hidden", "false");
+        }
+        let slide = file
+            .add(
+                "/",
+                NewNode::wire("slide")
+                    .prop(Key::wire("name"), "First")
+                    .prop(Key::wire("name"), "Last"),
+            )
+            .unwrap();
+        check(&slide.file, "/slide[3]", "name", "Last");
+    }
+}

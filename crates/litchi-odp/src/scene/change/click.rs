@@ -56,6 +56,17 @@ fn listener_insertion(xml: &str, object: &Object) -> Result<usize> {
     }
 }
 
+impl Object {
+    /// Whether a click can be added without expanding a self-closing shape.
+    #[must_use]
+    pub fn accepts_click(&self, xml: &str, action: &ShapeAction) -> bool {
+        !self.empty
+            || matches!(action, ShapeAction::Url(_) | ShapeAction::Page(_))
+                && parts::shape_click(xml, self)
+                    .is_some_and(|click| click.is_wrapper() && click.href().is_some())
+    }
+}
+
 impl Planner<'_> {
     fn listener(&self, click: &ShapeAction) -> Result<String> {
         let root = self.root_tag()?;

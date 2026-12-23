@@ -279,7 +279,17 @@ fn shape_click_change(
     let click = if link.eq_ignore_ascii_case("none") {
         None
     } else {
-        Some(super::parts::shape_action(file.scene()?, link).map_err(link_refusal)?)
+        let scene = file.scene()?;
+        let action = super::parts::shape_action(scene, link).map_err(link_refusal)?;
+        if let Some(shape) = scene.object(object)
+            && !shape.accepts_click(file.content_xml()?, &action)
+        {
+            return Err(unsupported_target(
+                "an empty ODP drawing element cannot gain a click action",
+            )
+            .with_property_wire("link"));
+        }
+        Some(action)
     };
     Ok(Change::SetShapeClick {
         object: object.clone(),
@@ -470,6 +480,16 @@ fn plan_node(
                 });
             }
             if let Some(name) = values.name {
+                if super::parts::page_named(node.file(), &name).is_some_and(|owner| owner != *page)
+                    && node.scene().page(*page).and_then(|p| p.name()) != Some(name.as_str())
+                {
+                    return Err(Error::new(
+                        Code::InvalidArgument,
+                        "another ODP page already has this name",
+                    )
+                    .with_format(FileFormat::Odp)
+                    .with_property_wire("name"));
+                }
                 plan.changes.push(Change::SetPageName { page: *page, name });
             }
         },

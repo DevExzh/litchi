@@ -91,7 +91,7 @@ impl StoryWrites {
 struct Index {
     stories: HashMap<StoryRef, StoryWrites>,
     pages: HashSet<usize>,
-    renamed: bool,
+    names: HashSet<String>,
     linked: bool,
     /// Paragraphs with pending formatting, or a whole table cell.
     formats: HashMap<StoryRef, StoryWrites>,
@@ -280,7 +280,8 @@ impl Run {
         plan.changes.iter().any(|change| {
             // A slide jump uses the target's current name. A rename must
             // also see references introduced earlier in this batch.
-            if self.index.renamed && matches!(change, Change::SetShapeClick { .. })
+            if matches!(change, Change::SetPageName { name, .. } if self.index.names.contains(name))
+                || !self.index.names.is_empty() && matches!(change, Change::SetShapeClick { .. })
                 || self.index.linked && matches!(change, Change::SetPageName { .. })
             {
                 return true;
@@ -295,7 +296,9 @@ impl Run {
         self.first_index.get_or_insert(index);
         self.staged = self.staged.saturating_add(plan.staged);
         for change in plan.changes {
-            self.index.renamed |= matches!(change, Change::SetPageName { .. });
+            if let Change::SetPageName { name, .. } = &change {
+                self.index.names.insert(name.clone());
+            }
             self.index.linked |= matches!(change, Change::SetShapeClick { .. });
             let Some(footprint) = Footprint::of(&change) else {
                 continue;
