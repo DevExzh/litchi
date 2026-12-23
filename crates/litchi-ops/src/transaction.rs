@@ -296,6 +296,8 @@ enum RunState {
     #[cfg(feature = "docx")]
     DocxAppends(crate::format::docx::append::Run),
     #[cfg(feature = "docx")]
+    DocxCell(Box<crate::format::docx::append::cell::Cell>),
+    #[cfg(feature = "docx")]
     DocxReorder(crate::format::docx::reorder::Run),
     #[cfg(feature = "rtf")]
     Rtf(crate::format::rtf::write::coalesce::Run),
@@ -394,6 +396,15 @@ impl RunState {
                 run.commit()
                     .and_then(|(base, commit)| wrap(&base, commit, ())),
             ),
+            #[cfg(feature = "docx")]
+            Self::DocxCell(run) => {
+                let inserts = run.inserts;
+                published(
+                    Some(run.first),
+                    run.commit()
+                        .map(|(base, commit)| (docx_step(&base, commit, inserts), ())),
+                )
+            },
             #[cfg(feature = "docx")]
             Self::DocxAppends(run) => published(
                 Some(run.first),
@@ -2338,7 +2349,7 @@ impl Edit {
                 .into());
             }
             let stage = |run: &mut crate::format::doc::write::Run| {
-                let changed = run.stage(plan, _index, _spelling)?;
+                let changed = run.stage(plan, _index, _spelling, _props)?;
                 Ok::<_, crate::Error>((changed, run.snapshot_bytes()?))
             };
             let staged = match &mut self.pending {
@@ -2372,7 +2383,7 @@ impl Edit {
         #[cfg(feature = "docx")]
         if matches!(
             self.pending,
-            RunState::DocxAppends(_) | RunState::DocxReorder(_)
+            RunState::DocxAppends(_) | RunState::DocxCell(_) | RunState::DocxReorder(_)
         ) {
             self.flush_pending()?;
         }
@@ -3727,6 +3738,33 @@ impl Edit {
         use crate::format::docx::append::{Item, Run};
         self.check()?;
         let result = (|| {
+            use crate::format::docx::append::cell::Cell;
+            if let Some(run) = Cell::parse(parent, node) {
+                self.admit_docx_operation()?;
+                if let RunState::DocxCell(cell) = &mut self.pending
+                    && cell.accepts(parent)
+                {
+                    self.operations += 1;
+                    return Ok(Some(cell.push(run)));
+                }
+                self.flush_pending()?;
+                let File::Docx(handle) = &self.current else {
+                    return Err(pending());
+                };
+                let budget = self
+                    .limits
+                    .max_snapshot_bytes()
+                    .saturating_sub(self.snapshot_bytes);
+                let Some(mut cell) =
+                    Cell::new(handle, parent, index, budget, self.snapshot_bytes > 0)
+                else {
+                    return Ok(None);
+                };
+                let path = cell.push(run);
+                self.begin(RunState::DocxCell(Box::new(cell)));
+                self.operations += 1;
+                return Ok(Some(path));
+            }
             let last = match &self.pending {
                 RunState::DocxAppends(run) => run.last(),
                 _ => None,
