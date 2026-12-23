@@ -329,12 +329,17 @@ impl Edit {
         let (_, _, before) = sections
             .get(section.get())
             .ok_or(Error::Refused(Refusal::SectionNotFound))?;
-        let Some(after) = encoded_section_values(before, values)? else {
+        let after = encode_layout(before, values, Origin::Authored)?;
+        let dop = notes::update(&self.editor, sections.len(), before, values)?;
+        if after.is_none() && dop.is_none() {
             return Ok(false);
-        };
+        }
         self.ensure_operation_capacity()?;
         self.editor
-            .append_section_grpprl(section.get(), &after)
+            .append_section_layout(
+                after.as_deref().map(|bytes| (section.get(), bytes)),
+                dop.as_deref(),
+            )
             .map_err(Error::Invalid)?;
         self.auxiliary_operations += 1;
         Ok(true)
@@ -361,7 +366,20 @@ impl Edit {
     }
 }
 
+enum Origin {
+    Existing,
+    Authored,
+}
+
 fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Option<Vec<u8>>> {
+    encode_layout(before, values, Origin::Existing)
+}
+
+fn encode_layout(
+    before: &[u8],
+    values: &[SectionValue],
+    origin: Origin,
+) -> Result<Option<Vec<u8>>> {
     let stored =
         crate::sprm::Grpprl::parse(before).map_err(|_framing| invalid("malformed SEPX"))?;
     // Section revision history, including the individual column geometry,
@@ -451,9 +469,11 @@ fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Opti
     // resolving dependent settings such as line numbering.
     encoded.retain(|(op, operand)| {
         let default: u16 = match *op {
-            SPRM_S_L_BETWEEN | SPRM_S_F_BIDI | SPRM_S_F_RTL_GUTTER | SPRM_S_NFC_PGN
-            | SPRM_S_VJC | 0x3013 | 0x5015 | 0x9016 | 0x5033 | 0x522f | 0x303c | 0x303e
-            | 0x5040 => 0,
+            SPRM_S_L_BETWEEN | SPRM_S_F_BIDI | SPRM_S_F_RTL_GUTTER | SPRM_S_NFC_PGN => 0,
+            // The converter explicitly authors page geometry, including
+            // values equal to the implicit defaults of an existing section.
+            _ if matches!(origin, Origin::Authored) => return true,
+            SPRM_S_VJC | 0x3013 | 0x5015 | 0x9016 | 0x5033 | 0x522f | 0x303c | 0x303e | 0x5040 => 0,
             SPRM_S_B_ORIENTATION | 0x3012 | 0x303b | 0x503f | 0x5041 => 1,
             SPRM_S_BKC | 0x5042 => 2,
             SPRM_S_XA_PAGE => 12240,
@@ -579,6 +599,21 @@ mod section_order_tests {
             encoded_section_values(&properties, &[SectionValue::Columns(1)]),
             Err(Error::Refused(Refusal::TrackedText))
         ));
+    }
+
+    #[test]
+    fn explicit_page_geometry_is_retained_during_authoring() {
+        let values = [
+            SectionValue::PageWidth(12240),
+            SectionValue::ColumnSeparator(false),
+        ];
+        assert!(encoded_section_values(&[], &values).unwrap().is_none());
+        assert_eq!(
+            encode_layout(&[], &values, Origin::Authored)
+                .unwrap()
+                .unwrap(),
+            [0x1f, 0xb0, 0xd0, 0x2f]
+        );
     }
 
     #[test]

@@ -486,14 +486,23 @@ impl RevisionEditor {
         dop: Option<&[u8]>,
     ) -> Result<()> {
         let mut candidate = self.clone();
-        if let Some((index, grpprl)) = section {
-            candidate.append_section_grpprl(index, grpprl)?;
-        }
-        if let Some(bytes) = dop {
-            append_table_block(&mut candidate.word, &mut candidate.table, super::DOP, bytes)?;
-        }
+        candidate.append_section_layout(section, dop)?;
         candidate.commit()?;
         *self = candidate;
+        Ok(())
+    }
+
+    pub(crate) fn append_section_layout(
+        &mut self,
+        section: Option<(usize, &[u8])>,
+        dop: Option<&[u8]>,
+    ) -> Result<()> {
+        if let Some((index, grpprl)) = section {
+            self.append_section_grpprl(index, grpprl)?;
+        }
+        if let Some(bytes) = dop {
+            append_table_block(&mut self.word, &mut self.table, super::DOP, bytes)?;
+        }
         Ok(())
     }
 
