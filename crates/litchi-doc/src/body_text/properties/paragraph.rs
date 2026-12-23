@@ -1,6 +1,8 @@
 //! Direct paragraph layout in the PAPX of an ordinary main-story paragraph.
 
+mod batch;
 mod decoration;
+pub(crate) use batch::Layouts;
 
 use super::{MarkChange, papx_body_sprms, papx_body_without, papx_style};
 use crate::body_text::{Change, Edit, Error, Refusal, Result, cp_overflow};
@@ -203,7 +205,9 @@ impl ParagraphValue {
                     .filter(|v| matches!(v, Self::Tab(Some(_))))
                     .count()
                     .max(1)
-                && p.tab_stops.contains(&stop)),
+                && p.tab_stops
+                    .iter()
+                    .any(|t| decoration::normalized(*t) == decoration::normalized(stop))),
             Self::Flag(flag, v) => Ok(flag.value(p) == v),
             Self::Fill([r, g, b]) => match p.shading {
                 None => Ok(false),
@@ -296,6 +300,23 @@ impl Edit {
         requested_style: Option<u16>,
         values: &[ParagraphValue],
     ) -> Result<()> {
+        let (start, mark, before) = self.untracked_paragraph(position)?;
+        if before.get(2..4) == Some(&SPRM_P_HUGE_PAPX.to_le_bytes()) {
+            let mut layouts = Layouts::new(self)?;
+            layouts.stage(self, position, requested_style, values)?;
+            return layouts.apply(self);
+        }
+        let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
+        let after = Self::updated_layout(&before, requested_style, values, &sheet)?;
+        self.apply_layout(position, start, mark, before, &after)
+    }
+
+    fn updated_layout(
+        before: &[u8],
+        requested_style: Option<u16>,
+        values: &[ParagraphValue],
+        sheet: &crate::parts::styles::StyleSheet,
+    ) -> Result<Vec<u8>> {
         let mut encoded = Vec::new();
         let mut remove = Vec::new();
         for &value in values {
@@ -305,13 +326,14 @@ impl Edit {
             if value.opcodes().is_empty() || remove.contains(&value.opcodes()[0]) {
                 return Err(Error::Refused(Refusal::InvalidProperty));
             }
-            value.encode(&mut encoded, None)?;
+            if !matches!(value, ParagraphValue::Border(..)) {
+                value.encode(&mut encoded, None)?;
+            }
             remove.extend_from_slice(value.opcodes());
         }
         if values.is_empty() {
             return Err(Error::Refused(Refusal::InvalidProperty));
         }
-        let (start, mark, before) = self.untracked_paragraph(position)?;
         let body = &before[2..];
         let modifiers = papx_body_sprms(body)?;
         if modifiers.iter().any(|s| {
@@ -323,10 +345,9 @@ impl Edit {
         }) {
             return Err(Error::Refused(Refusal::ParagraphLayoutDependency));
         }
-        let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
         // Resolve the proposed style on the original PAPX. A separate
         // style write would split the run before the ownership check.
-        let original_style = papx_style(&before)?;
+        let original_style = papx_style(before)?;
         let style = requested_style.unwrap_or(original_style);
         if requested_style.is_some()
             && sheet.get(style).is_none_or(|definition| {
@@ -339,7 +360,7 @@ impl Edit {
             ParagraphProperties::cascade_styles(
                 Some(style),
                 data,
-                &sheet,
+                sheet,
                 &mut crate::ToleranceReport::default(),
             )
             .map_err(Error::Invalid)
@@ -462,7 +483,7 @@ impl Edit {
             .any(|v| matches!(v, ParagraphValue::Flag(_, false)))
         {
             crate::parts::pap::ParagraphFlags::from_sprm(&direct)
-                .with_style(&sheet, properties.style_index)
+                .with_style(sheet, properties.style_index)
         } else {
             Default::default()
         };
@@ -529,9 +550,9 @@ impl Edit {
             after.extend(layout);
             after
         } else {
-            before.clone()
+            before.to_vec()
         };
-        self.apply_layout(position, start, mark, before, &after)
+        Ok(after)
     }
 
     pub(super) fn replay_layout(

@@ -45,16 +45,23 @@ pub(super) static BORDERS: [[u16; 3]; 6] = [
 
 pub(super) fn border(out: &mut Vec<u8>, side: u8, line: Border) -> Result<()> {
     let &[old, current, _] = BORDERS.get(usize::from(side)).ok_or(INVALID)?;
-    if line.spacing > 31 {
+    if line.spacing > 31 || (line.style != BorderStyle::None && !(2..=96).contains(&line.width)) {
         return Err(INVALID);
     }
     out.extend(old.to_le_bytes());
     let at = out.len();
     out.extend([0; 4]);
     append_paragraph_border(out, current, line);
-    let bytes = border80(&out[at + 7..]).map_err(|_| INVALID)?;
+    let bytes = border80(&out[at + 7..]).map_err(|_error| INVALID)?;
     out[at..at + 4].copy_from_slice(&bytes);
     Ok(())
+}
+
+pub(super) fn normalized(mut tab: TabStop) -> TabStop {
+    if tab.leader == TabLeader::DefaultLeader {
+        tab.leader = TabLeader::None;
+    }
+    tab
 }
 
 pub(super) fn border_matches(p: &ParagraphProperties, side: u8, wanted: Border) -> bool {
@@ -143,7 +150,7 @@ pub(super) fn encode(
                     && (-31680..=31680).contains(&tab.position)
                     && (tab.alignment != TabAlignment::Bar || tab.leader == TabLeader::None) =>
             {
-                tabs.push(tab);
+                tabs.push(normalized(tab));
                 continue;
             },
             V::Tab(_) => return Err(INVALID),
@@ -166,7 +173,11 @@ pub(super) fn encode(
         if tabs.windows(2).any(|p| p[0].position == p[1].position) {
             return Err(INVALID);
         }
-        if tabs != properties.tab_stops {
+        if !tabs
+            .iter()
+            .copied()
+            .eq(properties.tab_stops.iter().copied().map(normalized))
+        {
             remove.extend([op::SPRM_P_CHG_TABS_PAPX, op::SPRM_P_CHG_TABS]);
             let deletes = inherited()?
                 .iter()

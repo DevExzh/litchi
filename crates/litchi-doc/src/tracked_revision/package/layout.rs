@@ -170,6 +170,39 @@ impl RevisionEditor {
         self.write_layouts(&changes, appended)
     }
 
+    /// Check the shared piece map once, then repack all affected pages together.
+    pub(crate) fn write_paragraphs(
+        &mut self,
+        entries: &[(u32, u32, Vec<u8>)],
+        appended: &[u8],
+    ) -> Result<bool> {
+        self.check_layout_bounds()?;
+        let Some(&(start, _, _)) = entries.first() else {
+            return Ok(true);
+        };
+        let Some(range) = self.private_text_range(start, start + 1)? else {
+            return Ok(false);
+        };
+        let mut changes = Vec::with_capacity(entries.len());
+        for (start, mark, after) in entries {
+            let Some(piece) = super::containing_piece(&self.pieces, *mark) else {
+                return Ok(false);
+            };
+            let begin_cp = (*start).max(piece.start);
+            let begin = self.fc_at_cp(begin_cp)?;
+            let (_, limit) = self.character_interval(*mark)?;
+            if self.private_layout(begin, limit, &range.pieces).is_none()
+                || self.cp_tables.iter().any(|t| {
+                    t.index == super::PLCFSED && t.cps.iter().any(|&cp| *start < cp && cp <= *mark)
+                })
+            {
+                return Ok(false);
+            }
+            changes.push((*start, begin, limit, after.as_slice()));
+        }
+        self.write_layouts(&changes, appended)
+    }
+
     /// Append only the pages intersecting the selected paragraph and a
     /// replacement PlcfBtePapx. The old pages may contain shared offsets.
     /// Return false for a target without unique, uniform PAPX coverage.
@@ -231,7 +264,10 @@ impl RevisionEditor {
                 }
             }
         }
-        cuts.sort_unstable_by_key(|&(end, _)| end);
+        // A preceding mark can itself be an edited paragraph. Its new
+        // properties already establish the boundary needed by its neighbour.
+        cuts.sort_unstable_by_key(|&(end, change)| (end, change.is_none()));
+        cuts.dedup_by_key(|cut| cut.0);
         let mut cuts = cuts.into_iter().peekable();
         let mut stored = Vec::with_capacity(original.len());
         let mut dirty = vec![false; pages.len()];

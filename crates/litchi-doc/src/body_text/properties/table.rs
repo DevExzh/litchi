@@ -1,7 +1,7 @@
 //! Direct formatting of the top-level row mark ([MS-DOC] 2.4.3 and 2.6.3).
 
 pub(super) mod compatibility;
-mod external;
+pub(super) mod external;
 
 use super::{Edit, Error, PARAGRAPH_REVISIONS, Refusal, Result, papx_body_without};
 use crate::parts::styles::StyleSheet;
