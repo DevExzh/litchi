@@ -829,7 +829,6 @@ impl<'a> Props<'a> {
                     return Some(Value::Token(if vertical { "eaVert" } else { "horizontal" }));
                 }
                 let style = graphic.get_or_init(|| {
-                    object.style_name()?;
                     file.scene().ok()?.graphic_properties(
                         file.content_xml().ok()?,
                         file.automatic_styles().ok()?,
