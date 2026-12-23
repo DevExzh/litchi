@@ -551,10 +551,12 @@ impl Docx {
 
     /// Adopt a committed source-backed package without serializing and
     /// reopening it.
-    pub(crate) fn adopt_source_package(&self, mut package: source_backed::Package) -> Result<Self> {
-        if self.origin().is_some() {
-            package.retain_edit_source()?;
-        }
+    pub(crate) fn adopt_source_package(&self, package: source_backed::Package) -> Result<Self> {
+        let package = if self.origin().is_some() {
+            package.with_retained_edit_source()?
+        } else {
+            package
+        };
         Ok(self.adopt_owner(DocxOwner::Source(Box::new(package))))
     }
 

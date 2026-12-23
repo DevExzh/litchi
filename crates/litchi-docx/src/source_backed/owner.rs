@@ -176,12 +176,12 @@ impl Package {
     ///
     /// # Errors
     /// Returns a source, allocation or I/O error if capture fails.
-    pub fn retain_edit_source(&mut self) -> Result<()> {
+    pub fn with_retained_edit_source(mut self) -> Result<Self> {
         if let Some(topology) = &mut self.effective {
             topology.retain_edit_source()?;
             self.physical.retain_edit_source()?;
         }
-        Ok(())
+        Ok(self)
     }
 
     /// Recheck the physical archive and every retained transfer source/context.
