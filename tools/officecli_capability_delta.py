@@ -905,6 +905,11 @@ def compare(fmt: str, officecli: list[OcElement], report: dict) -> FormatDelta:
                 None,
             )
             litchi_spec = target.properties[hit] if hit is not None else None
+            # XLSB pagebreak dispatches to the matching axis on add.
+            if fmt == "xlsb" and schema.stem == "pagebreak" and key in ("row", "col"):
+                axis = index.get(key + "break")
+                if axis and not axis.gap and hit is None and key in axis.properties:
+                    litchi_spec = dict(axis.properties[key], get=False, set=False)
             # A setter alias can satisfy a write-only key. Readback still
             # belongs to the canonical key, which may have its own row.
             if not spec.get("get") and hit is None:
