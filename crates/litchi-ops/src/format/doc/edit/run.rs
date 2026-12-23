@@ -228,9 +228,8 @@ impl Format {
     }
 }
 
-pub(super) fn fill(value: &PropValue<'_>) -> Result<[u8; 3]> {
-    color(value)
-        .map_err(|e| e.with_property_wire("fill"))?
+pub(super) fn fill(name: &str, value: &PropValue<'_>) -> Result<[u8; 3]> {
+    super::decoration::shading_color(value, name)?
         .ok_or_else(|| invalid("DOC fill requires opaque RGB", "fill"))
 }
 
@@ -281,7 +280,7 @@ pub(super) fn run_script(name: &str, value: &PropValue<'_>) -> Result<Option<(us
                 .ok_or_else(|| invalid("DOC requires a registered font name", key))?;
             Format::ScriptFont(slot, name.to_owned())
         },
-        11 | 12 => Format::Fill(fill(value)?),
+        11 | 12 => Format::Fill(fill(name, value)?),
         10 => Format::RightToLeft(marks_write::token(value, spec.ty, key)? == "rtl"),
         _ => return Ok(None),
     };
