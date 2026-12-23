@@ -667,6 +667,132 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "docGrid.type": {
+          "type": "enum",
+          "values": [
+            "default",
+            "lines",
+            "linesAndChars",
+            "snapToChars"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "docGrid.linePitch": {
+          "type": "int",
+          "constraint": {
+            "min": 1,
+            "max": 2147483647
+          },
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "docGrid.charSpace": {
+          "type": "int",
+          "constraint": {
+            "min": -2147483648,
+            "max": 2147483647
+          },
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "pageWidth": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "pageHeight": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "orientation": {
+          "type": "enum",
+          "values": [
+            "portrait",
+            "landscape"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginTop": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginBottom": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginLeft": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginRight": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginHeader": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginFooter": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginGutter": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "columns.equalWidth": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "columns.separator": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "sectPr": {
+          "type": "enum",
+          "values": [
+            "present"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
         }
       }
     },

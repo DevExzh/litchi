@@ -172,7 +172,7 @@ impl Docx {
                         before,
                         limits.sections_value(),
                         document,
-                        &[index.into()],
+                        Some(&[index.into()]),
                         node.props(),
                         Operation::Add,
                         snapshot_budget,

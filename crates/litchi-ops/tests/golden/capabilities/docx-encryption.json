@@ -725,6 +725,115 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "docGrid.type": {
+          "type": "enum",
+          "values": [
+            "default",
+            "lines",
+            "linesAndChars",
+            "snapToChars"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "docGrid.linePitch": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "docGrid.charSpace": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "pageWidth": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "pageHeight": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "orientation": {
+          "type": "enum",
+          "values": [
+            "portrait",
+            "landscape"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginTop": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginBottom": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginLeft": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginRight": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginHeader": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginFooter": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginGutter": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "columns.equalWidth": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "columns.separator": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "sectPr": {
+          "type": "enum",
+          "values": [
+            "present"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
         }
       }
     },

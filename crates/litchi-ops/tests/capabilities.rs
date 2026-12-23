@@ -533,6 +533,22 @@ fn ordinary_reports_hide_native_selection_fields() {
                     | "displayBackgroundShape"
                     | "removePersonalInformation"
                     | "removeDateAndTime"
+                    | "sectPr"
+                    | "pageWidth"
+                    | "pageHeight"
+                    | "orientation"
+                    | "marginTop"
+                    | "marginBottom"
+                    | "marginLeft"
+                    | "marginRight"
+                    | "marginHeader"
+                    | "marginFooter"
+                    | "marginGutter"
+                    | "columns.equalWidth"
+                    | "columns.separator"
+                    | "docGrid.type"
+                    | "docGrid.linePitch"
+                    | "docGrid.charSpace"
                     | "printFormsData" => (false, true),
                     "extended.company" | "extended.manager" | "extended.template" => (true, true),
                     _ => (true, !name.starts_with("extended.")),

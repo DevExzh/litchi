@@ -723,13 +723,16 @@ crate::registry::registry! {
 }
 
 /// Keep the metadata indexes and append the document settings in registry order.
-pub(crate) const DOCUMENT_ROOT_PROPS: &[PropSpec] = &{
+pub(crate) static DOCUMENT_ROOT_PROPS: &[PropSpec] = &{
     let metadata: [PropSpec; DOCUMENT_PROPS.len()] =
         crate::format::metadata::root_capability(DOCUMENT_PROPS);
-    let mut all = [metadata[0]; DOCUMENT_PROPS.len() + super::settings::PROPS.len()];
+    let mut all = [metadata[0];
+        DOCUMENT_PROPS.len() + super::settings::PROPS.len() + super::layout::PROPS.len()];
     let (head, tail) = all.split_at_mut(metadata.len());
     head.copy_from_slice(&metadata);
-    tail.copy_from_slice(super::settings::PROPS);
+    let (settings, layout) = tail.split_at_mut(super::settings::PROPS.len());
+    settings.copy_from_slice(super::settings::PROPS);
+    layout.copy_from_slice(super::layout::PROPS);
     all
 };
 

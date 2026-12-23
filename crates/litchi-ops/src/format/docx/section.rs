@@ -658,7 +658,7 @@ impl Docx {
                     before,
                     limits.sections_value(),
                     document,
-                    &selectors,
+                    Some(&selectors),
                     props,
                     Operation::Set,
                     budget,
@@ -672,7 +672,7 @@ pub(super) fn rewrite_sections(
     before: &std::sync::Arc<Vec<u8>>,
     limits: &litchi_docx::section::Limits,
     document: &litchi_docx::document::Snapshot,
-    selectors: &[litchi_docx::section::Selector],
+    selectors: Option<&[litchi_docx::section::Selector]>,
     props: &crate::props::Props<'_>,
     operation: Operation,
     budget: usize,
@@ -682,7 +682,10 @@ pub(super) fn rewrite_sections(
     let mut replacements = Vec::new();
     let mut expected = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
-    for &selector in selectors {
+    // The last logical section can be implicit until a root write.
+    let last = [(snapshot.inventory().sections().len() - 1).into()];
+    let root = selectors.is_none();
+    for &selector in selectors.unwrap_or(&last) {
         let section = snapshot
             .section(selector)
             .ok_or_else(|| super::element::refusal("section is missing"))?;
@@ -697,6 +700,7 @@ pub(super) fn rewrite_sections(
         } else {
             None
         };
+        let mut empty = None;
         let mut tree = if implicit {
             let namespace = document.word_namespace();
             let section = if body_prefix.as_deref() == Some("w") {
@@ -707,6 +711,9 @@ pub(super) fn rewrite_sections(
             let xml = format!(
                 r#"<w:document xmlns:w="{namespace}"><w:body>{section}</w:body></w:document>"#
             );
+            if root {
+                empty = Some((0..0, section.into_bytes()));
+            }
             layout::raw::Tree::from_xml_at(xml.into_bytes(), 0, limits)?
         } else {
             snapshot.raw_tree_at(selector, limits)?
@@ -767,13 +774,26 @@ pub(super) fn rewrite_sections(
                 orientation: page.orientation,
                 ..old
             };
-            orient_page(&mut oriented, old.orientation, preceding);
+            orient_page(&mut oriented, old.orientation, preceding, root);
             if !width_set {
                 page.width = oriented.width;
             }
             if !height_set {
                 page.height = oriented.height;
             }
+        }
+        if root
+            && reorient
+            && let Some(page) = size.as_ref()
+            && let (Some(w), Some(h)) = (page.width, page.height)
+            && w != h
+            && (w > h) != (page.orientation == litchi_docx::section::Orientation::Landscape)
+        {
+            return Err(crate::Error::new(
+                crate::Code::InvalidValue,
+                "page dimensions conflict with orientation",
+            )
+            .with_property_wire("orientation"));
         }
         // A new CT_PageMar needs all seven distances, even when the
         // source omitted some and no margin override changed a value.
@@ -841,7 +861,10 @@ pub(super) fn rewrite_sections(
             para.extend_from_slice(format!("</{prefix}pPr></{prefix}p>").as_bytes());
             let end = document.body_content_end();
             (end..end, para)
-        } else if let Some(replacement) = tree.section_fragment_with(&mut attrs, clear_borders)? {
+        } else if let Some(replacement) = tree
+            .section_fragment_with(&mut attrs, clear_borders)?
+            .or(empty)
+        {
             if implicit {
                 let end = document.body_content_end();
                 if !before
@@ -893,9 +916,10 @@ fn orient_page(
     page: &mut litchi_docx::section::PageSize,
     old: litchi_docx::section::Orientation,
     preceding: &[Descriptor],
+    root: bool,
 ) {
     use litchi_docx::section::{Emu, Orientation};
-    if page.orientation == old && page.width.is_some() && page.height.is_some() {
+    if !root && page.orientation == old && page.width.is_some() && page.height.is_some() {
         return;
     }
     let inherited = preceding
