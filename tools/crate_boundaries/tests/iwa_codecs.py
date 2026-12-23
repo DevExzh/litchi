@@ -131,3 +131,26 @@ class IwaCodecBoundaryTests(unittest.TestCase):
         self.assertEqual(len(violations), len(forbidden), violations)
         for path in forbidden:
             self.assertTrue(any(str(Path(path)) in message for message in violations), path)
+
+    def test_chart_view_is_hidden_in_schema_and_never_reexported(self):
+        self.copy_sources(common.IWA_PROTOS_FACADE_SOURCE)
+        schema = self.root / common.IWA_PROTOS_FACADE_SOURCE
+        view = common.IWA_CHART_DATA_CODEC_GENERATED_MODULE
+        self.assertEqual(common._chart_generated_view(self.root, "", view), [])
+        export = f"pub use litchi_iwa_protos::{view} as projection;"
+        violations = common._chart_generated_view(self.root, export, view)
+        self.assertTrue(any("re-export" in message for message in violations), violations)
+        source = schema.read_text(encoding="utf-8")
+        schema.write_text(
+            source.replace(f"#[doc(hidden)]\npub mod {view}", f"pub mod {view}"),
+            encoding="utf-8",
+        )
+        violations = common._chart_generated_view(self.root, "", view)
+        self.assertTrue(any("hidden" in message for message in violations), violations)
+
+    def test_chart_data_rewrite_checks_nested_production_sources(self):
+        codec = common.IWA_CHART_DATA_CODEC_SOURCE
+        rewrite = codec.with_suffix("") / "rewrite"
+        self.copy_sources(codec, rewrite / "emit.rs", codec.with_suffix("") / "rewrite_tests.rs")
+        sources = dict(common._chart_data_codec_production_sources(self.root))
+        self.assertEqual(set(sources), {self.root / codec, self.root / rewrite / "emit.rs"})

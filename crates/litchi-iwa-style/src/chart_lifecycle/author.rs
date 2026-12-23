@@ -11,11 +11,11 @@
 //! the drawable and registers the cross-component references and UUIDs,
 //! because those steps differ by format.
 
+use litchi_iwa_codecs::chart::grid_creation as grid_codec;
 use litchi_iwa_common::chart::data::ChartData;
 use litchi_iwa_common::chart::gaps::Spacing;
 use litchi_iwa_common::chart::kind::Kind;
 use litchi_iwa_core::{ArchiveObject, Limits, RawMessage};
-use litchi_iwa_protos::chart_grid_creation_codec as grid_codec;
 
 use super::Error;
 

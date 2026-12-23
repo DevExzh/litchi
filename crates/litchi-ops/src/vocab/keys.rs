@@ -30,7 +30,7 @@ pub const ACCENT5: PropKey<Color> = PropKey::new("accent5");
 /// `accent6` (color): theme in ppt, pptx.
 pub const ACCENT6: PropKey<Color> = PropKey::new("accent6");
 
-/// `activeTab` (int, read only): workbook in ods, xlsb, xlsx.
+/// `activeTab` (int): workbook in ods, xls, xlsb, xlsx.
 pub const ACTIVE_TAB: PropKey<i64> = PropKey::new("activeTab");
 
 /// `adj` (string): placeholder, shape in pptx.
@@ -801,7 +801,7 @@ pub const GEOMETRY: PropKey<Text> = PropKey::new("geometry");
 /// `glow` (string): picture, placeholder, shape in ods, pptx, xls, xlsb, xlsx.
 pub const GLOW: PropKey<Text> = PropKey::new("glow");
 
-/// `gradient` (string): chart, placeholder, shape in docx, pptx, xlsb, xlsx.
+/// `gradient` (string): chart, placeholder, shape in docx, ppt, pptx, xlsb, xlsx.
 pub const GRADIENT: PropKey<Text> = PropKey::new("gradient");
 
 /// `gradientFill` (string, read only): shape in ods, xls, xlsb, xlsx.
@@ -1818,7 +1818,7 @@ pub const SPACING: PropKey<f64> = PropKey::new("spacing");
 /// `specVanish` (bool): run in docx.
 pub const SPEC_VANISH: PropKey<bool> = PropKey::new("specVanish");
 
-/// `src` (string): audio, media, picture, video in doc, docx, keynote, odm, ods, odt, oth, pptx, xls, xlsb, xlsx.
+/// `src` (string): audio, media, picture, video in doc, docx, keynote, odm, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const SRC: PropKey<Text> = PropKey::new("src");
 
 /// `stable` (bool, read only): detectedtable in xls, xlsb, xlsx.
@@ -2590,16 +2590,16 @@ pub mod calc {
     /// `calc.fullCalcOnLoad` (bool, read only): workbook in xlsx.
     pub const FULL_CALC_ON_LOAD: PropKey<bool> = PropKey::new("calc.fullCalcOnLoad");
 
-    /// `calc.fullPrecision` (bool): workbook in ods, xlsb, xlsx.
+    /// `calc.fullPrecision` (bool): workbook in ods, xls, xlsb, xlsx.
     pub const FULL_PRECISION: PropKey<bool> = PropKey::new("calc.fullPrecision");
 
-    /// `calc.iterate` (bool): workbook in ods, xlsb, xlsx.
+    /// `calc.iterate` (bool): workbook in ods, xls, xlsb, xlsx.
     pub const ITERATE: PropKey<bool> = PropKey::new("calc.iterate");
 
-    /// `calc.iterateCount` (int): workbook in ods, xlsb, xlsx.
+    /// `calc.iterateCount` (int): workbook in ods, xls, xlsb, xlsx.
     pub const ITERATE_COUNT: PropKey<i64> = PropKey::new("calc.iterateCount");
 
-    /// `calc.iterateDelta` (number): workbook in ods, xlsb, xlsx.
+    /// `calc.iterateDelta` (number): workbook in ods, xls, xlsb, xlsx.
     pub const ITERATE_DELTA: PropKey<f64> = PropKey::new("calc.iterateDelta");
 
     /// `calc.nullDate` (string): workbook in ods.
@@ -4844,13 +4844,13 @@ pub mod extended {
     /// `extended.characters` (int): document, presentation, workbook in docx, pptx, xlsb, xlsx.
     pub const CHARACTERS: PropKey<i64> = PropKey::new("extended.characters");
 
-    /// `extended.company` (string): document, presentation, workbook in docx, ppt, pptx, xlsb, xlsx.
+    /// `extended.company` (string): document, presentation, workbook in docx, ppt, pptx, xls, xlsb, xlsx.
     pub const COMPANY: PropKey<Text> = PropKey::new("extended.company");
 
     /// `extended.lines` (int, read only): document in docx.
     pub const LINES: PropKey<i64> = PropKey::new("extended.lines");
 
-    /// `extended.manager` (string): document, presentation, workbook in docx, ppt, pptx, xlsb, xlsx.
+    /// `extended.manager` (string): document, presentation, workbook in docx, ppt, pptx, xls, xlsb, xlsx.
     pub const MANAGER: PropKey<Text> = PropKey::new("extended.manager");
 
     /// `extended.pages` (int): document, presentation, workbook in docx, pptx, xlsb, xlsx.
@@ -7504,7 +7504,7 @@ pub mod picture {
     pub const SOURCE: PropKey<Text> = PropKey::new("source");
 
     /// `src` (string), scoped to the `picture` element.
-    /// Declared by doc, docx, keynote, odm, ods, odt, oth, pptx, xls, xlsb, xlsx.
+    /// Declared by doc, docx, keynote, odm, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
     pub const SRC: PropKey<Text> = PropKey::new("src");
 
     /// `start` (int, read only), scoped to the `picture` element.
@@ -9861,7 +9861,7 @@ pub mod shape {
     pub const GLOW: PropKey<Text> = PropKey::new("glow");
 
     /// `gradient` (string), scoped to the `shape` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const GRADIENT: PropKey<Text> = PropKey::new("gradient");
 
     /// `gradientFill` (string, read only), scoped to the `shape` element.
@@ -12113,14 +12113,14 @@ pub mod workbook {
     /// `workbook.filterPrivacy` (bool): workbook in xlsx.
     pub const FILTER_PRIVACY: PropKey<bool> = PropKey::new("workbook.filterPrivacy");
 
-    /// `workbook.lockStructure` (bool): workbook in xlsx.
+    /// `workbook.lockStructure` (bool): workbook in xls, xlsx.
     pub const LOCK_STRUCTURE: PropKey<bool> = PropKey::new("workbook.lockStructure");
 
-    /// `workbook.lockWindows` (bool): workbook in xlsx.
+    /// `workbook.lockWindows` (bool): workbook in xls, xlsx.
     pub const LOCK_WINDOWS: PropKey<bool> = PropKey::new("workbook.lockWindows");
 
-    /// `activeTab` (int, read only), scoped to the `workbook` element.
-    /// Declared by ods, xlsb, xlsx.
+    /// `activeTab` (int), scoped to the `workbook` element.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const ACTIVE_TAB: PropKey<i64> = PropKey::new("activeTab");
 
     /// `author` (string), scoped to the `workbook` element.
@@ -12180,23 +12180,23 @@ pub mod workbook {
     pub const FULL_CALC_ON_LOAD: PropKey<bool> = PropKey::new("calc.fullCalcOnLoad");
 
     /// `calc.fullPrecision` (bool), scoped to the `workbook` element.
-    /// Declared by ods, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const FULL_PRECISION: PropKey<bool> = PropKey::new("calc.fullPrecision");
 
     /// `calc.iterate` (bool), scoped to the `workbook` element.
-    /// Declared by ods, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const ITERATE: PropKey<bool> = PropKey::new("calc.iterate");
 
     /// `calc.iterateCount` (int), scoped to the `workbook` element.
-    /// Declared by ods, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const ITERATE_COUNT: PropKey<i64> = PropKey::new("calc.iterateCount");
 
     /// `calc.iterateDelta` (number), scoped to the `workbook` element.
-    /// Declared by ods, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const ITERATE_DELTA: PropKey<f64> = PropKey::new("calc.iterateDelta");
 
     /// `calc.mode` (enum), scoped to the `workbook` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const MODE: PropKey<tokens::workbook::CalcMode> = PropKey::new("calc.mode");
 
     /// `calc.nullDate` (string), scoped to the `workbook` element.
@@ -12216,11 +12216,11 @@ pub mod workbook {
     pub const CHARACTERS: PropKey<i64> = PropKey::new("extended.characters");
 
     /// `extended.company` (string), scoped to the `workbook` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const COMPANY: PropKey<Text> = PropKey::new("extended.company");
 
     /// `extended.manager` (string), scoped to the `workbook` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const MANAGER: PropKey<Text> = PropKey::new("extended.manager");
 
     /// `extended.pages` (int), scoped to the `workbook` element.
@@ -12312,7 +12312,7 @@ pub mod workbook {
     pub const NAME: PropKey<Text> = PropKey::new("theme.name");
 
     /// `workbook.showObjects` (enum), scoped to the `workbook` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsx.
     pub const SHOW_OBJECTS: PropKey<tokens::workbook::ShowObjects> = PropKey::new("workbook.showObjects");
 }
 

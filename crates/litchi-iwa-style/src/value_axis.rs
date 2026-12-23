@@ -11,7 +11,7 @@
 //!   maximum, and a logarithmic axis must not have a non-positive endpoint
 //!   ([`validate`]);
 //! - a write goes through the strict source-preserving codec
-//!   (`litchi_iwa_protos::keynote_chart_axis_value_settings_codec`): a
+//!   (`litchi_iwa_codecs::chart::axis_value_settings`): a
 //!   component equal to the stored one keeps its bytes, an absent scale
 //!   field stays absent while the scale is linear ([`codec_write`]).
 //!
@@ -26,13 +26,13 @@
 //!   in place under a residual [`Limits`] profile and report the
 //!   source-derived mutation scope.
 
-use litchi_iwa_codecs::chart::style::{self as codec, Archive, Limits as CodecLimits};
-use litchi_iwa_common::chart::axis::Axis;
-use litchi_iwa_common::wire;
-use litchi_iwa_protos::keynote_chart_axis_value_settings_codec::{
+use litchi_iwa_codecs::chart::axis_value_settings::{
     self as settings_codec, AxisValueBound, AxisValueBounds, AxisValueSettings,
     AxisValueSettingsSnapshot, AxisValueSettingsWrite, AxisValueSteps, DecodeOptions,
 };
+use litchi_iwa_codecs::chart::style::{self as codec, Archive, Limits as CodecLimits};
+use litchi_iwa_common::chart::axis::Axis;
+use litchi_iwa_common::wire;
 
 pub use litchi_iwa_common::chart::axis::{
     Bound, Bounds, MajorStepCount, MinorStepCount, Scale, Steps, ValueAxisSettings,
