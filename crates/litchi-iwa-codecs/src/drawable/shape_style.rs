@@ -3,7 +3,7 @@
 //! `TSWP.ShapeInfoArchive` whose Bézier path source is one
 //! `moveTo`/`lineTo` pair along the x axis.
 //!
-//! [`line`] reads the line's drawable geometry and path.
+//! [`line()`] reads the line's drawable geometry and path.
 //! [`rewrite_line`] moves it, patching the geometry components and natural width. A path
 //! with an independent local scale keeps its coordinates.
 //! Errors, limits and the borrowed candidate are those of
