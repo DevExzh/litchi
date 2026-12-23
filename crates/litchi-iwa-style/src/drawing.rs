@@ -1,14 +1,14 @@
 //! Field pass between the stored drawing values of
-//! `litchi_iwa_protos::shape_style_codec::native` (decoders `color`,
+//! `litchi_iwa_codecs::drawable::shape_style::native` (decoders `color`,
 //! `stroke`, `fill`; encoders `encode_stroke`, `encode_fill`) and their
 //! semantic form in `litchi_iwa_common::shape::native` (`color`, `stroke`,
 //! `stop`, `gradient`, `image`, `fill`; `stored_stroke`, `stored_fill`).
 
+use litchi_iwa_codecs::drawable::shape_style::native as stored;
 use litchi_iwa_common::color::Rgba;
 use litchi_iwa_common::shape::fill::{Fill, Gradient, Image};
 use litchi_iwa_common::shape::native::{self as rules, Error, StoredColor, StoredPattern};
 use litchi_iwa_common::shape::stroke::Stroke;
-use litchi_iwa_protos::shape_style_codec::native as stored;
 
 /// A stored `TSP.Color`.
 pub fn color(value: &stored::Color) -> Result<Rgba, Error> {
@@ -155,9 +155,9 @@ pub fn encode_fill(value: &Fill) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use litchi_iwa_codecs::chart::style::Limits;
+    use litchi_iwa_codecs::drawable::shape_style::native as stored;
     use litchi_iwa_common::shape::fill::Fill;
-    use litchi_iwa_protos::chart_style_codec::Limits;
-    use litchi_iwa_protos::shape_style_codec::native as stored;
 
     #[test]
     fn a_stored_color_fill_round_trips() {

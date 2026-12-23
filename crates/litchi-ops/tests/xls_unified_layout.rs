@@ -7,6 +7,18 @@ use std::ops::Deref;
 use litchi_ops::{Code, File, OpenOptions, SourceMode, props};
 use litchi_xls::writer::{Column, Row};
 
+#[path = "xls_unified_layout/merges.rs"]
+mod merges;
+
+#[path = "xls_unified_layout/format.rs"]
+mod format;
+#[path = "xls_unified_layout/item_limit.rs"]
+mod item_limit;
+#[path = "xls_unified_layout/replay.rs"]
+mod replay;
+#[path = "xls_unified_layout/width.rs"]
+mod width;
+
 fn fixture() -> Vec<u8> {
     let mut builder = litchi_xls::Builder::new();
     let data = builder.add_worksheet("Data").unwrap();

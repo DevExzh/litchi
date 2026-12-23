@@ -1143,8 +1143,8 @@ fn page_table_has_no_inline_selector() -> TestResult<()> {
 
 #[test]
 fn rotated_page_line_has_a_scaled_path_and_rises_to_the_right() -> TestResult<()> {
+    use litchi_iwa_codecs::drawable::shape_style as codec;
     use litchi_iwa_common::shape::{geometry::Point, line::Segment};
-    use litchi_iwa_protos::shape_style_codec as codec;
 
     let source = include_bytes!("../../../test-data/iwork/pages/floating-text.pages");
     let payload = message_payload(source, 1_732_679, 2011)?;

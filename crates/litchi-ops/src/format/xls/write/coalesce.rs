@@ -13,17 +13,22 @@ use litchi_core::Position;
 use litchi_core::sheet::CellValue;
 use litchi_xls::Package;
 use litchi_xls::cell_values::{Reference, Selector};
+use litchi_xls::sheet_features::{Area, edit::ColumnFormat};
 use std::collections::HashMap;
 use std::mem::size_of;
 
+mod features;
 mod split;
 
 pub(crate) use split::Parts;
 
 #[derive(Debug, Clone)]
-pub(crate) enum Action {
+enum Action {
     Set(NativeValue),
     NewRow(layout::LayoutAssignments),
+    Merge(Vec<Area>, bool),
+    Prefix(Vec<CellTarget>, bool),
+    Column(ColumnFormat),
     Clear,
     Remove,
     Noop,
@@ -99,7 +104,19 @@ impl CellProofState {
     }
 }
 
+impl Action {
+    /// Whether the worksheet-feature editor applies this change. A run of
+    /// them is one native edit, whatever sheets and kinds it mixes.
+    const fn is_feature(&self) -> bool {
+        matches!(self, Self::Column(_) | Self::Prefix(..) | Self::Merge(..))
+    }
+}
+
 impl Plan {
+    pub(crate) fn unchanged_format(&self) -> bool {
+        !self.changed && self.action.is_feature()
+    }
+
     fn key(&self) -> CellIdentity {
         self.target.identity()
     }
@@ -122,6 +139,7 @@ pub(crate) struct Run {
     items: Vec<Item>,
     /// For each staged cell, whether its latest operation inserted it.
     inserted: HashMap<CellIdentity, bool>,
+    features: features::Staged,
     staged_bytes: usize,
     max_staged_bytes: usize,
     limits: SemanticLimits,
@@ -140,7 +158,7 @@ impl Xls {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<Plan>> {
-        self.cell_plan_with_source(target, props, limits, None)
+        self.cell_plan_with_source(target, props, limits, None, false)
     }
 
     fn cell_plan_with_source(
@@ -149,6 +167,7 @@ impl Xls {
         props: &Props<'_>,
         limits: &SemanticLimits,
         source: Option<&litchi_xls::Edit>,
+        preflush: bool,
     ) -> Result<Option<Plan>> {
         self.check_outside_run(source)?;
         let result = (|| {
@@ -158,6 +177,9 @@ impl Xls {
             let Some(step) = path.path().steps().last() else {
                 return Ok(None);
             };
+            if let Some(plan) = features::plan(self, path, props, limits, preflush)? {
+                return Ok(Some(plan));
+            }
             if step.cell_ref().is_none() {
                 if !step.name().eq_ignore_ascii_case("row")
                     || step.index().is_none()
@@ -187,7 +209,10 @@ impl Xls {
             }
             // Leave mixed sheet and cell properties to the ordinary
             // dispatcher so they retain the same diagnostics.
-            if super::is_sheet_property(props) || super::super::spec::has_link(props) {
+            if super::merges::has_merge(props)
+                || super::is_sheet_property(props)
+                || super::super::spec::has_link(props)
+            {
                 return Ok(None);
             }
             let admitted = admit_cell_property(props, limits)?;
@@ -369,6 +394,7 @@ impl Run {
             edit,
             items: Vec::new(),
             inserted: HashMap::new(),
+            features: features::Staged::default(),
             staged_bytes: 0,
             max_staged_bytes: limits.max_staged_bytes(),
             limits: *limits,
@@ -383,8 +409,15 @@ impl Run {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<Plan>> {
-        self.base
-            .cell_plan_with_source(target, props, limits, Some(&self.edit))
+        self.base.cell_plan_with_source(
+            target,
+            props,
+            limits,
+            Some(&self.edit),
+            self.items
+                .first()
+                .is_some_and(|item| !item.plan.action.is_feature()),
+        )
     }
 
     pub(crate) fn remove_plan(
@@ -411,6 +444,9 @@ impl Run {
     }
 
     fn repeat_needs_barrier(&self, plan: &Plan) -> bool {
+        if plan.action.is_feature() {
+            return self.features.conflicts(plan);
+        }
         // Removing an insertion in the same native edit also cancels
         // its ROW and any newly allocated string.
         self.inserted.get(&plan.key()).is_some_and(|inserted| {
@@ -421,8 +457,9 @@ impl Run {
 
     pub(crate) fn requires_barrier(&self, plan: &Plan, limits: &SemanticLimits) -> bool {
         self.items.first().is_some_and(|first| {
-            matches!(first.plan.action, Action::NewRow(_))
-                != matches!(plan.action, Action::NewRow(_))
+            let (first, next) = (&first.plan.action, &plan.action);
+            first.is_feature() != next.is_feature()
+                || matches!(first, Action::NewRow(_)) != matches!(next, Action::NewRow(_))
         }) || self.repeat_needs_barrier(plan)
             || self
                 .staged_bytes
@@ -505,6 +542,9 @@ impl Run {
                     )
                     .map_err(native_edit_error)?;
             },
+            Action::Column(_) | Action::Prefix(..) | Action::Merge(..) => {
+                self.features.stage(&plan)?;
+            },
             Action::Noop => {},
         }
         self.inserted.insert(
@@ -531,6 +571,27 @@ impl Run {
             ..
         } = self;
         let snapshot_limits = limits.with_snapshot_budget(max_snapshot_bytes);
+        if let Some(first) = items.first()
+            && first.plan.action.is_feature()
+        {
+            let apply = |n| features::apply(&base, &items[..n], &snapshot_limits);
+            let mut commit = apply(items.len()).map_err(|error| {
+                // A conflicting addition stays invalid in every longer prefix.
+                let mut low = 0;
+                let mut high = items.len();
+                while low + 1 < high {
+                    let mid = (low + high) / 2;
+                    if apply(mid).is_ok() {
+                        low = mid;
+                    } else {
+                        high = mid;
+                    }
+                }
+                error.with_item(items[low].index)
+            })?;
+            commit.operations = items.len();
+            return Ok((base, commit, None));
+        }
         let logical_noop = if allow_repeated {
             logical_noop(&items)
         } else {
@@ -601,7 +662,9 @@ fn logical_noop(items: &[Item]) -> bool {
             .or_insert_with(|| plan.original.clone());
         let state = final_values.entry(key).or_insert_with(|| original.clone());
         match &plan.action {
-            Action::NewRow(_) => return false,
+            Action::NewRow(_) | Action::Column(_) | Action::Prefix(..) | Action::Merge(..) => {
+                return false;
+            },
             Action::Set(value) => *state = CellProofState::Present(value.clone()),
             Action::Clear if plan.target.present => {
                 *state = CellProofState::Present(NativeValue::Blank);
@@ -648,7 +711,12 @@ fn apply_item(edit: &mut litchi_xls::package::edit::Edit, item: &Item) -> Result
                 item.plan.target.reference,
             )
             .map_err(native_edit_error)?,
-        Action::Clear | Action::Remove | Action::Noop => {},
+        Action::Clear
+        | Action::Remove
+        | Action::Column(_)
+        | Action::Prefix(..)
+        | Action::Merge(..)
+        | Action::Noop => {},
     }
     Ok(())
 }

@@ -347,7 +347,7 @@ def add_iwa_table_cell_read_scaffold(
         if sidecars_source is not None
         else (
             "use litchi_iwa_common::table::read::TableRead;\n"
-            "use litchi_iwa_protos::comment_storage_codec;\n"
+            "use litchi_iwa_codecs::text::comment_storage as comment_storage_codec;\n"
             "use crate::table_data_list::read_list_with_decoder;\n"
             "pub enum SidecarKind { Strings, Comments }\n"
             "pub struct SidecarReference;\n"
