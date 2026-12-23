@@ -65,10 +65,51 @@ fn soundtrack_settings_routing_and_encoding() {
         &["RepeatedView", "LazyRepeatedView", "try_encode", ".encode("],
     );
 }
+#[test]
+fn slide_background_routing_and_encoding() {
+    check_codec(
+        "keynote/slide_background",
+        &[
+            "const FILL_COLOR_FIELD: u32 = 1;",
+            "const FILL_GRADIENT_FIELD: u32 = 2;",
+            "const FILL_IMAGE_FIELD: u32 = 3;",
+            "const COLOR_MODEL_FIELD: u32 = 1;",
+            "const COLOR_RED_FIELD: u32 = 3;",
+            "const COLOR_GREEN_FIELD: u32 = 4;",
+            "const COLOR_BLUE_FIELD: u32 = 5;",
+            "const COLOR_ALPHA_FIELD: u32 = 6;",
+            "const COLOR_SPACE_FIELD: u32 = 12;",
+            "const MAX_FIELD_NUMBER: u32 = 0x1fff_ffff;",
+        ],
+        &["prost::", "try_encode", ".encode("],
+    );
+}
+
+#[test]
+fn slide_transition_routing_and_encoding() {
+    check_codec(
+        "keynote/slide_transition",
+        &[
+            "const SLIDE_TRANSITION_FIELD: u32 = 4;",
+            "const TRANSITION_ATTRIBUTES_FIELD: u32 = 2;",
+            "const ATTRIBUTES_ANIMATION_FIELD: u32 = 8;",
+        ],
+        &["try_encode", ".encode("],
+    );
+}
+
+#[test]
+fn slide_number_routing_and_encoding() {
+    check_codec(
+        "keynote/slide_number",
+        &[],
+        &["RepeatedView", "LazyRepeatedView", "try_encode", ".encode("],
+    );
+}
 
 #[test]
 fn read_only_projections() {
-    for codec in ["keynote/document"] {
+    for codec in ["keynote/document", "keynote/slide_drawables"] {
         check_codec(codec, &[], &["try_encode", ".encode("]);
     }
 }

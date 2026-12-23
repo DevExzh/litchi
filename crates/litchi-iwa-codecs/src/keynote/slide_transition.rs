@@ -11,7 +11,7 @@ use std::{fmt, str};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_keynote_slide_transition_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_keynote_slide_transition_generated::LitchiIwaProjection as projection;
 
 const SLIDE_TRANSITION_FIELD: u32 = 4;
 const TRANSITION_ATTRIBUTES_FIELD: u32 = 2;
@@ -140,7 +140,7 @@ pub struct AnimationSnapshot<'source> {
     pub writing_direction_is_rtl: Option<bool>,
 }
 
-/// Failure from strict Keynote transition preflight or the private projection.
+/// Failure from strict Keynote transition preflight or the hidden projection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeError {
     kind: DecodeErrorKind,
@@ -327,7 +327,7 @@ impl From<buffa::DecodeError> for DecodeError {
 
 /// Decode selected transition attributes from a complete `KN.SlideArchive`.
 ///
-/// Strict preflight runs before the private Buffa lazy view, so malformed
+/// Strict preflight runs before the hidden Buffa lazy view, so malformed
 /// selected fields cannot use Buffa's more permissive last-one-wins behavior.
 pub fn decode_slide_transition<'source>(
     source: &'source [u8],

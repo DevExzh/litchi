@@ -30,10 +30,6 @@ mod tests {
             "keynote_speaker_notes",
             include_str!("keynote_speaker_notes_codec.rs"),
         ),
-        (
-            "keynote_slide_number",
-            include_str!("keynote_slide_number_codec.rs"),
-        ),
         ("keynote_media", include_str!("keynote_media_codec.rs")),
         (
             "keynote_media_lifecycle",
@@ -42,14 +38,6 @@ mod tests {
         (
             "keynote_media_lifecycle_node_cache",
             include_str!("keynote_media_lifecycle_codec/node_cache.rs"),
-        ),
-        (
-            "keynote_slide_transition",
-            include_str!("keynote_slide_transition_codec.rs"),
-        ),
-        (
-            "keynote_slide_background",
-            include_str!("keynote_slide_background_codec.rs"),
         ),
         ("numbers_names", include_str!("numbers_names_codec.rs")),
         (

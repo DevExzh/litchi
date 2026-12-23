@@ -96,6 +96,10 @@ src/drawable/shape_style/tests.rs test
 src/keynote/document.rs lazy buffa_keynote_document_generated
 src/keynote/mod.rs structural
 src/keynote/show.rs lazy buffa_keynote_show_generated
+src/keynote/slide_background.rs lazy buffa_keynote_slide_background_generated
+src/keynote/slide_drawables.rs lazy buffa_keynote_slide_drawables_generated
+src/keynote/slide_number.rs lazy buffa_keynote_slide_number_generated
+src/keynote/slide_transition.rs lazy buffa_keynote_slide_transition_generated
 src/keynote/soundtrack_settings.rs lazy buffa_keynote_soundtrack_settings_generated
 src/keynote/theme.rs lazy buffa_keynote_theme_generated
 src/lib.rs structural

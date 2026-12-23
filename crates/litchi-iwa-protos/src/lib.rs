@@ -664,20 +664,16 @@ mod buffa_keynote_speaker_notes_generated {
     ));
 }
 
-/// Private Buffa lazy views for the focused Keynote drawable-order path.
-///
-/// The generated repeated references are intentionally lazy; the companion
-/// codec first performs strict aggregate preflight and then forces only the
-/// scalar identifiers required by catalog discovery.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_slide_drawables_generated {
+pub mod buffa_keynote_slide_drawables_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
@@ -690,14 +686,14 @@ mod buffa_keynote_slide_drawables_generated {
     ));
 }
 
-/// Private Buffa lazy views for the focused Keynote slide-number path.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_slide_number_generated {
+pub mod buffa_keynote_slide_number_generated {
     #![allow(
         elided_lifetimes_in_paths,
         unreachable_pub,
         non_snake_case,
-        reason = "Buffa generated projection is private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     include!(concat!(
         env!("OUT_DIR"),
@@ -1334,20 +1330,16 @@ mod buffa_numbers_table_sort_order_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for Keynote slide transitions.
-///
-/// It contains only the nested transition attributes and slide-node transition
-/// flag.  The format crate owns strict ingress validation and retains the raw
-/// IWA source for every write.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_slide_transition_generated {
+pub mod buffa_keynote_slide_transition_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
@@ -1360,20 +1352,16 @@ mod buffa_keynote_slide_transition_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for Keynote slide backgrounds.
-///
-/// Only the singular color branch is generated; gradient and image payloads
-/// stay borrowed bytes so a future fill extension cannot create an owned
-/// generated graph at the format boundary.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_slide_background_generated {
+pub mod buffa_keynote_slide_background_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
@@ -1447,17 +1435,6 @@ pub mod keynote_placeholder_text_codec;
 /// remain inaccessible to downstream crates and source bytes stay authoritative.
 #[doc(hidden)]
 pub mod keynote_speaker_notes_codec;
-
-/// Internal strict Keynote slide drawable-order projection. Generated Buffa
-/// repeated views remain private and the returned snapshot owns only scalar
-/// identifiers.
-#[doc(hidden)]
-pub mod keynote_slide_drawables_codec;
-
-/// Internal strict Keynote slide-number projection. Generated views remain
-/// private; the attachment table is borrowed raw source bytes.
-#[doc(hidden)]
-pub mod keynote_slide_number_codec;
 
 /// Internal strict Keynote movie-media data-reference projection. Generated
 /// values remain private and caller-owned source bytes remain authoritative.
@@ -1726,17 +1703,6 @@ pub mod numbers_formula_codec;
 /// request, bounded policy, and exact resource report.
 #[doc(hidden)]
 pub mod table_merge_formula_codec;
-
-/// Internal Keynote slide-transition projection and opaque color/path
-/// validator implemented around a private Buffa lazy-view sidecar. Generated
-/// types remain inaccessible downstream.
-#[doc(hidden)]
-pub mod keynote_slide_transition_codec;
-
-/// Internal strict raw-preserving Keynote slide-background codec. Generated
-/// types remain private and all unrecognized fill payloads stay borrowed.
-#[doc(hidden)]
-pub mod keynote_slide_background_codec;
 
 // Keep only schema modules with current workspace consumers at the crate root.
 // The generated collaboration/change-set modules (`*_sos`) and `tsck` remain

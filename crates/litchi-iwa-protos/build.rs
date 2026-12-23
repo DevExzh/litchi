@@ -42,16 +42,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/group_node_category_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_placeholder_text_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_speaker_notes_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_slide_drawables_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_slide_number_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_media_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_media_creation_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_shape_creation_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_build_creation_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_media_lifecycle_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_media_lifecycle_codec/node_cache.rs");
-    println!("cargo:rerun-if-changed=src/keynote_slide_transition_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_slide_background_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_names_codec.rs");
     println!("cargo:rerun-if-changed=src/table_model_discovery_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_sheet_order_codec.rs");
@@ -2383,16 +2379,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_keynote_speaker_notes_generated {",
         ),
         (
-            "src/keynote_slide_drawables_codec.rs",
-            "crate::buffa_keynote_slide_drawables_generated::",
-            "mod buffa_keynote_slide_drawables_generated {",
-        ),
-        (
-            "src/keynote_slide_number_codec.rs",
-            "crate::buffa_keynote_slide_number_generated::",
-            "mod buffa_keynote_slide_number_generated {",
-        ),
-        (
             "src/keynote_media_codec.rs",
             "crate::buffa_data_reference_generated::LitchiIwaDataReferenceProjection::",
             "mod buffa_data_reference_generated {",
@@ -2401,16 +2387,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "src/keynote_media_lifecycle_codec.rs",
             "crate::buffa_keynote_media_lifecycle_generated::",
             "mod buffa_keynote_media_lifecycle_generated {",
-        ),
-        (
-            "src/keynote_slide_transition_codec.rs",
-            "crate::buffa_keynote_slide_transition_generated::",
-            "mod buffa_keynote_slide_transition_generated {",
-        ),
-        (
-            "src/keynote_slide_background_codec.rs",
-            "crate::buffa_keynote_slide_background_generated::",
-            "mod buffa_keynote_slide_background_generated {",
         ),
         (
             "src/numbers_names_codec.rs",
@@ -9060,8 +9036,6 @@ repeated .LitchiIwaProjection.Reference drawables_z_order = 42;\n\
         .split_once("message SlideArchive {")
         .and_then(|(_prefix, remainder)| remainder.split_once("\n}\n\nmessage SlideNodeArchive"))
         .map_or("", |(block, _suffix)| block);
-    let codec = fs::read_to_string("src/keynote_slide_drawables_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     if tsp.matches(TSP_REFERENCE).count() != 1
         || keynote.matches(KN_TRANSITION).count() != 1
         || !KN_SLIDE_FIELDS
@@ -9070,13 +9044,9 @@ repeated .LitchiIwaProjection.Reference drawables_z_order = 42;\n\
         || projection_schema != PROJECTION_SCHEMA
         || projection.len() > 2 * 1024
         || projection_schema.matches("repeated ").count() != 2
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err(
-            "derived Keynote slide-drawable projection drifted from canonical KN/TSP fields, exceeded its 2 KiB source budget, or added production encoding"
+            "derived Keynote slide-drawable projection drifted from canonical KN/TSP fields or exceeded its 2 KiB source budget"
                 .into(),
         );
     }
@@ -9114,8 +9084,6 @@ fn enforce_keynote_slide_number_projection_provenance(
         .filter(|line| !line.is_empty() && !line.starts_with("//"))
         .collect::<Vec<_>>()
         .join("\n");
-    let codec = fs::read_to_string("src/keynote_slide_number_codec.rs")?;
-    let production = production_codec_source(&codec);
     if keynote.matches(NODE).count() != 1
         || !STORAGE.iter().all(|field| text.matches(field).count() == 1)
         || !TEXTUAL.iter().all(|field| text.matches(field).count() == 1)
@@ -9124,14 +9092,10 @@ fn enforce_keynote_slide_number_projection_provenance(
         || !ENTRY.iter().all(|field| text.contains(field))
         || normalized != PROJECTION
         || projection.len() > 2 * 1024
-        || production.contains("RepeatedView")
-        || production.contains("LazyRepeatedView")
-        || production.contains("encode_to_vec")
-        || production.contains("try_encode")
-        || production.contains(".encode(")
-        || !fs::read_to_string("src/lib.rs")?.contains("mod buffa_keynote_slide_number_generated")
+        || !fs::read_to_string("src/lib.rs")?
+            .contains("#[doc(hidden)]\npub mod buffa_keynote_slide_number_generated")
     {
-        return Err("derived Keynote slide-number projection drifted from the selected KN/TSWP fields, introduced generated repeated storage or production encoding, or lost its private generated boundary".into());
+        return Err("derived Keynote slide-number projection drifted from the selected KN/TSWP fields, introduced generated repeated storage, or lost its hidden generated boundary".into());
     }
     Ok(())
 }
@@ -9209,11 +9173,6 @@ fn enforce_keynote_slide_transition_projection_provenance(
 ) -> Result<(), Box<dyn Error>> {
     const CANONICAL_SLIDE: &str = "required .KN.TransitionArchive transition = 4;";
     const CANONICAL_TRANSITION: &str = "required .KN.TransitionAttributesArchive attributes = 2;";
-    const ROUTER_DECLARATIONS: [&str; 3] = [
-        "const SLIDE_TRANSITION_FIELD: u32 = 4;",
-        "const TRANSITION_ATTRIBUTES_FIELD: u32 = 2;",
-        "const ATTRIBUTES_ANIMATION_FIELD: u32 = 8;",
-    ];
     const CANONICAL_ANIMATION: [&str; 16] = [
         "optional string animation_type = 1;",
         "optional string effect = 2;",
@@ -9287,8 +9246,6 @@ fn enforce_keynote_slide_transition_projection_provenance(
     let keynote = fs::read_to_string(proto_directory.join("KNArchives.proto"))?;
     let projection =
         fs::read_to_string(projection_directory.join("KNSlideTransitionArchive.proto"))?;
-    let codec = fs::read_to_string("src/keynote_slide_transition_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let animation_block = keynote
         .split_once("message AnimationAttributesArchive {")
         .and_then(|(_prefix, remainder)| {
@@ -9308,9 +9265,6 @@ fn enforce_keynote_slide_transition_projection_provenance(
             .iter()
             .all(|declaration| attributes_block.matches(declaration).count() == 1)
         || keynote.matches(CANONICAL_SLIDE_NODE).count() != 1
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| production_codec.matches(declaration).count() == 1)
         || !PROJECTION_MESSAGES
             .iter()
             .all(|declaration| projection.matches(declaration).count() == 1)
@@ -9319,13 +9273,9 @@ fn enforce_keynote_slide_transition_projection_provenance(
             .all(|declaration| projection.matches(declaration).count() == 1)
         || projection.len() > 4 * 1024
         || projection.contains("repeated ")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err(
-            "derived Keynote slide-transition projection/router drifted from canonical KN fields, exceeded its 4 KiB source budget, introduced generated repeated storage, or added production encoding"
+            "derived Keynote slide-transition projection drifted from canonical KN fields, exceeded its 4 KiB source budget, or introduced generated repeated storage"
                 .into(),
         );
     }
@@ -9373,18 +9323,6 @@ fn enforce_keynote_slide_background_projection_provenance(
         "optional .TSP.Reference database_imagedata = 1;",
         "optional .TSP.Reference database_originalimagedata = 5;",
     ];
-    const ROUTER_DECLARATIONS: [&str; 10] = [
-        "const FILL_COLOR_FIELD: u32 = 1;",
-        "const FILL_GRADIENT_FIELD: u32 = 2;",
-        "const FILL_IMAGE_FIELD: u32 = 3;",
-        "const COLOR_MODEL_FIELD: u32 = 1;",
-        "const COLOR_RED_FIELD: u32 = 3;",
-        "const COLOR_GREEN_FIELD: u32 = 4;",
-        "const COLOR_BLUE_FIELD: u32 = 5;",
-        "const COLOR_ALPHA_FIELD: u32 = 6;",
-        "const COLOR_SPACE_FIELD: u32 = 12;",
-        "const MAX_FIELD_NUMBER: u32 = 0x1fff_ffff;",
-    ];
     const PROJECTION_FIELDS: [&str; 14] = [
         "optional KeynoteColorArchive color = 1;",
         "optional bytes gradient = 2;",
@@ -9406,8 +9344,6 @@ fn enforce_keynote_slide_background_projection_provenance(
     let common = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
     let projection =
         fs::read_to_string(projection_directory.join("KNSlideBackgroundArchive.proto"))?;
-    let codec = fs::read_to_string("src/keynote_slide_background_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let fill_block = proto_message_block(&drawing, "FillArchive").unwrap_or("");
     let gradient_block = proto_message_block(&drawing, "GradientArchive").unwrap_or("");
     let image_block = proto_message_block(&drawing, "ImageFillArchive").unwrap_or("");
@@ -9424,34 +9360,13 @@ fn enforce_keynote_slide_background_projection_provenance(
     let image_ok = IMAGE_FIELDS
         .iter()
         .all(|field| image_block.matches(field).count() == 1);
-    let router_ok = ROUTER_DECLARATIONS
-        .iter()
-        .all(|marker| production_codec.matches(marker).count() == 1);
     let projection_ok = PROJECTION_FIELDS
         .iter()
         .all(|field| projection.matches(field).count() == 1);
-    let forbidden_ok = projection.len() <= 2 * 1024
-        && !projection.contains("repeated ")
-        && !production_codec.contains("prost::")
-        && !production_codec.contains("to_owned_message")
-        && !production_codec.contains("encode_to_vec")
-        && !production_codec.contains("try_encode")
-        && !production_codec.contains(".encode(");
-    if !(fill_ok
-        && color_ok
-        && gradient_ok
-        && image_ok
-        && router_ok
-        && projection_ok
-        && forbidden_ok)
-    {
+    let forbidden_ok = projection.len() <= 2 * 1024 && !projection.contains("repeated ");
+    if !(fill_ok && color_ok && gradient_ok && image_ok && projection_ok && forbidden_ok) {
         return Err(format!(
-            "derived Keynote slide-background projection/router drift: fill={fill_ok} color={color_ok} gradient={gradient_ok} image={image_ok} router={router_ok} projection={projection_ok} forbidden={forbidden_ok} prost={} owned={} encode_vec={} try_encode={} dot_encode={} repeated={} (fill block {} bytes, color {} bytes, gradient {} bytes, image {} bytes, projection {} bytes)",
-            production_codec.contains("prost::"),
-            production_codec.contains("to_owned_message"),
-            production_codec.contains("encode_to_vec"),
-            production_codec.contains("try_encode"),
-            production_codec.contains(".encode("),
+            "derived Keynote slide-background projection drift: fill={fill_ok} color={color_ok} gradient={gradient_ok} image={image_ok} projection={projection_ok} forbidden={forbidden_ok} repeated={} (fill block {} bytes, color {} bytes, gradient {} bytes, image {} bytes, projection {} bytes)",
             projection.contains("repeated "),
             fill_block.len(), color_block.len(), gradient_block.len(), image_block.len(), projection.len()
         ).into());

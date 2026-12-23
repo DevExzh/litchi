@@ -2,7 +2,7 @@
 //!
 //! The raw pass is deliberately small and canonical: it validates the slide
 //! envelope, every selected reference, and aggregate resource usage before a
-//! private Buffa lazy view is created. Buffa then validates the same selected
+//! hidden Buffa lazy view is created. Buffa then validates the same selected
 //! fields lazily, including the repeated reference elements. The returned
 //! snapshot owns only scalar identifiers; source bytes and generated views do
 //! not escape this boundary.
@@ -11,7 +11,7 @@ use std::{cell::Cell, fmt};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_keynote_slide_drawables_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_keynote_slide_drawables_generated::LitchiIwaProjection as projection;
 
 const SLIDE_STYLE_FIELD: u32 = 1;
 const SLIDE_TRANSITION_FIELD: u32 = 4;

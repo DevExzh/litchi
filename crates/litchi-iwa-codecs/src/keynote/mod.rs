@@ -7,6 +7,18 @@ pub mod document;
 pub mod show;
 
 #[doc(hidden)]
+pub mod slide_background;
+
+#[doc(hidden)]
+pub mod slide_drawables;
+
+#[doc(hidden)]
+pub mod slide_number;
+
+#[doc(hidden)]
+pub mod slide_transition;
+
+#[doc(hidden)]
 pub mod soundtrack_settings;
 
 #[doc(hidden)]

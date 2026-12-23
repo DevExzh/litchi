@@ -3,7 +3,7 @@
 //! A slide style stores its background as a complete `TSD.FillArchive`.
 //! This module owns the wire boundary for that payload: known proto2 fields
 //! are checked for canonical framing, singularity, finite values, required
-//! nested values, and bounded resource use before a private Buffa lazy view is
+//! nested values, and bounded resource use before a hidden Buffa lazy view is
 //! forced.  The source slice remains authoritative for every rewrite.  In
 //! particular, gradient/image branches and unknown extension fields are never
 //! converted into generated owned messages.
@@ -12,7 +12,7 @@ use core::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_keynote_slide_background_generated::LitchiIwaKeynoteBackgroundProjection as projection;
+use litchi_iwa_protos::buffa_keynote_slide_background_generated::LitchiIwaKeynoteBackgroundProjection as projection;
 
 const FILL_COLOR_FIELD: u32 = 1;
 const FILL_GRADIENT_FIELD: u32 = 2;

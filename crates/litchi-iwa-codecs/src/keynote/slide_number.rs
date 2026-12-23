@@ -1,10 +1,10 @@
 //! Strict, generated-free snapshots for Keynote slide-number records.
 //!
-//! Buffa's private lazy projection is compiled alongside this module; this
-//! boundary keeps the only repeated native table as caller-owned raw bytes.
+//! The decoder uses a hidden lazy Buffa projection. It keeps
+//! the only repeated native table as caller-owned raw bytes.
 
-use crate::buffa_keynote_slide_number_generated::LitchiIwaProjection as projection;
 use buffa::DecodeOptions as BuffaDecodeOptions;
+use litchi_iwa_protos::buffa_keynote_slide_number_generated::LitchiIwaProjection as projection;
 use std::cell::Cell;
 use std::{fmt, str};
 
