@@ -574,9 +574,10 @@ impl Out {
             }
             if self.format == FileFormat::Odt
                 && matches!(element, ElementKind::Run | ElementKind::Paragraph)
-                && key == "font.latin"
+                && (matches!(key, "font.latin" | "vertAlign")
+                    || element == ElementKind::Run && matches!(key, "fill" | "shading"))
             {
-                // The plain ODT font already names the Western script.
+                // Font, baseline flags and highlight already carry these values.
                 continue;
             }
             // Emit just one spelling for each DOCX run or style property.

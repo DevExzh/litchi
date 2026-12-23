@@ -1,7 +1,21 @@
 //! Text properties shared by runs and paragraph styles.
-use super::{COLOR, PropSpec, SIGNED, SIZE, ValueType, create};
+use super::{COLOR, PropSpec, SIGNED, SIZE, Tokens, ValueType, create};
 
-/// Entries after text and style are also the character block of a paragraph.
+static POSITION: Tokens = Tokens::new(
+    "vertical alignment",
+    &["baseline", "superscript", "subscript"],
+    &[("super", 1), ("sub", 2)],
+);
+static EMPHASIS: Tokens = Tokens::new(
+    "emphasis",
+    &["none", "dot", "comma", "circle", "underDot"],
+    &[],
+);
+
+/// First character property after the shared paragraph layout entries.
+pub(crate) const PARAGRAPH_CHARACTER: usize = super::PARAGRAPH_PROPS.len() - 18;
+
+/// Runs have three additional properties after the paragraph character block.
 pub(crate) static RUN_PROPS: &[PropSpec] = &[
     create("text", ValueType::Text),
     create("style", ValueType::Text),
@@ -27,4 +41,15 @@ pub(crate) static RUN_PROPS: &[PropSpec] = &[
     create("lang.ea", ValueType::Text),
     create("lang.cs", ValueType::Text),
     create("charSpacing", ValueType::Length(SIGNED)),
+    create("dstrike", ValueType::Bool),
+    create("vanish", ValueType::Bool),
+    create("outline", ValueType::Bool),
+    create("shadow", ValueType::Bool),
+    create("emboss", ValueType::Bool),
+    create("imprint", ValueType::Bool),
+    create("vertAlign", ValueType::Token(&POSITION)),
+    create("underline.color", COLOR),
+    create("em", ValueType::Token(&EMPHASIS)),
+    create("fill", COLOR),
+    create("shading", COLOR),
 ];

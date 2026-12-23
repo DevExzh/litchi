@@ -12,6 +12,8 @@ use litchi_odf_common::value::{
 use super::xml::{self, Ns, Prefixes};
 
 mod effective;
+mod effects;
+pub use effects::{Emphasis, TextEffects};
 pub(super) mod scripts;
 pub(super) use effective::Resolved;
 pub use scripts::ScriptUpdate;
@@ -74,6 +76,7 @@ fn family(font: &str) -> String {
 pub struct TextProperties<'a> {
     fields: Cow<'a, Slots<'a>>,
     extra: Cow<'a, [(usize, Field<'a>)]>,
+    effects: TextEffects,
 }
 
 impl<'a> TextProperties<'a> {
@@ -125,6 +128,7 @@ impl<'a> TextProperties<'a> {
                     fields[5] = None;
                     continue;
                 },
+                _ if self.effects.read(ns, local, raw) => continue,
                 _ => {
                     Self::extra_field(&mut self.extra, ns, local, raw, store, &mut seen);
                     continue;
@@ -499,6 +503,8 @@ pub struct TextPropertyUpdate {
     pub small_caps: Option<bool>,
     /// Script overrides and letter spacing.
     pub scripts: Option<Box<ScriptUpdate>>,
+    /// Character decorations.
+    pub effects: TextEffects,
 }
 
 // The same token assignments are emitted for automatic and named styles.
@@ -529,6 +535,7 @@ impl TextPropertyUpdate {
                 }
             )*};
         }
+        self.effects.merge(later.effects);
         if self.scripts.is_some() || later.scripts.is_some() {
             self.scripts.get_or_insert_with(Box::default).merge(later);
         }
@@ -600,12 +607,14 @@ impl TextPropertyUpdate {
             if underline {
                 push_token(&mut out, Ns::Style, "text-underline-style", "solid");
                 push_token(&mut out, Ns::Style, "text-underline-width", "auto");
-                push_token(&mut out, Ns::Style, "text-underline-color", "font-color");
+                if self.effects.underline_color.is_none() {
+                    push_token(&mut out, Ns::Style, "text-underline-color", "font-color");
+                }
             } else {
                 push_token(&mut out, Ns::Style, "text-underline-style", "none");
             }
         }
-        if let Some(strike) = self.strike {
+        if let Some(strike) = self.strike.or(self.effects.double_strike) {
             let value = if strike { "solid" } else { "none" };
             push_token(&mut out, Ns::Style, "text-line-through-style", value);
         }
@@ -625,6 +634,7 @@ impl TextPropertyUpdate {
         if let Some(scripts) = scripts {
             scripts.attributes(&mut out);
         }
+        self.effects.attributes(&mut out);
         if let Some(highlight) = self.highlight {
             out.push((Ns::Fo, "background-color", highlight.to_string()));
         }

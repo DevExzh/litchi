@@ -5,7 +5,7 @@
 mod character;
 mod styles;
 
-pub(crate) use character::RUN_PROPS;
+pub(crate) use character::{PARAGRAPH_CHARACTER, RUN_PROPS};
 pub(crate) use styles::STYLE_PROPS;
 
 use crate::node::spec::{
@@ -364,6 +364,14 @@ pub(crate) static HEADING_PROPS: &[PropSpec] = &{
         run[21],
         run[22],
         run[23],
+        run[24],
+        run[25],
+        run[26],
+        run[27],
+        run[28],
+        run[29],
+        run[30],
+        run[31],
         create("level", ValueType::Int),
     ]
 };

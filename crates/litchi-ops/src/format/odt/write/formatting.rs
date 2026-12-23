@@ -63,16 +63,65 @@ pub(super) fn set(
     Ok(())
 }
 
-pub(super) fn script_slot(kind: Kind, index: usize) -> Option<usize> {
-    let base = match kind {
-        Kind::Run => 14,
-        Kind::Paragraph | Kind::Heading if index < spec::PARAGRAPH_PROPS.len() => 26,
-        _ => return None,
+/// Apply the shared character block and catch aliases before the legacy
+/// paragraph and character slots are translated.
+pub(super) fn stage(
+    kind: Kind,
+    index: usize,
+    seen: &mut u128,
+    props: &super::Props<'_>,
+    (name, value): (&str, &super::PropValue<'_>),
+    text: &mut TextPropertyUpdate,
+) -> Result<bool> {
+    let bit = 1_u128 << index;
+    if *seen & bit != 0 {
+        return Err(conflict(name));
+    }
+    *seen |= bit;
+    let base = if kind == Kind::Run {
+        14
+    } else {
+        spec::PARAGRAPH_CHARACTER
     };
-    index.checked_sub(base)
+    if index >= base && (kind == Kind::Run || index < spec::PARAGRAPH_PROPS.len()) {
+        character(index - base, name, value, text).map_err(|e| e.with_property_wire(name))?;
+        if text.strike == Some(false) && text.effects.double_strike == Some(true) {
+            return Err(conflict(name));
+        }
+        return Ok(true);
+    }
+    let Some(slot) = slot(kind, index) else {
+        return Ok(false);
+    };
+    match slot {
+        15 if text.effects.double_strike == Some(true) => {
+            if !bool_of(
+                super::coerce(value, crate::value::ValueType::Bool, "strike")?,
+                "strike",
+            )? {
+                return Err(conflict(name));
+            }
+        },
+        18 if super::find_prop(props, "font.latin").is_some() => {
+            required(super::coerce_text(value, "font")?, "font")?;
+            return Ok(true);
+        },
+        19 if text.highlight.is_some() => return Err(conflict(name)),
+        20 | 21 if super::find_prop(props, "vertAlign").is_some() => return Err(conflict(name)),
+        _ => {},
+    }
+    Ok(false)
 }
 
-pub(super) fn script(
+fn conflict(name: &str) -> super::Error {
+    super::refusal(
+        super::Code::UnsupportedProperty,
+        "conflicting ODT text properties",
+    )
+    .with_property_wire(name)
+}
+
+fn character(
     offset: usize,
     supplied: &str,
     value: &super::PropValue<'_>,
@@ -80,6 +129,13 @@ pub(super) fn script(
 ) -> Result<()> {
     let property = &spec::RUN_PROPS[14 + offset];
     let key = property.name;
+    if offset == 20 && value.as_text().is_some_and(|s| s.contains(';')) {
+        return Err(super::refusal(
+            super::Code::UnsupportedProperty,
+            "ODT character shading requires a solid color",
+        )
+        .with_property_wire(supplied));
+    }
     let value =
         super::coerce(value, property.ty, key).map_err(|e| e.with_property_wire(supplied))?;
     let unsupported = || {
@@ -101,6 +157,56 @@ pub(super) fn script(
     };
     if offset == 0 {
         text.font = Some(font(value)?);
+        return Ok(());
+    }
+    if offset >= 10 {
+        use litchi_odt::body::Emphasis;
+        let effects = &mut text.effects;
+        match offset {
+            10 => effects.double_strike = Some(bool_of(value, key)?),
+            11 => effects.hidden = Some(bool_of(value, key)?),
+            12 => effects.outline = Some(bool_of(value, key)?),
+            13 => effects.shadow = Some(bool_of(value, key)?),
+            14 | 15 => {
+                let flag = Some(bool_of(value, key)?);
+                if offset == 14 {
+                    effects.emboss = flag;
+                } else {
+                    effects.imprint = flag;
+                }
+                if effects.emboss == Some(true) && effects.imprint == Some(true) {
+                    return Err(conflict(supplied));
+                }
+            },
+            16 => {
+                if text.superscript.is_some() || text.subscript.is_some() {
+                    return Err(conflict(supplied));
+                }
+                let position = required(text_of(value, key)?, key)?;
+                text.superscript = Some(position == "superscript");
+                text.subscript = Some(position == "subscript");
+            },
+            17 | 19 | 20 => {
+                let color = color_of(value, key).map_err(|_| unsupported())?;
+                if offset == 17 {
+                    effects.underline_color = Some(color);
+                    text.underline.get_or_insert(true);
+                } else if text.highlight.replace(color.into()).is_some() {
+                    return Err(conflict(supplied));
+                }
+            },
+            18 => {
+                effects.emphasis = Some(match required(text_of(value, key)?, key)?.as_str() {
+                    "none" => Emphasis::None,
+                    "dot" => Emphasis::Dot,
+                    "comma" => Emphasis::Accent,
+                    "circle" => Emphasis::Circle,
+                    "underDot" => Emphasis::UnderDot,
+                    _ => return Err(wrong(key)),
+                })
+            },
+            _ => return Err(wrong(key)),
+        }
         return Ok(());
     }
     let scripts = text.scripts.get_or_insert_with(Box::default);

@@ -99,6 +99,10 @@ pub(super) fn property_changes(
                 changes.push((Ns::Style, "line-spacing", None));
                 Some("line-height-at-least")
             },
+            "display" if ns == Ns::Text => {
+                changes.push((Ns::Text, "condition", None));
+                None
+            },
             "color" => Some("use-window-font-color"),
             "font-size" => Some("font-size-rel"),
             "font-size-asian" => Some("font-size-rel-asian"),

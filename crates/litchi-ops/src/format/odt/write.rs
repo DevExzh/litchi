@@ -323,7 +323,7 @@ fn check_style(body: litchi_odt::body::Body<'_>, name: &str, kind: Kind) -> Resu
 /// Translate one set call's properties for a node of `kind`.
 fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) -> Result<Staged> {
     let mut staged = Staged::default();
-    let mut seen = 0_u64;
+    let mut seen = 0_u128;
     let specs = spec::SPEC.elements[kind as usize].props;
     for (key, value) in props.iter() {
         let name = key.as_str();
@@ -345,21 +345,17 @@ fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) ->
             );
         }
         let key = spec.name;
-        if matches!(kind, Kind::Run | Kind::Paragraph | Kind::Heading) {
-            let bit = 1_u64 << index;
-            if seen & bit != 0 {
-                return Err(refusal(Code::UnsupportedProperty, "repeated ODT property")
-                    .with_property_wire(name));
-            }
-            seen |= bit;
-            if let Some(offset) = formatting::script_slot(kind, index) {
-                formatting::script(offset, name, value, &mut staged.text_properties)?;
-                continue;
-            }
-            if key == "font" && find_prop(props, "font.latin").is_some() {
-                required(text_of(coerce(value, spec.ty, key)?, key)?, key)?;
-                continue;
-            }
+        if matches!(kind, Kind::Run | Kind::Paragraph | Kind::Heading)
+            && formatting::stage(
+                kind,
+                index,
+                &mut seen,
+                props,
+                (name, value),
+                &mut staged.text_properties,
+            )?
+        {
+            continue;
         }
         let coerced = coerce(value, spec.ty, key)?;
         if spec::table_key(kind, index).is_some() || (kind == Kind::Table && index >= 8) {

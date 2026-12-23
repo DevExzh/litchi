@@ -131,3 +131,108 @@ fn cloned_style_drops_only_competing_declarations() {
         xml.as_bytes()
     );
 }
+
+#[test]
+fn decorations_keep_their_color_and_script_through_replay() {
+    let args = [
+        ("dstrike", "true"),
+        ("vanish", "true"),
+        ("outline", "true"),
+        ("shadow", "true"),
+        ("emboss", "true"),
+        ("imprint", "false"),
+        ("vertAlign", "superscript"),
+        ("underline.color", "#114455"),
+        ("em", "underDot"),
+        ("fill", "#558811"),
+    ];
+    for path in [P, RUN] {
+        let pairs = &args[..if path == P { 8 } else { 10 }];
+        let base = document("", r#"<text:p><text:span>one</text:span>two</text:p>"#);
+        let file = base
+            .set(path, Props::from_wire(pairs.iter().rev().copied()))
+            .unwrap();
+        let dump = file.dump().unwrap();
+        let blank = litchi_ops::create(FileFormat::Odt).unwrap();
+        let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+        for f in [&file, replay.file()] {
+            assert_eq!(prop(f, path, "underline").as_deref(), Some("true"));
+            for &(key, expected) in pairs {
+                assert_eq!(
+                    prop(f, path, key).as_deref(),
+                    Some(expected),
+                    "{path} {key}"
+                );
+            }
+            let same = f
+                .set(path, Props::from_wire(pairs.iter().copied()))
+                .unwrap();
+            assert_eq!(same.to_bytes().unwrap(), f.to_bytes().unwrap());
+        }
+    }
+}
+
+#[test]
+fn conflicting_effects_report_the_spelling_and_warn_applies_the_other_key() {
+    use litchi_ops::{Options, Unsupported};
+    let file = document(STYLE, BODY);
+    for pairs in [
+        [("emboss", "true"), ("ImPrint", "true")],
+        [("fill", "#336699"), ("SHADING", "#665533")],
+        [("dstrike", "true"), ("STRIKE", "false")],
+        [("superscript", "true"), ("VertAlign", "subscript")],
+        [("font.ea", "First"), ("FONT.EA", "Second")],
+    ] {
+        for order in [pairs, [pairs[1], pairs[0]]] {
+            let mut item = BatchItem::new("set");
+            item.path = Some(RUN.into());
+            item.props = Some(Props::from_wire([order[0], order[1], ("italic", "true")]));
+            let items = [item];
+            let err = file.batch(&items, BatchMode::Atomic).unwrap_err();
+            assert_eq!(
+                err.code(),
+                litchi_ops::Code::UnsupportedProperty,
+                "{order:?}"
+            );
+            assert!(
+                order.iter().any(|&(k, _)| Some(k) == err.property_wire()),
+                "{err:?}"
+            );
+            let commit = file
+                .batch_with(&items, &Options::new().unsupported(Unsupported::Warn))
+                .unwrap();
+            assert_eq!(prop(commit.file(), RUN, "italic").as_deref(), Some("true"));
+        }
+    }
+}
+
+#[test]
+fn a_style_switch_must_keep_explicit_script_values_in_either_order() {
+    let file = document(
+        &format!(
+            r#"{STYLE}<style:style style:name="Next" style:family="text"><style:text-properties style:font-name-asian="New"/></style:style>"#
+        ),
+        BODY,
+    );
+    for pairs in [
+        [("font.ea", "Original"), ("style", "Next")],
+        [("style", "Next"), ("font.ea", "Original")],
+    ] {
+        let switched = file.set(RUN, Props::from_wire(pairs)).unwrap();
+        assert_eq!(prop(&switched, RUN, "font.ea").as_deref(), Some("Original"));
+        assert_eq!(prop(&switched, RUN, "style").as_deref(), Some("Next"));
+    }
+    let edited = file
+        .set(RUN, Props::from_wire([("font.ea", "New")]))
+        .unwrap();
+    let all = edited
+        .set(
+            "/body/p[1]/r[text~=o]",
+            Props::from_wire([("font.ea", "New")]),
+        )
+        .unwrap();
+    assert_eq!(
+        prop(&all, "/body/p[1]/r[2]", "font.ea").as_deref(),
+        Some("New")
+    );
+}

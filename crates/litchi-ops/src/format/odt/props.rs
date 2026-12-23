@@ -312,6 +312,16 @@ fn character<'a>(properties: &TextProperties<'a>, index: usize) -> Option<Value<
     }
 }
 
+fn vertical(properties: &TextProperties<'_>) -> Option<Value<'static>> {
+    Some(Value::Token(if properties.superscript()? {
+        "superscript"
+    } else if properties.subscript()? {
+        "subscript"
+    } else {
+        "baseline"
+    }))
+}
+
 // The character properties have the same order in all three tables.
 fn styled_value<'a>(
     kind: Kind,
@@ -326,7 +336,9 @@ fn styled_value<'a>(
             return int(leaf.node.attribute(Attribute::OutlineLevel));
         },
         (Kind::Run, 2..) => index - 2,
-        (Kind::Paragraph | Kind::Heading, 26..) => index - 14,
+        (Kind::Paragraph | Kind::Heading, i) if i >= super::spec::PARAGRAPH_CHARACTER => {
+            i + 12 - (super::spec::PARAGRAPH_CHARACTER)
+        },
         (Kind::Paragraph | Kind::Heading, 12..=23) => index - 12,
         (Kind::Paragraph | Kind::Heading, 2..=11 | 24..=25) => {
             let style = leaf.effective()?;
@@ -355,6 +367,26 @@ fn styled_value<'a>(
             .language(slot - 18)
             .map(|s| Value::Text(Cow::Owned(s))),
         21 => typed_length(properties.letter_spacing(), length),
+        22 => properties.effects().double_strike.map(Value::Bool),
+        23 => properties.effects().hidden.map(Value::Bool),
+        24 => properties.effects().outline.map(Value::Bool),
+        25 => properties.effects().shadow.map(Value::Bool),
+        26 => properties.effects().emboss.map(Value::Bool),
+        27 => properties.effects().imprint.map(Value::Bool),
+        28 => vertical(properties),
+        29 => rgb(properties.effects().underline_color),
+        30 => {
+            use litchi_odt::body::Emphasis;
+            Some(Value::Token(match properties.effects().emphasis? {
+                Emphasis::None => "none",
+                Emphasis::Dot => "dot",
+                Emphasis::Accent => "comma",
+                Emphasis::Circle => "circle",
+                Emphasis::UnderDot => "underDot",
+                _ => return None,
+            }))
+        },
+        31 | 32 => rgb(properties.highlight()),
         _ => character(properties, slot),
     }
 }
@@ -557,13 +589,7 @@ pub(super) fn style_value(style: Style<'_>, index: usize) -> Option<Value<'_>> {
                 24 => properties.caps().map(Value::Bool),
                 25 => properties.small_caps().map(Value::Bool),
                 26 => character(&properties, 6),
-                30 => Some(Value::Token(if properties.superscript()? {
-                    "superscript"
-                } else if properties.subscript()? {
-                    "subscript"
-                } else {
-                    "baseline"
-                })),
+                30 => vertical(&properties),
                 _ => character(&properties, index - 16),
             }
         },

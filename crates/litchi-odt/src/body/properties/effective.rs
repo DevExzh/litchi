@@ -84,6 +84,7 @@ impl<'a> Style<'a> {
         TextProperties {
             fields: Cow::Borrowed(&self.effective().text.fields),
             extra: Cow::Borrowed(&self.effective().text.extra),
+            effects: self.effective().text.effects,
         }
     }
 
