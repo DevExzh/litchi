@@ -294,10 +294,7 @@ fn lock_keeps_print_and_zoom_together_and_defers_only_protection() {
 fn first_worksheet_value_still_aligns_other_sheets_on_set() {
     let mut bytes = book().to_bytes().unwrap();
     let block = [13, 0, 2, 0, 1, 0, 12, 0, 2, 0, 100, 0];
-    let at = bytes
-        .windows(block.len())
-        .rposition(|s| s == block)
-        .unwrap();
+    let at = bytes.windows(block.len()).position(|s| s == block).unwrap();
     bytes[at + 4] = 0;
     let tmp = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(tmp.path(), &bytes).unwrap();
@@ -307,14 +304,14 @@ fn first_worksheet_value_still_aligns_other_sheets_on_set() {
     )
     .unwrap();
     for file in [eager, litchi_ops::open(tmp.path()).unwrap()] {
-        assert_eq!(value(&file, "calc.mode").as_deref(), Some("auto"));
+        assert_eq!(value(&file, "calc.mode").as_deref(), Some("manual"));
         let dump = file.dump().unwrap();
         assert!(
             dump.warnings()
                 .iter()
                 .any(|warning| warning.message().contains("differ between worksheets"))
         );
-        let props = props! {Key::wire("calc.mode") => "auto"};
+        let props = props! {Key::wire("calc.mode") => "manual"};
         let changed = file.edit(|tx| tx.set("/", props.clone())).unwrap();
         let saved = changed.file().to_bytes().unwrap();
         assert_ne!(saved, bytes);
