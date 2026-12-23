@@ -1,18 +1,23 @@
 //! Preserve the sequence of single-paragraph PAPX writes while staging
 //! only the page and bin table that each assignment appends.
 
+use crate::tracked_revision::PapxRun;
+
 use super::{
     PLCFBTE_PAPX, Result, RevisionEditor, SectionBounds, align512, append_table_block,
     build_papx_pages, fib_pair, papx_table_state, parse_bte, slice,
 };
 
 impl RevisionEditor {
-    /// Reads the paragraph runs as the pages store them. After an insertion
-    /// or a move the list in memory still has a gap where the page stretches
-    /// the preceding run over it.
-    pub(crate) fn reload_paragraph_runs(&mut self) -> Result<()> {
-        self.papx = super::super::parse_papx(&self.word, &self.table)?;
-        Ok(())
+    /// The paragraph runs as the pages store them. After an insertion or a
+    /// move the list in memory still has a gap where the page stretches the
+    /// preceding run over it.
+    pub(crate) fn stored_paragraph_runs(&self) -> Result<Vec<PapxRun>> {
+        super::super::parse_papx(&self.word, &self.table)
+    }
+
+    pub(crate) fn swap_paragraph_runs(&mut self, runs: Vec<PapxRun>) -> Vec<PapxRun> {
+        std::mem::replace(&mut self.papx, runs)
     }
 
     /// The caller checked private ownership of one piece. Leave splits at

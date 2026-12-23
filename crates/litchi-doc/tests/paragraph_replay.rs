@@ -90,6 +90,62 @@ fn layouts_after_an_insertion_keep_the_preceding_paragraph_apart() {
     );
 }
 
+/// The group accepts and writes what single assignments do, also where a
+/// move left a paragraph that only the general writer can format.
+#[test]
+fn layouts_after_a_move_match_single_assignments() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/office-interop/litchi-changed/noheadfoot-litchi.doc");
+    let source = Package::from_bytes(&std::fs::read(path).unwrap()).unwrap();
+    let first = [ParagraphValue::SpaceAfter(200)];
+    let second = [
+        ParagraphValue::KeepLines(false),
+        ParagraphValue::OutlineLevel(3),
+    ];
+    let mut compared = 0;
+    for (from, to) in (0..11).flat_map(|from| (0..11).map(move |to| (from, to))) {
+        for at in 0..11 {
+            let mut reference = source.edit().unwrap();
+            let mut grouped = ParagraphLayouts::new(source.edit().unwrap());
+            assert_eq!(
+                reference
+                    .set_paragraph_values(Position::new(9), &first)
+                    .is_ok(),
+                grouped.set(Position::new(9), &first).is_ok()
+            );
+            let (from, to) = (Position::new(from), Position::new(to));
+            if reference.move_paragraph(from, to).is_err() {
+                continue;
+            }
+            grouped
+                .edit_mut()
+                .unwrap()
+                .move_paragraph(from, to)
+                .unwrap();
+            let at = Position::new(at);
+            // Changes nothing unless the move put another paragraph there.
+            assert_eq!(
+                grouped.set(Position::new(9), &first).is_ok(),
+                reference
+                    .set_paragraph_values(Position::new(9), &first)
+                    .is_ok()
+            );
+            let expected = reference.set_paragraph_values(at, &second);
+            let actual = grouped.set(at, &second);
+            assert_eq!(actual.is_ok(), expected.is_ok(), "{from:?} {to:?} {at:?}");
+            let expected = reference.commit().unwrap();
+            let actual = grouped.finish().unwrap().commit().unwrap();
+            assert_eq!(
+                actual.package().to_bytes().unwrap(),
+                expected.package().to_bytes().unwrap(),
+                "{from:?} {to:?} {at:?}"
+            );
+            compared += 1;
+        }
+    }
+    assert!(compared > 100, "{compared}");
+}
+
 #[test]
 fn run_edits_follow_utf16_boundaries_after_replacement_and_insert() {
     let source = document(4);

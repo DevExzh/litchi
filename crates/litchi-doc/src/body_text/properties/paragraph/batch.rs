@@ -8,7 +8,7 @@ use super::{
 };
 use crate::body_text::{Change, ParagraphPositions};
 use crate::parts::styles::StyleSheet;
-use crate::tracked_revision::Revision;
+use crate::tracked_revision::{PapxRun, Revision};
 use std::collections::BTreeMap;
 
 const DEPENDENCY: Error = Error::Refused(Refusal::ParagraphLayoutDependency);
@@ -22,6 +22,10 @@ pub(crate) struct Layouts {
     spans: Vec<(u32, u32, u32, usize)>,
     appended_bytes: usize,
     operations: usize,
+    /// The editor holds the runs as the pages store them.
+    reloaded: bool,
+    /// Those runs, kept while assignments change nothing.
+    stored: Option<Vec<PapxRun>>,
 }
 
 impl Layouts {
@@ -35,6 +39,8 @@ impl Layouts {
             spans: Vec::new(),
             appended_bytes: 0,
             operations: 0,
+            reloaded: false,
+            stored: None,
         })
     }
 
@@ -50,11 +56,37 @@ impl Layouts {
         if !self.revisions.is_empty() {
             return Ok(None);
         }
-        if self.pieces.is_empty() {
-            edit.editor
-                .reload_paragraph_runs()
-                .map_err(Error::Invalid)?;
+        if self.reloaded {
+            return self.stage_direct_run(edit, position, values);
         }
+        // The page writer uses the runs as the pages store them. The general
+        // writer must still see the list in memory when nothing was staged.
+        let stored = match self.stored.take() {
+            Some(runs) => runs,
+            None => edit
+                .editor
+                .stored_paragraph_runs()
+                .map_err(Error::Invalid)?,
+        };
+        let memory = edit.editor.swap_paragraph_runs(stored);
+        let result = self.stage_direct_run(edit, position, values);
+        self.reloaded = matches!(result, Ok(Some(true)));
+        if !self.reloaded {
+            let stored = edit.editor.swap_paragraph_runs(memory);
+            self.pieces.clear();
+            if matches!(result, Ok(Some(false))) {
+                self.stored = Some(stored);
+            }
+        }
+        result
+    }
+
+    fn stage_direct_run(
+        &mut self,
+        edit: &mut Edit,
+        position: Position,
+        values: &[ParagraphValue],
+    ) -> Result<Option<bool>> {
         let slot = position.get();
         let (start, mark) = self
             .positions
