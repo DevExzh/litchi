@@ -20,7 +20,6 @@
 | `numbers_table_header_settings_codec` | Read and rewrite table dimensions and header settings. |
 | `numbers_table_title_codec` | Read and rewrite table-title settings. |
 | `table_model_discovery_codec` | Locate the canonical table model. |
-| `keynote_movie_caption` | Read and rewrite Keynote movie captions. |
 | `numbers_table_cell_pop_up_menu_codec` | Read and rewrite interactive cell controls and pop-up menus. |
 | `numbers_table_cell_control_codec` | Read and rewrite interactive cell controls and pop-up menus. |
 | `numbers_table_cell_number_format_codec` | Read and write number format in Numbers cells. |
@@ -32,7 +31,6 @@
 | `numbers_table_cell_date_time_format_codec` | Read and write date time format in Numbers cells. |
 | `numbers_table_cell_custom_format_codec` | Read and rewrite the custom cell-format registry. |
 | `numbers_table_cell_duration_format_codec` | Read and write duration format in Numbers cells. |
-| `keynote_movie_geometry_codec` | Read and rewrite Keynote movie geometry. |
 | `keynote_table_physical_sort_codec` | Read and rewrite a Keynote table's physical sort. |
 | `package_metadata_media_codec` | Read and rewrite media entries in package metadata. |
 | `pages_drawable_order_codec` | Read and rewrite Pages drawable stacking order. |

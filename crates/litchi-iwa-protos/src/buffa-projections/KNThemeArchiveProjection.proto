@@ -3,7 +3,7 @@
 // - `KN.ThemeArchive.super` remains opaque because the shared TSS theme owner
 //   has its own source-preserving codec;
 // - singular UUID/reference/default fields are borrowed through Buffa;
-// - template records are streamed by `keynote_theme_codec.rs` so an
+// - template records are streamed by `litchi_iwa_codecs::keynote::theme` so an
 //   input-width generated vector can never cross this boundary.
 //
 // The outer codec validates and preserves every source field. Fields absent
