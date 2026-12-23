@@ -1538,13 +1538,14 @@ impl WorksheetHandler {
     // the runs carrying defaults occupy space, regardless of repetition.
     fn column_header(
         &mut self,
+        local: &[u8],
         tag: &BytesStart<'_>,
         resolver: &NamespaceResolver,
         decoder: Decoder,
         open: bool,
     ) {
         if self.current_sheet.is_none()
-            && tag.local_name().as_ref() == b"database-range"
+            && local == b"database-range"
             && self.stack.len() == 4
             && self.stack[2] == Kind::Workbook
         {
@@ -1558,17 +1559,16 @@ impl WorksheetHandler {
         {
             return;
         }
-        match tag.local_name().as_ref() {
-            b"table-column-group"
-            | b"table-columns"
-            | b"table-header-columns"
-            | b"table-row-group"
-            | b"table-rows"
-            | b"table-header-rows"
-                if open =>
-            {
-                self.start_band(tag, resolver, decoder);
-                self.column_depth += 1
+        match local {
+            b"table-rows" | b"table-columns" if open => self.column_depth += 1,
+            b"table-row-group" | b"table-column-group" if open => {
+                let collapsed = bands::collapsed(tag, resolver, decoder);
+                self.start_band(local == b"table-row-group", Some(collapsed));
+                self.column_depth += 1;
+            },
+            b"table-header-rows" | b"table-header-columns" if open => {
+                self.start_band(local == b"table-header-rows", None);
+                self.column_depth += 1;
             },
             b"table-column" => {
                 let start = self.column;
@@ -1682,7 +1682,7 @@ impl WorksheetHandler {
                     Kind::Body | Kind::Workbook | Kind::DdeLink | Kind::DdeCache => {},
                     Kind::Other => {
                         if namespace == NamespaceKind::Table {
-                            self.column_header(element, resolver, decoder, true);
+                            self.column_header(local.as_ref(), element, resolver, decoder, true);
                         } else {
                             self.object_link(element, resolver, decoder);
                         }
@@ -1936,7 +1936,7 @@ impl WorksheetHandler {
                     },
                     Kind::Other => {
                         if namespace == NamespaceKind::Table {
-                            self.column_header(element, resolver, decoder, false);
+                            self.column_header(local.as_ref(), element, resolver, decoder, false);
                         } else {
                             self.object_link(element, resolver, decoder);
                         }

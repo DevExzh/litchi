@@ -2,7 +2,7 @@
 
 use super::{Changes, Code, Error, Ods, Result, Target, Value, feature_write};
 use litchi_ods::advanced::sheet_features::{column_letters, layout::Bands};
-use std::ops::Range;
+use std::{fmt::Write as _, ops::Range};
 
 fn range(s: &str, rows: bool) -> Option<Range<u32>> {
     let (left, right) = s.split_once(':')?;
@@ -22,11 +22,12 @@ fn range(s: &str, rows: bool) -> Option<Range<u32>> {
     (!band.is_empty()).then_some(band)
 }
 
-fn label(band: &Range<u32>, rows: bool) -> String {
+fn label(out: &mut String, band: &Range<u32>, rows: bool) -> std::fmt::Result {
     if rows {
-        format!("{}:{}", band.start + 1, band.end)
+        write!(out, "{}:{}", band.start + 1, band.end)
     } else {
-        format!(
+        write!(
+            out,
             "{}:{}",
             column_letters(band.start),
             column_letters(band.end - 1)
@@ -35,11 +36,11 @@ fn label(band: &Range<u32>, rows: bool) -> String {
 }
 
 pub(super) fn value(bands: &Bands, rows: bool, groups: bool) -> Option<Value<'static>> {
-    let text = if groups {
+    let mut out = String::new();
+    if groups {
         if bands.groups.is_empty() {
             return None;
         }
-        let mut out = String::new();
         for (band, collapsed) in &bands.groups {
             if band.is_empty() {
                 return None;
@@ -47,16 +48,20 @@ pub(super) fn value(bands: &Bands, rows: bool, groups: bool) -> Option<Value<'st
             if !out.is_empty() {
                 out.push(',');
             }
-            out.push_str(&label(band, rows));
+            label(&mut out, band, rows).ok()?;
             if *collapsed {
                 out.push('!');
             }
         }
-        out
     } else {
-        label(bands.titles.as_ref().filter(|r| !r.is_empty())?, rows)
-    };
-    Some(Value::Text(text.into()))
+        label(
+            &mut out,
+            bands.titles.as_ref().filter(|r| !r.is_empty())?,
+            rows,
+        )
+        .ok()?;
+    }
+    Some(Value::Text(out.into()))
 }
 
 impl Changes<'_> {

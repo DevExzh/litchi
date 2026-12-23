@@ -18,20 +18,30 @@ pub(super) struct Cursor {
     open: Vec<(usize, bool, Option<usize>)>,
 }
 
+pub(super) fn collapsed(
+    tag: &BytesStart<'_>,
+    resolver: &NamespaceResolver,
+    decoder: Decoder,
+) -> bool {
+    !tag.attributes_raw().is_empty()
+        && matches!(
+            optional_attribute_resolved(
+                resolver,
+                decoder,
+                tag,
+                TABLE_NAMESPACE.as_bytes(),
+                b"display"
+            )
+            .ok()
+            .flatten()
+            .as_deref(),
+            Some("false" | "0")
+        )
+}
+
 impl WorksheetHandler {
-    pub(super) fn start_band(
-        &mut self,
-        tag: &BytesStart<'_>,
-        resolver: &NamespaceResolver,
-        decoder: Decoder,
-    ) {
-        let (rows, title) = match tag.local_name().as_ref() {
-            b"table-row-group" => (true, false),
-            b"table-column-group" => (false, false),
-            b"table-header-rows" => (true, true),
-            b"table-header-columns" => (false, true),
-            _ => return,
-        };
+    // Only groups carry a display flag. A title has no group index.
+    pub(super) fn start_band(&mut self, rows: bool, collapsed: Option<bool>) {
         let start = if rows { self.cursor.row } else { self.column };
         let Ok(start) = u32::try_from(start) else {
             return;
@@ -40,23 +50,7 @@ impl WorksheetHandler {
             return;
         };
         let axis = &mut sheet.axes.get_or_insert_with(Default::default)[usize::from(rows)];
-        let index = if title {
-            match &mut axis.bands.titles {
-                Some(range) if range.end == start => {},
-                None => axis.bands.titles = Some(start..start),
-                _ => axis.bands.titles = Some(u32::MAX..u32::MAX),
-            }
-            None
-        } else {
-            let display = optional_attribute_resolved(
-                resolver,
-                decoder,
-                tag,
-                TABLE_NAMESPACE.as_bytes(),
-                b"display",
-            )
-            .ok()
-            .flatten();
+        let index = if let Some(flag) = collapsed {
             axis.parents.push(
                 self.cursor
                     .open
@@ -64,11 +58,15 @@ impl WorksheetHandler {
                     .filter(|entry| entry.1 == rows)
                     .and_then(|entry| entry.2),
             );
-            axis.bands.groups.push((
-                start..start,
-                matches!(display.as_deref(), Some("false" | "0")),
-            ));
+            axis.bands.groups.push((start..start, flag));
             Some(axis.bands.groups.len() - 1)
+        } else {
+            match &mut axis.bands.titles {
+                Some(range) if range.end == start => {},
+                None => axis.bands.titles = Some(start..start),
+                _ => axis.bands.titles = Some(u32::MAX..u32::MAX),
+            }
+            None
         };
         self.cursor.open.push((self.stack.len(), rows, index));
     }
