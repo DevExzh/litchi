@@ -2135,7 +2135,12 @@ fn set_validation(
 // The auto-filter
 
 fn filter_range(key: &'static str, value: &str) -> Result<Rect> {
-    parse_rect(value).ok_or_else(|| invalid(key, "the range is not an A1 range"))
+    parse_rect(value)
+        .filter(|r| {
+            !value.contains(':')
+                || value.split_once(':').and_then(|(s, _)| parse_cell(s)) == Some((r.0, r.1))
+        })
+        .ok_or_else(|| invalid(key, "expected an ordered A1 filter range"))
 }
 
 fn add_autofilter(

@@ -34,3 +34,21 @@ fn filter_ranges_round_trip_without_rewriting_equal_ranges() {
         assert_eq!(cleared.query("autofilter").must().count(), 0);
     }
 }
+
+#[test]
+fn reversed_filter_endpoints_are_invalid() {
+    let file = litchi_ops::create(litchi_core::FileFormat::Ods).must();
+    let node = |r: &'static str| NewNode::wire("autofilter").prop(Key::wire("range"), r);
+    let held = file.add("/Sheet1", node("A1:B5")).must().file;
+    for range in ["B5:A1", "B1:A5", "A5:B1"] {
+        assert!(file.add("/Sheet1", node(range)).is_err());
+        assert!(
+            held.set("/Sheet1/autofilter", props! {Key::wire("range")=>range})
+                .is_err()
+        );
+    }
+    assert_eq!(
+        json(&held, "/Sheet1/autofilter")["format"]["range"],
+        "A1:B5"
+    );
+}
