@@ -7,11 +7,11 @@
 //! decides how it is generated. Writes encode canonically; setting changes
 //! keep every other byte of the payload.
 
+use litchi_iwa_codecs::text::hyperlink as hyperlink_codec;
 use litchi_iwa_common::wire::{
     patch_length_delimited_field, patch_nested_fixed64_field, patch_varint_field,
 };
 use litchi_iwa_common::{LimitKind, WireLimits};
-use litchi_iwa_protos::hyperlink_codec;
 use litchi_iwa_text::bookmark::{Name as BookmarkName, Settings as BookmarkSettings, Visibility};
 use litchi_iwa_text::date_time::{
     Format as DateTimeFormat, FormatterStyle, Instant, LocaleIdentifier,

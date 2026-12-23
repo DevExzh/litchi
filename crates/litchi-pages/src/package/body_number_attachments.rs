@@ -23,7 +23,7 @@ use super::body_storage_objects::{self as objects, Storage};
 use crate::header_footer::HeaderFooterSelector;
 use litchi_iwa_text_wire::number_attachment;
 
-const NUMBER_ATTACHMENT_MESSAGE_TYPE: u32 = 2_043;
+pub(super) const NUMBER_ATTACHMENT_MESSAGE_TYPE: u32 = 2_043;
 const OBJECT_REPLACEMENT: &str = "\u{fffc}";
 
 /// A finite resource charged by one body number attachment operation.

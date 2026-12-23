@@ -47,7 +47,7 @@ the same as in the Rust API (see [Reading files](guide/reading.md#paths-and-quer
 | `get FILE [PATH] [--depth N]` | Print the node at a path (default `/`) with N levels of children (default 1). |
 | `query FILE SELECTOR [--limit N] [--depth N]` | Print every node a selector matches. |
 | `view FILE [MODE \| --mode MODE]` | Print a view: `text` (default), `annotated`, `outline`, `stats` or `issues`. |
-| `set FILE PATH --prop K=V... [--find T] [--replace T]` | Set properties on a node, or on every match of a scoped selector. `--find`/`--replace` are find and replace. |
+| `set FILE PATH --prop K=V... [--find T] [--replace T]` | Set properties on a node, or on every match of a scoped selector. Use `--find` and `--replace` for literal replacements. The command also accepts the name `replace`. |
 | `add FILE PARENT (--type T \| --from PATH) [--prop K=V...] [--index N \| --after PATH \| --before PATH]` | Add an element, or a copy of the element at `--from`. `--at` is another name for `--index`. |
 | `remove FILE PATH [--prop K=V...]` | Remove a node. |
 | `move FILE PATH [--to PARENT] [--index N \| --after PATH \| --before PATH]` | Move a node. |
@@ -142,6 +142,24 @@ exits 9.
 
 `refresh` never reads the system clock: date and time fields change only
 when `--clock` gives a date (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]`).
+
+Use `litchi query FILE chart` to include embedded charts that `*` omits.
+For a binary PowerPoint chart such as `/slide[1]/chart[1]`, use `get` on
+`series[1]` below the chart to read its name, categories and values.
+On an unshared Microsoft Graph object, `set` can change existing plain
+`title`, `catTitle` and `axisTitle` labels, a linear value axis
+(`axisMin`, `axisMax`, `majorUnit`, `minorUnit`, `axisOrientation`),
+`gridlines`, `minorGridlines`, `varyColors` on a single series, and
+`gapWidth` and `overlap` on compatible bar and column charts. Set frame
+properties such as `name`, `alt` and `width` separately. Chart data,
+Excel and OOXML chart content, and encrypted chart edits are unsupported.
+
+**Refresh the preview after changing chart content.** PowerPoint can show
+the [cached OLE picture](https://learn.microsoft.com/en-us/windows/win32/com/object-states)
+until you open and save the embedded object in Microsoft Graph.
+LibreOffice Impress can also display and export the old picture.
+The CLI saves the edited workbook, reports a warning and exits 9.
+Read the chart again with `get` to check the stored settings.
 
 On the XLSX workbook root, `get` shows the theme and scheme names.
 Use `set` with `theme.font.major.latin`, `theme.font.minor.eastAsia`
@@ -240,6 +258,6 @@ output carries only results.
 | 6 | I/O | `file_not_found`, `file_locked`, `file_exists`, `file_required`, `io_error` |
 | 7 | Corrupt input | `corrupt_file`, `invalid_input` |
 | 8 | Protected | `document_protected` |
-| 9 | Partial | A `--best-effort` batch with failed items, or a `--unsupported warn` write that skipped properties |
+| 9 | Partial | A `--best-effort` batch with failed items, or a `--unsupported warn` write that skipped properties, or a saved PPT chart with a `stale_preview` warning |
 
 The codes are described in [Errors and limits](guide/errors-and-limits.md#codes).

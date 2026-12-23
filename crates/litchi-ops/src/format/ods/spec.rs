@@ -652,20 +652,10 @@ static TABLE_GAP: GapSpec = gap(
     FOLLOW_UP,
     "ODS database ranges are read by the leaf but not projected into unified table nodes yet",
 );
-static CHART_GAP: GapSpec = gap(
-    "chart",
-    FOLLOW_UP,
-    "ODS chart objects are read by the leaf but not projected into unified nodes yet",
-);
 static SERIES_GAP: GapSpec = gap(
     "series",
     FOLLOW_UP,
     "ODS chart series are not projected into unified nodes yet",
-);
-static AXIS_GAP: GapSpec = gap(
-    "axis",
-    FOLLOW_UP,
-    "ODS chart axes are not projected into unified nodes yet",
 );
 static PIVOT_GAP: GapSpec = gap(
     "pivottable",
@@ -734,9 +724,16 @@ static ELEMENTS: [ElementSpec<Kind>; 28] = [
     with_gap(&workbook::SPEC.elements[6], &TABLE_GAP),
     with_props(&workbook::SPEC.elements[7], NAMED_RANGE_PROPS),
     with_props(&workbook::SPEC.elements[8], COMMENT_PROPS),
-    with_gap(&workbook::SPEC.elements[9], &CHART_GAP),
+    with_props(&workbook::SPEC.elements[9], crate::format::odf_chart::CHART),
     with_gap(&workbook::SPEC.elements[10], &SERIES_GAP),
-    with_gap(&workbook::SPEC.elements[11], &AXIS_GAP),
+    ElementSpec {
+        identities: &["role"],
+        paths: &[
+            "/<sheet>/chart[N]/axis[@role=<role>]",
+            "/<sheet>/chart[N]/axis[N]",
+        ],
+        ..with_props(&workbook::SPEC.elements[11], crate::format::odf_chart::AXIS)
+    },
     with_gap(&workbook::SPEC.elements[12], &PIVOT_GAP),
     with_gap(&workbook::SPEC.elements[13], &SLICER_GAP),
     with_gap(&workbook::SPEC.elements[14], &SPARKLINE_GAP),
@@ -818,6 +815,8 @@ check_format_spec!(SPEC);
 /// features included).
 pub(crate) const SETTABLE: &[&str] = &[
     "workbook",
+    "chart",
+    "axis",
     "cell",
     "range",
     "row",

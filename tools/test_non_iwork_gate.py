@@ -24,6 +24,7 @@ FIXTURE_IWORK_PACKAGES = frozenset(
     {
         "litchi-iwa-archive",
         "litchi-iwa-cache",
+        "litchi-iwa-codecs",
         "litchi-iwa-common",
         "litchi-iwa-core",
         "litchi-iwa-detect",
@@ -46,6 +47,7 @@ FIXTURE_EXCLUDED_PACKAGES = frozenset(
     {
         "litchi-iwa-archive",
         "litchi-iwa-cache",
+        "litchi-iwa-codecs",
         "litchi-iwa-common",
         "litchi-iwa-core",
         "litchi-iwa-detect",
@@ -139,6 +141,7 @@ FIXTURE_WORKSPACE_PACKAGES = frozenset(
         "litchi-imgconv",
         "litchi-iwa-archive",
         "litchi-iwa-cache",
+        "litchi-iwa-codecs",
         "litchi-iwa-common",
         "litchi-iwa-core",
         "litchi-iwa-detect",
@@ -503,8 +506,8 @@ class NonIworkGateTests(unittest.TestCase):
     def test_exact_package_partition_and_feature_closure(self) -> None:
         self.assertEqual(self.plan.packages.keys(), FIXTURE_WORKSPACE_PACKAGES)
         self.assertNotIn("litchi-bench", self.plan.packages)
-        self.assertEqual(len(self.plan.packages), 71)
-        self.assertEqual(len(self.plan.iwork_packages), 18)
+        self.assertEqual(len(self.plan.packages), 72)
+        self.assertEqual(len(self.plan.iwork_packages), 19)
         self.assertEqual(self.plan.iwork_packages, FIXTURE_IWORK_PACKAGES)
         self.assertEqual(len(self.plan.unsafe_facade_dependents), 1)
         self.assertEqual(self.plan.unsafe_facade_dependents, {"litchi-py"})
@@ -515,7 +518,7 @@ class NonIworkGateTests(unittest.TestCase):
             self.plan.facade_forbidden_packages,
             self.plan.excluded_packages - {"litchi-cli", "litchi-ops"},
         )
-        self.assertEqual(len(self.plan.excluded_packages), 21)
+        self.assertEqual(len(self.plan.excluded_packages), 22)
         self.assertEqual(self.plan.excluded_packages, FIXTURE_EXCLUDED_PACKAGES)
         self.assertEqual(len(self.plan.bulk_packages), 49)
         self.assertEqual(self.plan.bulk_packages, FIXTURE_BULK_PACKAGES)
@@ -3178,17 +3181,17 @@ class NonIworkGateTests(unittest.TestCase):
             return _FakeCapture(argv, 0, tree_output(argv), "")
 
         with mock.patch.object(gate, "_run_capped_capture", side_effect=fake_capture):
-            self.assertEqual(gate.verify_iwork_lane_trees("cargo", self.plan), (20, 5))
+            self.assertEqual(gate.verify_iwork_lane_trees("cargo", self.plan), (21, 5))
         self.assertEqual(calls[0], ["protoc", "--version"])
         trees = calls[1:]
-        self.assertEqual(len(trees), 25)
+        self.assertEqual(len(trees), 26)
         self.assertEqual(
-            [argv[2:4] for argv in trees[:20]],
+            [argv[2:4] for argv in trees[:21]],
             [["--package", name] for name in sorted(gate._lane_root_packages(self.plan, "iwork"))],
         )
-        self.assertTrue(all("--all-features" in argv for argv in trees[:21]))
+        self.assertTrue(all("--all-features" in argv for argv in trees[:22]))
         self.assertEqual(
-            [argv[argv.index("--features") + 1] for argv in trees[21:]],
+            [argv[argv.index("--features") + 1] for argv in trees[22:]],
             ["iwork", "keynote", "numbers", "pages"],
         )
         self.assertTrue(all(argv[argv.index("--target") + 1] == "all" for argv in trees))
@@ -3240,7 +3243,7 @@ class NonIworkGateTests(unittest.TestCase):
         )
         with (
             mock.patch.object(gate, "_cargo_metadata", return_value=metadata_fixture()),
-            mock.patch.object(gate, "verify_iwork_lane_trees", return_value=(20, 5)) as iwork,
+            mock.patch.object(gate, "verify_iwork_lane_trees", return_value=(21, 5)) as iwork,
             mock.patch.object(gate, "verify_dependency_trees") as non_iwork,
             mock.patch("builtins.print"),
         ):

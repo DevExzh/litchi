@@ -29,8 +29,8 @@ pub struct Applied {
     /// The properties this item skipped under [`Unsupported::Warn`], in the
     /// order they were refused: each is the `unsupported_property` error
     /// that refused it, naming the property and, where one exists, a
-    /// suggestion. Empty (and unallocated) under [`Unsupported::Refuse`];
-    /// boxed so a result stays four words.
+    /// suggestion. A changed PPT Graph object also reports that its cached
+    /// slide preview needs refreshing, under either policy.
     pub warnings: Box<[Error]>,
     /// A `find=` set's match count plus one; zero for any other command.
     /// Packed beside `changed` so a result stays four words.

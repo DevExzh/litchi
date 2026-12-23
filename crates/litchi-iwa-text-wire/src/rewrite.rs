@@ -1,5 +1,13 @@
 //! Bounded, byte-preserving mutation of native TSWP text storage.
 
+mod index;
+mod matches;
+
+use index::index_table;
+
+use matches::{Offsets, decode_text_plan, validate_normalized_source};
+pub use matches::{prepare_storage_text_matches, rewrite_storage_text_matches};
+
 use std::{borrow::Cow, mem::size_of, ops::Range};
 
 #[cfg(test)]
@@ -299,6 +307,7 @@ impl ValidatedStorage {
 /// A successfully rewritten storage payload and its exact reference delta.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorageRewrite {
+    styles_only: bool,
     bytes: Vec<u8>,
     before_utf16_len: usize,
     after_utf16_len: usize,
@@ -487,6 +496,7 @@ impl StorageRewritePrepareReport {
 pub struct PreparedStorageRewrite<'source, 'replacement> {
     source: &'source [u8],
     range: Range<usize>,
+    offsets: Offsets<'replacement>,
     replacement: &'replacement str,
     text: TextPlan,
     root: RootPlan,
@@ -630,6 +640,12 @@ impl StorageRewrite {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum RewriteError {
+    /// The replacement would remove or cross an object boundary.
+    #[error("the match would change a protected {0}")]
+    ProtectedObject(&'static str),
+    /// A text match touches a smart field, such as a hyperlink.
+    #[error("cannot replace text in a smart field")]
+    SmartField,
     /// A retained limit was zero, too small for the schema, or above its hard ceiling.
     #[error(
         "invalid text rewrite limit {field}: {value}, expected a supported value up to {maximum}"
@@ -1126,95 +1142,6 @@ fn enforce_limit(resource: &'static str, observed: usize, limit: usize) -> Rewri
         });
     }
     Ok(())
-}
-
-fn decode_text_plan(
-    source: &[u8],
-    range: &Range<usize>,
-    replacement: &str,
-    preflight: TextPreflight,
-    limits: RewriteLimits,
-) -> RewriteResult<TextPlan> {
-    let element_memory = checked_mul(
-        preflight.fragments,
-        size_of::<&str>(),
-        "Buffa fragment metadata",
-    )?;
-    let options =
-        text_storage_codec::DecodeOptions::new(limits.max_message_bytes(), 0, element_memory, 1);
-    let projection_source = text_projection_source(source, preflight.has_groups, limits)?;
-    let view = text_storage_codec::decode_storage_text(projection_source.as_ref(), options)
-        .map_err(|error| RewriteError::Projection(error.to_string()))?;
-    if view.len() != preflight.fragments {
-        return Err(invalid_owned(format!(
-            "Buffa returned {} fragments after raw preflight counted {}",
-            view.len(),
-            preflight.fragments
-        )));
-    }
-    let (before_utf16_len, observed_text_bytes) =
-        text_lengths(view.fragments(), limits.max_text_bytes())?;
-    if observed_text_bytes != preflight.text_bytes {
-        return Err(invalid("Buffa text length disagrees with raw preflight"));
-    }
-    if before_utf16_len != preflight.utf16_len {
-        return Err(invalid("Buffa UTF-16 length disagrees with raw preflight"));
-    }
-    if range.start > range.end {
-        return Err(RewriteError::ReversedRange {
-            start: range.start,
-            end: range.end,
-        });
-    }
-    if range.end > before_utf16_len {
-        return Err(RewriteError::RangeOutOfBounds {
-            index: range.end,
-            length: before_utf16_len,
-        });
-    }
-    let start_byte = utf16_to_utf8(view.fragments(), range.start)?;
-    let end_byte = utf16_to_utf8(view.fragments(), range.end)?;
-    let replacement_units = replacement.encode_utf16().count();
-    let removed_units = range
-        .end
-        .checked_sub(range.start)
-        .ok_or_else(|| arithmetic("removed UTF-16 length"))?;
-    let after_utf16_len = before_utf16_len
-        .checked_sub(removed_units)
-        .and_then(|length| length.checked_add(replacement_units))
-        .ok_or_else(|| arithmetic("rewritten UTF-16 length"))?;
-    let _after_u32 = u32::try_from(after_utf16_len)
-        .map_err(|_error| arithmetic("rewritten UTF-16 u32 length"))?;
-    let removed_bytes = end_byte
-        .checked_sub(start_byte)
-        .ok_or_else(|| arithmetic("removed UTF-8 bytes"))?;
-    let result_bytes = preflight
-        .text_bytes
-        .checked_sub(removed_bytes)
-        .and_then(|length| length.checked_add(replacement.len()))
-        .ok_or_else(|| arithmetic("rewritten UTF-8 length"))?;
-    enforce_limit("text bytes", result_bytes, limits.max_text_bytes())?;
-    let no_op = selected_text_equals(
-        view.fragments(),
-        start_byte,
-        end_byte,
-        replacement.as_bytes(),
-    );
-    let anchor_fragment = if no_op {
-        None
-    } else {
-        insertion_anchor(view.fragments(), start_byte, preflight.fragments)
-    };
-    Ok(TextPlan {
-        before_utf16_len,
-        after_utf16_len,
-        start_byte,
-        end_byte,
-        replacement_units,
-        result_bytes,
-        anchor_fragment,
-        no_op,
-    })
 }
 
 fn text_lengths<'source>(
@@ -1821,6 +1748,7 @@ fn validate_and_plan_root(
     replacement: &str,
     behavior: RewriteBehavior,
     limits: RewriteLimits,
+    offsets: Offsets<'_>,
 ) -> RewriteResult<RootPlan> {
     let mut counters = Counters::default();
     counters.enter_message(source.len(), 1, limits)?;
@@ -1878,6 +1806,7 @@ fn validate_and_plan_root(
                     skip_table_mutation,
                     &mut counters,
                     limits,
+                    offsets,
                 )?;
                 generated_fields = checked_add(
                     generated_fields,
@@ -2071,6 +2000,7 @@ fn validate_and_plan_table(
     no_op: bool,
     counters: &mut Counters,
     limits: RewriteLimits,
+    offsets: Offsets<'_>,
 ) -> RewriteResult<TablePlan> {
     validate_table_tree(table, policy, text_len, counters, limits)?;
     if no_op {
@@ -2082,12 +2012,29 @@ fn validate_and_plan_table(
         });
     }
     if policy == TablePolicy::NormalizeObject {
-        validate_normalized_source(table, limits)?;
+        validate_normalized_source(
+            table,
+            limits,
+            range.start,
+            if storage_field == 11 {
+                offsets.remaining
+            } else {
+                &[]
+            },
+        )?;
     }
     if policy == TablePolicy::Overlapping {
-        plan_overlapping_table(table, range, replacement_units, limits)
+        plan_overlapping_table(table, range, replacement_units, limits, offsets)
     } else {
-        plan_index_table(table, policy, range, replacement_units, limits)
+        index_table(
+            table,
+            policy,
+            range,
+            replacement_units,
+            limits,
+            offsets,
+            None,
+        )
     }
     .map_err(|error| add_table_context(error, storage_field))
 }
@@ -2128,10 +2075,22 @@ fn validate_table_tree(
 
 fn add_table_context(source_error: RewriteError, field: u32) -> RewriteError {
     match source_error {
+        RewriteError::ProtectedObject(_) => RewriteError::ProtectedObject(match field {
+            11 => "smart field",
+            15 => "bookmark",
+            18 => "ruby annotation",
+            21 => "tracked insertion",
+            22 => "tracked deletion",
+            23 | 25 => "comment or highlight",
+            26 => "pencil annotation",
+            27 => "horizontal text group",
+            _ => "inline object",
+        }),
         RewriteError::InvalidFormat(message) => {
             invalid_owned(format!("storage table field {field}: {message}"))
         },
-        unchanged @ (RewriteError::InvalidLimit { .. }
+        unchanged @ (RewriteError::SmartField
+        | RewriteError::InvalidLimit { .. }
         | RewriteError::LimitExceeded { .. }
         | RewriteError::ReversedRange { .. }
         | RewriteError::RangeOutOfBounds { .. }
@@ -2174,219 +2133,12 @@ fn validate_native_range(start: u32, length: u32, text_len: usize) -> RewriteRes
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy)]
-struct Normalization {
-    keep_from_ordinal: usize,
-    force_zero_ordinal: Option<usize>,
-    insert_sentinel: bool,
-}
-
-fn plan_index_table(
-    table: &[u8],
-    policy: TablePolicy,
-    range: &Range<usize>,
-    replacement_units: usize,
-    limits: RewriteLimits,
-) -> RewriteResult<TablePlan> {
-    let kind = policy
-        .entry_kind()
-        .ok_or_else(|| invalid("index table has no entry kind"))?;
-    let normalization_option = if policy == TablePolicy::NormalizeObject {
-        find_normalization(
-            table,
-            kind,
-            range,
-            replacement_units,
-            policy.retain_start(),
-            limits,
-        )?
-    } else {
-        Some(Normalization {
-            keep_from_ordinal: 0,
-            force_zero_ordinal: None,
-            insert_sentinel: false,
-        })
-    };
-    let Some(normalization) = normalization_option else {
-        return Ok(TablePlan {
-            keep: false,
-            changed: true,
-            output_len: 0,
-            generated_entries: 0,
-        });
-    };
-    let mut output_len = 0usize;
-    let mut retained_entries = 0usize;
-    let mut source_entries = 0usize;
-    let mut unknown_table_fields = 0usize;
-    let mut changed = normalization.keep_from_ordinal != 0 || normalization.insert_sentinel;
-    let mut previous_adjusted = None;
-    let mut ordinal = 0usize;
-    let mut fields = RawFields::new(table, limits)?;
-    while let Some(field) = fields.next()? {
-        if field.number() != TABLE_ENTRY_FIELD {
-            output_len = checked_add(output_len, field.raw().len(), "table unknown fields")?;
-            unknown_table_fields =
-                checked_add(unknown_table_fields, 1, "unknown table field count")?;
-            continue;
-        }
-        source_entries = checked_add(source_entries, 1, "source table entries")?;
-        let entry = field.canonical_payload(2, "TSWP table entry")?;
-        let inspected = inspect_index_entry(entry, kind, limits)?;
-        let adjusted = adjust_index(
-            inspected.index,
-            range,
-            replacement_units,
-            policy.retain_start(),
-        )?;
-        let deduplicated = adjusted.is_some_and(|value| previous_adjusted == Some(value));
-        if let Some(value) = adjusted
-            && !deduplicated
-        {
-            previous_adjusted = Some(value);
-        }
-        let include =
-            adjusted.is_some() && !deduplicated && ordinal >= normalization.keep_from_ordinal;
-        if include {
-            if normalization.insert_sentinel && ordinal == normalization.keep_from_ordinal {
-                output_len = checked_add(output_len, 4, "normalized sentinel entry")?;
-                retained_entries = checked_add(retained_entries, 1, "retained sentinel")?;
-            }
-            let adjusted_index =
-                adjusted.ok_or_else(|| invalid("included index entry was dropped"))?;
-            let final_index = if normalization.force_zero_ordinal == Some(ordinal) {
-                0
-            } else {
-                adjusted_index
-            };
-            let encoded_entry_len = if final_index == inspected.index {
-                field.raw().len()
-            } else {
-                let payload_len = rewritten_varint_message_len(
-                    entry.len(),
-                    inspected.index_field,
-                    u64::from(final_index),
-                )?;
-                encoded_length_delimited_len(TABLE_ENTRY_FIELD, payload_len)?
-            };
-            output_len = checked_add(output_len, encoded_entry_len, "rewritten table entry")?;
-            retained_entries = checked_add(retained_entries, 1, "retained table entries")?;
-            changed |= final_index != inspected.index;
-        } else {
-            changed = true;
-        }
-        ordinal = checked_add(ordinal, 1, "table entry ordinal")?;
-    }
-    let removed_final_known_entry =
-        source_entries != 0 && retained_entries == 0 && unknown_table_fields == 0;
-    let keep = !(policy == TablePolicy::DropEmptyObject && removed_final_known_entry);
-    if !keep {
-        changed = true;
-        output_len = 0;
-    }
-    Ok(TablePlan {
-        keep,
-        changed,
-        output_len,
-        generated_entries: usize::from(normalization.insert_sentinel && keep),
-    })
-}
-
-fn find_normalization(
-    table: &[u8],
-    kind: EntryKind,
-    range: &Range<usize>,
-    replacement_units: usize,
-    retain_start: bool,
-    limits: RewriteLimits,
-) -> RewriteResult<Option<Normalization>> {
-    let mut previous_adjusted = None;
-    let mut previous_retained_ordinal = None;
-    let mut ordinal = 0usize;
-    let mut fields = RawFields::new(table, limits)?;
-    while let Some(field) = fields.next()? {
-        if field.number() != TABLE_ENTRY_FIELD {
-            continue;
-        }
-        let entry = inspect_index_entry(
-            field.canonical_payload(2, "TSWP table entry")?,
-            kind,
-            limits,
-        )?;
-        let adjusted = adjust_index(entry.index, range, replacement_units, retain_start)?;
-        let retained = adjusted.is_some_and(|value| previous_adjusted != Some(value));
-        if retained {
-            let adjusted_index =
-                adjusted.ok_or_else(|| invalid("retained normalization entry missing"))?;
-            if entry.object.is_some() {
-                return Ok(Some(match previous_retained_ordinal {
-                    Some(previous) => Normalization {
-                        keep_from_ordinal: previous,
-                        force_zero_ordinal: Some(previous),
-                        insert_sentinel: false,
-                    },
-                    None => Normalization {
-                        keep_from_ordinal: ordinal,
-                        force_zero_ordinal: None,
-                        insert_sentinel: adjusted_index != 0,
-                    },
-                }));
-            }
-            previous_adjusted = Some(adjusted_index);
-            previous_retained_ordinal = Some(ordinal);
-        }
-        ordinal = checked_add(ordinal, 1, "normalization entry ordinal")?;
-    }
-    Ok(None)
-}
-
-fn validate_normalized_source(table: &[u8], limits: RewriteLimits) -> RewriteResult<()> {
-    let mut ordinal = 0usize;
-    let mut first_index = None;
-    let mut first_has_object = false;
-    let mut first_object_ordinal = None;
-    let mut fields = RawFields::new(table, limits)?;
-    while let Some(field) = fields.next()? {
-        if field.number() != TABLE_ENTRY_FIELD {
-            continue;
-        }
-        let entry = inspect_index_entry(
-            field.canonical_payload(2, "ranged object table entry")?,
-            EntryKind::Object,
-            limits,
-        )?;
-        if ordinal == 0 {
-            first_index = Some(entry.index);
-            first_has_object = entry.object.is_some();
-        }
-        if first_object_ordinal.is_none() && entry.object.is_some() {
-            first_object_ordinal = Some(ordinal);
-        }
-        ordinal = checked_add(ordinal, 1, "ranged object entry ordinal")?;
-    }
-    let Some(required_first_object_ordinal) = first_object_ordinal else {
-        return Err(invalid(
-            "ranged object table has no object-bearing entry and cannot be safely rewritten",
-        ));
-    };
-    let normalized = match required_first_object_ordinal {
-        0 => first_has_object && first_index == Some(0),
-        1 => !first_has_object && first_index == Some(0),
-        _ => false,
-    };
-    if !normalized {
-        return Err(invalid(
-            "ranged object table is not normalized; refusing global normalization",
-        ));
-    }
-    Ok(())
-}
-
 fn plan_overlapping_table(
     table: &[u8],
     range: &Range<usize>,
     replacement_units: usize,
     limits: RewriteLimits,
+    mut offsets: Offsets<'_>,
 ) -> RewriteResult<TablePlan> {
     let mut output_len = 0usize;
     let mut retained_entries = 0usize;
@@ -2399,7 +2151,7 @@ fn plan_overlapping_table(
         }
         let entry = field.canonical_payload(2, "overlapping table entry")?;
         let inspected = inspect_overlapping_entry(entry, limits)?;
-        match adjust_native_range(inspected.start, inspected.length, range, replacement_units)? {
+        match offsets.annotation(inspected.start, inspected.length, range, replacement_units)? {
             None => changed = true,
             Some(start) => {
                 let encoded_entry_len = if start == inspected.start {
@@ -2554,17 +2306,7 @@ pub fn rewrite_storage_text_with_behavior(
     behavior: RewriteBehavior,
     limits: RewriteLimits,
 ) -> RewriteResult<StorageRewrite> {
-    let prepared =
-        prepare_storage_text_rewrite_with_behavior(source, range, replacement, behavior, limits)?;
-    let requirements = prepared.execution_requirements();
-    prepared.execute(StorageRewriteExecutionLimits {
-        max_output_bytes: requirements.output_bytes,
-        max_retained_elements: requirements.retained_elements,
-        max_retained_bytes: requirements.retained_bytes,
-        max_peak_scratch_bytes: requirements.peak_scratch_bytes,
-        max_allocations: requirements.allocations,
-        max_work: requirements.work,
-    })
+    rewrite_storage_text_matches(source, range, replacement, behavior, limits, &[])
 }
 
 /// Strictly plan one storage-text rewrite without allocating candidate output.
@@ -2580,44 +2322,7 @@ pub fn prepare_storage_text_rewrite_with_behavior<'source, 'replacement>(
     behavior: RewriteBehavior,
     limits: RewriteLimits,
 ) -> RewriteResult<PreparedStorageRewrite<'source, 'replacement>> {
-    let text_preflight = preflight_root_text(source, limits)?;
-    let text = decode_text_plan(source, &range, replacement, text_preflight, limits)?;
-    let root = validate_and_plan_root(source, &range, text, replacement, behavior, limits)?;
-    let prepare_work =
-        preflight_source_work(source.len(), text_preflight, root.tree_bytes, limits)?;
-    let work = preflight_rewrite_work(
-        source.len(),
-        text_preflight,
-        text,
-        replacement,
-        &root,
-        prepare_work,
-        limits,
-    )?;
-    let prepare_report = StorageRewritePrepareReport {
-        input_bytes: source.len(),
-        output_bytes: root.output_len,
-        fields: root.fields,
-        work: prepare_work,
-        max_depth: root.max_depth,
-        table_entries: root.table_entries,
-        references: root.reference_occurrences,
-        text_bytes: text_preflight.text_bytes,
-        text_units: text_preflight.utf16_len,
-        fragments: text_preflight.fragments,
-        has_unknown_wire_fields: root.has_unknown_wire_fields,
-    };
-    let requirements = storage_execution_requirements(&root, work)?;
-    Ok(PreparedStorageRewrite {
-        source,
-        range,
-        replacement,
-        text,
-        root,
-        limits,
-        prepare_report,
-        requirements,
-    })
+    prepare_storage_text_matches(source, range, replacement, behavior, limits, &[])
 }
 
 fn execute_prepared_storage_rewrite(
@@ -2626,6 +2331,7 @@ fn execute_prepared_storage_rewrite(
     let PreparedStorageRewrite {
         source,
         range,
+        offsets,
         replacement,
         text,
         root,
@@ -2643,6 +2349,7 @@ fn execute_prepared_storage_rewrite(
         root.output_len,
         root.skip_table_mutation,
         limits,
+        offsets,
     )?;
     let references_after =
         collect_reference_occurrences(&bytes, root.reference_occurrences, limits)?;
@@ -2675,7 +2382,14 @@ fn execute_prepared_storage_rewrite(
         &unique_references_after,
         requirements.work,
     )?;
+    let not_style = |reference: &&RemovedObjectReference| reference.storage_field_number != 8;
+    let styles_only = !offsets.remaining.is_empty()
+        && references_before
+            .iter()
+            .filter(not_style)
+            .eq(references_after.iter().filter(not_style));
     Ok(StorageRewrite {
+        styles_only,
         bytes,
         before_utf16_len: text.before_utf16_len,
         after_utf16_len: text.after_utf16_len,
@@ -2709,7 +2423,7 @@ pub fn validate_storage(source: &[u8], limits: RewriteLimits) -> RewriteResult<S
     let validation_work =
         preflight_validation_work(source.len(), text_preflight, &counters, limits)?;
     let empty_range = Range { start: 0, end: 0 };
-    let text = decode_text_plan(source, &empty_range, "", text_preflight, limits)?;
+    let (text, _) = decode_text_plan(source, &empty_range, "", text_preflight, limits, &[])?;
     Ok(StorageValidation {
         storage_kind: text_preflight.storage_kind,
         utf8_len: text_preflight.text_bytes,
@@ -3126,6 +2840,7 @@ fn rewrite_root(
     output_len: usize,
     skip_table_mutation: bool,
     limits: RewriteLimits,
+    offsets: Offsets<'_>,
 ) -> RewriteResult<Vec<u8>> {
     let mut output = Vec::new();
     output
@@ -3163,9 +2878,17 @@ fn rewrite_root(
                     continue;
                 }
                 let plan = if policy == TablePolicy::Overlapping {
-                    plan_overlapping_table(table, range, text.replacement_units, limits)?
+                    plan_overlapping_table(table, range, text.replacement_units, limits, offsets)?
                 } else {
-                    plan_index_table(table, policy, range, text.replacement_units, limits)?
+                    index_table(
+                        table,
+                        policy,
+                        range,
+                        text.replacement_units,
+                        limits,
+                        offsets,
+                        None,
+                    )?
                 };
                 if !plan.keep {
                     continue;
@@ -3182,15 +2905,17 @@ fn rewrite_root(
                         range,
                         text.replacement_units,
                         limits,
+                        offsets,
                     )?;
                 } else {
-                    write_index_table(
-                        &mut output,
+                    index_table(
                         table,
                         policy,
                         range,
                         text.replacement_units,
                         limits,
+                        offsets,
+                        Some(&mut output),
                     )?;
                 }
             },
@@ -3262,90 +2987,13 @@ fn write_length_delimited_header(
     Ok(())
 }
 
-fn write_index_table(
-    output: &mut Vec<u8>,
-    table: &[u8],
-    policy: TablePolicy,
-    range: &Range<usize>,
-    replacement_units: usize,
-    limits: RewriteLimits,
-) -> RewriteResult<()> {
-    let kind = policy
-        .entry_kind()
-        .ok_or_else(|| invalid("index table has no entry kind"))?;
-    let normalization = if policy == TablePolicy::NormalizeObject {
-        find_normalization(
-            table,
-            kind,
-            range,
-            replacement_units,
-            policy.retain_start(),
-            limits,
-        )?
-        .ok_or_else(|| invalid("removed normalized table reached writer"))?
-    } else {
-        Normalization {
-            keep_from_ordinal: 0,
-            force_zero_ordinal: None,
-            insert_sentinel: false,
-        }
-    };
-    let mut previous_adjusted = None;
-    let mut ordinal = 0usize;
-    let mut fields = RawFields::new(table, limits)?;
-    while let Some(field) = fields.next()? {
-        if field.number() != TABLE_ENTRY_FIELD {
-            output.extend_from_slice(field.raw());
-            continue;
-        }
-        let entry = field.canonical_payload(2, "TSWP table entry")?;
-        let inspected = inspect_index_entry(entry, kind, limits)?;
-        let adjusted = adjust_index(
-            inspected.index,
-            range,
-            replacement_units,
-            policy.retain_start(),
-        )?;
-        let deduplicated = adjusted.is_some_and(|value| previous_adjusted == Some(value));
-        if let Some(value) = adjusted
-            && !deduplicated
-        {
-            previous_adjusted = Some(value);
-        }
-        if adjusted.is_some() && !deduplicated && ordinal >= normalization.keep_from_ordinal {
-            if normalization.insert_sentinel && ordinal == normalization.keep_from_ordinal {
-                output.extend_from_slice(&[0x0a, 0x02, 0x08, 0x00]);
-            }
-            let adjusted_index =
-                adjusted.ok_or_else(|| invalid("included index entry was dropped"))?;
-            let final_index = if normalization.force_zero_ordinal == Some(ordinal) {
-                0
-            } else {
-                adjusted_index
-            };
-            if final_index == inspected.index {
-                output.extend_from_slice(field.raw());
-            } else {
-                let payload_len = rewritten_varint_message_len(
-                    entry.len(),
-                    inspected.index_field,
-                    u64::from(final_index),
-                )?;
-                write_length_delimited_header(output, TABLE_ENTRY_FIELD, payload_len)?;
-                write_varint_message(output, entry, inspected.index_field, u64::from(final_index))?;
-            }
-        }
-        ordinal = checked_add(ordinal, 1, "table entry ordinal")?;
-    }
-    Ok(())
-}
-
 fn write_overlapping_table(
     output: &mut Vec<u8>,
     table: &[u8],
     replacement: &Range<usize>,
     replacement_units: usize,
     limits: RewriteLimits,
+    mut offsets: Offsets<'_>,
 ) -> RewriteResult<()> {
     let mut fields = RawFields::new(table, limits)?;
     while let Some(field) = fields.next()? {
@@ -3355,7 +3003,7 @@ fn write_overlapping_table(
         }
         let entry = field.canonical_payload(2, "overlapping table entry")?;
         let inspected = inspect_overlapping_entry(entry, limits)?;
-        let Some(start) = adjust_native_range(
+        let Some(start) = offsets.annotation(
             inspected.start,
             inspected.length,
             replacement,
@@ -3838,6 +3486,8 @@ mod tests {
         ));
         source
     }
+
+    mod matches;
 
     /// The boundaries admit a combined splice exactly where one splice
     /// publishes what the splices publish one at a time.

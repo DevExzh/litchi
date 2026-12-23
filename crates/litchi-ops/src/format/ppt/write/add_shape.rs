@@ -32,7 +32,7 @@ pub(super) fn add_shape(
         Kind::Shape
     };
     let mut preset = None;
-    let (values, style) = if connector {
+    let (values, style, language) = if connector {
         let mut rest = Props::new();
         for (key, value) in node.props().iter() {
             if key.eq_ignore_ascii_case("shape") {
@@ -53,6 +53,7 @@ pub(super) fn add_shape(
         (
             admit_shape_props(&rest, element, limits)?,
             Default::default(),
+            None,
         )
     } else {
         for (key, _) in node.props().iter() {
@@ -60,16 +61,17 @@ pub(super) fn add_shape(
                 .lookup(key.as_str())
                 .is_some_and(|(index, _)| spec::SHAPE_CAPABILITY_PROPS[index].access.add)
             {
-                return Err(Error::new(
-                    Code::UnsupportedProperty,
-                    "this property cannot be set on a new PPT shape",
-                )
-                .with_format(FileFormat::Ppt)
-                .with_property_wire(key.as_str().to_owned()));
+                return Err(super::text::property_error(
+                    key.as_str(),
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        "this property cannot be set on a new PPT shape",
+                    ),
+                ));
             }
         }
-        let (props, style) = elements::body_values(file, &[], node.props(), limits)?;
-        (admit_shape_props(&props, element, limits)?, style)
+        let (props, style, language) = elements::body_values(file, &[], node.props(), limits)?;
+        (admit_shape_props(&props, element, limits)?, style, language)
     };
     bound(
         LimitKind::StagedBytes,
@@ -131,6 +133,9 @@ pub(super) fn add_shape(
         }
         if style != Default::default() {
             edit.set_text_style(target, None, 0..units, &style)?;
+        }
+        if let Some(language) = language {
+            edit.set_text_language(target, 0..units, language)?;
         }
         if let Some(position) = order {
             edit.set_shape_order(target, position)?;

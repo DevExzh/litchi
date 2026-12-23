@@ -1633,7 +1633,7 @@ PAGES_TABLE_APPEARANCE_WIRE_TYPES = frozenset(
     }
 )
 PAGES_TABLE_APPEARANCE_PROTO_ORIGINS = frozenset(
-    {"buffa", "prost", "prost_types", "tst", "tsp", "tswp", "litchi_iwa_protos"}
+    {"buffa", "prost", "prost_types", "tst", "tsp", "tswp", "litchi_iwa_codecs", "litchi_iwa_protos"}
 )
 PAGES_TABLE_APPEARANCE_CODEC_SOURCE = Path(
     "crates/litchi-iwa-protos/src/table_appearance_codec.rs"
@@ -1959,7 +1959,7 @@ PAGES_TABLE_HIDDEN_AXES_WIRE_TYPES = frozenset(
     }
 )
 PAGES_TABLE_HIDDEN_AXES_PROTO_ORIGINS = frozenset(
-    {"buffa", "prost", "prost_types", "litchi_iwa_protos", "tsp", "tst", "tsd", "tswp"}
+    {"buffa", "prost", "prost_types", "litchi_iwa_codecs", "litchi_iwa_protos", "tsp", "tst", "tsd", "tswp"}
 )
 PAGES_TABLE_HIDDEN_AXES_CODEC_SOURCE = Path(
     "crates/litchi-iwa-protos/src/pages_hidden_state_codec.rs"
@@ -7628,7 +7628,7 @@ IWA_PAGES_BODY_TABLE_DELETION_PUBLIC_PHYSICAL = re.compile(
     r"PhysicalSource|Document|Body|Show|Slide|Sheet|TableModelArchive|"
     r"TableInfoArchive|FormulaArchive|AstNodeArchive|AstNodeType|"
     r"WireView|WireLimits|DecodeOptions|RawMessage|"
-    r"litchi_iwa_(?:archive|core|protos)|prost|prost_types|buffa|"
+    r"litchi_iwa_(?:archive|codecs|core|protos)|prost|prost_types|buffa|"
     r"(?:[A-Za-z_][A-Za-z0-9_]*Generated|[A-Za-z_][A-Za-z0-9_]*ArchiveView)"
     r")(?![A-Za-z0-9_])"
 )

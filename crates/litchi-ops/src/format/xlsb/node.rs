@@ -1739,13 +1739,7 @@ fn format_value(format: &StyleFormat, key: CellKey) -> Option<Value<'_>> {
         CellKey::NumFmtId => Some(Value::Int(style.xf.num_fmt_id.into())),
         CellKey::FontSize => font.map(|font| points(font.size)),
         CellKey::FontName => font.map(|font| Value::Text(Cow::Owned(font.name.clone()))),
-        CellKey::Fill => {
-            let fill = style.fill.as_ref()?;
-            (fill.pattern_type == 1)
-                .then_some(fill.fg_color)
-                .flatten()
-                .map(argb_color)
-        },
+        CellKey::Fill => style.fill.as_ref()?.fg_color.map(argb_color),
         CellKey::BorderLeft => side_line(border?.left.as_ref()),
         CellKey::BorderLeftColor => side_color(border?.left.as_ref()),
         CellKey::BorderRight => side_line(border?.right.as_ref()),

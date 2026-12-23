@@ -57,7 +57,7 @@ impl<'f> Node<'f> {
     }
 
     /// The node's children, every kind.
-    #[cfg(feature = "keynote")]
+    #[cfg(any(feature = "pages", feature = "keynote"))]
     pub(crate) fn child_nodes(&self) -> impl Iterator<Item = Node<'f>> + 'f {
         let file = self.file;
         file.kids(self.at)

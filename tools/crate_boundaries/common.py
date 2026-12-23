@@ -131,6 +131,12 @@ LOCAL_CANONICAL_SHEET_VIEW_TYPE = re.compile(
 FACADE_PACKAGE = "litchi"
 FACADE_REQUIRED_NORMAL_DEPENDENCIES = frozenset({"litchi-core"})
 IWA_PROTOS_FACADE_SOURCE = Path("crates/litchi-iwa-protos/src/lib.rs")
+IWA_CODEC_ROLES = ROOT / "crates/litchi-iwa-codecs/tests/source_rules/roles.txt"
+IWA_CODEC_EXPOSED_VIEWS = frozenset(
+    fields[2]
+    for fields in map(str.split, IWA_CODEC_ROLES.read_text(encoding="utf-8").splitlines())
+    if len(fields) == 3
+)
 RETIRED_IWA_PROTOS_ROOT_ALIASES = frozenset(
     {
         "knsos",
@@ -826,6 +832,7 @@ IWA_COMMON_FORMULA_RENDER_IMPORT_STATEMENT = re.compile(
     r"(?:use|extern[ \t]+crate)\b.*?;"
 )
 IWA_COMMON_FORMULA_RENDER_FORBIDDEN_IMPORT_ROOTS = (
+    "litchi_iwa_codecs",
     "litchi_iwa_protos",
     "litchi_iwa_core",
     "litchi_iwa_archive",
@@ -1235,7 +1242,7 @@ SEMANTIC_FACADE_OWNER_PACKAGE_INGRESS_CALL = {
 }
 SEMANTIC_FACADE_FORBIDDEN_PATH = re.compile(
     r"(?<![A-Za-z0-9_])(?:"
-    r"(?:litchi_iwa_(?:archive|common|core|detect|index|package|protos|"
+    r"(?:litchi_iwa_(?:archive|codecs|common|core|detect|index|package|protos|"
     r"structured|text_wire)|litchi_numbers_wire|buffa|prost|prost_types)"
     r"[ \t\r\n]*::[ \t\r\n]*[A-Za-z_]"
     r"[A-Za-z0-9_]*"
@@ -5089,7 +5096,7 @@ NEUTRAL_TABLE_FORBIDDEN_DEPENDENCIES = frozenset(
     | {
         f"litchi-{name}"
         for name in (
-            "iwa", "iwa-archive", "iwa-core", "iwa-detect", "iwa-graph",
+            "iwa", "iwa-archive", "iwa-codecs", "iwa-core", "iwa-detect", "iwa-graph",
             "iwa-index", "iwa-package", "iwa-protos", "iwa-text-wire",
             "keynote", "numbers", "numbers-wire", "pages",
         )
@@ -5135,6 +5142,7 @@ IWA_COMMON_TABLE_MERGE_FORBIDDEN_IMPORT = re.compile(
         re.escape(name)
         for name in (
             "litchi_iwa_archive",
+            "litchi_iwa_codecs",
             "litchi_iwa_core",
             "litchi_iwa_protos",
             "litchi_numbers",
@@ -5181,7 +5189,7 @@ IWA_FOCUSED_TABLE_MERGES_COMMON_IMPORT = re.compile(
 IWA_FOCUSED_TABLE_MERGES_GENERATED_AST = re.compile(
     r"(?<![A-Za-z0-9_])(?:"
     r"FormulaArchive|AstNodeArchive|AstNodeType|MergeRegionMapArchive|"
-    r"numbers_formula_codec|litchi_iwa_protos|prost::Message|"
+    r"numbers_formula_codec|litchi_iwa_codecs|litchi_iwa_protos|prost::Message|"
     r"prost_types::"
     r")(?![A-Za-z0-9_])"
 )
@@ -5248,7 +5256,7 @@ FOCUSED_TABLE_MERGE_READER_FORBIDDEN_TYPES = re.compile(
     r"TableInfoArchive|TableModelArchive|"
     r"BncCell|BncCellView|PreBncCellView|StoredValue|CachedScalar|"
     r"numbers_formula_codec|numbers_table_cell_storage_codec|"
-    r"litchi_iwa_protos|prost|prost_types|buffa"
+    r"litchi_iwa_codecs|litchi_iwa_protos|prost|prost_types|buffa"
     r")(?![A-Za-z0-9_])"
 )
 FOCUSED_TABLE_MERGE_READER_ARC_BYTES = re.compile(
@@ -5277,7 +5285,7 @@ FOCUSED_TABLE_MERGE_READER_MODEL_REFERENCE = re.compile(
 )
 PAGES_TABLE_MERGE_FORBIDDEN_MODULES = re.compile(
     r"(?<![A-Za-z0-9_])(?:"
-    r"litchi_iwa_protos|prost|buffa|"
+    r"litchi_iwa_codecs|litchi_iwa_protos|prost|buffa|"
     r"litchi_numbers|litchi_keynote|FormulaArchive|AstNodeArchive|AstNodeType|"
     r"MergeRegionMapArchive"
     r")(?![A-Za-z0-9_])"
@@ -5401,7 +5409,7 @@ IWA_TABLE_MERGE_TRANSACTION_FORBIDDEN_PUBLIC_TYPES = re.compile(
     r"OwnedExactArtifacts|RawMessage|SnappyStream|SourceCatalog|SharedBytes|"
     r"PhysicalSource|Document|Body|Show|Slide|Sheet|TableModelArchive|"
     r"TableInfoArchive|FormulaArchive|AstNodeArchive|AstNodeType|"
-    r"MergeRegionMapArchive|litchi_iwa_protos|prost|prost_types|buffa|"
+    r"MergeRegionMapArchive|litchi_iwa_codecs|litchi_iwa_protos|prost|prost_types|buffa|"
     r"BncCell|BncCellView|PreBncCellView|StoredValue|CachedScalar|"
     r"numbers_formula_codec|numbers_table_cell_storage_codec"
     r")(?![A-Za-z0-9_])"
@@ -5552,7 +5560,7 @@ IWA_COMMON_TABLE_READ_IMPORT_STATEMENT = re.compile(
 )
 IWA_COMMON_TABLE_READ_FORBIDDEN_IMPORT = re.compile(
     r"(?<![A-Za-z0-9_])(?:"
-    r"litchi_iwa_(?:archive|core|protos|package|structured|text_wire)|"
+    r"litchi_iwa_(?:archive|codecs|core|protos|package|structured|text_wire)|"
     r"litchi_numbers(?:_wire)?|litchi_pages|litchi_keynote|"
     r"buffa|prost(?:_types)?|archive|protobuf|proto|wire"
     r")(?![A-Za-z0-9_])"
@@ -5600,7 +5608,7 @@ IWA_FOCUSED_TABLE_CELLS_GENERATED_PUBLIC = re.compile(
     r"TileReference|SidecarReference|Sidecar(?:List|Tables|Value)|"
     r"DecodeOptions|Wire(?:View|Limits|FieldView|Descent)|"
     r"FormulaArchive|AstNode(?:Archive|Type)|numbers_[A-Za-z0-9_]+_codec|"
-    r"litchi_iwa_protos|prost(?:_types)?|buffa"
+    r"litchi_iwa_codecs|litchi_iwa_protos|prost(?:_types)?|buffa"
     r")(?![A-Za-z0-9_])"
 )
 IWA_FOCUSED_TABLE_CELLS_BUDGET_IMPL = re.compile(
@@ -5625,7 +5633,7 @@ IWA_COMMON_CHART_METADATA_MODULE = re.compile(
 )
 IWA_COMMON_CHART_METADATA_FORBIDDEN_IMPORT = re.compile(
     r"(?<![A-Za-z0-9_])(?:"
-    r"litchi_iwa_(?:archive|core|protos|structured|text_wire)|"
+    r"litchi_iwa_(?:archive|codecs|core|protos|structured|text_wire)|"
     r"litchi_numbers(?:_wire)?|litchi_pages|litchi_keynote|"
     r"buffa|prost(?:_types)?|archive|protobuf|proto|wire"
     r")(?![A-Za-z0-9_])"
@@ -5636,7 +5644,7 @@ IWA_CHART_METADATA_PUBLIC_PHYSICAL_TYPES = re.compile(
     r"(?:Object|Package|Chart|Drawable|Message|Component)Id|"
     r"(?:Chart|Drawable|Message|Component)Archive|"
     r"DecodeOptions|DecodeReport|Wire(?:View|Limits|FieldView|Descent)|"
-    r"FormulaArchive|prost(?:_types)?|buffa|litchi_iwa_protos"
+    r"FormulaArchive|prost(?:_types)?|buffa|litchi_iwa_codecs|litchi_iwa_protos"
     r")(?![A-Za-z0-9_])"
 )
 IWA_CHART_METADATA_RAW_ID_PARAMETER = re.compile(
@@ -5753,7 +5761,7 @@ IWA_COMMON_CHART_DATA_MODULE = re.compile(
 )
 IWA_COMMON_CHART_DATA_FORBIDDEN_IMPORT = re.compile(
     r"(?<![A-Za-z0-9_])(?:"
-    r"litchi_iwa_(?:archive|core|protos|structured|text_wire)|"
+    r"litchi_iwa_(?:archive|codecs|core|protos|structured|text_wire)|"
     r"litchi_numbers(?:_wire)?|litchi_pages|litchi_keynote|"
     r"buffa|prost(?:_types)?|archive|protobuf|proto|wire"
     r")(?![A-Za-z0-9_])"
@@ -5765,7 +5773,7 @@ IWA_CHART_DATA_PUBLIC_PHYSICAL_TYPES = re.compile(
     r"(?:Chart|Drawable|Message|Component|Grid|Value)Archive|"
     r"ChartDataSnapshot|DecodeError|DecodeLimit|LabelList|ValueList|"
     r"DecodeOptions|DecodeReport|Wire(?:View|Limits|FieldView|Descent)|"
-    r"FormulaArchive|prost(?:_types)?|buffa|litchi_iwa_protos"
+    r"FormulaArchive|prost(?:_types)?|buffa|litchi_iwa_codecs|litchi_iwa_protos"
     r")(?![A-Za-z0-9_])"
 )
 IWA_CHART_DATA_RAW_ID_PARAMETER = re.compile(
@@ -7619,7 +7627,11 @@ def audit_iwa_table_merge_formula_codec_source_topology(
             f"table-merge formula codec module must be doc(hidden): "
             f"{IWA_PROTOS_FACADE_SOURCE}"
         )
-    if re.search(r"(?m)^\s*pub\s+mod\s+(?:buffa_)?[A-Za-z0-9_]*generated\b", facade_source):
+    # Each shared view may have one explicitly hidden declaration.
+    private_views = facade_source
+    for view in IWA_CODEC_EXPOSED_VIEWS:
+        private_views = private_views.replace(f"#[doc(hidden)]\npub mod {view} {{", "", 1)
+    if re.search(r"(?m)^\s*pub\s+mod\s+[A-Za-z0-9_]*generated\b", private_views):
         violations.append(
             f"table-merge formula codec must keep generated Buffa modules private: "
             f"{IWA_PROTOS_FACADE_SOURCE}"

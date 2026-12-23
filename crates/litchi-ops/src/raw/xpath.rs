@@ -5,6 +5,9 @@
 //! publishes the result through the package's audited XML replacement, so
 //! a fragment that breaks the part is refused before any handle sees it.
 
+#[cfg(feature = "ods")]
+mod odf;
+
 use std::borrow::Cow;
 
 use quick_xml::events::{BytesStart, Event};
@@ -64,7 +67,7 @@ const MAX_XPATH_BYTES: usize = 4096;
 
 /// Apply `action` at every element `xpath` matches in `xml`. Returns the
 /// edited bytes and the match count.
-pub(super) fn edit(
+pub(crate) fn edit(
     xml: &[u8],
     xpath: &str,
     action: Action,
@@ -302,7 +305,7 @@ struct Element {
     declarations: Vec<(String, String)>,
 }
 
-struct Document<'x> {
+pub(crate) struct Document<'x> {
     xml: &'x [u8],
     elements: Vec<Element>,
     /// Per element: (child expanded-name totals, total element children),
@@ -319,7 +322,7 @@ fn malformed() -> Error {
 }
 
 impl<'x> Document<'x> {
-    fn parse(xml: &'x [u8]) -> Result<Self> {
+    pub(crate) fn parse(xml: &'x [u8]) -> Result<Self> {
         let mut reader = quick_xml::Reader::from_reader(xml);
         reader.config_mut().check_end_names = true;
         let mut elements: Vec<Element> = Vec::new();
@@ -506,7 +509,7 @@ impl<'x> Document<'x> {
 
     /// The unescaped value of the attribute written `name` on element
     /// `index`.
-    fn attribute(&self, index: usize, name: &str) -> Option<String> {
+    pub(crate) fn attribute(&self, index: usize, name: &str) -> Option<String> {
         let element = &self.elements[index];
         let tag = self.start_tag(element)?;
         let mut attributes = tag.attributes();

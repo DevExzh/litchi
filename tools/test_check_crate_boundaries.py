@@ -12,6 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 from tools import check_crate_boundaries as boundaries
+from tools.crate_boundaries.tests.iwa_codecs import IwaCodecBoundaryTests as IwaCodecBoundaryTests
 
 from tools.crate_boundary_fixtures import (
     SYNTHETIC_HOST,
@@ -10427,6 +10428,7 @@ fn rewrite_movie_title_operation(
         self,
     ) -> None:
         for import_path in (
+            "litchi_iwa_codecs::text::hyperlink",
             "litchi_iwa_protos::tsce::FormulaArchive",
             "litchi_iwa_core::archive::Archive",
             "litchi_iwa_archive::package::Catalog",
@@ -19567,6 +19569,18 @@ fn rewrite_movie_title_operation(
                 boundaries.audit_iwa_table_merge_formula_codec_source_topology(root),
                 [],
             )
+            valid_facade = facade.read_text(encoding="utf-8")
+            cases = [("#[doc(hidden)]\npub mod buffa_unlisted_generated {}", False)]
+            for view in boundaries.IWA_CODEC_EXPOSED_VIEWS:
+                declaration = f"pub mod {view} {{}}"
+                hidden = "#[doc(hidden)]\n" + declaration
+                cases.extend([(hidden, True), (declaration, False), (hidden + "\n" + hidden, False)])
+            for declaration, permitted in cases:
+                with self.subTest(declaration=declaration):
+                    facade.write_text(valid_facade + declaration, encoding="utf-8")
+                    violations = boundaries.audit_iwa_table_merge_formula_codec_source_topology(root)
+                    self.assertEqual(not violations, permitted, violations)
+            facade.write_text(valid_facade, encoding="utf-8")
             valid_build = build.read_text(encoding="utf-8")
             build.write_text(
                 boundaries.IWA_TABLE_MERGE_FORMULA_CODEC_BUILD_RERUN_MARKER + "\n",

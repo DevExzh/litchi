@@ -6,6 +6,7 @@
 //! reported as a typed capability gap instead of looking like an unknown
 //! path.  Property tables contain only values the native projection answers.
 
+mod chart;
 use crate::Code;
 use crate::node::spec::{
     Access, ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, check_format_spec,
@@ -13,6 +14,8 @@ use crate::node::spec::{
 use crate::path::navigate::ElementKind;
 use crate::path::vocabulary::{self, Vocabulary};
 use crate::value::{ColorContext, LengthSpec, Tokens, ValueType};
+pub(super) use chart::CHART_FRAME;
+use chart::{CHART_PROPS, SERIES_PROPS};
 
 /// A node kind in a legacy PowerPoint presentation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -547,6 +550,7 @@ const SHAPE_PROPS: &[PropSpec] = &[
     PARAGRAPH_FORMAT[8],
     RUN_PROPS[6],
     RUN_PROPS[7],
+    RUN_PROPS[11],
     HYPERLINK_PROPS[0],
     HYPERLINK_PROPS[1],
     PropSpec::new("zorder", ValueType::Int),
@@ -591,6 +595,7 @@ const PLACEHOLDER_PROPS: &[PropSpec] = &[
     PARAGRAPH_FORMAT[8],
     RUN_PROPS[6],
     RUN_PROPS[7],
+    RUN_PROPS[11],
     HYPERLINK_PROPS[0],
     HYPERLINK_PROPS[1],
     PropSpec::new("zorder", ValueType::Int),
@@ -748,6 +753,7 @@ pub(crate) const RUN_PROPS: &[PropSpec] = &[
     PropSpec::new("baseline", ValueType::Text),
     PropSpec::new("superscript", ValueType::Bool),
     PropSpec::new("subscript", ValueType::Bool),
+    PropSpec::new("lang", ValueType::Text),
     HYPERLINK_PROPS[0],
     HYPERLINK_PROPS[1],
 ];
@@ -777,26 +783,6 @@ const MEDIA_PROPS: &[PropSpec] = &[
     length("width", LengthSpec::EXTENT),
     length("height", LengthSpec::EXTENT),
     PropSpec::new("alt", ValueType::Text),
-    PropSpec::new("zorder", ValueType::Int),
-];
-
-/// An embedded chart: a Microsoft Graph or Excel chart object
-/// shown by an OLE picture frame, read through its MS-OGRAPH chart. The
-/// frame keys are the picture's; `chartType` uses the PPTX chart names.
-const CHART_PROPS: &[PropSpec] = &[
-    raw("id", ValueType::Int),
-    PropSpec::new("name", ValueType::Text),
-    length("x", LengthSpec::POSITION),
-    length("y", LengthSpec::POSITION),
-    length("width", LengthSpec::EXTENT),
-    length("height", LengthSpec::EXTENT),
-    PropSpec::new("chartType", ValueType::Text),
-    PropSpec::new("title", ValueType::Text),
-    PropSpec::new("alt", ValueType::Text),
-    PropSpec::new("progId", ValueType::Text),
-    PropSpec::new("objectId", ValueType::Int),
-    PropSpec::new("persistId", ValueType::Int),
-    PropSpec::new("seriesCount", ValueType::Int),
     PropSpec::new("zorder", ValueType::Int),
 ];
 
@@ -1009,6 +995,7 @@ const PARAGRAPH_PROPS: &[PropSpec] = &[
     PARAGRAPH_FORMAT[4],
     RUN_PROPS[6],
     RUN_PROPS[7],
+    RUN_PROPS[11],
 ];
 
 const fn element(
@@ -1137,11 +1124,6 @@ const ANIMATION_PROPS: &[PropSpec] = &[
     PropSpec::new("order", ValueType::Int),
     PropSpec::new("delay", ValueType::Int),
     PropSpec::new("buildId", ValueType::Int),
-];
-const SERIES_PROPS: &[PropSpec] = &[
-    PropSpec::new("name", ValueType::Text),
-    PropSpec::new("valueCount", ValueType::Int),
-    PropSpec::new("categoryCount", ValueType::Int),
 ];
 static AXIS_GAP: GapSpec = element_gap(
     "axis",
@@ -1584,6 +1566,7 @@ const _: () = assert!(SPEC.elements.len() <= 128);
 #[derive(Clone, Copy)]
 pub(super) enum ShapeSetter {
     Order,
+    Graph(crate::format::biff_chart::ChartKey),
     Drawing,
     Border(litchi_ppt::slide_order::TableEdge),
     Text,
@@ -1793,7 +1776,7 @@ macro_rules! frame_tables {
 }
 frame_tables! {
     GROUP_FRAME: GROUP_PROPS => Group,
-    CONNECTOR_FRAME: CONNECTOR_PROPS => Connector, CHART_FRAME: CHART_PROPS => Chart,
+    CONNECTOR_FRAME: CONNECTOR_PROPS => Connector,
     OLE_FRAME: OLE_PROPS => Ole, MEDIA_FRAME: MEDIA_PROPS => Media,
 }
 
@@ -2200,9 +2183,10 @@ pub(super) const HYPERLINK_WRITE_TABLE: crate::registry::Table<HyperlinkSetter, 
 pub(crate) const HYPERLINK_CAPABILITY_PROPS: &[PropSpec] = &HYPERLINK_WRITE_TABLE.readable();
 
 /// Run assignments: the write-only `text` key and the
-/// character formatting the binary `TextCFException` holds.
+/// character formatting and proofing language of the run.
 #[derive(Clone, Copy)]
 pub(super) enum RunSetter {
+    Language,
     Font,
     Baseline,
     Text,
@@ -2226,6 +2210,8 @@ const fn run_write_entries() -> [crate::registry::Entry<RunSetter>; RUN_WRITE_CO
             || same_name(spec.name, "font.ea")
         {
             Some(RunSetter::Font)
+        } else if same_name(spec.name, "lang") {
+            Some(RunSetter::Language)
         } else if same_name(spec.name, "baseline")
             || same_name(spec.name, "superscript")
             || same_name(spec.name, "subscript")
