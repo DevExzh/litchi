@@ -86,10 +86,12 @@ impl Operand {
 
     fn text<'a>(&'a self, native: &'a str, minimum: u8) -> &'a str {
         let text = self.inner.as_deref().unwrap_or(native);
-        if self
-            .op
-            .is_some_and(|op| op.precedence() >= minimum && (minimum == 0 || op != BinaryOp::Union))
-        {
+        // A comma can be bare at the root or on the left of another
+        // union. In an argument it would separate two arguments.
+        if self.op.is_some_and(|op| {
+            op.precedence() >= minimum
+                && (op != BinaryOp::Union || minimum == 0 || minimum == op.precedence())
+        }) {
             &text[1..text.len() - 1]
         } else {
             text
@@ -152,4 +154,29 @@ impl Operand {
             display,
         }
     }
+}
+
+#[test]
+fn unions_keep_only_written_groups_and_argument_boundaries() {
+    let check = |tokens: &[u8], expected: &str| {
+        assert_eq!(super::render_cell(tokens, None).unwrap().display(), expected);
+    };
+    // References in postfix order, with PtgUnion between successive areas.
+    let mut tokens = vec![0x24, 0, 0, 0, 0xc0, 0x24, 0, 0, 1, 0xc0, 0x10];
+    let mut inner = tokens.clone();
+    inner.push(0x15); // PtgParen around the first two references.
+    for group in [&mut tokens, &mut inner] {
+        group.extend([0x24, 0, 0, 2, 0xc0, 0x10]);
+    }
+    inner.push(0x15);
+    check(&inner, "((A1,B1),C1)");
+    let mut three = tokens.clone();
+    three.push(0x15);
+    check(&three, "(A1,B1,C1)");
+    for mut argument in [tokens.clone(), three] {
+        argument.extend([0x22, 1, 4, 0]); // SUM with one argument.
+        check(&argument, "SUM((A1,B1,C1))");
+    }
+    tokens.extend([0x24, 1, 0, 0, 0xc0, 0x10, 0x15]);
+    check(&tokens, "(A1,B1,C1,A2)");
 }
