@@ -54,6 +54,7 @@ pub use paragraph_layout::{ParagraphLayout, ParagraphLayoutPatch, ParagraphLayou
 pub use picture_payload::{
     MAX_PICTURE_PAYLOAD_OPERATIONS, MAX_PICTURE_REMOVAL_OPERATIONS, PicturePayloadReplacement,
 };
+pub use producer_paragraphs::appearance::{LineRule, ParagraphAppearance};
 pub use resources::RunTables;
 pub use run_format::{RunFormatPatch, Script};
 use run_format::{byte_offsets, run_transport, slot};
@@ -6523,6 +6524,8 @@ fn encoded_run_format_controls(
         output.append(if rtl { br"\rtlch " } else { br"\ltrch " })?;
     }
     for (word, flag) in [
+        ("ab", patch.associated_bold()),
+        ("ai", patch.associated_italic()),
         ("shad", patch.shadow()),
         ("embo", patch.emboss()),
         ("impr", patch.imprint()),
@@ -8290,6 +8293,13 @@ fn ordinary_run_group_is_destination(
 /// destinations still fail closed because they have no ordinary run byte
 /// range that this operation can safely address.
 fn ordinary_run_source_map(source: &Package) -> Result<Vec<OrdinaryRunSource>, Error> {
+    mapped_run_sources(source, false)
+}
+
+fn mapped_run_sources(
+    source: &Package,
+    paragraph_style: bool,
+) -> Result<Vec<OrdinaryRunSource>, Error> {
     let source_bytes = source.source_bytes().ok_or(Error::unsupported_operation(
         "snapshot has no exact RTF source",
     ))?;
@@ -8298,15 +8308,16 @@ fn ordinary_run_source_map(source: &Package) -> Result<Vec<OrdinaryRunSource>, E
             "run-format editing refuses compressed RTF",
         ));
     }
-    if !source.tables().is_empty()
-        || !source.fields().is_empty()
-        || !source.objects().is_empty()
-        || !source.pictures().is_empty()
-        || !source.shapes().is_empty()
-        || !source.revisions().is_empty()
-        || !source.annotations().is_empty()
-        || !source.notes().is_empty()
-        || !source.model().form_fields().is_empty()
+    if !paragraph_style
+        && (!source.tables().is_empty()
+            || !source.fields().is_empty()
+            || !source.objects().is_empty()
+            || !source.pictures().is_empty()
+            || !source.shapes().is_empty()
+            || !source.revisions().is_empty()
+            || !source.annotations().is_empty()
+            || !source.notes().is_empty()
+            || !source.model().form_fields().is_empty())
     {
         return Err(Error::unsupported_source(
             "run-format editing refuses dependent body destinations or review content",
@@ -8341,16 +8352,18 @@ fn ordinary_run_source_map(source: &Package) -> Result<Vec<OrdinaryRunSource>, E
     let body_input = std::str::from_utf8(body_bytes)
         .map_err(|_error| Error::unsupported_source("ordinary run source is not UTF-8"))?;
     let paragraphs = source.body().paragraphs().collect::<Vec<_>>();
-    for paragraph in &paragraphs {
-        let raw = paragraph.format().raw();
-        if raw.paragraph_style.is_some()
-            || raw.list_override.is_some()
-            || raw.list_level.is_some()
-            || raw.legacy_numbering.is_some()
-        {
-            return Err(Error::unsupported_source(
-                "run-format editing refuses dependent style or list references",
-            ));
+    if !paragraph_style {
+        for paragraph in &paragraphs {
+            let raw = paragraph.format().raw();
+            if raw.paragraph_style.is_some()
+                || raw.list_override.is_some()
+                || raw.list_level.is_some()
+                || raw.legacy_numbering.is_some()
+            {
+                return Err(Error::unsupported_source(
+                    "run-format editing refuses dependent style or list references",
+                ));
+            }
         }
     }
     let paragraph_runs = paragraphs

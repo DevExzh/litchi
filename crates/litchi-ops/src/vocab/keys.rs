@@ -1038,7 +1038,7 @@ pub const LINE_NUMBER_DISTANCE: PropKey<i64> = PropKey::new("lineNumberDistance"
 /// `lineOpacity` (number): placeholder, shape in odp, ppt, pptx.
 pub const LINE_OPACITY: PropKey<f64> = PropKey::new("lineOpacity");
 
-/// `lineSpacing` (string): heading, paragraph, placeholder, shape, style, tc in doc, docx, odm, odp, odt, oth, ppt, pptx.
+/// `lineSpacing` (string): heading, paragraph, placeholder, shape, style, tc in doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
 pub const LINE_SPACING: PropKey<Text> = PropKey::new("lineSpacing");
 
 /// `lineWeight` (number): sparkline in xlsb, xlsx.
@@ -1698,7 +1698,7 @@ pub const SHAPE_ID: PropKey<i64> = PropKey::new("shapeId");
 /// `shapeType` (string, read only): connector, placeholder, shape in odg, odp, ppt.
 pub const SHAPE_TYPE: PropKey<Text> = PropKey::new("shapeType");
 
-/// `shd` (string): paragraph in doc, docx.
+/// `shd` (string): paragraph in doc, docx, rtf.
 pub const SHD: PropKey<Text> = PropKey::new("shd");
 
 /// `sheetCount` (int, read only): workbook in numbers.
@@ -1893,7 +1893,7 @@ pub const TAB_COLOR: PropKey<Color> = PropKey::new("tabColor");
 /// `tableCount` (int, read only): database, document, sheet in numbers, odb, pages.
 pub const TABLE_COUNT: PropKey<i64> = PropKey::new("tableCount");
 
-/// `tabs` (list): paragraph in doc, docx, pptx.
+/// `tabs` (list): paragraph in doc, docx, pptx, rtf.
 pub const TABS: PropKey<List> = PropKey::new("tabs");
 
 /// `tag` (string): element, sdt in docx, odf.
@@ -2497,10 +2497,10 @@ pub mod bookmark_end {
 pub mod border {
     use super::*;
 
-    /// `border.bar` (string): paragraph in doc, docx.
+    /// `border.bar` (string): paragraph in doc, docx, rtf.
     pub const BAR: PropKey<Text> = PropKey::new("border.bar");
 
-    /// `border.between` (string): paragraph in doc, docx.
+    /// `border.between` (string): paragraph in doc, docx, rtf.
     pub const BETWEEN: PropKey<Text> = PropKey::new("border.between");
 
     /// `border.color` (color): cell, range in ods, xls, xlsx.
@@ -6943,7 +6943,7 @@ pub mod paragraph {
     pub const CONTEXTUAL_SPACING: PropKey<bool> = PropKey::new("contextualSpacing");
 
     /// `direction` (enum), scoped to the `paragraph` element.
-    /// Declared by doc, docx, odp, ppt, pptx.
+    /// Declared by doc, docx, odp, ppt, pptx, rtf.
     pub const DIRECTION: PropKey<tokens::paragraph::Direction> = PropKey::new("direction");
 
     /// `dstrike` (bool), scoped to the `paragraph` element.
@@ -6955,7 +6955,7 @@ pub mod paragraph {
     pub const EMBOSS: PropKey<bool> = PropKey::new("emboss");
 
     /// `fill` (color), scoped to the `paragraph` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const FILL: PropKey<Color> = PropKey::new("fill");
 
     /// `firstLineChars` (int), scoped to the `paragraph` element.
@@ -7019,11 +7019,11 @@ pub mod paragraph {
     pub const LEVEL: PropKey<i64> = PropKey::new("level");
 
     /// `lineRule` (enum | string), scoped to the `paragraph` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const LINE_RULE: PropKey<tokens::paragraph::LineRule> = PropKey::new("lineRule");
 
     /// `lineSpacing` (string), scoped to the `paragraph` element.
-    /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx.
+    /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
     pub const LINE_SPACING: PropKey<Text> = PropKey::new("lineSpacing");
 
     /// `list` (string), scoped to the `paragraph` element.
@@ -7115,7 +7115,7 @@ pub mod paragraph {
     pub const SHADOW: PropKey<bool> = PropKey::new("shadow");
 
     /// `shd` (string), scoped to the `paragraph` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const SHD: PropKey<Text> = PropKey::new("shd");
 
     /// `size` (font-size), scoped to the `paragraph` element.
@@ -7195,7 +7195,7 @@ pub mod paragraph {
     pub const SUPPRESS_OVERLAP: PropKey<bool> = PropKey::new("suppressOverlap");
 
     /// `tabs` (list), scoped to the `paragraph` element.
-    /// Declared by doc, docx, pptx.
+    /// Declared by doc, docx, pptx, rtf.
     pub const TABS: PropKey<List> = PropKey::new("tabs");
 
     /// `text` (string), scoped to the `paragraph` element.
@@ -7243,27 +7243,27 @@ pub mod paragraph {
     pub const CS: PropKey<bool> = PropKey::new("bold.cs");
 
     /// `border.bar` (string), scoped to the `paragraph` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const BAR: PropKey<Text> = PropKey::new("border.bar");
 
     /// `border.between` (string), scoped to the `paragraph` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const BETWEEN: PropKey<Text> = PropKey::new("border.between");
 
     /// `border.bottom` (string), scoped to the `paragraph` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const BOTTOM: PropKey<Text> = PropKey::new("border.bottom");
 
     /// `border.left` (string), scoped to the `paragraph` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const LEFT: PropKey<Text> = PropKey::new("border.left");
 
     /// `border.right` (string), scoped to the `paragraph` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const RIGHT: PropKey<Text> = PropKey::new("border.right");
 
     /// `border.top` (string), scoped to the `paragraph` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const TOP: PropKey<Text> = PropKey::new("border.top");
 
     /// `font.ascii` (string), scoped to the `paragraph` element.

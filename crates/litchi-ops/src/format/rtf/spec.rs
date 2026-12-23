@@ -276,11 +276,23 @@ pub(crate) static SCRIPT: Tokens = Tokens::new(
     &[("sub", 2), ("super", 1)],
 );
 
+static LINE_RULE: Tokens = Tokens::new(
+    "line rule",
+    &["auto", "exact", "atLeast"],
+    &[("multiple", 0)],
+);
+
 const ADD_ONLY: Access = Access {
     get: false,
     set: false,
     add: true,
 };
+
+const fn paragraph_property(name: &'static str, ty: ValueType) -> PropSpec {
+    let mut p = prop(name, ty, READ_SET_ADD);
+    p.admission.clear = true;
+    p
+}
 
 pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &[
     PropSpec {
@@ -393,7 +405,7 @@ pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &[
         raw: false,
         admission: crate::registry::Admission::NONE,
     },
-    prop("style", ValueType::Text, Access::READ),
+    paragraph_property("style", ValueType::Text),
     prop("numId", ValueType::Int, Access::READ),
     prop("numLevel", ValueType::Int, Access::READ),
     prop("outlineLvl", ValueType::Int, READ_SET_ADD),
@@ -406,6 +418,18 @@ pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &[
     prop("spaceBeforeAuto", ValueType::Bool, READ_SET_ADD),
     prop("spaceAfterAuto", ValueType::Bool, READ_SET_ADD),
     prop("contextualSpacing", ValueType::Bool, READ_SET_ADD),
+    paragraph_property("shd", ValueType::Text),
+    paragraph_property("fill", ValueType::Color(ColorContext::Word)),
+    paragraph_property("border.top", ValueType::Text),
+    paragraph_property("border.left", ValueType::Text),
+    paragraph_property("border.bottom", ValueType::Text),
+    paragraph_property("border.right", ValueType::Text),
+    paragraph_property("border.between", ValueType::Text),
+    paragraph_property("border.bar", ValueType::Text),
+    paragraph_property("tabs", ValueType::List),
+    paragraph_property("direction", ValueType::Token(&DIRECTION)),
+    paragraph_property("lineSpacing", ValueType::Text),
+    paragraph_property("lineRule", ValueType::Token(&LINE_RULE)),
     // Character properties apply to the initial run of an added paragraph.
     prop("font", ValueType::Text, ADD_ONLY),
     prop("color", ValueType::Color(ColorContext::Word), ADD_ONLY),
@@ -1538,7 +1562,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
         "paragraph",
         "style-application",
         STYLE_EDITOR,
-        "paragraph `style`, `numId` and `numLevel` are read-only: applying a style or list requires emitting the referenced definition's properties with the handle",
+        "paragraph `numId` and `numLevel` are read-only because applying a list requires its numbering definition",
     ),
     operation_gap(
         "set",

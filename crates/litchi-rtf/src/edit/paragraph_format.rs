@@ -1,7 +1,15 @@
 //! RTF paragraph formatting controls shared by individual edits and bulk replay.
 
-use super::producer_paragraphs::{Property, PropertyChange};
+use super::producer_paragraphs::{Property, PropertyChange, appearance};
 use super::{Commit, Error, Package};
+
+#[inline(never)]
+pub(super) fn default_paragraph(source: &Package) -> crate::types::Paragraph {
+    crate::types::Paragraph {
+        widow_control: source.model().document_widow_control,
+        ..crate::types::Paragraph::default()
+    }
+}
 
 pub(super) fn paragraph_start(
     group: &mut super::BoundedVec,
@@ -10,10 +18,7 @@ pub(super) fn paragraph_start(
     layout: super::ParagraphLayoutPatch,
 ) -> Result<super::ParagraphLayout, Error> {
     group.append(br"{\pard\plain\uc1")?;
-    let default = crate::types::Paragraph {
-        widow_control: source.model().document_widow_control,
-        ..crate::types::Paragraph::default()
-    };
+    let default = default_paragraph(source);
     let before = super::ParagraphLayout::from_raw(&default);
     let mut after = before;
     layout.apply(&mut after);
@@ -40,6 +45,20 @@ impl super::RunTables {
         runs: &[super::RunTextInsertion],
         options: super::EditOptions,
     ) -> Result<Commit, Error> {
+        self.commit_body_with_appearance(paragraphs, runs, &[], options)
+    }
+
+    /// Populate an empty body with optional direct formatting indexed in paragraph order.
+    ///
+    /// # Errors
+    /// Refuses inconsistent formatting, invalid positions and failed readback.
+    pub fn commit_body_with_appearance(
+        self,
+        paragraphs: &[(Option<crate::Alignment>, super::ParagraphLayoutPatch)],
+        runs: &[super::RunTextInsertion],
+        overrides: &[(usize, super::ParagraphAppearance)],
+        options: super::EditOptions,
+    ) -> Result<Commit, Error> {
         let before = self.source.clone();
         super::ensure_changed_publication_allowed(&before)?;
         if before.paragraph_count() != 0 || paragraphs.is_empty() {
@@ -64,9 +83,28 @@ impl super::RunTables {
                 .start;
         let mut body = super::BoundedVec::new(source.limits().max_input_bytes());
         let mut expected = Vec::with_capacity(paragraphs.len());
-        for &(align, layout) in paragraphs {
-            expected.push(paragraph_start(&mut body, &source, align, layout)?);
+        let mut extras = overrides.iter().peekable();
+        let default = default_paragraph(&source);
+        for (i, &(align, layout)) in paragraphs.iter().enumerate() {
+            if let Some((_, patch)) = extras.next_if(|(n, _)| *n == i) {
+                if patch.style.is_some() || patch.alignment != align || patch.layout != layout {
+                    return Err(Error::unsupported_operation(
+                        "inconsistent RTF paragraph overrides",
+                    ));
+                }
+                let (p, run) = patch.apply(&source, &default, None)?;
+                body.append(br"{\pard\plain\uc1")?;
+                appearance::write_controls(&mut body, &p, run.new, &source)?;
+                expected.push(super::ParagraphLayout::from_raw(&p));
+            } else {
+                expected.push(paragraph_start(&mut body, &source, align, layout)?);
+            }
             body.append(br"\par}")?;
+        }
+        if extras.next().is_some() {
+            return Err(Error::unsupported_operation(
+                "expected ordered RTF paragraph overrides",
+            ));
         }
         let output = super::splice_body(bytes, at..at, &body.bytes, source.limits())?;
         let mut snapshot = Package::from_bytes_with_options(&output, source.options())?;
@@ -85,6 +123,18 @@ impl super::RunTables {
             return Err(Error::unsupported_source(
                 "inserted RTF paragraph layout failed readback",
             ));
+        }
+        let mut paragraphs = snapshot.body().paragraphs().enumerate();
+        for (index, patch) in overrides {
+            let (p, _) = patch.apply(&source, &default, None)?;
+            if paragraphs
+                .find(|(i, _)| i == index)
+                .is_none_or(|(_, actual)| *actual.format().raw() != p)
+            {
+                return Err(Error::unsupported_source(
+                    "inserted RTF paragraph properties failed readback",
+                ));
+            }
         }
         if !runs.is_empty() {
             let mut edit = snapshot.edit_with_options(options);

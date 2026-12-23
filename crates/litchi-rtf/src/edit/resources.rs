@@ -113,6 +113,14 @@ impl RunTables {
         Ok(patch)
     }
 
+    /// Select an existing or newly staged paragraph color.
+    ///
+    /// # Errors
+    /// Refuses an exhausted palette or an invalid color table.
+    pub fn color_index(&mut self, paint: Value) -> Result<u16, Error> {
+        Ok(self.color(paint)?.get() - 1)
+    }
+
     fn color(&mut self, paint: Value) -> Result<NonZeroU16, Error> {
         if self.colors.is_empty() {
             for (i, value) in self
@@ -371,8 +379,24 @@ impl RunTables {
     /// Refuses a different source, invalid entries or a failed native edit.
     pub fn commit(
         self,
-        mut edit: Edit,
+        edit: Edit,
         publish: impl FnOnce(Edit) -> Result<Commit, Error>,
+    ) -> Result<Commit, Error> {
+        let mut publish = Some(publish);
+        self.publish(edit, &mut |edit| {
+            let publish = publish
+                .take()
+                .ok_or(Error::Internal("RTF publication repeated"))?;
+            publish(edit)
+        })
+    }
+
+    // Share the source and endpoint checks across run and paragraph edits.
+    #[inline(never)]
+    fn publish(
+        self,
+        mut edit: Edit,
+        publish: &mut dyn FnMut(Edit) -> Result<Commit, Error>,
     ) -> Result<Commit, Error> {
         if !edit.source.same_snapshot(&self.source) {
             return Err(Error::PatchConflict);

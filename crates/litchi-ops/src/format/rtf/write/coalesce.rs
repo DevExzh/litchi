@@ -6,6 +6,9 @@
 //! either ordinal axis, while text replacement closes a run for the affected
 //! paragraph because native encoding may split or remove run fragments.
 
+mod appearance;
+mod publication;
+use publication::{locate_failure, stage_native};
 use std::mem::size_of;
 use std::ops::Range;
 
@@ -17,13 +20,14 @@ use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_rtf::edit::{
-    ParagraphAlignmentUpdate, ParagraphLayout, ParagraphLayoutPatch, ParagraphLayoutUpdate,
-    ParagraphTextReplacement, RunFormatPatch, RunFormatUpdate, RunTextReplacement,
+    ParagraphAlignmentUpdate, ParagraphLayout, ParagraphLayoutPatch, ParagraphTextReplacement,
+    RunFormatPatch,
 };
 use litchi_rtf::text::{Break, Inline};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Family {
+    Appearance(appearance::Change),
     Paragraph,
     RunText,
     RunFormat,
@@ -88,6 +92,8 @@ impl Plan {
 
 #[derive(Debug, Clone)]
 struct ParagraphMeta {
+    style: Option<u16>,
+    fill: Option<u16>,
     text: Range<usize>,
     alignment: litchi_rtf::Alignment,
     layout: ParagraphLayout,
@@ -203,6 +209,8 @@ impl SourceIndex {
             }
             let run_end = runs.len();
             paragraphs.push(ParagraphMeta {
+                style: paragraph.format().style(),
+                fill: paragraph.format().shading().background_color,
                 text: text_start..text_end,
                 alignment: paragraph.format().alignment(),
                 layout: paragraph.format().layout(),
@@ -285,6 +293,7 @@ impl SourceRef<'_> {
 
 struct Item {
     plan: Plan,
+    appearance_key: Option<Box<str>>,
     index: usize,
 }
 
@@ -401,7 +410,7 @@ impl Run {
             plan.staged_bytes = plan
                 .staged_bytes
                 .saturating_add(tables.staged_bytes() - previous);
-            self.stage(plan, index).map(Some)
+            self.stage(plan, index, props).map(Some)
         });
         self.tables = Some(tables);
         result
@@ -425,7 +434,7 @@ impl Run {
         if self.items.len() >= self.limits.max_expanded_targets() {
             return true;
         }
-        if family != plan.family {
+        if std::mem::discriminant(&family) != std::mem::discriminant(&plan.family) {
             return true;
         }
         if self
@@ -471,7 +480,7 @@ impl Run {
         self.items.first().map(|item| item.index)
     }
 
-    fn stage(&mut self, plan: Plan, index: usize) -> Result<bool> {
+    fn stage(&mut self, plan: Plan, index: usize, props: &Props<'_>) -> Result<bool> {
         if self.items.len() >= self.limits.max_expanded_targets() {
             return Err(TransactionError::Limit {
                 kind: LimitKind::ExpandedTargets,
@@ -519,7 +528,16 @@ impl Run {
         self.native_operations = self
             .native_operations
             .saturating_add(plan.native_operations);
-        self.items.push(Item { plan, index });
+        let appearance_key = if matches!(plan.family, Family::Appearance(_)) {
+            props.as_slice().first().map(|(k, _)| Box::from(k.as_str()))
+        } else {
+            None
+        };
+        self.items.push(Item {
+            plan,
+            index,
+            appearance_key,
+        });
         Ok(changed)
     }
 
@@ -531,6 +549,9 @@ impl Run {
             limits,
             ..
         } = self;
+        if matches!(self.family, Some(Family::Appearance(_))) {
+            return appearance::publish(base, tables, items, &limits);
+        }
         let mut edit = super::native_edit(&base, &limits)?;
         let result = stage_native(&mut edit, &base, &items).and_then(|()| {
             match tables {
@@ -548,8 +569,15 @@ impl Run {
     }
 }
 
+pub(crate) fn appearance_set(props: &Props<'_>) -> bool {
+    matches!(props.as_slice(),[(key,_)] if matches!(super::appearance::field(key.as_str()), Some((10|20,_))))
+}
+
 fn text_or_body_target(path: &Path<'_>, props: &Props<'_>) -> Option<Target> {
     let target = direct_target(path)?;
+    if matches!(target, Target::Paragraph(_)) && !super::appearance::can_coalesce(props) {
+        return None;
+    }
     if matches!(
         target,
         Target::DestinationPath(super::destination::DirectPath::Cell(..))
@@ -646,7 +674,7 @@ pub(super) fn body_step(step: &Step<'_>) -> bool {
 }
 
 fn name_is(step: &Step<'_>, name: &str) -> bool {
-    step.name().eq_ignore_ascii_case(name)
+    super::name_eq(step.name(), name)
 }
 
 fn make_plan(
@@ -706,6 +734,9 @@ fn make_plan(
         Target::Paragraph(position) => {
             let meta = source.get()?.paragraph(position)?;
             let properties = paragraph_properties(props)?;
+            if !properties.appearance.is_empty() {
+                return appearance::plan(file, target, meta, &properties, tables);
+            }
             let current_text = source_text(file, &meta.text);
             let text_changed = properties.text.is_some_and(|text| current_text != text);
             let alignment_changed = properties
@@ -820,175 +851,4 @@ fn stable_run_text(text: &str) -> bool {
         && text.bytes().all(|byte| {
             (byte.is_ascii_graphic() && !matches!(byte, b'\\' | b'{' | b'}')) || byte == b' '
         })
-}
-
-fn stage_native(edit: &mut litchi_rtf::edit::Edit, base: &Rtf, items: &[Item]) -> Result<()> {
-    let Some(first) = items.first() else {
-        return Ok(());
-    };
-    match first.plan.family {
-        Family::Destination => {
-            for item in items {
-                let Plan {
-                    target: Target::Destination(target),
-                    text: Some(text),
-                    ..
-                } = &item.plan
-                else {
-                    return Err(Error::new(
-                        Code::InternalError,
-                        "mixed RTF destination plans",
-                    ));
-                };
-                super::destination::stage(edit, base, *target, text)?;
-            }
-        },
-        Family::Paragraph => {
-            let mut texts = Vec::new();
-            let mut alignments = Vec::new();
-            let mut layouts = Vec::new();
-            let text_count = items.iter().filter(|item| item.plan.text.is_some()).count();
-            let alignment_count = items
-                .iter()
-                .filter(|item| item.plan.alignment.is_some())
-                .count();
-            let layout_count = items
-                .iter()
-                .filter(|item| item.plan.layout.is_some())
-                .count();
-            if text_count != 0 {
-                texts
-                    .try_reserve_exact(text_count)
-                    .map_err(|source| TransactionError::Allocation { source })?;
-            }
-            if alignment_count != 0 {
-                alignments
-                    .try_reserve_exact(alignment_count)
-                    .map_err(|source| TransactionError::Allocation { source })?;
-            }
-            if layout_count != 0 {
-                layouts
-                    .try_reserve_exact(layout_count)
-                    .map_err(|source| TransactionError::Allocation { source })?;
-            }
-            for item in items {
-                let plan = &item.plan;
-                let Target::Paragraph(position) = plan.target else {
-                    return Err(Error::new(
-                        Code::InternalError,
-                        "mixed RTF coalescer targets",
-                    ));
-                };
-                if let Some(text) = &plan.text {
-                    texts.push(ParagraphTextReplacement::new(position, text.clone()));
-                }
-                if let Some(alignment) = plan.alignment {
-                    alignments.push(ParagraphAlignmentUpdate::new(position, alignment));
-                }
-                if let Some(layout) = plan.layout {
-                    layouts.push(ParagraphLayoutUpdate::new(position, layout));
-                }
-            }
-            if !texts.is_empty() {
-                edit.replace_body_paragraph_texts(&texts)
-                    .map_err(Error::from)?;
-            }
-            if !alignments.is_empty() {
-                edit.set_body_paragraph_alignments(&alignments)
-                    .map_err(Error::from)?;
-            }
-            if !layouts.is_empty() {
-                edit.patch_body_paragraph_layouts(&layouts)
-                    .map_err(Error::from)?;
-            }
-        },
-        Family::RunText => {
-            let mut replacements = Vec::new();
-            replacements
-                .try_reserve_exact(items.len())
-                .map_err(|source| TransactionError::Allocation { source })?;
-            for item in items {
-                let Plan {
-                    target: Target::Run { paragraph, run },
-                    text: Some(text),
-                    format,
-                    ..
-                } = &item.plan
-                else {
-                    return Err(Error::new(Code::InternalError, "mixed RTF run-text plans"));
-                };
-                let replacement =
-                    RunTextReplacement::new(*paragraph, *run, text.clone()).with_format(*format);
-                replacements.push(replacement);
-            }
-            if !replacements.is_empty() {
-                edit.replace_body_run_texts(&replacements)
-                    .map_err(Error::from)?;
-            }
-        },
-        Family::RunFormat => {
-            let mut updates = Vec::new();
-            updates
-                .try_reserve_exact(items.len())
-                .map_err(|source| TransactionError::Allocation { source })?;
-            for item in items {
-                let Plan {
-                    target: Target::Run { paragraph, run },
-                    format,
-                    ..
-                } = &item.plan
-                else {
-                    return Err(Error::new(
-                        Code::InternalError,
-                        "mixed RTF run-format plans",
-                    ));
-                };
-                updates.push(RunFormatUpdate::new(*paragraph, *run, *format));
-            }
-            if !updates.is_empty() {
-                edit.patch_body_run_formats(&updates).map_err(Error::from)?;
-            }
-        },
-        Family::Noop => {},
-    }
-    Ok(())
-}
-
-fn replay(base: &Rtf, items: &[Item], limits: &SemanticLimits) -> Result<Rtf> {
-    let mut edit = super::native_edit(base, limits)?;
-    stage_native(&mut edit, base, items)?;
-    let native = edit.commit().map_err(Error::from)?;
-    let changed = native.diagnostics().changed();
-    let (package, _) = native.into_parts();
-    Ok(if changed {
-        base.with_package(package)
-    } else {
-        base.clone()
-    })
-}
-
-fn locate_failure(base: &Rtf, items: &[Item], error: Error, limits: &SemanticLimits) -> Error {
-    let Some(first) = items.first() else {
-        return error;
-    };
-    if items.len() == 1
-        || matches!(
-            error.code(),
-            Code::IoError
-                | Code::Cancelled
-                | Code::LimitExceeded
-                | Code::InternalError
-                | Code::DocumentProtected
-        )
-    {
-        return error.with_item(first.index);
-    }
-    let middle = items.len() / 2;
-    match replay(base, &items[..middle], limits) {
-        Err(error) => locate_failure(base, &items[..middle], error, limits),
-        Ok(prefix) => match replay(&prefix, &items[middle..], limits) {
-            Err(error) => locate_failure(&prefix, &items[middle..], error, limits),
-            Ok(_) => error.with_item(first.index),
-        },
-    }
 }

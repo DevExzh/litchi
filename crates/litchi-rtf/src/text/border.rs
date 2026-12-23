@@ -625,6 +625,25 @@ impl TabStops {
         self.len == 0
     }
 
+    /// Sort the active stops by ascending position.
+    pub fn sort_by_position(&mut self) {
+        // At most 64 entries, usually in order. Insertion sort needs no
+        // auxiliary storage and does one comparison per ordered stop.
+        for end in 1..self.len() {
+            let mut at = end;
+            while at > 0
+                && self
+                    .entries
+                    .get(at - 1)
+                    .zip(self.entries.get(at))
+                    .is_some_and(|(a, b)| a.position > b.position)
+            {
+                self.entries.swap(at - 1, at);
+                at -= 1;
+            }
+        }
+    }
+
     /// Stored tab stops in declaration order.
     #[inline]
     #[must_use]
