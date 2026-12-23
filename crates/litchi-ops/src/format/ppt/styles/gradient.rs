@@ -1,5 +1,5 @@
 //! Linear OfficeArt shades in the same notation as presentation shape gradients.
-use super::{Change, Code, Error, Result, paint};
+use super::{Change, Code, Error, Result, invalid, paint};
 use litchi_ppt::odraw::prop::{
     ColorRef,
     gradient::{MAX_STOPS, Position, Stop},
@@ -14,14 +14,14 @@ fn unsupported() -> Error {
     )
 }
 
-pub(super) fn parse(text: &str, background: bool) -> Result<Change> {
-    let malformed = || {
-        if background {
-            super::invalid()
-        } else {
-            unsupported()
-        }
-    };
+pub(super) fn parse(text: &str) -> Result<Change> {
+    if text.split_once(':').is_some_and(|(kind, _)| {
+        ["radial", "path", "rect", "circle", "shape"]
+            .iter()
+            .any(|s| kind.eq_ignore_ascii_case(s))
+    }) {
+        return Err(unsupported());
+    }
     let mut parts = text
         .split([';', ',', '-'])
         .map(str::trim)
@@ -41,7 +41,7 @@ pub(super) fn parse(text: &str, background: bool) -> Result<Change> {
             .unwrap_or(last)
             .trim_end_matches("deg")
             .parse::<u16>()
-            .map_err(|_| malformed())?
+            .map_err(|_| unsupported())?
             % 360
     } else {
         0
@@ -51,7 +51,7 @@ pub(super) fn parse(text: &str, background: bool) -> Result<Change> {
         return Err(unsupported());
     }
     if count < 2 {
-        return Err(malformed());
+        return Err(invalid());
     }
     if count > MAX_STOPS {
         return Err(unsupported());
@@ -66,30 +66,33 @@ pub(super) fn parse(text: &str, background: bool) -> Result<Change> {
                 .strip_suffix('%')
                 .unwrap_or(pos)
                 .parse::<f64>()
-                .map_err(|_| malformed())?;
+                .map_err(|_| invalid())?;
             if !positioned || !(0.0..=100.0).contains(&pct) {
-                return Err(malformed());
+                return Err(invalid());
             }
             (color, (pct * 65536. / 100.).round() as i32)
         } else {
             if positioned {
-                return Err(malformed());
+                return Err(invalid());
             }
             (part, even(i, count))
         };
-        if raw <= previous || (i == 0 && raw != 0) || (i == count - 1 && raw != 65536) {
+        if raw <= previous {
+            return Err(invalid());
+        }
+        if (i == 0 && raw != 0) || (i == count - 1 && raw != 65536) {
             return Err(unsupported());
         }
         previous = raw;
         let [r, g, b] = paint(name)
             .map_err(|_| {
-                if background && super::Color::parse(name, super::ColorContext::Drawing).is_err() {
-                    malformed()
-                } else {
+                if super::Color::parse(name, super::ColorContext::Drawing).is_ok() {
                     unsupported()
+                } else {
+                    invalid()
                 }
             })?
-            .ok_or_else(malformed)?;
+            .ok_or_else(unsupported)?;
         if count == 2 {
             end_colors[i] = [r, g, b];
         }

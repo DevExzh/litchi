@@ -115,11 +115,6 @@ pub(in crate::format::ppt) fn failed_key(edit: &BackgroundEdit) -> &'static str 
 
 fn shade(text: &str) -> Result<Change> {
     let text = text.strip_prefix("gradient:").unwrap_or(text);
-    if text.starts_with("radial:") || text.starts_with("path:") {
-        return Err(unsupported(
-            "only linear PPT background gradients are editable",
-        ));
-    }
     if text.ends_with(";scaled=0") {
         return Err(unsupported("PPT has no independent gradient scaling flag"));
     }
@@ -134,5 +129,5 @@ fn shade(text: &str) -> Result<Change> {
     } else {
         text
     };
-    gradient::parse(text, true)
+    gradient::parse(text)
 }

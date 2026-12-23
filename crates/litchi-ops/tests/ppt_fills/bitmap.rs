@@ -171,3 +171,26 @@ fn pattern_errors_distinguish_an_unknown_preset_from_a_theme_color() {
         }
     }
 }
+
+#[test]
+fn malformed_sources_and_stop_lists_are_not_skippable() {
+    let file = source();
+    for (key, value) in [
+        ("ImAgE", "data:image/png;base64,"),
+        ("ImAgE", "tile:"),
+        ("GrAdIeNt", "garbage"),
+        ("GrAdIeNt", "112233@0,445566@101"),
+        ("GrAdIeNt", "112233@0,445566@60,778899@40,000000@100"),
+        ("GrAdIeNt", "112233@0,445566,778899@100"),
+    ] {
+        let json = format!(
+            r#"[{{"command":"set","path":"{RECT}","props":{{"name":"ignored","{key}":"{value}"}}}}]"#
+        );
+        let items = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+        let error = file
+            .batch_with(&items, &Options::new().unsupported(Unsupported::Warn))
+            .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(error.property_wire(), Some(key));
+    }
+}
