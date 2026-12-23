@@ -917,6 +917,14 @@ const RECIPES: &[Recipe] = &[
         props: &[("col", "4")],
         start: false,
     },
+    Recipe {
+        format: "xlsb",
+        element: "table",
+        fixture: "create()",
+        parent: "/Sheet1",
+        props: &[("ref", "A1:B4"), ("columns", "Product,Quantity")],
+        start: false,
+    },
     // The XLSB worksheet features take the XLSX recipes.
     Recipe {
         format: "xlsb",
