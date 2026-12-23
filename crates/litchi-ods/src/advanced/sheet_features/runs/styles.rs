@@ -234,10 +234,13 @@ impl Styles {
             let old = self
                 .index(n)
                 .and_then(|i| self.entries.get(i))
-                .ok_or_else(|| invalid_error("missing ODS run style"))?;
+                .ok_or_else(|| super::unsupported_property("format", "missing ODS run style"))?;
             if old.automatic {
                 if old.opaque {
-                    return Err(super::unsupported("cannot copy nested ODS run styles"));
+                    return Err(super::unsupported_property(
+                        "format",
+                        "cannot copy nested ODS run styles",
+                    ));
                 }
                 (old.parent.clone(), old.attributes.clone())
             } else {

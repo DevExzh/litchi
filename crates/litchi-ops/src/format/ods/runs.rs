@@ -363,7 +363,11 @@ fn refusal(error: Error, props: &Props<'_>) -> Error {
         && let Some((key, _)) = props.iter().find(|(key, _)| {
             RUN_WRITE_TABLE
                 .lookup(key.as_str())
-                .is_some_and(|(_, entry)| entry.spec.name == reason.operation())
+                .is_some_and(|(_, entry)| match reason.operation() {
+                    // A run can keep its style reference on a text-only edit.
+                    "format" => entry.spec.name != "text",
+                    key => entry.spec.name == key,
+                })
         })
     {
         return error.with_property_wire(key.as_str());

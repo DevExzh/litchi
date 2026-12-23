@@ -133,3 +133,27 @@ fn blocked_cells_skip_each_key_but_invalid_values_fail() {
         }
     }
 }
+
+#[test]
+fn unavailable_run_style_does_not_block_a_text_edit() {
+    let rows = r#"<table:table-column/><table:table-row><table:table-cell office:value-type="string"><text:p>one<text:span text:style-name="T">two</text:span></text:p></table:table-cell></table:table-row>"#;
+    for style in [
+        "",
+        r#"<style:style style:name="T" style:family="text"><style:map style:condition="x" style:apply-style-name="Other"/></style:style>"#,
+    ] {
+        for bytes in styled_inputs(style, rows) {
+            let file = open_bytes(bytes).must();
+            for keys in [
+                [("Text", "new"), ("FoNt.Italic", "true")],
+                [("FoNt.Italic", "true"), ("Text", "new")],
+            ] {
+                let item = command(false, &keys);
+                for mode in MODES {
+                    let (after, warnings) = warn(&file, &item, mode).must();
+                    assert_eq!(warnings, ["FoNt.Italic"]);
+                    assert_eq!(super::text(&after, "/S/A1"), "onenew");
+                }
+            }
+        }
+    }
+}
