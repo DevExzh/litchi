@@ -2,8 +2,10 @@
 //! static table path resolution, query compilation, the node view and the
 //! capability report read.
 
+mod character;
 mod styles;
 
+pub(crate) use character::RUN_PROPS;
 pub(crate) use styles::STYLE_PROPS;
 
 use crate::node::spec::{
@@ -321,24 +323,6 @@ const fn create(name: &'static str, ty: ValueType) -> PropSpec {
 
 const COLOR: ValueType = ValueType::Color(ColorContext::Word);
 const SIZE: ValueType = ValueType::Length(LengthSpec::FONT_SIZE);
-
-/// Entries after text and style are also the character block of a paragraph.
-pub(crate) static RUN_PROPS: &[PropSpec] = &[
-    create("text", ValueType::Text),
-    create("style", ValueType::Text),
-    create("bold", ValueType::Bool),
-    create("italic", ValueType::Bool),
-    create("underline", ValueType::Bool),
-    create("strike", ValueType::Bool),
-    create("size", SIZE),
-    create("color", COLOR),
-    create("font", ValueType::Text),
-    create("highlight", COLOR),
-    create("superscript", ValueType::Bool),
-    create("subscript", ValueType::Bool),
-    create("caps", ValueType::Bool),
-    create("smallcaps", ValueType::Bool),
-];
 
 /// The paragraph table plus the heading's outline level.
 pub(crate) static HEADING_PROPS: &[PropSpec] = &{
