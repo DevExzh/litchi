@@ -128,7 +128,7 @@ impl Operand {
             .filter(|_| {
                 (self.op.is_none() && text[self.start..].starts_with('('))
                     || text.matches('(').nth(1).is_some()
-                    || !text.contains("'!")
+                    || (text[self.start..].starts_with(['-', '+']) && !text.contains("'!"))
             })
             .map(|_| Arc::from(self.text(&text[self.start..], 0)));
         Rendered {

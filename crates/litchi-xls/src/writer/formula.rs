@@ -519,12 +519,7 @@ impl FormulaTokenizer {
 
             // Number literal
             if c.is_ascii_digit() || c == '.' {
-                let start = i;
-                while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') {
-                    i += 1;
-                }
-                let num_str: String = chars[start..i].iter().collect();
-                output.push(numbers::token(&num_str)?);
+                output.push(numbers::read(&chars, &mut i)?);
                 expect_operand = false;
                 continue;
             }

@@ -911,6 +911,15 @@ impl<'a> FormulaDecoder<'a> {
                 if !value.is_finite() {
                     return Err(());
                 }
+                if self.project && value.abs() >= 1e21 {
+                    let start = self.open_operand()?;
+                    fmt::write(&mut self.sink(), format_args!("{value}")).map_err(|_| ())?;
+                    self.operands.push(Operand::formatted(
+                        start,
+                        litchi_sheet::formula::text::number(value),
+                    ));
+                    return Ok(());
+                }
                 if let Some(numbers) = self.numbers.take() {
                     let result = self.push_text(numbers.get(value)?);
                     self.numbers = Some(numbers);
