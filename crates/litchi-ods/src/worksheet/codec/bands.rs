@@ -51,13 +51,14 @@ impl WorksheetHandler {
         };
         let axis = &mut sheet.axes.get_or_insert_with(Default::default)[usize::from(rows)];
         let index = if let Some(flag) = collapsed {
-            axis.parents.push(
-                self.cursor
-                    .open
-                    .last()
-                    .filter(|entry| entry.1 == rows)
-                    .and_then(|entry| entry.2),
-            );
+            // Flat outlines need no parent index. Fill gaps only when a
+            // nested group actually needs a link to its parent.
+            if let Some(&(_, axis_rows, Some(parent))) = self.cursor.open.last()
+                && axis_rows == rows
+            {
+                axis.parents.resize(axis.bands.groups.len(), None);
+                axis.parents.push(Some(parent));
+            }
             axis.bands.groups.push((start..start, flag));
             Some(axis.bands.groups.len() - 1)
         } else {
@@ -110,6 +111,7 @@ impl LayoutIndex {
     pub fn outline(&self, sheet: usize, rows: bool, at: u32) -> Option<(u32, bool)> {
         let axis = self.axis(sheet, rows)?;
         let groups = &axis.bands.groups;
+        let parent = |i: usize| axis.parents.get(i).copied().flatten();
         let mut i = groups
             .partition_point(|(range, _)| range.start <= at)
             .checked_sub(1)?;
@@ -118,14 +120,14 @@ impl LayoutIndex {
             if summary.is_none() && groups[i].0.end == at {
                 summary = Some((0, groups[i].1));
             }
-            let Some(p) = axis.parents[i] else {
+            let Some(p) = parent(i) else {
                 return summary;
             };
             i = p;
         }
         let collapsed = summary.map_or(groups[i].1, |(_, flag)| flag);
         let mut level = 1;
-        while let Some(p) = axis.parents[i] {
+        while let Some(p) = parent(i) {
             level += 1;
             i = p;
         }

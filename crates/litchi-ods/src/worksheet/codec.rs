@@ -516,13 +516,16 @@ impl OpenCell {
         if !self.paragraph_open && text.iter().all(u8::is_ascii_whitespace) {
             return Ok(());
         }
-        // Only CR and CRLF require XML 1.0 line ending normalization.
-        let value = if text.contains(&b'\r') {
-            text.xml10_content()
-        } else {
-            text.decode()
+        // Both worksheet readers take UTF-8 input. Only CR and CRLF
+        // require XML 1.0 line ending normalization.
+        if !text.contains(&b'\r')
+            && let Ok(value) = std::str::from_utf8(text)
+        {
+            return self.append_characters(value);
         }
-        .map_err(|error| Error::InvalidFormat(format!("invalid ODS cell text: {error}")))?;
+        let value = text
+            .xml10_content()
+            .map_err(|error| Error::InvalidFormat(format!("invalid ODS cell text: {error}")))?;
         self.append_characters(&value)
     }
 
