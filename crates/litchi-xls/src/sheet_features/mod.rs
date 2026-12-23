@@ -27,7 +27,7 @@ pub mod edit;
 mod encode;
 mod equation;
 mod pictures;
-pub use pictures::Pictures;
+pub use pictures::{PictureFormat, PictureFrame, Pictures};
 mod read;
 mod stream;
 

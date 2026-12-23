@@ -51,7 +51,9 @@ use std::ops::Range;
 use litchi_core::Result;
 
 use change::Fragment;
-pub use change::{Attribute, Change, NewPage, NewTextBox, ObjectRef, Scope, ShapeAction, StoryRef};
+pub use change::{
+    Attribute, Change, NewPage, NewTextBox, ObjectRef, PageSettings, Scope, ShapeAction, StoryRef,
+};
 pub use styles::{
     AutomaticStyle, AutomaticStyles, CommonStyles, Strike, TextAttribute, TextProperties,
     TextPropertyUpdate,
@@ -162,6 +164,7 @@ pub(crate) struct Prefixes {
     pub(crate) text: Option<String>,
     pub(crate) svg: Option<String>,
     pub(crate) presentation: Option<String>,
+    pub(crate) smil: Option<String>,
     pub(crate) style: Option<String>,
     pub(crate) fo: Option<String>,
     pub(crate) table: Option<String>,
