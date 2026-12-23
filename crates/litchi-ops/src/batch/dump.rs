@@ -1585,6 +1585,27 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
                 );
             }
         }
+        // Print areas and titles create workbook names. Set those before
+        // locking the structure, leaving sheet protection until afterwards.
+        if settings
+            .iter()
+            .any(|(key, _)| key.as_str() == "workbook.lockStructure")
+        {
+            for (path, sheet) in &mut sheet_settings {
+                let mut names = Props::new();
+                for (key, value) in std::mem::take(sheet) {
+                    if matches!(
+                        key.as_str(),
+                        "printArea" | "printTitleRows" | "printTitleCols"
+                    ) {
+                        names.push(key, value);
+                    } else {
+                        sheet.push(key, value);
+                    }
+                }
+                out.set(path, names);
+            }
+        }
         out.set("/", settings);
         out.set("/", metadata);
         // Visibility edits require every worksheet to be unprotected.

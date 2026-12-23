@@ -23,7 +23,9 @@ fn book() -> File {
 
 #[test]
 fn settings_and_document_summary_reopen_undo_and_replay() {
-    let file = book();
+    let file = book()
+        .set("/North", props! { Key::wire("printArea") => "A1:B2" })
+        .unwrap();
     let settings = props! {
         Key::wire("calcmode") => "manual",
         Key::wire("iterate") => true,
@@ -66,6 +68,14 @@ fn settings_and_document_summary_reopen_undo_and_replay() {
         .batch(dump.items(), BatchMode::Atomic)
         .unwrap();
     for f in [&reopened, replay.file()] {
+        assert!(
+            f.get("/North")
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .any(|p| p.key() == "printArea" && p.value().to_string() == "A1:B2")
+        );
         for (key, expected) in [
             ("calc.mode", "manual"),
             ("calc.iterate", "true"),
