@@ -3,6 +3,9 @@
 //! shape-text run, report per-item changes, and keep sequential semantics.
 #![cfg(feature = "pptx")]
 
+#[path = "pptx_coalesced_format/failures.rs"]
+mod failures;
+
 use litchi_ops::{BatchItem, BatchMode, File, ItemResult, OpenOptions, Props, SourceMode};
 
 fn fixture(shapes: usize) -> Vec<u8> {
@@ -188,4 +191,199 @@ fn a_failing_format_keeps_its_wire_index_and_rolls_back() {
     let error = file.batch(items, BatchMode::Atomic).unwrap_err();
     assert_eq!(error.item(), Some(2), "{error}");
     assert_eq!(file.to_bytes().unwrap(), before);
+}
+
+#[test]
+fn fills_share_a_slide_and_report_native_changes_across_chunks() {
+    let bytes = fixture(300);
+    for eager in [false, true] {
+        let file = open(&bytes, eager);
+        let items: Vec<_> = (1..=300)
+            .map(|i| {
+                item(
+                    format!("/slide[1]/shape[{i}]"),
+                    Props::new().with(litchi_ops::Key::wire("fill"), "#112233"),
+                )
+            })
+            .collect();
+        let file = file
+            .batch(&items[1..2], BatchMode::Atomic)
+            .unwrap()
+            .file()
+            .clone();
+        let before = file.to_bytes().unwrap();
+        let batch = file.batch(&items, BatchMode::Atomic).unwrap();
+        assert_eq!(batch.diagnostics().commits(), 1);
+        assert_eq!(
+            changes(batch.value()),
+            (1..=300).map(|i| i != 2).collect::<Vec<_>>()
+        );
+        let undone = batch.patch().inverse().apply(batch.file()).unwrap();
+        assert_eq!(undone.to_bytes().unwrap(), before);
+        let same = batch.file().batch(&items, BatchMode::Atomic).unwrap();
+        assert_eq!(
+            same.file().to_bytes().unwrap(),
+            batch.file().to_bytes().unwrap()
+        );
+        assert!(!same.diagnostics().changed());
+    }
+}
+
+#[test]
+fn structural_runs_keep_paths_sequential_bytes_and_exact_undo() {
+    let bytes = fixture(3);
+    let adds: Vec<_> = (0..5)
+        .map(|i| {
+            let mut add = BatchItem::new("add");
+            add.parent = Some("/slide[1]".into());
+            add.kind = Some("shape".into());
+            let mut props = Props::new()
+                .with(litchi_ops::Key::wire("width"), "24pt")
+                .with(litchi_ops::Key::wire("height"), "42pt")
+                .with(litchi_ops::Key::wire("text"), "Hello & world");
+            if i % 2 == 0 {
+                props = props.with(litchi_ops::Key::wire("fill"), "#ABCDEF");
+            }
+            add.props = Some(props);
+            add
+        })
+        .collect();
+    let remove = |i| {
+        let mut item = BatchItem::new("remove");
+        item.path = Some(format!("/slide[1]/shape[{i}]").into());
+        item
+    };
+    let removes = vec![remove(2), remove(1), remove(1)];
+    let mut named = adds.clone();
+    for add in &mut named {
+        add.props
+            .as_mut()
+            .unwrap()
+            .push(litchi_ops::Key::wire("name"), "A & B");
+    }
+    for eager in [false, true] {
+        let file = open(&bytes, eager);
+        for items in [&adds, &named, &removes] {
+            let batch = file.batch(items, BatchMode::Atomic).unwrap();
+            let sequential = file.batch(items, BatchMode::BestEffort).unwrap();
+            assert_eq!(batch.diagnostics().commits(), 1, "eager {eager}");
+            assert_eq!(batch.diagnostics().operations(), items.len());
+            assert_eq!(
+                batch.file().to_bytes().unwrap(),
+                sequential.file().to_bytes().unwrap()
+            );
+            assert_eq!(
+                batch
+                    .patch()
+                    .inverse()
+                    .apply(batch.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                bytes
+            );
+            for (a, b) in batch.value().iter().zip(sequential.value()) {
+                let (ItemResult::Applied(a), ItemResult::Applied(b)) = (a, b) else {
+                    panic!("expected success")
+                };
+                assert_eq!(a.path, b.path);
+                assert!(a.changed && b.changed);
+            }
+        }
+        let err = file
+            .batch([remove(2), remove(3)], BatchMode::Atomic)
+            .unwrap_err();
+        assert_eq!(err.item(), Some(1));
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn shape_runs_respect_the_native_source_slide_limit() {
+    let mut builder = litchi_pptx::builder::Builder::new().unwrap();
+    let deck = builder.presentation().unwrap();
+    let count = litchi_pptx::MAX_SOURCE_BACKED_SLIDE_BATCH + 1;
+    for _ in 0..count {
+        deck.add_slide()
+            .unwrap()
+            .add_text_box("A", 0, 0, 914400, 914400);
+    }
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    let file = open(&bytes, false);
+    let fills = (1..=count).map(|n| {
+        item(
+            format!("/slide[{n}]/shape[1]"),
+            Props::new().with(litchi_ops::Key::wire("fill"), "#ABCDEF"),
+        )
+    });
+    let err = file.batch(fills.clone(), BatchMode::Atomic).unwrap_err();
+    assert_eq!(err.item(), Some(count - 1));
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+    let filled = file
+        .batch(fills.take(count - 1), BatchMode::Atomic)
+        .unwrap();
+    assert!(changes(filled.value()).into_iter().all(|v| v));
+    assert!(filled.diagnostics().commits() <= 2);
+    let removals = (1..count).map(|n| {
+        let mut cmd = BatchItem::new("remove");
+        cmd.path = Some(format!("/slide[{n}]/shape[1]").into());
+        cmd
+    });
+    let removed = filled.file().batch(removals, BatchMode::Atomic).unwrap();
+    assert!(removed.diagnostics().commits() <= 2);
+    assert!(removed.file().get("/slide[1]/shape[1]").is_err());
+}
+
+#[test]
+fn paragraph_run_and_shape_list_edits_share_one_commit_and_exact_undo() {
+    let bytes = fixture(4);
+    let key = litchi_ops::Key::wire;
+    let plan = vec![
+        (
+            "/slide[1]/shape[1]/paragraph[1]".to_owned(),
+            Props::new()
+                .with(key("level"), "2")
+                .with(key("marginLeft"), "24pt")
+                .with(key("indent"), "-12pt")
+                .with(key("tabs"), "720,1in:ctr")
+                .with(key("lineSpacing"), "125%")
+                .with(key("lang"), "fr-CA"),
+        ),
+        (run(2), Props::new().with(key("lang"), "fr-FR")),
+        (
+            "/slide[1]/shape[3]".to_owned(),
+            Props::new().with(key("list"), "numbered"),
+        ),
+        (
+            "/slide[1]/shape[4]/paragraph[1]".to_owned(),
+            Props::new().with(key("level"), "2"),
+        ),
+    ];
+    let items: Vec<_> = plan
+        .iter()
+        .map(|(path, props)| item(path.clone(), props.clone()))
+        .collect();
+    for eager in [false, true] {
+        let file = open(&bytes, eager);
+        let batch = file.batch(&items, BatchMode::Atomic).unwrap();
+        assert_eq!(batch.diagnostics().commits(), 1);
+        assert_eq!(changes(batch.value()), vec![true; 4]);
+        assert_eq!(batch.file().to_bytes().unwrap(), sequential(&file, &plan));
+        let same = batch.file().batch(&items, BatchMode::Atomic).unwrap();
+        assert_eq!(changes(same.value()), vec![false; 4]);
+        assert_eq!(
+            same.file().to_bytes().unwrap(),
+            batch.file().to_bytes().unwrap()
+        );
+        assert_eq!(
+            batch
+                .patch()
+                .inverse()
+                .apply(batch.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
 }
