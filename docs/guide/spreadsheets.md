@@ -235,6 +235,27 @@ one character at a time. A sheet rename rewrites print titles like any
 other defined name. Layout edits refuse shared parts and conditional or
 duplicate targets.
 
+## XLSX data bars
+
+Add a `databar` under a worksheet or range, or add `conditionalFormatting`
+with `type=dataBar`. For example, set `ref=B2:B20`, `color=#4472C4` and
+`negativeColor=#C0504D` to distinguish positive and negative values.
+
+On an existing rule such as `/Sheet1/cf[1]`, set the following properties
+together or individually, separately from classic rule properties.
+
+- `negativeColor` and `axisColor` accept opaque RGB colours.
+- `axisPosition` accepts `automatic`, `middle` or `none`. Hiding the axis
+  removes its colour. To colour a hidden axis, also set a visible position.
+- `direction` accepts `context`, `leftToRight` or `rightToLeft`.
+
+When adding these settings to a classic bar, the defaults are red for
+negative values, a black automatic axis and contextual direction. Add other
+conditional formats to a worksheet before its first bar with these settings;
+later classic additions and removals on that sheet are refused. A dump replays
+supported linked bars in priority order and warns once per sheet about skipped
+bars.
+
 ## XLSX pictures
 
 When adding a worksheet picture or editing a path such as `/Sheet1/picture[1]`,
