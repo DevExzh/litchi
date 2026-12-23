@@ -185,7 +185,7 @@ fn compact_style(xml: String) -> Result<String> {
             },
             Event::Text(text)
                 if structural.last() == Some(&true)
-                    && text.as_ref().iter().all(u8::is_ascii_whitespace) =>
+                    && text.iter().all(u8::is_ascii_whitespace) =>
             {
                 continue;
             },
