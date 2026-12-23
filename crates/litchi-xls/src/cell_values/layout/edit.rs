@@ -216,23 +216,37 @@ impl Edit {
             .ok_or_else(|| Error::InvalidData("worksheet substream is outside Workbook".into()))
     }
 
-    /// The `DefColWidth` width in 1/256 character, for a newly covered column.
+    /// The width a column without `ColInfo` has, for a newly covered column.
     fn default_column_width(&self, selector: Selector<'_>) -> Result<u16> {
+        const DEF_COL_WIDTH: u16 = 0x0055;
+        const FONT: u16 = 0x0031;
         let sheet = self.require_sheet(selector, "column layout")?;
-        let stream = self.sheet_stream(sheet)?;
-        let mut width = 8_u16;
-        for item in Records::new(stream, litchi_biff::Limits::default())? {
-            let record = item?;
-            match record.kind().get() {
-                0x0055 if record.payload().len() >= 2 => {
-                    width = binary::read_u16_le_at(record.payload(), 0)?;
+        // The first of each kind before the end of the substream.
+        let find = |stream: &[u8], kinds: [u16; 2]| -> Result<[Option<u16>; 2]> {
+            let mut found = [None; 2];
+            for item in Records::new(stream, litchi_biff::Limits::default())? {
+                let record = item?;
+                let kind = record.kind().get();
+                for (slot, wanted) in found.iter_mut().zip(kinds) {
+                    if slot.is_none() && kind == wanted && record.payload().len() >= 2 {
+                        *slot = Some(binary::read_u16_le_at(record.payload(), 0)?);
+                    }
+                }
+                if kind == EOF || found.iter().all(Option::is_some) {
                     break;
-                },
-                EOF => break,
-                _ => {},
+                }
             }
-        }
-        Ok(width.saturating_mul(256))
+            Ok(found)
+        };
+        // The standard width follows the cell table.
+        let kinds = [DEF_COL_WIDTH, layout::STANDARD_WIDTH];
+        let [characters, standard] = find(self.sheet_stream(sheet)?, kinds)?;
+        let [font, _] = find(&self.source.inner.workbook_stream, [FONT, FONT])?;
+        Ok(layout::default_column_width(
+            characters.unwrap_or(8),
+            standard,
+            font.unwrap_or(200),
+        ))
     }
 
     fn require_layout_sheet(&self, selector: Selector<'_>, context: &str) -> Result<usize> {

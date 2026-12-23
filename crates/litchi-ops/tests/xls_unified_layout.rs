@@ -14,6 +14,8 @@ mod merges;
 mod format;
 #[path = "xls_unified_layout/replay.rs"]
 mod replay;
+#[path = "xls_unified_layout/width.rs"]
+mod width;
 
 fn fixture() -> Vec<u8> {
     let mut builder = litchi_xls::Builder::new();
