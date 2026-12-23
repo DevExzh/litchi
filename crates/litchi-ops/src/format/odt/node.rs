@@ -404,6 +404,7 @@ impl<'f> Project<'f> for Node<'f> {
             Kind::Comment => spec::COMMENT_PROPS,
             Kind::Bookmark => spec::BOOKMARK_PROPS,
             Kind::Style => spec::STYLE_PROPS,
+            Kind::Document => super::document::PROPS,
             Kind::Metadata => spec::METADATA_PROPS,
             Kind::Header | Kind::Footer => spec::STORY_PROPS,
             Kind::Numbering => spec::NUMBERING_PROPS,
@@ -417,7 +418,7 @@ impl<'f> Project<'f> for Node<'f> {
             Kind::Shape => spec::SHAPE_PROPS,
             Kind::Equation => spec::EQUATION_PROPS,
             Kind::Column => spec::COLUMN_PROPS,
-            Kind::Document | Kind::Body | Kind::Styles => return Ok(Format::empty()),
+            Kind::Body | Kind::Styles => return Ok(Format::empty()),
         };
         let source = Props::of(self)?;
         Ok(Format::new(props, Source::Odt(source)).without(&["text"]))

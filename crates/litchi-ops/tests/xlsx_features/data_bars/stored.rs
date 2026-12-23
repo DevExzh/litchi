@@ -277,3 +277,19 @@ fn bars_of_many_sheets_share_the_history_of_the_values() {
     assert!(with - without < SHEETS * 4096, "{without} {with}");
     assert!(charge(dump.items(), Some(with)).is_ok());
 }
+
+#[test]
+fn negative_color_flag_recognizes_xml_whitespace_before_the_rule_id() {
+    for space in [' ', '\t', '\r', '\n'] {
+        let file = stored(|xml| {
+            last_extension(&xml, |s| {
+                s.replace(
+                    "<x14:dataBar",
+                    r#"<x14:dataBar negativeBarColorSameAsPositive="1""#,
+                )
+                .replace(" id=", &format!("{space}id="))
+            })
+        });
+        assert_eq!(warnings(&file), 1, "separator {space:?}");
+    }
+}

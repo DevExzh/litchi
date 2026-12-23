@@ -4,6 +4,8 @@
 mod pptx;
 mod text;
 mod warnings;
+#[cfg(feature = "xlsx")]
+mod xlsx;
 use warnings::{apply_item, style_warning};
 
 use super::Command as BatchCommand;
@@ -242,7 +244,9 @@ impl File {
     /// group. XLSB batches group distinct direct cell payload assignments and
     /// removals; ranges, queries, and repeated cells close the group. PPTX
     /// batches group distinct direct shape text/geometry sets; repeated shapes
-    /// and selectors close the group. Best effort isolates every item.
+    /// and selectors close the group. XLSX row and drawing commands can share
+    /// a worksheet edit. A failed group is divided in order until the
+    /// individual failing command is isolated, including in best-effort mode.
     ///
     /// DOCX command run text sets update the first direct text node literally,
     /// retaining later text and control elements. Cached-result edits mark
@@ -352,6 +356,16 @@ impl File {
         I: IntoIterator,
         I::Item: Into<BatchItem<'i>>,
     {
+        self.preflight_batch()?;
+        self.batch_stream(&mut items.into_iter().map(Into::into).enumerate(), options)
+    }
+
+    #[inline(never)]
+    fn batch_stream<'i>(
+        &self,
+        source: &mut dyn Iterator<Item = (usize, BatchItem<'i>)>,
+        options: &Options,
+    ) -> Result<BatchCommit> {
         let Options {
             mode,
             unsupported,
@@ -359,10 +373,12 @@ impl File {
         } = *options;
         let limits = edit_options.semantic_limits_value();
         let coalesce = mode == BatchMode::Atomic;
-        self.preflight_batch()?;
         let commit = self.edit_group(edit_options, coalesce, |edit| {
             let mut results = Vec::new();
-            let mut items = items.into_iter().map(Into::into).enumerate().peekable();
+            #[cfg(feature = "xlsx")]
+            let mut items = xlsx::Input::new(source);
+            #[cfg(not(feature = "xlsx"))]
+            let mut items = source.peekable();
             while let Some((index, item)) = items.next() {
                 if index >= limits.max_operations() {
                     // Resolve an earlier deferred native failure before
@@ -379,6 +395,15 @@ impl File {
                     Error::from(TransactionError::Allocation { source }).with_item(index)
                 })?;
                 let verb = Verb::for_file(self, &item);
+                #[cfg(feature = "xlsx")]
+                let mut item = item;
+                #[cfg(feature = "xlsx")]
+                if matches!(self, File::Xlsx(_))
+                    && (verb == Verb::Add || item.path.as_deref().is_some_and(|p| p.ends_with(']')))
+                    && items.try_group(&mut item, edit, options, &mut results)?
+                {
+                    continue;
+                }
                 // Consecutive sets share style allocation. Keep such groups
                 // together even when an earlier run appended children.
                 if verb == Verb::Set

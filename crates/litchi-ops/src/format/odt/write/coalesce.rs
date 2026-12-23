@@ -30,11 +30,11 @@ const MAX_RUN_OPERATIONS: usize = 65_536;
 /// The most markup a run with appends authors. The leaf audits all of it
 /// together and refuses 16 MiB of text, 250,000 attributes or 1,000,000
 /// events, so a longer batch is published in several runs.
-const MAX_RUN_AUTHORED: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_RUN_AUTHORED: usize = 8 * 1024 * 1024;
 
 /// An append authoring more than this commits alone: it can exceed an audit
 /// limit by itself, and the refusal must name its own item.
-const MAX_APPEND_AUTHORED: usize = 2 * 1024 * 1024;
+pub(crate) const MAX_APPEND_AUTHORED: usize = 2 * 1024 * 1024;
 
 /// A run of planned sets sharing one leaf edit.
 pub(crate) struct Run {

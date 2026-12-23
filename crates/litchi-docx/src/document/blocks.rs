@@ -26,6 +26,7 @@
 //! only when the raw and visible views provably agree on it.
 
 mod control;
+pub use control::ControlDetails;
 mod edited;
 mod scan;
 #[cfg(test)]
@@ -897,6 +898,14 @@ impl BlockContentControl {
     /// Returns an error for malformed content-control properties.
     pub fn kind(&self) -> Result<crate::content_control::Kind> {
         Ok(self.identity()?.kind.unwrap_or_default())
+    }
+
+    /// Selection and display properties from this control's direct property container.
+    ///
+    /// # Errors
+    /// Returns an error for malformed content-control properties.
+    pub fn details(&self) -> Result<&ControlDetails> {
+        Ok(&self.identity()?.details)
     }
 
     /// The deletion and content lock declared by the control.

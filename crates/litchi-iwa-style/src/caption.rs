@@ -7,7 +7,7 @@
 //! a placement in the drawable's component; an absent label is an empty
 //! `TSD.StandinCaptionArchive`. Setting a present label rewrites its
 //! storage text; setting an absent one authors the four-object inline graph
-//! (the shared `keynote_chart_caption_graph_codec`, the payloads the host
+//! (the shared `litchi_iwa_codecs::chart::caption_graph`, the payloads the host
 //! writes) and points the drawable at it; clearing a present label points
 //! the drawable at a fresh stand-in and keeps the old graph, as the
 //! application does for undo.
@@ -19,14 +19,13 @@
 //! [`read()`] and [`write()`] over a [`Workspace`] for owners that publish a
 //! workspace's changes (Numbers).
 
+use litchi_iwa_codecs::chart::caption_graph as graph_codec;
 use litchi_iwa_common::WireLimits;
 use litchi_iwa_common::wire::{
     WireView, patch_length_delimited_field, transform_length_delimited_field,
 };
 use litchi_iwa_core::{ArchiveObject, RawMessage};
-use litchi_iwa_protos::{
-    keynote_chart_caption_graph_codec as graph_codec, pages_movie_caption_codec,
-};
+use litchi_iwa_protos::pages_movie_caption_codec;
 
 use crate::graph::Workspace;
 

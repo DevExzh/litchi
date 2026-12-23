@@ -19,46 +19,12 @@ mod tests {
             include_str!("keynote_document_codec.rs"),
         ),
         (
-            "keynote_chart_caption",
-            include_str!("keynote_chart_caption_codec.rs"),
-        ),
-        (
             "keynote_movie_caption",
             include_str!("keynote_movie_caption_codec.rs"),
         ),
         (
             "keynote_movie_geometry",
             include_str!("keynote_movie_geometry_codec.rs"),
-        ),
-        (
-            "keynote_chart_legend",
-            include_str!("keynote_chart_legend_codec.rs"),
-        ),
-        (
-            "chart_arrangement",
-            include_str!("chart_arrangement_codec.rs"),
-        ),
-        ("chart_metadata", include_str!("chart_metadata_codec.rs")),
-        ("chart_data", include_str!("chart_data_codec.rs")),
-        (
-            "chart_data_rewrite",
-            include_str!("chart_data_codec/rewrite.rs"),
-        ),
-        (
-            "chart_grid_creation",
-            include_str!("chart_grid_creation_codec.rs"),
-        ),
-        (
-            "keynote_chart_title",
-            include_str!("keynote_chart_title_codec.rs"),
-        ),
-        (
-            "keynote_chart_axis_title",
-            include_str!("keynote_chart_axis_title_codec.rs"),
-        ),
-        (
-            "keynote_chart_axis_value_settings",
-            include_str!("keynote_chart_axis_value_settings_codec.rs"),
         ),
         (
             "keynote_placeholder_text",
@@ -584,8 +550,6 @@ mod oracle {
         let build_script = include_str!("../build.rs");
         for (name, _) in FOCUSED_CODECS {
             let source_path = match *name {
-                "chart_data_rewrite" => "chart_data_codec/rewrite.rs".to_owned(),
-                "chart_grid_creation" => "chart_grid_creation_codec.rs".to_owned(),
                 "keynote_media_lifecycle_node_cache" => {
                     "keynote_media_lifecycle_codec/node_cache.rs".to_owned()
                 },

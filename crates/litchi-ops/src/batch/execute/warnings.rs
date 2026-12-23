@@ -87,6 +87,17 @@ fn apply_skipping(
             },
             Err(error) => error,
         };
+        #[cfg(feature = "docx")]
+        if format == Some(litchi_core::FileFormat::Docx)
+            && verb == Verb::Set
+            && let Some(rest) =
+                crate::format::docx::warnings::retry(attempt, &error, index, &mut warnings)
+        {
+            let mut next = attempt.clone();
+            next.props = Some(rest);
+            current = Some(next);
+            continue;
+        }
         let error = if let Some(key) = style_warning(attempt, format, &error) {
             Error::new(Code::UnsupportedProperty, error.message().to_owned())
                 .with_format(litchi_core::FileFormat::Pptx)

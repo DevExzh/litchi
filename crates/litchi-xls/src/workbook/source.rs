@@ -519,6 +519,7 @@ struct SourceInner {
     worksheet_names: Box<[String]>,
     sst: Arc<SharedStringSstScan>,
     formatting: Arc<Formatting>,
+    settings: settings::Globals,
     styles: Option<Arc<StyleTables>>,
     encoding: Encoding,
     limits: SourceBackedLimits,
@@ -1633,6 +1634,7 @@ impl SourceBackedWorkbook {
             worksheet_names: worksheet_names.into_boxed_slice(),
             sst: Arc::new(parsed.sst),
             formatting: Arc::new(parsed.formatting),
+            settings: parsed.settings,
             styles: parsed.styles.map(Arc::new),
             encoding: parsed.encoding,
             limits,
@@ -2342,6 +2344,7 @@ impl SourceInner {
             worksheet_names: self.worksheet_names.clone(),
             sst: Arc::clone(&self.sst),
             formatting: Arc::clone(&self.formatting),
+            settings: self.settings,
             styles: self.styles.clone(),
             encoding: self.encoding.clone(),
             limits: self.limits,
@@ -2373,6 +2376,7 @@ impl SourceInner {
             worksheet_names: self.worksheet_names.clone(),
             sst: Arc::clone(&self.sst),
             formatting: Arc::clone(&self.formatting),
+            settings: self.settings,
             styles: self.styles.clone(),
             encoding: self.encoding.clone(),
             limits: self.limits,
@@ -2693,6 +2697,7 @@ impl SourceBackedWorksheet {
 
 mod cell_links;
 mod cursor;
+mod settings;
 pub use cursor::CellCursor;
 
 struct ParsedGlobals {
@@ -2700,6 +2705,7 @@ struct ParsedGlobals {
     sheets: Vec<SheetEntry>,
     sst: SharedStringSstScan,
     formatting: Formatting,
+    settings: settings::Globals,
     styles: Option<StyleTables>,
     encoding: Encoding,
     tolerance: ToleranceReport,
@@ -3223,6 +3229,7 @@ fn parse_globals(
     // BoundSheet8 names use the workbook CODEPAGE.  Keep the raw payloads
     // until all globals have been framed so a late CODEPAGE has the same
     // semantics as the eager parser.
+    let mut settings = settings::Globals::default();
     let mut bound_payloads = Vec::<&[u8]>::new();
     let mut sst_refs = Vec::<RecordRef<'_>>::new();
     let mut sst_seen = false;
@@ -3319,7 +3326,7 @@ fn parse_globals(
                     });
                 }
             },
-            _ => {},
+            _ => settings.observe(record, records.get(i + 1)),
         }
         i += 1;
     }
@@ -3398,6 +3405,7 @@ fn parse_globals(
         });
     }
     Ok(ParsedGlobals {
+        settings,
         global_end: offset,
         sheets,
         sst,
@@ -5972,6 +5980,7 @@ mod tests {
     use super::*;
     use std::io;
     use std::sync::Mutex;
+    mod root_settings;
 
     /// A positional source that records every read range and every
     /// source-version observation, so two legs can be compared for I/O

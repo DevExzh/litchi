@@ -10,7 +10,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOCX users can set the final section’s layout from the document root, override note formatting by script, edit control aliases and tags, and batch run additions in a table cell. Warning mode keeps supported edits when layout or control changes are unavailable.
+- DOC users can set paragraph borders, patterned shading, tab stops and grid alignment, adjust right indents automatically, and append paragraphs to files saved by LibreOffice.
+- ODT and FODT users can read and edit the title, subject, description, author, last editor and keywords at `/`, and read the creation date, modification date and revision number.
 - PPTX users can set slide, layout and master backgrounds, advance slides by time or click, and apply table borders around merged cells.
+- XLS users can edit workbook calculation settings, the active tab, object visibility, passwordless structure and window locks, and company and manager metadata.
 - XLSB users can replace embedded pictures in place, move pictures while keeping their sub-cell offsets, and set rows and columns to repeat on every printed page.
 - XLSB users can set sheet gridlines, headings, paper size, page fitting and margins, and read manual page breaks and sheet protection details.
 - DOCX users can set fonts, kerning, shading, borders, emphasis marks, direction and vertical alignment on runs, set the font of a whole paragraph, and add borders, shading and East Asian line breaking to styles. Dumps replay these properties and warn when a shading color loses its theme reference. Long documents with many formatted runs now replay in one batch.
@@ -27,6 +31,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODS and FODS users can edit whole-cell hyperlinks, tooltips and display text, merge ranges by cell address, and unmerge them from their anchor cells. Dumps omit links and merges with one warning per sheet.
 - ODS and FODS users can set cell borders, alignment, text decoration, locking and common number formats. Dumps warn once per sheet when they omit these properties.
 - DOCX users can format cell text, fills, borders and diagonals, control wrapping and fitting, and span unused trailing columns. Cell reads now show explicitly disabled `nowrap`, `tcFitText` and `hideMark` flags as `false`.
+- Replace embedded PPT pictures without changing other frames that share the image, and read or set two-color linear gradients on PPT shapes. Old pictures and text can remain recoverable in edited PPT and XLS files.
 - PPT users can read Microsoft Graph series and edit existing chart titles, axes, gridlines and bar spacing. The CLI warns when the slide preview needs refreshing. When slides share a chart object, each of them now lists it, so later charts on such a slide move up by one in `chart[N]`.
 - XLS users can edit existing axis titles, linear scales, axis order, gridlines, bar spacing and overlap, and point color variation on embedded charts and chart sheets.
 - RTF users can select document fonts, colors and highlights for runs and new paragraphs. When a style’s character formatting changes, existing text keeps its own formatting.
@@ -467,6 +472,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Moved `litchi_iwa_protos::{chart_arrangement_codec, chart_data_codec, chart_grid_creation_codec, chart_metadata_codec}` to `litchi_iwa_codecs::chart::{arrangement, data, grid_creation, metadata}` and `litchi_iwa_protos::{keynote_chart_axis_title_codec, keynote_chart_axis_value_settings_codec, keynote_chart_caption_codec, keynote_chart_caption_graph_codec, keynote_chart_legend_codec, keynote_chart_title_codec}` to `litchi_iwa_codecs::chart::{axis_title, axis_value_settings, caption, caption_graph, legend, title}`. The shared `litchi_iwa_protos::chart_caption_codec` path also moves to `litchi_iwa_codecs::chart::caption`.
 - Moved `litchi_iwa_protos::{annotation_author_codec, comment_storage_codec}` to `litchi_iwa_codecs::text::{annotation_author, comment_storage}`, `litchi_iwa_protos::{drawable_parent_codec, drawable_container_codec, image_adjustments_codec, movie_playback_codec, shape_properties_codec, shape_style_codec}` to `litchi_iwa_codecs::drawable::{parent, container, image_adjustments, movie_playback, shape_properties, shape_style}`, `litchi_iwa_protos::chart_style_codec` to `litchi_iwa_codecs::chart::style` and `litchi_iwa_protos::{theme_codec, theme_presets_codec}` to `litchi_iwa_codecs::theme::{archive, presets}`.
 - Moved `litchi_iwa_protos::hyperlink_codec` to `litchi_iwa_codecs::text::hyperlink` and `litchi_iwa_protos::number_attachment_codec` to `litchi_iwa_codecs::text::number_attachment`.
 - PPTX batches apply shape fills, additions, removals and paragraph formatting faster. Gradient and shadow edits preserve PowerPoint’s scaling, rotation and alignment settings, and paint warnings identify the source slide.
@@ -812,6 +818,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Large XLSX dumps with row heights and formatted cells replay without extra undo history. Batches stream long runs of cell values and group picture and shape edits. Pictures added to Strict drawings remain editable. Dumps warn about data bars that use the positive color for negative values even when a tab or line break precedes the rule ID.
 - Hiding, outlining or best-fitting an XLS column that has no stored width no longer makes it narrower.
 - XLS batches can write more than about 1 MB of text in a row, so dumps of text-heavy sheets replay. A cell accepts 32,767 characters in every script.
 - DOCX picture crops outside 0 to 100 percent, as Word stores them, can be set back from the value a read reports. Adding a picture with both an alignment and an offset on the same axis is refused, and a picture whose layout cannot be edited is reported as unsupported, not as an invalid value.
