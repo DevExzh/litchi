@@ -14,7 +14,9 @@
 //! protection, and full-candidate validation gates remain authoritative at
 //! every publication boundary.
 
+mod paragraph;
 mod table;
+pub use paragraph::ParagraphLayouts;
 
 use super::{Error as PackageError, OpenOptions, Package, model::EditProfile};
 use crate::body_text;

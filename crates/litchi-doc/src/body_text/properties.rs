@@ -11,6 +11,7 @@ mod table;
 pub use table::TableValue;
 
 use litchi_core::Position;
+pub(crate) use paragraph::Layouts;
 pub use paragraph::ParagraphValue;
 
 use super::{

@@ -489,56 +489,56 @@
         },
         "border.top": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "border.left": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "border.bottom": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "border.right": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "border.between": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "border.bar": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "shading": {
           "type": "color",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "shading.foreground": {
           "type": "color",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "shading.pattern": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "hangingIndent": {
@@ -655,6 +655,84 @@
         },
         "fill": {
           "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.top": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.left": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.bottom": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.right": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.between": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.bar": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shd": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading.val": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading.fill": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading.color": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "tabs": {
+          "type": "list",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "snapToGrid": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "adjustRightInd": {
+          "type": "bool",
           "add": true,
           "set": true,
           "get": true
