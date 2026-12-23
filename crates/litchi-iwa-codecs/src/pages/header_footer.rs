@@ -4,7 +4,7 @@
 //! The native envelope has two repeated fields of complete `TSP.Reference`
 //! messages (`headers = 1` and `footers = 2`).  This codec deliberately keeps
 //! those repeated records on the caller-owned wire.  It validates the selected
-//! known fields, cross-checks each reference with the private Buffa lazy view,
+//! known fields, cross-checks each reference with the hidden Buffa lazy view,
 //! and never asks a generated type to own or encode the repeated records.
 
 use core::fmt;
@@ -17,7 +17,7 @@ use buffa::DecodeOptions as BuffaDecodeOptions;
 // The reference projection is schema-identical to TSP.Reference and is
 // already generated in isolation for the Pages drawable-order codec.  Reusing
 // it avoids a second generated closure and keeps this envelope handwritten.
-use crate::buffa_pages_drawable_order_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_pages_drawable_order_generated::LitchiIwaProjection as projection;
 
 const HEADERS_FIELD: u32 = 1;
 const FOOTERS_FIELD: u32 = 2;

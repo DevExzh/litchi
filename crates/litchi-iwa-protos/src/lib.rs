@@ -725,15 +725,13 @@ mod buffa_numbers_sheet_order_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for scalar fields of one Pages
-/// drawable-order reference. The repeated TP envelope remains handwritten and
-/// borrowed by `pages_drawable_order_codec`.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_pages_drawable_order_generated {
+pub mod buffa_pages_drawable_order_generated {
     #![allow(
         unreachable_pub,
         non_snake_case,
-        reason = "Private Buffa generated projection."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     include!(concat!(
         env!("OUT_DIR"),
@@ -1438,13 +1436,6 @@ pub mod table_model_discovery_codec;
 
 #[doc(hidden)]
 pub mod numbers_sheet_order_codec;
-
-/// Internal strict Pages drawable-order projection. Generated scalar views
-/// remain private and the repeated TP archive stays source-authoritative.
-#[doc(hidden)]
-pub mod pages_drawable_order_codec;
-#[doc(hidden)]
-pub mod pages_header_footer_codec;
 
 /// Internal strict Numbers table-header settings projection. Generated types
 /// remain private and scalar facts borrow only caller-owned source bytes.

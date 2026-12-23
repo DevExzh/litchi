@@ -14,7 +14,7 @@ use std::cell::Cell;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_pages_drawable_order_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_pages_drawable_order_generated::LitchiIwaProjection as projection;
 
 const DRAWABLES_FIELD: u32 = 1;
 const REFERENCE_IDENTIFIER_FIELD: u32 = 1;

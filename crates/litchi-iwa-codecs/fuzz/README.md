@@ -16,6 +16,8 @@
 | `keynote_movie_caption` | Read and rewrite Keynote movie captions. |
 | `keynote_movie_geometry_codec` | Read and rewrite Keynote movie geometry. |
 | `pages_section_codec` | Read and rewrite Pages section settings. |
+| `pages_drawable_order_codec` | Read and rewrite Pages drawable stacking order. |
+| `pages_header_footer_codec` | Read and rewrite Pages section headers and footers. |
 
 ```sh
 cargo +nightly fuzz run <target>

@@ -10,7 +10,6 @@
 | `pages_footnote_graph_codec` | Check links between Pages footnotes and their text. |
 | `pages_footnote_codec` | Read and rewrite stored Pages footnote markers. |
 | `pages_movie_caption_codec` | Resolve inherited Pages caption settings. |
-| `pages_header_footer_codec` | Read and rewrite Pages section headers and footers. |
 | `numbers_table_data_list` | Decode and rewrite Numbers table data lists. |
 | `table_dimension` | Decode table row and column header storage. |
 | `table_info_codec` | Read and rewrite table ownership and lock state. |
@@ -32,7 +31,6 @@
 | `numbers_table_cell_duration_format_codec` | Read and write duration format in Numbers cells. |
 | `keynote_table_physical_sort_codec` | Read and rewrite a Keynote table's physical sort. |
 | `package_metadata_media_codec` | Read and rewrite media entries in package metadata. |
-| `pages_drawable_order_codec` | Read and rewrite Pages drawable stacking order. |
 
 ```sh
 cargo +nightly fuzz run <target>

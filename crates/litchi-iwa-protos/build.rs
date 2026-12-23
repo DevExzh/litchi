@@ -43,8 +43,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/numbers_names_codec.rs");
     println!("cargo:rerun-if-changed=src/table_model_discovery_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_sheet_order_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_drawable_order_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_header_footer_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_table_header_settings_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_table_title_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_table_sort_order_codec.rs");
@@ -2361,16 +2359,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_numbers_sheet_order_generated {",
         ),
         (
-            "src/pages_drawable_order_codec.rs",
-            "crate::buffa_pages_drawable_order_generated::",
-            "mod buffa_pages_drawable_order_generated {",
-        ),
-        (
-            "src/pages_header_footer_codec.rs",
-            "crate::buffa_pages_drawable_order_generated::",
-            "mod buffa_pages_drawable_order_generated {",
-        ),
-        (
             "src/numbers_table_header_settings_codec.rs",
             "crate::buffa_numbers_table_header_settings_generated::",
             "mod buffa_numbers_table_header_settings_generated {",
@@ -4478,22 +4466,8 @@ required uint64 identifier = 1;\n\
 optional int32 deprecated_type = 2;\n\
 optional bool deprecated_is_external = 3;\n\
 }";
-    const ROUTER_DECLARATIONS: [&str; 12] = [
-        "const DRAWABLES_FIELD: u32 = 1;",
-        "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
-        "const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;",
-        "const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;",
-        "pub struct DrawableOrderSnapshot<'source>",
-        "pub struct DrawableOrderWrite<'identifiers>",
-        "pub fn decode_drawable_order(",
-        "pub fn decode_drawable_order_with_report(",
-        "pub fn rewrite_drawable_order(",
-        "pub fn rewrite_drawable_order_with_report(",
-        "fn scan_order(",
-        "fn emit_order(",
-    ];
-    const PRIVATE_MODULE_DECLARATIONS: [&str; 2] = [
-        "#[doc(hidden)]\nmod buffa_pages_drawable_order_generated {",
+    const SHARED_MODULE_DECLARATIONS: [&str; 2] = [
+        "#[doc(hidden)]\npub mod buffa_pages_drawable_order_generated {",
         "\"/buffa-pages-drawable-order/iwa_pages_drawable_order_buffa_protos.rs\"",
     ];
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
@@ -4506,26 +4480,15 @@ optional bool deprecated_is_external = 3;\n\
         .filter(|line| !line.is_empty() && !line.starts_with("//"))
         .collect::<Vec<_>>()
         .join("\n");
-    let codec = fs::read_to_string("src/pages_drawable_order_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if tsp.matches(REFERENCE).count() != 1
         || tp.matches(Z_ORDER).count() != 1
         || projection_schema != PROJECTION_SCHEMA
         || projection.contains("repeated ")
         || projection.len() > 1024
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| codec.matches(declaration).count() == 1)
-        || !PRIVATE_MODULE_DECLARATIONS
+        || !SHARED_MODULE_DECLARATIONS
             .iter()
             .all(|declaration| lib.matches(declaration).count() == 1)
-        || production_codec.contains("prost")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains("Vec<ReferenceSnapshot")
-        || production_codec.contains("Vec<u64>")
     {
         return Err(
             "derived Pages drawable-order projection/codec drifted from TP/TSP references, exposed repeated owned storage, or added Prost/production encoding"

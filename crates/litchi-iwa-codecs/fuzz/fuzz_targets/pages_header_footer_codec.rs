@@ -3,8 +3,9 @@
 use std::{hint::black_box, sync::OnceLock};
 
 use libfuzzer_sys::fuzz_target;
+use litchi_iwa_codecs::pages::header_footer as pages_header_footer_codec;
 use litchi_iwa_protos::Message as _;
-use litchi_iwa_protos::{pages_header_footer_codec, tp, tsp};
+use litchi_iwa_protos::{tp, tsp};
 
 // Keep every strict pass and candidate rewrite within one finite profile.
 // Oversized inputs are skipped rather than truncated so all checks observe one

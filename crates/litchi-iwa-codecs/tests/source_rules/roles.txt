@@ -11,6 +11,8 @@ fuzz/fuzz_targets/keynote_chart_title_codec.rs fuzz
 fuzz/fuzz_targets/keynote_movie_caption.rs fuzz
 fuzz/fuzz_targets/keynote_movie_geometry_codec.rs fuzz
 fuzz/fuzz_targets/movie_playback_codec.rs fuzz
+fuzz/fuzz_targets/pages_drawable_order_codec.rs fuzz
+fuzz/fuzz_targets/pages_header_footer_codec.rs fuzz
 fuzz/fuzz_targets/pages_section_codec.rs fuzz
 src/chart/arrangement.rs wire
 src/chart/arrangement/read.rs lazy buffa_chart_arrangement_generated
@@ -171,6 +173,8 @@ src/keynote/theme/rewrite.rs raw
 src/keynote/theme/tests.rs test
 src/keynote/theme/wire.rs raw
 src/lib.rs structural
+src/pages/drawable_order.rs lazy buffa_pages_drawable_order_generated
+src/pages/header_footer.rs lazy buffa_pages_drawable_order_generated
 src/pages/mod.rs structural
 src/pages/section.rs lazy buffa_pages_section_generated
 src/pages/section_background.rs lazy buffa_pages_section_background_generated

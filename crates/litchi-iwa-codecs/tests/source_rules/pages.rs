@@ -42,3 +42,25 @@ fn section_background_routing_and_encoding() {
         &["try_encode", ".encode("],
     );
 }
+
+#[test]
+fn drawable_order_routing_and_encoding() {
+    check_codec(
+        "pages/drawable_order",
+        &[
+            "const DRAWABLES_FIELD: u32 = 1;",
+            "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
+            "const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;",
+            "const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;",
+            "pub struct DrawableOrderSnapshot<'source>",
+            "pub struct DrawableOrderWrite<'identifiers>",
+            "pub fn decode_drawable_order(",
+            "pub fn decode_drawable_order_with_report(",
+            "pub fn rewrite_drawable_order(",
+            "pub fn rewrite_drawable_order_with_report(",
+            "fn scan_order(",
+            "fn emit_order(",
+        ],
+        &["prost", "try_encode", "Vec<ReferenceSnapshot", "Vec<u64>"],
+    );
+}
