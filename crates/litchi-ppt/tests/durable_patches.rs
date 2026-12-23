@@ -837,3 +837,36 @@ fn conflicting_joins_are_typed_refusals() {
         Refusal::UnsupportedPatch { .. }
     ));
 }
+
+#[test]
+fn picture_patch_replays_the_store_and_the_delayed_blip_together() {
+    let source = fixture("ole/ppt/ppt_with_png.ppt");
+    let reader = source.presentation().unwrap();
+    let page = reader.slide_at(0).unwrap().unwrap();
+    let index = page
+        .shapes()
+        .unwrap()
+        .iter()
+        .position(|s| s.as_picture().is_some())
+        .unwrap();
+    let target = Target::new(Position::new(0), Position::new(index));
+    let image = include_bytes!("../../../test-data/equations/x-squared.png");
+    let mut edit = source.edit().unwrap();
+    edit.set_picture_sources(&[(target, image)]).unwrap();
+    let commit = edit.commit().unwrap();
+    let durable = commit
+        .patch()
+        .to_durable(limits(BlobLimits::new(8, 4 << 20, 8 << 20)))
+        .unwrap();
+    let replayed = source.apply_durable(&durable).unwrap();
+    assert_eq!(bytes(replayed.package()), bytes(commit.package()));
+    let reverted = replayed
+        .package()
+        .apply_durable(&durable.inverse())
+        .unwrap();
+    let restored = reverted.package().presentation().unwrap();
+    assert_eq!(
+        restored.images().unwrap()[0].data().unwrap(),
+        reader.images().unwrap()[0].data().unwrap()
+    );
+}

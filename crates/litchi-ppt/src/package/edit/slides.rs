@@ -2,6 +2,34 @@
 use super::{Edit, Position, Result};
 
 impl Edit {
+    /// Apply linear gradients to distinct top-level shapes on one slide.
+    ///
+    /// # Errors
+    ///
+    /// Refuses missing or ambiguous shapes, targets with explicit shade stops
+    /// and changes to signed presentations.
+    pub fn set_gradients(
+        &mut self,
+        slide: Position,
+        changes: &[(Position, crate::slide_order::LinearGradient)],
+    ) -> Result<()> {
+        self.stage(changes.len(), |edit| edit.set_gradients(slide, changes))
+    }
+
+    /// Replace embedded pictures on top-level slide frames in one edit.
+    /// Each source is a PNG, JPEG, BMP or TIFF file in memory.
+    ///
+    /// # Errors
+    ///
+    /// Refuses missing, repeated, linked, or ambiguous frames and sources
+    /// that do not fit the presentation's picture store.
+    pub fn set_picture_sources(
+        &mut self,
+        sources: &[(crate::text_edit::Target, &[u8])],
+    ) -> Result<()> {
+        self.stage(sources.len(), |inner| inner.set_picture_sources(sources))
+    }
+
     /// Set the explicit proofing language of a shape's UTF-16 range.
     /// The implicit final paragraph mark occupies one unit.
     ///

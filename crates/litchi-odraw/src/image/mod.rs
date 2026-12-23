@@ -11,6 +11,7 @@ mod codec;
 mod decode;
 mod file;
 mod model;
+mod png;
 mod validation;
 
 #[cfg(test)]
@@ -58,3 +59,4 @@ pub use model::{
     JpegFlavor, Kind, LimitKind, Limits, Meta, MetaHeader, Name, Offset, Opaque, Point, Rect,
     Storage, Store, Uid, Uids,
 };
+pub use png::png_frame;

@@ -46,6 +46,8 @@ pub enum DrawingChange {
     Description(String),
     /// A solid RGB fill or no fill.
     Fill(Option<[u8; 3]>),
+    /// A two-color linear shade.
+    Gradient(LinearGradient),
     /// A solid RGB stroke or no stroke.
     Line(Option<[u8; 3]>),
     /// Restyle existing lines on this table or cell edge. A stroke gives
@@ -87,6 +89,10 @@ fn unsupported(reason: &'static str) -> Error {
 }
 
 mod background;
+mod gradient;
+mod pictures;
+
+pub use gradient::LinearGradient;
 
 impl Transaction {
     pub(crate) fn set_drawing(
@@ -303,6 +309,9 @@ impl DrawingDefaults {
             scheme: defaults.scheme,
             ..Self::default()
         };
+        if let Some(group) = defaults.group {
+            result.gradient_defaults(group);
+        }
         // A zero hspMaster is the null shape reference.
         let Some(id) = master_id.filter(|id| *id != 0) else {
             return Ok(result);
@@ -494,6 +503,7 @@ impl Fields<'_> {
             },
             Hidden(on) => self.set_flag(inherited, 0x03bf, 2, *on),
             LockAspect(on) => self.set_flag(inherited, 0x007f, 1 << 7, *on),
+            Gradient(shade) => self.gradient(*shade),
             Fill(rgb) | Line(rgb) => {
                 let (paint, color, terminal, mask) = if matches!(change, Fill(_)) {
                     (Id::FillType, Id::FillColor, 0x1bf, 16)
@@ -687,6 +697,27 @@ fn rewrite(
         }
         fields.apply(change, &inherited)?;
     }
+    let gradient = changes
+        .iter()
+        .any(|c| matches!(c, DrawingChange::Gradient(_)))
+        || changes
+            .iter()
+            .any(|c| matches!(c, DrawingChange::Scalar(Id::FillOpacity, _)))
+            && matches!(
+                fields
+                    .0
+                    .get(&Id::FillType.raw())
+                    .map(|f| f.value)
+                    .or(inherited.scalar(Id::FillType)),
+                Some(4 | 7)
+            );
+    if gradient {
+        let alpha = fields
+            .get(Id::FillOpacity)?
+            .or(inherited.scalar(Id::FillOpacity))
+            .unwrap_or(65536);
+        fields.set(Id::FillBackOpacity, alpha)?;
+    }
     if secondary.into_iter().any(|(id, other, complex)| {
         let Some(field) = fields.0.get(&id) else {
             return false;
@@ -779,7 +810,11 @@ fn rewrite(
             data.extend_from_slice(child);
         }
     }
-    Ok(wire::rebuild(shape, &data)?)
+    let mut result = wire::rebuild(shape, &data)?;
+    if gradient {
+        wire::finish_drawing_edit(shape, &mut result, 0)?;
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

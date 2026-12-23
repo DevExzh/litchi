@@ -59,6 +59,8 @@ use spec::{
 };
 pub(crate) use spec::{SPEC, legacy_props};
 
+pub(crate) static PICTURE_ALIASES: &[crate::registry::PropAlias] =
+    &spec::PICTURE_WRITE_TABLE.prop_aliases();
 pub(crate) static CHART_ALIASES: &[crate::registry::PropAlias] = &spec::CHART_FRAME.prop_aliases();
 
 /// PPT elements the unified `set` verb writes.

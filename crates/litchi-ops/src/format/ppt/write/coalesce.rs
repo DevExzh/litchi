@@ -15,6 +15,7 @@ use std::sync::Arc;
 use litchi_core::FileFormat;
 use litchi_core::selector::{Path, Predicate};
 use litchi_ppt::shapes::ShapeEnum;
+use litchi_ppt::slide_order::{DrawingChange, LinearGradient};
 use litchi_ppt::text_edit::Target as NativeTarget;
 
 use super::{ShapeValues, admit_shape_props, allocation, native_edit_error};
@@ -39,6 +40,9 @@ pub(crate) struct SceneCache {
     source: Arc<[ShapeEnum<'static>]>,
     shapes: Box<[usize]>,
     placeholders: Box<[usize]>,
+    pictures: Box<[usize]>,
+    gradients: Option<Arc<std::collections::HashMap<u32, LinearGradient>>>,
+    images: Option<Arc<litchi_ppt::presentation::PictureIndex>>,
 }
 
 /// One direct shape or placeholder assignment admitted for a coalesced run.
@@ -50,6 +54,8 @@ pub(crate) struct Plan {
     text_owner: Option<u32>,
     text: Option<String>,
     anchor: Option<litchi_ppt::Anchor>,
+    picture: Option<Vec<u8>>,
+    gradient: Option<LinearGradient>,
     changed: bool,
     staged_bytes: usize,
     /// Original shape text retained for a signed cancellation proof.
@@ -67,7 +73,9 @@ impl Plan {
     }
 
     fn native_operations(&self) -> usize {
-        usize::from(self.text.is_some()) + usize::from(self.anchor.is_some())
+        usize::from(self.text.is_some())
+            + usize::from(self.anchor.is_some())
+            + usize::from(self.picture.is_some() || self.gradient.is_some())
     }
 
     fn charge(&self) -> usize {
@@ -160,7 +168,11 @@ impl Run {
 
     /// Close the run before a repeated native target or any aggregate limit.
     pub(crate) fn requires_barrier(&self, plan: &Plan, _limits: &SemanticLimits) -> bool {
-        self.seen.contains(&plan.key())
+        self.items.first().is_some_and(|item| {
+            item.plan.picture.is_some() != plan.picture.is_some()
+                || item.plan.gradient.is_some() != plan.gradient.is_some()
+                || (plan.gradient.is_some() && item.plan.target.slide() != plan.target.slide())
+        }) || self.seen.contains(&plan.key())
             && !(self.allow_repeated && plan.text.is_some() && plan.anchor.is_none())
             || self
                 .target_count
@@ -360,6 +372,7 @@ pub(crate) fn shape_plan(
         let source = selected.shared_shapes()?;
         let mut shapes = Vec::new();
         let mut placeholders = Vec::new();
+        let mut pictures = Vec::new();
         shapes
             .try_reserve(source.len())
             .map_err(|source| allocation(source, "PPT coalesced shape indexes"))?;
@@ -367,21 +380,28 @@ pub(crate) fn shape_plan(
             .try_reserve(source.len())
             .map_err(|source| allocation(source, "PPT coalesced placeholder indexes"))?;
         for (position, shape) in source.iter().enumerate() {
-            if physical_kind(shape) == Some(Kind::Shape) {
+            let kind = physical_kind(shape);
+            if kind == Some(Kind::Picture) {
+                pictures.push(position);
+            } else if kind == Some(Kind::Shape) {
                 shapes.push(position);
                 if matches!(shape, ShapeEnum::Placeholder(_)) {
                     placeholders.push(position);
                 }
             }
         }
+        let images = scene.take().and_then(|s| s.images);
         *scene = Some(SceneCache {
+            images,
             slide,
             source,
             shapes: shapes.into_boxed_slice(),
             placeholders: placeholders.into_boxed_slice(),
+            pictures: pictures.into_boxed_slice(),
+            gradients: None,
         });
     }
-    let Some(cached) = scene.as_ref() else {
+    let Some(cached) = scene.as_mut() else {
         return Err(Error::new(
             Code::InternalError,
             "PPT shape scene cache was lost during admission",
@@ -391,13 +411,23 @@ pub(crate) fn shape_plan(
     let position = match kind {
         DirectKind::Shape => cached.shapes.get(ordinal).copied(),
         DirectKind::Placeholder => cached.placeholders.get(ordinal).copied(),
+        DirectKind::Picture => cached.pictures.get(ordinal).copied(),
     };
     let Some(position) = position else {
         return Ok(None);
     };
 
     let shape = &cached.source[position];
-    let property_kind = if matches!(shape, ShapeEnum::Placeholder(_)) {
+    let property_kind = if kind == DirectKind::Picture {
+        if props.len() != 1
+            || !props
+                .iter()
+                .all(|(key, _)| key.eq_ignore_ascii_case("src") || key.eq_ignore_ascii_case("path"))
+        {
+            return Ok(None);
+        }
+        Kind::Picture
+    } else if matches!(shape, ShapeEnum::Placeholder(_)) {
         Kind::Placeholder
     } else {
         Kind::Shape
@@ -408,11 +438,71 @@ pub(crate) fn shape_plan(
         admit_shape_props(props, property_kind, limits)?
     };
     super::bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-    if values.order.is_some() || !values.drawing.is_empty() || values.flips != [None; 2] {
+    let mut gradient = None;
+    let mut gradient_changed = false;
+    if let [DrawingChange::Gradient(shade)] = values.drawing.as_slice()
+        && props.len() == 1
+    {
+        if cached.gradients.is_none() {
+            let reader = file.reader()?;
+            let Some(page) = reader.slide_at(slide)? else {
+                return Ok(None);
+            };
+            let Some(drawing) = page.officeart_drawing()? else {
+                return Ok(None);
+            };
+            let mut map = std::collections::HashMap::new();
+            for entry in drawing.shapes() {
+                let props = entry.props();
+                if !matches!(
+                    props.get_int(litchi_ppt::odraw::prop::Id::FillType),
+                    None | Some(4 | 7)
+                ) {
+                    continue;
+                }
+                if let Some(fill) = LinearGradient::read(
+                    props,
+                    &reader.drawing_defaults(&page, props).unwrap_or_default(),
+                ) {
+                    map.insert(entry.id(), fill);
+                }
+            }
+            cached.gradients = Some(Arc::new(map));
+        }
+        gradient = Some(*shade);
+        gradient_changed =
+            cached.gradients.as_ref().and_then(|g| g.get(&shape.id())) != Some(shade);
+    } else if values.order.is_some() || !values.drawing.is_empty() || values.flips != [None; 2] {
         return Ok(None);
     }
-    let staged_bytes =
-        super::authored_charge(props, 1, limits)?.saturating_add(size_of::<super::Plan>());
+    let mut picture = None;
+    let mut picture_changed = false;
+    if let Some(src) = values.source.as_deref() {
+        let data = super::picture::read(src, limits.max_staged_bytes())?;
+        let Some(frame) = shape
+            .as_picture()
+            .filter(|p| p.frame_kind() == litchi_ppt::shapes::PictureFrameKind::Picture)
+        else {
+            return Ok(None);
+        };
+        let Some(id) = frame.blip_id() else {
+            return Ok(None);
+        };
+        let index = match &mut cached.images {
+            Some(index) => index,
+            slot @ None => slot.insert(Arc::new(litchi_ppt::presentation::PictureIndex::new(
+                file.reader()?,
+            )?)),
+        };
+        let Some(equal) = index.matches(id, &data)? else {
+            return Ok(None);
+        };
+        picture_changed = !equal;
+        picture = Some(data);
+    }
+    let staged_bytes = super::authored_charge(props, 1, limits)?
+        .max(picture.as_ref().map_or(0, Vec::len))
+        .saturating_add(size_of::<super::Plan>());
     super::bound(
         LimitKind::StagedBytes,
         staged_bytes,
@@ -456,9 +546,11 @@ pub(crate) fn shape_plan(
         litchi_core::Position::new(slide),
         litchi_core::Position::new(position),
     );
-    let changed = text_changed || anchor.is_some();
+    let changed = text_changed || anchor.is_some() || picture_changed || gradient_changed;
     Ok(Some(Plan {
         scene: None,
+        picture,
+        gradient,
         target,
         text_owner: (text_changed && super::super::node::has_text_body(shape)).then(|| shape.id()),
         text,
@@ -509,6 +601,7 @@ pub(crate) fn single_text_set(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DirectKind {
     Shape,
+    Picture,
     Placeholder,
 }
 
@@ -541,10 +634,50 @@ fn direct_path(path: &Path<'_>) -> Option<(usize, DirectKind, usize)> {
         || leaf.name().eq_ignore_ascii_case("title")
     {
         DirectKind::Shape
+    } else if ["picture", "image", "img", "pic"]
+        .iter()
+        .any(|key| leaf.name().eq_ignore_ascii_case(key))
+    {
+        DirectKind::Picture
     } else {
         return None;
     };
     Some((slide.get(), kind, ordinal.get()))
+}
+
+/// A scoped selection on one slide uses the same native pass as a batch
+/// of ordinal paths.
+pub(super) fn stage_gradients(
+    edit: &mut litchi_ppt::package::edit::Edit,
+    plans: &[super::Plan],
+) -> Result<bool> {
+    let Some(super::Plan::Shape(first)) = plans.first() else {
+        return Ok(false);
+    };
+    let slide = first.target.slide();
+    let mut selected = Vec::new();
+    for plan in plans {
+        let super::Plan::Shape(super::ShapePlan {
+            target,
+            drawing,
+            text: None,
+            anchor: None,
+            flips: [None, None],
+        }) = plan
+        else {
+            return Ok(false);
+        };
+        let [DrawingChange::Gradient(shade)] = drawing.as_slice() else {
+            return Ok(false);
+        };
+        if target.slide() != slide {
+            return Ok(false);
+        }
+        selected.push((target.shape(), *shade));
+    }
+    edit.set_gradients(slide, &selected)
+        .map_err(native_edit_error)?;
+    Ok(true)
 }
 
 fn stage_all(edit: &mut litchi_ppt::package::edit::Edit, items: &[Item]) -> Result<()> {
@@ -552,6 +685,35 @@ fn stage_all(edit: &mut litchi_ppt::package::edit::Edit, items: &[Item]) -> Resu
         return Ok(());
     }
 
+    if items
+        .first()
+        .is_some_and(|item| item.plan.picture.is_some())
+    {
+        let sources = items
+            .iter()
+            .filter_map(|item| {
+                item.plan
+                    .picture
+                    .as_deref()
+                    .map(|data| (item.plan.target, data))
+            })
+            .collect::<Vec<_>>();
+        return edit
+            .set_picture_sources(&sources)
+            .map_err(native_edit_error);
+    }
+    if let Some(first) = items.first()
+        && first.plan.gradient.is_some()
+    {
+        let gradients = items
+            .iter()
+            .filter(|i| i.plan.changed)
+            .filter_map(|i| i.plan.gradient.map(|shade| (i.plan.target.shape(), shade)))
+            .collect::<Vec<_>>();
+        return edit
+            .set_gradients(first.plan.target.slide(), &gradients)
+            .map_err(native_edit_error);
+    }
     let text_only = items.iter().all(|item| item.plan.anchor.is_none())
         && (!items.iter().any(|item| item.plan.original_text.is_some()) || {
             let mut targets = HashSet::new();
@@ -592,6 +754,14 @@ fn stage_all(edit: &mut litchi_ppt::package::edit::Edit, items: &[Item]) -> Resu
 }
 
 fn stage_one(edit: &mut litchi_ppt::package::edit::Edit, plan: &Plan) -> Result<()> {
+    if let Some(shade) = plan.gradient {
+        edit.set_gradients(plan.target.slide(), &[(plan.target.shape(), shade)])
+            .map_err(native_edit_error)?;
+    }
+    if let Some(data) = plan.picture.as_deref() {
+        edit.set_picture_sources(&[(plan.target, data)])
+            .map_err(native_edit_error)?;
+    }
     if let Some(text) = plan.text.as_deref() {
         edit.set_shape_text(plan.target, text.to_owned())
             .map_err(native_edit_error)?;

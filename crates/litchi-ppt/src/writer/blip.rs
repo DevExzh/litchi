@@ -188,7 +188,17 @@ impl Pictures {
     }
 }
 
-fn detect(data: &[u8]) -> Option<Kind> {
+/// OfficeArtBlipDIB carries the device-independent bitmap without the
+/// fourteen-byte BITMAPFILEHEADER used by a standalone BMP file.
+pub(crate) fn bitmap_payload(data: &[u8]) -> &[u8] {
+    if data.starts_with(b"BM") {
+        data.get(14..).unwrap_or_default()
+    } else {
+        data
+    }
+}
+
+pub(crate) fn detect(data: &[u8]) -> Option<Kind> {
     if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
         Some(Kind::Jpeg)
     } else if data.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {

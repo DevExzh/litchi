@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODS and FODS users can edit whole-cell hyperlinks, tooltips and display text, merge ranges by cell address, and unmerge them from their anchor cells. Dumps omit links and merges with one warning per sheet.
 - ODS and FODS users can set cell borders, alignment, text decoration, locking and common number formats. Dumps warn once per sheet when they omit these properties.
 - DOCX users can format cell text, fills, borders and diagonals, control wrapping and fitting, and span unused trailing columns. Cell reads now show explicitly disabled `nowrap`, `tcFitText` and `hideMark` flags as `false`.
+- Replace embedded PPT pictures without changing other frames that share the image, and read or set two-color linear gradients on PPT shapes.
 - PPT users can read Microsoft Graph series and edit existing chart titles, axes, gridlines and bar spacing. The CLI warns when the slide preview needs refreshing. When slides share a chart object, each of them now lists it, so later charts on such a slide move up by one in `chart[N]`.
 - XLS users can edit existing axis titles, linear scales, axis order, gridlines, bar spacing and overlap, and point color variation on embedded charts and chart sheets.
 - RTF users can select document fonts, colors and highlights for runs and new paragraphs. When a style’s character formatting changes, existing text keeps its own formatting.
