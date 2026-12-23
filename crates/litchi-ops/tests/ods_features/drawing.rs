@@ -219,3 +219,25 @@ fn drawings_are_children_of_an_empty_sheet() {
         Some("0.42")
     );
 }
+
+#[test]
+fn dump_warns_once_per_sheet_with_drawings() {
+    let xml = include_str!("../../../../test-data/odf/ods/sheet-shapes.fods").replace(
+        "</office:spreadsheet>",
+        r#"<table:table table:name="Empty"/>
+            <table:table table:name="Other"><table:shapes><draw:rect/></table:shapes></table:table>
+            </office:spreadsheet>"#,
+    );
+    let file = litchi_ops::open_bytes(xml.into_bytes()).must();
+    let warnings: Vec<_> = file
+        .dump()
+        .must()
+        .warnings()
+        .iter()
+        .map(ToString::to_string)
+        .filter(|s| s.contains("drawings"))
+        .collect();
+    assert_eq!(warnings.len(), 2);
+    assert!(warnings[0].contains("/sheet[1]"));
+    assert!(warnings[1].contains("/sheet[3]"));
+}

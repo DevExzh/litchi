@@ -280,7 +280,6 @@ impl RowEnds {
 /// The read caches of one snapshot.
 #[derive(Default)]
 pub(crate) struct Cache {
-    pub(super) drawing_sheets: OnceLock<Vec<bool>>,
     pub(super) layout: OnceLock<Option<litchi_ods::advanced::sheet_features::layout::Styles>>,
     pub(super) first_style: OnceLock<Option<Box<litchi_ods::advanced::CellFormats>>>,
     pub(super) cell_formats: OnceLock<Option<Box<litchi_ods::advanced::CellFormats>>>,

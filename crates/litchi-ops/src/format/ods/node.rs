@@ -325,17 +325,8 @@ impl<'f> Node<'f> {
             .any(|cell| cell.has_hyperlinks() || matches!(cell.merge, Merge::Span { .. }));
         let drawings = self
             .file
-            .cache()
-            .drawing_sheets
-            .get_or_init(|| {
-                self.file
-                    .format_xml()
-                    .map(super::drawing::presence)
-                    .unwrap_or_default()
-            })
-            .get(self.sheet_position() as usize)
-            .copied()
-            .unwrap_or(false);
+            .layout_index()
+            .is_some_and(|idx| idx.has_drawings(self.sheet_position() as usize));
         Ok(match (self.dump_omits_layout()?, features, drawings) {
             (true, true, true) => {
                 Some("ODS row and column layout, links, merged spans and drawings")

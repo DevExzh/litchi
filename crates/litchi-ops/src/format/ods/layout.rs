@@ -122,7 +122,7 @@ impl super::node::Node<'_> {
 }
 
 impl Ods {
-    fn layout_index(&self) -> Option<&litchi_ods::worksheet::LayoutIndex> {
+    pub(super) fn layout_index(&self) -> Option<&litchi_ods::worksheet::LayoutIndex> {
         Some(match self.owner() {
             OdsOwner::Eager { workbook, .. } => workbook.layout_index(),
             #[cfg(any(unix, windows))]
