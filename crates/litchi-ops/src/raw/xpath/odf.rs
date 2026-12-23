@@ -79,7 +79,10 @@ impl<'x> Document<'x> {
     #[inline(never)]
     pub(crate) fn shared_style(&self, attr: &str, name: &str, mut targets: usize) -> bool {
         for index in 0..self.elements.len() {
-            if self.attribute(index, "style:parent-style-name").as_deref() == Some(name) {
+            if ["style:parent-style-name", "style:apply-style-name"]
+                .iter()
+                .any(|key| self.attribute(index, key).as_deref() == Some(name))
+            {
                 return true;
             }
             if self.attribute(index, attr).as_deref() == Some(name) {
