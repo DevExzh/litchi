@@ -5811,7 +5811,13 @@ fn commit_body_run_formats(
         .ok_or(Error::unsupported_operation(
             "snapshot has no exact RTF source",
         ))?;
-    let source_runs = ordinary_run_source_map(&edit.source)?;
+    // Script formatting uses the same scoped groups and verified run
+    // boundaries as applying character properties from a paragraph style.
+    let scripts = edit.operations.iter().all(|op| {
+        matches!(op,
+        Operation::RunFormat { after, .. } if after.has_script_controls())
+    });
+    let source_runs = mapped_run_sources(&edit.source, scripts)?;
     let mut replacements = Vec::new();
     replacements
         .try_reserve_exact(edit.operations.len().saturating_mul(2))

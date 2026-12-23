@@ -147,3 +147,16 @@ fn theme_roles_select_existing_slots_and_dump_concrete_fonts() {
     assert_eq!(value(&file, R, "font.ascii"), "Head");
     assert_eq!(value(&file, R, "font.ea"), "East");
 }
+
+#[test]
+fn set_a_script_font_after_applying_a_style() {
+    let file = open_bytes(INPUT)
+        .unwrap()
+        .set(P, props! {Key::wire("style")=>"Head"})
+        .unwrap();
+    let changed = file.set(R, props! {Key::wire("font.ea")=>"Arial"}).unwrap();
+    assert_eq!(value(&changed, R, "font.ea"), "Arial");
+    assert_eq!(value(&changed, R, "font.latin"), "Times");
+    assert_eq!(value(&changed, P, "style"), "Head");
+    assert_eq!(get(&changed, "/body/p[2]/r[1]", "font.ea"), None);
+}
