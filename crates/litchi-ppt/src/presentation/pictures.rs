@@ -1,4 +1,5 @@
 //! Direct lookups for batches that compare many delayed pictures.
+pub(super) mod source;
 use super::Presentation;
 use crate::package::Result;
 use litchi_odraw::image::{Block, Delay, Id, Offset, Storage};
