@@ -387,28 +387,28 @@
         },
         "padding.top": {
           "type": "length",
-          "unit": "twip",
+          "unit": "emu",
           "add": true,
           "set": true,
           "get": true
         },
         "padding.bottom": {
           "type": "length",
-          "unit": "twip",
+          "unit": "emu",
           "add": true,
           "set": true,
           "get": true
         },
         "padding.left": {
           "type": "length",
-          "unit": "twip",
+          "unit": "emu",
           "add": true,
           "set": true,
           "get": true
         },
         "padding.right": {
           "type": "length",
-          "unit": "twip",
+          "unit": "emu",
           "add": true,
           "set": true,
           "get": true
@@ -756,28 +756,28 @@
         },
         "padding.top": {
           "type": "length",
-          "unit": "twip",
+          "unit": "emu",
           "add": true,
           "set": true,
           "get": true
         },
         "padding.bottom": {
           "type": "length",
-          "unit": "twip",
+          "unit": "emu",
           "add": true,
           "set": true,
           "get": true
         },
         "padding.left": {
           "type": "length",
-          "unit": "twip",
+          "unit": "emu",
           "add": true,
           "set": true,
           "get": true
         },
         "padding.right": {
           "type": "length",
-          "unit": "twip",
+          "unit": "emu",
           "add": true,
           "set": true,
           "get": true
@@ -2474,28 +2474,28 @@
         },
         "padding.top": {
           "type": "length",
-          "unit": "twip",
+          "unit": "emu",
           "add": true,
           "set": true,
           "get": true
         },
         "padding.bottom": {
           "type": "length",
-          "unit": "twip",
+          "unit": "emu",
           "add": true,
           "set": true,
           "get": true
         },
         "padding.left": {
           "type": "length",
-          "unit": "twip",
+          "unit": "emu",
           "add": true,
           "set": true,
           "get": true
         },
         "padding.right": {
           "type": "length",
-          "unit": "twip",
+          "unit": "emu",
           "add": true,
           "set": true,
           "get": true
