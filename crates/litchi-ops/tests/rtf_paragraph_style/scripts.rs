@@ -227,3 +227,21 @@ fn replay_event_budget_keeps_the_primary_font_and_text() {
         Some(body.as_str())
     );
 }
+
+#[test]
+fn change_the_selected_east_asian_font_without_reencoding_shift_jis() {
+    let input=br"{\rtf1\ansi\ansicpg932{\fonttbl{\f0\fcharset0 Arial;}{\f1\fcharset128 Mincho;}{\f2\fcharset128 Gothic;}}\pard{\loch\af0\hich\af0\dbch\f1 \'82\'a0\u25991?}\par}";
+    let file = open_bytes(input.as_slice()).unwrap();
+    assert_eq!(value(&file, R, "font.ea"), "Mincho");
+    assert_eq!(value(&file, R, "font.latin"), "Arial");
+    let next = file
+        .set(R, props! {Key::wire("font.ea")=>"Gothic"})
+        .unwrap();
+    assert_eq!(file.text().unwrap(), next.text().unwrap());
+    assert_eq!(value(&next, R, "font"), "Gothic");
+    assert_eq!(value(&next, R, "font.ea"), "Gothic");
+    let bytes = next.to_bytes().unwrap();
+    let rtf = std::str::from_utf8(&bytes).unwrap();
+    assert!(rtf.contains(r"\'82\'a0"));
+    assert!(rtf.contains(r"\u25991?"));
+}
