@@ -4,12 +4,12 @@
 
 use std::time::Duration;
 
+use litchi_iwa_codecs::drawable::movie_playback::{
+    self as codec, MoviePlaybackSnapshot, MoviePlaybackWrite,
+};
 use litchi_iwa_common::{
     WireLimits,
     media::playback::{MediaLoopMode, MediaPlaybackSettings, MediaVolume, TimeField},
-};
-use litchi_iwa_protos::movie_playback_codec::{
-    self as codec, MoviePlaybackSnapshot, MoviePlaybackWrite,
 };
 use thiserror::Error;
 

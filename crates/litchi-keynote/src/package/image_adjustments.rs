@@ -12,14 +12,14 @@ use std::sync::Arc;
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::{EntryEdit, ExactArtifacts};
+use litchi_iwa_codecs::drawable::image_adjustments::{
+    self as image_adjustments_codec, ImageAdjustmentsSnapshot, ImageAdjustmentsWrite,
+};
 use litchi_iwa_common::shape::image::{ImageAdjustment, ImageAdjustments, ImageEnhancement};
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes, varint::encoded_len, wire::WireView,
 };
 use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
-use litchi_iwa_protos::image_adjustments_codec::{
-    self as image_adjustments_codec, ImageAdjustmentsSnapshot, ImageAdjustmentsWrite,
-};
 use thiserror::Error as ThisError;
 
 use super::{Package, PhysicalSource, ReadError, SemanticLimitKind};

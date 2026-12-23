@@ -2880,6 +2880,10 @@ impl Edit {
                 };
                 plan = replanned;
             }
+            if plan.unchanged_format() {
+                self.operations += 1;
+                return Ok(Some(false));
+            }
             let (had_prior, staged) = match &mut self.pending {
                 RunState::XlsCells(run) => (run.first_index().is_some(), run.stage(plan, _index)),
                 _ => {
@@ -4028,11 +4032,15 @@ fn wrap_xls<T>(
     } = commit;
     Ok((
         Step {
+            snapshot_bytes: if before.same_snapshot(&after) {
+                0
+            } else {
+                snapshot_bytes
+            },
             before: File::Xls(before),
             after: File::Xls(after),
             leaf: Leaf::Xls(Box::new(patch)),
             leaf_operations: operations,
-            snapshot_bytes,
         },
         value,
     ))
