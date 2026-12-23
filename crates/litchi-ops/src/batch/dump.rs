@@ -180,6 +180,15 @@ impl File {
         };
         let mut out = Out::new(format);
         out.items.push(meta());
+        #[cfg(feature = "rtf")]
+        if let File::Rtf(rtf) = self
+            && rtf.has_section_settings()
+        {
+            out.warnings.push(Error::new(
+                Code::UnsupportedElement,
+                "dump skipped RTF section settings because replay cannot create sections",
+            ));
+        }
         let root = self.root()?;
         match (plan, self) {
             // A dump is one synchronous read. As in a query step, check
@@ -327,6 +336,7 @@ fn meta() -> BatchItem<'static> {
 }
 
 struct Out {
+    omitted_rtf_pictures: bool,
     #[cfg(feature = "xlsb")]
     xlsb_styles: xlsb::Styles,
     #[cfg(any(feature = "ods", feature = "xls"))]
@@ -374,6 +384,7 @@ impl Out {
     fn new(format: FileFormat) -> Self {
         Self {
             format,
+            omitted_rtf_pictures: false,
             #[cfg(feature = "xlsb")]
             xlsb_styles: xlsb::Styles::default(),
             #[cfg(any(feature = "ods", feature = "xls"))]
@@ -396,6 +407,16 @@ impl Out {
     }
 
     fn skip(&mut self, node: &Node<'_>) {
+        if self.format == FileFormat::Rtf && node.kind() == ElementKind::Picture {
+            if !self.omitted_rtf_pictures {
+                self.omitted_rtf_pictures = true;
+                self.warnings.push(Error::new(
+                    Code::UnsupportedElement,
+                    "dump skipped inline pictures because RTF replay cannot insert them",
+                ));
+            }
+            return;
+        }
         self.warnings.push(Error::new(
             Code::UnsupportedElement,
             format!(
