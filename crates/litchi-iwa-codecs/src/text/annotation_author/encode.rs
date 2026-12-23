@@ -344,7 +344,7 @@ impl From<buffa::EncodeError> for EncodeError {
     }
 }
 
-/// Encode a canonical author payload through a private Buffa view.
+/// Encode a canonical author payload through a hidden Buffa view.
 pub fn encode_annotation_author(
     write: &AnnotationAuthorWrite<'_>,
     options: EncodeOptions,
@@ -380,7 +380,7 @@ pub fn encode_annotation_author_with_report(
     encode_view(view, report.output_bytes, options.max_output_bytes).map(|bytes| (bytes, report))
 }
 
-/// Encode canonical author storage through a private Buffa view.
+/// Encode canonical author storage through a hidden Buffa view.
 pub fn encode_annotation_author_storage(
     write: &AnnotationAuthorStorageWrite<'_>,
     options: EncodeOptions,
