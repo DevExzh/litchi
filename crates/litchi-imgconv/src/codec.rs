@@ -1,12 +1,9 @@
-mod bitmap;
-pub use bitmap::validate_bitmap;
-
 use std::{
     borrow::Cow,
     io::{Cursor, Read, Seek, SeekFrom, Write},
 };
 
-use image::{DynamicImage, ImageFormat};
+use image::{DynamicImage, ImageFormat, ImageReader};
 use litchi_core::error::{Error, Result};
 use litchi_odraw::image::{Blip, Compression, Meta, MetaHeader};
 
@@ -1010,7 +1007,31 @@ fn decode_bitmap(blip: &Blip<'_>, options: Options) -> Result<DynamicImage> {
     } else {
         data
     };
-    let image = bitmap::decode(&adapted, &options.limits)?;
+    let probe = ImageReader::new(Cursor::new(adapted.as_ref()))
+        .with_guessed_format()
+        .map_err(|error| parse(format!("failed to identify bitmap: {error}")))?;
+    let (source_width, source_height) = probe
+        .into_dimensions()
+        .map_err(|error| parse(format!("failed to read bitmap dimensions: {error}")))?;
+    check_dimensions(source_width, source_height, &options.limits)?;
+    let cursor = Cursor::new(adapted.as_ref());
+    let mut reader = ImageReader::new(cursor)
+        .with_guessed_format()
+        .map_err(|error| parse(format!("failed to identify bitmap: {error}")))?;
+    let mut image_limits = image::Limits::default();
+    image_limits.max_image_width = Some(options.limits.max_width);
+    image_limits.max_image_height = Some(options.limits.max_height);
+    image_limits.max_alloc = Some(
+        options
+            .limits
+            .max_pixels
+            .checked_mul(8)
+            .ok_or_else(|| parse("pixel allocation limit overflows"))?,
+    );
+    reader.limits(image_limits);
+    let image = reader
+        .decode()
+        .map_err(|error| parse(format!("failed to decode bitmap: {error}")))?;
     let (width, height) = target_dimensions(
         image.width(),
         image.height(),
