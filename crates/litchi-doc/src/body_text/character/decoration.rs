@@ -34,9 +34,10 @@ impl CharacterShading {
     /// Return the editable shading when both versions of Word can store its pattern.
     #[must_use]
     pub fn shading(self) -> Option<Shading> {
-        let code = (0..64).find(|&n| CharacterShadingPattern::from(n) == self.pattern)?;
+        let code =
+            (0u8..64).find(|&n| CharacterShadingPattern::from(u16::from(n)) == self.pattern)?;
         Some(Shading {
-            pattern: ShadingPattern::from_u8(code as u8)?,
+            pattern: ShadingPattern::from_u8(code)?,
             foreground_color: rgb(self.foreground_color),
             background_color: rgb(self.background_color),
         })
