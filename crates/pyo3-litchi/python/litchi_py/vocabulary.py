@@ -3687,7 +3687,7 @@ StyleProps = TypedDict(
         "rightIndent": Union[int, float, str, Length],
         "rtl": bool,
         "semiHidden": bool,
-        "shading": Union[str, RGBColor],
+        "shading": str,
         "size": Union[int, float, str, Length],
         "size.cs": Union[int, float, str, Length],
         "smallCaps": bool,
