@@ -762,6 +762,13 @@ impl<'a> FormulaDecoder<'a> {
         Some(self.operands.pop()?.finish(&self.text))
     }
 
+    /// The native spelling of a cell formula alone.
+    fn render_native(&mut self) -> Option<Rendered> {
+        self.decode().ok()?;
+        (self.text.len() <= MAX_RENDERED_FORMULA_BYTES)
+            .then(|| Rendered::literal(self.text.as_str().into()))
+    }
+
     /// Decodes the stream and returns its text, prefix included, which must
     /// itself stay within the rendering limit.
     fn render(mut self) -> Option<String> {

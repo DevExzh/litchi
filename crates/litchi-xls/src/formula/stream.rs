@@ -11,9 +11,19 @@ pub(crate) struct StreamRenderer {
     operands: Vec<Operand>,
     last: Vec<u8>,
     rendered: Option<Rendered>,
+    native_only: bool,
 }
 
 impl StreamRenderer {
+    /// A renderer that skips the display spelling, for callers that only
+    /// need to know whether a formula can be rendered.
+    pub(crate) fn native_only() -> Self {
+        Self {
+            native_only: true,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn render(&mut self, tokens: &[u8]) -> Option<Rendered> {
         if tokens.is_empty() || tokens.len() > MAX_FORMULA_TOKEN_BYTES {
             return None;
@@ -25,7 +35,11 @@ impl StreamRenderer {
         decoder.text = std::mem::take(&mut self.text);
         decoder.operands = std::mem::take(&mut self.operands);
         let mut decoder = decoder.with_equals_sign();
-        let result = decoder.render_cell();
+        let result = if self.native_only {
+            decoder.render_native()
+        } else {
+            decoder.render_cell()
+        };
         // Do not pin the largest formula's allocation for the whole sheet.
         if decoder.text.capacity() <= 4096 {
             decoder.text.clear();
@@ -62,4 +76,26 @@ fn stream_reuses_only_matching_expressions_and_resets_after_invalid_input() {
         assert_eq!(renderer.render(tokens), super::render_cell(tokens, None));
     }
     assert_eq!(first.display(), "(1+2)");
+}
+
+#[test]
+fn the_native_only_renderer_accepts_the_same_formulas() {
+    let mut both = StreamRenderer::default();
+    let mut native = StreamRenderer::native_only();
+    let mut large = vec![0x1f];
+    large.extend_from_slice(&1e300_f64.to_le_bytes());
+    for tokens in [
+        // (1+2)*3, a sum without its operator, an unknown name, 1E+300
+        &[0x1e, 1, 0, 0x1e, 2, 0, 3, 0x15, 0x1e, 3, 0, 5][..],
+        &[0x1e, 1, 0, 0x1e, 2, 0],
+        &[1, 0, 0, 0, 0],
+        &large,
+    ] {
+        let expected = both.render(tokens);
+        let actual = native.render(tokens);
+        assert_eq!(
+            actual.as_ref().map(Rendered::native),
+            expected.as_ref().map(Rendered::native)
+        );
+    }
 }
