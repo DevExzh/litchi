@@ -29,56 +29,36 @@ fn missing() -> Error {
 // Count live simple fBid properties. Some producers set cRef to one even
 // when several frames share the same picture. Superseded slides from
 // incremental saves must not keep a slot alive.
-fn references(reader: &Presentation, slots: usize) -> Result<Vec<u32>> {
-    let mut counts = vec![0u32; slots + 1];
-    let mut stack = Vec::new();
-    for (_, &offset) in reader.inner.persist_mapping.iter() {
-        let page = reader
-            .document_stream()
-            .get(offset as usize..)
-            .ok_or_else(missing)?;
-        if matches!(
-            RecordType::from(wire::record_type(page)?),
-            RecordType::Slide
-                | RecordType::Notes
-                | RecordType::MainMaster
-                | RecordType::Handout
-                | RecordType::Document
-        ) {
-            for child in wire::children(page)? {
-                let child = child?;
-                if matches!(
-                    RecordType::from(wire::record_type(child)?),
-                    RecordType::PPDrawingGroup | RecordType::PPDrawing
-                ) {
-                    stack.push(child);
-                }
-            }
-        }
-    }
-    count_references(stack, &mut counts)?;
-    Ok(counts)
-}
-
-fn count_references(mut stack: Vec<&[u8]>, counts: &mut [u32]) -> Result<()> {
-    while let Some(parent) = stack.pop() {
-        for child in wire::children(parent)? {
-            let child = child?;
-            if matches!(wire::record_type(child)?, 0xf00b | 0xf121 | 0xf122) {
-                let n = usize::from(wire::record_instance(child)?);
-                for field in child[8..].get(..6 * n).ok_or_else(missing)?.chunks_exact(6) {
-                    if field[1] & 0xc0 == 0x40
-                        && let Some(count) = counts.get_mut(read_payload_u32(field, 2)? as usize)
-                    {
-                        *count = count.checked_add(1).ok_or_else(missing)?;
+impl Presentation {
+    pub(crate) fn picture_references(&self, slots: usize) -> Result<Vec<u32>> {
+        let mut counts = vec![0u32; slots + 1];
+        for (_, &offset) in self.inner.persist_mapping.iter() {
+            let page = self
+                .document_stream()
+                .get(offset as usize..)
+                .ok_or_else(missing)?;
+            if matches!(
+                RecordType::from(wire::record_type(page)?),
+                RecordType::Slide
+                    | RecordType::Notes
+                    | RecordType::MainMaster
+                    | RecordType::Handout
+                    | RecordType::Document
+            ) {
+                for child in wire::children(page)? {
+                    let child = child?;
+                    if matches!(
+                        RecordType::from(wire::record_type(child)?),
+                        RecordType::PPDrawingGroup | RecordType::PPDrawing
+                    ) {
+                        image::count_references(wire::payload(child)?, &mut counts)
+                            .map_err(PackageError::from)?;
                     }
                 }
-            } else if wire::record_version(child)? == 15 && wire::record_type(child)? != 0xf001 {
-                stack.push(child);
             }
         }
+        Ok(counts)
     }
-    Ok(())
 }
 
 fn retarget(shape: &[u8], previous: u32, next: u32, out: &mut Vec<u8>) -> Result<()> {
@@ -185,7 +165,7 @@ impl Transaction {
         let mut entries: Vec<_> = wire::children(store)?
             .map(|r| r.map(<[u8]>::to_vec))
             .collect::<crate::package::Result<_>>()?;
-        let mut counts = references(&reader, entries.len())?;
+        let mut counts = reader.picture_references(entries.len())?;
         let original = picture_stream(&self.working)?;
         if original.is_empty() {
             return Err(missing());
@@ -362,7 +342,8 @@ pub(super) fn release_slots(
     let count = |page| {
         let mut counts = vec![0; slots + 1];
         let drawing = find_nested(page, &[RecordType::PPDrawing as u16])?.ok_or_else(missing)?;
-        count_references(vec![drawing], &mut counts)?;
+        image::count_references(wire::payload(drawing)?, &mut counts)
+            .map_err(PackageError::from)?;
         Ok::<_, Error>(counts)
     };
     let old = count(before)?;
@@ -370,7 +351,7 @@ pub(super) fn release_slots(
     if old == new {
         return Ok(None);
     }
-    let live = references(reader, slots)?;
+    let live = reader.picture_references(slots)?;
     let mut result = document.to_vec();
     for (i, entry) in wire::children(store)?.enumerate() {
         let entry = entry?;
