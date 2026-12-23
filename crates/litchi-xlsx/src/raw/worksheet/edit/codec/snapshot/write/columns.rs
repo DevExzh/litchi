@@ -1,13 +1,14 @@
 //! Column interval snapshot writer.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, btree_map};
+use std::iter::Peekable;
 
 use litchi_sheet::Column;
 
 use super::super::super::wire::{sibling_name, write_close, write_tag};
 use super::super::model::{ColumnSlot, ColumnsSlot, Tag};
 use crate::column::Assignments;
-use crate::error::{ColumnEditBlock, Error, Result, allocation, invalid};
+use crate::error::{ColumnEditBlock, Error, Result, invalid};
 use crate::outline::Outline;
 use crate::raw::worksheet::edit::model::{ColumnAction, StyleEffect, WidthEffect};
 
@@ -24,96 +25,98 @@ pub(crate) fn write_columns(
     actions: BTreeMap<Column, ColumnAction>,
     sheet: &str,
 ) -> Result<()> {
+    if stored.empty {
+        return Err(invalid("worksheet cols contains no col during edit"));
+    }
+    // Use the reader's last-record-wins intervals. A later column may
+    // cover only the middle of an earlier one.
     let mut owners = Assignments::new();
     for (index, column) in stored.columns.iter().enumerate() {
         owners.assign(column.first, column.last, index)?;
     }
-    let mut by_owner = HashMap::<usize, BTreeMap<Column, ColumnAction>>::new();
-    let mut implicit = BTreeMap::new();
-    for (column, action) in actions {
-        if let Some(owner) = owners.get(column) {
-            by_owner.entry(owner).or_default().insert(column, action);
-        } else if action.materializes() {
-            implicit.insert(column, action);
+    let blocked = |column| Error::ColumnEditBlocked {
+        sheet: sheet.to_owned(),
+        column,
+        reason: ColumnEditBlock::MarkupCompatibility,
+    };
+    for (index, slot) in stored.columns.iter().enumerate() {
+        if slot.payload && owners.get(slot.first) != Some(index) {
+            return Err(blocked(slot.first));
         }
     }
-
-    if stored.payload
-        && let Some(column) = implicit.keys().next()
-    {
-        return Err(Error::ColumnEditBlocked {
-            sheet: sheet.to_owned(),
-            column: *column,
-            reason: ColumnEditBlock::MarkupCompatibility,
-        });
-    }
-
-    if stored.empty {
-        return Err(invalid("worksheet cols contains no col during edit"));
-    }
+    let ranges = owners.into_ranges()?;
+    let mut pending = actions.into_iter().peekable();
+    let tag = column_tag(&stored.tag.name);
     output.extend_from_slice(&source[stored.span.start..stored.tag_end]);
     let mut cursor = stored.tag_end;
-    for (index, column) in stored.columns.iter().enumerate() {
-        output.extend_from_slice(&source[cursor..column.span.start]);
-        if let Some(edits) = by_owner.remove(&index) {
-            let pieces = column_pieces(column, &edits)?;
-            if column.payload && pieces.len() > 1 {
-                let edited = edits.keys().next().copied().unwrap_or(column.first);
-                return Err(Error::ColumnEditBlocked {
-                    sheet: sheet.to_owned(),
-                    column: edited,
-                    reason: ColumnEditBlock::MarkupCompatibility,
-                });
-            }
-            for piece in pieces {
-                write_column_piece(output, source, column, piece);
-            }
-        } else {
-            output.extend_from_slice(&source[column.span.start..column.span.end]);
+    // Carry bytes between the original records through exactly once, even
+    // when resolving overlaps removes a record or creates more spans.
+    for i in 0..ranges.len().max(stored.columns.len()) {
+        if let Some(slot) = stored.columns.get(i) {
+            output.extend_from_slice(&source[cursor..slot.span.start]);
+            cursor = slot.span.end;
         }
-        cursor = column.span.end;
+        let Some(range) = ranges.get(i) else { continue };
+        let slot = &stored.columns[range.value];
+        let first = range.first;
+        let last = range.last;
+        if let Some(column) = write_column_actions(output, &tag, &mut pending, first.get())
+            && stored.payload
+        {
+            return Err(blocked(column));
+        }
+        let whole = first == slot.first && last == slot.last;
+        if whole && pending.peek().is_none_or(|(col, _)| *col > last) {
+            output.extend_from_slice(&source[slot.span.start..slot.span.end]);
+            continue;
+        }
+        let mut next = Some(first);
+        while let Some((col, action)) = pending.next_if(|(col, _)| *col <= last) {
+            let end = run_end(&mut pending, col, action, last.get() + 1);
+            if slot.payload && (!whole || col != first || end != last) {
+                return Err(blocked(col));
+            }
+            if let Some(start) = next
+                && start < col
+            {
+                write_column_piece(
+                    output,
+                    source,
+                    slot,
+                    ColumnPiece::Keep(start, Column::new(col.get() - 1)?),
+                );
+            }
+            write_column_piece(output, source, slot, ColumnPiece::Edit(col, end, action));
+            next = end.next();
+        }
+        if let Some(start) = next
+            && start <= last
+        {
+            if slot.payload {
+                return Err(blocked(first));
+            }
+            write_column_piece(output, source, slot, ColumnPiece::Keep(start, last));
+        }
     }
     output.extend_from_slice(&source[cursor..stored.close_start]);
-    write_column_actions(output, &stored.tag.name, implicit);
+    if let Some(column) = write_column_actions(output, &tag, &mut pending, u32::MAX)
+        && stored.payload
+    {
+        return Err(blocked(column));
+    }
     output.extend_from_slice(&source[stored.close_start..stored.span.end]);
     Ok(())
 }
 
-fn column_pieces(
-    stored: &ColumnSlot,
-    edits: &BTreeMap<Column, ColumnAction>,
-) -> Result<Vec<ColumnPiece>> {
-    let capacity = edits
-        .len()
-        .checked_mul(2)
-        .and_then(|value| value.checked_add(1))
-        .ok_or_else(|| invalid("column edit split count overflow"))?;
-    let mut pieces = Vec::new();
-    pieces
-        .try_reserve_exact(capacity)
-        .map_err(|source| allocation("column edit splits", source))?;
-    let mut next = stored.first.get();
-    for (column, action) in edits {
-        if column.get() > next {
-            pieces.push(ColumnPiece::Keep(
-                Column::new(next)?,
-                Column::new(column.get() - 1)?,
-            ));
-        }
-        if let Some(ColumnPiece::Edit(_, last, previous)) = pieces.last_mut()
-            && previous == action
-            && last.next() == Some(*column)
-        {
-            *last = *column;
-        } else {
-            pieces.push(ColumnPiece::Edit(*column, *column, *action));
-        }
-        next = column.get().saturating_add(1);
+type Actions = Peekable<btree_map::IntoIter<Column, ColumnAction>>;
+
+fn run_end(actions: &mut Actions, mut end: Column, action: ColumnAction, limit: u32) -> Column {
+    while let Some((next, _)) =
+        actions.next_if(|&(c, a)| c.get() < limit && end.next() == Some(c) && a == action)
+    {
+        end = next;
     }
-    if next <= stored.last.get() {
-        pieces.push(ColumnPiece::Keep(Column::new(next)?, stored.last));
-    }
-    Ok(pieces)
+    end
 }
 
 fn write_column_piece(
@@ -155,39 +158,38 @@ pub(crate) fn write_new_columns(
         attributes: Box::new([]),
     };
     write_tag(output, &tag, false, &[], &[]);
-    write_column_actions(output, &name, actions);
+    write_column_actions(
+        output,
+        &column_tag(&name),
+        &mut actions.into_iter().peekable(),
+        u32::MAX,
+    );
     write_close(output, &name);
 }
 
+fn column_tag(columns_name: &str) -> Tag {
+    Tag {
+        name: sibling_name(columns_name, "col").into_boxed_str(),
+        attributes: Box::new([]),
+    }
+}
+
+/// Write the requested columns in the gap before the next stored range.
 fn write_column_actions(
     output: &mut Vec<u8>,
-    columns_name: &str,
-    actions: BTreeMap<Column, ColumnAction>,
-) {
-    let name = sibling_name(columns_name, "col");
-    let tag = Tag {
-        name: name.into_boxed_str(),
-        attributes: Box::new([]),
-    };
-    let mut pending: Option<(Column, Column, ColumnAction)> = None;
-    for (column, action) in actions {
-        if !action.materializes() {
-            continue;
-        }
-        match pending {
-            Some((first, last, previous)) if previous == action && last.next() == Some(column) => {
-                pending = Some((first, column, action));
-            },
-            Some((first, last, previous)) => {
-                write_new_column(output, &tag, first, last, previous);
-                pending = Some((column, column, action));
-            },
-            None => pending = Some((column, column, action)),
+    tag: &Tag,
+    actions: &mut Actions,
+    limit: u32,
+) -> Option<Column> {
+    let mut added = None;
+    while let Some((first, action)) = actions.next_if(|(c, _)| c.get() < limit) {
+        if action.materializes() {
+            added.get_or_insert(first);
+            let last = run_end(actions, first, action, limit);
+            write_new_column(output, tag, first, last, action);
         }
     }
-    if let Some((first, last, action)) = pending {
-        write_new_column(output, &tag, first, last, action);
-    }
+    added
 }
 
 fn write_new_column(
