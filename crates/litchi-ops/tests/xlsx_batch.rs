@@ -196,3 +196,112 @@ fn a_late_staging_error_cannot_hide_an_earlier_commit_failure() {
         assert_eq!(failed.message(), expected.message());
     }
 }
+
+/// The command loop without worksheet grouping: consecutive scalar cells
+/// already share a native step. Its exact history budget must still suffice.
+fn streaming(file: &File, items: &[BatchItem<'_>]) -> (usize, Vec<u8>) {
+    let edit = file
+        .edit(|tx| {
+            for item in items {
+                tx.apply(litchi_ops::batch::BatchOp::try_from(item)?)?;
+            }
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap();
+    (
+        edit.diagnostics().snapshot_bytes(),
+        edit.file().to_bytes().unwrap(),
+    )
+}
+
+#[test]
+fn heights_and_cell_features_replay_with_the_streaming_history_budget() {
+    let file = create(FileFormat::Xlsx).unwrap();
+    for key in ["font.bold", "link", "merge", "formula"] {
+        let mut items = Vec::new();
+        for r in 1..=24 {
+            items.push(set(
+                format!("/Sheet1/row[{r}]"),
+                props! {Key::wire("height")=>12+r%7},
+            ));
+            for c in 'A'..='G' {
+                items.push(set(
+                    format!("/Sheet1/{c}{r}"),
+                    props! {Key::wire("value")=>r},
+                ));
+            }
+            let extra = match key {
+                "font.bold" => Props::new().with(Key::wire(key), true),
+                "link" => Props::new().with(Key::wire(key), format!("#Sheet1!A{r}")),
+                "merge" => Props::new().with(Key::wire(key), format!("H{r}:I{r}")),
+                _ => Props::new().with(Key::wire(key), format!("A{r}+1")),
+            };
+            let extra = if key == "formula" {
+                extra
+            } else {
+                extra.with(Key::wire("value"), r)
+            };
+            items.push(set(format!("/Sheet1/H{r}"), extra));
+        }
+        let book = litchi_ops::open_bytes(streaming(&file, &items).1).unwrap();
+        let dump = book.dump().unwrap();
+        assert!(
+            dump.items().iter().any(|i| i
+                .props
+                .as_ref()
+                .is_some_and(|p| p.get(Key::wire(key)).is_some())
+                || (key == "link" && i.kind.as_deref() == Some("hyperlink"))),
+            "{key}"
+        );
+        for commands in [items.as_slice(), dump.items()] {
+            let (budget, expected) = streaming(&file, commands);
+            let limits = SemanticLimits::builder()
+                .max_snapshot_bytes(budget)
+                .unwrap()
+                .build()
+                .unwrap();
+            let edited = file
+                .batch_with_options(
+                    commands,
+                    BatchMode::Atomic,
+                    EditOptions::new().semantic_limits(limits),
+                )
+                .unwrap_or_else(|e| panic!("{key}: {e:?}"));
+            assert_eq!(edited.file().to_bytes().unwrap(), expected, "{key}");
+        }
+    }
+}
+
+#[test]
+fn a_failed_drawing_item_keeps_the_two_adjacent_runs_intact() {
+    let file = create(FileFormat::Xlsx).unwrap();
+    let mut items = vec![add("picture"); 20];
+    items.insert(
+        3,
+        set(
+            "/Sheet1/picture[9]".into(),
+            props! {Key::wire("alt")=>"missing"},
+        ),
+    );
+    let failure = file.batch(&items, BatchMode::Atomic).unwrap_err();
+    assert_eq!(failure.item(), Some(3));
+    let batch = file.batch(&items, BatchMode::BestEffort).unwrap();
+    assert_eq!(batch.diagnostics().commits(), 2);
+    compare(&file, &items, &Options::new().mode(BatchMode::BestEffort));
+}
+
+#[test]
+fn an_invalid_height_does_not_pull_in_a_whole_cell_tail() {
+    let file = create(FileFormat::Xlsx).unwrap();
+    let first = set("/Sheet1/row[1]".into(), props! {Key::wire("height")=>-1});
+    let mut consumed = 0;
+    let cells = (1..=8000).map(|row| {
+        consumed += 1;
+        set(format!("/Sheet1/A{row}"), props! {Key::wire("value")=>row})
+    });
+    let failure = file
+        .batch(std::iter::once(first).chain(cells), BatchMode::Atomic)
+        .unwrap_err();
+    assert_eq!(failure.item(), Some(0));
+    assert!(consumed < 100, "read ahead {consumed} cells");
+}
