@@ -19,7 +19,7 @@ pub(crate) fn edit(
     limit: usize,
 ) -> Result<(Vec<u8>, usize)> {
     if row >= MAX_ROWS || col >= MAX_COLUMNS {
-        return invalid("ODS run lies outside the grid");
+        return invalid("ODS run outside the grid");
     }
     if let Some(text) = &change.text {
         validate_text(text, "run text")?;
@@ -65,7 +65,7 @@ pub(crate) fn edit(
         let index = change.index.unwrap_or(runs.len());
         let target = runs.get(index);
         if index > runs.len() || (!change.insert && target.is_none()) {
-            return invalid("ODS run position is out of range");
+            return invalid("ODS run index out of range");
         }
         let markup = inline(xml, &spans, &styles, target, change, &mut edits)?;
         (index, markup, target.map(|r| r.range.clone()))
@@ -254,9 +254,11 @@ fn inline(
     if span.is_none() {
         tag = bind(tag, xml, "text", TEXT)
     }
-    let raw = old
-        .map(|r| span.map_or(&xml[r.range.clone()], |s| &xml[s.tag_end..s.close_start]))
-        .unwrap_or_default();
+    let raw = match (span, old) {
+        (Some(s), _) => &xml[s.tag_end..s.close_start],
+        (_, Some(r)) => &xml[r.range.clone()],
+        _ => "",
+    };
     if raw.contains('<')
         && (span.is_none()
             || change.text.is_some()
@@ -267,11 +269,11 @@ fn inline(
     {
         return invalid("cannot overwrite nested ODS run markup");
     }
-    let text = change.text.as_deref().map(escape_xml);
-    if change.insert && text.as_deref().is_none_or(str::is_empty) {
-        return invalid("a new ODS run needs text");
+    match change.text.as_deref() {
+        None | Some("") if change.insert => return invalid("a new ODS run needs text"),
+        Some(text) => tag.push_str(&escape_xml(text)),
+        None => tag.push_str(raw),
     }
-    tag.push_str(text.as_deref().unwrap_or(raw));
     tag.push_str("</text:span>");
     Ok(tag)
 }

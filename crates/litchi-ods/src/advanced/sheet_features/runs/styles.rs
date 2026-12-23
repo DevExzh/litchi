@@ -237,7 +237,7 @@ impl Styles {
                 .ok_or_else(|| invalid_error("missing ODS run style"))?;
             if old.automatic {
                 if old.opaque {
-                    return invalid("cannot copy an ODS run style with additional elements");
+                    return invalid("cannot copy nested ODS run styles");
                 }
                 (old.parent.clone(), old.attributes.clone())
             } else {
@@ -275,10 +275,14 @@ impl Styles {
                 return Ok(Some(n.clone()));
             }
         }
-        let name = (1..=self.names.len() + 1)
-            .map(|i| format!("Litchi_T{i}"))
-            .find(|n| self.index(n).is_none())
-            .ok_or_else(|| invalid_error("no unused ODS text style name"))?;
+        let mut serial = 1_usize;
+        let name = loop {
+            let candidate = format!("Litchi_T{serial}");
+            if self.index(&candidate).is_none() {
+                break candidate;
+            }
+            serial += 1;
+        };
         let mut markup = String::new();
         write_style_open(&mut markup, &name, "text", parent.as_deref(), None)?;
         markup.push_str(&render_tag("style:text-properties", &attrs, true));
@@ -312,7 +316,7 @@ fn ensure_face(xml: &str, spans: &[Span], family: &str, edits: &mut Vec<Splice>)
                 if attribute(xml, s, b"svg:font-family")?
                     .is_some_and(|name| name.trim_matches(['\'', '"']) != family)
                 {
-                    return invalid("the requested ODS font name is bound to another family");
+                    return invalid("ODS font name denotes another family");
                 }
                 return Ok(());
             }

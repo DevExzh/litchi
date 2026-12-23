@@ -234,7 +234,7 @@ impl Change {
     ///
     /// # Errors
     /// Returns an error for malformed XML or a missing document body.
-    #[inline(never)]
+    #[cold]
     pub fn prepare_flat(&self, xml: &str) -> Result<Option<Vec<u8>>> {
         let spans = scan(xml)?;
         check_prefix(xml, &spans)?;
@@ -242,7 +242,7 @@ impl Change {
             return Ok(None);
         }
         let at = |local: &str| container(&spans, local).map(|i| spans[i].start);
-        let body = at("body").ok_or_else(|| invalid_error("missing flat ODS body"))?;
+        let body = at("body").ok_or_else(|| invalid_error("missing ODS body"))?;
         let styles = at("automatic-styles");
         let font = self
             .properties
@@ -287,7 +287,7 @@ fn check_prefix(xml: &str, spans: &[Span]) -> Result<()> {
     use crate::advanced::{FO, STYLE};
     // The splice writer addresses attributes by qualified name. Adding a
     // second spelling of an existing attribute would produce invalid XML.
-    const REASON: &str = "editing ODS runs requires the office, fo, style and text prefixes";
+    const REASON: &str = "ODS runs require office, fo, style and text prefixes";
     if spans
         .first()
         .is_some_and(|s| !xml[s.start..].starts_with("<office:"))

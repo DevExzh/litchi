@@ -191,11 +191,10 @@ fn admit(props: &Props<'_>, current: Option<&Run>) -> Result<Change> {
         if std::mem::replace(&mut seen[i], true)
             || (seen[K::Superscript as usize] && seen[K::Subscript as usize])
         {
-            return Err(Error::new(
-                Code::InvalidArgument,
-                "duplicate or conflicting ODS run properties",
-            )
-            .with_property_wire(entry.spec.name));
+            return Err(
+                Error::new(Code::InvalidArgument, "conflicting ODS run keys")
+                    .with_property_wire(entry.spec.name),
+            );
         }
         entry.prepare(operation, input, |key, scalar| {
             if let (Some(run), Some(new)) = (current, &scalar)
@@ -272,10 +271,7 @@ fn assign(change: &mut Change, key: K, scalar: Option<Scalar<'_>>) -> Result<()>
                 },
                 None => None,
                 _ => {
-                    return Err(Error::new(
-                        Code::InvalidValue,
-                        "run color needs an opaque RGB color",
-                    ));
+                    return Err(Error::new(Code::InvalidValue, "expected opaque RGB"));
                 },
             },
         ),
@@ -292,6 +288,7 @@ fn assign(change: &mut Change, key: K, scalar: Option<Scalar<'_>>) -> Result<()>
     Ok(())
 }
 
+#[cold]
 fn apply(
     file: &Ods,
     sheet: u32,
@@ -336,7 +333,7 @@ fn apply(
     }) {
         return Err(Error::new(
             Code::UnsupportedCapability,
-            "the edited ODS run did not round-trip",
+            "ODS run failed to round-trip",
         ));
     }
     Ok((commit, i))
@@ -362,6 +359,7 @@ pub(super) fn set(
     apply(file, sheet, at, &change, limits).map(|(commit, _)| commit)
 }
 
+#[cold]
 pub(super) fn add(
     file: &Ods,
     sheet: u32,
