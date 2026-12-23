@@ -14,6 +14,7 @@ use std::sync::Arc;
 use litchi_core::Position;
 use litchi_iwa_archive::package::{EntryEdit, OwnedExactArtifacts, SharedBytes};
 use litchi_iwa_archive::{Error as ArchiveError, LimitKind as ArchiveLimitKind};
+use litchi_iwa_codecs::chart::style as chart_style_codec;
 use litchi_iwa_common::chart::arrangement::ChartArrangement;
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes,
@@ -22,8 +23,7 @@ use litchi_iwa_common::{
 };
 use litchi_iwa_core::{ArchiveObject, RawMessage, SnappyStream};
 use litchi_iwa_protos::{
-    chart_arrangement_codec as codec, chart_style_codec, pages_body_codec,
-    pages_drawable_order_codec,
+    chart_arrangement_codec as codec, pages_body_codec, pages_drawable_order_codec,
 };
 use thiserror::Error as ThisError;
 

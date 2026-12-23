@@ -188,13 +188,7 @@ pub(crate) fn add_sheet(
             .after
             .feature_edit(max.saturating_sub(commit.snapshot_bytes))?;
         edit.set_sheet_page(position, &page).map_err(native)?;
-        let (package, patch) = edit.commit().map_err(native)?.into_parts();
-        commit.snapshot_bytes = commit.snapshot_bytes.saturating_add(patch.retained_bytes());
-        if commit.snapshot_bytes > max {
-            return Err(limit(LimitKind::SnapshotBytes, commit.snapshot_bytes, max));
-        }
-        commit.after = commit.after.with_package(package)?;
-        commit.patch = super::write::StepPatch::ColoredSheet(Box::new(commit.patch), patch);
+        commit = commit.with_features(edit, limits)?;
     }
     Ok((commit, sheet_path(position)))
 }

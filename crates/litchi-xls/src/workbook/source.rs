@@ -491,8 +491,8 @@ struct SheetEntry {
     kind: SheetKind,
     start: u64,
     end: u64,
-    /// First hyperlink frame through the end of the last link or tooltip.
-    /// Unset means unscanned. A cached None means the sheet has no links.
+    /// The span of merge, hyperlink and tooltip records.
+    /// Unset means unscanned. A cached None means the sheet has none of these records.
     link_span: OnceLock<Option<(u64, u64)>>,
 }
 
@@ -4930,7 +4930,9 @@ fn scan_worksheet_from<S: CellSink>(
                 .map_err(SourceBackedError::Parse)?;
                 processing?;
             },
-            crate::hyperlinks::RECORD_TYPE | crate::hyperlinks::TOOLTIP_RECORD_TYPE => {
+            crate::merged_cells::RECORD_TYPE
+            | crate::hyperlinks::RECORD_TYPE
+            | crate::hyperlinks::TOOLTIP_RECORD_TYPE => {
                 scan.skip_payload(&frame)?;
                 let first_offset = link_span.map_or(frame_offset, |span| span.0);
                 link_span = Some((first_offset, scan.position));
