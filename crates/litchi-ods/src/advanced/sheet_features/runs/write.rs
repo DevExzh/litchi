@@ -115,25 +115,12 @@ pub(crate) fn edit(
                     tag = set_attr(&tag, &key, None)?;
                 }
             }
+            let body = clear_paragraphs(xml, &spans, c.span, direct, &mut edits);
             if direct {
                 edits.push((s.start..s.tag_end, tag.into_bytes()));
-                // Discard orphaned indentation too. The cell reader would
-                // otherwise surface it as the value of the cleared cell.
-                let mut start = s.tag_end;
-                for p in paragraphs(&spans, c.span) {
-                    let p = &spans[p];
-                    if !xml[start..p.start].trim_ascii().is_empty() {
-                        start = p.start;
-                    }
-                    edits.push((start..p.end, Vec::new()));
-                    start = p.end;
-                }
-                if start < s.close_start && xml[start..s.close_start].trim_ascii().is_empty() {
-                    edits.push((start..s.close_start, Vec::new()));
-                }
                 return publish(source, edits, limit, index);
             }
-            (tag, cleared_body(xml, &spans, c.span))
+            (tag, body)
         } else {
             let original = &xml[s.start..s.tag_end];
             let tag = if ty.is_some() {
@@ -279,15 +266,35 @@ fn replace_child(
 // Remove only the addressed paragraphs. Notes and other direct cell
 // children are independent of the string and retain their original bytes.
 #[cold]
-fn cleared_body(xml: &str, spans: &[Span], cell: usize) -> String {
+fn clear_paragraphs(
+    xml: &str,
+    spans: &[Span],
+    cell: usize,
+    direct: bool,
+    edits: &mut Vec<Splice>,
+) -> String {
     let s = &spans[cell];
     let mut body = String::new();
     let mut start = s.tag_end;
+    // Orphaned indentation would otherwise become the cleared cell's value.
     for p in paragraphs(spans, cell) {
-        body.push_str(&xml[start..spans[p].start]);
-        start = spans[p].end;
+        let p = &spans[p];
+        let gap = &xml[start..p.start];
+        if direct {
+            if !gap.trim_ascii().is_empty() {
+                start = p.start;
+            }
+            edits.push((start..p.end, Vec::new()));
+        } else {
+            body.push_str(gap);
+        }
+        start = p.end;
     }
-    body.push_str(&xml[start..s.end]);
+    if !direct {
+        body.push_str(&xml[start..s.end]);
+    } else if start < s.close_start && xml[start..s.close_start].trim_ascii().is_empty() {
+        edits.push((start..s.close_start, Vec::new()));
+    }
     body
 }
 

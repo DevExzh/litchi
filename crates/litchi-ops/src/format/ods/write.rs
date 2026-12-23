@@ -458,7 +458,7 @@ pub(super) fn finish(
 }
 
 /// The exact no-op commit of this snapshot.
-fn no_op(file: &Ods, limits: &SemanticLimits) -> Result<Commit> {
+pub(super) fn no_op(file: &Ods, limits: &SemanticLimits) -> Result<Commit> {
     finish(file, file.leaf_edit()?, 0, limits)
 }
 

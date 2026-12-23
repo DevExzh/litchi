@@ -358,30 +358,33 @@ fn apply(
 // target itself is blocked, every assignment is inapplicable, in input order.
 #[cold]
 fn refusal(error: Error, props: &Props<'_>) -> Error {
-    if error.code() == Code::UnsupportedProperty
-        && let crate::error::Source::Odf(source) = error.leaf()
-        && let Some(reason) = source.refusal()
-        && let Some((key, _)) = props.iter().find(|(key, _)| {
-            RUN_WRITE_TABLE
-                .lookup(key.as_str())
-                .is_some_and(|(_, entry)| match reason.operation() {
-                    // A run can keep its style reference on a text-only edit.
-                    "format" => entry.spec.name != "text",
-                    key => entry.spec.name == key,
-                })
-        })
-    {
-        return error.with_property_wire(key.as_str());
+    let key = match error.code() {
+        Code::UnsupportedProperty => {
+            let crate::error::Source::Odf(source) = error.leaf() else {
+                return error;
+            };
+            let Some(reason) = source.refusal() else {
+                return error;
+            };
+            props.as_slice().iter().find(|(key, _)| {
+                RUN_WRITE_TABLE
+                    .lookup(key.as_str())
+                    .is_some_and(|(_, entry)| match reason.operation() {
+                        // Text changes can keep a reference to an unavailable style.
+                        "format" => entry.spec.name != "text",
+                        key => entry.spec.name == key,
+                    })
+            })
+        },
+        Code::UnsupportedCapability | Code::DocumentProtected => props.as_slice().first(),
+        _ => None,
+    };
+    match key {
+        Some((name, _)) => error
+            .caused_by_argument(Code::UnsupportedProperty)
+            .with_property_wire(name.as_str()),
+        None => error,
     }
-    if matches!(
-        error.code(),
-        Code::UnsupportedCapability | Code::DocumentProtected
-    ) && let Some((key, _)) = props.iter().next()
-    {
-        return Error::new(Code::UnsupportedProperty, error.message().to_owned())
-            .with_property_wire(key.as_str());
-    }
-    error
 }
 
 #[cold]
@@ -399,7 +402,7 @@ pub(super) fn set(
         .ok_or_else(|| Error::new(Code::PathNotFound, "missing ODS run"))?;
     let mut change = admit(props, Some(current))?;
     if change.text.is_none() && change.properties.is_empty() {
-        return write::finish(file, file.leaf_edit()?, 0, limits);
+        return write::no_op(file, limits);
     }
     change.index = Some(index);
     apply(file, sheet, at, &change, limits)
