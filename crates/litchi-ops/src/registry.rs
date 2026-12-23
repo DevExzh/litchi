@@ -315,7 +315,7 @@ pub(crate) struct PropertyIndex<const N: usize, const A: usize> {
 }
 
 impl<const N: usize, const A: usize> PropertyIndex<N, A> {
-    fn lookup(&self, key: &str, name: &dyn Fn(usize) -> &'static str) -> Option<usize> {
+    pub(crate) fn lookup(&self, key: &str, name: &dyn Fn(usize) -> &'static str) -> Option<usize> {
         lookup_index(key, &self.order, &self.aliases, &self.alias_order, name)
     }
 

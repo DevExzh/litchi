@@ -12,6 +12,7 @@
 //! Only keys the leaf answers are declared; the others are listed in
 //! [`SPEC`]'s gaps.
 
+use super::properties::Properties;
 use crate::Code;
 use crate::node::spec::{ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, check_format_spec};
 use crate::path::navigate::ElementKind;
@@ -641,7 +642,12 @@ props! {
         Name = "name": ValueType::Text,
         Hidden = "hidden": ValueType::Bool,
         Background = "background": ValueType::Text,
+        BackgroundMode = "background.mode": ValueType::Text,
+        BackgroundScale = "background.scale": ValueType::Int,
+        BackgroundAlpha = "background.alpha": ValueType::Int,
         Transition = "transition": ValueType::Text,
+        AdvanceTime = "advanceTime": ValueType::Int,
+        AdvanceClick = "advanceClick": ValueType::Bool,
     }
 }
 
@@ -825,6 +831,11 @@ props! {
         RowHeight = "rowHeight": POSITION,
         HorizontalBorder = "border.horizontal": ValueType::Text,
         VerticalBorder = "border.vertical": ValueType::Text,
+        BorderLeft = "border.left": ValueType::Text,
+        BorderRight = "border.right": ValueType::Text,
+        BorderTop = "border.top": ValueType::Text,
+        BorderBottom = "border.bottom": ValueType::Text,
+        BorderAll = "border.all": ValueType::Text,
     }
 }
 
@@ -963,6 +974,10 @@ props_values! {
         ShowHeader = "showHeader": ValueType::Bool,
         ShowFooter = "showFooter": ValueType::Bool,
         ShowSlideNumber = "showSlideNumber": ValueType::Bool,
+        Background = "background": ValueType::Text,
+        BackgroundMode = "background.mode": ValueType::Text,
+        BackgroundScale = "background.scale": ValueType::Int,
+        BackgroundAlpha = "background.alpha": ValueType::Int,
     }
 }
 
@@ -975,6 +990,10 @@ props_values! {
         ShowHeader = "showHeader": ValueType::Bool,
         ShowFooter = "showFooter": ValueType::Bool,
         ShowSlideNumber = "showSlideNumber": ValueType::Bool,
+        Background = "background": ValueType::Text,
+        BackgroundMode = "background.mode": ValueType::Text,
+        BackgroundScale = "background.scale": ValueType::Int,
+        BackgroundAlpha = "background.alpha": ValueType::Int,
     }
 }
 
@@ -1409,7 +1428,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             ],
             &[],
             &["/slide[N]"],
-            SLIDE_PROPS,
+            SLIDE_READ_PROPS,
         ),
         element(
             Shape,
@@ -1458,7 +1477,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Row, Col],
             SHAPE_IDS,
             &["/slide[N]/table[@id=ID]", "/slide[N]/table[N]"],
-            TABLE_PROPS,
+            TABLE_READ_PROPS,
         ),
         element(
             Row,
@@ -1653,7 +1672,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             MASTER_CHILDREN,
             &[],
             &["/slidemaster[N]"],
-            MASTER_PROPS,
+            MASTER_CAPABILITY_PROPS,
         ),
         element(
             SlideLayout,
@@ -1663,7 +1682,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             LAYOUT_CHILDREN,
             &[],
             &["/slidemaster[N]/slidelayout[N]", "/slidelayout[N]"],
-            LAYOUT_PROPS,
+            LAYOUT_CAPABILITY_PROPS,
         ),
         element(
             Theme,
@@ -2682,6 +2701,9 @@ pub(super) enum SlideProperty {
     Hidden,
     /// Speaker-notes text; set only, routed before slide metadata.
     Notes,
+    Background,
+    AdvanceTime,
+    AdvanceClick,
     /// The slide's direct transition, OfficeCLI's shorthand.
     Transition,
     /// OfficeCLI's `title` shorthand on add: the title placeholder's text.
@@ -2723,6 +2745,38 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideProperty>; SLIDE_
         constraint: Constraint::None,
         clear: true,
     };
+    entries[SlideKey::Background as usize] = Entry {
+        spec: SLIDE_PROPS[SlideKey::Background as usize],
+        access: Access::SetAndAdd(SlideProperty::Background),
+        constraint: Constraint::None,
+        clear: true,
+    };
+    let mut field = 1;
+    while field < 4 {
+        let index = SlideKey::Background as usize + field;
+        entries[index] = Entry {
+            spec: SLIDE_PROPS[index],
+            access: Access::Set(SlideProperty::Background),
+            constraint: background_constraint(field),
+            clear: false,
+        };
+        field += 1;
+    }
+    entries[SlideKey::AdvanceTime as usize] = Entry {
+        spec: SLIDE_PROPS[SlideKey::AdvanceTime as usize],
+        access: Access::SetAndAdd(SlideProperty::AdvanceTime),
+        constraint: Constraint::Int {
+            min: 0,
+            max: litchi_pptx::transition::MAX_MS as i64,
+        },
+        clear: true,
+    };
+    entries[SlideKey::AdvanceClick as usize] = Entry {
+        spec: SLIDE_PROPS[SlideKey::AdvanceClick as usize],
+        access: Access::SetAndAdd(SlideProperty::AdvanceClick),
+        constraint: Constraint::None,
+        clear: false,
+    };
     entries[SlideKey::Transition as usize] = Entry {
         spec: SLIDE_PROPS[SlideKey::Transition as usize],
         // Set only: a source-backed slide insertion refuses markup
@@ -2747,8 +2801,8 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideProperty>; SLIDE_
     };
     entries
 }
-pub(super) const SLIDE_WRITE_TABLE: crate::registry::Table<SlideProperty, SLIDE_WRITE_COUNT, 0> =
-    crate::registry::Table::new(slide_write_entries(), []);
+pub(super) static SLIDE_WRITE_TABLE: Properties<SlideProperty, SLIDE_WRITE_COUNT, 0> =
+    Properties::new(slide_write_entries(), []);
 
 /// Speaker-notes `text` (set and add; null clears the
 /// text).
@@ -3219,7 +3273,9 @@ pub(super) const GROUP_WRITE_TABLE: crate::registry::Table<
     0,
 > = crate::registry::Table::new(group_write_entries(), []);
 pub(crate) const GROUP_CAPABILITY_PROPS: &[PropSpec] = &GROUP_WRITE_TABLE.readable();
-pub(crate) const SLIDE_CAPABILITY_PROPS: &[PropSpec] = &SLIDE_WRITE_TABLE.readable();
+pub(crate) const SLIDE_READ_PROPS: &[PropSpec] =
+    SLIDE_WRITE_TABLE.props.split_at(SLIDE_PROPS.len()).0;
+pub(crate) const SLIDE_CAPABILITY_PROPS: &[PropSpec] = &SLIDE_WRITE_TABLE.props;
 
 /// Chart assignments: `add` builds a chart, `set` edits the
 /// title, legend, categories and category-axis title of an existing one.
@@ -3516,6 +3572,14 @@ pub(super) const THEME_WRITE_TABLE: crate::registry::Table<ThemeKey, { THEME_PRO
     crate::registry::Table::new(theme_write_entries(), THEME_WRITE_ALIASES);
 pub(crate) const THEME_CAPABILITY_PROPS: &[PropSpec] = &THEME_WRITE_TABLE.readable();
 
+const fn background_constraint(field: usize) -> crate::registry::Constraint {
+    use crate::registry::Constraint;
+    match field {
+        2 => Constraint::Int { min: 1, max: 500 },
+        3 => Constraint::Int { min: 0, max: 100 },
+        _ => Constraint::None,
+    }
+}
 /// A catalog entry's write table: `name` (index 0 of its read table) is
 /// settable.
 const fn named_write_entries<const N: usize>(
@@ -3534,21 +3598,31 @@ const fn named_write_entries<const N: usize>(
         constraint: Constraint::NotEmpty,
         clear: false,
     };
+    let mut field = 0;
+    while field < 4 {
+        let index = N - 4 + field;
+        entries[index] = Entry {
+            spec: props[index],
+            access: Access::Set(()),
+            constraint: background_constraint(field),
+            clear: field == 0,
+        };
+        field += 1;
+    }
     entries
 }
-pub(super) const MASTER_WRITE_TABLE: crate::registry::Table<(), { MASTER_PROPS.len() }, 0> =
-    crate::registry::Table::new(named_write_entries(MASTER_PROPS), []);
-pub(crate) const MASTER_CAPABILITY_PROPS: &[PropSpec] = &MASTER_WRITE_TABLE.readable();
-pub(super) const LAYOUT_WRITE_TABLE: crate::registry::Table<(), { LAYOUT_PROPS.len() }, 0> =
-    crate::registry::Table::new(named_write_entries(LAYOUT_PROPS), []);
-pub(crate) const LAYOUT_CAPABILITY_PROPS: &[PropSpec] = &LAYOUT_WRITE_TABLE.readable();
+pub(super) static MASTER_WRITE_TABLE: Properties<(), { MASTER_PROPS.len() }, 0> =
+    Properties::new(named_write_entries(MASTER_PROPS), []);
+pub(crate) const MASTER_CAPABILITY_PROPS: &[PropSpec] = &MASTER_WRITE_TABLE.props;
+pub(super) static LAYOUT_WRITE_TABLE: Properties<(), { LAYOUT_PROPS.len() }, 0> =
+    Properties::new(named_write_entries(LAYOUT_PROPS), []);
+pub(crate) const LAYOUT_CAPABILITY_PROPS: &[PropSpec] = &LAYOUT_WRITE_TABLE.props;
 
 /// Table insertion assignments: OfficeCLI's `add --type
 /// table` keys Litchi authors: `rows`, `cols`, `data`, `name` and the frame.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TableSetter {
-    HorizontalBorder,
-    VerticalBorder,
+    Border(u8),
     ColWidths,
     RowHeight,
     Name,
@@ -3587,10 +3661,12 @@ const fn table_write_entries() -> [crate::registry::Entry<TableSetter>; TABLE_WR
             Some(TableSetter::Rows)
         } else if index == TableKey::Cols as usize {
             Some(TableSetter::Cols)
-        } else if index == TableKey::HorizontalBorder as usize {
-            Some(TableSetter::HorizontalBorder)
-        } else if index == TableKey::VerticalBorder as usize {
-            Some(TableSetter::VerticalBorder)
+        } else if index >= TableKey::HorizontalBorder as usize
+            && index <= TableKey::BorderAll as usize
+        {
+            Some(TableSetter::Border(
+                (index - TableKey::HorizontalBorder as usize) as u8,
+            ))
         } else if index == TableKey::ColWidths as usize {
             Some(TableSetter::ColWidths)
         } else if index == TableKey::RowHeight as usize {
@@ -3622,8 +3698,7 @@ const fn table_write_entries() -> [crate::registry::Entry<TableSetter>; TABLE_WR
                 access: match setter {
                     TableSetter::Name
                     | TableSetter::Style
-                    | TableSetter::HorizontalBorder
-                    | TableSetter::VerticalBorder
+                    | TableSetter::Border(_)
                     | TableSetter::Switch(_)
                     | TableSetter::RowHeight
                     | TableSetter::ColWidths => Access::SetAndAdd(setter),
@@ -3635,10 +3710,7 @@ const fn table_write_entries() -> [crate::registry::Entry<TableSetter>; TABLE_WR
                     TableSetter::RowHeight => bounds_constraint("height", 1),
                     _ => bounds_constraint(spec.name, 1),
                 },
-                clear: matches!(
-                    setter,
-                    TableSetter::HorizontalBorder | TableSetter::VerticalBorder
-                ),
+                clear: matches!(setter, TableSetter::Border(_)),
             },
             None => Entry::read(spec),
         };
@@ -3662,8 +3734,8 @@ const fn table_write_entries() -> [crate::registry::Entry<TableSetter>; TABLE_WR
     }
     entries
 }
-pub(super) static TABLE_WRITE_TABLE: crate::registry::Table<TableSetter, TABLE_WRITE_COUNT, 2> =
-    crate::registry::Table::new(
+pub(super) static TABLE_WRITE_TABLE: Properties<TableSetter, TABLE_WRITE_COUNT, 3> = {
+    let mut table = Properties::new(
         table_write_entries(),
         [
             crate::registry::Alias {
@@ -3674,9 +3746,18 @@ pub(super) static TABLE_WRITE_TABLE: crate::registry::Table<TableSetter, TABLE_W
                 name: "h",
                 entry: TableKey::Height as usize,
             },
+            crate::registry::Alias {
+                name: "border",
+                entry: TableKey::BorderAll as usize,
+            },
         ],
     );
-pub(crate) const TABLE_CAPABILITY_PROPS: &[PropSpec] = &TABLE_WRITE_TABLE.readable();
+    table.props = super::frame::properties(Table, &table.props);
+    table
+};
+pub(crate) const TABLE_READ_PROPS: &[PropSpec] =
+    TABLE_WRITE_TABLE.props.split_at(TABLE_PROPS.len()).0;
+pub(crate) const TABLE_CAPABILITY_PROPS: &[PropSpec] = &TABLE_WRITE_TABLE.props;
 
 /// Table row assignments: `height` on `add` and `set`; on
 /// `add`, OfficeCLI's `cols` check and `c1`…`c20` seed texts.
