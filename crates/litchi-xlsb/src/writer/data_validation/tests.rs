@@ -219,7 +219,7 @@ fn test_build_ptg_for_value_quoted_string() {
 #[test]
 fn test_write_biff12_formula_empty() {
     let mut buf = Vec::new();
-    write_biff12_formula(&mut buf, None, None, false).unwrap();
+    write_biff12_formula(&mut buf, CellRange::new(0, 0, 0, 0), None, None, false).unwrap();
     assert_eq!(buf.len(), 8); // cb_ptg(4) + cb_adddata(4) both zeros
     assert_eq!(i32::from_le_bytes(buf[0..4].try_into().unwrap()), 0);
     assert_eq!(i32::from_le_bytes(buf[4..8].try_into().unwrap()), 0);
@@ -228,7 +228,14 @@ fn test_write_biff12_formula_empty() {
 #[test]
 fn test_write_biff12_formula_with_equals() {
     let mut buf = Vec::new();
-    write_biff12_formula(&mut buf, None, Some("=A1+B1"), false).unwrap();
+    write_biff12_formula(
+        &mut buf,
+        CellRange::new(0, 0, 0, 0),
+        None,
+        Some("=A1+B1"),
+        false,
+    )
+    .unwrap();
     // Should strip leading '=' and write as string
     assert!(!buf.is_empty());
 }
@@ -236,7 +243,14 @@ fn test_write_biff12_formula_with_equals() {
 #[test]
 fn test_write_biff12_formula_number() {
     let mut buf = Vec::new();
-    write_biff12_formula(&mut buf, None, Some("100"), false).unwrap();
+    write_biff12_formula(
+        &mut buf,
+        CellRange::new(0, 0, 0, 0),
+        None,
+        Some("100"),
+        false,
+    )
+    .unwrap();
     assert!(!buf.is_empty());
 }
 
@@ -308,28 +322,24 @@ fn extension14_payload_parses_frt_ranges_and_formulas() {
     rule.record_kind = RecordKind::Extension14;
     validate_rule(&rule).unwrap();
     let payload = serialize_extension14_validation(&rule, crate::raw::Limits::DEFAULT).unwrap();
-    let parsed = Validation::parse_extension14(
-        &payload,
-        &Context::default(),
-        crate::raw::Limits::DEFAULT,
-    )
-    .unwrap();
+    let parsed =
+        Validation::parse_extension14(&payload, &Context::default(), crate::raw::Limits::DEFAULT)
+            .unwrap();
 
     assert_eq!(parsed.record_kind, RecordKind::Extension14);
     assert_eq!(parsed.cell_ranges, "B2:B12 D2:D12");
     assert_eq!(parsed.formula1.as_deref(), Some("(B2>0)"));
-    assert!(parsed.formula1_binary.is_some());
+    assert_eq!(
+        &parsed.formula1_binary.unwrap().rgce[..7],
+        &[0x4c, 0, 0, 0, 0, 0, 0xc0]
+    );
     assert!(parsed.formula2_binary.is_none());
 
     let mut malformed = payload;
     malformed[4..8].copy_from_slice(&2u32.to_le_bytes());
     assert!(
-        Validation::parse_extension14(
-            &malformed,
-            &Context::default(),
-            crate::raw::Limits::DEFAULT
-        )
-        .is_err()
+        Validation::parse_extension14(&malformed, &Context::default(), crate::raw::Limits::DEFAULT)
+            .is_err()
     );
 }
 
@@ -362,8 +372,7 @@ fn long_lists_require_and_roundtrip_through_dval_list() {
     let mut override_rule = Validation::new(3, "A1".to_string());
     override_rule.list_formula = Some(long_list.clone());
     validate_rule(&override_rule).unwrap();
-    let payload =
-        serialize_data_validation(&override_rule, crate::raw::Limits::DEFAULT).unwrap();
+    let payload = serialize_data_validation(&override_rule, crate::raw::Limits::DEFAULT).unwrap();
     let parsed = Validation::parse_classic(
         &payload,
         Some(long_list.clone()),

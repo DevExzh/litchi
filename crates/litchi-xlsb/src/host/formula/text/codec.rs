@@ -56,7 +56,7 @@ impl<'a> Compiler<'a> {
                 output.push(ptg_types::PTG_PAREN);
             },
             CompileExpr::Array { rows, cols, values } => {
-                if matches!(encoding, FormulaEncoding::Shared { .. }) {
+                if matches!(encoding, FormulaEncoding::Offset { shared: true, .. }) {
                     return Err(Error::InvalidFormula(
                         "shared formulas cannot contain PtgArray",
                     ));
@@ -90,9 +90,9 @@ impl<'a> Compiler<'a> {
             },
             CompileExpr::Ref(reference) => match encoding {
                 FormulaEncoding::Cell => emit_reference(output, 0x44, *reference),
-                FormulaEncoding::Shared { base_row, base_col } => {
-                    emit_shared_reference(output, 0x4C, *reference, base_row, base_col)?
-                },
+                FormulaEncoding::Offset {
+                    base_row, base_col, ..
+                } => emit_shared_reference(output, 0x4C, *reference, base_row, base_col)?,
             },
             CompileExpr::Area(first, last) => {
                 match encoding {
@@ -103,7 +103,9 @@ impl<'a> Compiler<'a> {
                         output.extend_from_slice(&reference_column_bits(*first).to_le_bytes());
                         output.extend_from_slice(&reference_column_bits(*last).to_le_bytes());
                     },
-                    FormulaEncoding::Shared { base_row, base_col } => {
+                    FormulaEncoding::Offset {
+                        base_row, base_col, ..
+                    } => {
                         output.push(0x2D); // PtgAreaN, REFERENCE class
                         let (first_row, first_col) =
                             encode_shared_reference(*first, base_row, base_col)?;

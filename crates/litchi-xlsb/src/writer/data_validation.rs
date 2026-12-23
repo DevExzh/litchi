@@ -282,6 +282,7 @@ fn serialize_classic(
         };
     write_biff12_formula(
         &mut buf,
+        ranges[0],
         dv.formula1_binary.as_ref(),
         formula1_text,
         dv.string_list,
@@ -290,6 +291,7 @@ fn serialize_classic(
     // --- formula2 ---
     write_biff12_formula(
         &mut buf,
+        ranges[0],
         dv.formula2_binary.as_ref(),
         dv.formula2.as_deref(),
         false,
@@ -361,24 +363,12 @@ fn finish_payload(buf: Vec<u8>, limits: crate::raw::Limits) -> Result<Vec<u8>> {
 /// by the reader.
 fn write_biff12_formula(
     buf: &mut Vec<u8>,
+    base: CellRange,
     binary: Option<&ParsedFormula>,
     formula: Option<&str>,
     string_list: bool,
 ) -> Result<()> {
-    let compiled;
-    let binary = if let Some(binary) = binary {
-        Some(binary)
-    } else if let Some(text) = formula.filter(|text| !text.is_empty()) {
-        compiled = if string_list {
-            compile_string_list(text)?
-        } else {
-            crate::package::formula::text::Compiler::compile(text)?
-        };
-        Some(&compiled)
-    } else {
-        None
-    };
-    if let Some(binary) = binary {
+    if let Some(binary) = compile_formula(base, binary, formula, string_list)? {
         buf.extend_from_slice(&(binary.rgce.len() as u32).to_le_bytes());
         buf.extend_from_slice(&binary.rgce);
         buf.extend_from_slice(&(binary.rgcb.len() as u32).to_le_bytes());
@@ -396,11 +386,17 @@ fn serialize_extension14_validation(
 ) -> Result<Vec<u8>> {
     let ranges = parse_range_list(&dv.cell_ranges)?;
     let formula1 = compile_formula(
+        ranges[0],
         dv.formula1_binary.as_ref(),
         dv.formula1.as_deref(),
         dv.string_list,
     )?;
-    let formula2 = compile_formula(dv.formula2_binary.as_ref(), dv.formula2.as_deref(), false)?;
+    let formula2 = compile_formula(
+        ranges[0],
+        dv.formula2_binary.as_ref(),
+        dv.formula2.as_deref(),
+        false,
+    )?;
     let formula_count = usize::from(formula1.is_some()) + usize::from(formula2.is_some());
     let mut buf = Vec::with_capacity(160);
     let header_flags: u32 = 0x02 | if formula_count == 0 { 0 } else { 0x04 };
@@ -434,22 +430,29 @@ fn serialize_extension14_validation(
     finish_payload(buf, limits)
 }
 
-fn compile_formula(
-    binary: Option<&ParsedFormula>,
+fn compile_formula<'a>(
+    base: CellRange,
+    binary: Option<&'a ParsedFormula>,
     formula: Option<&str>,
     string_list: bool,
-) -> Result<Option<ParsedFormula>> {
+) -> Result<Option<std::borrow::Cow<'a, ParsedFormula>>> {
     if let Some(binary) = binary {
-        return Ok(Some(binary.clone()));
+        return Ok(Some(std::borrow::Cow::Borrowed(binary)));
     }
     let Some(text) = formula.filter(|text| !text.is_empty()) else {
         return Ok(None);
     };
-    if string_list {
-        compile_string_list(text).map(Some)
+    let compiled = if string_list {
+        compile_string_list(text)?
     } else {
-        crate::package::formula::text::Compiler::compile(text).map(Some)
-    }
+        crate::package::formula::text::Compiler::compile_validation(
+            text,
+            base.row_first,
+            base.col_first,
+            None,
+        )?
+    };
+    Ok(Some(std::borrow::Cow::Owned(compiled)))
 }
 
 fn common_flags(dv: &Validation) -> u32 {
