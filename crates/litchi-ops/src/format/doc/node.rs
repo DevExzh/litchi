@@ -7,7 +7,10 @@
 //! read. Every other value is the one native element the path selected,
 //! shared behind an `Arc` so cloning a node never copies document content.
 
+mod run;
 mod table;
+pub(super) use run::run_fill;
+use run::run_props;
 
 use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
@@ -500,7 +503,7 @@ impl<'f> Node<'f> {
             Item::BodyParagraph { .. } | Item::Paragraph(_) | Item::CellParagraph(..) => {
                 match self.native_paragraph()? {
                     Some(paragraph) => (
-                        &spec::PARAGRAPH_PROPS[..spec::FLAG_START + spec::FLAGS.len()],
+                        &spec::PARAGRAPH_PROPS[..spec::FLAG_START + spec::FLAGS.len() + 2],
                         NodeProps::Paragraph {
                             paragraph,
                             doc,
@@ -645,32 +648,6 @@ const fn kind_step(kind: Kind) -> &'static str {
     }
 }
 
-/// Most runs carry only font, size, emphasis, color and underline. Stop
-/// iteration there when the remaining optional CHPX properties are absent.
-/// Indexed lookups past the slice also return None.
-fn run_props(run: &litchi_doc::Run) -> &'static [crate::node::spec::PropSpec] {
-    let p = run.properties();
-    if p.is_strikethrough.is_none()
-        && p.is_all_caps.is_none()
-        && p.is_small_caps.is_none()
-        && p.vertical_position.is_normal()
-        && p.style_index.is_none()
-        && p.highlight.is_none()
-        && p.is_vanish.is_none()
-        && p.is_hidden.is_none()
-        && p.is_double_strikethrough.is_none()
-        && p.is_outline.is_none()
-        && p.is_shadow.is_none()
-        && p.is_emboss.is_none()
-        && p.is_imprint.is_none()
-        && p.char_spacing.is_none()
-    {
-        &spec::RUN_PROPS[..7]
-    } else {
-        spec::RUN_PROPS
-    }
-}
-
 /// The values of a DOC node's `format` member, in its kind's property-table
 /// order.
 #[derive(Debug, Clone, Copy)]
@@ -748,18 +725,16 @@ impl<'a> NodeProps<'a> {
                 use super::parts::{ParagraphKey as K, paragraph_value};
                 let properties = paragraph.properties();
                 match index {
-                    1 => Some(Value::Token(spec::alignment_name(properties.justification))),
+                    1 => Some(Value::Token(spec::alignment_name(
+                        properties.alignment_in_text_direction(),
+                    ))),
                     2 => properties
                         .space_before
                         .map(|twips| Value::Length(Length::from_twips(i32::from(twips)))),
                     3 => properties
                         .space_after
                         .map(|twips| Value::Length(Length::from_twips(i32::from(twips)))),
-                    4 => properties
-                        .indent_left
-                        .map(|twips| Value::Length(Length::from_twips(twips))),
-                    5 => properties
-                        .indent_right
+                    4 | 5 => properties.indents_in_text_direction()[index - 4]
                         .map(|twips| Value::Length(Length::from_twips(twips))),
                     6 => properties
                         .indent_first_line
@@ -779,6 +754,19 @@ impl<'a> NodeProps<'a> {
                         .filter(|&n| n < 0)
                         .map(|n| Value::Length(Length::from_twips(-n))),
                     35 => properties.outline_level.map(|n| Value::Int(i64::from(n))),
+                    i if i == spec::FLAG_START + spec::FLAGS.len() => flags
+                        .get_or_insert_with(|| doc.parsed().paragraph_flags(paragraph))
+                        .get(
+                            litchi_doc::parts::pap::ParagraphFlag::RightToLeft,
+                            properties,
+                        )
+                        .map(|rtl| Value::Token(if rtl { "rtl" } else { "ltr" })),
+                    i if i == spec::FLAG_START + spec::FLAGS.len() + 1 => {
+                        let shade = properties.shading?;
+                        let (r, g, b) = shade.background_color?;
+                        (shade.pattern == litchi_doc::parts::pap::ShadingPattern::Auto)
+                            .then_some(Value::Color(Color::rgb(r, g, b)))
+                    },
                     spec::FLAG_START.. => flags
                         .get_or_insert_with(|| doc.parsed().paragraph_flags(paragraph))
                         .get(*spec::FLAGS.get(index - spec::FLAG_START)?, properties)
@@ -786,52 +774,7 @@ impl<'a> NodeProps<'a> {
                     _ => None,
                 }
             },
-            Self::Run { run, doc } => match index {
-                1 => run.font_index().and_then(|ftc| {
-                    doc.reader()
-                        .ok()?
-                        .font_name(ftc)
-                        .ok()
-                        .flatten()
-                        .map(|name| Value::Text(Cow::Borrowed(name)))
-                }),
-                2 => run
-                    .font_size()
-                    .map(|size| Value::Length(Length::from_half_points(i32::from(size)))),
-                3 => run.bold().map(Value::Bool),
-                4 => run.italic().map(Value::Bool),
-                5 => run
-                    .color()
-                    .map(|(red, green, blue)| Value::Color(Color::rgb(red, green, blue))),
-                6 => run
-                    .underline()
-                    .map(|_| Value::Token(spec::underline_name(run.underline_style()))),
-                7 => run.strikethrough().map(Value::Bool),
-                8 => run.all_caps().map(Value::Bool),
-                9 => run.small_caps().map(Value::Bool),
-                10 => run.is_superscript().then_some(Value::Bool(true)),
-                11 => run.is_subscript().then_some(Value::Bool(true)),
-                12 => super::parts::run_style(doc, run),
-                13 => run
-                    .properties()
-                    .highlight
-                    .map(|c| Value::Token(super::parts::highlight(c))),
-                14 | 15 => run
-                    .properties()
-                    .is_vanish
-                    .or(run.properties().is_hidden)
-                    .map(Value::Bool),
-                16 => run.properties().is_double_strikethrough.map(Value::Bool),
-                17 => run.properties().is_outline.map(Value::Bool),
-                18 => run.properties().is_shadow.map(Value::Bool),
-                19 => run.properties().is_emboss.map(Value::Bool),
-                20 => run.properties().is_imprint.map(Value::Bool),
-                21 => run
-                    .properties()
-                    .char_spacing
-                    .map(|twips| Value::Length(Length::from_twips(i32::from(twips)))),
-                _ => None,
-            },
+            Self::Run { run, doc } => run::value(run, doc, index),
             Self::Table(table) => table::table_value(table, index),
             Self::Row(row) => table::row_value(row, index),
             Self::Cell(cell, grid_width) => table::cell_value(cell, grid_width, index),

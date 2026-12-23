@@ -41,8 +41,9 @@ pub use rewrite::{
     RewriteResult, StorageBoundaries, StorageRewrite, StorageRewriteExecutionLimits,
     StorageRewriteExecutionReport, StorageRewriteExecutionRequirements,
     StorageRewritePrepareReport, StorageValidation, ValidatedStorage, decode_storage,
-    prepare_storage_text_rewrite_with_behavior, rewrite_storage_text,
-    rewrite_storage_text_with_behavior, storage_boundaries, validate_storage,
+    prepare_storage_text_matches, prepare_storage_text_rewrite_with_behavior, rewrite_storage_text,
+    rewrite_storage_text_matches, rewrite_storage_text_with_behavior, storage_boundaries,
+    validate_storage,
 };
 
 use std::{cell::Cell, mem::size_of};
