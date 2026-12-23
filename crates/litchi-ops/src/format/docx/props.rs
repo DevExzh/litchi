@@ -26,6 +26,7 @@ use litchi_docx::{InlineHyperlink, RunUnderlineColor};
 
 use super::nav::Nav;
 use super::node::{Node, Value};
+use super::setters::character::Character;
 use super::spec::{
     CELL_PROPS, DOCUMENT_PROPS, HYPERLINK_PROPS, Kind, PARAGRAPH_PROPS, ROW_PROPS, RUN_PROPS,
     SDT_PROPS, TABLE_PROPS, index_of,
@@ -1027,6 +1028,15 @@ const R_SUBSCRIPT: usize = index_of(RUN_PROPS, "subscript");
 const R_POSITION: usize = index_of(RUN_PROPS, "position");
 const R_CHAR_SPACING: usize = index_of(RUN_PROPS, "charSpacing");
 const R_STYLE: usize = index_of(RUN_PROPS, "rStyle");
+const R_RTL: usize = index_of(RUN_PROPS, "rtl");
+const R_VERT_ALIGN: usize = index_of(RUN_PROPS, "vertAlign");
+const R_KERN: usize = index_of(RUN_PROPS, "kern");
+const R_FILL: usize = index_of(RUN_PROPS, "fill");
+const R_SHADING: usize = index_of(RUN_PROPS, "shading");
+const R_EMPHASIS: usize = index_of(RUN_PROPS, "em");
+const R_BORDER: usize = index_of(RUN_PROPS, "bdr");
+const R_SPEC_VANISH: usize = index_of(RUN_PROPS, "specVanish");
+const R_SNAP_TO_GRID: usize = index_of(RUN_PROPS, "snapToGrid");
 
 pub(super) fn run<'a>(props: &direct::Run, index: usize) -> Option<NodeValue<'a>> {
     let fonts = props.fonts.as_ref();
@@ -1110,12 +1120,15 @@ pub(super) fn run<'a>(props: &direct::Run, index: usize) -> Option<NodeValue<'a>
         R_POSITION => props.position.and_then(|position| half_points(position.0)),
         R_CHAR_SPACING => props.character_spacing.and_then(|spacing| twips(spacing.0)),
         R_STYLE => props.style.as_deref().map(owned),
-        i if i > R_STYLE => match super::spec::RUN_REGISTRY.access(i)? {
-            crate::registry::Access::SetAndAdd(super::setters::Setter::Character(key)) => {
-                key.read(props)
-            },
-            _ => None,
-        },
+        R_RTL => Character::Rtl.read(props),
+        R_VERT_ALIGN => Character::Vertical.read(props),
+        R_KERN => Character::Kern.read(props),
+        R_FILL => Character::Fill.read(props),
+        R_SHADING => Character::Shading.read(props),
+        R_EMPHASIS => Character::Emphasis.read(props),
+        R_BORDER => Character::Border.read(props),
+        R_SPEC_VANISH => Character::SpecialVanish.read(props),
+        R_SNAP_TO_GRID => Character::Grid.read(props),
         _ => None,
     }
 }
