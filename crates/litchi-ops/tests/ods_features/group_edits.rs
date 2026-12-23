@@ -447,6 +447,7 @@ fn splitting_indented_repetitions_keeps_sibling_paragraphs() {
     <text:p>q</text:p>
     <text:p>next</text:p>
    </table:table-cell>"#;
+    let cells = cells.replace(">a<", ">café\r\nb<");
     let rows = format!(
         "<table:table-row>{cells}</table:table-row>\n<table:table-row table:number-rows-repeated=\"3\">{cells}</table:table-row>"
     );
@@ -473,6 +474,10 @@ fn splitting_indented_repetitions_keeps_sibling_paragraphs() {
                 .must();
             let changed = super::reopen(&changed, true);
             assert_eq!(prop(&changed, &path, "value").as_deref(), Some("X"));
+            assert_eq!(
+                prop(&changed, &format!("/Data/A{row}"), "value").as_deref(),
+                Some("café\nb")
+            );
             for col in ["B", "D"] {
                 assert_eq!(
                     prop(&changed, &format!("/Data/{col}{row}"), "value").as_deref(),

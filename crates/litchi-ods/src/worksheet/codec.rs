@@ -15,7 +15,7 @@ use litchi_odf_common::{ResolvedReader, XmlStreamLimits};
 use quick_xml::{
     XmlVersion,
     encoding::Decoder,
-    events::{BytesStart, Event},
+    events::{BytesStart, BytesText, Event},
     name::{Namespace, NamespaceResolver, ResolveResult},
     reader::NsReader,
 };
@@ -450,13 +450,13 @@ impl OpenCell {
         }
         if local == b"p" {
             if parent == Some(Kind::Cell) {
-                self.paragraph_open = true;
                 if self.paragraph_count > 0 {
                     self.append_characters("\n")?;
                 }
                 self.paragraph_count = self.paragraph_count.checked_add(1).ok_or_else(|| {
                     Error::InvalidFormat("ODS cell paragraph count overflows usize".to_string())
                 })?;
+                self.paragraph_open = true;
             } else if self.paragraph_open {
                 return Err(Error::InvalidFormat(
                     "ODS cell paragraphs cannot be nested".to_string(),
@@ -510,13 +510,24 @@ impl OpenCell {
         self.end_text(local)
     }
 
+    fn append_text(&mut self, text: &BytesText<'_>) -> Result<()> {
+        // Ignore XML indentation before decoding it. This only applies to
+        // ordinary text events, never to an explicit reference or CDATA.
+        if !self.paragraph_open && text.iter().all(u8::is_ascii_whitespace) {
+            return Ok(());
+        }
+        // Only CR and CRLF require XML 1.0 line ending normalization.
+        let value = if text.contains(&b'\r') {
+            text.xml10_content()
+        } else {
+            text.decode()
+        }
+        .map_err(|error| Error::InvalidFormat(format!("invalid ODS cell text: {error}")))?;
+        self.append_characters(&value)
+    }
+
     fn append_characters(&mut self, value: &str) -> Result<()> {
-        // Indentation between cell children is not paragraph text. Including
-        // it would turn it into real paragraphs when a repeated cell splits.
-        if self.annotation_depth > 0
-            || self.note_depth > 0
-            || (!self.paragraph_open && value.as_bytes().iter().all(u8::is_ascii_whitespace))
-        {
+        if self.annotation_depth > 0 || self.note_depth > 0 {
             return Ok(());
         }
         let next = self.text.len().checked_add(value.len()).ok_or_else(|| {
@@ -955,10 +966,7 @@ fn parse_impl(
             },
             Event::Text(text) => {
                 if let Some(cell) = current_cell.as_mut() {
-                    let value = text.xml_content(XmlVersion::Explicit1_0).map_err(|error| {
-                        Error::InvalidFormat(format!("invalid ODS cell text: {error}"))
-                    })?;
-                    cell.append_characters(&value)?;
+                    cell.append_text(&text)?;
                 }
             },
             Event::CData(text) => {
@@ -1960,10 +1968,7 @@ impl WorksheetHandler {
             },
             Event::Text(text) => {
                 if let Some(cell) = self.current_cell.as_mut() {
-                    let value = text.xml_content(XmlVersion::Explicit1_0).map_err(|error| {
-                        Error::InvalidFormat(format!("invalid ODS cell text: {error}"))
-                    })?;
-                    cell.append_characters(&value)?;
+                    cell.append_text(text)?;
                 }
             },
             Event::CData(text) => {
