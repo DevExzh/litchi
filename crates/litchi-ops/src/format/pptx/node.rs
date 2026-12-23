@@ -90,15 +90,14 @@ const UNTITLED: &str = "(untitled)";
 pub struct Node<'f> {
     file: &'f Pptx,
     item: Item,
-    /// The paths of an address of more than four steps, written on first
-    /// use; shorter paths are written on each request.
-    deep: OnceLock<Box<DeepPaths>>,
-    direct: bool,
+    /// Only direct reads and paths longer than four steps need this storage.
+    details: OnceLock<Box<Details>>,
 }
 
-/// The paths of a deep address, each written on first use.
+/// Keep the extra state off the nodes moved through every query.
 #[derive(Clone, Default)]
-struct DeepPaths {
+struct Details {
+    direct: bool,
     canonical: OnceLock<Box<[PathStep<'static>]>>,
     positional: OnceLock<Box<[PathStep<'static>]>>,
 }
@@ -820,19 +819,23 @@ impl<'f> Node<'f> {
         Self {
             file,
             item,
-            deep: OnceLock::new(),
-            direct: false,
+            details: OnceLock::new(),
         }
     }
 
     pub(crate) fn direct(mut self) -> Self {
-        self.direct = true;
+        if matches!(self.item, Item::Presentation | Item::Run(_) | Item::Tree(_)) {
+            let mut details = self.details.take().unwrap_or_default();
+            details.direct = true;
+            self.details = OnceLock::from(details);
+        }
         self
     }
 
     pub(crate) fn view_format(&self, depth: u32) -> Result<Format<'_>> {
-        self.file
-            .finish(|| self.project_format(self.direct && depth != 0))
+        self.file.finish(|| {
+            self.project_format(depth != 0 && self.details.get().is_some_and(|d| d.direct))
+        })
     }
 
     pub(crate) fn key_format(&self, name: &str) -> Result<Format<'_>> {
@@ -1437,21 +1440,25 @@ impl<'f> Node<'f> {
     /// The canonical or positional path: written now and carried by value
     /// when it has at most four steps, else written once and kept.
     fn address(&self, canonical: bool) -> NodePath<'_> {
-        fn kept(deep: &DeepPaths, canonical: bool) -> &OnceLock<Box<[PathStep<'static>]>> {
+        fn kept(deep: &Details, canonical: bool) -> &OnceLock<Box<[PathStep<'static>]>> {
             if canonical {
                 &deep.canonical
             } else {
                 &deep.positional
             }
         }
-        if let Some(steps) = self.deep.get().and_then(|deep| kept(deep, canonical).get()) {
+        if let Some(steps) = self
+            .details
+            .get()
+            .and_then(|deep| kept(deep, canonical).get())
+        {
             return NodePath::new(steps);
         }
         let steps = self.steps(canonical).finish();
         if let Some(path) = NodePath::inline(steps.as_slice()) {
             return path;
         }
-        let deep = self.deep.get_or_init(Box::default);
+        let deep = self.details.get_or_init(Box::default);
         NodePath::new(kept(deep, canonical).get_or_init(|| steps.into_boxed()))
     }
 
