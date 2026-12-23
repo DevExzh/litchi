@@ -247,7 +247,7 @@ Set `background` on `/slide[1]` or `/slideMaster[1]` to an RGB color,
 `background.mode` for `stretch` or `tile`. Reading a picture returns
 `image`. Reapplying it keeps the picture. Reads show the local fill,
 which can be hidden by the master. Use `none` to follow the master
-again or to clear a main master. The page needs a background rectangle.
+again on a slide. On a main or title master, `none` disables the fill. The page needs a background rectangle.
 Earlier content remains recoverable in the incremental save.
 
 Use `name` to rename main or title masters. Without an embedded theme,

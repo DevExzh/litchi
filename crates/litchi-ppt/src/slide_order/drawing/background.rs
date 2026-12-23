@@ -165,7 +165,8 @@ pub enum BackgroundTarget {
 /// A background fill and its optional uniform opacity and picture placement.
 #[derive(Debug, Default, Clone)]
 pub struct BackgroundEdit {
-    /// A solid, gradient, pattern or image. `Fill(None)` clears the override.
+    /// A solid, gradient, pattern or image. `Fill(None)` clears a master
+    /// or restores background inheritance on a slide.
     pub paint: Option<DrawingChange>,
     /// OfficeArt opacity from zero to 65536.
     pub opacity: Option<i32>,
@@ -297,8 +298,8 @@ fn effective(
     let mut scheme_source = source;
     let flags = if wire::record_type(source)? == RecordType::MainMaster.as_u16() {
         0
-    } else if read_payload_u32(atom, 8)? == 2 && local.get_bool(Id::Filled) != Some(false) {
-        // An enabled title-master rectangle can still paint over the main master.
+    } else if read_payload_u32(atom, 8)? == 2 {
+        // A title-master rectangle overrides the main master even with no fill.
         atom[28] & !FOLLOW_BACKGROUND
     } else {
         atom[28]
@@ -325,17 +326,9 @@ fn effective(
             if inherited & (FOLLOW_SCHEME | FOLLOW_BACKGROUND) != 0 {
                 main = master_record(snapshot, read_payload_u32(parent_atom, 20)?, false)?.0;
                 crate::slide_order::order::background(&main)?;
-                // A title master with an enabled fill can paint over its
-                // parent even when both pages follow their masters.
-                // The scheme can come from a different level than the fill.
-                if inherited & FOLLOW_BACKGROUND != 0
-                    && match find_nested(&master, PATH)? {
-                        None => true,
-                        Some(shape) => {
-                            properties(shape, limits)?.get_bool(Id::Filled) == Some(false)
-                        },
-                    }
-                {
+                // Only a missing title-master rectangle passes the main
+                // background through. A disabled rectangle renders as no fill.
+                if inherited & FOLLOW_BACKGROUND != 0 && find_nested(&master, PATH)?.is_none() {
                     find_nested(&master, &PATH[..2])?.ok_or_else(missing)?;
                     fill_source = &main;
                 }
@@ -465,7 +458,8 @@ impl Transaction {
         let limits = crate::odraw::limits_for_source(self.working.limits);
         let local = properties(shape, limits)?;
         let reader = self.working_presentation()?;
-        let clear = matches!(change.paint, Some(DrawingChange::Fill(None)));
+        let clear = matches!(target, BackgroundTarget::Slide(_))
+            && matches!(change.paint, Some(DrawingChange::Fill(None)));
         let main = wire::record_type(&page)? == RecordType::MainMaster.as_u16();
         let inherited = !main && atom[28] & FOLLOW_BACKGROUND != 0;
         let current = effective(&self.working, &page, atom, &local, &reader)?;

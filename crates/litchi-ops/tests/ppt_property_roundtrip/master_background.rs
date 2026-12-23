@@ -207,3 +207,14 @@ fn changing_placement_activates_the_local_texture_instead_of_the_master_shade() 
         &["background=image", "background.mode=stretch"],
     );
 }
+
+#[test]
+fn a_cleared_title_master_does_not_show_the_main_masters_color() {
+    let cleared = set(&open(DECK), "/slideMaster[3]", &["background=none"]);
+    let paint = &props(&cleared, "/slideMaster[2]")["background"];
+    let change = format!("background={paint}");
+    let slide = "/slide[3]";
+    let restored = set(&cleared, slide, &[&change]);
+    assert_eq!(&props(&restored, slide)["background"], paint);
+    same(&restored, slide, &[&change]);
+}
