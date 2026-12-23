@@ -40,6 +40,7 @@ macro_rules! both {
 
 mod cell;
 mod find;
+mod paragraph_runs;
 mod wrapped;
 
 /// Complete result of one DOCX leaf transaction.
@@ -889,6 +890,11 @@ impl WorkEdit {
         assignment: &Assignment<'_>,
         command_text: bool,
     ) -> Result<()> {
+        if target.kind == TargetKind::Paragraph
+            && matches!(assignment.setter(), Setter::Character(_))
+        {
+            return self.paragraph_runs(target, assignment);
+        }
         let selection = match &target.selection {
             Selection::Wrapped(..) => {
                 return Err(element::refusal(
@@ -1644,6 +1650,13 @@ fn apply_story(
             }
             let mut failure = None;
             match kind {
+                TargetKind::Paragraph if matches!(setter, Setter::Character(_)) => {
+                    story.format_paragraph_runs_at(path, &mut |run| {
+                        if let Err(error) = setter.apply_run(run, value) {
+                            failure = Some(error);
+                        }
+                    })?;
+                },
                 TargetKind::Paragraph => {
                     story
                         .format_paragraph_at(path, |paragraph| {
@@ -1724,9 +1737,21 @@ fn admit_assignments<'a>(kind: TargetKind, props: &'a Props<'_>) -> Result<Few<A
     match kind {
         TargetKind::Paragraph => {
             check_tab_aliases(props)?;
-            admit_table(&PARAGRAPH_REGISTRY, kind, props)
+            super::setters::character::check(props, crate::ElementKind::Paragraph)?;
+            let mut assignments = admit_table(&PARAGRAPH_REGISTRY, kind, props)?;
+            // A combined text replacement can create a run. Format it too.
+            if let Some(i) = assignments
+                .iter()
+                .position(|a| matches!(a.setter(), Setter::Character(_)))
+            {
+                assignments[i..].rotate_left(1);
+            }
+            Ok(assignments)
         },
-        TargetKind::Run => admit_table(&RUN_REGISTRY, kind, props),
+        TargetKind::Run => {
+            super::setters::character::check(props, crate::ElementKind::Run)?;
+            admit_table(&RUN_REGISTRY, kind, props)
+        },
         TargetKind::Hyperlink => admit_table(&HYPERLINK_REGISTRY, kind, props),
         TargetKind::Cell => admit_table(&CELL_REGISTRY, kind, props),
         TargetKind::Table => admit_table(&TABLE_REGISTRY, kind, props),
@@ -1750,7 +1775,10 @@ fn admit_table<'a, const N: usize, const A: usize>(
                 // Run the format conversion on a disposable typed property
                 // now.  This keeps leaf-domain failures before any editor
                 // operation, preserving all-or-nothing assignment admission.
-                if setter.is_text() || matches!(setter, Setter::TableLayout(_)) {
+                if matches!(setter, Setter::Character(_)) && kind == TargetKind::Paragraph {
+                    setter.apply_run(&mut litchi_docx::properties::Run::default(), value)?;
+                    Ok(setter)
+                } else if setter.is_text() || matches!(setter, Setter::TableLayout(_)) {
                     Ok(setter)
                 } else {
                     match kind {
