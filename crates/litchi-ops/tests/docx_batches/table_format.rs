@@ -640,7 +640,7 @@ fn setting_a_reported_percentage_indent_keeps_its_original_bytes() {
     let commit = file
         .set(TABLE_PATH, props! {Key::wire("indent")=>value})
         .unwrap();
-    assert_eq!(commit.file().to_bytes().unwrap(), file.to_bytes().unwrap());
+    assert_eq!(commit.to_bytes().unwrap(), file.to_bytes().unwrap());
 }
 
 #[test]
@@ -657,7 +657,7 @@ fn strict_table_borders_use_leading_and_trailing_edges() {
             props! {Key::wire("border.all")=>"single;4;FF0000"},
         )
         .unwrap();
-    let result = main_document_xml(saved.file());
+    let result = main_document_xml(&saved);
     assert!(
         result.contains("<w:start ") && result.contains("<w:end "),
         "{result}"
