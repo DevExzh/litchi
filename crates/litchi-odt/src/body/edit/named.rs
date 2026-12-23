@@ -264,7 +264,11 @@ impl BodyEdits {
                     }
                     changes.push((ns, key, Some(value)));
                 }
-                let bytes = rewrite_tag(&body.styles[range.clone()], p, &changes);
+                let original = p
+                    .tags
+                    .get(range.start)
+                    .unwrap_or(&body.styles[range.clone()]);
+                let bytes = rewrite_tag(original, p, &changes);
                 edits.push(Splice {
                     range,
                     start_tag: !bytes.ends_with("/>"),

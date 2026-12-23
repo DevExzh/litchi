@@ -142,7 +142,8 @@ impl Planner<'_> {
         if formats.is_empty() && self.drawings.is_empty() && self.tables.is_empty() {
             return Ok(());
         }
-        let styles = self.scene.automatic_styles(self.xml)?;
+        let mut styles = self.scene.automatic_styles(self.xml)?;
+        self.style_tags = std::mem::take(&mut styles.tags);
         let mut definitions = String::new();
         let mut taken: Vec<String> = Vec::new();
         if !self.tables.is_empty() {
@@ -425,9 +426,7 @@ impl Planner<'_> {
         kind: &str,
         changes: Vec<(String, Option<String>)>,
     ) -> Result<()> {
-        if base.aliased {
-            return Err(litchi_odf_common::drawing::style::unsupported_prefix());
-        }
+        self.style_tags.check(base.range.start, base.range.end)?;
         if let Some(tag) =
             self.scene
                 .properties_tag(self.xml, base.start_tag.end..base.range.end, kind)
@@ -516,10 +515,7 @@ impl Planner<'_> {
         (properties, paragraph): (&[Property], &[Property]),
         style: &str,
     ) -> Result<String> {
-        use litchi_odf_common::drawing::style::{StyleSource, copy_style};
-        if base.is_some_and(|s| s.aliased) {
-            return Err(litchi_odf_common::drawing::style::unsupported_prefix());
-        }
+        use litchi_odf_common::drawing::style::{StyleSource, copy_with_tags};
         let base = base.map(|base| {
             let kind = match family {
                 "graphic" | "presentation" => Some("graphic-properties"),
@@ -546,7 +542,15 @@ impl Planner<'_> {
                 text_insertion: base.text_insertion,
             }
         });
-        copy_style(base, family, parent, name, (properties, paragraph), style)
+        copy_with_tags(
+            &self.style_tags,
+            base,
+            family,
+            parent,
+            name,
+            (properties, paragraph),
+            style,
+        )
     }
 }
 

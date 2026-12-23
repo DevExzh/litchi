@@ -1,5 +1,5 @@
 //! Alternate namespace spellings in style definitions. The projected tags
-//! are only for reading. All splice offsets still refer to the source XML.
+//! use the writer’s preferred attribute names. Offsets refer to the input.
 
 use crate::{
     core::private::BindingTracker,
@@ -14,8 +14,8 @@ use quick_xml::{Reader, events::Event};
 static URIS: [&str; 4] = [STYLENS, DRAWNS, FONS, PRESENTATIONNS];
 
 /// Only tags whose qualified names differ from the writer's spelling.
-#[derive(Default, Debug, Clone)]
-pub struct StyleTags(Vec<(usize, String)>);
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
+pub struct StyleTags(Vec<(usize, String, bool)>);
 
 impl StyleTags {
     /// Resolve alternate prefixes through the end of the style collection.
@@ -62,9 +62,9 @@ impl StyleTags {
                     {
                         let end = bom + reader.buffer_position() as usize;
                         if let Some(raw) = xml.get(at..end)
-                            && let Some(tag) = project(raw, &bindings, names)
+                            && let Some((tag, safe)) = project(raw, &bindings, names)
                         {
-                            result.0.push((at, tag));
+                            result.0.push((at, tag, safe));
                         }
                     }
                     if empty {
@@ -81,14 +81,18 @@ impl StyleTags {
 
     /// Projected start tag at a source offset, when one was needed.
     pub fn get(&self, start: usize) -> Option<&str> {
-        let index = self.0.binary_search_by_key(&start, |(at, _)| *at).ok()?;
+        let index = self.0.binary_search_by_key(&start, |(at, ..)| *at).ok()?;
         Some(&self.0[index].1)
     }
 
     /// Only a definition being rewritten or copied needs consistent prefixes.
     pub fn check(&self, start: usize, end: usize) -> Result<()> {
-        let i = self.0.partition_point(|(at, _)| *at < start);
-        if self.0.get(i).is_some_and(|(at, _)| *at < end) {
+        let i = self.0.partition_point(|(at, ..)| *at < start);
+        if self.0[i..]
+            .iter()
+            .take_while(|(at, ..)| *at < end)
+            .any(|(_, _, safe)| !*safe)
+        {
             return Err(unsupported_prefix());
         }
         Ok(())
@@ -96,7 +100,7 @@ impl StyleTags {
 }
 
 /// Refusal for a style that cannot be spliced safely by qualified name.
-pub fn unsupported_prefix() -> Error {
+fn unsupported_prefix() -> Error {
     Error::Refused(Refusal::new(
         RefusalKind::UnsupportedOperation,
         "odf.style",
@@ -112,9 +116,14 @@ fn namespace<'a>(bindings: &'a BindingTracker, prefix: &[u8]) -> Option<&'a [u8]
         .map(|(_, uri)| uri)
 }
 
-fn project(raw: &str, bindings: &BindingTracker, names: [&str; 4]) -> Option<String> {
+fn project(raw: &str, bindings: &BindingTracker, names: [&str; 4]) -> Option<(String, bool)> {
     let tag = super::StartTag::parse(raw).ok()?;
     let mut out = String::new();
+    // Copied start tags retain their original end tags. Changing the
+    // element prefix, or using a shadowed writer prefix, is unsafe.
+    let mut safe = URIS.iter().zip(names).all(|(uri, name)| {
+        namespace(bindings, name.as_bytes()).is_none_or(|bound| bound == uri.as_bytes())
+    });
     let mut cursor = 0;
     for key in std::iter::once(tag.name).chain(tag.attributes.iter().map(|a| a.key)) {
         let Some((prefix, _)) = key.split_once(':') else {
@@ -132,10 +141,12 @@ fn project(raw: &str, bindings: &BindingTracker, names: [&str; 4]) -> Option<Str
             None => continue,
         };
         if name != prefix {
+            safe &= key.as_ptr() != tag.name.as_ptr()
+                && namespace(bindings, name.as_bytes()) == Some(uri);
             // The name can be a long producer-supplied prefix. Avoid
             // multiplying a large root declaration by the attribute count.
             if name.len() > 256 {
-                return Some(raw.to_owned());
+                return Some((raw.to_owned(), false));
             }
             // Keys borrow from raw. Keep the attribute values and quoting intact.
             let at = key.as_ptr() as usize - raw.as_ptr() as usize;
@@ -145,13 +156,8 @@ fn project(raw: &str, bindings: &BindingTracker, names: [&str; 4]) -> Option<Str
         }
     }
     if cursor == 0 {
-        // Adding a new attribute must not pick up a different URI from
-        // a nearer declaration of the writer's usual prefix.
-        let shadowed = URIS.iter().zip(names).any(|(uri, name)| {
-            namespace(bindings, name.as_bytes()).is_some_and(|bound| bound != uri.as_bytes())
-        });
-        return shadowed.then(|| raw.to_owned());
+        return (!safe).then(|| (raw.to_owned(), false));
     }
     out.push_str(&raw[cursor..]);
-    Some(out)
+    Some((out, safe))
 }

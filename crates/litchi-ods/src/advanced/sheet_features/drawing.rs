@@ -10,7 +10,7 @@ use super::{
 };
 use litchi_core::Result;
 use litchi_odf_common::drawing::style::{
-    StartTag, StyleSource, StyleTags, copy_style, set_script_property,
+    StartTag, StyleSource, StyleTags, copy_with_tags, set_script_property,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry};
 
@@ -312,9 +312,6 @@ impl Editor<'_> {
         let source = base
             .and_then(|n| self.styles.by_name.get(&format!("{family}:{n}")))
             .map(|&i| self.styles.source(i, family == "graphic"));
-        if let Some(base) = &source {
-            self.styles.tags.check(base.start_tag.start, base.end)?;
-        }
         let parent = if source.is_some() { None } else { base };
         let name = loop {
             self.serial += 1;
@@ -323,7 +320,15 @@ impl Editor<'_> {
                 break candidate;
             }
         };
-        let mut xml = copy_style(source, family, parent, &name, (attrs, paragraph), "style")?;
+        let mut xml = copy_with_tags(
+            &self.styles.tags,
+            source,
+            family,
+            parent,
+            &name,
+            (attrs, paragraph),
+            "style",
+        )?;
         for (prefix, uri) in [("draw", DRAW), ("style", STYLE), ("fo", FO)] {
             if !xml
                 .split_once('>')

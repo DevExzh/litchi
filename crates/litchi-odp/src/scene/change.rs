@@ -501,6 +501,7 @@ struct Planner<'a> {
     edits: Vec<(Range<usize>, Fragment)>,
     /// Attribute changes per start tag: range, self-closing, changes.
     tags: BTreeMap<usize, (Range<usize>, Vec<(String, Option<String>)>)>,
+    style_tags: litchi_odf_common::drawing::style::StyleTags,
     /// New page names chosen in this plan.
     names: Vec<String>,
     /// Character formatting staged per formatted node.
@@ -519,6 +520,7 @@ pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan>
         scene,
         edits: Vec::new(),
         tags: BTreeMap::new(),
+        style_tags: Default::default(),
         names: Vec::new(),
         formats: Formats::default(),
         drawings: Vec::new(),
@@ -530,7 +532,10 @@ pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan>
     planner.finish_formats(changes)?;
     let mut edits = planner.edits;
     for (_, (range, attributes)) in planner.tags {
-        let raw = &xml[range.clone()];
+        let raw = planner
+            .style_tags
+            .get(range.start)
+            .unwrap_or(&xml[range.clone()]);
         let tag = StartTag::parse(raw)?;
         let rewritten = tag.write(&attributes, raw.ends_with("/>"), false);
         if rewritten != raw {
