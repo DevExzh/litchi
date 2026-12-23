@@ -1,56 +1,27 @@
-//! Named style publications use the same namespace check as automatic styles.
+//! Style projections must preserve source offsets and namespace scope.
 use litchi_odf_common::{
-    constants,
-    core::{
-        AuthoredXmlFragment, OwnedPackage, PackageWriter, StreamingArchiveLimits, XmlSourcePart,
-        XmlSplicePublication, rebuild_package_with_xml_splices,
-    },
-    drawing::style::check_prefixes,
+    drawing::style::StyleTags,
+    namespace::{FONS, STYLENS},
 };
 
 #[test]
-fn named_style_cannot_publish_an_aliased_duplicate() {
-    let old = r#"<s:text-properties f:font-weight="normal"/>"#;
+fn only_the_definition_that_uses_an_alternate_binding_needs_a_guard() {
     let source = format!(
-        r#"<o:document-styles xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
-        xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
-        xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
-        xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">
-        <o:styles><s:style s:name="Example" s:family="text">{old}</s:style></o:styles></o:document-styles>"#
+        r#"<root xmlns:s="{STYLENS}" xmlns:f="{FONS}" xmlns:alt="{FONS}">
+<s:style s:name="A"><s:text-properties alt:font-weight="normal"/></s:style>
+<s:style s:name="B" xmlns:alt="urn:other"><s:text-properties alt:font-weight="extension"/></s:style>
+<s:style s:name="C"><s:text-properties xmlns:f="urn:other" f:font-weight="extension"/></s:style></root>"#
     );
-    let source = source
-        .replace("\n        xmlns", " xmlns")
-        .replace(">\n        <", "><");
-    let mut writer = PackageWriter::new(StreamingArchiveLimits::default());
-    writer.set_mimetype(constants::ODF_TEXT).unwrap();
-    writer.add_file("styles.xml", source.as_bytes()).unwrap();
-    let package = OwnedPackage::from_bytes(writer.finish_to_bytes().unwrap()).unwrap();
-    let part = XmlSourcePart::load(&package, "styles.xml").unwrap();
-    let at = source.find(old).unwrap();
-    let range = part
-        .checked_range(at..at + old.len(), old.as_bytes())
+    let tags = StyleTags::read(&source, ["s", "draw", "f", "presentation"]);
+    let starts = source
+        .match_indices("<s:style ")
+        .map(|(at, _)| at)
+        .collect::<Vec<_>>();
+    assert!(tags.check(starts[0], starts[1]).is_err());
+    assert!(tags.check(starts[1], starts[2]).is_ok());
+    assert!(tags.check(starts[2], source.len()).is_err());
+    let tag = tags
+        .get(source.find("<s:text-properties").unwrap())
         .unwrap();
-    let mut publication = XmlSplicePublication::new(part);
-    let bad = AuthoredXmlFragment::markup(
-        br#"<s:text-properties f:font-weight="normal" fo:font-weight="bold"/>"#.to_vec(),
-    )
-    .unwrap();
-    publication.replace(range, bad).unwrap();
-    let error =
-        rebuild_package_with_xml_splices(&package, vec![publication], 2 * 1024 * 1024).unwrap_err();
-    assert!(error.to_string().contains("consistent prefix"), "{error}");
-}
-
-#[test]
-fn repeated_bindings_and_single_nonstandard_prefixes_are_safe() {
-    let ns = litchi_odf_common::namespace::FONS;
-    let xml = format!(r#"<a xmlns:f="{ns}"><b xmlns:f="{ns}" f:font-weight="bold"/></a>"#);
-    check_prefixes(&xml).unwrap();
-    assert!(
-        check_prefixes(&format!(
-            r#"<a xmlns:f="{ns}"><b xmlns:f="urn:other"/></a>"#
-        ))
-        .is_err()
-    );
-    assert!(check_prefixes(&xml.replace("<b xmlns:f=", "<b xmlns:other=")).is_err());
+    assert_eq!(tag, r#"<s:text-properties f:font-weight="normal"/>"#);
 }

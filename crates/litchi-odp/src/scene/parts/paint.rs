@@ -129,15 +129,18 @@ impl Scene {
     pub fn graphic_properties<'a>(
         &'a self,
         xml: &'a str,
-        styles: &AutomaticStyles,
+        styles: &'a AutomaticStyles,
         object: &Object,
     ) -> Option<GraphicProperties<'a>> {
         let family = self.graphic_family(xml, object)?;
         let tag = object
             .style_name()
             .and_then(|name| styles.get(family, name))
-            .and_then(|base| self.graphic_tag(xml, base))
-            .and_then(|range| xml.get(range));
+            .and_then(|base| {
+                base.projected
+                    .as_deref()
+                    .or_else(|| xml.get(self.graphic_tag(xml, base)?))
+            });
         let paint = object
             .text_style_name()
             .and_then(|name| styles.get("paragraph", name))

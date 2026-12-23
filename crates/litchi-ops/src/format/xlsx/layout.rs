@@ -28,20 +28,23 @@ pub(super) enum Setter {
 const fn entry(name: &'static str, setter: Setter) -> Entry<Setter> {
     let ty = match setter {
         Setter::Direction => ValueType::Token(&DIRECTION),
-        Setter::Margin(_) => ValueType::Number,
         Setter::Rows | Setter::Columns => ValueType::Text,
         _ => ValueType::Bool,
     };
     Entry {
         spec: write_only(name, ty),
         access: Access::Set(setter),
-        constraint: match setter {
-            Setter::Margin(_) => Constraint::Number {
-                min: 0.0,
-                max: 49.0_f64.next_down(),
-            },
-            _ => Constraint::None,
-        },
+        constraint: Constraint::None,
+        clear: false,
+    }
+}
+
+const fn layout(index: usize, setter: Setter) -> Entry<Setter> {
+    let shared = super::spec::print::LAYOUT[index];
+    Entry {
+        spec: write_only(shared.spec.name, shared.spec.ty),
+        access: Access::Set(setter),
+        constraint: shared.constraint,
         clear: false,
     }
 }
@@ -49,18 +52,18 @@ const fn entry(name: &'static str, setter: Setter) -> Entry<Setter> {
 pub(super) const TABLE: Table<Setter, 15, 0> = Table::new(
     [
         entry("direction", Setter::Direction),
-        entry("gridlines", Setter::Gridlines),
-        entry("headings", Setter::Headings),
+        layout(0, Setter::Gridlines),
+        layout(1, Setter::Headings),
         entry("protection.formatCells", Setter::Format),
         entry("protection.insertRows", Setter::Insert),
         entry("protection.sort", Setter::Sort),
         entry("protection.autoFilter", Setter::Filter),
-        entry("margin.left", Setter::Margin(0)),
-        entry("margin.right", Setter::Margin(1)),
-        entry("margin.top", Setter::Margin(2)),
-        entry("margin.bottom", Setter::Margin(3)),
-        entry("margin.header", Setter::Margin(4)),
-        entry("margin.footer", Setter::Margin(5)),
+        layout(2, Setter::Margin(0)),
+        layout(3, Setter::Margin(1)),
+        layout(4, Setter::Margin(2)),
+        layout(5, Setter::Margin(3)),
+        layout(6, Setter::Margin(4)),
+        layout(7, Setter::Margin(5)),
         entry("printTitleRows", Setter::Rows),
         entry("printTitleCols", Setter::Columns),
     ],

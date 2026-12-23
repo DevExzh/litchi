@@ -35,6 +35,9 @@ pub struct AutomaticStyle {
     /// other properties child, or after the start tag.
     pub(crate) text_insertion: usize,
     pub(crate) text: TextProperties,
+    /// A read-only projection of an aliased drawing properties tag.
+    pub(crate) projected: Option<Box<str>>,
+    pub(crate) aliased: bool,
     /// Local draw:stroke. A missing mode can inherit a named dash.
     stroke: Option<bool>,
     cell_solid: Option<bool>,
@@ -425,6 +428,15 @@ pub(crate) fn parse(
     // Graphic styles can exist without any XSL-FO binding. In that case
     // the names beginning with a bare colon below cannot match a QName.
     let fo = prefixes.fo.as_deref().unwrap_or_default();
+    let tags = litchi_odf_common::drawing::style::StyleTags::read(
+        &xml[..range.end],
+        [
+            style,
+            prefixes.draw.as_deref().unwrap_or("draw"),
+            fo,
+            prefixes.presentation.as_deref().unwrap_or("presentation"),
+        ],
+    );
     let default_style = qualified(style, "default-style");
     let mut names = vec![
         qualified(style, "style"),
@@ -481,6 +493,17 @@ pub(crate) fn parse(
         match event {
             Event::Start(element) | Event::Empty(element) => {
                 let empty = end > start && xml.as_bytes().get(end - 2) == Some(&b'/');
+                let projected = tags.get(start);
+                let raw = projected.unwrap_or(&xml[start..end]);
+                let element = if projected.is_some() {
+                    let mut r = quick_xml::Reader::from_str(raw);
+                    match r.read_event() {
+                        Ok(Event::Start(tag) | Event::Empty(tag)) => tag,
+                        _ => element,
+                    }
+                } else {
+                    element
+                };
                 let name = element.name();
                 let name = name.as_ref();
                 if depth == 0 && (name == names[0].as_bytes() || name == default_style.as_bytes()) {
@@ -495,6 +518,8 @@ pub(crate) fn parse(
                         paragraph_tag: None,
                         text_insertion: end,
                         text: TextProperties::default(),
+                        projected: None,
+                        aliased: projected.is_some(),
                         stroke: None,
                         cell_solid: None,
                         cell_color: None,
@@ -517,8 +542,17 @@ pub(crate) fn parse(
                 } else if depth == 1
                     && let Some(current) = &mut open
                 {
+                    if let Some(tag) = projected {
+                        current.aliased = true;
+                        if matches!(
+                            name.strip_prefix(style_prefix.as_bytes()),
+                            Some(b"graphic-properties" | b"drawing-page-properties")
+                        ) {
+                            current.projected = Some(tag.into());
+                        }
+                    }
                     if current.family == "table-cell" {
-                        let tag = &xml[start..end];
+                        let tag = raw;
                         if let Some(prefix) = prefixes.loext.as_deref()
                             && name.strip_prefix(prefix.as_bytes()) == Some(b":graphic-properties")
                             && let Some(draw) = prefixes.draw.as_deref()
@@ -597,15 +631,14 @@ pub(crate) fn parse(
                         if name.strip_prefix(style_prefix.as_bytes()) == Some(b"graphic-properties")
                             && let Some(prefix) = prefixes.draw.as_deref()
                         {
-                            current.stroke =
-                                super::parts::property_value(&xml[start..end], prefix, "stroke")
-                                    .map(|mode| matches!(mode.as_ref(), "dash" | "solid"));
+                            current.stroke = super::parts::property_value(raw, prefix, "stroke")
+                                .map(|mode| matches!(mode.as_ref(), "dash" | "solid"));
                         }
                         if name.strip_prefix(style_prefix.as_bytes())
                             == Some(b"paragraph-properties")
                         {
                             current.paragraph_align = prefixes.fo.as_deref().and_then(|prefix| {
-                                super::parts::property_value(&xml[start..end], prefix, "text-align")
+                                super::parts::property_value(raw, prefix, "text-align")
                                     .and_then(|v| TextAlign::parse(&v))
                             });
                         }

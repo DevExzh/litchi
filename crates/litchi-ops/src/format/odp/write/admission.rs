@@ -208,12 +208,18 @@ pub(super) fn admit(
                         if setter == Setter::Alt {
                             if s.trim() != s {
                                 return Err(Error::new(
-                                    Code::InvalidValue,
+                                    Code::UnsupportedProperty,
                                     "picture alt text cannot have outer whitespace",
                                 ));
                             }
                             values.alt = Some(s.to_owned());
                         } else {
+                            if s.is_empty() {
+                                return Err(Error::new(
+                                    Code::UnsupportedProperty,
+                                    "use none to clear a link",
+                                ));
+                            }
                             values.link = Some(s.to_owned());
                         }
                     },
@@ -323,7 +329,18 @@ pub(super) fn admit(
                 }
                 Ok(())
             })
-            .map_err(|error| error.with_format(FileFormat::Odp))?;
+            .map_err(|error| {
+                let error =
+                    if kind == Kind::Picture && entry.spec.name == "opacity" && percentage(value) {
+                        Error::new(
+                            Code::UnsupportedProperty,
+                            "ODP picture opacity requires a fraction from zero to one",
+                        )
+                    } else {
+                        error
+                    };
+                error.with_format(FileFormat::Odp).with_property_wire(key)
+            })?;
     }
     if seen == 0 && (target.is_some() || !matches!(kind, Kind::Paragraph | Kind::Slide)) {
         return Err(Error::new(
@@ -367,4 +384,22 @@ pub(super) fn admit(
     }
     crop.apply(target, &mut values.graphic)?;
     Ok(values)
+}
+
+// OfficeCLI also accepts percentage opacity. Keep invalid numbers strict.
+fn percentage(value: &crate::PropValue<'_>) -> bool {
+    use crate::PropValue::*;
+    match value {
+        Int(n) => (2..=100).contains(n),
+        Number(n) => (2.0..=100.0).contains(n),
+        Text(s) => {
+            let s = s.trim();
+            let min = if s.ends_with('%') { 0.0 } else { 2.0 };
+            s.strip_suffix('%')
+                .unwrap_or(s)
+                .parse::<f64>()
+                .is_ok_and(|n| (min..=100.0).contains(&n))
+        },
+        _ => false,
+    }
 }

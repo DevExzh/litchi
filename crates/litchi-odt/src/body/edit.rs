@@ -1850,6 +1850,11 @@ fn clone_style(
     paragraph: &[(Ns, &'static str, String)],
     tabs: Option<&str>,
 ) -> Result<String> {
+    style
+        .source()
+        .1
+        .tags
+        .check(style.data().start as usize, style.data().end as usize)?;
     let source = style.xml();
     let offsets = crate::core::private::XmlOffsets::new(source);
     let mut reader = Reader::from_str(source);
@@ -2059,7 +2064,6 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
         });
     }
     if !edits.styles.definitions.is_empty() {
-        litchi_odf_common::drawing::style::check_prefixes(content)?;
         let definitions = edits.styles.definitions.concat();
         let o = prefixes.prefix(Ns::Office);
         let splice = match body.tree().automatic_insert {

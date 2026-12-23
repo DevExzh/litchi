@@ -282,13 +282,16 @@ fn shape_click_change(
         None
     } else {
         let scene = file.scene()?;
-        let action = super::parts::shape_action(scene, link).map_err(link_refusal)?;
+        let action = super::parts::shape_action(scene, link)
+            .map_err(|e| e.with_format(FileFormat::Odp).with_property_wire("link"))?;
         if let Some(shape) = scene.object(object)
             && !shape.accepts_click(file.content_xml()?, &action)
         {
-            return Err(unsupported_target(
+            return Err(Error::new(
+                Code::UnsupportedProperty,
                 "an empty ODP drawing element cannot gain a click action",
             )
+            .with_format(FileFormat::Odp)
             .with_property_wire("link"));
         }
         Some(action)
@@ -377,7 +380,17 @@ pub(crate) fn plan_set(
                 _ => node.own_story().map(|story| (story, None)),
             };
         }
-        plan_node(node, values, &mut plan, limits)?;
+        plan_node(node, values, &mut plan, limits).map_err(|error| {
+            if error.property_wire() == Some("link")
+                && let Some((key, _)) = props
+                    .iter()
+                    .find(|(key, _)| key.as_str().eq_ignore_ascii_case("link"))
+            {
+                error.with_property_wire(key.as_str())
+            } else {
+                error
+            }
+        })?;
         bound(
             LimitKind::StagedBytes,
             plan.staged,

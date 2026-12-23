@@ -31,8 +31,15 @@ impl Scene {
         let tag = page
             .style_name()
             .and_then(|name| styles.get(FAMILY, name))
-            .and_then(|style| self.properties_tag(xml, style.start_tag.end..style.range.end, PROPS))
-            .and_then(|range| xml.get(range))
+            .and_then(|style| {
+                style.projected.as_deref().or_else(|| {
+                    xml.get(self.properties_tag(
+                        xml,
+                        style.start_tag.end..style.range.end,
+                        PROPS,
+                    )?)
+                })
+            })
             .unwrap_or_default();
         let p = &self.prefixes;
         let get = |prefix: &Option<String>, local| property_value(tag, prefix.as_deref()?, local);

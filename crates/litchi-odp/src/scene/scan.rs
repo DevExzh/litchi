@@ -389,7 +389,7 @@ pub(super) fn root_prefixes(element: &BytesStart<'_>) -> Result<Prefixes> {
         } else {
             continue;
         };
-        if slot.is_none() {
+        if slot.is_none() || matches!(prefix.as_str(), "draw" | "style" | "fo" | "presentation") {
             *slot = Some(prefix);
         }
     }

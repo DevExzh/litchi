@@ -1,15 +1,29 @@
 //! Presentation transition presets and their SMIL direction components.
 use super::PageSettings;
 
+static SIDES: [&str; 8] = [
+    "fromLeft",
+    "fromRight",
+    "fromBottom",
+    "fromTop",
+    "fromBottomRight",
+    "fromBottomLeft",
+    "fromTopRight",
+    "fromTopLeft",
+];
+static COMB: [&str; 2] = ["combHorizontal", "combVertical"];
+static AXIS: [&str; 2] = ["horizontal", "vertical"];
+static WIPE: [&str; 2] = ["leftToRight", "topToBottom"];
+
 static PRESETS: &[(&str, &str, &str)] = &[
     ("none", "", ""),
     ("fade", "fade", "crossfade"),
-    ("wipe", "barWipe", "leftToRight"),
-    ("push", "pushWipe", "fromLeft"),
-    ("cover", "slideWipe", "fromLeft"),
-    ("pull", "slideWipe", "fromRight"),
-    ("comb", "pushWipe", "combHorizontal"),
-    ("split", "barnDoorWipe", "horizontal"),
+    ("wipe", "barWipe", WIPE[0]),
+    ("push", "pushWipe", SIDES[0]),
+    ("cover", "slideWipe", SIDES[0]),
+    ("pull", "slideWipe", SIDES[1]),
+    ("comb", "pushWipe", COMB[0]),
+    ("split", "barnDoorWipe", AXIS[0]),
     ("dissolve", "dissolve", "default"),
 ];
 
@@ -25,26 +39,21 @@ pub(super) fn preset(
         Some("reverse") => true,
         _ => return None,
     };
-    match (kind, subtype, reverse) {
-        (
-            "slideWipe",
-            None
-            | Some(
-                "fromLeft" | "fromRight" | "fromTop" | "fromBottom" | "fromBottomRight"
-                | "fromBottomLeft" | "fromTopRight" | "fromTopLeft",
-            ),
-            _,
-        ) => Some(if reverse { "pull" } else { "cover" }),
-        ("pushWipe", Some("combHorizontal" | "combVertical"), false) => Some("comb"),
-        ("pushWipe", None | Some("fromLeft" | "fromRight" | "fromTop" | "fromBottom"), false) => {
-            Some("push")
-        },
-        ("barWipe", None | Some("leftToRight" | "topToBottom"), _) => Some("wipe"),
-        ("barnDoorWipe", None | Some("horizontal" | "vertical"), _) => Some("split"),
-        ("fade", None | Some("crossfade"), false) => Some("fade"),
-        ("dissolve", None | Some("default"), false) => Some("dissolve"),
-        _ => None,
-    }
+    PRESETS.iter().find_map(|&(name, effect, default)| {
+        if kind != effect || kind.is_empty() {
+            return None;
+        }
+        let sub = subtype.unwrap_or(default);
+        let supported = match name {
+            "pull" | "cover" => reverse == (name == "pull") && SIDES.contains(&sub),
+            "push" => !reverse && SIDES[..4].contains(&sub),
+            "comb" => !reverse && subtype.is_some() && COMB.contains(&sub),
+            "wipe" => WIPE.contains(&sub),
+            "split" => AXIS.contains(&sub),
+            _ => !reverse && sub == default,
+        };
+        supported.then_some(name)
+    })
 }
 
 impl PageSettings {
@@ -81,8 +90,8 @@ pub(super) fn effect(name: &str) -> Result<(&'static str, &'static str, bool), &
     }
     let (subtype, reverse) = match base {
         "comb" => match direction {
-            "h" | "horz" | "horiz" | "horizontal" => ("combHorizontal", false),
-            "v" | "vert" | "vertical" => ("combVertical", false),
+            "h" | "horz" | "horiz" | "horizontal" => (COMB[0], false),
+            "v" | "vert" | "vertical" => (COMB[1], false),
             _ => return Err(INVALID),
         },
         "split" => {
@@ -90,10 +99,8 @@ pub(super) fn effect(name: &str) -> Result<(&'static str, &'static str, bool), &
             let mut inward = None;
             for token in direction.split('-') {
                 match token {
-                    "h" | "horz" | "horiz" | "horizontal" if axis.is_none() => {
-                        axis = Some("horizontal")
-                    },
-                    "v" | "vert" | "vertical" if axis.is_none() => axis = Some("vertical"),
+                    "h" | "horz" | "horiz" | "horizontal" if axis.is_none() => axis = Some(AXIS[0]),
+                    "v" | "vert" | "vertical" if axis.is_none() => axis = Some(AXIS[1]),
                     "in" | "out" if inward.is_none() => inward = Some(token == "in"),
                     _ => return Err(INVALID),
                 }
@@ -101,22 +108,22 @@ pub(super) fn effect(name: &str) -> Result<(&'static str, &'static str, bool), &
             (axis.unwrap_or(default), inward.unwrap_or(true))
         },
         "wipe" => match direction {
-            "l" | "left" => ("leftToRight", true),
-            "r" | "right" => ("leftToRight", false),
-            "u" | "up" => ("topToBottom", true),
-            "d" | "down" => ("topToBottom", false),
+            "l" | "left" => (WIPE[0], true),
+            "r" | "right" => (WIPE[0], false),
+            "u" | "up" => (WIPE[1], true),
+            "d" | "down" => (WIPE[1], false),
             _ => return Err(INVALID),
         },
         "push" | "cover" | "pull" => {
             let side = match direction {
-                "l" | "left" => "fromLeft",
-                "r" | "right" => "fromRight",
-                "u" | "up" => "fromBottom",
-                "d" | "down" => "fromTop",
-                "lu" | "leftup" | "upleft" if base != "push" => "fromBottomRight",
-                "ru" | "rightup" | "upright" if base != "push" => "fromBottomLeft",
-                "ld" | "leftdown" | "downleft" if base != "push" => "fromTopRight",
-                "rd" | "rightdown" | "downright" if base != "push" => "fromTopLeft",
+                "l" | "left" => SIDES[0],
+                "r" | "right" => SIDES[1],
+                "u" | "up" => SIDES[2],
+                "d" | "down" => SIDES[3],
+                "lu" | "leftup" | "upleft" if base != "push" => SIDES[4],
+                "ru" | "rightup" | "upright" if base != "push" => SIDES[5],
+                "ld" | "leftdown" | "downleft" if base != "push" => SIDES[6],
+                "rd" | "rightdown" | "downright" if base != "push" => SIDES[7],
                 _ => return Err(INVALID),
             };
             (side, base == "pull")
