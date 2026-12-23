@@ -109,3 +109,21 @@ pub(super) static NUMBER_FORMATS: &[&str] = &[
     "custom",
     "japaneseDigitalTen",
 ];
+
+use crate::value::Tokens;
+pub(super) static BORDERS: Tokens = Tokens::new("borders", &["box", "none"], &[]);
+pub(super) static BORDER_OFFSET: Tokens = Tokens::new("border offset", &["page", "text"], &[]);
+pub(super) static BORDER_ORDER: Tokens = Tokens::new("border order", &["front", "back"], &[]);
+pub(super) static BORDER_DISPLAY: Tokens = Tokens::new(
+    "border display",
+    &["allPages", "firstPage", "notFirstPage"],
+    &[],
+);
+pub(super) static NOTE_RESTART: Tokens =
+    Tokens::new("note restart", &["continuous", "eachSect", "eachPage"], &[]);
+pub(super) static END_POSITION: Tokens = Tokens::new("end position", &["sectEnd", "docEnd"], &[]);
+pub(super) static GRID: Tokens = Tokens::new(
+    "grid",
+    &["default", "lines", "linesAndChars", "snapToChars"],
+    &[],
+);
