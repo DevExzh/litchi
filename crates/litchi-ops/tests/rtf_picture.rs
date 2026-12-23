@@ -212,3 +212,16 @@ fn word_crop_uses_the_source_image_even_after_resizing() {
             .unwrap()
     );
 }
+
+#[test]
+fn typed_crop_edges_use_percent_units() {
+    use litchi_ops::{props, vocab::keys::picture};
+    let file = open_bytes(PAIR.as_bytes().to_vec()).unwrap();
+    let edited = file
+        .set(
+            FIRST,
+            props! {picture::CROP_LEFT => 12.5, picture::CROP_TOP => 5.0},
+        )
+        .unwrap();
+    assert_eq!(property(&edited, "crop"), "12.5,5,0,0");
+}

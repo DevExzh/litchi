@@ -1,10 +1,11 @@
 //! Main-story picture assignments and positional batches.
 
 use super::super::spec::PICTURE_PROPS;
-use super::{Commit, Rtf, bound, marks, native_edit, publish_format};
+use super::{Commit, Rtf, bound, native_edit, publish_format};
 use crate::error::{Code, Error, Result};
-use crate::props::Props;
+use crate::props::{CoerceScratch, Props, safe_coerce_error};
 use crate::transaction::{LimitKind, SemanticLimits};
+use crate::value::Scalar;
 use litchi_core::FileFormat;
 use litchi_rtf::edit::PicturePatch;
 
@@ -85,18 +86,24 @@ fn parse(props: &Props<'_>, limit: usize) -> Result<PicturePatch> {
             return Err(invalid().with_property_wire(name));
         }
         seen |= mask;
-        let text = || value.as_text().ok_or_else(invalid);
-        match index {
-            0 | 1 => {
-                let n = marks::twips(PICTURE_PROPS, name, value)?;
+        if index == 9 {
+            src = Some(value.as_text().ok_or_else(invalid)?);
+            continue;
+        }
+        let mut scratch = CoerceScratch::new();
+        let scalar = value
+            .coerce(PICTURE_PROPS[index].ty, &mut scratch)
+            .map_err(safe_coerce_error)?;
+        match (index, scalar) {
+            (0 | 1, Some(Scalar::Length(length))) => {
+                let n = length.checked_twips().ok_or_else(invalid)?;
                 if n <= 0 {
                     return Err(invalid().with_property_wire(name));
                 }
                 patch.extent[index] = Some(n);
             },
-            3 => patch.alt = Some(text()?.to_owned()),
-            4 => {
-                let s = text()?;
+            (3, Some(Scalar::Text(s))) => patch.alt = Some(s.to_owned()),
+            (4, Some(Scalar::Text(s))) => {
                 if s.contains(',') {
                     let mut parts = s.split(',');
                     for edge in &mut patch.crop {
@@ -109,8 +116,8 @@ fn parse(props: &Props<'_>, limit: usize) -> Result<PicturePatch> {
                     patch.crop = [Some(percentage(s, false)?); 4];
                 }
             },
-            5..=8 => patch.crop[index - 5] = Some(percentage(text()?, false)?),
-            _ => src = Some(text()?),
+            (5..=8, Some(Scalar::Text(s))) => patch.crop[index - 5] = Some(percentage(s, false)?),
+            _ => return Err(invalid().with_property_wire(name)),
         }
     }
     if seen == 0 {
