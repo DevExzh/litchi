@@ -181,6 +181,10 @@ impl File {
         let mut out = Out::new(format);
         out.items.push(meta());
         #[cfg(feature = "rtf")]
+        if let File::Rtf(rtf) = self {
+            out.limit_rtf_scripts = rtf.near_replay_limit();
+        }
+        #[cfg(feature = "rtf")]
         if let File::Rtf(rtf) = self
             && rtf.has_section_settings()
         {
@@ -344,7 +348,9 @@ struct Out {
     #[cfg(feature = "rtf")]
     omitted_paragraph_properties: bool,
     #[cfg(feature = "rtf")]
-    omitted_rtf_theme: bool,
+    warned_rtf_scripts: bool,
+    #[cfg(feature = "rtf")]
+    limit_rtf_scripts: bool,
     #[cfg(feature = "xls")]
     prefixes: sheet::Prefixes,
     format: FileFormat,
@@ -394,7 +400,9 @@ impl Out {
             #[cfg(feature = "rtf")]
             omitted_paragraph_properties: false,
             #[cfg(feature = "rtf")]
-            omitted_rtf_theme: false,
+            warned_rtf_scripts: false,
+            #[cfg(feature = "rtf")]
+            limit_rtf_scripts: false,
             #[cfg(feature = "xls")]
             prefixes: sheet::Prefixes::default(),
             capabilities: Capabilities::of(format),
@@ -573,23 +581,14 @@ impl Out {
             #[cfg(feature = "rtf")]
             if let Node::Rtf(rtf) = node
                 && element == ElementKind::Run
+                && rtf.skip_script_property(
+                    key,
+                    self.limit_rtf_scripts,
+                    &mut self.warned_rtf_scripts,
+                    &mut self.warnings,
+                )
             {
-                if key == "font"
-                    && rtf.as_run().is_some_and(|run| {
-                        run.format()
-                            .script_font(litchi_rtf::style::Property::AsciiFont)
-                            .is_some()
-                    })
-                {
-                    continue;
-                }
-                if key.ends_with("Theme") {
-                    if !self.omitted_rtf_theme {
-                        self.omitted_rtf_theme = true;
-                        self.warnings.push(Error::new(Code::UnsupportedProperty,"RTF dump uses the font names because the new file has no source theme").with_format(FileFormat::Rtf));
-                    }
-                    continue;
-                }
+                continue;
             }
             // Emit just one spelling for each DOCX run or style property.
             if self.format == FileFormat::Docx

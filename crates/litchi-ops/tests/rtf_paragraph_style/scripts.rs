@@ -53,7 +53,8 @@ fn edit_each_script_in_a_group_and_keep_text_and_unknown_controls_exact() {
     let wire = std::str::from_utf8(&bytes).unwrap();
     for s in [
         r"{\*\keepme raw}",
-        r"Caf\'e9\u26085?",
+        r"Caf\'e9",
+        r"\u26085?",
         r"\rtlch",
         r"\fcs1",
         r"\dbch",
@@ -159,4 +160,70 @@ fn set_a_script_font_after_applying_a_style() {
     assert_eq!(value(&changed, R, "font.latin"), "Times");
     assert_eq!(value(&changed, P, "style"), "Head");
     assert_eq!(get(&changed, "/body/p[2]/r[1]", "font.ea"), None);
+}
+
+#[test]
+fn equal_inherited_properties_and_zero_kerning_keep_the_source() {
+    let f = open_bytes(INPUT).unwrap();
+    let same = f
+        .set(
+            "/styles/Sub",
+            props! {Key::wire("size.cs")=>"10pt",Key::wire("kern")=>18,Key::wire("bold.cs")=>true},
+        )
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), INPUT);
+    let f = open_bytes(br"{\rtf1\pard\kerning24\lang1033\langnp1036 A\par}".as_slice()).unwrap();
+    let fixed = f
+        .set(
+            R,
+            props! {Key::wire("lang.latin")=>"en-US",Key::wire("kern")=>0},
+        )
+        .unwrap();
+    let bytes = fixed.to_bytes().unwrap();
+    assert_eq!(value(&fixed, R, "kern"), "0");
+    assert!(
+        std::str::from_utf8(&bytes)
+            .unwrap()
+            .contains(r"\langnp1033")
+    );
+    assert_eq!(
+        fixed
+            .set(
+                R,
+                props! {Key::wire("kern")=>0,Key::wire("lang.latin")=>"en-US"}
+            )
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn switching_to_normal_resets_the_previous_composite_and_kerning() {
+    let f = open_bytes(INPUT).unwrap();
+    let head = f.set(P, props! {Key::wire("style")=>"Head"}).unwrap();
+    let normal = head.set(P, props! {Key::wire("style")=>"Normal"}).unwrap();
+    assert_eq!(value(&normal, R, "font.latin"), "Arial");
+    assert_eq!(value(&normal, R, "kern"), "0");
+    assert_eq!(value(&normal, R, "bold.cs"), "false");
+    assert_eq!(value(&normal, R, "size.cs"), "12pt");
+}
+
+#[test]
+fn replay_event_budget_keeps_the_primary_font_and_text() {
+    let body = "a".repeat(litchi_rtf::read::SourceLimits::DEFAULT_MAX_EVENTS - 54);
+    let src = format!(
+        r"{{\rtf1{{\fonttbl{{\f0 Arial;}}}}\pard\afs32\lang1033\kerning14\hich\af0\loch\f0 {body}\par}}"
+    );
+    let f = open_bytes(src.into_bytes()).unwrap();
+    let dump = f.dump().unwrap();
+    assert_eq!(dump.warnings().len(), 1);
+    let run = dump.items().last().unwrap().props.as_ref().unwrap();
+    assert!(run.get(Key::wire("kern")).is_none());
+    assert_eq!(run.get(Key::wire("font")).unwrap().as_text(), Some("Arial"));
+    assert_eq!(
+        run.get(Key::wire("text")).unwrap().as_text(),
+        Some(body.as_str())
+    );
 }

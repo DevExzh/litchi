@@ -127,7 +127,8 @@ decimal language identifier. Style edits use fonts already in the file.
 The `font.asciiTheme`, `font.hAnsiTheme`, `font.eaTheme` and `font.csTheme`
 properties select existing theme fonts, for example `majorEastAsia`.
 A dump uses the concrete font names because the new file has its own
-font table.
+font table. Near the RTF event limit, a dump keeps the primary font and
+warns when it omits script settings to allow replay.
 
 On DOCX paragraphs, `markRPr.bold`, `markRPr.size` and the other `markRPr.*`
 keys format the paragraph mark independently of the text runs. Use `tabs` to

@@ -85,7 +85,6 @@ pub(super) fn read<'a>(
             match i {
                 5 => Value::Length(Length::from_half_points(n.into())),
                 6 | 7 => Value::Bool(n != 0),
-                8 if n == 0 && run.is_some() => return None,
                 8 => Value::Int(n.into()),
                 _ => Value::Text(
                     litchi_core::language::language_tag(n)
@@ -106,5 +105,58 @@ pub(super) fn readable(format: Format<'_>) -> &'static [crate::node::spec::PropS
         spec::RUN_PROPS
     } else {
         &spec::RUN_PROPS[..START]
+    }
+}
+
+impl Rtf {
+    // Replay escapes each UTF-16 unit as a Unicode control. Use the
+    // retained UTF-8 length as an upper bound and reserve the groups,
+    // properties and resource references of each run and paragraph.
+    pub(crate) fn near_replay_limit(&self) -> bool {
+        let package = &self.0.package;
+        let controls = package
+            .raw()
+            .blocks()
+            .len()
+            .saturating_mul(64)
+            .saturating_add(package.paragraph_count().saturating_mul(160));
+        package.body().len().saturating_add(controls)
+            >= litchi_rtf::read::SourceLimits::DEFAULT_MAX_EVENTS
+    }
+}
+
+impl super::Node<'_> {
+    pub(crate) fn skip_script_property(
+        &self,
+        key: &str,
+        limit: bool,
+        warned: &mut bool,
+        warnings: &mut Vec<crate::Error>,
+    ) -> bool {
+        let reason = if limit
+            && (key.starts_with("font.")
+                || key.starts_with("lang.")
+                || matches!(key, "size.cs" | "bold.cs" | "italic.cs" | "kern"))
+        {
+            "RTF dump omitted script properties near the replay event limit"
+        } else if key.ends_with("Theme") {
+            "RTF dump uses the font names because the new file has no source theme"
+        } else {
+            // A duplicate primary font would conflict with the explicit
+            // Latin assignment on a fresh run.
+            return !limit
+                && key == "font"
+                && self
+                    .as_run()
+                    .is_some_and(|run| run.format().script_font(P::AsciiFont).is_some());
+        };
+        if !*warned {
+            *warned = true;
+            warnings.push(
+                crate::Error::new(crate::Code::UnsupportedProperty, reason)
+                    .with_format(litchi_core::FileFormat::Rtf),
+            );
+        }
+        true
     }
 }
