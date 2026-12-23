@@ -266,6 +266,42 @@ for notes pages.
 Slideshow settings include `show.loop`, `show.narration`, `show.animation`
 and `show.useTimings`.
 
+Use `advanceTime=5000` on `/slide[1]` to advance after five seconds.
+The delay is an integer from 0 through 2147483647 milliseconds.
+Set `advanceTime=none` to clear it and `advanceClick=false` to disable
+advancing by click. The transition and its timing share the slide path.
+Set a new effect and its timing together if you want to change both.
+A timing change updates the transition's compatibility fallback too.
+Litchi refuses timing changes when a transition contains a sound or
+extension data it cannot preserve. With `--unsupported warn`, a skipped
+timing or background setting still allows other edits such as a rename.
+
+Set `background` on a slide, `/slidelayout[1]` or `/slidemaster[1]`.
+Use a color such as `#4466AA`, `#4466AA80` or `accent1`, a linear gradient
+such as `FF0000-0000FF-45`, or `image:` followed by a local file path
+or a base64 data URI. Use `none` to remove the local background and
+inherit again. Reads report the local paint. An explicit empty fill reads
+as `noFill`, and an embedded picture reads as `image`. A slide dump skips
+either with a warning.
+
+Solid backgrounds use `RRGGBBAA` for eight-digit values. Use six hex
+digits or a theme color for background gradient stops. Shape gradients
+also accept opaque `AARRGGBB` stops such as `FFFF0000` for red.
+For linear backgrounds, the suffix `;scaled=0` keeps the angle independent
+of the slide's aspect ratio. The placeholder color `phClr` cannot supply a
+slide background.
+
+Set `background.alpha` from 0 to 100 percent on a solid or image fill.
+Use either an eight-digit color or a separate alpha setting. For an image,
+use `background.mode=stretch` or `background.mode=tile`. On tiled images,
+`background.scale` applies the same percentage from 1 to 500 to both axes.
+
+On `/slide[1]/table[1]`, `border.top`, `border.bottom`, `border.left` and
+`border.right` set the outside edges. Use `border.all` by itself to include
+the inner dividers. Seams inside merged cells stay untouched. The values
+are the same as for cells, including `1pt solid 004488`, `single;8;004488`
+and `none`.
+
 Set `rotation` in clockwise degrees and `flipH` or `flipV` with a boolean.
 A picture's `crop` takes percentages in left, top, right, bottom order.
 A single value crops all four sides. Two values give the vertical and

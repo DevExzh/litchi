@@ -185,6 +185,16 @@ const REPLACEMENT_RULES: &[Rules] = &[
 ];
 
 const RULES: &[Rules] = &[
+    Rules {
+        kinds: &[Kind::Slide, Kind::SlideMaster, Kind::SlideLayout],
+        rules: &[
+            Rule::Retain("background", "background.alpha"),
+            Rule::Retain("background", "background.mode"),
+            Rule::Retain("background", "background.scale"),
+            Rule::Retain("background.mode", "background.scale"),
+            Rule::Requires(&["background.scale"], "background.mode", "tile"),
+        ],
+    },
     // Check the entire request before the no-op filter can discard a
     // preset inferred from the current aspect ratio.
     Rules {
@@ -197,7 +207,11 @@ const RULES: &[Rules] = &[
     },
     Rules {
         kinds: &[Kind::Slide],
-        rules: &[Rule::Alone("notes")],
+        rules: &[
+            Rule::Alone("notes"),
+            Rule::Retain("transition", "advanceTime"),
+            Rule::Retain("transition", "advanceClick"),
+        ],
     },
     Rules {
         kinds: &[Kind::Equation],
@@ -223,6 +237,21 @@ const RULES: &[Rules] = &[
         rules: &[Rule::Covers(
             "crop",
             &["cropLeft", "cropTop", "cropRight", "cropBottom"],
+            Code::InvalidValue,
+        )],
+    },
+    Rules {
+        kinds: &[Kind::Table],
+        rules: &[Rule::Covers(
+            "border.all",
+            &[
+                "border.left",
+                "border.right",
+                "border.top",
+                "border.bottom",
+                "border.horizontal",
+                "border.vertical",
+            ],
             Code::InvalidValue,
         )],
     },
@@ -302,14 +331,14 @@ fn canonical(kind: Kind, key: &str) -> &str {
         Kind::Run | Kind::LineBreak => lookup!(RUN_WRITE_TABLE),
         Kind::Cell => lookup!(CELL_WRITE_TABLE),
         Kind::Paragraph => lookup!(PARAGRAPH_WRITE_TABLE),
-        Kind::Table => lookup!(TABLE_WRITE_TABLE),
+        Kind::Table => TABLE_WRITE_TABLE.name(key),
         Kind::Picture => lookup!(PICTURE_WRITE_TABLE),
         Kind::Hyperlink => lookup!(HYPERLINK_WRITE_TABLE),
         Kind::Chart => lookup!(CHART_WRITE_TABLE),
         Kind::Presentation => lookup!(SETTINGS),
         Kind::Theme => lookup!(THEME_WRITE_TABLE),
         Kind::Equation => lookup!(EQUATION_WRITE_TABLE),
-        Kind::Slide => lookup!(SLIDE_WRITE_TABLE),
+        Kind::Slide => SLIDE_WRITE_TABLE.name(key),
         Kind::Audio | Kind::Video | Kind::Media => lookup!(MEDIA_WRITE_TABLE),
         Kind::SmartArt => lookup!(SMARTART_WRITE_TABLE),
         Kind::Comment => lookup!(COMMENT_WRITE_TABLE),
@@ -424,6 +453,21 @@ impl Request {
             fields.push(Field { key, value });
         }
         if fields.len() > 1 {
+            if matches!(kind, Kind::Slide | Kind::SlideMaster | Kind::SlideLayout)
+                && fields.iter().any(|f| f.key == "background.alpha")
+                && fields.iter().any(|f| {
+                    f.key == "background"
+                        && f.value
+                            .as_text()
+                            .and_then(super::super::background::rgba)
+                            .is_some()
+                })
+            {
+                return Err(error(
+                    Code::InvalidValue,
+                    "background already specifies an alpha channel",
+                ));
+            }
             request.include_paragraph_mark = kind == Kind::Paragraph
                 && fields
                     .iter()
