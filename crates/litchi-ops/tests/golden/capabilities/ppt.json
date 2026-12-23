@@ -975,6 +975,12 @@
           "set": true,
           "get": true
         },
+        "lang": {
+          "add": true,
+          "get": true,
+          "set": true,
+          "type": "string"
+        },
         "line": {
           "add": true,
           "get": true,
@@ -1368,6 +1374,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "lang": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "string"
         },
         "line": {
           "add": false,
@@ -2976,6 +2988,12 @@
           "set": true,
           "get": true
         },
+        "lang": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "string"
+        },
         "level": {
           "add": false,
           "get": true,
@@ -3110,6 +3128,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "lang": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "string"
         },
         "link": {
           "add": false,

@@ -8,6 +8,9 @@
 
 use std::path::PathBuf;
 
+#[path = "ppt_elements/language.rs"]
+mod language;
+
 #[path = "ppt_elements/theme.rs"]
 mod theme;
 

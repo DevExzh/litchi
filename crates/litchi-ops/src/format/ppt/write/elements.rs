@@ -8,6 +8,7 @@
 
 use litchi_core::{FileFormat, Position};
 use litchi_ppt::comments::{CommentChange, DateTime, NewComment};
+use litchi_ppt::text_edit::TextLanguage;
 
 use super::super::Ppt;
 use super::super::elements::Element;
@@ -145,6 +146,7 @@ pub(super) enum Action {
         Position,
         Vec<litchi_ppt::slide_order::DrawingChange>,
     ),
+    Language(super::NativeTarget, std::ops::Range<usize>, TextLanguage),
     Link(LinkOwner, Option<litchi_ppt::hyperlink::Click>),
     Run(
         super::NativeTarget,
@@ -171,6 +173,9 @@ impl Action {
             },
             Self::CellDrawing(target, row, col, changes) => {
                 edit.set_drawing(target, Some((row, col)), &changes)
+            },
+            Self::Language(target, range, language) => {
+                edit.set_text_language(target, range, language)
             },
             Self::Link(owner, click) => owner.stage(edit, click.as_ref()),
             Self::Run(target, range, style, Some(text)) => {
@@ -373,7 +378,7 @@ fn plan_cells(
     let mut staged = 0usize;
     for (i, node) in nodes.iter().enumerate() {
         let props = assignments.at(i);
-        let formats = body_formats(std::slice::from_ref(node), &props, limits)?;
+        let formats = body_formats(std::slice::from_ref(node), &props, limits, &mut targets)?;
         let (ordinary, spans) = formats
             .as_ref()
             .map_or((&props, &[][..]), |(rest, spans)| (rest, spans.as_slice()));
@@ -721,6 +726,7 @@ pub(super) fn add_hyperlink(
 }
 
 struct RunValues {
+    language: Option<TextLanguage>,
     style: litchi_ppt::text_edit::TextStyle,
     text: Option<String>,
     script: Option<Script>,
@@ -759,14 +765,13 @@ fn admit_run(file: &Ppt, props: &Props<'_>, limits: &SemanticLimits) -> Result<R
     let mut style = litchi_ppt::text_edit::TextStyle::default();
     let format = &mut style.character;
     let mut script = None;
+    let mut language = None;
     let mut text = None;
     let mut assigned = 0_u32;
     for (key, value) in props.iter() {
-        let (index, entry) = RUN_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
-            error
-                .with_format(FileFormat::Ppt)
-                .with_property_wire(key.as_str().to_owned())
-        })?;
+        let (index, entry) = RUN_WRITE_TABLE
+            .resolve(key.as_str())
+            .map_err(|error| super::text::property_error(key.as_str(), error))?;
         let bit = 1_u32 << index;
         if assigned & bit != 0 {
             return Err(Error::new(
@@ -780,6 +785,15 @@ fn admit_run(file: &Ppt, props: &Props<'_>, limits: &SemanticLimits) -> Result<R
         entry
             .prepare(Operation::Set, value, |setter, scalar| {
                 match (setter, scalar) {
+                    (RunSetter::Language, Some(Scalar::Text(tag))) => {
+                        language = Some(TextLanguage::from_tag(tag).ok_or_else(|| {
+                            invalid(
+                                "a PPT proofing language needs a tag with a Windows language ID",
+                            )
+                            .with_property_wire("lang")
+                            .with_suggestion("for example en-US or ja-JP")
+                        })?);
+                    },
                     (RunSetter::Font, Some(Scalar::Text(name))) => {
                         let fonts = file.reader()?.base_fonts()?;
                         let mut matching = fonts
@@ -877,12 +891,15 @@ fn admit_run(file: &Ppt, props: &Props<'_>, limits: &SemanticLimits) -> Result<R
             })
             .map_err(|error| error.with_format(FileFormat::Ppt))?;
     }
-    if text.as_deref() == Some("") && (script.is_some() || style != Default::default()) {
+    if text.as_deref() == Some("")
+        && (language.is_some() || script.is_some() || style != Default::default())
+    {
         return Err(invalid(
             "cannot apply run formatting to an empty replacement",
         ));
     }
     Ok(RunValues {
+        language,
         style,
         text,
         script,
@@ -971,7 +988,11 @@ pub(super) fn body_values<'a>(
     nodes: &[Node<'_>],
     props: &'a Props<'_>,
     limits: &SemanticLimits,
-) -> Result<(Props<'a>, litchi_ppt::text_edit::TextStyle)> {
+) -> Result<(
+    Props<'a>,
+    litchi_ppt::text_edit::TextStyle,
+    Option<TextLanguage>,
+)> {
     let mut rest = Props::new();
     let mut character = Props::new();
     let mut pf = litchi_ppt::text_edit::ParagraphFormat::default();
@@ -1026,9 +1047,9 @@ pub(super) fn body_values<'a>(
             "set the text and its character formatting in separate edits",
         ));
     }
-    let mut format = admit_run(file, &character, limits)?.style;
-    format.paragraph = pf;
-    Ok((rest, format))
+    let mut values = admit_run(file, &character, limits)?;
+    values.style.paragraph = pf;
+    Ok((rest, values.style, values.language))
 }
 
 /// Select each shape's full UTF-16 range or one paragraph, including its mark.
@@ -1036,6 +1057,7 @@ pub(super) fn body_formats<'a>(
     nodes: &[Node<'_>],
     props: &'a Props<'_>,
     limits: &SemanticLimits,
+    plans: &mut Vec<super::Plan>,
 ) -> Result<Option<(Props<'a>, Vec<FormatSpan>)>> {
     if !props
         .iter()
@@ -1049,7 +1071,7 @@ pub(super) fn body_formats<'a>(
     {
         return Ok(None);
     }
-    let (rest, format) = body_values(nodes[0].file(), nodes, props, limits)?;
+    let (rest, format, language) = body_values(nodes[0].file(), nodes, props, limits)?;
     bound(
         LimitKind::StagedBytes,
         nodes.len().saturating_mul(size_of::<FormatSpan>()),
@@ -1079,8 +1101,14 @@ pub(super) fn body_formats<'a>(
         let range = body
             .paragraph_range(n.paragraph_index())
             .ok_or_else(|| unsupported_target("the selected paragraph has no character range"))?;
-        let (start, len) = (range.start, range.len());
-        spans.push((target, start, len, format));
+        if format != Default::default() {
+            spans.push((target, range.start, range.len(), format));
+        }
+        if let Some(language) = language {
+            plans.push(super::Plan::Element(Action::Language(
+                target, range, language,
+            )));
+        }
     }
     Ok(Some((rest, spans)))
 }
@@ -1122,24 +1150,44 @@ fn plan_runs(
             cf.position()
         };
         let format = values.style_at(baseline.unwrap_or_default());
-        if values.text.is_some() || format != Default::default() {
-            ranges.push((target, piece.start..piece.end, format, values.text));
+        if values.text.is_some() || values.language.is_some() || format != Default::default() {
+            ranges.push((
+                target,
+                piece.start..piece.end,
+                format,
+                values.text,
+                values.language,
+            ));
         }
     }
     // Work from the end of each body so earlier source spans stay valid.
-    ranges.sort_unstable_by_key(|(target, range, _, _)| {
+    ranges.sort_unstable_by_key(|(target, range, ..)| {
         (
             target.slide(),
             target.shape(),
             std::cmp::Reverse(range.start),
         )
     });
-    Ok(ranges
-        .into_iter()
-        .map(|(target, range, style, text)| {
-            super::Plan::Element(Action::Run(target, range, style, text))
-        })
-        .collect())
+    let mut plans = Vec::with_capacity(ranges.len());
+    for (target, range, style, text, language) in ranges {
+        let end = text
+            .as_ref()
+            .map_or(range.end, |s| range.start + s.encode_utf16().count());
+        let start = range.start;
+        if text.is_some() || style != Default::default() {
+            plans.push(super::Plan::Element(Action::Run(
+                target, range, style, text,
+            )));
+        }
+        if let Some(language) = language {
+            plans.push(super::Plan::Element(Action::Language(
+                target,
+                start..end,
+                language,
+            )));
+        }
+    }
+    Ok(plans)
 }
 
 /// Dispatch a `set` whose targets are elements; `None` for other

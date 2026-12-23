@@ -547,6 +547,7 @@ const SHAPE_PROPS: &[PropSpec] = &[
     PARAGRAPH_FORMAT[8],
     RUN_PROPS[6],
     RUN_PROPS[7],
+    RUN_PROPS[11],
     HYPERLINK_PROPS[0],
     HYPERLINK_PROPS[1],
     PropSpec::new("zorder", ValueType::Int),
@@ -591,6 +592,7 @@ const PLACEHOLDER_PROPS: &[PropSpec] = &[
     PARAGRAPH_FORMAT[8],
     RUN_PROPS[6],
     RUN_PROPS[7],
+    RUN_PROPS[11],
     HYPERLINK_PROPS[0],
     HYPERLINK_PROPS[1],
     PropSpec::new("zorder", ValueType::Int),
@@ -748,6 +750,7 @@ pub(crate) const RUN_PROPS: &[PropSpec] = &[
     PropSpec::new("baseline", ValueType::Text),
     PropSpec::new("superscript", ValueType::Bool),
     PropSpec::new("subscript", ValueType::Bool),
+    PropSpec::new("lang", ValueType::Text),
     HYPERLINK_PROPS[0],
     HYPERLINK_PROPS[1],
 ];
@@ -1009,6 +1012,7 @@ const PARAGRAPH_PROPS: &[PropSpec] = &[
     PARAGRAPH_FORMAT[4],
     RUN_PROPS[6],
     RUN_PROPS[7],
+    RUN_PROPS[11],
 ];
 
 const fn element(
@@ -2200,9 +2204,10 @@ pub(super) const HYPERLINK_WRITE_TABLE: crate::registry::Table<HyperlinkSetter, 
 pub(crate) const HYPERLINK_CAPABILITY_PROPS: &[PropSpec] = &HYPERLINK_WRITE_TABLE.readable();
 
 /// Run assignments: the write-only `text` key and the
-/// character formatting the binary `TextCFException` holds.
+/// character formatting and proofing language of the run.
 #[derive(Clone, Copy)]
 pub(super) enum RunSetter {
+    Language,
     Font,
     Baseline,
     Text,
@@ -2226,6 +2231,8 @@ const fn run_write_entries() -> [crate::registry::Entry<RunSetter>; RUN_WRITE_CO
             || same_name(spec.name, "font.ea")
         {
             Some(RunSetter::Font)
+        } else if same_name(spec.name, "lang") {
+            Some(RunSetter::Language)
         } else if same_name(spec.name, "baseline")
             || same_name(spec.name, "superscript")
             || same_name(spec.name, "subscript")

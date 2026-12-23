@@ -880,6 +880,7 @@ pub(super) fn link_value(
 /// Local character settings exposed by both run and paragraph projections.
 #[derive(Clone, Copy, Default)]
 pub(super) struct CharacterStyle {
+    language: Option<&'static str>,
     bold: Option<bool>,
     italic: Option<bool>,
     underline: Option<bool>,
@@ -906,6 +907,7 @@ impl CharacterStyle {
         let cf = s.character;
         (
             Self {
+                language: body.language(range),
                 bold: cf.bold.filter(|v| *v || masks & 1 != 0),
                 italic: cf.italic.filter(|v| *v || masks & 2 != 0),
                 underline: cf.underline.filter(|v| *v || masks & 4 != 0),
@@ -924,6 +926,7 @@ impl CharacterStyle {
                 .map(|v| Value::Text(Cow::Owned(format!("{v}%")))),
             "superscript" => self.baseline.map(|v| Value::Bool(v > 0)),
             "subscript" => self.baseline.map(|v| Value::Bool(v < 0)),
+            "lang" => self.language.map(|s| Value::Text(Cow::Borrowed(s))),
             "bold" => self.bold.map(Value::Bool),
             "italic" => self.italic.map(Value::Bool),
             "underline" => self
