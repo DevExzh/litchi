@@ -6,6 +6,7 @@
 //! reported as a typed capability gap instead of looking like an unknown
 //! path.  Property tables contain only values the native projection answers.
 
+mod chart;
 use crate::Code;
 use crate::node::spec::{
     Access, ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, check_format_spec,
@@ -13,6 +14,8 @@ use crate::node::spec::{
 use crate::path::navigate::ElementKind;
 use crate::path::vocabulary::{self, Vocabulary};
 use crate::value::{ColorContext, LengthSpec, Tokens, ValueType};
+pub(super) use chart::CHART_FRAME;
+use chart::{CHART_PROPS, SERIES_PROPS};
 
 /// A node kind in a legacy PowerPoint presentation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -780,26 +783,6 @@ const MEDIA_PROPS: &[PropSpec] = &[
     PropSpec::new("zorder", ValueType::Int),
 ];
 
-/// An embedded chart: a Microsoft Graph or Excel chart object
-/// shown by an OLE picture frame, read through its MS-OGRAPH chart. The
-/// frame keys are the picture's; `chartType` uses the PPTX chart names.
-const CHART_PROPS: &[PropSpec] = &[
-    raw("id", ValueType::Int),
-    PropSpec::new("name", ValueType::Text),
-    length("x", LengthSpec::POSITION),
-    length("y", LengthSpec::POSITION),
-    length("width", LengthSpec::EXTENT),
-    length("height", LengthSpec::EXTENT),
-    PropSpec::new("chartType", ValueType::Text),
-    PropSpec::new("title", ValueType::Text),
-    PropSpec::new("alt", ValueType::Text),
-    PropSpec::new("progId", ValueType::Text),
-    PropSpec::new("objectId", ValueType::Int),
-    PropSpec::new("persistId", ValueType::Int),
-    PropSpec::new("seriesCount", ValueType::Int),
-    PropSpec::new("zorder", ValueType::Int),
-];
-
 /// An equation: an Equation Editor 3.0 (`Equation.3`) or MathType
 /// (`Equation.DSMT4`) OLE object shown in a picture frame. `latex` is its
 /// MTEF converted to LaTeX (absent without the `equation` feature or when
@@ -1137,11 +1120,6 @@ const ANIMATION_PROPS: &[PropSpec] = &[
     PropSpec::new("order", ValueType::Int),
     PropSpec::new("delay", ValueType::Int),
     PropSpec::new("buildId", ValueType::Int),
-];
-const SERIES_PROPS: &[PropSpec] = &[
-    PropSpec::new("name", ValueType::Text),
-    PropSpec::new("valueCount", ValueType::Int),
-    PropSpec::new("categoryCount", ValueType::Int),
 ];
 static AXIS_GAP: GapSpec = element_gap(
     "axis",
@@ -1584,6 +1562,7 @@ const _: () = assert!(SPEC.elements.len() <= 128);
 #[derive(Clone, Copy)]
 pub(super) enum ShapeSetter {
     Order,
+    Graph(crate::format::biff_chart::ChartKey),
     Drawing,
     Border(litchi_ppt::slide_order::TableEdge),
     Text,
@@ -1793,7 +1772,7 @@ macro_rules! frame_tables {
 }
 frame_tables! {
     GROUP_FRAME: GROUP_PROPS => Group,
-    CONNECTOR_FRAME: CONNECTOR_PROPS => Connector, CHART_FRAME: CHART_PROPS => Chart,
+    CONNECTOR_FRAME: CONNECTOR_PROPS => Connector,
     OLE_FRAME: OLE_PROPS => Ole, MEDIA_FRAME: MEDIA_PROPS => Media,
 }
 

@@ -239,3 +239,41 @@ fn replacement_storage_preserves_compression_mode() {
         replacement
     );
 }
+
+#[test]
+fn shared_graph_frames_on_notes_and_masters_prevent_replacement() {
+    use crate::{Package, RecordType, SourceLimits, embedded::object::Editor};
+    let source = include_bytes!("../../../../test-data/ole/ppt/graph-freeform.ppt");
+    let package = Package::from_bytes(source).unwrap();
+    let ppt = package.presentation().unwrap();
+    let slide = ppt.slide_directory().entries()[0].persist_id();
+    let object = ppt.charts().unwrap().get(0).unwrap().info().object_id();
+    assert!(
+        package
+            .edit_objects()
+            .unwrap()
+            .has_single_frame(object)
+            .unwrap()
+    );
+    for kind in [
+        RecordType::Notes,
+        RecordType::MainMaster,
+        RecordType::Handout,
+    ] {
+        let mut editor = Editor::open_records(source.to_vec(), SourceLimits::default()).unwrap();
+        let mut drawing = editor.persisted_record(slide).unwrap();
+        drawing[2..4].copy_from_slice(&kind.as_u16().to_le_bytes());
+        editor
+            .insert_persisted_record(editor.persist_ids().into_iter().max().unwrap() + 1, drawing)
+            .unwrap();
+        let shared = Package::from_bytes(&editor.finish().unwrap()).unwrap();
+        assert!(
+            !shared
+                .edit_objects()
+                .unwrap()
+                .has_single_frame(object)
+                .unwrap(),
+            "{kind:?}"
+        );
+    }
+}

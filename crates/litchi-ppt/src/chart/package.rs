@@ -14,6 +14,22 @@ pub(crate) const MAX_CHART_OBJECTS: usize = 512;
 
 /// Enumerate embedded native charts, degrading malformed payloads per object.
 pub(crate) fn enumerate(presentation: &Presentation, limits: Limits) -> Result<Inventory> {
+    inventory(presentation, limits, None)
+}
+
+/// Read charts of a one-based slide without opening other slides' storages.
+///
+/// # Errors
+/// Returns an error if the document or its object list cannot be decoded.
+pub fn on_slide(presentation: &Presentation, slide: usize) -> Result<Inventory> {
+    inventory(presentation, Limits::default(), Some(slide))
+}
+
+fn inventory(
+    presentation: &Presentation,
+    limits: Limits,
+    slide: Option<usize>,
+) -> Result<Inventory> {
     let validated_limits = limits.validate()?;
     let document = presentation.live_document_record()?;
     let source_limits = presentation.source_limits();
@@ -44,7 +60,20 @@ pub(crate) fn enumerate(presentation: &Presentation, limits: Limits) -> Result<I
         }
     }
 
-    let frames = chart_frames(presentation, &wanted)?;
+    let frames = if let Some(number) = slide {
+        let mut frames = Vec::new();
+        if let Some(selected) = number
+            .checked_sub(1)
+            .map(|i| presentation.slide_at(i))
+            .transpose()?
+            .flatten()
+        {
+            collect_frames(selected.shapes()?, number, &wanted, &mut frames);
+        }
+        frames
+    } else {
+        chart_frames(presentation, &wanted)?
+    };
     let mut inventory = Inventory::default();
     inventory
         .try_reserve(wanted.len())
@@ -70,6 +99,9 @@ pub(crate) fn enumerate(presentation: &Presentation, limits: Limits) -> Result<I
                 (*object_id == definition.object.id).then_some(*frame)
             }),
         );
+        if slide.is_some() && info.frame().is_none() {
+            continue;
+        }
         match parse(presentation, info.persist_id(), kind, validated_limits) {
             Ok(Parsed::Graph {
                 package,
