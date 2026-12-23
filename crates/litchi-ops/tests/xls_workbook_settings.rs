@@ -351,3 +351,48 @@ fn repeated_formats_do_not_crowd_out_the_workbook_company() {
         }));
     }
 }
+
+#[test]
+fn separate_height_and_value_edits_leave_room_for_replay() {
+    use litchi_xls::writer::book::{Book, Cell, RichText, RowInfo, Sheet, Value, write};
+
+    let mut book = Book::default();
+    for i in 0..64 {
+        let mut sheet = Sheet::new(format!("S{i}"));
+        sheet.page_setup.header = Some("Header".into());
+        sheet.rows.insert(
+            0,
+            RowInfo {
+                height: Some(400),
+                ..Default::default()
+            },
+        );
+        for column in 0..3 {
+            sheet.cells.push(Cell {
+                row: 0,
+                column,
+                xf: 0,
+                formula: None,
+                value: Value::Text(RichText::plain(format!(
+                    "{i}-{column}-{}",
+                    "x".repeat(4000)
+                ))),
+            });
+        }
+        book.sheets.push(sheet);
+    }
+    let file = open_bytes(write(&book).unwrap().package.to_bytes().unwrap())
+        .unwrap()
+        .set("/", props! { Key::wire("calc.iterateCount") => 42 })
+        .unwrap();
+    let dump = file.dump().unwrap();
+    assert!(dump.warnings().iter().any(|w| {
+        w.message()
+            .contains("workbook settings at the replay history limit")
+    }));
+    let replay = create(FileFormat::Xls)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(replay.file().text().unwrap(), file.text().unwrap());
+}
