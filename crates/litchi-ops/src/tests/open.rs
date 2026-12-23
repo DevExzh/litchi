@@ -883,9 +883,13 @@ mod tail {
     feature = "xlsx",
     feature = "xlsb",
     feature = "ods",
+    feature = "odt",
+    feature = "odg",
     feature = "odp"
 ))]
 mod zip_candidates {
+    #[cfg(any(feature = "ods", feature = "odt", feature = "odg", feature = "odp"))]
+    mod encrypted;
     use std::io::Write as _;
 
     /// A ZIP of stored members.
@@ -983,46 +987,6 @@ mod zip_candidates {
             let error = opened.expect_err("DOCX is not enabled");
             assert_eq!(error.code(), crate::Code::UnsupportedFormat);
             assert_eq!(error.detected(), Some(litchi_core::FileFormat::Docx));
-        }
-    }
-
-    #[cfg(all(feature = "ods", not(feature = "odf-encryption")))]
-    #[test]
-    fn encrypted_ods_reports_missing_support_before_parsing_content() {
-        let manifest = br#"<m:manifest xmlns:m="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0">
-            <m:file-entry m:full-path="/" m:media-type="application/vnd.oasis.opendocument.spreadsheet"/>
-            <m:file-entry m:full-path="content.xml" m:media-type="text/xml" m:size="8">
-                <m:encryption-data>
-                    <m:algorithm m:algorithm-name="http://www.w3.org/2009/xmlenc11#aes256-gcm" m:initialisation-vector="AAAAAAAAAAAAAAAA"/>
-                    <m:start-key-generation m:start-key-generation-name="SHA1" m:key-size="20"/>
-                    <m:key-derivation m:key-derivation-name="PBKDF2" m:salt="AQ==" m:iteration-count="1000" m:key-size="32"/>
-                </m:encryption-data>
-            </m:file-entry>
-        </m:manifest>"#;
-        let bytes = zip(&[
-            (
-                "mimetype",
-                litchi_odf_common::constants::ODF_SPREADSHEET.as_bytes(),
-            ),
-            ("META-INF/manifest.xml", manifest),
-            ("content.xml", b"ciphertext"),
-        ]);
-        #[cfg(any(unix, windows))]
-        let temporary = super::super::temporary_with(&bytes, ".ods");
-        for result in [
-            crate::open_bytes(bytes),
-            #[cfg(any(unix, windows))]
-            crate::open(temporary.path()),
-        ] {
-            let error = result.expect_err("encrypted ODS requires decryption support");
-            assert_eq!(
-                error.code(),
-                crate::Code::UnsupportedCapability,
-                "{error:?}"
-            );
-            assert_eq!(error.format(), Some(litchi_core::FileFormat::Ods));
-            assert!(error.message().starts_with("ODF open refused"), "{error:?}");
-            assert!(error.message().contains("`encryption`"), "{error:?}");
         }
     }
 

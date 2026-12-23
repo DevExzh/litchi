@@ -8,6 +8,9 @@ use litchi_ops::capabilities::Verb;
 use litchi_ops::query::Query;
 use litchi_ops::{BatchItem, BatchMode, Code, ElementKind, File, Props, open_bytes, props};
 
+#[path = "rtf_unified_stories/style_paths.rs"]
+mod style_paths;
+
 const PNG: &str = "89504e470d0a1a0a0000000d49484452";
 
 fn input() -> String {

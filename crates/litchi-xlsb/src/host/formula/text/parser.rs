@@ -92,17 +92,21 @@ impl<'a> Compiler<'a> {
     }
 
     fn parse_power(&mut self) -> Result<CompileExpr> {
-        let left = self.parse_unary()?;
-        if self.consume("^") {
-            let right = self.parse_power()?;
-            Ok(CompileExpr::Binary(
-                BinaryOperator::Power,
-                Box::new(left),
-                Box::new(right),
-            ))
-        } else {
-            Ok(left)
+        // Excel evaluates a chain of powers from left to right.
+        let mut left = self.parse_percent()?;
+        while self.consume("^") {
+            let right = self.parse_percent()?;
+            left = CompileExpr::Binary(BinaryOperator::Power, Box::new(left), Box::new(right));
         }
+        Ok(left)
+    }
+
+    fn parse_percent(&mut self) -> Result<CompileExpr> {
+        let mut expression = self.parse_unary()?;
+        while self.consume("%") {
+            expression = CompileExpr::Unary(UnaryOperator::Percent, Box::new(expression));
+        }
+        Ok(expression)
     }
 
     fn parse_unary(&mut self) -> Result<CompileExpr> {
@@ -118,11 +122,7 @@ impl<'a> Compiler<'a> {
                 Box::new(self.parse_unary()?),
             ));
         }
-        let mut expression = self.parse_primary()?;
-        while self.consume("%") {
-            expression = CompileExpr::Unary(UnaryOperator::Percent, Box::new(expression));
-        }
-        Ok(expression)
+        self.parse_primary()
     }
 
     fn parse_primary(&mut self) -> Result<CompileExpr> {

@@ -1258,6 +1258,7 @@ impl Edit {
     }
 
     /// Add a plain `DrawingML` text box without rebuilding the surrounding slide.
+    /// Text is stored in one run, including any literal line feeds.
     ///
     /// # Errors
     ///
@@ -1273,6 +1274,7 @@ impl Edit {
     }
 
     /// Append a preset DrawingML shape and its text to the selected slide.
+    /// Text is stored in one run, including any literal line feeds.
     ///
     /// # Errors
     ///
@@ -4228,6 +4230,7 @@ fn table_fragment(
     let rows_i64 = i64::try_from(cells.len())
         .map_err(|_err| invalid("opened-presentation table row count exceeds i64"))?;
     let column_width = width / columns_i64;
+    let remainder = width % columns_i64;
     let row_height = height / rows_i64;
     let (presentation_namespace, drawing_namespace) = match conformance {
         crate::media_parts::Conformance::Transitional => (
@@ -4242,7 +4245,8 @@ fn table_fragment(
     let mut xml = format!(
         "<p:graphicFrame xmlns:p=\"{presentation_namespace}\" xmlns:a=\"{drawing_namespace}\"><p:nvGraphicFramePr><p:cNvPr id=\"{shape_id}\" name=\"Table {shape_id}\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{width}\" cy=\"{height}\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr firstRow=\"1\" bandRow=\"1\"/><a:tblGrid>"
     );
-    for _ in 0..columns {
+    for column in 0..columns_i64 {
+        let column_width = column_width + i64::from(column < remainder);
         xml.push_str(&format!("<a:gridCol w=\"{column_width}\"/>"));
     }
     xml.push_str("</a:tblGrid>");

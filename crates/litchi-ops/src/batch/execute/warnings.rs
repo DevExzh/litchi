@@ -20,7 +20,7 @@ pub(super) fn apply_item(
     let result = if warn {
         apply_skipping(format, edit, verb, item, index)?
     } else {
-        let (path, changed) = edit.isolated(|edit| dispatch(edit, verb, item))?;
+        let (path, changed) = edit.isolated(|edit| dispatch(format, edit, verb, item))?;
         Applied {
             path: path.map(Box::new),
             changed,
@@ -75,7 +75,7 @@ fn apply_skipping(
                 found: 0,
             });
         }
-        let error = match edit.isolated(|edit| dispatch(edit, verb, attempt)) {
+        let error = match edit.isolated(|edit| dispatch(format, edit, verb, attempt)) {
             Ok((path, changed)) => {
                 return Ok(Applied {
                     path: path.map(Box::new),
@@ -104,6 +104,25 @@ fn apply_skipping(
                 .with_property_wire(key)
         } else {
             error
+        };
+        #[cfg(any(feature = "xls", feature = "xlsb"))]
+        let error = formula_warning(format, attempt, error);
+        // Registry validation may report a canonical spelling. A warning
+        // must identify the exact field it skipped in the caller's input.
+        let error = match (props, error.property_wire()) {
+            (Some(props), Some(name))
+                if format == Some(litchi_core::FileFormat::Pptx)
+                    && matches!(name, "notes" | "text") =>
+            {
+                match props
+                    .iter()
+                    .find(|(k, _)| k.as_str().eq_ignore_ascii_case(name))
+                {
+                    Some((key, _)) => error.with_property_wire(key.as_str()),
+                    None => error,
+                }
+            },
+            _ => error,
         };
         let Some(rest) = props.and_then(|props| without_refused(props, &error)) else {
             // The command failed for another reason after skipping: the
@@ -175,4 +194,61 @@ fn without_refused<'a>(props: &Props<'a>, error: &Error) -> Option<Props<'a>> {
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect(),
     )
+}
+
+// A failed coalesced set needs the same key spelling and classification
+// as a standalone command, even for a conflict with another cell property.
+pub(super) fn formula_refusal(format: Option<litchi_core::FileFormat>, error: &Error) -> bool {
+    use litchi_core::FileFormat;
+    matches!(format, Some(FileFormat::Xls | FileFormat::Xlsb))
+        && error
+            .property_wire()
+            .is_some_and(|name| name.eq_ignore_ascii_case("formula"))
+}
+
+// Only inspect a formula after the binary writer has refused it. Preserve
+// strict caller errors for malformed input, including numeric overflow.
+#[cfg(any(feature = "xls", feature = "xlsb"))]
+fn formula_warning(
+    format: Option<litchi_core::FileFormat>,
+    item: &BatchItem<'_>,
+    error: Error,
+) -> Error {
+    let Some(format) = format.filter(|_| formula_refusal(format, &error)) else {
+        return error;
+    };
+    if item
+        .kind
+        .as_deref()
+        .is_some_and(|kind| !kind.eq_ignore_ascii_case("cell"))
+    {
+        return error;
+    }
+    let Some((key, value)) = item.props.as_ref().and_then(|props| {
+        props
+            .iter()
+            .find(|(key, _)| key.as_str().eq_ignore_ascii_case("formula"))
+    }) else {
+        return error;
+    };
+    let valid = |text: &str| {
+        use litchi_sheet::formula::Expr;
+        !text.starts_with('=')
+            && text.encode_utf16().count() <= 8192
+            && litchi_sheet::formula::text::parse(text)
+                .is_ok_and(|expr| !matches!(expr, Expr::Number(_) | Expr::Text(_)))
+    };
+    if matches!(
+        error.code(),
+        Code::InvalidValue | Code::UnsupportedCapability
+    ) && value.as_text().is_some_and(valid)
+    {
+        return Error::new(
+            Code::UnsupportedProperty,
+            "this formula cannot be encoded by the binary workbook writer",
+        )
+        .with_format(format)
+        .with_property_wire(key.as_str());
+    }
+    error.with_property_wire(key.as_str())
 }
