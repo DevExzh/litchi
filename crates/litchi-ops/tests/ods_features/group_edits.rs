@@ -305,3 +305,36 @@ fn another_sheet_can_own_the_expected_anonymous_filter_name() {
         1
     );
 }
+
+#[test]
+fn column_wrappers_do_not_prevent_row_insertion_or_removal() {
+    for key in ["colGroups", "printTitleCols"] {
+        let file = workbook()
+            .set("/Sheet1", props! {Key::wire(key)=>"A:B"})
+            .must();
+        let added = file
+            .add("/Sheet1", NewNode::wire("row").at(Placement::Start))
+            .must()
+            .file;
+        assert_eq!(prop(&added, "/Sheet1/A2", "value").as_deref(), Some("1"));
+        let restored = added.remove("/Sheet1/row[1]").must();
+        assert_eq!(prop(&restored, "/Sheet1/A1", "value").as_deref(), Some("1"));
+        assert_eq!(prop(&restored, "/Sheet1", key).as_deref(), Some("A:B"));
+    }
+}
+
+#[test]
+fn setting_the_displayed_fixed_width_again_preserves_the_original_measurement() {
+    let path = "/Sheet1/col[A]";
+    let file = workbook()
+        .set(path, props! {Key::wire("width")=>"2cm"})
+        .must();
+    let width = serde_json::to_value(file.get(path).must().view()).unwrap();
+    let again = file
+        .set(
+            path,
+            props! {Key::wire("width")=>width["format"]["width"].as_str().unwrap()},
+        )
+        .must();
+    assert_eq!(file.to_bytes().must(), again.to_bytes().must());
+}

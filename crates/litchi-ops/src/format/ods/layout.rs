@@ -393,7 +393,8 @@ impl<'a> Changes<'a> {
             changes.resolve_bands(file, sheet, target)?;
             if let Some(cm) = changes.layout.size_cm
                 && let Some(Value::Length(size)) = file.layout_value(sheet as u32, target, 0)
-                && (cm * 360_000.).round() as i64 == size.emu()
+                // The wire value is rounded to a hundredth of a point.
+                && matches!((cm * 360_000.).round() as i64, n if n == size.emu() || n % 127 == 0 && n.abs_diff(size.emu()) <= 63)
             {
                 // A size alone fixes an automatic dimension. An explicit
                 // autofit in the same command takes precedence in either order.

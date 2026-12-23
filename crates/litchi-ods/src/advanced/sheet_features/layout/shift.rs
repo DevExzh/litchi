@@ -139,7 +139,11 @@ pub(in crate::advanced) fn shift(
     } else {
         let pos = after_rows(spans, table);
         markup = insert.unwrap_or_default();
-        pos..pos
+        if sheet.tag_end == sheet.end {
+            markup.insert_str(0, "<table:table-column/>");
+        }
+        let edit = super::super::drawing::insert(xml, sheet, pos, markup)?;
+        return splice_sheet(source, vec![edit], max);
     };
     splice_sheet(source, vec![(range, super::compact(markup)?)], max)
 }

@@ -733,12 +733,17 @@ pub(crate) fn edit_logical_rows(
     let xml = package.content_xml().to_string();
     let spans = scan(&xml)?;
     let table = select_sheet(&xml, &spans, sheet)?;
+    // The ordinary shift audit covers every table in the spreadsheet.
     let wrapped = spans.iter().any(|s| {
-        s.parent == Some(table)
-            && s.namespace.as_deref() == Some(TABLE)
+        s.namespace.as_deref() == Some(TABLE)
             && matches!(
                 s.local.as_str(),
-                "table-row-group" | "table-header-rows" | "table-rows"
+                "table-row-group"
+                    | "table-header-rows"
+                    | "table-rows"
+                    | "table-column-group"
+                    | "table-header-columns"
+                    | "table-columns"
             )
     });
     audit_logical_row_package(&package, wrapped)?;
