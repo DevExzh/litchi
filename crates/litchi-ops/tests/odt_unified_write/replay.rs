@@ -220,6 +220,20 @@ fn hyperlink_url_follows_scoped_xlink_declarations() {
         }
     };
     check(&file);
+    let path = "/body/p[1]/hyperlink[2]";
+    let same = file
+        .set(path, Props::from_wire([("url", "https://two/?a&b")]))
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+    let edited = file
+        .set(path, Props::from_wire([("url", "https://new/")]))
+        .unwrap();
+    assert_eq!(prop(&edited, path, "url").as_deref(), Some("https://new/"));
+    assert!(
+        String::from_utf8(edited.to_bytes().unwrap())
+            .unwrap()
+            .contains(r#"link:href="https://new/""#)
+    );
     let replay = litchi_ops::create(FileFormat::Odt)
         .unwrap()
         .batch(file.dump().unwrap().items(), BatchMode::Atomic)

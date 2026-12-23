@@ -592,6 +592,13 @@ impl BodyEdits {
                 "ODT {kind:?} nodes have no {attribute:?} attribute"
             ))
         })?;
+        if kind == Kind::Hyperlink
+            && attribute == Attribute::Href
+            && value.is_some()
+            && target.attribute(attribute).as_deref() == value.as_deref()
+        {
+            return Ok(());
+        }
         validate_attribute(body, attribute, value.as_deref())?;
         if kind == Kind::Table
             && attribute == Attribute::StyleName
@@ -2358,6 +2365,11 @@ fn node_splices(
     let original = target.start_tag();
     let tag = if changes.is_empty() {
         normalize_tag(original)
+    } else if kind == Kind::Hyperlink
+        && let Some(prefix) = target.href_prefix()
+        && prefix != prefixes.prefix(Ns::Xlink)
+    {
+        rewrite_tag(original, &prefixes.with_xlink(prefix), &changes)
     } else {
         rewrite_tag(original, prefixes, &changes)
     };

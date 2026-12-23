@@ -608,16 +608,28 @@ impl<'a> Node<'a> {
     #[must_use]
     pub fn attribute(self, attribute: Attribute) -> Option<Cow<'a, str>> {
         if attribute == Attribute::Href && self.kind() == Kind::Hyperlink {
-            let start = self.body.data(self.id).start;
-            let hrefs = &self.body.tree.hrefs;
-            let i = hrefs.binary_search_by_key(&start, |link| link.0).ok()?;
-            let range = &hrefs[i].1;
-            return Some(xml::unescape(
-                &self.body.content[range.start as usize..range.end as usize],
-            ));
+            return self.href_raw().map(xml::unescape);
         }
         let (ns, local) = attribute.qualified(self.kind())?;
         self.raw_attribute(ns, local)
+    }
+
+    fn href_raw(self) -> Option<&'a str> {
+        let start = self.body.data(self.id).start;
+        let hrefs = &self.body.tree.hrefs;
+        let i = hrefs.binary_search_by_key(&start, |link| link.0).ok()?;
+        let range = &hrefs[i].1;
+        self.body
+            .content
+            .get(range.start as usize..range.end as usize)
+    }
+
+    fn href_prefix(self) -> Option<&'a str> {
+        let target = self.href_raw()?;
+        xml::attributes(self.start_tag())
+            .find(|(_, value)| std::ptr::eq(*value, target))?
+            .0
+            .strip_suffix(":href")
     }
 
     pub(crate) fn raw_attribute(self, ns: Ns, local: &str) -> Option<Cow<'a, str>> {

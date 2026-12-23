@@ -136,6 +136,13 @@ impl Prefixes {
         ns == Ns::Xml || self.bound[ns.slot()].is_some()
     }
 
+    /// Select the actual prefix of a link whose binding is local to the body.
+    pub(super) fn with_xlink(&self, prefix: &str) -> Self {
+        let mut names = self.clone();
+        names.bound[Ns::Xlink.slot()] = Some(prefix.into());
+        names
+    }
+
     /// The namespace a prefix is bound to, if it is one of [`Ns`].
     pub(crate) fn namespace(&self, prefix: &[u8]) -> Option<Ns> {
         if prefix == b"xml" {
