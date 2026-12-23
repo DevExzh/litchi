@@ -3,6 +3,9 @@
 //! shape-text run, report per-item changes, and keep sequential semantics.
 #![cfg(feature = "pptx")]
 
+#[path = "pptx_coalesced_format/failures.rs"]
+mod failures;
+
 use litchi_ops::{BatchItem, BatchMode, File, ItemResult, OpenOptions, Props, SourceMode};
 
 fn fixture(shapes: usize) -> Vec<u8> {

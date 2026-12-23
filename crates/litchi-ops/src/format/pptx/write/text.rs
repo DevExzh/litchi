@@ -170,6 +170,10 @@ impl TextValues {
     }
 
     pub(in crate::format::pptx) fn is_empty(&self) -> bool {
+        self.shape_fill.is_none() && self.is_empty_except_shape_fill()
+    }
+
+    pub(super) fn is_empty_except_shape_fill(&self) -> bool {
         self.text.is_none()
             && self.bold.is_none()
             && self.italic.is_none()
@@ -184,7 +188,6 @@ impl TextValues {
             && self.fill.is_none()
             && self.valign.is_none()
             && self.margins.iter().all(Option::is_none)
-            && self.shape_fill.is_none()
             && self.geometry.is_none()
     }
 

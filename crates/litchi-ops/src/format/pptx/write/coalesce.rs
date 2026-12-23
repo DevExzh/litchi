@@ -1175,11 +1175,17 @@ fn format_plan(
     let Some(handle) = direct_handle(cached, kind, ordinal)? else {
         return Ok(None);
     };
-    // A fill belongs to spPr, even on a shape with no text body. Only
-    // the native splice can tell whether it changed the local paint.
+    // A fill alone belongs to spPr. Every other coalescible shape
+    // assignment here needs the same text body as a text-only edit.
     if values.has_shape_fill() {
         if file.signature() == crate::format::signature::Signature::Signed {
             return Ok(None);
+        }
+        if !values.is_empty_except_shape_fill() {
+            let Ok(Some(body)) = handle.view().text_body() else {
+                return Ok(None);
+            };
+            *parsed = Some(Arc::new(body));
         }
         let shape = handle.position();
         return Ok(Some(Plan {

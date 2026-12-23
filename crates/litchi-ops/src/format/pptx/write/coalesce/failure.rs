@@ -43,23 +43,31 @@ pub(super) fn locate_failure(
         Ok(source) => source,
         Err(error) => return error.with_item(first.index),
     };
-    // Usually failure occurred while staging a particular native item.
-    // Replay once in wire order to recover that exact index, rather than
-    // replaying every prefix (quadratic native calls on a late failure).
-    let mut failure = match replay_prefix(base, &source, items, remaining_snapshot) {
-        Ok(()) => return error.with_item(first.index),
-        Err(failure) if failure.item().is_some() => return failure,
-        Err(failure) => failure,
-    };
-    // Only commit-level failures need prefix isolation. Distinct targets
-    // preserve shape topology; staging errors above already carry an index.
-    let mut low = 1;
+    let replay = |count| replay_prefix(base, &source, &items[..count], remaining_snapshot);
     let mut high = items.len();
+    let Err(mut failure) = replay(high) else {
+        return error.with_item(first.index);
+    };
+    if let Some(index) = failure.item() {
+        // A staging refusal can mask an earlier commit refusal. Rebuild just
+        // the successful stages in a fresh edit, without the failed mutation.
+        // Reapplied values leave gaps in the wire indices.
+        high = items.partition_point(|item| item.index < index);
+        if high == 0 {
+            return failure;
+        }
+        let Err(earlier) = replay(high) else {
+            return failure;
+        };
+        failure = earlier;
+    }
+    // Only a failing prefix needs bisection. The lower bound starts at
+    // one because the empty edit cannot be responsible for a wire error.
+    let mut low = 1;
     while low < high {
         let middle = low + (high - low) / 2;
-        match replay_prefix(base, &source, &items[..middle], remaining_snapshot) {
+        match replay(middle) {
             Ok(()) => low = middle + 1,
-            Err(error) if error.item().is_some() => return error,
             Err(error) => {
                 failure = error;
                 high = middle;
