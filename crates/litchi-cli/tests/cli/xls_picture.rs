@@ -112,6 +112,14 @@ fn warnings_keep_the_other_assignments() {
             Some(("contentType", json!("image/png"))),
         );
     }
+    let alt = "x".repeat(4000);
+    exercise(
+        source,
+        "set",
+        json!({"alt":alt, "Hyperlink":"https://example.org/some/long/target"}),
+        "Hyperlink",
+        Some(("alt", json!(alt))),
+    );
     for action in ["add", "set"] {
         let mut base = json!({"name":"New"});
         if action == "add" {
@@ -147,8 +155,20 @@ fn invalid_values_do_not_become_warnings() {
         "srcRect",
         None,
     );
+    for src in ["cid:no@xls", "cid:00000000000000000000000000000000@xls"] {
+        exercise("", "add", json!({"name":"New","src":src}), "src", None);
+    }
+    let too_long = "a".repeat(2049);
     for (key, value) in [
         ("crop", "99"),
+        ("srcRect", "l=8,L=9"),
+        ("cropLeft", "-99999999"),
+        ("crop", "1,2,3"),
+        ("hyperlink", too_long.as_str()),
+        ("hyperlink", " https://example.org"),
+        ("hyperlink", "vbscript:test"),
+        ("hyperlink", "data:text/plain,test"),
+        ("hyperlink", "https://example.org/\u{ffff}"),
         ("crop.r", "garbage"),
         ("hyperlink", "file:///local"),
         ("hyperlink", "java\tscript:foo"),
