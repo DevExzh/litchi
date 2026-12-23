@@ -89,7 +89,7 @@ impl<'f> SheetHandle<'f> {
         self.cells(
             |cell| CellData {
                 formula: cell.is_formula(),
-                formula_text: cell.formula().map(Arc::from),
+                formula_text: cell.display_formula().map(Arc::from),
                 xf: cell.xf_index(),
                 sst: cell.shared_string_index().unwrap_or(u32::MAX),
                 value: cell.into_value(),
@@ -100,7 +100,7 @@ impl<'f> SheetHandle<'f> {
                     if cell.formula && cell.formula_text.is_none() {
                         cell.formula_text = eager
                             .get_cell(*row, *column)
-                            .and_then(litchi_xls::Cell::formula)
+                            .and_then(litchi_xls::Cell::display_formula)
                             .map(Arc::from);
                     }
                 }
@@ -117,6 +117,14 @@ impl<'f> SheetHandle<'f> {
             |cell| cell.value().clone(),
             |_, _| {},
         )
+    }
+
+    /// A depth-zero view needs only the number of stored rows. The
+    /// value projection already orders coordinates and validates the
+    /// formula fallback, without retaining a formula string per cell.
+    pub(super) fn stored_row_count(&self) -> Result<usize> {
+        let cells = self.text_cells()?;
+        Ok(cells.chunk_by(|((a, _), _), ((b, _), _)| a == b).count())
     }
 
     fn cells<T>(
@@ -351,7 +359,7 @@ pub(crate) struct ColumnLayout {
 pub(super) struct CellData {
     pub(super) value: CellValue,
     pub(super) formula: bool,
-    /// Rendered formula text with its leading `=`, when the cell is a formula
+    /// Rendered formula text without its leading `=`, when the cell is a formula
     /// whose tokens render.
     pub(super) formula_text: Option<Arc<str>>,
     /// The record's cell format index.
@@ -365,7 +373,7 @@ impl CellData {
         Self {
             value: cell.value().clone(),
             formula: cell.is_formula(),
-            formula_text: cell.formula().map(Arc::from),
+            formula_text: cell.display_formula().map(Arc::from),
             xf: cell.xf_index(),
             sst: cell.shared_string_index().unwrap_or(u32::MAX),
         }
@@ -380,14 +388,14 @@ impl CellData {
         worksheet: usize,
         cell: &litchi_xls::SourceBackedCell,
     ) -> Result<Self> {
-        let formula_text = match cell.formula() {
+        let formula_text = match cell.display_formula() {
             Some(text) => Some(Arc::from(text)),
             None if cell.is_formula() => package
                 .reader_ref()?
                 .xls_worksheet(worksheet)
                 .map_err(|error| worksheet_error(error.to_string()))?
                 .get_cell(cell.row(), cell.column())
-                .and_then(litchi_xls::Cell::formula)
+                .and_then(litchi_xls::Cell::display_formula)
                 .map(Arc::from),
             None => None,
         };

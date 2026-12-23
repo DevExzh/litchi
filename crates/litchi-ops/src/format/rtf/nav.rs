@@ -13,8 +13,25 @@ use super::stories;
 use crate::error::Result;
 use crate::node::spec::FormatSpec;
 use crate::node::{Format, PathStep};
+use crate::path::PathArg;
 use crate::path::navigate::{Available, KindSet, Lookup, Navigate, Resolved, Select};
 use crate::query::inspect::Inspect;
+
+/// A space in a direct RTF style name looks like a descendant combinator
+/// to the format-independent mutation parser. Recover only plain named steps.
+pub(super) fn style_path<'p>(target: &crate::target::TargetArg<'p>) -> Result<Option<PathArg<'p>>> {
+    let Some(text) = target.query().and_then(|query| query.text()) else {
+        return Ok(None);
+    };
+    if let Some((parent, name)) = text.rsplit_once('/')
+        && parent.eq_ignore_ascii_case("/styles")
+        && name.contains(' ')
+        && !name.contains(['[', ']', ',', '>', '*', ':', '(', ')'])
+    {
+        return PathArg::parse(text).map(Some);
+    }
+    Ok(None)
+}
 
 /// The RTF adapter used by path resolution, queries and generic views.
 #[derive(Clone, Copy)]

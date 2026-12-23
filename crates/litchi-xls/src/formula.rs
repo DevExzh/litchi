@@ -5,7 +5,14 @@
 //! bounded, inert context. Callers retain the original bytes when rendering
 //! returns `None`, so malformed or unsupported expressions remain lossless.
 
+mod grouping;
+mod stream;
+use grouping::Operand;
+pub(crate) use grouping::Rendered;
+pub(crate) use stream::StreamRenderer;
+
 use super::external_link::{Links, NameBody};
+use litchi_sheet::formula::BinaryOp;
 use std::fmt::{self, Write as _};
 use std::sync::{Arc, Mutex};
 
@@ -337,6 +344,15 @@ fn decode_sup_book_url(encoded: &str) -> Option<String> {
     }
 }
 
+pub(crate) fn render_cell(tokens: &[u8], context: Option<&FormulaContext>) -> Option<Rendered> {
+    if tokens.len() > MAX_FORMULA_TOKEN_BYTES {
+        return None;
+    }
+    FormulaDecoder::new(tokens, context, None)
+        .with_equals_sign()
+        .render_cell()
+}
+
 /// Render a BIFF8 formula token stream in A1 notation.
 pub(crate) fn render_formula(tokens: &[u8], context: Option<&FormulaContext>) -> Option<String> {
     if tokens.len() > MAX_FORMULA_TOKEN_BYTES {
@@ -562,16 +578,16 @@ impl SharedRendering {
         }
     }
 
-    pub(crate) fn render(&self, row: u16, column: u16) -> Option<Arc<str>> {
+    pub(crate) fn render(&self, row: u16, column: u16) -> Option<Rendered> {
+        if self.tokens.len() > MAX_FORMULA_TOKEN_BYTES {
+            return None;
+        }
         let mut cache = self.numbers.try_lock().ok();
-        render_shared_with_numbers(
-            &self.tokens,
-            self.context.as_deref(),
-            row,
-            column,
-            cache.as_deref_mut(),
-        )
-        .map(Arc::from)
+        let mut decoder =
+            FormulaDecoder::new(&self.tokens, self.context.as_deref(), Some((row, column)))
+                .with_equals_sign();
+        decoder.numbers = cache.as_deref_mut();
+        decoder.render_cell()
     }
 }
 
@@ -631,8 +647,9 @@ struct FormulaDecoder<'a> {
     text: String,
     /// Bytes before the first operand; they do not count as operand text.
     base: usize,
-    /// The start of each operand in `text`, bottom of the stack first.
-    operands: Vec<usize>,
+    /// Each operand starts in `text`, bottom of the stack first.
+    operands: Vec<Operand>,
+    project: bool,
     /// Scratch space an operator assembles its result in.
     scratch: String,
     name_x_operands: Vec<usize>,
@@ -694,6 +711,7 @@ impl<'a> FormulaDecoder<'a> {
             text: String::new(),
             base: 0,
             operands: Vec::new(),
+            project: false,
             scratch: String::new(),
             name_x_operands: Vec::new(),
             context,
@@ -732,8 +750,16 @@ impl<'a> FormulaDecoder<'a> {
         if self.operands.len() != 1 {
             return Err(());
         }
-        self.pop()?;
         Ok(())
+    }
+
+    fn render_cell(&mut self) -> Option<Rendered> {
+        self.project = true;
+        self.decode().ok()?;
+        if self.text.len() > MAX_RENDERED_FORMULA_BYTES {
+            return None;
+        }
+        Some(self.operands.pop()?.finish(&self.text))
     }
 
     /// Decodes the stream and returns its text, prefix included, which must
@@ -763,14 +789,14 @@ impl<'a> FormulaDecoder<'a> {
         let start = self.open_operand()?;
         reserve_operand_text(&mut self.text, self.base, value.len())?;
         self.text.push_str(value);
-        self.operands.push(start);
+        self.operands.push(Operand::atom(start));
         Ok(())
     }
 
     fn push_rendered(&mut self, arguments: fmt::Arguments<'_>) -> Result<(), ()> {
         let start = self.open_operand()?;
         fmt::write(&mut self.sink(), arguments).map_err(|_error| ())?;
-        self.operands.push(start);
+        self.operands.push(Operand::atom(start));
         Ok(())
     }
 
@@ -790,52 +816,62 @@ impl<'a> FormulaDecoder<'a> {
             fmt::Write::write_str(&mut sink, ":").map_err(|_error| ())?;
             write_cell_reference(&mut sink, row, column)?;
         }
-        self.operands.push(start);
+        let operand = if self.project && !prefix.is_empty() {
+            Operand::sheet_reference(start, prefix, &self.text[start + prefix.len()..])
+        } else {
+            Operand::atom(start)
+        };
+        self.operands.push(operand);
         Ok(())
     }
 
-    /// Pops the top operand from the stack and returns where its text
-    /// starts; the text stays in the buffer for the caller to rewrite.
-    fn pop(&mut self) -> Result<usize, ()> {
+    /// Pop an operand, leaving its native spelling in the buffer.
+    fn pop(&mut self) -> Result<Operand, ()> {
         let index = self.operands.len().checked_sub(1).ok_or(())?;
         self.name_x_operands.retain(|operand| *operand != index);
         self.operands.pop().ok_or(())
     }
 
-    /// Pushes the operand that the buffer holds from `start` to its end.
-    fn push_tail(&mut self, start: usize) -> Result<(), ()> {
+    /// Push the operand at the end of the buffer.
+    fn push_tail(&mut self, operand: Operand) -> Result<(), ()> {
         self.open_operand()?;
-        self.operands.push(start);
+        self.operands.push(operand);
         Ok(())
     }
 
     /// Wraps the top operand in `before` and `after`.
     fn wrap_top(&mut self, before: &str, after: &str) -> Result<(), ()> {
-        let start = self.pop()?;
+        let operand = self.pop()?;
+        let start = operand.start;
         let additional = before.len().checked_add(after.len()).ok_or(())?;
         reserve_operand_text(&mut self.text, self.base, additional)?;
+        let operand = if self.project {
+            operand.wrapped(before, after, &self.text)
+        } else {
+            operand
+        };
         self.text.insert_str(start, before);
         self.text.push_str(after);
-        self.push_tail(start)
+        self.push_tail(operand)
     }
 
     fn decode_base(&mut self, opcode: u8, previous: &mut NumberSpelling) -> Result<(), ()> {
         match opcode {
-            0x03 => self.binary("+"),
-            0x04 => self.binary("-"),
-            0x05 => self.binary("*"),
-            0x06 => self.binary("/"),
-            0x07 => self.binary("^"),
-            0x08 => self.binary("&"),
-            0x09 => self.binary("<"),
-            0x0a => self.binary("<="),
-            0x0b => self.binary("="),
-            0x0c => self.binary(">="),
-            0x0d => self.binary(">"),
-            0x0e => self.binary("<>"),
-            0x0f => self.binary(" "),
-            0x10 => self.binary(","),
-            0x11 => self.binary(":"),
+            0x03 => self.binary(BinaryOp::Add),
+            0x04 => self.binary(BinaryOp::Sub),
+            0x05 => self.binary(BinaryOp::Mul),
+            0x06 => self.binary(BinaryOp::Div),
+            0x07 => self.binary(BinaryOp::Power),
+            0x08 => self.binary(BinaryOp::Concat),
+            0x09 => self.binary(BinaryOp::Lt),
+            0x0a => self.binary(BinaryOp::Le),
+            0x0b => self.binary(BinaryOp::Eq),
+            0x0c => self.binary(BinaryOp::Ge),
+            0x0d => self.binary(BinaryOp::Gt),
+            0x0e => self.binary(BinaryOp::Ne),
+            0x0f => self.binary(BinaryOp::Intersect),
+            0x10 => self.binary(BinaryOp::Union),
+            0x11 => self.binary(BinaryOp::Range),
             // Negation binds more tightly than percent in Excel. Preserve
             // the reverse order when the percentage was computed first.
             0x12 if self.text.ends_with('%') => self.wrap_top("+(", ")"),
@@ -876,6 +912,15 @@ impl<'a> FormulaDecoder<'a> {
                 let value = self.f64()?;
                 if !value.is_finite() {
                     return Err(());
+                }
+                if self.project && value.abs() >= 1e21 {
+                    let start = self.open_operand()?;
+                    fmt::write(&mut self.sink(), format_args!("{value}")).map_err(|_| ())?;
+                    self.operands.push(Operand::formatted(
+                        start,
+                        litchi_sheet::formula::text::number(value),
+                    ));
+                    return Ok(());
                 }
                 if let Some(numbers) = self.numbers.take() {
                     let result = self.push_text(numbers.get(value)?);
@@ -1145,15 +1190,23 @@ impl<'a> FormulaDecoder<'a> {
     }
 
     /// `(left operator right)` from the top two operands.
-    fn binary(&mut self, operator: &str) -> Result<(), ()> {
-        let right = self.pop()?;
-        let left = self.pop()?;
+    fn binary(&mut self, op: BinaryOp) -> Result<(), ()> {
+        let operator = op.text();
+        // The result occupies the left operand's slot. Neither input
+        // remains a callable external name after the operation.
+        let index = self.operands.len().checked_sub(2).ok_or(())?;
+        self.name_x_operands.retain(|operand| *operand < index);
+        let right = self.operands.pop().ok_or(())?;
+        let left = self.operands.last_mut().ok_or(())?;
         let additional = operator.len().checked_add(2).ok_or(())?;
         reserve_operand_text(&mut self.text, self.base, additional)?;
-        self.text.insert_str(right, operator);
-        self.text.insert(left, '(');
+        if self.project {
+            left.binary(&right, op, &self.text);
+        }
+        self.text.insert_str(right.start, operator);
+        self.text.insert(left.start, '(');
         self.text.push(')');
-        self.push_tail(left)
+        Ok(())
     }
 
     fn function(&mut self, name: &str, count: usize) -> Result<(), ()> {
@@ -1180,7 +1233,10 @@ impl<'a> FormulaDecoder<'a> {
     /// Replaces the operands from index `start` up with a call: `name(a,b)`,
     /// or with no `name` a call of the first of them on the rest.
     fn call(&mut self, start: usize, name: Option<&str>) -> Result<(), ()> {
-        let from = self.operands.get(start).copied().unwrap_or(self.text.len());
+        let from = self
+            .operands
+            .get(start)
+            .map_or(self.text.len(), |operand| operand.start);
         let arguments = self.operands.len() - start - usize::from(name.is_none());
         let additional = name
             .map_or(0, str::len)
@@ -1197,10 +1253,10 @@ impl<'a> FormulaDecoder<'a> {
         self.text.truncate(from);
         let bounds = &self.operands[start..];
         let piece = |index: usize| {
-            let first = bounds[index] - from;
+            let first = bounds[index].start - from;
             let last = bounds
                 .get(index + 1)
-                .map_or(scratch.len(), |end| end - from);
+                .map_or(scratch.len(), |end| end.start - from);
             &scratch[first..last]
         };
         let mut index = 0;
@@ -1212,16 +1268,30 @@ impl<'a> FormulaDecoder<'a> {
             },
         }
         self.text.push('(');
-        for argument in index..bounds.len() {
+        let mut inner = (self.project && bounds[index..].iter().any(Operand::changed))
+            .then(|| self.text[from..].to_owned());
+        for (argument, operand) in bounds.iter().enumerate().skip(index) {
             if argument != index {
                 self.text.push(',');
             }
             self.text.push_str(piece(argument));
+            if let Some(text) = &mut inner {
+                if argument != index {
+                    text.push(',');
+                }
+                text.push_str(operand.argument(piece(argument)));
+            }
         }
         self.text.push(')');
         self.scratch = scratch;
         self.operands.truncate(start);
-        self.push_tail(from)
+        self.push_tail(match inner {
+            Some(mut text) => {
+                text.push(')');
+                Operand::formatted(from, text)
+            },
+            None => Operand::atom(from),
+        })
     }
 
     /// A `PtgStr` constant, quoted with its quotes doubled.
@@ -1255,7 +1325,7 @@ impl<'a> FormulaDecoder<'a> {
             }
         }
         fmt::Write::write_char(&mut sink, '"').map_err(|_error| ())?;
-        self.operands.push(start);
+        self.operands.push(Operand::atom(start));
         Ok(())
     }
 
