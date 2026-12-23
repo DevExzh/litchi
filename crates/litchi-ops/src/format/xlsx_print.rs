@@ -57,6 +57,48 @@ pub(crate) const SHEET: &[PropSpec] = &{
     props
 };
 
+/// Excel page and protection details, in the order used by both adapters.
+pub(crate) static DETAILS: [PropSpec; 9] = [
+    PropSpec::new("paperSize", ValueType::Int),
+    PropSpec::new("fitToPage", ValueType::Text),
+    PropSpec::new("rowBreaks", ValueType::Text),
+    PropSpec::new("colBreaks", ValueType::Text),
+    PropSpec::new("passwordHash", ValueType::Text),
+    PropSpec::new("protection.algorithm", ValueType::Text),
+    PropSpec::new("protection.hash", ValueType::Text),
+    PropSpec::new("protection.salt", ValueType::Text),
+    PropSpec::new("protection.spinCount", ValueType::Int),
+];
+
+pub(crate) static LAYOUT: [Entry<usize>; 8] = {
+    let names = [
+        "gridlines",
+        "headings",
+        "margin.left",
+        "margin.right",
+        "margin.top",
+        "margin.bottom",
+        "margin.header",
+        "margin.footer",
+    ];
+    let mut entries = [Entry::read(PropSpec::new("", ValueType::Bool)); 8];
+    let mut i = 0;
+    while i < entries.len() {
+        let mut entry = Entry::read(PropSpec::new(names[i], ValueType::Bool));
+        entry.access = Access::Set(i);
+        if i >= 2 {
+            entry.spec.ty = ValueType::Number;
+            entry.constraint = Constraint::Number {
+                min: 0.0,
+                max: 49.0_f64.next_down(),
+            };
+        }
+        entries[i] = entry;
+        i += 1;
+    }
+    entries
+};
+
 pub(crate) struct Settings {
     sheet: settings::Settings,
     print: Print,
