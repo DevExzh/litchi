@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.crate_boundaries import common, keynote, numbers
+from tools.crate_boundaries import common, iwa_codecs, keynote, numbers
 from tools.crate_boundary_fixtures import copy_numbers_table_merge_reader_fixture
 
 
@@ -84,3 +84,24 @@ class IwaCodecBoundaryTests(unittest.TestCase):
                             prefix = f"litchi{separator}iwa{separator}"
                             if prefix + "protos" in rule:
                                 self.assertIn(prefix + "codecs", rule)
+
+    def test_only_schema_and_codec_crates_can_import_generated_views(self):
+        view = min(common.IWA_CODEC_EXPOSED_VIEWS)
+        statement = f"use litchi_iwa_protos::{view} as projection;\n"
+        forbidden = [
+            "litchi-iwa-text-wire/src/text/number_attachment.rs",
+            "litchi-pages/tests/document.rs",
+            "litchi-numbers/benches/read.rs",
+            "litchi-keynote/examples/drawable.rs",
+            "litchi-keynote/fuzz/fuzz_targets/drawable.rs",
+            "litchi/build.rs",
+            "pyo3-litchi/src/lib.rs",
+        ]
+        for path in forbidden + ["litchi-iwa-codecs/src/lib.rs", "litchi-iwa-protos/src/lib.rs"]:
+            source = self.root / "crates" / path
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_text(statement, encoding="utf-8")
+        violations = iwa_codecs.audit_iwa_generated_view_imports(self.root)
+        self.assertEqual(len(violations), len(forbidden), violations)
+        for path in forbidden:
+            self.assertTrue(any(str(Path(path)) in message for message in violations), path)

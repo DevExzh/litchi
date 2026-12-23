@@ -13,10 +13,10 @@ def audit_iwa_generated_view_imports(root: Path = ROOT) -> list[str]:
     """Format adapters must use the focused codec for each exposed view."""
     violations = []
     view = re.compile(r"\bbuffa_\w+_generated\b")
-    for src in sorted((root / "crates").glob("litchi*/src")):
-        if src.parent.name in {"litchi-iwa-protos", "litchi-iwa-codecs"}:
+    for crate in sorted((root / "crates").glob("*")):
+        if crate.name in {"litchi-iwa-protos", "litchi-iwa-codecs"}:
             continue
-        for path in sorted(src.rglob("*.rs")):
+        for path in sorted(crate.rglob("*.rs")):
             source = path.read_text(encoding="utf-8")
             if "buffa_" not in source:
                 continue
