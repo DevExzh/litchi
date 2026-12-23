@@ -1951,3 +1951,6 @@ fn crop_splices_preserve_the_blip_and_other_drawings() {
         after.replacen(r#"r="18000""#, r#"r="7000""#, 1)
     );
 }
+
+#[path = "shape/tests.rs"]
+mod shape;

@@ -139,6 +139,19 @@ impl Docx {
             Err(editor) => editor,
         };
         let placement = node.placement().cloned();
+        for kind in [Kind::Shape, Kind::TextBox] {
+            if kind
+                .spec()
+                .aliases
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case(node.kind_name()))
+            {
+                if !matches!(placement, None | Some(Placement::End)) {
+                    return Err(refusal("a drawing can only be appended"));
+                }
+                return self.add_shape(editor, &parent, kind, node.props());
+            }
+        }
         // Under a paragraph, "section" is the existing SECTION field shortcut.
         if matches!(parent.element_kind(), Kind::Body | Kind::Document)
             && Kind::Section
