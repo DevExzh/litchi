@@ -562,6 +562,7 @@ enum PropValues<'a> {
         page: &'a litchi_odp::scene::Page,
         file: &'a Odp,
         number: usize,
+        settings: std::cell::OnceCell<Option<litchi_odp::scene::PageSettings>>,
     },
     /// An object, with its text story for the shared character
     /// formatting read on demand.
@@ -623,6 +624,7 @@ impl<'a> Props<'a> {
                     page: slide,
                     file: node.file,
                     number: page + 1,
+                    settings: std::cell::OnceCell::new(),
                 },
                 None => PropValues::None,
             },
@@ -789,7 +791,12 @@ impl<'a> Props<'a> {
                     }
                 },
             },
-            PropValues::Slide { page, number, file } => match key {
+            PropValues::Slide {
+                page,
+                number,
+                file,
+                settings,
+            } => match key {
                 "name" => text(page.name()),
                 "slideNumber" => Some(count(*number)),
                 "title" => owned(page.title()),
@@ -797,7 +804,7 @@ impl<'a> Props<'a> {
                 "master" => text(page.master_page()),
                 "text" => owned(Some(super::slide::text(page))),
                 "notes" => owned(page.notes()?.text()),
-                _ => super::slide::read(file, page, index),
+                _ => super::slide::read(file, page, settings, index),
             },
             PropValues::Object(object, _, file, _) if key == "link" => {
                 owned(super::picture::link(file, object))
@@ -1064,7 +1071,7 @@ fn link_values(node: &Node<'_>) -> Result<(Option<String>, Option<String>)> {
                 return Ok((None, None));
             };
             if let Some(click) = litchi_odp::scene::parts::shape_click(xml, shape) {
-                (super::parts::click_link(scene, &click), None)
+                (super::parts::click_link(node.file, &click), None)
             } else {
                 shape
                     .story()

@@ -272,6 +272,12 @@ impl Presentation {
         &self.tolerance
     }
 
+    /// Borrow the original, validated UTF-8 document.
+    #[must_use]
+    pub fn content_xml(&self) -> &str {
+        &self.xml
+    }
+
     /// Borrow the exact source bytes.
     #[must_use]
     pub fn as_bytes(&self) -> &[u8] {

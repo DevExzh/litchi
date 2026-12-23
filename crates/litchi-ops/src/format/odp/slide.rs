@@ -106,22 +106,31 @@ pub(super) fn text(page: &Page) -> String {
     out
 }
 
-pub(super) fn read(file: &Odp, page: &Page, index: usize) -> Option<Value<'static>> {
+pub(super) fn read(
+    file: &Odp,
+    page: &Page,
+    cache: &std::cell::OnceCell<Option<PageSettings>>,
+    index: usize,
+) -> Option<Value<'static>> {
     let text = |s| Some(Value::Text(Cow::Owned(s)));
     let start = super::spec::SLIDE_PROPS.len();
     let Setter::Page(setting) = SETTINGS.get(index.checked_sub(start)?)?.0 else {
         return None;
     };
-    let settings = file.scene().ok()?.page_settings(
-        file.content_xml().ok()?,
-        file.automatic_styles().ok()?,
-        page,
-    );
+    let settings = cache
+        .get_or_init(|| {
+            Some(file.scene().ok()?.page_settings(
+                file.content_xml().ok()?,
+                file.automatic_styles().ok()?,
+                page,
+            ))
+        })
+        .as_ref()?;
     match setting {
         Setting::Hidden => Some(Value::Bool(settings.hidden?)),
         Setting::Click => Some(Value::Bool(settings.advance_click?)),
         Setting::Time => Some(Value::Int(settings.advance_time?.into())),
-        Setting::Transition => text(settings.transition?),
+        Setting::Transition => text(settings.transition.clone()?),
         Setting::Background => text(settings.background?.map_or_else(
             || "none".into(),
             |rgb| rgb.to_hex_string().to_ascii_uppercase(),
