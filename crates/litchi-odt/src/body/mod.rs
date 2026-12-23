@@ -35,7 +35,10 @@
 mod edit;
 mod fields;
 mod index;
+#[cfg(test)]
+mod inheritance_tests;
 mod kept;
+mod names;
 pub mod parts;
 mod properties;
 mod size;
@@ -47,6 +50,7 @@ use std::ops::Range;
 
 use litchi_core::Result;
 
+pub use edit::named::{NamedStyleEdit, NamedStyleUpdate};
 pub use edit::ruby::{Rubies, RubyUpdate};
 pub use edit::table::TableProperty;
 pub(crate) use edit::{BodyEdits, apply as apply_body_edits};
@@ -175,6 +179,8 @@ pub enum StylePart {
 
 #[derive(Clone, Debug)]
 struct StyleData {
+    effective: std::sync::OnceLock<Box<properties::Resolved>>,
+    family: names::Family,
     part: StylePart,
     start: u32,
     open_end: u32,
@@ -197,9 +203,12 @@ pub struct Tree {
     automatic_names: Vec<(Box<str>, u32)>,
     /// Common style indexes sorted by name.
     common_names: Vec<(Box<str>, u32)>,
+    has_common_formatting: bool,
+    display_names: std::sync::OnceLock<Vec<(Box<str>, u32)>>,
     column_defaults: std::sync::OnceLock<Vec<(u32, Range<usize>)>>,
     /// Where new automatic styles are inserted in `content.xml`.
     automatic_insert: AutomaticInsert,
+    common_insert: Option<AutomaticInsert>,
     /// Matching insertion or expansion in the styles part of a flat projection.
     shared_automatic: Option<Range<u32>>,
 }
@@ -236,9 +245,7 @@ impl Tree {
     /// The number of automatic styles; common styles follow them.
     fn automatic_count(&self) -> u32 {
         self.styles
-            .iter()
-            .take_while(|style| style.part == StylePart::Automatic)
-            .count() as u32
+            .partition_point(|s| s.part == StylePart::Automatic) as u32
     }
 
     /// Index `content` (`content.xml`) and the common styles of `styles`
@@ -321,6 +328,12 @@ impl<'a> Body<'a> {
     #[must_use]
     pub fn common_style(self, name: &str) -> Option<Style<'a>> {
         lookup(&self.tree.common_names, name).map(|index| Style { body: self, index })
+    }
+
+    /// Look up a common style by its ODF family and internal name.
+    #[must_use]
+    pub fn common_style_in(self, family: &str, name: &str) -> Option<Style<'a>> {
+        self.family_style(&self.tree.common_names, name, family)
     }
 
     /// The automatic or common style matching both the name and the ODF family.
@@ -796,6 +809,7 @@ impl<'a> Style<'a> {
         &xml[data.start as usize..data.open_end as usize]
     }
 
+    #[inline(never)]
     fn attribute(self, ns: Ns, local: &str) -> Option<Cow<'a, str>> {
         let (_, prefixes) = self.source();
         xml::attributes(self.start_tag()).find_map(|(name, value)| {
@@ -827,13 +841,55 @@ impl<'a> Style<'a> {
     /// `style:family`.
     #[must_use]
     pub fn family(self) -> Option<Cow<'a, str>> {
-        self.attribute(Ns::Style, "family")
+        match self.data().family {
+            names::Family::Text => Some(Cow::Borrowed("text")),
+            names::Family::Paragraph => Some(Cow::Borrowed("paragraph")),
+            names::Family::Other => self.attribute(Ns::Style, "family"),
+        }
     }
 
     /// `style:parent-style-name`.
     #[must_use]
     pub fn parent_name(self) -> Option<Cow<'a, str>> {
         self.attribute(Ns::Style, "parent-style-name")
+    }
+
+    /// Whether this identifier needs a family to disambiguate it.
+    #[must_use]
+    pub fn shared_name(self) -> bool {
+        self.name().is_some_and(|name| {
+            named(&self.body.tree.common_names, &name)
+                .get(1)
+                .is_some_and(|(held, _)| held.as_ref() == name)
+        })
+    }
+
+    /// The style for the following paragraph.
+    #[must_use]
+    pub fn next_name(self) -> Option<Cow<'a, str>> {
+        self.attribute(Ns::Style, "next-style-name")
+    }
+
+    /// The default outline level, numbered from one. Zero means an
+    /// explicitly empty level (body text).
+    #[must_use]
+    pub fn default_outline_level(self) -> Option<u8> {
+        let raw = self.attribute(Ns::Style, "default-outline-level")?;
+        if raw.is_empty() {
+            Some(0)
+        } else {
+            raw.parse().ok()
+        }
+    }
+
+    /// The declared parent in the same family.
+    #[must_use]
+    #[inline(never)]
+    pub fn parent_style(self) -> Option<Self> {
+        #[cfg(test)]
+        inheritance_tests::VISITS.set(inheritance_tests::VISITS.get() + 1);
+        self.body
+            .common_style_in(&self.family()?, &self.parent_name()?)
     }
 
     /// The source markup of the declaration.
