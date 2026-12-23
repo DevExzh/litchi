@@ -242,6 +242,138 @@ fn prefixed_view_and_local_print_titles_preserve_producer_bytes() {
 }
 
 #[test]
+fn dump_warns_once_for_print_titles_across_sheets() {
+    let file = create(FileFormat::Xlsx).unwrap();
+    assert!(file.dump().unwrap().warnings().is_empty());
+    let bytes = file
+        .add(
+            "/",
+            litchi_ops::NewNode::new(litchi_ops::ElementKind::Sheet),
+        )
+        .unwrap()
+        .file
+        .set(TAB, Props::new().with(Key::wire("printTitleRows"), "1:2"))
+        .unwrap()
+        .set(
+            "/sheet[2]",
+            Props::new().with(Key::wire("printTitleCols"), "A:B"),
+        )
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    for eager in [false, true] {
+        let dump = open_bytes_owner(bytes.clone(), eager).dump().unwrap();
+        assert_eq!(dump.warnings().len(), 1);
+        assert!(dump.warnings()[0].to_string().contains("print titles"));
+        create(FileFormat::Xlsx)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+    }
+}
+
+#[test]
+fn pagebreak_dispatches_to_the_requested_row() {
+    let book = create(FileFormat::Xlsx).unwrap();
+    let added = book
+        .add(
+            TAB,
+            litchi_ops::NewNode::wire("pagebreak").prop(Key::wire("row"), 20),
+        )
+        .unwrap();
+    let file = open_bytes_owner(added.file.to_bytes().unwrap(), false);
+    let row = file.get("/sheet[1]/rowbreak[1]").unwrap();
+    assert!(
+        row.view()
+            .format()
+            .unwrap()
+            .any(|p| p.key() == "row" && p.to_string() == "20")
+    );
+}
+
+#[test]
+fn raw_validation_dropdown_flag_hides_the_arrow() {
+    let path = "/Sheet1/validation[1]";
+    let raw = || Key::wire("showDropDown");
+    let visible = || Key::wire("inCellDropdown");
+    let added = create(FileFormat::Xlsx)
+        .unwrap()
+        .add(
+            TAB,
+            litchi_ops::NewNode::wire("validation")
+                .prop(Key::wire("type"), "list")
+                .prop(Key::wire("ref"), "A1:A20")
+                .prop(Key::wire("formula1"), "Yes,No")
+                .prop(raw(), true),
+        )
+        .unwrap()
+        .file;
+    let protected = added
+        .set(TAB, props! {Key::wire("protect") => true})
+        .unwrap();
+    protected.set(path, props! {raw() => true}).unwrap();
+    let err = protected
+        .set(path, props! {Key::wire("ShowDropdown") => false})
+        .unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedProperty);
+    assert_eq!(err.property_wire(), Some("ShowDropdown"));
+    let invalid = added
+        .set(path, props! {Key::wire("ShowDropdown") => "maybe"})
+        .unwrap_err();
+    assert_eq!(invalid.code(), Code::InvalidValue);
+    assert_eq!(invalid.property_wire(), Some("ShowDropdown"));
+    let bytes = added.to_bytes().unwrap();
+    for eager in [true, false] {
+        let file = open_bytes_owner(bytes.clone(), eager);
+        assert!(
+            file.get(path)
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .any(|p| p.key() == "inCellDropdown" && p.to_string() == "false")
+        );
+        assert_eq!(
+            file.set(path, props! {raw()=>true})
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        for props in [
+            props! {visible()=>true,raw()=>true},
+            props! {raw()=>true,visible()=>true},
+        ] {
+            assert_eq!(
+                file.set(path, props).unwrap_err().code(),
+                Code::InvalidArgument
+            );
+        }
+        let commit = file.edit(|e| e.set(path, props! {raw()=>false})).unwrap();
+        assert!(
+            commit
+                .file()
+                .get(path)
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .any(|p| p.key() == "inCellDropdown" && p.to_string() == "true")
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
 fn print_titles_refuse_ambiguous_names_and_non_scalar_formulas() {
     let bytes = create(FileFormat::Xlsx).unwrap().to_bytes().unwrap();
     let name =
@@ -473,137 +605,5 @@ fn formula_qualifiers_accept_only_reversible_case_changes() {
             let changed = file.set(TAB, Props::new().with(Key::wire("printTitleCols"), "C:E"));
             assert_eq!(changed.is_ok(), accepted, "{sheet} {qualifier}");
         }
-    }
-}
-
-#[test]
-fn dump_warns_once_for_print_titles_across_sheets() {
-    let file = create(FileFormat::Xlsx).unwrap();
-    assert!(file.dump().unwrap().warnings().is_empty());
-    let bytes = file
-        .add(
-            "/",
-            litchi_ops::NewNode::new(litchi_ops::ElementKind::Sheet),
-        )
-        .unwrap()
-        .file
-        .set(TAB, Props::new().with(Key::wire("printTitleRows"), "1:2"))
-        .unwrap()
-        .set(
-            "/sheet[2]",
-            Props::new().with(Key::wire("printTitleCols"), "A:B"),
-        )
-        .unwrap()
-        .to_bytes()
-        .unwrap();
-    for eager in [false, true] {
-        let dump = open_bytes_owner(bytes.clone(), eager).dump().unwrap();
-        assert_eq!(dump.warnings().len(), 1);
-        assert!(dump.warnings()[0].to_string().contains("print titles"));
-        create(FileFormat::Xlsx)
-            .unwrap()
-            .batch(dump.items(), BatchMode::Atomic)
-            .unwrap();
-    }
-}
-
-#[test]
-fn pagebreak_dispatches_to_the_requested_row() {
-    let book = create(FileFormat::Xlsx).unwrap();
-    let added = book
-        .add(
-            TAB,
-            litchi_ops::NewNode::wire("pagebreak").prop(Key::wire("row"), 20),
-        )
-        .unwrap();
-    let file = open_bytes_owner(added.file.to_bytes().unwrap(), false);
-    let row = file.get("/sheet[1]/rowbreak[1]").unwrap();
-    assert!(
-        row.view()
-            .format()
-            .unwrap()
-            .any(|p| p.key() == "row" && p.to_string() == "20")
-    );
-}
-
-#[test]
-fn raw_validation_dropdown_flag_hides_the_arrow() {
-    let path = "/Sheet1/validation[1]";
-    let raw = || Key::wire("showDropDown");
-    let visible = || Key::wire("inCellDropdown");
-    let added = create(FileFormat::Xlsx)
-        .unwrap()
-        .add(
-            TAB,
-            litchi_ops::NewNode::wire("validation")
-                .prop(Key::wire("type"), "list")
-                .prop(Key::wire("ref"), "A1:A20")
-                .prop(Key::wire("formula1"), "Yes,No")
-                .prop(raw(), true),
-        )
-        .unwrap()
-        .file;
-    let protected = added
-        .set(TAB, props! {Key::wire("protect") => true})
-        .unwrap();
-    protected.set(path, props! {raw() => true}).unwrap();
-    let err = protected
-        .set(path, props! {Key::wire("ShowDropdown") => false})
-        .unwrap_err();
-    assert_eq!(err.code(), Code::UnsupportedProperty);
-    assert_eq!(err.property_wire(), Some("ShowDropdown"));
-    let invalid = added
-        .set(path, props! {Key::wire("ShowDropdown") => "maybe"})
-        .unwrap_err();
-    assert_eq!(invalid.code(), Code::InvalidValue);
-    assert_eq!(invalid.property_wire(), Some("ShowDropdown"));
-    let bytes = added.to_bytes().unwrap();
-    for eager in [true, false] {
-        let file = open_bytes_owner(bytes.clone(), eager);
-        assert!(
-            file.get(path)
-                .unwrap()
-                .view()
-                .format()
-                .unwrap()
-                .any(|p| p.key() == "inCellDropdown" && p.to_string() == "false")
-        );
-        assert_eq!(
-            file.set(path, props! {raw()=>true})
-                .unwrap()
-                .to_bytes()
-                .unwrap(),
-            bytes
-        );
-        for props in [
-            props! {visible()=>true,raw()=>true},
-            props! {raw()=>true,visible()=>true},
-        ] {
-            assert_eq!(
-                file.set(path, props).unwrap_err().code(),
-                Code::InvalidArgument
-            );
-        }
-        let commit = file.edit(|e| e.set(path, props! {raw()=>false})).unwrap();
-        assert!(
-            commit
-                .file()
-                .get(path)
-                .unwrap()
-                .view()
-                .format()
-                .unwrap()
-                .any(|p| p.key() == "inCellDropdown" && p.to_string() == "true")
-        );
-        assert_eq!(
-            commit
-                .patch()
-                .inverse()
-                .apply(commit.file())
-                .unwrap()
-                .to_bytes()
-                .unwrap(),
-            bytes
-        );
     }
 }
