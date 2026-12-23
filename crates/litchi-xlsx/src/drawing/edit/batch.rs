@@ -46,6 +46,7 @@ impl Edit {
     ///
     /// # Errors
     /// Returns the drawing editor's worksheet and markup errors.
+    #[inline(never)]
     pub fn batch(mut self, sheet: usize) -> Result<Batch> {
         let drawing = self.drawing(sheet)?;
         let limits = Limits::from_source_limits(self.staged.opc().read_limits());
@@ -196,6 +197,7 @@ impl Batch {
     ///
     /// # Errors
     /// Returns the shape writer's errors.
+    #[inline(never)]
     pub fn add_shape(&mut self, spec: &ShapeSpec) -> Result<usize> {
         spec.placement.validate()?;
         let fragment = objects::shape_fragment(spec, self.next_id(), &self.limits)?;
@@ -206,6 +208,7 @@ impl Batch {
     ///
     /// # Errors
     /// Returns the picture writer's errors.
+    #[inline(never)]
     pub fn add_picture(&mut self, spec: &PictureSpec) -> Result<usize> {
         objects::check_picture(spec, &self.limits)?;
         let ext = &spec.extension;
@@ -346,6 +349,7 @@ impl Batch {
     ///
     /// # Errors
     /// Returns the anchor writer's errors for an invalid object.
+    #[inline(never)]
     pub fn remove(&mut self, kind: ElementKind, index: usize) -> Result<()> {
         let (xml, range) = self.single(kind, index)?;
         let detached = objects::detach(&xml, kind, 0, &self.limits)?;
