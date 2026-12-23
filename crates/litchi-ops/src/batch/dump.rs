@@ -317,6 +317,8 @@ fn meta() -> BatchItem<'static> {
 }
 
 struct Out {
+    #[cfg(feature = "odt")]
+    omitted_odt: u8,
     #[cfg(feature = "xlsb")]
     xlsb_styles: xlsb::Styles,
     #[cfg(any(feature = "ods", feature = "xls"))]
@@ -360,6 +362,8 @@ impl Out {
     fn new(format: FileFormat) -> Self {
         Self {
             format,
+            #[cfg(feature = "odt")]
+            omitted_odt: 0,
             #[cfg(feature = "xlsb")]
             xlsb_styles: xlsb::Styles::default(),
             #[cfg(any(feature = "ods", feature = "xls"))]
@@ -656,7 +660,7 @@ impl Out {
         }
         #[cfg(feature = "odt")]
         if self.format == FileFormat::Odt && element == ElementKind::Paragraph {
-            odt::omitted(node, &props, &mut dropped);
+            odt::omitted(node, &props, &mut dropped, &mut self.omitted_odt);
         }
         for key in dropped {
             self.warnings.push(
@@ -867,7 +871,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     for child in children(root) {
         let child = child?;
         if child.kind() == ElementKind::Body {
-            body(out, &child, "/body", &doc)?;
+            body(out, &child, "/body", &doc, format == FileFormat::Odt)?;
         }
         // Other resources and stories (numbering, headers, notes,
         // comments) are not rebuilt; the created document has its own.
@@ -1024,7 +1028,11 @@ fn doc_layout(key: &str) -> bool {
     )
 }
 
-fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
+fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> Result<()> {
+    #[cfg(feature = "odt")]
+    let warnings = out.warnings.len();
+    #[cfg(feature = "odt")]
+    let mut native = false;
     let first_item = out.items.len();
     let mut single_runs = std::collections::BTreeSet::new();
     let mut paragraphs = 0_usize;
@@ -1050,6 +1058,11 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
                 tables += 1;
                 table(out, &child, path, tables, doc)?;
             },
+            #[cfg(feature = "odt")]
+            ElementKind::List if _lists => {
+                native = true;
+                odt::list(out, &child, doc, &mut paragraphs, 0)?;
+            },
             // Every created document has its final section already.
             ElementKind::Section => {},
             _ => out.skip(&child),
@@ -1069,6 +1082,12 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
     }
     #[cfg(feature = "odt")]
     odt::group(out, first_item);
+    #[cfg(feature = "odt")]
+    if native && out.items.len() > crate::transaction::SemanticLimits::default().max_operations() {
+        out.items.truncate(first_item);
+        out.warnings.truncate(warnings);
+        return self::body(out, body, path, doc, false);
+    }
     Ok(())
 }
 
@@ -1246,6 +1265,8 @@ fn paragraph(
     existing: bool,
     doc: &Doc,
 ) -> Result<bool> {
+    #[cfg(feature = "odt")]
+    let first = out.items.len();
     let excluded = paragraph_excluded(out);
     if out.format != FileFormat::Odt
         && node
@@ -1329,6 +1350,10 @@ fn paragraph(
     }
     if doc.runs {
         inlines(out, node, path, doc)?;
+        #[cfg(feature = "odt")]
+        if existing && out.format == FileFormat::Odt {
+            odt::cell(out, first);
+        }
         Ok(false)
     } else {
         first_run(out, node, path, &doc.styles)
