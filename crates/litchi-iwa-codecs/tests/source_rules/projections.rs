@@ -186,3 +186,29 @@ fn movie_playback_routing_and_encoding() {
         &["try_encode", ".encode(", "RepeatedView", "prost"],
     );
 }
+
+#[test]
+fn theme_routing_and_encoding() {
+    check_codec(
+        "theme/archive",
+        &[
+            "const THEME_SUPER_FIELD: u32 = 1;",
+            "const LEGACY_STYLESHEET_FIELD: u32 = 1;",
+            "const THEME_IDENTIFIER_FIELD: u32 = 3;",
+            "const DOCUMENT_STYLESHEET_FIELD: u32 = 4;",
+            "const OLD_PRESET_UUIDS_FIELD: u32 = 5;",
+            "const NEW_PRESET_UUIDS_FIELD: u32 = 6;",
+            "const COLOR_PRESETS_FIELD: u32 = 10;",
+            "const DRAWING_PRESETS_FIELD: u32 = 100;",
+            "const TEXT_PRESETS_FIELD: u32 = 110;",
+            "const CHART_PRESETS_FIELD: u32 = 120;",
+            "const TABLE_PRESETS_FIELD: u32 = 200;",
+            "const APPLICATION_PRESETS_FIELD: u32 = 210;",
+            "const MAX_AUTOMATIC_LIMIT: usize = 64 * 1024 * 1024;",
+            "const MAX_RECURSION_LIMIT: u32 = 64;",
+            "const EXTENSION_FIELDS: [u32; 5] = [",
+        ],
+        &["try_encode", "RepeatedView"],
+    );
+    assert!(include_str!("../../src/theme/mod.rs").contains("pub mod archive;"));
+}

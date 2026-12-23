@@ -114,7 +114,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/table_info_codec.rs");
     println!("cargo:rerun-if-changed=src/table_appearance_codec.rs");
     println!("cargo:rerun-if-changed=src/text_storage_codec.rs");
-    println!("cargo:rerun-if-changed=src/theme_codec.rs");
     println!("cargo:rerun-if-changed=src/lib.rs");
     // `enforce_source_rules` also reads consumers of these codecs in the Pages
     // and Numbers crates. They are not listed, because an edit there would
@@ -2364,11 +2363,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_archive_header_generated {",
         ),
         (
-            "src/theme_codec.rs",
-            "crate::buffa_theme_archive_generated::",
-            "mod buffa_theme_archive_generated {",
-        ),
-        (
             "src/text_storage_codec.rs",
             "crate::buffa_text_storage_generated::",
             "mod buffa_text_storage_generated {",
@@ -2712,7 +2706,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
         "src/numbers_table_cell_text_format_codec.rs",
         "src/numbers_table_cell_date_time_format_codec.rs",
         "src/numbers_table_cell_duration_format_codec.rs",
-        "src/theme_presets_codec.rs",
     ];
 
     let mut expected_paths = CODECS
@@ -7400,30 +7393,11 @@ fn enforce_theme_projection_provenance(
     const COLOR: &str = "message Color {";
     const WRAPPER: &str = "message ThemeWrapper {\n  required bytes super = 1;\n}";
     const PROJECTION: &str = "message ThemeArchive {\n  optional bytes legacy_stylesheet = 1;\n  optional string theme_identifier = 3;\n  optional bytes document_stylesheet = 4;\n  optional bytes drawing_presets = 100;\n  optional bytes text_presets = 110;\n  optional bytes chart_presets = 120;\n  optional bytes table_presets = 200;\n  optional bytes application_presets = 210;\n}";
-    const ROUTER_DECLARATIONS: [&str; 15] = [
-        "const THEME_SUPER_FIELD: u32 = 1;",
-        "const LEGACY_STYLESHEET_FIELD: u32 = 1;",
-        "const THEME_IDENTIFIER_FIELD: u32 = 3;",
-        "const DOCUMENT_STYLESHEET_FIELD: u32 = 4;",
-        "const OLD_PRESET_UUIDS_FIELD: u32 = 5;",
-        "const NEW_PRESET_UUIDS_FIELD: u32 = 6;",
-        "const COLOR_PRESETS_FIELD: u32 = 10;",
-        "const DRAWING_PRESETS_FIELD: u32 = 100;",
-        "const TEXT_PRESETS_FIELD: u32 = 110;",
-        "const CHART_PRESETS_FIELD: u32 = 120;",
-        "const TABLE_PRESETS_FIELD: u32 = 200;",
-        "const APPLICATION_PRESETS_FIELD: u32 = 210;",
-        "const MAX_AUTOMATIC_LIMIT: usize = 64 * 1024 * 1024;",
-        "const MAX_RECURSION_LIMIT: u32 = 64;",
-        "const EXTENSION_FIELDS: [u32; 5] = [",
-    ];
 
     let tss = fs::read_to_string(proto_directory.join("TSSArchives.proto"))?;
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
     let projection =
         fs::read_to_string(projection_directory.join("TSSThemeArchiveProjection.proto"))?;
-    let codec = fs::read_to_string("src/theme_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if !CANONICAL_FIELDS
         .iter()
@@ -7432,22 +7406,12 @@ fn enforce_theme_projection_provenance(
         || tsp.matches(COLOR).count() != 1
         || projection.matches(WRAPPER).count() != 1
         || projection.matches(PROJECTION).count() != 1
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| codec.matches(declaration).count() == 1)
         || !lib.contains("mod buffa_theme_archive_generated {")
         || !lib.contains("/buffa-theme-archive/iwa_theme_archive_buffa_protos.rs")
-        || !lib.contains("pub mod theme_codec;")
         || projection.len() > 2 * 1024
         || projection
             .lines()
             .any(|line| line.trim_start().starts_with("repeated "))
-        || production_codec.contains("prost::")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains("RepeatedView")
-        || production_codec.contains("LazyRepeatedView")
     {
         return Err(
             "derived shared theme projection/codec drifted from TSS.ThemeArchive/TSP scalar schemas, introduced generated repeated storage, or added generated production encoding"

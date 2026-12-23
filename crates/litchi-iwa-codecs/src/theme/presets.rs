@@ -10,10 +10,10 @@
 
 use core::fmt;
 
-pub use crate::keynote_slide_background_codec::{
+use crate::theme::archive::ThemeReferenceSnapshot;
+pub use litchi_iwa_protos::keynote_slide_background_codec::{
     ColorWrite, GradientKind, GradientStopWrite, GradientWrite, RgbSpace,
 };
-use crate::theme_codec::ThemeReferenceSnapshot;
 
 const DRAWING_FIELD: u32 = 100;
 const TEXT_FIELD: u32 = 110;
@@ -2059,8 +2059,8 @@ fn list_from_slot(slot: usize) -> Option<ThemePresetList> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{tsa, tsch, tsd, tsp, tst, tswp};
     use buffa::Message as _;
+    use litchi_iwa_protos::{tsa, tsch, tsd, tsp, tst, tswp};
 
     fn reference(identifier: u64) -> ThemeReferenceSnapshot {
         ThemeReferenceSnapshot::new(identifier)

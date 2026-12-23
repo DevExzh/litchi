@@ -26467,11 +26467,6 @@
       "banned_names": [
         {
           "name": "encode_checked",
-          "scope": "litchi_iwa_protos::theme_codec",
-          "replacement": "ThemeReferenceSnapshot::encode returns Result; the panicking twin is deleted"
-        },
-        {
-          "name": "encode_checked",
           "scope": "litchi_iwa_protos::keynote_theme_codec",
           "replacement": "ThemeReferenceSnapshot::encode returns Result; the panicking twin is deleted"
         },
@@ -26514,6 +26509,11 @@
       "default_features": true,
       "features": [],
       "banned_names": [
+        {
+          "name": "encode_checked",
+          "scope": "litchi_iwa_codecs::theme::archive",
+          "replacement": "ThemeReferenceSnapshot::encode returns Result; the panicking twin is deleted"
+        },
         {
           "name": "decode_shape_properties",
           "scope": "litchi_iwa_codecs::drawable::shape_properties",

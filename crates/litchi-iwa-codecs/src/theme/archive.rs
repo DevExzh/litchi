@@ -15,7 +15,7 @@ use std::{fmt, mem::size_of, str};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_theme_archive_generated::LitchiIwaThemeProjection as projection;
+use litchi_iwa_protos::buffa_theme_archive_generated::LitchiIwaThemeProjection as projection;
 
 const THEME_SUPER_FIELD: u32 = 1;
 const LEGACY_STYLESHEET_FIELD: u32 = 1;
@@ -4365,8 +4365,8 @@ fn retained_overflow(maximum: usize) -> DecodeError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{tsp, tss, tswp};
     use buffa::Message as _;
+    use litchi_iwa_protos::{tsp, tss, tswp};
 
     fn reference(identifier: u64) -> tsp::Reference {
         tsp::Reference {

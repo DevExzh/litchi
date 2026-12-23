@@ -23,5 +23,8 @@ src/text/comment_storage/lifecycle/lifecycle_tests.rs test
 src/text/hyperlink.rs raw
 src/text/mod.rs structural
 src/text/number_attachment.rs lazy buffa_number_attachment_generated
+src/theme/archive.rs lazy buffa_theme_archive_generated
+src/theme/mod.rs structural
+src/theme/presets.rs raw
 tests/source_rules.rs test
 tests/source_rules/projections.rs test

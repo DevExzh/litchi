@@ -119,11 +119,9 @@ mod buffa_data_reference_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the shared iWork theme wrapper and
-/// its singular base/extension edges. Repeated preset lists, all extension
-/// payload bytes, and unknown fields remain source-owned by `theme_codec`.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_theme_archive_generated {
+pub mod buffa_theme_archive_generated {
     #![allow(
         unreachable_pub,
         reason = "The theme sidecar is intentionally private to this crate."
@@ -1427,13 +1425,6 @@ mod buffa_keynote_slide_background_generated {
 /// focused format API.
 #[doc(hidden)]
 pub mod archive_codec;
-
-/// Bounded source-preserving owner for the shared iWork theme wrapper.
-pub mod theme_codec;
-
-/// Internal bounded construction of typed theme preset extensions.
-#[doc(hidden)]
-pub mod theme_presets_codec;
 
 /// Internal raw-text projection codec implemented by the private Buffa
 /// sidecar. Generated types remain inaccessible to downstream crates.

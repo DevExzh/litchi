@@ -9,6 +9,7 @@
 pub mod chart;
 pub mod drawable;
 pub mod text;
+pub mod theme;
 
 // Each deferred fragment costs one slice and at least two input bytes.
 // The schema build checks that these are the only lazy-view charges.
