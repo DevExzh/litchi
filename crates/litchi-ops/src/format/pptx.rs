@@ -80,6 +80,7 @@ mod shape_add;
 mod slide_text;
 mod smartart;
 mod spec;
+mod stacking;
 mod steps;
 mod structure;
 mod style;

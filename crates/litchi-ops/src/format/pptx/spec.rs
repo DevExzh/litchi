@@ -215,6 +215,10 @@ impl ElementKind for Kind {
         })
     }
 
+    fn public_identity(self, key: &str) -> bool {
+        super::stacking::supported(self) && key.eq_ignore_ascii_case("id")
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Presentation => "presentation",
@@ -655,15 +659,13 @@ props! {
     /// A `p:sp` (`ShapeToNode`): semantic name, placeholder kind and geometry,
     /// then the first run's character properties and the first paragraph's.
     ///
-    /// The producer `cNvPr@id` and placeholder `ph@idx` are native metadata.
-    /// They remain usable only through the raw path/property surface and are
-    /// intentionally absent from this ordinary property registry.
+    /// The placeholder index remains raw. Drawing IDs are read-only.
     SHAPE_PROPS, ShapeKey {
         Name = "name": ValueType::Text,
         PhType = "phType": ValueType::Token(&PLACEHOLDER_TYPE),
         PhIndex = "phIndex": ValueType::Int; raw,
         Alt = "alt": ValueType::Text,
-        Id = "id": ValueType::Int; raw,
+        Id = "id": ValueType::Int,
         IsTitle = "isTitle": ValueType::Bool,
         X = "x": POSITION,
         Y = "y": POSITION,
@@ -737,8 +739,7 @@ props! {
     /// A picture, a connector, a chart, an OLE frame or a group: the
     /// properties every shape-tree element has (`PictureToNode`,
     /// `ConnectorToNode`, `ChartToNode`, `BuildGroupNode`).
-    /// Producer IDs are native metadata and therefore are kept out of the
-    /// ordinary property table; raw callers may address them explicitly.
+    /// The individual frame types opt into exposing their drawing ID.
     FRAME_PROPS, FrameKey {
         Name = "name": ValueType::Text,
         Id = "id": ValueType::Int; raw,
@@ -760,7 +761,7 @@ props! {
     /// [`FRAME_PROPS`] in the same order.
     CHART_PROPS, ChartKey {
         Name = "name": ValueType::Text,
-        Id = "id": ValueType::Int; raw,
+        Id = "id": ValueType::Int,
         Alt = "alt": ValueType::Text,
         X = "x": POSITION,
         Y = "y": POSITION,
@@ -790,7 +791,7 @@ props! {
     /// `zorder` are [`FRAME_PROPS`] in the same order.
     LINKED_FRAME_PROPS, LinkedFrameKey {
         Name = "name": ValueType::Text,
-        Id = "id": ValueType::Int; raw,
+        Id = "id": ValueType::Int,
         Alt = "alt": ValueType::Text,
         X = "x": POSITION,
         Y = "y": POSITION,
@@ -811,7 +812,7 @@ props! {
     /// A table (`TableToNode`), whose geometry OfficeCLI prints lossily.
     TABLE_PROPS, TableKey {
         Name = "name": ValueType::Text,
-        Id = "id": ValueType::Int; raw,
+        Id = "id": ValueType::Int,
         Rows = "rows": ValueType::Int,
         Cols = "cols": ValueType::Int,
         Style = "style": ValueType::Text,
@@ -2639,6 +2640,7 @@ pub(crate) const RUN_PROP_ALIASES: &[crate::registry::PropAlias] = &RUN_WRITE_TA
 /// keys a new placeholder takes, `phType` and `text`.
 const fn placeholder_capability_props() -> [PropSpec; SHAPE_WRITE_COUNT] {
     let mut props = SHAPE_WRITE_TABLE.readable();
+    props[ShapeKey::Id as usize].raw = true;
     let mut index = 0;
     while index < props.len() {
         let mut access = props[index].access;
@@ -3026,6 +3028,7 @@ pub(super) static CONNECTOR_PROPS: &[PropSpec] = &{
         out[i] = FRAME_PROPS[i];
         i += 1;
     }
+    out[FrameKey::Id as usize].raw = false;
     let outline = [
         ShapeKey::Line,
         ShapeKey::LineWidth,
@@ -3174,7 +3177,8 @@ pub(super) const PICTURE_WRITE_TABLE: crate::registry::Table<
         },
     ],
 );
-pub(crate) const PICTURE_CAPABILITY_PROPS: &[PropSpec] = &PICTURE_WRITE_TABLE.readable();
+pub(crate) static PICTURE_CAPABILITY_PROPS: &[PropSpec] =
+    &super::frame::properties::<PICTURE_WRITE_COUNT>(Picture, &PICTURE_WRITE_TABLE.readable());
 
 /// Equation assignments: `latex`, `omml` or `mtef` (one of them) on `add`
 /// and `set`; `add` also takes the new frame's position and text size, and

@@ -1,0 +1,154 @@
+//! The slide stores a drawing's position in the order of its XML elements.
+use super::*;
+use litchi_ops::{BatchItem, BatchMode, Props};
+
+const CONNECTIONS: &str = "ooxml/pptx/connectorConnection.pptx";
+const CONNECTOR: &str = "/slide[1]/connector[1]";
+const SECOND: &str = "/slide[1]/shape[2]";
+
+#[test]
+fn alternate_content_moves_whole_and_the_inverse_restores_the_source() {
+    let bytes = edit_part(&fixture(CONNECTIONS), SLIDE, |xml| {
+        let start = xml.find("<p:sp>").unwrap();
+        let end = xml.find("</p:sp>").unwrap() + "</p:sp>".len();
+        let shape = &xml[start..end];
+        replace(
+            xml,
+            shape,
+            &format!(
+                r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="a">{shape}</mc:Choice><mc:Fallback><!--opaque-->{shape}</mc:Fallback></mc:AlternateContent>"#
+            ),
+        )
+    });
+    for file in owners(&bytes) {
+        let before = slide_xml(&file);
+        let start = before.find("<mc:AlternateContent").unwrap();
+        let end = before.find("</mc:AlternateContent>").unwrap() + "</mc:AlternateContent>".len();
+        let last = before.find("</p:spTree>").unwrap();
+        let expected = [
+            &before[..start],
+            &before[end..last],
+            &before[start..end],
+            &before[last..],
+        ]
+        .concat();
+        let edit = file
+            .edit(|e| e.set(SHAPE, props! { Key::wire("zorder") => "forward" }))
+            .unwrap();
+        assert_eq!(slide_xml(edit.file()), expected);
+        assert_eq!(value(edit.file(), SECOND, "id").as_deref(), Some("8"));
+        assert_eq!(
+            value(edit.file(), CONNECTOR, "startShape").as_deref(),
+            Some("8")
+        );
+        assert!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == bytes
+        );
+    }
+}
+
+#[test]
+fn each_batch_item_uses_the_current_order() {
+    let bytes = fixture(CONNECTIONS);
+    for file in owners(&bytes) {
+        let items = [("name", "first"), ("zorder", "front"), ("name", "second")].map(|field| {
+            let mut item = BatchItem::new("set");
+            item.path = Some(SHAPE.into());
+            item.props = Some(Props::from_wire([field]));
+            item
+        });
+        let changed = file.batch(&items, BatchMode::Atomic).unwrap();
+        let moved = changed.file();
+        assert_eq!(value(moved, SHAPE, "name").as_deref(), Some("second"));
+        assert_eq!(value(moved, SECOND, "name").as_deref(), Some("first"));
+        for position in ["front", "3", "forward"] {
+            let same = moved
+                .set(SECOND, props! {Key::wire("zorder")=>position})
+                .unwrap();
+            assert!(same.to_bytes().unwrap() == moved.to_bytes().unwrap());
+        }
+        for fields in [
+            [("name", "renamed"), ("zorder", "back")],
+            [("zorder", "back"), ("name", "renamed")],
+        ] {
+            let changed = moved.set(SECOND, Props::from_wire(fields)).unwrap();
+            assert_eq!(value(&changed, SHAPE, "name").as_deref(), Some("renamed"));
+            assert_eq!(value(&changed, SHAPE, "zorder").as_deref(), Some("1"));
+        }
+        for fields in [
+            [("zorder", "1"), ("order", "2")],
+            [("id", "4"), ("zorder", "1")],
+        ] {
+            assert!(file.set(SHAPE, Props::from_wire(fields)).is_err());
+        }
+    }
+}
+
+#[test]
+fn adding_at_the_back_returns_the_new_path_and_the_dump_uses_final_order() {
+    let blank = litchi_ops::create(litchi_core::FileFormat::Pptx).unwrap();
+    let mut file = blank
+        .add(
+            "/",
+            NewNode::wire("slide").prop(Key::wire("layout"), "Blank"),
+        )
+        .unwrap()
+        .file;
+    for (text, order) in [("last", "top"), ("middle", "backward"), ("first", "1")] {
+        let added = file
+            .add(
+                "/slide[1]",
+                NewNode::wire("textbox")
+                    .prop(Key::wire("width"), "2cm")
+                    .prop(Key::wire("height"), "1cm")
+                    .prop(Key::wire("text"), text)
+                    .prop(Key::wire("zorder"), order),
+            )
+            .unwrap();
+        assert_eq!(added.path.to_string(), SHAPE);
+        file = added.file;
+    }
+    let dump = file.dump().unwrap();
+    assert!(!serde_json::to_string(&dump).unwrap().contains("zorder"));
+    let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    for (i, text) in ["first", "middle", "last"].iter().enumerate() {
+        let path = format!("/slide[1]/shape[{}]", i + 1);
+        assert_eq!(
+            replay
+                .file()
+                .get(path.as_str())
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some(*text)
+        );
+    }
+}
+
+#[test]
+fn drawing_order_is_local_to_a_group() {
+    let bytes = fixture("microsoft-office/powerpoint/powerpoint-visual-objects.pptx");
+    let group = "/slide[5]/group[1]";
+    let child = "/slide[5]/group[1]/shape[1]";
+    for file in owners(&bytes) {
+        let changed = file.set(child, props! {Key::wire("zorder")=>3}).unwrap();
+        assert_eq!(value(&changed, child, "id").as_deref(), Some("5"));
+        assert_eq!(
+            value(&changed, group, "zorder"),
+            value(&file, group, "zorder")
+        );
+        let moved = changed
+            .set(group, props! {Key::wire("zorder")=>"back"})
+            .unwrap();
+        assert_eq!(value(&moved, group, "zorder").as_deref(), Some("1"));
+        assert_eq!(value(&moved, child, "id").as_deref(), Some("5"));
+    }
+}

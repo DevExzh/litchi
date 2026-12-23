@@ -686,9 +686,10 @@ fn shape_plan(
     };
     // Nonvisual properties use the native frame editor, including when mixed with text.
     if props.iter().any(|(key, _)| {
-        ["name", "alt"]
-            .iter()
-            .any(|s| key.as_str().eq_ignore_ascii_case(s))
+        super::super::stacking::key(key.as_str())
+            || ["name", "alt"]
+                .iter()
+                .any(|s| key.as_str().eq_ignore_ascii_case(s))
     }) {
         return Ok(None);
     }

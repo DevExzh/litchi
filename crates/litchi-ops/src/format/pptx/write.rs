@@ -410,6 +410,9 @@ impl Pptx {
         {
             return Ok(commit);
         }
+        if let Some(commit) = self.set_order(&target, &props, total, request)? {
+            return Ok(commit);
+        }
         if let Some(commit) = self.try_set_frame(&target, &props, total, request)? {
             return Ok(commit);
         }

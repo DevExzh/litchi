@@ -1140,6 +1140,12 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
 #[cfg(feature = "pptx")]
 /// Rich text setters, and the shape fill, geometry and slide transition.
 fn pptx_text_format_set(element: &str, property: &str) -> bool {
+    if property == "zorder" {
+        return matches!(
+            element,
+            "shape" | "picture" | "table" | "connector" | "group" | "chart"
+        );
+    }
     let paragraph = matches!(
         property,
         "direction"
@@ -1378,6 +1384,9 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
 /// What a new paragraph or run takes on `add`: its text and
 /// formatting, but not a run's click action.
 fn pptx_text_add(element: &str, property: &str) -> bool {
+    if element == "table" && property == "zorder" {
+        return true;
+    }
     (matches!(element, "paragraph" | "run")
         && pptx_text_format_set(element, property)
         && !matches!(property, "link" | "tooltip"))

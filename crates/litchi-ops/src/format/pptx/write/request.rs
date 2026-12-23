@@ -321,6 +321,9 @@ pub(in crate::format::pptx) fn target_kind(target: &TargetArg<'_>) -> Option<Kin
 }
 
 fn canonical(kind: Kind, key: &str) -> &str {
+    if super::super::stacking::supported(kind) && super::super::stacking::key(key) {
+        return "zorder";
+    }
     macro_rules! lookup {
         ($table:expr) => {
             $table.lookup(key).map(|(_, entry)| entry.spec.name)

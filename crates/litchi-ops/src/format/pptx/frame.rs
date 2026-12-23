@@ -154,6 +154,10 @@ pub(super) const fn properties<const N: usize>(kind: Kind, props: &[PropSpec]) -
             Some(e) => e.readable(),
             None => props[i],
         };
+        if super::stacking::supported(kind) && super::spec::const_eq(props[i].name, "zorder") {
+            result[i].access.set = true;
+            result[i].access.add = !matches!(kind, Kind::Group);
+        }
         i += 1;
     }
     result
