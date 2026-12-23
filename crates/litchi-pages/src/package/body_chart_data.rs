@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::{OwnedExactArtifacts, SharedBytes};
+use litchi_iwa_codecs::chart::data::{self as chart_data_codec, DecodeLimit, DecodeOptions};
 use litchi_iwa_common::chart::data::{ChartData, DataError};
-use litchi_iwa_protos::chart_data_codec::{self, DecodeLimit, DecodeOptions};
 use thiserror::Error as ThisError;
 
 use super::Package;
