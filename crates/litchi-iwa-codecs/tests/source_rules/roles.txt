@@ -53,7 +53,15 @@ src/text/comment_storage/tests/leaf_tests.rs test
 src/text/hyperlink.rs raw
 src/text/mod.rs structural
 src/text/number_attachment.rs lazy buffa_number_attachment_generated
-src/theme/archive.rs lazy buffa_theme_archive_generated
+src/theme/archive.rs wire
+src/theme/archive/builder.rs raw
+src/theme/archive/emit.rs raw
+src/theme/archive/measure.rs raw
+src/theme/archive/read.rs lazy buffa_theme_archive_generated
+src/theme/archive/references.rs raw
+src/theme/archive/rewrite.rs wire
+src/theme/archive/tests.rs test
+src/theme/archive/wire.rs wire
 src/theme/mod.rs structural
 src/theme/presets.rs raw
 tests/source_rules.rs test
