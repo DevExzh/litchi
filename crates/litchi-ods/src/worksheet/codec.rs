@@ -3148,26 +3148,7 @@ fn write_row_with_calcext_bounded(
     validation::validate_cell_runs(&row.cells)?;
     bounded_push(output, "<table:table-row", max_bytes)?;
     if bind_namespaces {
-        bounded_push(
-            output,
-            concat!(
-                " xmlns:table=\"",
-                "urn:oasis:names:tc:opendocument:xmlns:table:1.0",
-                "\" xmlns:office=\"",
-                "urn:oasis:names:tc:opendocument:xmlns:office:1.0",
-                "\" xmlns:text=\"",
-                "urn:oasis:names:tc:opendocument:xmlns:text:1.0",
-                "\" xmlns:xlink=\"",
-                "http://www.w3.org/1999/xlink",
-                "\""
-            ),
-            max_bytes,
-        )?;
-        if calcext {
-            bounded_push(output, " xmlns:calcext=\"", max_bytes)?;
-            bounded_push(output, CALCEXT_NAMESPACE, max_bytes)?;
-            bounded_push(output, "\"", max_bytes)?;
-        }
+        write_fragment_namespaces(output, max_bytes, calcext)?;
     }
     if let Some(value) = visibility {
         bounded_push(output, " table:visibility=\"", max_bytes)?;
@@ -3197,6 +3178,30 @@ fn write_row_with_calcext_bounded(
         write_cell_bounded(output, cell, max_bytes, calcext && bind_namespaces)?;
     }
     bounded_push(output, "</table:table-row>", max_bytes)
+}
+
+fn write_fragment_namespaces(output: &mut String, max_bytes: usize, calcext: bool) -> Result<()> {
+    bounded_push(
+        output,
+        concat!(
+            " xmlns:table=\"",
+            "urn:oasis:names:tc:opendocument:xmlns:table:1.0",
+            "\" xmlns:office=\"",
+            "urn:oasis:names:tc:opendocument:xmlns:office:1.0",
+            "\" xmlns:text=\"",
+            "urn:oasis:names:tc:opendocument:xmlns:text:1.0",
+            "\" xmlns:xlink=\"",
+            "http://www.w3.org/1999/xlink",
+            "\""
+        ),
+        max_bytes,
+    )?;
+    if calcext {
+        bounded_push(output, " xmlns:calcext=\"", max_bytes)?;
+        bounded_push(output, CALCEXT_NAMESPACE, max_bytes)?;
+        bounded_push(output, "\"", max_bytes)?;
+    }
+    Ok(())
 }
 
 fn write_cell_bounded(
