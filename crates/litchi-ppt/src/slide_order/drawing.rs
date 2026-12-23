@@ -222,10 +222,7 @@ impl Transaction {
                 },
             };
             if !allowed {
-                if matches!(
-                    change,
-                    DrawingChange::Gradient(_) | DrawingChange::ClearGradient
-                ) {
+                if matches!(change, Gradient(_) | ClearGradient) {
                     return Err(gradient::missing());
                 }
                 return Err(unsupported(

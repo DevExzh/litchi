@@ -122,3 +122,56 @@ fn restoring_an_image_reuses_its_vacant_or_shared_slot() {
     }
     assert_eq!(image(&file, FRAME), PNG);
 }
+
+#[test]
+fn picture_batch_keeps_every_assignment_on_its_frame() {
+    let file = shared();
+    let src = source();
+    let other = "/slide[1]/picture[2]";
+    let apply = |file: &File| {
+        file.edit(|edit| {
+            edit.set(FRAME, wire_entries(&["name=First", &*src][..]))?;
+            edit.set(other, wire_entries(&[&*src, "name=Other"][..]))
+        })
+        .unwrap()
+    };
+    let updated = apply(&file);
+    for (path, name) in [(FRAME, "First"), (other, "Other")] {
+        assert_eq!(image(updated.file(), path), PNG);
+        assert_eq!(
+            updated
+                .file()
+                .get(path)
+                .unwrap()
+                .as_ppt()
+                .unwrap()
+                .shape_name(),
+            Some(name)
+        );
+    }
+    assert!(apply(updated.file()).patch().is_noop());
+    let renamed = updated
+        .file()
+        .edit(|edit| edit.set(FRAME, wire_entries(&[&*src, "name=Changed"][..])))
+        .unwrap();
+    assert_eq!(
+        renamed
+            .file()
+            .get(FRAME)
+            .unwrap()
+            .as_ppt()
+            .unwrap()
+            .shape_name(),
+        Some("Changed")
+    );
+    assert!(
+        updated
+            .patch()
+            .inverse()
+            .apply(updated.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == file.to_bytes().unwrap()
+    );
+}

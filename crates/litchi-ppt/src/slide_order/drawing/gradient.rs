@@ -181,7 +181,7 @@ impl Transaction {
     pub(crate) fn set_gradients(
         &mut self,
         position: Position,
-        changes: &[(Position, LinearGradient)],
+        changes: &[(Position, LinearGradient, Option<i32>)],
     ) -> Result<()> {
         self.require_position(position)?;
         let persist = self.document.slides()?[position.get()].persist_id();
@@ -196,13 +196,13 @@ impl Transaction {
         let slide = reader.slide_at(source)?.ok_or_else(missing)?;
         let shapes = slide.shapes()?;
         let mut selected = HashMap::new();
-        for &(index, shade) in changes {
+        for &(index, shade, alpha) in changes {
             let Some(shape @ (ShapeEnum::TextBox(_) | ShapeEnum::AutoShape(_))) =
                 shapes.get(index.get())
             else {
                 return Err(missing());
             };
-            if selected.insert(shape.id(), shade).is_some() {
+            if selected.insert(shape.id(), (shade, alpha)).is_some() {
                 return Err(invalid("a gradient was assigned twice"));
             }
         }
@@ -225,11 +225,15 @@ impl Transaction {
                 let child = child?;
                 if wire::record_type(child)? == 0xf004
                     && let Some(id) = wire::shape_id_of(child)?
-                    && let Some(shade) = selected.remove(&id)
+                    && let Some((shade, alpha)) = selected.remove(&id)
                 {
+                    let edits = [
+                        DrawingChange::Gradient(shade),
+                        DrawingChange::Scalar(Id::FillOpacity, alpha.unwrap_or_default()),
+                    ];
                     output.extend_from_slice(&rewrite(
                         child,
-                        &[DrawingChange::Gradient(shade)],
+                        &edits[..1 + usize::from(alpha.is_some())],
                         limits,
                         &defaults,
                         false,

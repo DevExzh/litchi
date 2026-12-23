@@ -13,6 +13,25 @@ impl Edit {
         slide: Position,
         changes: &[(Position, crate::slide_order::LinearGradient)],
     ) -> Result<()> {
+        self.stage(changes.len(), |edit| {
+            let fills = changes
+                .iter()
+                .map(|&(index, shade)| (index, shade, None))
+                .collect::<Vec<_>>();
+            edit.set_gradients(slide, &fills)
+        })
+    }
+
+    /// Set linear gradients with optional uniform 16.16 opacity per shape.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::set_gradients`]. Opacity must be between 0 and 65536.
+    pub fn set_gradient_fills(
+        &mut self,
+        slide: Position,
+        changes: &[(Position, crate::slide_order::LinearGradient, Option<i32>)],
+    ) -> Result<()> {
         self.stage(changes.len(), |edit| edit.set_gradients(slide, changes))
     }
 
@@ -31,7 +50,26 @@ impl Edit {
         &mut self,
         sources: &[(crate::text_edit::Target, &[u8])],
     ) -> Result<()> {
-        self.stage(sources.len(), |inner| inner.set_picture_sources(sources))
+        self.stage(sources.len(), |inner| {
+            let frames = sources
+                .iter()
+                .map(|&(target, data)| (target, data, None))
+                .collect::<Vec<_>>();
+            inner.set_picture_sources(&frames)
+        })
+    }
+
+    /// Replace pictures and optionally rename their frames in the same edit.
+    /// The storage and retention rules of [`Self::set_picture_sources`] apply.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::set_picture_sources`]. Names must be valid shape labels.
+    pub fn set_picture_frames(
+        &mut self,
+        sources: &[(crate::text_edit::Target, &[u8], Option<&str>)],
+    ) -> Result<()> {
+        self.stage(sources.len(), |edit| edit.set_picture_sources(sources))
     }
 
     /// Set the explicit proofing language of a shape's UTF-16 range.

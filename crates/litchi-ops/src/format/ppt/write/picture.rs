@@ -41,10 +41,35 @@ pub(super) fn stage(
     if let Some((_, src)) = pictures.peek() {
         let data = read(src, limits.max_staged_bytes())?;
         let sources = pictures
-            .map(|(target, _)| (target, data.as_slice()))
+            .map(|(target, _)| (target, data.as_slice(), None))
             .collect::<Vec<_>>();
-        edit.set_picture_sources(&sources)
+        edit.set_picture_frames(&sources)
             .map_err(native_edit_error)?;
     }
     Ok(())
+}
+
+// Warning mode removes the spelling in the original assignment.
+pub(super) fn source_key(error: Error, props: &crate::Props<'_>) -> Error {
+    if error.property_wire() == Some("src")
+        && props
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case("path"))
+    {
+        error.with_property_wire("path")
+    } else {
+        error
+    }
+}
+
+/// Unsupported frames are rejected before trying to open a local path.
+pub(super) fn check_frame(node: &super::Node<'_>, props: &crate::Props<'_>) -> Result<()> {
+    if node.native_shape_target().is_some()
+        && node.shape().and_then(|s| s.as_picture()).is_some_and(|p| {
+            p.frame_kind() == litchi_ppt::shapes::PictureFrameKind::Picture && p.blip_id().is_some()
+        })
+    {
+        return Ok(());
+    }
+    Err(source_key(Error::new(Code::UnsupportedProperty, "PPT source replacement requires a top-level embedded picture. OLE and media previews have separate owners").with_property_wire("src").with_format(FileFormat::Ppt),props))
 }
