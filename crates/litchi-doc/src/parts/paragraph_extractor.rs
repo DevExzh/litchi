@@ -26,7 +26,7 @@ use super::text::CpOffsets;
 use crate::cp_range::CpRange;
 mod cascade;
 #[cfg(test)]
-use cascade::cascade_character_properties;
+pub(crate) use cascade::cascade_character_properties;
 pub(crate) use cascade::cascade_character_properties_with_table;
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, OnceLock};
