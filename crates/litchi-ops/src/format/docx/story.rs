@@ -58,7 +58,7 @@ impl Docx {
         WorkEdit::from(self.eager_editor(editor)?)
     }
 
-    /// `add` of a paragraph under a story, or of a run under a story
+    /// `add` of a paragraph or table under a story, or of a run under a story
     /// paragraph; `Err(editor)` hands the editor back for any other parent.
     pub(super) fn try_add_story(
         &self,
@@ -69,39 +69,10 @@ impl Docx {
         let kind = node.kind_name();
         let paragraph = kind.eq_ignore_ascii_case("p") || kind.eq_ignore_ascii_case("paragraph");
         let run = kind.eq_ignore_ascii_case("r") || kind.eq_ignore_ascii_case("run");
-        if is_story(parent.element_kind())
-            && (kind.eq_ignore_ascii_case("tbl") || kind.eq_ignore_ascii_case("table"))
-        {
-            let key = story_key(parent)?;
-            let anchor = self.story_anchor(parent, node.placement())?;
-            let mut layout = litchi_docx::properties::TablePropertyUpdate::default();
-            let (table, borders) = super::nested::new_table(node.props(), &mut layout)?;
-            let mut edit = self.story_edit(editor)?;
-            let WorkEdit::Eager(eager) = &mut edit else {
-                return Err(error(
-                    Code::InternalError,
-                    "a story edit needs the package editor",
-                ));
-            };
-            let position = eager.edit_story(target(&key), |story| -> Result<Position> {
-                let body = ElementPath::body();
-                let raw = story.insert_table_at(&body, anchor, &table)?;
-                let path = body.child(ElementStep::Table(raw));
-                if layout != Default::default() {
-                    story.set_table_properties_at(&path, &layout)?;
-                }
-                if let Some(borders) = borders {
-                    story.format_table_at(&path, |t| t.borders = Some(borders))?;
-                }
-                Ok(raw)
-            })?;
-            return Ok(Ok((
-                edit.commit(self)?,
-                path_with(parent, Some((Kind::Table, position))),
-            )));
-        }
-        if paragraph && is_story(parent.element_kind()) {
-            return self.add_story_paragraph(editor, parent, node).map(Ok);
+        let table = kind.eq_ignore_ascii_case("tbl") || kind.eq_ignore_ascii_case("table");
+        if (paragraph || table) && is_story(parent.element_kind()) {
+            let kind = if table { Kind::Table } else { Kind::Paragraph };
+            return self.add_story_block(editor, parent, node, kind).map(Ok);
         }
         // Fields and bookmarks in a story paragraph take the mark route.
         if run
@@ -121,14 +92,17 @@ impl Docx {
         Ok(Err(editor))
     }
 
-    fn add_story_paragraph(
+    fn add_story_block(
         &self,
         editor: DocxEditor,
         parent: &Node<'_>,
         node: &NewNode<'_>,
+        kind: Kind,
     ) -> Result<(Commit, Path<'static>)> {
         let key = story_key(parent)?;
-        let paragraph = super::structure::new_paragraph(node.props())?;
+        let paragraph = (kind == Kind::Paragraph)
+            .then(|| super::structure::new_paragraph(node.props()))
+            .transpose()?;
         let anchor = self.story_anchor(parent, node.placement())?;
         let mut edit = self.story_edit(editor)?;
         let WorkEdit::Eager(eager) = &mut edit else {
@@ -138,10 +112,26 @@ impl Docx {
             ));
         };
         let position = eager.edit_story(target(&key), |story| -> Result<Position> {
-            Ok(story.insert_paragraph_at(&ElementPath::new(Vec::new()), anchor, &paragraph)?)
+            let body = ElementPath::body();
+            if let Some(paragraph) = paragraph {
+                return Ok(story.insert_paragraph_at(&body, anchor, &paragraph)?);
+            }
+            let mut layout = litchi_docx::properties::TablePropertyUpdate::default();
+            let (table, borders) = super::nested::new_table(node.props(), &mut layout)?;
+            let raw = story.insert_table_at(&body, anchor, &table)?;
+            let path = body.child(ElementStep::Table(raw));
+            if layout != Default::default() {
+                story.set_table_properties_at(&path, &layout)?;
+            }
+            if let Some(borders) = borders {
+                let change: &mut dyn FnMut(&mut litchi_docx::properties::Table) =
+                    &mut |t| t.borders = Some(borders);
+                story.format_table_at(&path, change)?;
+            }
+            Ok(raw)
         })?;
         let commit = edit.commit(self)?;
-        Ok((commit, path_with(parent, Some((Kind::Paragraph, position)))))
+        Ok((commit, path_with(parent, Some((kind, position)))))
     }
 
     /// Where a new story paragraph goes among the story's blocks.

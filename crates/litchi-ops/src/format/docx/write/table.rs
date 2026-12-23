@@ -48,6 +48,12 @@ pub(super) fn format_story(
     use super::{Operation, Setter, TargetKind};
     if let Some(update) = super::table_layout(assignments, kind == TargetKind::Cell)? {
         story.set_table_properties_at(path, &update)?;
+        if assignments
+            .iter()
+            .all(|a| matches!(a.setter(), Setter::TableLayout(_)))
+        {
+            return Ok(());
+        }
     }
     let mut result = Ok(());
     let mut apply =
@@ -64,20 +70,16 @@ pub(super) fn format_story(
         };
     match kind {
         TargetKind::Row => {
-            story.format_row_at(path, |row| apply(&mut |s, v| s.apply_row(row, v)))?;
+            let change: &mut dyn FnMut(&mut litchi_docx::properties::Row) =
+                &mut |row| apply(&mut |s, v| s.apply_row(row, v));
+            story.format_row_at(path, change)?;
         },
-        TargetKind::Table
-            if !assignments
-                .iter()
-                .any(|a| matches!(a.setter(), Setter::TableLayout(_))) =>
-        {
-            story.format_table_at(path, |t| apply(&mut |s, v| s.apply_table(t, v)))?;
+        TargetKind::Table => {
+            let change: &mut dyn FnMut(&mut litchi_docx::properties::Table) =
+                &mut |t| apply(&mut |s, v| s.apply_table(t, v));
+            story.format_table_at(path, change)?;
         },
-        TargetKind::Cell
-            if assignments
-                .iter()
-                .any(|a| !matches!(a.setter(), Setter::TableLayout(_))) =>
-        {
+        TargetKind::Cell => {
             story.format_cell_at(path, &mut |c| apply(&mut |s, v| s.apply_cell(c, v)))?;
         },
         _ => {},

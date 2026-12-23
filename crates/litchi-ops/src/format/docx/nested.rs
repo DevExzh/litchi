@@ -76,9 +76,10 @@ impl Docx {
                 }
                 // `border.*`: the new table's borders.
                 if let Some(borders) = borders {
-                    edit.format_table_at(&container.child(ElementStep::Table(raw)), |table| {
-                        table.borders = Some(borders)
-                    })?;
+                    edit.format_table_at(
+                        &container.child(ElementStep::Table(raw)),
+                        &mut |table| table.borders = Some(borders),
+                    )?;
                 }
                 let commit = edit.commit(self)?;
                 let ordinal = visible_child(self, commit.file(), parent, Kind::Table, raw)?;

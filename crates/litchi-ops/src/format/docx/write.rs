@@ -974,18 +974,12 @@ impl WorkEdit {
                 }
             };
         let result = match target.kind {
-            TargetKind::Table => both!(self, |edit| edit
-                .format_table_at(path, |table| {
-                    stage(&mut |setter, value| setter.apply_table(table, value));
-                })
-                .map(|_| ())
-                .map_err(Error::from)),
-            _ => both!(self, |edit| edit
-                .format_row_at(path, |row| {
-                    stage(&mut |setter, value| setter.apply_row(row, value));
-                })
-                .map(|_| ())
-                .map_err(Error::from)),
+            TargetKind::Table => self.format_table_at(path, &mut |table| {
+                stage(&mut |setter, value| setter.apply_table(table, value));
+            }),
+            _ => self.format_row_at(path, &mut |row| {
+                stage(&mut |setter, value| setter.apply_row(row, value));
+            }),
         };
         // A refused value wins over what the staged change then did.
         failure.map_or(result, Err)
@@ -1098,22 +1092,11 @@ impl WorkEdit {
                         })
                         .map(|_| ())
                         .map_err(Error::from))?,
-                    TargetKind::Table => both!(self, |edit| edit
-                        .format_table_at(path, |table| {
-                            if let Err(error) = setter.apply_table(table, value) {
-                                failure = Some(error);
-                            }
-                        })
-                        .map(|_| ())
-                        .map_err(Error::from))?,
-                    TargetKind::Row => both!(self, |edit| edit
-                        .format_row_at(path, |row| {
-                            if let Err(error) = setter.apply_row(row, value) {
-                                failure = Some(error);
-                            }
-                        })
-                        .map(|_| ())
-                        .map_err(Error::from))?,
+                    TargetKind::Table => self.format_table_at(path, &mut |t| {
+                        failure = setter.apply_table(t, value).err()
+                    })?,
+                    TargetKind::Row => self
+                        .format_row_at(path, &mut |r| failure = setter.apply_row(r, value).err())?,
                     TargetKind::Hyperlink | TargetKind::Cell => {
                         return Err(Error::new(
                             Code::UnsupportedProperty,
@@ -1399,10 +1382,21 @@ impl WorkEdit {
     pub(super) fn format_table_at(
         &mut self,
         path: &litchi_docx::document::ElementPath,
-        change: impl FnOnce(&mut litchi_docx::properties::Table),
+        change: &mut dyn FnMut(&mut litchi_docx::properties::Table),
     ) -> Result<()> {
         both!(self, |edit| edit
             .format_table_at(path, change)
+            .map(|_| ())
+            .map_err(Error::from))
+    }
+
+    fn format_row_at(
+        &mut self,
+        path: &litchi_docx::document::ElementPath,
+        change: &mut dyn FnMut(&mut litchi_docx::properties::Row),
+    ) -> Result<()> {
+        both!(self, |edit| edit
+            .format_row_at(path, change)
             .map(|_| ())
             .map_err(Error::from))
     }
@@ -1428,8 +1422,7 @@ impl WorkEdit {
         let raw = both!(&mut *self, |edit| edit.insert_row_at(table, at, cells, &[]))?;
         if props != Default::default() {
             let path = table.child(litchi_docx::document::ElementStep::Row(raw));
-            let seed = |row: &mut litchi_docx::properties::Row| *row = props;
-            both!(self, |edit| edit.format_row_at(&path, seed).map(|_| ()))?;
+            self.format_row_at(&path, &mut |row| row.clone_from(&props))?;
         }
         Ok(raw)
     }
