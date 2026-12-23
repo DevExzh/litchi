@@ -52,10 +52,17 @@ pub(crate) static ALIASES: &[PropAlias] = &[
     },
 ];
 
+// Alias, property and line-style lookups share the same comparison. Keep
+// it out of the loops so short static tables do not expand per spelling.
+#[inline(never)]
+pub(super) fn named(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
 pub(super) fn canonical(key: &str) -> &str {
     ALIASES
         .iter()
-        .find(|a| key.eq_ignore_ascii_case(a.alias))
+        .find(|a| named(key, a.alias))
         .map_or(key, |a| a.name)
 }
 

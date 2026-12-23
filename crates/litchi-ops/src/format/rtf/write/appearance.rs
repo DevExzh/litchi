@@ -8,16 +8,18 @@ use super::{
 use crate::{Code, Error, Props, Result};
 use litchi_rtf::edit::ParagraphAppearance;
 
+fn field(key: &str) -> Option<(usize, &'static crate::node::spec::PropSpec)> {
+    let name = super::super::paragraph::canonical(key);
+    spec::PARAGRAPH_PROPS
+        .iter()
+        .enumerate()
+        .find(|(_, p)| super::super::paragraph::named(name, p.name))
+}
+
 pub(super) fn requested(props: &Props<'_>) -> bool {
-    props.iter().any(|(k, _)| {
-        let k = super::super::paragraph::canonical(k.as_str());
-        k.eq_ignore_ascii_case("style")
-            || spec::PARAGRAPH_PROPS
-                .get(19..=30)
-                .unwrap_or_default()
-                .iter()
-                .any(|p| k.eq_ignore_ascii_case(p.name))
-    })
+    props
+        .iter()
+        .any(|(k, _)| matches!(field(k.as_str()), Some((10 | 19..=30, _))))
 }
 
 fn invalid() -> Error {
@@ -49,12 +51,7 @@ pub(super) fn parse(
     }
     let mut seen = 0u64;
     for (key, value) in props.iter() {
-        let key = super::super::paragraph::canonical(key.as_str());
-        let Some((index, field)) = spec::PARAGRAPH_PROPS
-            .iter()
-            .enumerate()
-            .find(|(_, p)| key.eq_ignore_ascii_case(p.name))
-        else {
+        let Some((index, field)) = field(key.as_str()) else {
             return Err(invalid());
         };
         let bit = 1u64 << index;

@@ -59,7 +59,7 @@ pub(in crate::format::rtf) fn border(
     let mut b = Border::new(
         LINES
             .iter()
-            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .find(|(key, _)| super::super::paragraph::named(key, name))
             .ok_or_else(invalid)?
             .1,
     );
