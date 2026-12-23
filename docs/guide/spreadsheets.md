@@ -72,9 +72,10 @@ with `none`, `false` or an empty value.
 
 On a single row or column, set `outline` to a level from 0 through 7 and
 read it back as `outlineLevel`. Adjacent lines at the same level form a
-group. Set `collapsed` on a member to control the innermost group, or on
-the ungrouped summary line immediately after the group. Use `hidden` for
-the line's own visibility.
+group. Set `collapsed` on a group member or on the summary row below
+the group or column to its right. A summary controls the innermost
+group that ends immediately before it, even inside a larger group.
+Use `hidden` for the line's own visibility.
 
 To group whole ranges, set `rowGroups` or `colGroups` on the sheet. List
 outer groups before their children and add `!` after a collapsed group.

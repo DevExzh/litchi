@@ -18,7 +18,7 @@ pub struct Bands {
 
 impl Bands {
     /// Set the level of a line or the display of its innermost group.
-    /// An ungrouped summary line controls the group immediately before it.
+    /// A summary line controls the innermost group ending just before it.
     ///
     /// # Errors
     /// Returns an error for an invalid position, depth or missing summary group.
@@ -28,19 +28,8 @@ impl Bands {
         }
         let current = self.groups.iter().filter(|(r, _)| r.contains(&at)).count();
         let depth = level.map_or(current, |n| n as usize);
-        if depth == 0
-            && let Some(flag) = collapsed
-        {
-            if current == 0 {
-                let Some(group) = self.groups.iter_mut().find(|g| g.0.end == at) else {
-                    return invalid("no group ends at this summary line");
-                };
-                group.1 = flag;
-                return Ok(());
-            }
-            if flag {
-                return invalid("a removed group cannot be collapsed");
-            }
+        if depth == 0 && current != 0 && collapsed == Some(true) {
+            return invalid("a removed group cannot be collapsed");
         }
         if depth < current {
             let mut n = 0;
@@ -87,7 +76,8 @@ impl Bands {
                     (Some(l), Some(r)) if l < r => {
                         let (other, flag) = self.groups.remove(r);
                         self.groups[l].0.end = other.end;
-                        self.groups[l].1 |= flag;
+                        // The summary on the right survives the join.
+                        self.groups[l].1 = flag;
                         l
                     },
                     (Some(_), Some(_)) => return invalid("unordered outline groups"),
@@ -107,10 +97,19 @@ impl Bands {
                 }
             };
             parent = self.groups[i].0.clone();
-            if d + 1 == depth
-                && let Some(flag) = collapsed
+        }
+        if let Some(flag) = collapsed {
+            // In document order the last matching group is the deepest
+            // subtotal ending here, or the group containing the line.
+            if let Some(group) = self
+                .groups
+                .iter_mut()
+                .rev()
+                .find(|(r, _)| r.start <= at && at <= r.end)
             {
-                self.groups[i].1 = flag;
+                group.1 = flag;
+            } else if flag {
+                return invalid("no group ends at this summary line");
             }
         }
         Ok(())

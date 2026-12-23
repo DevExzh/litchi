@@ -58,7 +58,7 @@ fn nested_groups_split_repeats_and_titles_and_replay_after_cells() {
         assert_eq!(prop(book, "/Data/row[7]", "outlineLevel"), None);
         assert_eq!(
             prop(book, "/Data/col[D]", "collapsed").as_deref(),
-            Some("false")
+            Some("true")
         );
     }
     for row in 1..=5 {

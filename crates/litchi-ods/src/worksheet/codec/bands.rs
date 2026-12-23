@@ -117,7 +117,7 @@ impl LayoutIndex {
             .checked_sub(1)?;
         let mut summary = None;
         while groups[i].0.end <= at {
-            if groups[i].0.end == at {
+            if summary.is_none() && groups[i].0.end == at {
                 summary = Some((0, groups[i].1));
             }
             let Some(p) = axis.parents[i] else {
@@ -125,7 +125,7 @@ impl LayoutIndex {
             };
             i = p;
         }
-        let collapsed = groups[i].1;
+        let collapsed = summary.map_or(groups[i].1, |(_, flag)| flag);
         let mut level = 1;
         while let Some(p) = axis.parents[i] {
             level += 1;

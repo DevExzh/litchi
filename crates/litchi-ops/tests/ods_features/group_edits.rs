@@ -368,3 +368,74 @@ fn indented_cell_siblings_keep_their_source_paragraphs() {
     assert_eq!(prop(&updated, "/Data/B1", "value").as_deref(), Some("new"));
     updated.add("/Data", NewNode::wire("row")).must();
 }
+
+#[test]
+fn nested_subtotals_choose_the_innermost_ending_group() {
+    for (key, original, summary, level, expected) in [
+        ("rowGroups", "3:7,4:5", "row[6]", Some("1"), "3:7,4:5!"),
+        ("rowGroups", "3:5,4:5", "row[6]", None, "3:5,4:5!"),
+        (
+            "rowGroups",
+            "3:9,4:7,5:6",
+            "row[7]",
+            Some("2"),
+            "3:9,4:7,5:6!",
+        ),
+        (
+            "rowGroups",
+            "3:9,4:7,5:6",
+            "row[8]",
+            Some("1"),
+            "3:9,4:7!,5:6",
+        ),
+        ("rowGroups", "3:7,4:7,5:7", "row[8]", None, "3:7,4:7,5:7!"),
+        (
+            "colGroups",
+            "C:I,D:G,E:G",
+            "col[H]",
+            Some("1"),
+            "C:I,D:G,E:G!",
+        ),
+        ("colGroups", "C:G,D:G,E:F", "col[H]", None, "C:G,D:G!,E:F"),
+    ] {
+        let file = workbook()
+            .set("/Sheet1", props! {Key::wire(key)=>original})
+            .must();
+        let path = format!("/Sheet1/{summary}");
+        let changed = file
+            .set(path.as_str(), props! {Key::wire("collapsed")=>true})
+            .must();
+        assert_eq!(prop(&changed, "/Sheet1", key).as_deref(), Some(expected));
+        assert_eq!(prop(&changed, &path, "outlineLevel").as_deref(), level);
+        assert_eq!(prop(&changed, &path, "collapsed").as_deref(), Some("true"));
+        let reset = changed
+            .set(path.as_str(), props! {Key::wire("collapsed")=>false})
+            .must();
+        assert_eq!(prop(&reset, "/Sheet1", key).as_deref(), Some(original));
+    }
+}
+
+#[test]
+fn clearing_plain_lines_is_a_noop_and_joining_keeps_the_right_summary() {
+    let file = workbook();
+    for props in [
+        props! {Key::wire("outline")=>0,Key::wire("collapsed")=>false},
+        props! {Key::wire("collapsed")=>false,Key::wire("outline")=>0},
+    ] {
+        assert_eq!(
+            file.set("/Sheet1/row[2]", props).must().to_bytes().must(),
+            file.to_bytes().must()
+        );
+    }
+    for (groups, expected) in [("3:6!,8:9", "3:9"), ("3:6,8:9!", "3:9!")] {
+        let joined = file
+            .set("/Sheet1", props! {Key::wire("rowGroups")=>groups})
+            .must()
+            .set("/Sheet1/row[7]", props! {Key::wire("outline")=>1})
+            .must();
+        assert_eq!(
+            prop(&joined, "/Sheet1", "rowGroups").as_deref(),
+            Some(expected)
+        );
+    }
+}
