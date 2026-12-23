@@ -13,7 +13,7 @@ pub(super) enum Family {
 
 // The ordinal breaks ties in document order for duplicate names.
 #[inline(never)]
-fn sort_names(names: &mut [(Box<str>, u32)]) {
+pub(super) fn sort_names(names: &mut [(Box<str>, u32)]) {
     names.sort_unstable();
 }
 

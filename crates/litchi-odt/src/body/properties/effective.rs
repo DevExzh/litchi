@@ -103,6 +103,18 @@ impl<'a> Style<'a> {
         }
     }
 
+    /// Whether a paragraph has any layout values beyond the basic spacing,
+    /// character style and pagination properties.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_paragraph_layout(self) -> bool {
+        let v = self.effective();
+        v.tabs.is_some()
+            || !v.paragraph.edges.is_empty()
+            || v.paragraph.fields[9].is_some()
+            || v.paragraph.fields[10].is_some()
+    }
+
     /// Whether this style or an ancestor declares a tab collection.
     #[must_use]
     pub fn has_tab_stops(self) -> bool {

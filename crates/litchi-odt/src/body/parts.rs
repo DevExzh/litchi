@@ -154,6 +154,7 @@ struct ColumnData {
 pub struct Parts {
     style_prefixes: Prefixes,
     lists: Vec<ListData>,
+    list_names: std::sync::OnceLock<Vec<(Box<str>, u32)>>,
     masters: Vec<MasterData>,
     regions: Vec<RegionData>,
     tocs: Vec<TocData>,
@@ -770,14 +771,29 @@ impl<'a> PartsView<'a> {
     /// order of a list in `content.xml`).
     #[must_use]
     pub fn list_style(self, name: &str) -> Option<ListStyle<'a>> {
-        let mut found = None;
-        for style in self.list_styles() {
-            if style.name().as_deref() == Some(name) {
-                if style.part() == StylePart::Automatic {
-                    return Some(style);
+        let names = self.parts.list_names.get_or_init(|| {
+            let mut names = Vec::with_capacity(self.parts.lists.len());
+            for style in self.list_styles() {
+                if let Some(key) = style.name() {
+                    names.push((key.into_owned().into_boxed_str(), style.index as u32));
                 }
-                found.get_or_insert(style);
             }
+            super::names::sort_names(&mut names);
+            names
+        });
+        let mut found = None;
+        for (key, index) in super::named(names, name) {
+            if key.as_ref() != name {
+                break;
+            }
+            let style = ListStyle {
+                view: self,
+                index: *index as usize,
+            };
+            if style.part() == StylePart::Automatic {
+                return Some(style);
+            }
+            found.get_or_insert(style);
         }
         found
     }
