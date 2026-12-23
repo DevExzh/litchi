@@ -4,10 +4,12 @@
 //! address into that index and its canonical path steps. Text, previews
 //! and property values are read from the indexed producer markup on demand.
 
+mod text;
 use crate::vocab::ElementKind;
 use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
+use text::{Shared, character, paragraph_style};
 
 use litchi_core::{FileFormat, Position};
 use litchi_odp::scene::{
@@ -540,9 +542,9 @@ pub(crate) struct Props<'a> {
     kind: Kind,
     values: PropValues<'a>,
     /// The character properties a story's runs share, resolved once on the
-    /// first such read, in `CHARACTER_KEYS` order. Boxed: most nodes never
+    /// first such read, in `shared_keys` order. Boxed: most nodes never
     /// read it, and the projection stays small.
-    shared: std::cell::OnceCell<Box<[Option<Value<'static>>; CHARACTER_KEYS.len()]>>,
+    shared: std::cell::OnceCell<Box<Shared>>,
 }
 
 enum PropValues<'a> {
@@ -568,11 +570,12 @@ enum PropValues<'a> {
     /// resolves to.
     Paragraph(
         &'a litchi_odp::scene::Paragraph,
-        litchi_odp::scene::TextProperties,
+        &'a Odp,
+        Box<litchi_odp::scene::TextProperties>,
     ),
     Run(
         &'a litchi_odp::scene::Run,
-        litchi_odp::scene::TextProperties,
+        Box<litchi_odp::scene::TextProperties>,
     ),
     Cell(
         &'a litchi_odp::scene::Cell,
@@ -668,11 +671,12 @@ impl<'a> Props<'a> {
                 .story(story)
                 .and_then(|story| story.paragraphs().get(*index))
                 .map_or(Ok::<_, crate::Error>(PropValues::None), |paragraph| {
-                    let resolved = node
-                        .file
-                        .automatic_styles()?
-                        .resolve_paragraph(node.file.common_styles()?, paragraph);
-                    Ok(PropValues::Paragraph(paragraph, resolved))
+                    let resolved = paragraph_style(node, paragraph)?;
+                    Ok(PropValues::Paragraph(
+                        paragraph,
+                        node.file,
+                        Box::new(resolved),
+                    ))
                 })?,
             Item::Run(story, paragraph, index) => scene
                 .story(story)
@@ -685,9 +689,9 @@ impl<'a> Props<'a> {
                         // its paragraph.
                         let styles = node.file.automatic_styles()?;
                         let common = node.file.common_styles()?;
-                        let mut resolved = styles.resolve_run(common, run);
-                        resolved.inherit(&styles.resolve_paragraph(common, paragraph));
-                        Ok(PropValues::Run(run, resolved))
+                        let resolved =
+                            styles.resolve_run_in(common, run, &paragraph_style(node, paragraph)?);
+                        Ok(PropValues::Run(run, Box::new(resolved)))
                     },
                 )?,
             Item::Cell(object, row, cell) => scene
@@ -792,6 +796,15 @@ impl<'a> Props<'a> {
                     && index >= super::spec::SHAPE_BASE.len() =>
             {
                 let attr = super::graphic::SHAPE[index - super::spec::SHAPE_BASE.len()].0;
+                if attr == litchi_odf_common::drawing::GraphicAttribute::WritingMode {
+                    let vertical = file.scene().ok()?.vertical_text(
+                        file.content_xml().ok()?,
+                        object,
+                        file.automatic_styles().ok()?,
+                        file.common_styles().ok()?,
+                    )?;
+                    return Some(Value::Token(if vertical { "eaVert" } else { "horizontal" }));
+                }
                 let style = graphic.get_or_init(|| {
                     object.style_name()?;
                     file.scene().ok()?.graphic_properties(
@@ -876,12 +889,14 @@ impl<'a> Props<'a> {
             },
             PropValues::Object(object, story, file, _) => match object_value(object, key) {
                 Some(value) => Some(value),
-                None if CHARACTER_KEYS.contains(&key) => self.shared(file, (*story)?, key),
-                None => None,
+                None => self.shared(file, (*story)?.paragraphs(), key),
             },
-            PropValues::Paragraph(paragraph, properties) => match key {
+            PropValues::Paragraph(paragraph, file, properties) => match key {
                 "style" => text(paragraph.style_name()),
                 "level" => Some(Value::Int(i64::from(paragraph.level()))),
+                key if key == "lang" || CHARACTER_KEYS.contains(&key) => {
+                    self.shared(file, std::slice::from_ref(*paragraph), key)
+                },
                 key => character(properties, key).map(Value::into_owned),
             },
             PropValues::Run(run, properties) => match key {
@@ -903,11 +918,11 @@ impl<'a> Props<'a> {
                 {
                     super::table::cell(style.as_ref()?, attr)
                 },
-                key => self.shared(file, cell.story(), key),
+                key => self.shared(file, cell.story().paragraphs(), key),
             },
             PropValues::Notes(notes, story, file) => match key {
                 "text" => owned(notes.clone()),
-                key => self.shared(file, (*story)?, key),
+                key => self.shared(file, (*story)?.paragraphs(), key),
             },
             PropValues::Comment(info) => match key {
                 "text" => Some(Value::Text(Cow::Owned(annotation_text(info)))),
@@ -1117,91 +1132,5 @@ fn count(value: usize) -> Value<'static> {
 impl fmt::Debug for Props<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("Props { .. }")
-    }
-}
-
-impl Props<'_> {
-    /// The character property `key` every run of `story` shares.
-    pub(super) fn shared(&self, file: &Odp, story: &Story, key: &str) -> Option<Value<'static>> {
-        let index = CHARACTER_KEYS
-            .iter()
-            .position(|candidate| *candidate == key)?;
-        self.shared
-            .get_or_init(|| Box::new(shared_characters(file, story)))[index]
-            .clone()
-    }
-}
-
-/// The character properties every run of `story` shares, in
-/// `CHARACTER_KEYS` order: each run's style chain over its paragraph's; a
-/// paragraph without runs counts by its own. A property is `None` when the
-/// runs differ or none sets it.
-fn shared_characters(file: &Odp, story: &Story) -> [Option<Value<'static>>; CHARACTER_KEYS.len()] {
-    let (Ok(styles), Ok(common)) = (file.automatic_styles(), file.common_styles()) else {
-        return Default::default();
-    };
-    let mut shared: [Option<Value<'static>>; CHARACTER_KEYS.len()] = Default::default();
-    let mut agreed = [true; CHARACTER_KEYS.len()];
-    let mut seen = false;
-    let mut each = |properties: &litchi_odp::scene::TextProperties| {
-        for (index, key) in CHARACTER_KEYS.iter().enumerate() {
-            if !agreed[index] {
-                continue;
-            }
-            let value = character(properties, key).map(Value::into_owned);
-            if seen && value != shared[index] {
-                agreed[index] = false;
-                shared[index] = None;
-            } else {
-                shared[index] = value;
-            }
-        }
-        seen = true;
-    };
-    for paragraph in story.paragraphs() {
-        let base = styles.resolve_paragraph(common, paragraph);
-        if paragraph.runs().is_empty() {
-            each(&base);
-            continue;
-        }
-        for run in paragraph.runs() {
-            let mut resolved = styles.resolve_run(common, run);
-            resolved.inherit(&base);
-            each(&resolved);
-        }
-    }
-    shared
-}
-
-/// A character property a node's style chain resolves to.
-fn character<'a>(
-    properties: &'a litchi_odp::scene::TextProperties,
-    key: &str,
-) -> Option<Value<'a>> {
-    match key {
-        "align" => properties.align().map(|v| Value::Token(v.as_str())),
-        "strike" => properties.strike().map(|v| Value::Token(v.as_str())),
-        "bold" => properties.bold().map(Value::Bool),
-        "italic" => properties.italic().map(Value::Bool),
-        "underline" => properties.underline().map(Value::Bool),
-        "size" => {
-            let raw = properties.size()?.to_string();
-            Length::parse_in(&raw, crate::value::LengthContext::FontSize)
-                .or_else(|_| Length::parse(&raw))
-                .ok()
-                .map(Value::Length)
-        },
-        "color" => {
-            let color = properties.color()?;
-            Some(Value::Color(crate::value::Color::rgb(
-                color.red(),
-                color.green(),
-                color.blue(),
-            )))
-        },
-        "font" => properties
-            .font()
-            .map(|font| Value::Text(Cow::Borrowed(font))),
-        _ => None,
     }
 }
