@@ -75,6 +75,7 @@ pub(crate) struct Commit {
 enum Target {
     Workbook,
     Sheet(u32),
+    Run(u32, (u32, u32), usize),
     Cell {
         sheet: u32,
         row: u32,
@@ -131,6 +132,7 @@ impl Target {
                 sheet,
                 rect: merge.rect,
             },
+            Item::Run { at, index, .. } => Self::Run(sheet, *at, *index),
             Item::Feature(_) => Self::Feature(sheet),
         }
     }
@@ -139,6 +141,7 @@ impl Target {
         match self {
             Self::Workbook => Kind::Workbook,
             Self::Sheet(_) => Kind::Sheet,
+            Self::Run(..) => Kind::Run,
             Self::Cell { .. } => Kind::Cell,
             Self::Range { .. } => Kind::Range,
             Self::Row { .. } => Kind::Row,
@@ -455,7 +458,7 @@ pub(super) fn finish(
 }
 
 /// The exact no-op commit of this snapshot.
-fn no_op(file: &Ods, limits: &SemanticLimits) -> Result<Commit> {
+pub(super) fn no_op(file: &Ods, limits: &SemanticLimits) -> Result<Commit> {
     finish(file, file.leaf_edit()?, 0, limits)
 }
 
@@ -471,6 +474,15 @@ fn set_targets(
         return no_op(file, limits);
     };
     match first.element() {
+        Kind::Run => {
+            let [Target::Run(sheet, at, index)] = targets else {
+                return Err(refusal(
+                    Code::UnsupportedCapability,
+                    "set one ODS run at a time",
+                ));
+            };
+            super::runs::set(file, *sheet, *at, *index, props, limits)
+        },
         Kind::Workbook => super::settings::set(file, props, limits),
         Kind::Cell | Kind::Range => set_cells(file, targets, props, limits, Operation::Set),
         Kind::Sheet | Kind::Row | Kind::Column => set_sheet(file, targets, props, limits),
@@ -1003,6 +1015,16 @@ fn remove_cells(file: &Ods, targets: &[Target], limits: &SemanticLimits) -> Resu
             let Some(existing) = data.cell(row as usize, column as usize) else {
                 continue;
             };
+            if matches!(targets, [Target::Cell { .. }])
+                && file
+                    .runs(sheet, (row, column))
+                    .is_ok_and(|runs| !runs.is_empty())
+            {
+                let mut edit = file.leaf_edit()?;
+                edit.remove_rich_cell(&data.name, (row, column))
+                    .map_err(|e| odf_leaf(e, Code::UnsupportedCapability))?;
+                return finish(file, edit, 1, limits);
+            }
             let mut cell = existing.clone();
             cell.repeat = NonZeroUsize::MIN;
             clear_content(&mut cell);
@@ -1079,6 +1101,12 @@ fn add(
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
     let kind = node.kind_name();
+    if kind.eq_ignore_ascii_case("run") || kind.eq_ignore_ascii_case("r") {
+        let Target::Cell { sheet, row, column } = parent else {
+            return Err(refusal(Code::UnsupportedType, "add a run under one cell"));
+        };
+        return super::runs::add(file, sheet, (row, column), node, limits);
+    }
     if let Some((feature, implied)) = super::feature_write::feature_kind(kind, node.props()) {
         let parent = match parent {
             Target::Sheet(sheet) => super::feature_write::Parent {
