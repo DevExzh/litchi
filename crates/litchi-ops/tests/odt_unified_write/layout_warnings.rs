@@ -151,3 +151,53 @@ fn a_numbered_paragraph_with_extra_markup_keeps_it_in_warning_mode() {
     assert!(xml.contains("xml:id=\"keep\"") && xml.contains("<text:number>9</text:number>"));
     assert_eq!(prop(edit.file(), P, "shading").as_deref(), Some("#112233"));
 }
+
+/// A second collection beside one under another prefix would be invalid.
+#[test]
+fn tab_stops_under_an_alternate_prefix_are_kept_and_named() {
+    const STYLE: &str = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
+    let style = |name: &str| {
+        format!(
+            r#"<style:style style:name="{name}" style:family="paragraph"><style:paragraph-properties><q:tab-stops xmlns:q="{STYLE}"><q:tab-stop q:position="2cm"/></q:tab-stops></style:paragraph-properties></style:style>"#
+        )
+    };
+    let source = document(
+        &style("Named"),
+        r#"<text:p text:style-name="P1">one</text:p>"#,
+    );
+    let xml = String::from_utf8(source.to_bytes().unwrap()).unwrap();
+    let named = xml.replace(
+        "<office:automatic-styles/>",
+        &format!(
+            "<office:automatic-styles>{}</office:automatic-styles>",
+            style("P1")
+        ),
+    );
+    let source = litchi_ops::open_bytes(named.into_bytes()).unwrap();
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for (path, key) in [(P, "tabs"), (P, "TabStops"), ("/styles/Named", "tabs")] {
+        let item = set(path, &[(key, "720")]);
+        let error = source.apply(&item).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty, "{path} {key}");
+        assert_eq!(error.property_wire(), Some(key));
+        let edit = source.apply_with(&item, &warn).unwrap();
+        assert_eq!(edit.value().warnings[0].property_wire(), Some(key));
+        assert_eq!(
+            prop(edit.file(), path, "shading").as_deref(),
+            Some("#112233")
+        );
+        let after = String::from_utf8(edit.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            after.matches("tab-stops xmlns:q").count(),
+            if path == P { 3 } else { 2 },
+            "{path}"
+        );
+        assert!(!after.contains("<style:tab-stops"), "{path}");
+    }
+    let dump = source.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|warning| warning.to_string().contains("tabs"))
+    );
+}

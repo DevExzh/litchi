@@ -23,7 +23,7 @@ impl Resolved {
         if let Some((tag, p)) = style.property_tag(data.paragraph.as_ref()) {
             self.has_paragraph = true;
             self.paragraph.overlay(tag, p, super::shared);
-            if style.tab_range().is_ok_and(|r| r.is_some()) {
+            if !matches!(style.tab_range(), Ok(None)) {
                 self.tabs = Some(style.index);
             }
         }

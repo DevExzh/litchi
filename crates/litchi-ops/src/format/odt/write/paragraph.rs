@@ -165,6 +165,13 @@ impl<'a> Assignments<'a> {
             return Ok(true);
         }
         if index == 27 {
+            if !self.replacing
+                && node
+                    .and_then(|n| n.leaf()?.automatic_style())
+                    .is_some_and(litchi_odt::body::Style::has_foreign_tab_stops)
+            {
+                return Err(foreign_tabs(supplied));
+            }
             staged.paragraph_properties.tab_stops = Some(super::tabs::parse(value, supplied)?);
             return Ok(true);
         }
@@ -195,4 +202,13 @@ pub(super) fn has_layout(props: &Props<'_>) -> bool {
                 .iter()
                 .any(|p| p.name.eq_ignore_ascii_case(key))
     })
+}
+
+#[cold]
+pub(super) fn foreign_tabs(supplied: &str) -> super::Error {
+    refusal(
+        Code::UnsupportedProperty,
+        "the style's tab stops use an alternate namespace prefix",
+    )
+    .with_property_wire(supplied)
 }

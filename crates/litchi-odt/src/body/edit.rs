@@ -1887,6 +1887,9 @@ fn clone_style(
         .1
         .tags
         .check(style.data().start as usize, style.data().end as usize)?;
+    if tabs.is_some() {
+        style.tab_range()?;
+    }
     let source = style.xml();
     let offsets = crate::core::private::XmlOffsets::new(source);
     let mut reader = Reader::from_str(source);

@@ -1,6 +1,7 @@
 //! The tab-stop collection belongs to a paragraph style, not the paragraph text.
 use super::{Ns, Result, Splice, Style, direct_children, end_tag, invalid, open_form};
 use crate::body::parts::{TabStop, read_tabs};
+use litchi_core::edit::{Refusal, RefusalKind};
 use std::ops::Range;
 
 impl<'a> Style<'a> {
@@ -19,10 +20,28 @@ impl<'a> Style<'a> {
             .into_iter()
             .find(|(name, _)| p.is(name.as_bytes(), Ns::Style, "paragraph-properties"))
             .ok_or_else(|| invalid("missing paragraph properties"))?;
-        Ok(direct_children(&source[at..start + paragraph.end])?
-            .into_iter()
-            .find(|(name, _)| p.is(name.as_bytes(), Ns::Style, "tab-stops"))
-            .map(|(_, range)| at + range.start..at + range.end))
+        for (name, range) in direct_children(&source[at..start + paragraph.end])? {
+            if p.is(name.as_bytes(), Ns::Style, "tab-stops") {
+                return Ok(Some(at + range.start..at + range.end));
+            }
+            // A second element beside this one would make the file invalid.
+            if name.rsplit(':').next() == Some("tab-stops") {
+                return Err(litchi_odf_common::Error::Refused(Refusal::new(
+                    RefusalKind::UnsupportedOperation,
+                    "odf.style",
+                    "the style's tab stops use an alternate namespace prefix",
+                ))
+                .into());
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether the style declares tab stops that cannot be read or replaced,
+    /// because their element uses an alternate namespace prefix.
+    #[must_use]
+    pub fn has_foreign_tab_stops(self) -> bool {
+        self.tab_range().is_err()
     }
 
     /// Local tab stops. An empty declaration overrides inherited stops.

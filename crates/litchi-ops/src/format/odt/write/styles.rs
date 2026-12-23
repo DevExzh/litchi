@@ -245,7 +245,12 @@ fn update(
                     );
                 },
             },
-            34 => change.paragraph.tab_stops = Some(super::tabs::parse(value, name.as_str())?),
+            34 => {
+                if held.is_some_and(Style::has_foreign_tab_stops) {
+                    return Err(super::paragraph::foreign_tabs(name.as_str()));
+                }
+                change.paragraph.tab_stops = Some(super::tabs::parse(value, name.as_str())?);
+            },
             32 => change.right_to_left = Some(label()? == "rtl"),
             _ => {
                 let slot = match index {
