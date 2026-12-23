@@ -10,10 +10,10 @@ mod cell;
 mod picture;
 #[path = "xlsb_features/source.rs"]
 mod source;
-#[path = "xlsb_features/titles.rs"]
-mod titles;
 #[path = "xlsb_features/table.rs"]
 mod table;
+#[path = "xlsb_features/titles.rs"]
+mod titles;
 
 use litchi_core::FileFormat;
 use litchi_ops::transaction::SemanticLimits;

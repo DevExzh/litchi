@@ -489,7 +489,7 @@ impl Xlsb {
                 )?;
                 let mut cells = base.edit_cell_values_with_options(
                     sheet,
-                    write::NativeCellOptions::new().transfer_limits(native),
+                    xlsb::cell_values::EditOptions::new().transfer_limits(native),
                 )?;
                 let mut changed = false;
                 for (col, c) in (r.first_column..=r.last_column).zip(&table.columns) {
@@ -518,7 +518,7 @@ impl Xlsb {
                         })?;
                 }
                 if changed {
-                    let commit = write::Commit::from_cell_native(
+                    let commit = Commit::from_cell_native(
                         self,
                         cells.commit()?,
                         sheet,
