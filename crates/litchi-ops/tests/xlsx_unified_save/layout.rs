@@ -475,3 +475,116 @@ fn formula_qualifiers_accept_only_reversible_case_changes() {
         }
     }
 }
+
+#[test]
+fn fit_to_page_defaults_are_readable_and_byte_exact() {
+    for setup in [
+        "",
+        r#"<pageSetup paperSize="9"/>"#,
+        r#"<pageSetup fitToWidth="1" fitToHeight="1"/>"#,
+    ] {
+        let xml = format!(
+            r#"<worksheet xmlns="{MAIN}"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetData/>{setup}</worksheet>"#
+        );
+        let bytes = package_with(false, &xml);
+        for eager in [true, false] {
+            let file = open_bytes_owner(bytes.clone(), eager);
+            let fit = Key::wire("fitToPage");
+            let orientation = Key::wire("orientation");
+            let check = |file: &File| {
+                assert!(
+                    file.get(TAB)
+                        .unwrap()
+                        .view()
+                        .format()
+                        .unwrap()
+                        .any(|p| p.key() == "fitToPage" && p.to_string() == "1x1")
+                );
+            };
+            check(&file);
+            let dump = file.dump().unwrap();
+            let skipped = dump
+                .warnings()
+                .iter()
+                .filter(|e| e.message().contains("fitToPage"))
+                .count();
+            assert_eq!(skipped, usize::from(!setup.contains("fitToWidth")));
+            let same = file.set(TAB, props! {fit.clone() => "1x1"}).unwrap();
+            let same = same.set(TAB, props! {fit.clone() => "1x1"}).unwrap();
+            assert_eq!(same.to_bytes().unwrap(), bytes);
+            for props in [
+                props! {fit.clone() => "1x1", orientation.clone() => "landscape"},
+                props! {orientation.clone() => "landscape", fit.clone() => "1x1"},
+            ] {
+                let changed = file.set(TAB, props).unwrap();
+                check(&changed);
+                assert!(text(&changed.to_bytes().unwrap(), GRID).contains("landscape"));
+            }
+            assert!(file.set(TAB, props! {fit.clone() => "2x1"}).is_err());
+            assert!(
+                file.set(TAB, props! {fit.clone() => "1x1", fit => "1x1"})
+                    .is_err()
+            );
+        }
+    }
+}
+
+#[test]
+fn fit_to_page_defaults_are_checked_on_every_target() {
+    use litchi_ops::{ElementKind, NewNode};
+
+    let workbook = create(FileFormat::Xlsx)
+        .unwrap()
+        .add(
+            "/",
+            NewNode::new(ElementKind::Sheet).prop(Key::wire("name"), "Other"),
+        )
+        .unwrap()
+        .file;
+    let bytes = modify(&workbook.to_bytes().unwrap(), |parts| {
+        let sheet = parts.get_mut(GRID).unwrap();
+        *sheet = format!(
+            r#"<worksheet xmlns="{MAIN}"><sheetPr><pageSetUpPr fitToPage="true"/></sheetPr><sheetData/></worksheet>"#
+        );
+    });
+    let file = open_bytes_owner(bytes.clone(), false);
+    assert_eq!(file.query("sheet").unwrap().count(), 2);
+    let fit = || props! {Key::wire("fitToPage") => "1x1"};
+    assert_eq!(file.set(TAB, fit()).unwrap().to_bytes().unwrap(), bytes);
+    assert!(file.set("sheet", fit()).is_err());
+    assert!(file.set("/Other", fit()).is_err());
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn read_only_fit_does_not_block_other_print_changes_in_warning_mode() {
+    use litchi_ops::batch::{Options, Unsupported};
+
+    let bytes = blank_with(
+        r#"<sheetData/><pageSetup fitToWidth="1" fitToHeight="1"/>"#,
+        "",
+    );
+    let file = open_bytes_owner(bytes.clone(), false);
+    let options = Options::new().unsupported(Unsupported::Warn);
+    for value in ["1x1", "2x3"] {
+        for reverse in [false, true] {
+            let mut fields =
+                props! {Key::wire("orientation") => "landscape", Key::wire("FiTtoPage") => value};
+            if reverse {
+                fields.reverse();
+            }
+            let mut item = BatchItem::new("set");
+            item.path = Some(TAB.into());
+            item.props = Some(Props::from_props(fields).unwrap());
+            assert!(file.apply(&item).is_err());
+            let changed = file.apply_with(&item, &options).unwrap();
+            let warnings = &changed.value().warnings;
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(warnings[0].code(), Code::UnsupportedProperty);
+            assert_eq!(warnings[0].property_wire(), Some("FiTtoPage"));
+            assert!(text(&changed.file().to_bytes().unwrap(), GRID).contains("landscape"));
+            let undo = changed.patch().inverse().apply(changed.file()).unwrap();
+            assert_eq!(undo.to_bytes().unwrap(), bytes);
+        }
+    }
+}
