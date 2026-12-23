@@ -146,6 +146,18 @@ class Comparison(unittest.TestCase):
         rows = delta.compare("xlsb", schemas, report([element("cell", properties)])).properties
         self.assertEqual(rows[0][4:], ("write-only", "", "-s-", "partial"))
 
+    def test_xlsb_pagebreak_dispatch_uses_each_axis(self) -> None:
+        add = dict(READ, get=False, add=True)
+        schema = self.oc("pagebreak", {"row": add, "col": add}, ["colbreak", "rowbreak"])
+        for rows in (True, False):
+            capability = report([
+                element("colbreak", {"col": add}),
+                element("rowbreak", {"row": dict(add, add=rows)}),
+            ])
+            compared = delta.compare("xlsb", [schema], capability)
+            self.assertEqual(compared.properties[0][7], "supported" if rows else "gap")
+            self.assertEqual(compared.properties[1][7], "supported")
+
     def test_xlsb_uses_spreadsheet_property_aliases_and_raw_policy(self) -> None:
         schemas = self.schemas(self.oc("table", {"showFirstColumn": READ}), self.oc("cell", {"numFmtId": READ}))
         capability = report([element("table", {"firstCol": {"get": True}}), element("cell", {})])

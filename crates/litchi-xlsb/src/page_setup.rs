@@ -174,6 +174,15 @@ pub(crate) fn read_layout(
     if !select {
         return Ok(None);
     }
+    read_with_fit(data, layout, limits, fit_to_page_flag(data, limits)?)
+}
+
+pub(crate) fn read_with_fit(
+    data: &[u8],
+    layout: &SheetLayout,
+    limits: Limits,
+    fit_to_page: Option<bool>,
+) -> Result<Option<ParsedSetup>> {
     let mut setup = None;
     let mut margins = None;
     let mut print_options = None;
@@ -205,7 +214,6 @@ pub(crate) fn read_layout(
             _ => {},
         }
     }
-    let fit_to_page = fit_to_page_flag(data, limits)?;
     if setup.is_none() && margins.is_none() && print_options.is_none() && fit_to_page != Some(true)
     {
         return Ok(None);
@@ -227,7 +235,7 @@ pub(crate) fn read_layout(
     Ok(Some(parsed))
 }
 
-fn fit_to_page_flag(data: &[u8], limits: Limits) -> Result<Option<bool>> {
+pub(crate) fn fit_to_page_flag(data: &[u8], limits: Limits) -> Result<Option<bool>> {
     for record in Records::new(data, limits) {
         let record = record?;
         if record.kind() == kind::WS_PROP {
