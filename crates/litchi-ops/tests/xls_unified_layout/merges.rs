@@ -234,3 +234,30 @@ fn a_companion_value_cannot_be_hidden_by_an_existing_or_new_merge() {
         );
     }
 }
+
+#[test]
+fn new_merges_cannot_cut_tables_or_formula_groups() {
+    for (book, range) in [
+        ("excel-values-formulas-chart", "/sheet[2]/E5:E6"),
+        ("excel-pivot-controls", "/sheet[3]/F9:F10"),
+        ("excel-formula-owners", "/sheet[1]/C7:C8"),
+        ("excel-formula-owners", "/sheet[1]/J4:K4"),
+        ("excel-formula-owners", "/sheet[1]/D103:D104"),
+    ] {
+        let file = litchi_ops::open(format!(
+            "{}/../../test-data/microsoft-office/excel/{book}.xls",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let err = file
+            .set(range, props! {Key::wire("merge")=>true})
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some("merge"), "{range}: {err}");
+        assert!(
+            err.to_string().contains("table or formula group"),
+            "{range}: {err}"
+        );
+        let same = file.set(range, props! {Key::wire("merge")=>false}).unwrap();
+        assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+    }
+}

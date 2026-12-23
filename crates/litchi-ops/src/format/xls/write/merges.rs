@@ -173,7 +173,8 @@ pub(super) fn apply(
         )
     });
     let mut edit = base.feature_edit(budget.max_snapshot_bytes())?;
-    edit.change_merges(sheet, change).map_err(native)?;
+    edit.change_merges(sheet, change)
+        .map_err(|e| native(e).with_property_wire("merge"))?;
     if let Some(commit) = prior {
         return commit.with_features(edit, limits);
     }

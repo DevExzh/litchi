@@ -88,6 +88,50 @@ impl MergeIndex {
         (self.ranges[pos].first_row <= row).then_some(pos)
     }
 
+    /// Only the newly requested ranges remain in the column index.
+    fn check_owner(&self, kind: u16, data: &[u8]) -> Result<()> {
+        use crate::list_object::{FEATURE11_RECORD_TYPE, FEATURE12_RECORD_TYPE, ISF_LIST};
+
+        let (top, bottom, left, right) = match kind {
+            // ARRAY, TABLE and ShrFmla start with a RefU.
+            0x0221 | 0x0236 | 0x04bc if data.len() >= 6 => (
+                u16_at(data, 0),
+                u16_at(data, 2),
+                u16::from(data[4]),
+                u16::from(data[5]),
+            ),
+            // The first Ref8U follows the 27-byte feature header. The
+            // optional future-record header range can be undefined.
+            FEATURE11_RECORD_TYPE | FEATURE12_RECORD_TYPE if u16_at(data, 12) == ISF_LIST => {
+                if data.len() < 35 || u16_at(data, 19) != 1 {
+                    return Err(unsupported("ambiguous table range"));
+                }
+                (
+                    u16_at(data, 27),
+                    u16_at(data, 29),
+                    u16_at(data, 31),
+                    u16_at(data, 33),
+                )
+            },
+            _ => return Ok(()),
+        };
+        for col in left..=right.min(255) {
+            let Some(column) = self.columns.get(usize::from(col)) else {
+                break;
+            };
+            let at = column.partition_point(|&i| self.ranges[i as usize].last_row < top);
+            if column
+                .get(at)
+                .is_some_and(|&i| self.ranges[i as usize].first_row <= bottom)
+            {
+                return Err(unsupported(
+                    "a merge cannot intersect a table or formula group",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// The merged range at this zero-based coordinate, including its anchor.
     #[must_use]
     pub fn covering(&self, row: u16, col: u16) -> Option<Area> {
@@ -163,7 +207,10 @@ impl Edit {
                 let mut seen: HashSet<_> = ranges.iter().copied().collect();
                 ranges.extend(add.iter().copied().filter(|r| seen.insert(*r)));
                 if ranges.len() != old {
-                    let index = MergeIndex::new(ranges)?;
+                    let mut index = MergeIndex::new(ranges)?;
+                    for column in &mut index.columns {
+                        column.retain(|&i| i as usize >= old);
+                    }
                     for r in records {
                         let data = r.payload(bytes);
                         let last = match r.kind {
@@ -172,12 +219,14 @@ impl Edit {
                             0x0203 | 0x0205 | 0x027e | 0x00fd | 0x0006 | 0x0204 | 0x00d6 => {
                                 u16_at(data, 2)
                             },
-                            _ => continue,
+                            _ => {
+                                index.check_owner(r.kind, data)?;
+                                continue;
+                            },
                         };
                         let row = u16_at(data, 0);
                         for col in u16_at(data, 2)..=last.min(255) {
                             if let Some(i) = index.lookup(row, col)
-                                && i >= old
                                 && (index.ranges[i].first_row, index.ranges[i].first_column)
                                     != (row, col)
                             {
