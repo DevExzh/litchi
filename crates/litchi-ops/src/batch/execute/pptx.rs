@@ -3,14 +3,14 @@ use super::{Applied, BatchItem, Edit, ItemResult, Result, Unsupported, Verb, app
 use litchi_core::FileFormat;
 
 pub(super) fn candidate(item: &BatchItem<'_>, verb: Verb) -> bool {
-    match (verb, Verb::of(item)) {
-        (Verb::Add(_), Verb::Add(_)) => item
-            .kind
-            .as_deref()
-            .is_some_and(|k| k.eq_ignore_ascii_case("shape") || k.eq_ignore_ascii_case("textbox")),
-        (Verb::Remove, Verb::Remove) => item.path.is_some(),
-        _ => false,
-    }
+    Verb::of(item) == verb
+        && match verb {
+            Verb::Add => item.kind.as_deref().is_some_and(|k| {
+                k.eq_ignore_ascii_case("shape") || k.eq_ignore_ascii_case("textbox")
+            }),
+            Verb::Remove => item.path.is_some(),
+            _ => false,
+        }
 }
 
 pub(super) fn apply(

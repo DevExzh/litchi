@@ -14,13 +14,13 @@ pub(super) fn apply_item(
 ) -> Result<Applied> {
     let warn = unsupported == Unsupported::Warn
         && item.props.as_ref().is_some_and(|props| !props.is_empty())
-        && matches!(verb, Verb::Set | Verb::Add(_));
+        && matches!(verb, Verb::Set | Verb::Add);
     // A failed earlier find must not lend its count to this command.
     let _ = edit.take_matched();
     let result = if warn {
         apply_skipping(format, edit, verb, item, index)?
     } else {
-        let (path, changed) = edit.isolated(|edit| dispatch(edit, verb, item))?;
+        let (path, changed) = edit.isolated(|edit| dispatch(format, edit, verb, item))?;
         Applied {
             path: path.map(Box::new),
             changed,
@@ -75,7 +75,7 @@ fn apply_skipping(
                 found: 0,
             });
         }
-        let error = match edit.isolated(|edit| dispatch(edit, verb, attempt)) {
+        let error = match edit.isolated(|edit| dispatch(format, edit, verb, attempt)) {
             Ok((path, changed)) => {
                 return Ok(Applied {
                     path: path.map(Box::new),

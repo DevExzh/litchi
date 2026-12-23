@@ -4,10 +4,6 @@
 mod pptx;
 mod text;
 mod warnings;
-
-use text::add_text_props;
-#[cfg(feature = "docx")]
-pub(crate) use text::{has_text_controls, inline_text_props};
 use warnings::{apply_item, style_warning};
 
 use super::Command as BatchCommand;
@@ -21,6 +17,9 @@ use crate::transaction::{
 use crate::{Code, Error, File, NewNode, Placement, Props, Result};
 use litchi_core::{FileFormat, Position};
 use std::fmt;
+
+#[cfg(feature = "docx")]
+pub(crate) use text::{has_text_controls, inline_text_props};
 
 /// The result of one successful command.
 #[derive(Clone)]
@@ -413,8 +412,8 @@ impl File {
                     pptx::apply(edit, verb, &group, unsupported, index, &mut results)?;
                     continue;
                 }
-                if coalesce && matches!(verb, Verb::Add(_)) && edit.supports_coalesced_add() {
-                    let command = match admit(verb, &item) {
+                if coalesce && verb == Verb::Add && edit.supports_coalesced_add() {
+                    let command = match admit(verb, &item, self.format()) {
                         Ok(command) => command,
                         Err(error) => {
                             edit.flush_pending()?;
@@ -446,7 +445,7 @@ impl File {
                 let joined = match verb {
                     #[cfg(feature = "docx")]
                     Verb::Move if coalesce && matches!(self, File::Docx(_)) => {
-                        let command = match admit(verb, &item) {
+                        let command = match admit(verb, &item, self.format()) {
                             Ok(command) => command,
                             Err(error) => {
                                 edit.flush_pending()?;
@@ -518,7 +517,7 @@ impl File {
                     Verb::Set
                     | Verb::Remove
                     | Verb::Meta
-                    | Verb::Add(_)
+                    | Verb::Add
                     | Verb::Move
                     | Verb::Swap
                     | Verb::Import
@@ -593,7 +592,7 @@ impl File {
 enum Verb {
     Meta,
     Set,
-    Add(Option<FileFormat>),
+    Add,
     Remove,
     Move,
     Swap,
@@ -606,8 +605,9 @@ enum Verb {
 impl Verb {
     fn for_file(file: &File, item: &BatchItem<'_>) -> Self {
         match Self::of(item) {
-            Self::Add(_) => Self::Add(file.format()),
-            Self::Import if file.format() != Some(FileFormat::Numbers) => Self::ReadOnly,
+            Self::Import if file.format() != Some(litchi_core::FileFormat::Numbers) => {
+                Self::ReadOnly
+            },
             verb => verb,
         }
     }
@@ -615,7 +615,7 @@ impl Verb {
     fn of(item: &BatchItem<'_>) -> Self {
         match item.command.command() {
             Some(BatchCommand::Set) => Self::Set,
-            Some(BatchCommand::Add) => Self::Add(None),
+            Some(BatchCommand::Add) => Self::Add,
             Some(BatchCommand::Remove) => Self::Remove,
             Some(BatchCommand::Move) => Self::Move,
             Some(BatchCommand::Swap) => Self::Swap,
@@ -723,7 +723,7 @@ impl<'a> TryFrom<&'a BatchItem<'_>> for BatchOp<'a> {
     type Error = Error;
 
     fn try_from(item: &'a BatchItem<'_>) -> Result<Self> {
-        admit(Verb::of(item), item)
+        admit(Verb::of(item), item, None)
     }
 }
 
@@ -751,14 +751,23 @@ impl Edit {
     }
 }
 
-fn dispatch(edit: &mut Edit, verb: Verb, item: &BatchItem<'_>) -> Result<Option<Path<'static>>> {
-    let op = admit(verb, item)?;
+fn dispatch(
+    format: Option<FileFormat>,
+    edit: &mut Edit,
+    verb: Verb,
+    item: &BatchItem<'_>,
+) -> Result<Option<Path<'static>>> {
+    let op = admit(verb, item, format)?;
     edit.apply(op)
 }
 
 /// Check the envelope of `item` against its verb, in wire-compatible order:
 /// the first requirement an item breaks is the one reported.
-fn admit<'a>(verb: Verb, item: &'a BatchItem<'_>) -> Result<BatchOp<'a>> {
+fn admit<'a>(
+    verb: Verb,
+    item: &'a BatchItem<'_>,
+    format: Option<FileFormat>,
+) -> Result<BatchOp<'a>> {
     item.validate()?;
     match verb {
         Verb::Meta => {
@@ -784,7 +793,7 @@ fn admit<'a>(verb: Verb, item: &'a BatchItem<'_>) -> Result<BatchOp<'a>> {
                 props: std::borrow::Cow::Borrowed(props),
             })
         },
-        Verb::Add(format) => {
+        Verb::Add => {
             fields(
                 item,
                 &[
@@ -805,7 +814,7 @@ fn admit<'a>(verb: Verb, item: &'a BatchItem<'_>) -> Result<BatchOp<'a>> {
             let parent = required(parent, "add requires parent or path")?;
             let kind = required(item.kind.as_deref(), "add requires type")?;
             let props = match item.props.as_ref() {
-                Some(props) => Some(add_text_props(format, kind, props)?),
+                Some(props) => Some(text::add_text_props(format, kind, props)?),
                 None => None,
             };
             let at = placement(item, false)?;
