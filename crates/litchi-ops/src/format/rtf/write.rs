@@ -7,32 +7,42 @@
 
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
-use litchi_rtf::Alignment;
-use litchi_rtf::UnderlineStyle;
 use litchi_rtf::edit::{
     EditOptions, ParagraphAlignmentUpdate, ParagraphLayoutPatch, ParagraphLayoutUpdate,
-    ParagraphTextReplacement, Patch, RunFormatPatch, RunFormatUpdate, RunTextInsertion,
+    ParagraphTextReplacement, Patch, RunFormatPatch, RunFormatUpdate, RunTables,
     RunTextReplacement, SemanticLimits as NativeLimits,
 };
-use std::num::NonZeroU16;
 
 use super::{Nav, Node, Rtf};
 use crate::error::{Code, Error, Result};
 use crate::new_node::NewNode;
 use crate::path::PathArg;
 use crate::placement::Placement;
-use crate::props::{IntoProps, PropValue, Props};
+use crate::props::{IntoProps, Props};
 use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
-use crate::value::{LengthSpec, Scalar, ValueType};
 
+pub(crate) mod append;
 pub(crate) mod coalesce;
 mod destination;
 mod find;
+mod formatting;
+use formatting::{
+    ParagraphProperties, Resources, paragraph_fields, paragraph_properties, run_format_patch,
+    run_property, run_text,
+};
 mod marks;
 mod metadata;
 pub(crate) mod removal;
 mod table;
+
+// Staging charges describe semantic work. Keep the existing charges when
+// more optional fields fit on the same operation. Table bytes are charged once.
+const RUN_PATCH_BYTES: usize = 16;
+const RUN_UPDATE_BYTES: usize = RUN_PATCH_BYTES + 2 * size_of::<Position>();
+const RUN_TEXT_BYTES: usize = RUN_UPDATE_BYTES + size_of::<String>();
+const LAYOUT_UPDATE_BYTES: usize =
+    (108 + size_of::<Position>()).next_multiple_of(align_of::<Position>());
 
 /// The native proof and immutable endpoints of one RTF write.
 pub(crate) struct Commit {
@@ -153,6 +163,16 @@ pub(crate) fn add_with_limits<'p, 'n>(
     node: NewNode<'n>,
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
+    add_command(file, parent, node, limits, false)
+}
+
+pub(crate) fn add_command(
+    file: &Rtf,
+    parent: PathArg<'_>,
+    node: NewNode<'_>,
+    limits: &SemanticLimits,
+    replay: bool,
+) -> Result<(Commit, Path<'static>)> {
     file.admit_edit()?;
     let parent = resolve_exact(file, &parent)?;
     if node.kind_name().eq_ignore_ascii_case("r") || node.kind_name().eq_ignore_ascii_case("run") {
@@ -163,7 +183,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
             )
             .with_format(FileFormat::Rtf));
         }
-        return add_run_with_limits(file, parent, node, limits);
+        return add_run_with_limits(file, parent, node, limits, replay);
     }
     if node.kind_name().eq_ignore_ascii_case("tab") {
         let paragraph = parent
@@ -199,7 +219,8 @@ pub(crate) fn add_with_limits<'p, 'n>(
     }
     let props = node.props();
     let mut run = RunFormatPatch::new();
-    let properties = paragraph_fields(props, Some((file, &mut run)))?;
+    let mut tables = RunTables::new(&file.0.package);
+    let properties = paragraph_fields(props, Some((file, &mut run, &mut tables)))?;
     let text = properties.text.unwrap_or_default();
     if !run.is_empty() && text.is_empty() {
         return Err(Error::new(
@@ -222,28 +243,22 @@ pub(crate) fn add_with_limits<'p, 'n>(
         .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
     bound(
         LimitKind::StagedBytes,
-        staged_bytes,
+        staged_bytes.saturating_add(tables.staged_bytes()),
         limits.max_staged_bytes(),
     )?;
 
-    let native_limits = NativeLimits::builder()
-        .max_operations(limits.max_operations())
-        .map_err(Error::from)?
-        .max_replacement_bytes(limits.max_staged_bytes())
-        .map_err(Error::from)?
-        .build()
-        .map_err(Error::from)?;
-    let options = EditOptions::new().semantic_limits(native_limits);
-    let mut edit = file.0.package.edit_with_options(options);
+    let mut edit = native_edit(file, limits)?;
     let native =
         if properties.layout.is_some() || properties.alignment.is_some() || !run.is_empty() {
-            edit.commit_formatted_paragraph(
-                Position::new(position),
-                text,
-                properties.alignment,
-                properties.layout.unwrap_or_default(),
-                run,
-            )
+            tables.commit(edit, |edit| {
+                edit.commit_formatted_paragraph(
+                    Position::new(position),
+                    text,
+                    properties.alignment,
+                    properties.layout.unwrap_or_default(),
+                    run,
+                )
+            })
         } else {
             edit.insert_paragraph(Position::new(position), text)
                 .map_err(Error::from)?;
@@ -251,28 +266,8 @@ pub(crate) fn add_with_limits<'p, 'n>(
         }
         .map_err(Error::from)?;
 
-    let changed = native.diagnostics().changed();
-    let operation_count = native.diagnostics().operation_count();
-    let (package, patch) = native.into_parts();
-    let snapshot_bytes = patch_snapshot_bytes(&patch);
-    if snapshot_bytes > limits.max_snapshot_bytes() {
-        return Err(snapshot_limit(snapshot_bytes, limits.max_snapshot_bytes()));
-    }
-    let before = file.clone();
-    let after = if changed {
-        file.with_package(package)
-    } else {
-        file.clone()
-    };
-    file.check_source()?;
     Ok((
-        Commit {
-            before,
-            after,
-            patch,
-            operations: operation_count,
-            snapshot_bytes,
-        },
+        publish_format(file, native, limits)?,
         paragraph_path(position),
     ))
 }
@@ -284,6 +279,7 @@ fn add_run_with_limits<'n>(
     parent: Node<'_>,
     node: NewNode<'n>,
     limits: &SemanticLimits,
+    replay: bool,
 ) -> Result<(Commit, Path<'static>)> {
     let Some(paragraph) = parent.paragraph_position() else {
         return Err(Error::new(
@@ -299,7 +295,8 @@ fn add_run_with_limits<'n>(
         )
         .with_format(FileFormat::Rtf));
     };
-    let (text, patch) = run_add_properties(file, node.props())?;
+    let mut tables = RunTables::new(&file.0.package);
+    let (text, patch) = run_add_properties(file, node.props(), &mut tables)?;
     let count = source_paragraph.runs().count();
     let run = run_add_position(file, paragraph, count, node.placement())?;
 
@@ -307,54 +304,37 @@ fn add_run_with_limits<'n>(
     bound(LimitKind::Operations, 1, limits.max_operations())?;
     let staged_bytes = text
         .len()
-        .checked_add(size_of::<RunTextInsertion>())
+        .checked_add(RUN_TEXT_BYTES)
         .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
     bound(
         LimitKind::StagedBytes,
-        staged_bytes,
+        staged_bytes.saturating_add(tables.staged_bytes()),
         limits.max_staged_bytes(),
     )?;
 
-    let native_limits = NativeLimits::builder()
-        .max_operations(limits.max_operations())
-        .map_err(Error::from)?
-        .max_replacement_bytes(limits.max_staged_bytes())
-        .map_err(Error::from)?
-        .build()
-        .map_err(Error::from)?;
-    let options = EditOptions::new().semantic_limits(native_limits);
-    let mut edit = file.0.package.edit_with_options(options);
-    edit.insert_run(paragraph, Position::new(run), text, patch)
-        .map_err(Error::from)?;
-    let native = edit.commit().map_err(Error::from)?;
-
-    let changed = native.diagnostics().changed();
-    let operation_count = native.diagnostics().operation_count();
-    let (package, patch) = native.into_parts();
-    let snapshot_bytes = patch_snapshot_bytes(&patch);
-    if snapshot_bytes > limits.max_snapshot_bytes() {
-        return Err(snapshot_limit(snapshot_bytes, limits.max_snapshot_bytes()));
+    let mut edit = native_edit(file, limits)?;
+    let mut insertion =
+        litchi_rtf::edit::RunTextInsertion::new(paragraph, Position::new(run), text)
+            .with_format(patch);
+    if replay {
+        insertion = insertion.with_plain_defaults();
     }
-    let before = file.clone();
-    let after = if changed {
-        file.with_package(package)
-    } else {
-        file.clone()
-    };
-    file.check_source()?;
+    edit.insert_body_runs(&[insertion]).map_err(Error::from)?;
+    let native = tables
+        .commit(edit, litchi_rtf::edit::Edit::commit)
+        .map_err(Error::from)?;
+
     Ok((
-        Commit {
-            before,
-            after,
-            patch,
-            operations: operation_count,
-            snapshot_bytes,
-        },
+        publish_format(file, native, limits)?,
         run_path(paragraph, run),
     ))
 }
 
-fn run_add_properties<'a>(file: &Rtf, props: &'a Props<'_>) -> Result<(&'a str, RunFormatPatch)> {
+fn run_add_properties<'a>(
+    file: &Rtf,
+    props: &'a Props<'_>,
+    tables: &mut RunTables,
+) -> Result<(&'a str, RunFormatPatch)> {
     let text = run_text(props)?.ok_or_else(|| {
         Error::new(
             Code::MissingProperty,
@@ -363,7 +343,10 @@ fn run_add_properties<'a>(file: &Rtf, props: &'a Props<'_>) -> Result<(&'a str, 
         .with_property_wire("text")
         .with_format(FileFormat::Rtf)
     })?;
-    Ok((text, run_format_patch(file, props, Resources::default())?))
+    Ok((
+        text,
+        run_format_patch(file, props, Resources::default(), tables)?,
+    ))
 }
 
 fn run_add_position(
@@ -497,7 +480,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
         bound(LimitKind::Operations, 1, limits.max_operations())?;
         bound(
             LimitKind::StagedBytes,
-            size_of::<RunFormatPatch>(),
+            RUN_PATCH_BYTES,
             limits.max_staged_bytes(),
         )?;
         let mut matches = file
@@ -526,7 +509,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
                 .and_then(|f| f.font())
                 .map(|f| f.name()),
             color: local(litchi_rtf::style::Property::Color).and_then(|f| f.foreground()),
-            highlight: None,
+            ..Resources::default()
         };
         let mut patch = RunFormatPatch::new();
         for (key, value) in props.iter() {
@@ -542,7 +525,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
                 .with_property_wire(name.to_owned())
                 .with_format(FileFormat::Rtf));
             }
-            patch = run_property(file, patch, current, name, value)?;
+            patch = run_property(file, patch, current, name, value, None)?;
         }
         let native = file
             .0
@@ -559,7 +542,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
         return publish_format(file, native, limits);
     }
     let compare_resources = props.iter().any(|(key, _)| {
-        ["font", "color", "highlight"]
+        formatting::TABLE_KEYS
             .iter()
             .any(|name| key.eq_ignore_ascii_case(name))
     });
@@ -582,10 +565,12 @@ pub(crate) fn set_with_limits<'p, 'v>(
     )?;
     let positions = match resolved {
         MutationTargets::Run(targets) => {
+            let mut tables = RunTables::new(&file.0.package);
             return publish_run_updates(
                 file,
                 targets.as_slice(),
-                run_format_patch(file, &props, current.unwrap_or_default())?,
+                run_format_patch(file, &props, current.unwrap_or_default(), &mut tables)?,
+                tables,
                 run_text(&props)?,
                 before_text_bytes,
                 limits,
@@ -656,7 +641,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
     let layout_action_bytes = layout.map_or(Ok(0), |_| {
         positions
             .len()
-            .checked_mul(size_of::<ParagraphLayoutUpdate>())
+            .checked_mul(LAYOUT_UPDATE_BYTES)
             .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))
     })?;
     let action_bytes = text_action_bytes
@@ -694,15 +679,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
         None => Batch::None,
     };
 
-    let native_limits = NativeLimits::builder()
-        .max_operations(limits.max_operations())
-        .map_err(Error::from)?
-        .max_replacement_bytes(limits.max_staged_bytes())
-        .map_err(Error::from)?
-        .build()
-        .map_err(Error::from)?;
-    let options = EditOptions::new().semantic_limits(native_limits);
-    let mut edit = file.0.package.edit_with_options(options);
+    let mut edit = native_edit(file, limits)?;
     if !replacements.is_empty() {
         edit.replace_body_paragraph_texts(replacements.as_slice())
             .map_err(Error::from)?;
@@ -721,29 +698,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
     }
     let native = edit.commit().map_err(Error::from)?;
 
-    let changed = native.diagnostics().changed();
-    let operation_count = native.diagnostics().operation_count();
-    let (package, patch) = native.into_parts();
-    let snapshot_bytes = patch_snapshot_bytes(&patch);
-    if snapshot_bytes > limits.max_snapshot_bytes() {
-        return Err(snapshot_limit(snapshot_bytes, limits.max_snapshot_bytes()));
-    }
-    let before = file.clone();
-    let after = if changed {
-        file.with_package(package)
-    } else {
-        // Preserve exact no-op identity, including the native package and
-        // the origin sidecar used by atomic save.
-        file.clone()
-    };
-    file.check_source()?;
-    Ok(Commit {
-        before,
-        after,
-        patch,
-        operations: operation_count,
-        snapshot_bytes,
-    })
+    publish_format(file, native, limits)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -951,19 +906,12 @@ fn publish_run_updates(
     file: &Rtf,
     targets: &[(Position, Position)],
     patch: RunFormatPatch,
+    tables: RunTables,
     text: Option<&str>,
     before_text_bytes: usize,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
-    let native_limits = NativeLimits::builder()
-        .max_operations(limits.max_operations())
-        .map_err(Error::from)?
-        .max_replacement_bytes(limits.max_staged_bytes())
-        .map_err(Error::from)?
-        .build()
-        .map_err(Error::from)?;
-    let options = EditOptions::new().semantic_limits(native_limits);
-    let mut edit = file.0.package.edit_with_options(options);
+    let mut edit = native_edit(file, limits)?;
     let native = if patch.is_empty() && text.is_none() {
         // An empty property map is a validated, exact no-op.  Still resolve
         // the target so a miss or an abusive selector cannot be hidden behind
@@ -981,13 +929,14 @@ fn publish_run_updates(
             .into());
         }
         let per_target = if let Some(text) = text {
-            size_of::<RunTextReplacement>().checked_add(text.len())
+            RUN_TEXT_BYTES.checked_add(text.len())
         } else {
-            Some(size_of::<RunFormatUpdate>())
+            Some(RUN_UPDATE_BYTES)
         }
         .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
         let staged_bytes = operations
             .checked_mul(per_target)
+            .and_then(|bytes| bytes.checked_add(tables.staged_bytes()))
             .and_then(|bytes| bytes.checked_add(if text.is_some() { before_text_bytes } else { 0 }))
             .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
         if staged_bytes > limits.max_staged_bytes() {
@@ -1012,10 +961,22 @@ fn publish_run_updates(
             edit.patch_body_run_formats(updates.as_slice())
                 .map_err(Error::from)?;
         }
-        edit.commit().map_err(Error::from)?
+        tables.commit_runs(edit).map_err(Error::from)?
     };
 
     publish_format(file, native, limits)
+}
+
+fn native_edit(file: &Rtf, limits: &SemanticLimits) -> Result<litchi_rtf::edit::Edit> {
+    let native_limits = NativeLimits::builder()
+        .max_operations(limits.max_operations())
+        .map_err(Error::from)?
+        .max_replacement_bytes(limits.max_staged_bytes())
+        .map_err(Error::from)?
+        .build()
+        .map_err(Error::from)?;
+    let options = EditOptions::new().semantic_limits(native_limits);
+    Ok(file.0.package.edit_with_options(options))
 }
 
 fn publish_format(
@@ -1087,324 +1048,6 @@ fn append_run(
     Ok(())
 }
 
-fn run_text<'a>(props: &'a Props<'_>) -> Result<Option<&'a str>> {
-    let mut text = None;
-    for (key, value) in props.iter() {
-        if key.eq_ignore_ascii_case("text") {
-            text = Some(value.as_text().ok_or_else(|| {
-                Error::new(Code::InvalidValue, "RTF run text requires a text value")
-                    .with_property_wire("text")
-                    .with_format(FileFormat::Rtf)
-            })?);
-        }
-    }
-    Ok(text)
-}
-
-// A selection can already use a value through several different table slots.
-#[derive(Clone, Copy, Default)]
-struct Resources<'a> {
-    font: Option<&'a str>,
-    color: Option<litchi_rtf::color::Value>,
-    highlight: Option<litchi_rtf::color::Value>,
-}
-
-impl<'a> Resources<'a> {
-    fn of(file: &'a Rtf, current: RunFormatPatch) -> Self {
-        let source = &file.0.package;
-        Self {
-            font: current.font_name(source),
-            color: current.foreground(source),
-            highlight: current.highlight(source),
-        }
-    }
-
-    fn common(self, other: Self) -> Self {
-        Self {
-            font: self.font.filter(|_| self.font == other.font),
-            color: self.color.filter(|_| self.color == other.color),
-            highlight: self.highlight.filter(|_| self.highlight == other.highlight),
-        }
-    }
-}
-
-fn run_format_patch(
-    file: &Rtf,
-    props: &Props<'_>,
-    current: Resources<'_>,
-) -> Result<RunFormatPatch> {
-    if props.is_empty() {
-        return Ok(RunFormatPatch::new());
-    }
-    let mut patch = RunFormatPatch::new();
-    for (key, value) in props.iter() {
-        let name = key.as_str();
-        if name.eq_ignore_ascii_case("text") {
-            continue;
-        }
-        patch = run_property(file, patch, current, name, value)?;
-    }
-    Ok(patch)
-}
-
-fn run_property(
-    file: &Rtf,
-    patch: RunFormatPatch,
-    current: Resources<'_>,
-    name: &str,
-    value: &PropValue<'_>,
-) -> Result<RunFormatPatch> {
-    use litchi_rtf::edit::Script;
-    let unsupported = || {
-        Error::new(
-            Code::UnsupportedCapability,
-            "the requested RTF run property is not writable",
-        )
-        .with_property_wire(name.to_owned())
-        .with_format(FileFormat::Rtf)
-    };
-    let spec = super::spec::RUN_PROPS
-        .iter()
-        .find(|p| p.access.add && p.name.eq_ignore_ascii_case(name))
-        .ok_or_else(unsupported)?;
-    let flag = || run_bool(value, spec.name);
-    let source = &file.0.package;
-    Ok(match spec.name {
-        "font" => {
-            let name = value.as_text().ok_or_else(|| {
-                Error::new(Code::InvalidValue, "expected an RTF font name")
-                    .with_property_wire(spec.name)
-                    .with_format(FileFormat::Rtf)
-            })?;
-            // The existing slot disambiguates equal names without retargeting the run.
-            if current.font == Some(name) && patch.font_name(source).is_none() {
-                return Ok(patch);
-            }
-            patch.with_font(source, name).ok_or_else(|| {
-                Error::new(
-                    Code::UnsupportedCapability,
-                    "use a unique primary font name from the RTF font table",
-                )
-                .with_property_wire(spec.name)
-                .with_format(FileFormat::Rtf)
-            })?
-        },
-        "color" | "highlight" => value
-            .with_coerced(spec.ty, |v| {
-                use crate::value::{Base, Color};
-                use litchi_rtf::color::{Color as Rgb, Value};
-                let Some(Scalar::Color(color)) = v else {
-                    return Err(Error::new(Code::InvalidValue, "expected an RTF color"));
-                };
-                let paint = match color.base() {
-                    Base::Auto if color == Color::AUTO => Value::Automatic,
-                    Base::Rgb(c) if color == Color::rgb(c.red(), c.green(), c.blue()) => {
-                        Value::Rgb(Rgb::new(c.red(), c.green(), c.blue()))
-                    },
-                    _ => {
-                        return Err(Error::new(
-                            Code::UnsupportedCapability,
-                            "RTF requires automatic or opaque RGB color",
-                        ));
-                    },
-                };
-                if spec.name == "color" {
-                    if current.color == Some(paint) && patch.foreground(source).is_none() {
-                        return Ok(patch);
-                    }
-                    patch.with_foreground(source, paint)
-                } else {
-                    if current.highlight == Some(paint) && patch.highlight(source).is_none() {
-                        return Ok(patch);
-                    }
-                    patch.with_highlight(source, paint)
-                }
-                .ok_or_else(|| {
-                    Error::new(
-                        Code::UnsupportedCapability,
-                        "use a color from the RTF color table",
-                    )
-                })
-            })
-            .map_err(|e| e.with_format(FileFormat::Rtf).with_property_wire(spec.name))?,
-        "size" => patch.with_size(run_size(value)?),
-        "bold" => patch.with_bold(flag()?),
-        "italic" => patch.with_italic(flag()?),
-        "underline" => patch.with_underline(run_underline(value)?),
-        "strike" => patch.with_strike(flag()?),
-        "dstrike" => patch.with_double_strike(flag()?),
-        "vanish" => patch.with_hidden(flag()?),
-        "caps" => patch.with_all_caps(flag()?),
-        "smallcaps" => patch.with_small_caps(flag()?),
-        "outline" => patch.with_outline(flag()?),
-        "superscript" | "subscript" | "vertAlign" => {
-            let script = match spec.name {
-                "superscript" => {
-                    if flag()? {
-                        Script::Super
-                    } else {
-                        Script::ClearSuper
-                    }
-                },
-                "subscript" => {
-                    if flag()? {
-                        Script::Sub
-                    } else {
-                        Script::ClearSub
-                    }
-                },
-                _ => value
-                    .with_coerced(spec.ty, |v| match v {
-                        Some(Scalar::Token("superscript")) => Ok(Script::Super),
-                        Some(Scalar::Token("subscript")) => Ok(Script::Sub),
-                        Some(Scalar::Token("baseline")) => Ok(Script::Normal),
-                        _ => Err(Error::new(
-                            Code::InvalidValue,
-                            "expected an RTF script placement",
-                        )),
-                    })
-                    .map_err(|e| e.with_format(FileFormat::Rtf).with_property_wire(spec.name))?,
-            };
-            if let Some(prior) = patch.script() {
-                if prior.resolve(script) != script.resolve(prior) {
-                    return Err(Error::new(
-                        Code::InvalidValue,
-                        "conflicting RTF script placements",
-                    )
-                    .with_format(FileFormat::Rtf)
-                    .with_property_wire(spec.name));
-                }
-                patch.with_script(prior.resolve(script))
-            } else {
-                patch.with_script(script)
-            }
-        },
-        "charSpacing" => {
-            let twips = length_twips(value, spec.name, spec.ty, "run character spacing")?;
-            let spacing = i16::try_from(twips)
-                .ok()
-                .filter(|n| n.unsigned_abs() <= 31_680)
-                .ok_or_else(|| {
-                    Error::new(
-                        Code::InvalidValue,
-                        "RTF run character spacing exceeds the supported range",
-                    )
-                    .with_format(FileFormat::Rtf)
-                    .with_property_wire(spec.name)
-                })?;
-            patch.with_expansion(litchi_rtf::text::Expansion::Twips(spacing))
-        },
-        _ => return Err(unsupported()),
-    })
-}
-
-fn run_bool(value: &PropValue<'_>, key: &'static str) -> Result<bool> {
-    value
-        .with_coerced(ValueType::Bool, |value| {
-            let Some(Scalar::Bool(value)) = value else {
-                return Err(Error::new(
-                    Code::InvalidValue,
-                    "RTF run character formatting requires a boolean value",
-                )
-                .with_property_wire(key)
-                .with_format(FileFormat::Rtf));
-            };
-            Ok(value)
-        })
-        .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Rtf))
-}
-
-fn run_size(value: &PropValue<'_>) -> Result<NonZeroU16> {
-    value
-        .with_coerced(ValueType::Length(LengthSpec::FONT_SIZE), |value| {
-            let Some(Scalar::Length(value)) = value else {
-                return Err(Error::new(
-                    Code::InvalidValue,
-                    "RTF run size requires a font-size length",
-                )
-                .with_property_wire("size")
-                .with_format(FileFormat::Rtf));
-            };
-            let emu = value.emu();
-            if emu <= 0 || emu % 6_350 != 0 {
-                return Err(Error::new(
-                    Code::InvalidValue,
-                    "RTF run size must be a positive whole half-point",
-                )
-                .with_property_wire("size")
-                .with_format(FileFormat::Rtf));
-            }
-            let half_points = emu / 6_350;
-            let half_points = u16::try_from(half_points).map_err(|_| {
-                Error::new(
-                    Code::InvalidValue,
-                    "RTF run size is outside the native half-point range",
-                )
-                .with_property_wire("size")
-                .with_format(FileFormat::Rtf)
-            })?;
-            NonZeroU16::new(half_points).ok_or_else(|| {
-                Error::new(Code::InvalidValue, "RTF run size must be positive")
-                    .with_property_wire("size")
-                    .with_format(FileFormat::Rtf)
-            })
-        })
-        .map_err(|error| {
-            error
-                .with_property_wire("size")
-                .with_format(FileFormat::Rtf)
-        })
-}
-
-fn run_underline(value: &PropValue<'_>) -> Result<UnderlineStyle> {
-    value
-        .with_coerced(ValueType::Token(&super::spec::RUN_UNDERLINE), |value| {
-            let Some(Scalar::Token(value)) = value else {
-                return Err(Error::new(
-                    Code::InvalidValue,
-                    "RTF run underline requires a known underline token",
-                )
-                .with_property_wire("underline")
-                .with_format(FileFormat::Rtf));
-            };
-            let underline = match value {
-                "none" => UnderlineStyle::None,
-                "single" => UnderlineStyle::Single,
-                "double" => UnderlineStyle::Double,
-                "dotted" => UnderlineStyle::Dotted,
-                "dashed" => UnderlineStyle::Dashed,
-                "dashDot" => UnderlineStyle::DashDot,
-                "dashDotDot" => UnderlineStyle::DashDotDot,
-                "words" => UnderlineStyle::Words,
-                "thick" => UnderlineStyle::Thick,
-                "wave" => UnderlineStyle::Wave,
-                "hairline" => UnderlineStyle::Hairline,
-                "thickDotted" => UnderlineStyle::ThickDotted,
-                "thickDashed" => UnderlineStyle::ThickDashed,
-                "thickDashDot" => UnderlineStyle::ThickDashDot,
-                "thickDashDotDot" => UnderlineStyle::ThickDashDotDot,
-                "thickLongDash" => UnderlineStyle::ThickLongDash,
-                "longDash" => UnderlineStyle::LongDash,
-                "heavyWave" => UnderlineStyle::HeavyWave,
-                "doubleWave" => UnderlineStyle::DoubleWave,
-                _ => {
-                    return Err(Error::new(
-                        Code::InvalidValue,
-                        "RTF run underline token is not supported",
-                    )
-                    .with_property_wire("underline")
-                    .with_format(FileFormat::Rtf));
-                },
-            };
-            Ok(underline)
-        })
-        .map_err(|error| {
-            error
-                .with_property_wire("underline")
-                .with_format(FileFormat::Rtf)
-        })
-}
-
 /// Remove selected ordinary body paragraphs or text runs in one native transaction.
 pub(crate) fn remove_with_limits<'p>(
     file: &Rtf,
@@ -1448,6 +1091,7 @@ pub(crate) fn remove_with_limits<'p>(
                 file,
                 targets.as_slice(),
                 RunFormatPatch::new(),
+                RunTables::new(&file.0.package),
                 Some(""),
                 removed_bytes,
                 limits,
@@ -1479,15 +1123,7 @@ pub(crate) fn remove_with_limits<'p>(
         return Err(staged_limit(staged_bytes, limits.max_staged_bytes()));
     }
 
-    let native_limits = NativeLimits::builder()
-        .max_operations(limits.max_operations())
-        .map_err(Error::from)?
-        .max_replacement_bytes(limits.max_staged_bytes())
-        .map_err(Error::from)?
-        .build()
-        .map_err(Error::from)?;
-    let options = EditOptions::new().semantic_limits(native_limits);
-    let mut edit = file.0.package.edit_with_options(options);
+    let mut edit = native_edit(file, limits)?;
     if let [position] = positions {
         edit.remove_paragraph(*position).map_err(Error::from)?;
     } else {
@@ -1496,27 +1132,7 @@ pub(crate) fn remove_with_limits<'p>(
     }
     let native = edit.commit().map_err(Error::from)?;
 
-    let changed = native.diagnostics().changed();
-    let operation_count = native.diagnostics().operation_count();
-    let (package, patch) = native.into_parts();
-    let snapshot_bytes = patch_snapshot_bytes(&patch);
-    if snapshot_bytes > limits.max_snapshot_bytes() {
-        return Err(snapshot_limit(snapshot_bytes, limits.max_snapshot_bytes()));
-    }
-    let before = file.clone();
-    let after = if changed {
-        file.with_package(package)
-    } else {
-        file.clone()
-    };
-    file.check_source()?;
-    Ok(Commit {
-        before,
-        after,
-        patch,
-        operations: operation_count,
-        snapshot_bytes,
-    })
+    publish_format(file, native, limits)
 }
 
 /// Move one ordinary main-story paragraph to a final zero-based position.
@@ -1565,42 +1181,12 @@ pub(crate) fn move_to_with_limits<'p, 'q>(
         .into());
     }
 
-    let native_limits = NativeLimits::builder()
-        .max_operations(limits.max_operations())
-        .map_err(Error::from)?
-        .max_replacement_bytes(limits.max_staged_bytes())
-        .map_err(Error::from)?
-        .build()
-        .map_err(Error::from)?;
-    let options = EditOptions::new().semantic_limits(native_limits);
-    let mut edit = file.0.package.edit_with_options(options);
+    let mut edit = native_edit(file, limits)?;
     edit.move_paragraph(Position::new(from), Position::new(to))
         .map_err(Error::from)?;
     let native = edit.commit().map_err(Error::from)?;
 
-    let changed = native.diagnostics().changed();
-    let operation_count = native.diagnostics().operation_count();
-    let (package, patch) = native.into_parts();
-    let snapshot_bytes = patch_snapshot_bytes(&patch);
-    if snapshot_bytes > limits.max_snapshot_bytes() {
-        return Err(snapshot_limit(snapshot_bytes, limits.max_snapshot_bytes()));
-    }
-    let before = file.clone();
-    let after = if changed {
-        file.with_package(package)
-    } else {
-        // Equal source and destination is a native exact no-op. Preserve the
-        // original Arc identity and origin sidecar for the caller.
-        file.clone()
-    };
-    file.check_source()?;
-    Ok(Commit {
-        before,
-        after,
-        patch,
-        operations: operation_count,
-        snapshot_bytes,
-    })
+    publish_format(file, native, limits)
 }
 
 /// Exchange two ordinary main-story paragraphs in one native lifecycle edit.
@@ -1651,42 +1237,12 @@ pub(crate) fn swap_with_limits<'p, 'q>(
     )?;
     bound(LimitKind::Operations, 1, limits.max_operations())?;
 
-    let native_limits = NativeLimits::builder()
-        .max_operations(limits.max_operations())
-        .map_err(Error::from)?
-        .max_replacement_bytes(limits.max_staged_bytes())
-        .map_err(Error::from)?
-        .build()
-        .map_err(Error::from)?;
-    let options = EditOptions::new().semantic_limits(native_limits);
-    let mut edit = file.0.package.edit_with_options(options);
+    let mut edit = native_edit(file, limits)?;
     edit.swap_paragraphs(Position::new(left), Position::new(right))
         .map_err(Error::from)?;
     let native = edit.commit().map_err(Error::from)?;
 
-    let changed = native.diagnostics().changed();
-    let operation_count = native.diagnostics().operation_count();
-    let (package, patch) = native.into_parts();
-    let snapshot_bytes = patch_snapshot_bytes(&patch);
-    if snapshot_bytes > limits.max_snapshot_bytes() {
-        return Err(snapshot_limit(snapshot_bytes, limits.max_snapshot_bytes()));
-    }
-    let before = file.clone();
-    let after = if changed {
-        file.with_package(package)
-    } else {
-        // Equal-target swap is a native exact no-op. Preserve the original
-        // package identity and origin sidecar for atomic save and replay.
-        file.clone()
-    };
-    file.check_source()?;
-    Ok(Commit {
-        before,
-        after,
-        patch,
-        operations: operation_count,
-        snapshot_bytes,
-    })
+    publish_format(file, native, limits)
 }
 
 fn move_destination(
@@ -1775,210 +1331,6 @@ fn bound(kind: LimitKind, observed: usize, maximum: usize) -> Result<()> {
         .into());
     }
     Ok(())
-}
-
-struct ParagraphProperties<'a> {
-    text: Option<&'a str>,
-    alignment: Option<Alignment>,
-    layout: Option<ParagraphLayoutPatch>,
-}
-
-fn paragraph_properties<'a>(props: &'a Props<'_>) -> Result<ParagraphProperties<'a>> {
-    paragraph_fields(props, None)
-}
-
-fn paragraph_fields<'a>(
-    props: &'a Props<'_>,
-    mut initial: Option<(&Rtf, &mut RunFormatPatch)>,
-) -> Result<ParagraphProperties<'a>> {
-    let mut has_text = false;
-    for (key, value) in props.iter() {
-        if initial.is_some()
-            && key.eq_ignore_ascii_case("text")
-            && std::mem::replace(&mut has_text, true)
-        {
-            return Err(Error::new(
-                Code::InvalidValue,
-                "RTF paragraph additions accept one text assignment",
-            )
-            .with_property_wire("text")
-            .with_format(FileFormat::Rtf));
-        }
-        let spec = super::spec::PARAGRAPH_PROPS
-            .iter()
-            .find(|p| key.eq_ignore_ascii_case(p.name));
-        if spec.is_some_and(|p| p.access.set) {
-            continue;
-        }
-        if let Some((file, run)) = initial.as_mut()
-            && spec.is_some_and(|p| p.access.add)
-        {
-            **run = run_property(file, **run, Resources::default(), key.as_str(), value)?;
-            continue;
-        }
-        return Err(Error::new(
-            Code::UnsupportedCapability,
-            "the requested RTF paragraph property is not writable",
-        )
-        .with_property_wire(key.as_str().to_owned())
-        .with_format(FileFormat::Rtf));
-    }
-
-    let text = props.get(crate::Key::wire("text")).map(|value| {
-        value.as_text().ok_or_else(|| {
-            Error::new(
-                Code::InvalidValue,
-                "RTF paragraph text requires a text property value",
-            )
-            .with_property_wire("text")
-            .with_format(FileFormat::Rtf)
-        })
-    });
-    let text = text.transpose()?;
-    if initial.is_some() && (props.is_empty() || (props.len() == 1 && text.is_some())) {
-        return Ok(ParagraphProperties {
-            text,
-            alignment: None,
-            layout: None,
-        });
-    }
-    let alignment = props
-        .get(crate::Key::wire("align"))
-        .map(|value| paragraph_alignment(value));
-    let alignment = alignment.transpose()?;
-
-    let mut layout = ParagraphLayoutPatch::new();
-    let mut has_layout = false;
-    if let Some(value) = props.get(crate::Key::wire("spaceBefore")) {
-        layout = layout.with_space_before(paragraph_twips(value, "spaceBefore", true)?);
-        has_layout = true;
-    }
-    if let Some(value) = props.get(crate::Key::wire("spaceAfter")) {
-        layout = layout.with_space_after(paragraph_twips(value, "spaceAfter", true)?);
-        has_layout = true;
-    }
-    if let Some(value) = props.get(crate::Key::wire("indent")) {
-        layout = layout.with_left_indent(paragraph_twips(value, "indent", false)?);
-        has_layout = true;
-    }
-    if let Some(value) = props.get(crate::Key::wire("rightIndent")) {
-        layout = layout.with_right_indent(paragraph_twips(value, "rightIndent", false)?);
-        has_layout = true;
-    }
-    if let Some(value) = props.get(crate::Key::wire("firstLineIndent")) {
-        layout = layout.with_first_line_indent(paragraph_twips(value, "firstLineIndent", false)?);
-        has_layout = true;
-    }
-    if let Some(value) = props.get(crate::Key::wire("keepNext")) {
-        layout = layout.with_keep_with_next(paragraph_bool(value, "keepNext")?);
-        has_layout = true;
-    }
-    if let Some(value) = props.get(crate::Key::wire("keepLines")) {
-        layout = layout.with_keep_together(paragraph_bool(value, "keepLines")?);
-        has_layout = true;
-    }
-    if let Some(value) = props.get(crate::Key::wire("pageBreakBefore")) {
-        layout = layout.with_page_break_before(paragraph_bool(value, "pageBreakBefore")?);
-        has_layout = true;
-    }
-
-    if initial.is_none() && text.is_none() && alignment.is_none() && !has_layout {
-        return Err(Error::new(
-            Code::UnsupportedCapability,
-            "RTF paragraph writes require a `text`, `align`, or layout property",
-        )
-        .with_format(FileFormat::Rtf));
-    }
-    Ok(ParagraphProperties {
-        text,
-        alignment,
-        layout: has_layout.then_some(layout),
-    })
-}
-
-fn paragraph_twips(value: &PropValue<'_>, key: &'static str, nonnegative: bool) -> Result<i32> {
-    let ty = if nonnegative {
-        ValueType::Length(super::spec::SPACING)
-    } else {
-        ValueType::Length(super::spec::SIGNED_POINTS)
-    };
-    length_twips(value, key, ty, "paragraph layout")
-}
-
-fn length_twips(
-    value: &PropValue<'_>,
-    key: &'static str,
-    ty: ValueType,
-    context: &'static str,
-) -> Result<i32> {
-    value
-        .with_coerced(ty, |value| {
-            let Some(Scalar::Length(value)) = value else {
-                return Err(Error::new(
-                    Code::InvalidValue,
-                    format!("RTF {context} requires a length value"),
-                )
-                .with_property_wire(key)
-                .with_format(FileFormat::Rtf));
-            };
-            let Some(twips) = value.checked_twips() else {
-                return Err(Error::new(
-                    Code::InvalidValue,
-                    format!("RTF {context} length is outside the native twip range"),
-                )
-                .with_property_wire(key)
-                .with_format(FileFormat::Rtf));
-            };
-            Ok(twips)
-        })
-        .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Rtf))
-}
-
-fn paragraph_bool(value: &PropValue<'_>, key: &'static str) -> Result<bool> {
-    value
-        .with_coerced(ValueType::Bool, |value| {
-            let Some(Scalar::Bool(value)) = value else {
-                return Err(Error::new(
-                    Code::InvalidValue,
-                    "RTF paragraph layout requires a boolean value",
-                )
-                .with_property_wire(key)
-                .with_format(FileFormat::Rtf));
-            };
-            Ok(value)
-        })
-        .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Rtf))
-}
-
-fn paragraph_alignment(value: &PropValue<'_>) -> Result<Alignment> {
-    value
-        .with_coerced(ValueType::Token(&super::spec::ALIGNMENT), |value| {
-            let Some(Scalar::Token(value)) = value else {
-                return Err(Error::new(
-                    Code::InvalidValue,
-                    "RTF paragraph alignment requires a token value",
-                )
-                .with_property_wire("align")
-                .with_format(FileFormat::Rtf));
-            };
-            match value {
-                "left" => Ok(Alignment::Left),
-                "right" => Ok(Alignment::Right),
-                "center" => Ok(Alignment::Center),
-                "justify" => Ok(Alignment::Justify),
-                _ => Err(Error::new(
-                    Code::InvalidValue,
-                    "RTF paragraph alignment has an unknown token",
-                )
-                .with_property_wire("align")
-                .with_format(FileFormat::Rtf)),
-            }
-        })
-        .map_err(|error| {
-            error
-                .with_property_wire("align")
-                .with_format(FileFormat::Rtf)
-        })
 }
 
 fn append_paragraph(positions: &mut Vec<Position>, node: Node<'_>, maximum: usize) -> Result<()> {

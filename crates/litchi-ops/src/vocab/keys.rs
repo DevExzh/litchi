@@ -432,7 +432,7 @@ pub const COMPAT_MODE: PropKey<bool> = PropKey::new("compatMode");
 /// `contentType` (string, read only): picture in ods, xls, xlsb, xlsx.
 pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
 
-/// `contextualSpacing` (bool): paragraph, style in doc, docx.
+/// `contextualSpacing` (bool): paragraph, style in doc, docx, rtf.
 pub const CONTEXTUAL_SPACING: PropKey<bool> = PropKey::new("contextualSpacing");
 
 /// `continue` (bool): num in docx.
@@ -615,7 +615,7 @@ pub const EMBED_SYSTEM_FONTS: PropKey<bool> = PropKey::new("embedSystemFonts");
 /// `embedded` (bool, read only): frame in odi.
 pub const EMBEDDED: PropKey<bool> = PropKey::new("embedded");
 
-/// `emboss` (bool): paragraph, run in doc, docx.
+/// `emboss` (bool): paragraph, run in doc, docx, rtf.
 pub const EMBOSS: PropKey<bool> = PropKey::new("emboss");
 
 /// `empty` (bool, read only): cell in ods, xls, xlsb, xlsx.
@@ -675,7 +675,7 @@ pub const FIELD_TYPE: PropKey<Text> = PropKey::new("fieldType");
 /// `fileSize` (int, read only): picture in ods, xls, xlsb, xlsx.
 pub const FILE_SIZE: PropKey<i64> = PropKey::new("fileSize");
 
-/// `fill` (color | string): cell, conditionalFormatting, paragraph, placeholder, range, shape, tc in doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `fill` (color | string): cell, conditionalFormatting, paragraph, placeholder, range, run, shape, tc in doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const FILL: PropKey<Color> = PropKey::new("fill");
 
 /// `fillBg` (color): cell, range in xls, xlsb, xlsx.
@@ -828,7 +828,7 @@ pub const HANGING: PropKey<i64> = PropKey::new("hanging");
 /// `hangingChars` (int): paragraph, style in docx.
 pub const HANGING_CHARS: PropKey<i64> = PropKey::new("hangingChars");
 
-/// `hangingIndent` (length): paragraph, style in doc, docx.
+/// `hangingIndent` (length): paragraph, style in doc, docx, rtf.
 pub const HANGING_INDENT: PropKey<Length> = PropKey::new("hangingIndent");
 
 /// `hasFormFieldData` (bool, read only): formfield in doc, docx.
@@ -879,7 +879,7 @@ pub const ICONSET: PropKey<Text> = PropKey::new("iconset");
 /// `id` (int | string): bookmark, bookmarkEnd, comment, connector, endnote, footnote, permEnd, permStart, picture, revision, section, style in doc, docx, ppt, pptx, rtf.
 pub const ID: PropKey<i64> = PropKey::new("id");
 
-/// `imprint` (bool): paragraph, run in doc, docx.
+/// `imprint` (bool): paragraph, run in doc, docx, rtf.
 pub const IMPRINT: PropKey<bool> = PropKey::new("imprint");
 
 /// `inCellDropdown` (bool): dataValidation in ods, xls, xlsb, xlsx.
@@ -1227,7 +1227,7 @@ pub const NO_ENDNOTE: PropKey<bool> = PropKey::new("noEndnote");
 /// `nodeCount` (int, read only): smartart in docx, pptx.
 pub const NODE_COUNT: PropKey<i64> = PropKey::new("nodeCount");
 
-/// `noproof` (bool): paragraph, run in docx.
+/// `noproof` (bool): paragraph, run in docx, rtf.
 pub const NOPROOF: PropKey<bool> = PropKey::new("noproof");
 
 /// `notes` (string): slide in ppt, pptx.
@@ -1557,7 +1557,7 @@ pub const ROWS: PropKey<i64> = PropKey::new("rows");
 /// `rowspan` (int): cell, tc in odm, odt, oth, ppt, pptx.
 pub const ROWSPAN: PropKey<i64> = PropKey::new("rowspan");
 
-/// `rtl` (bool): presentation in ppt, pptx.
+/// `rtl` (bool): presentation, run in ppt, pptx, rtf.
 pub const RTL: PropKey<bool> = PropKey::new("rtl");
 
 /// `rtlGutter` (bool): section in doc, docx.
@@ -1665,7 +1665,7 @@ pub const SERLINES: PropKey<Text> = PropKey::new("serlines");
 /// `shading` (color): cell, heading, paragraph in doc, docx, odm, odt, oth.
 pub const SHADING: PropKey<Color> = PropKey::new("shading");
 
-/// `shadow` (bool | string): paragraph, picture, placeholder, run, shape in doc, docx, odp, ods, ppt, pptx, xls, xlsb, xlsx.
+/// `shadow` (bool | string): paragraph, picture, placeholder, run, shape in doc, docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const SHADOW: PropKey<bool> = PropKey::new("shadow");
 
 /// `shapeCount` (int, read only): page in odg.
@@ -1782,7 +1782,7 @@ pub const SOURCE_SHEET: PropKey<Text> = PropKey::new("sourceSheet");
 /// `spaceAfter` (length | string): heading, paragraph, placeholder, shape, style, tc in doc, docx, odm, odt, oth, ppt, pptx, rtf.
 pub const SPACE_AFTER: PropKey<Length> = PropKey::new("spaceAfter");
 
-/// `spaceAfterAuto` (bool): paragraph, style in doc, docx.
+/// `spaceAfterAuto` (bool): paragraph, style in doc, docx, rtf.
 pub const SPACE_AFTER_AUTO: PropKey<bool> = PropKey::new("spaceAfterAuto");
 
 /// `spaceAfterLines` (int): paragraph, style in docx.
@@ -1791,7 +1791,7 @@ pub const SPACE_AFTER_LINES: PropKey<i64> = PropKey::new("spaceAfterLines");
 /// `spaceBefore` (length | string): heading, paragraph, placeholder, shape, style, tc in doc, docx, odm, odt, oth, ppt, pptx, rtf.
 pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("spaceBefore");
 
-/// `spaceBeforeAuto` (bool): paragraph, style in doc, docx.
+/// `spaceBeforeAuto` (bool): paragraph, style in doc, docx, rtf.
 pub const SPACE_BEFORE_AUTO: PropKey<bool> = PropKey::new("spaceBeforeAuto");
 
 /// `spaceBeforeLines` (int): paragraph, style in docx.
@@ -6730,7 +6730,7 @@ pub mod paragraph {
     pub const COLOR: PropKey<Color> = PropKey::new("color");
 
     /// `contextualSpacing` (bool), scoped to the `paragraph` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const CONTEXTUAL_SPACING: PropKey<bool> = PropKey::new("contextualSpacing");
 
     /// `direction` (enum), scoped to the `paragraph` element.
@@ -6742,7 +6742,7 @@ pub mod paragraph {
     pub const DSTRIKE: PropKey<bool> = PropKey::new("dstrike");
 
     /// `emboss` (bool), scoped to the `paragraph` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const EMBOSS: PropKey<bool> = PropKey::new("emboss");
 
     /// `fill` (color), scoped to the `paragraph` element.
@@ -6766,7 +6766,7 @@ pub mod paragraph {
     pub const HANGING_CHARS: PropKey<i64> = PropKey::new("hangingChars");
 
     /// `hangingIndent` (length), scoped to the `paragraph` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const HANGING_INDENT: PropKey<Length> = PropKey::new("hangingIndent");
 
     /// `highlight` (color | enum), scoped to the `paragraph` element.
@@ -6774,7 +6774,7 @@ pub mod paragraph {
     pub const HIGHLIGHT: PropKey<AnyValue> = PropKey::new("highlight");
 
     /// `imprint` (bool), scoped to the `paragraph` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const IMPRINT: PropKey<bool> = PropKey::new("imprint");
 
     /// `indent` (length), scoped to the `paragraph` element.
@@ -6834,7 +6834,7 @@ pub mod paragraph {
     pub const MIRROR_INDENTS: PropKey<bool> = PropKey::new("mirrorIndents");
 
     /// `noproof` (bool), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const NOPROOF: PropKey<bool> = PropKey::new("noproof");
 
     /// `numFmt` (string, read only), scoped to the `paragraph` element.
@@ -6894,7 +6894,7 @@ pub mod paragraph {
     pub const SHADING: PropKey<Color> = PropKey::new("shading");
 
     /// `shadow` (bool), scoped to the `paragraph` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const SHADOW: PropKey<bool> = PropKey::new("shadow");
 
     /// `shd` (string), scoped to the `paragraph` element.
@@ -6918,7 +6918,7 @@ pub mod paragraph {
     pub const SPACE_AFTER: PropKey<Length> = PropKey::new("spaceAfter");
 
     /// `spaceAfterAuto` (bool), scoped to the `paragraph` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const SPACE_AFTER_AUTO: PropKey<bool> = PropKey::new("spaceAfterAuto");
 
     /// `spaceAfterLines` (int), scoped to the `paragraph` element.
@@ -6930,7 +6930,7 @@ pub mod paragraph {
     pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("spaceBefore");
 
     /// `spaceBeforeAuto` (bool), scoped to the `paragraph` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const SPACE_BEFORE_AUTO: PropKey<bool> = PropKey::new("spaceBeforeAuto");
 
     /// `spaceBeforeLines` (int), scoped to the `paragraph` element.
@@ -8724,8 +8724,12 @@ pub mod run {
     pub const DSTRIKE: PropKey<bool> = PropKey::new("dstrike");
 
     /// `emboss` (bool), scoped to the `run` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const EMBOSS: PropKey<bool> = PropKey::new("emboss");
+
+    /// `fill` (color), scoped to the `run` element.
+    /// Declared by rtf.
+    pub const FILL: PropKey<Color> = PropKey::new("fill");
 
     /// `font` (string), scoped to the `run` element.
     /// Declared by doc, odm, odp, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
@@ -8740,7 +8744,7 @@ pub mod run {
     pub const HIGHLIGHT: PropKey<AnyValue> = PropKey::new("highlight");
 
     /// `imprint` (bool), scoped to the `run` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const IMPRINT: PropKey<bool> = PropKey::new("imprint");
 
     /// `italic` (bool), scoped to the `run` element.
@@ -8760,7 +8764,7 @@ pub mod run {
     pub const LINK: PropKey<Text> = PropKey::new("link");
 
     /// `noproof` (bool), scoped to the `run` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const NOPROOF: PropKey<bool> = PropKey::new("noproof");
 
     /// `outline` (bool), scoped to the `run` element.
@@ -8775,8 +8779,12 @@ pub mod run {
     /// Declared by doc, docx, rtf.
     pub const R_STYLE: PropKey<Text> = PropKey::new("rStyle");
 
+    /// `rtl` (bool), scoped to the `run` element.
+    /// Declared by rtf.
+    pub const RTL: PropKey<bool> = PropKey::new("rtl");
+
     /// `shadow` (bool), scoped to the `run` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const SHADOW: PropKey<bool> = PropKey::new("shadow");
 
     /// `size` (font-size), scoped to the `run` element.
@@ -11657,7 +11665,7 @@ pub mod trendline {
 pub mod underline {
     use super::*;
 
-    /// `underline.color` (color): hyperlink, paragraph, run, style in docx.
+    /// `underline.color` (color): hyperlink, paragraph, run, style in docx, rtf.
     pub const COLOR: PropKey<Color> = PropKey::new("underline.color");
 }
 

@@ -19,9 +19,17 @@ impl<'a> Parser<'a> {
         control: &ControlWord<'a>,
         text_buffer: &mut SmallVec<[u8; 256]>,
     ) -> crate::Result<()> {
-        if matches!(control, ControlWord::Unknown(_, _)) {
+        if let ControlWord::Unknown(word, parameter) = control {
             if !text_buffer.is_empty() {
                 self.flush_text_buffer(text_buffer)?;
+            }
+            // Retain the exact document control for the native writer and
+            // apply its default at each paragraph reset (RTF 1.9.1, Paragraph
+            // Formatting Properties). Local widow controls override it.
+            if *word == "widowctrl" {
+                let enabled = *parameter != Some(0);
+                self.document_widow_control = enabled;
+                self.current_state_mut()?.paragraph.widow_control = enabled;
             }
             let token = self.pos;
             self.pos += 1;
@@ -397,6 +405,7 @@ impl<'a> Parser<'a> {
                         | ControlWord::SideBySide(_)
                         | ControlWord::PageBreakBefore(_)
                         | ControlWord::WidowControl
+                        | ControlWord::NoWidowControl(_)
                         | ControlWord::Bold(_)
                         | ControlWord::Italic(_)
                         | ControlWord::FontSize(_)

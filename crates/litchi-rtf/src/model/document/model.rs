@@ -324,6 +324,7 @@ pub struct Tree<'a> {
     default_formatting: crate::DocumentDefaultFormatting,
     /// Explicit source `deftab` width; omission is preserved as `None`.
     default_tab_width_twips: Option<u32>,
+    pub(crate) document_widow_control: bool,
     /// Explicit default bidirectional precedence for document text.
     document_direction: Option<crate::TextDirection>,
     /// Whether the document gutter is positioned on the right.
@@ -578,7 +579,7 @@ impl<'a> Tree<'a> {
     /// size before writing so a failed allocation is reported by the parser.
     // Keep the conversion loop out of the ASCII transport path.
     #[inline(never)]
-    fn decode_latin1_transport(bytes: &[u8]) -> crate::Result<String> {
+    pub(crate) fn decode_latin1_transport(bytes: &[u8]) -> crate::Result<String> {
         // Latin-1 needs exactly one extra UTF-8 byte per high byte.
         // Reserve once, including for large binary picture destinations.
         let requested = bytes.len() + bytes.iter().filter(|byte| !byte.is_ascii()).count();
@@ -955,6 +956,7 @@ impl<'a> Tree<'a> {
             language_defaults: parsed.language_defaults,
             default_formatting: parsed.default_formatting,
             default_tab_width_twips: parsed.default_tab_width_twips,
+            document_widow_control: parsed.document_widow_control,
             document_direction: parsed.document_direction,
             gutter_on_right: parsed.gutter_on_right,
             objects: owned_objects,
