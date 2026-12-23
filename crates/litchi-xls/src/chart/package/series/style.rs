@@ -18,10 +18,8 @@ pub(super) fn patch(
     use SeriesChange::*;
     let line = matches!(
         group,
-        GroupKind::Line { .. } | GroupKind::Scatter { flags: 0, .. }
-    );
-    let bars = matches!(group, GroupKind::Bar { .. })
-        || matches!(group, GroupKind::Scatter{flags,..} if flags & 1!=0);
+        GroupKind::Line { .. } | GroupKind::Radar { filled: false, .. }
+    ) || matches!(group,GroupKind::Scatter{flags,..} if flags&1==0);
     let kind = match change {
         Smooth(on) if line => {
             if on == d.smooth {
@@ -37,14 +35,10 @@ pub(super) fn patch(
             }
             SERIES_FORMAT
         },
-        Invert(_) if bars => AREA_FORMAT,
-        Marker(_) | MarkerColor(_) | MarkerSize(_)
-            if line || matches!(group, GroupKind::Radar { filled: false, .. }) =>
-        {
-            MARKER_FORMAT
-        },
+        Invert(_) if matches!(group, GroupKind::Bar { .. }) => AREA_FORMAT,
+        Marker(_) | MarkerColor(_) | MarkerSize(_) if line => MARKER_FORMAT,
         Color(_) if !line => AREA_FORMAT,
-        Color(_) | Weight(_) | Dash(_) => LINE_FORMAT,
+        Color(_) | LineWidth(_) | Dash(_) => LINE_FORMAT,
         _ => return Err(unsupported()),
     };
     let mut matches = records.iter().filter(|r| r.kind == kind);
@@ -61,7 +55,19 @@ pub(super) fn patch(
         Marker(n @ 0..=9) => v[8..10].copy_from_slice(&n.to_le_bytes()),
         MarkerSize(n @ 2..=72) => v[16..20].copy_from_slice(&(u32::from(n) * 20).to_le_bytes()),
         Dash(n @ 0..=4) => v[4..6].copy_from_slice(&n.to_le_bytes()),
-        Weight(n @ -1..=2) => v[6..8].copy_from_slice(&n.to_le_bytes()),
+        LineWidth(emu) => {
+            let weight: i16 = match emu {
+                3175 => -1,
+                12700 => 0,
+                25400 => 1,
+                38100 => 2,
+                // Excel retains the fractional width in the shape stream.
+                19050 if d.shapes[0].is_some() => 0,
+                28575 if d.shapes[0].is_some() => 1,
+                _ => return Err(unsupported()),
+            };
+            v[6..8].copy_from_slice(&weight.to_le_bytes());
+        },
         Color(c) | MarkerColor(c) => {
             let (rgb, flags, index) = match kind {
                 AREA_FORMAT => (0, 10, 12),
@@ -81,28 +87,43 @@ pub(super) fn patch(
         },
         _ => return Err(unsupported()),
     }
-    if v != original {
-        // Extended fills and outlines include a checksum over the classic
-        // formatting. Leave both representations intact when they coexist.
-        let extended = records.iter().any(|r| {
+    if kind == LINE_FORMAT {
+        if original[4..6] == [5, 0] {
+            return Err(unsupported());
+        }
+        if v != original {
+            v[8] &= !1;
+            if matches!(change, Color(_)) {
+                v[8] &= !8;
+            }
+        }
+    }
+    if kind == MARKER_FORMAT && v != original {
+        v[10] &= !1;
+        if matches!(change, MarkerColor(_)) {
+            v[10] &= !0x10;
+        }
+    }
+    if kind == AREA_FORMAT && original[8..10] != [1, 0] {
+        return Err(unsupported());
+    }
+    // Only the line and fill, including marker colors, contribute to the
+    // ShapePropsStream checksum. Marker size, symbol and flags are independent.
+    if matches!(change, Color(_) | Dash(_) | LineWidth(_) | MarkerColor(_)) {
+        if records.iter().any(|r| {
             r.kind == SHAPE_PROPS_STREAM_RECORD_TYPE
                 && (r.end - r.body_start < 24
                     || u16_at(input, r.body_start + 12).ok()
                         == Some(u16::from(kind == MARKER_FORMAT)))
-        });
-        let gel = records.iter().any(|r| r.kind == GEL_FRAME);
-        if kind != SERIES_FORMAT
-            && (extended || (gel && matches!(change, Color(_) | MarkerColor(_) | Invert(_))))
-        {
-            return Err(unsupported());
-        }
-        if kind == LINE_FORMAT {
-            if original[4..6] == [5, 0] {
+        }) {
+            if kind == MARKER_FORMAT {
                 return Err(unsupported());
             }
-            v[8] &= !1;
+            return super::extended::patch(input, records, d, r, &v, change);
         }
-        if kind == AREA_FORMAT && original[8..10] != [1, 0] {
+        if records.iter().any(|r| r.kind == GEL_FRAME)
+            && matches!(change, Color(_) | MarkerColor(_))
+        {
             return Err(unsupported());
         }
     }

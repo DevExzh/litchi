@@ -1,6 +1,7 @@
 //! Series collections in an Excel chart. A DataFormat for one point or for
 //! the group default must never become the formatting of an entire series.
 
+mod extended;
 pub(super) mod links;
 mod style;
 
@@ -9,7 +10,8 @@ use crate::chart::wire::{
     AREA_FORMAT, AXIS_PARENT, BEGIN, CHART_FORMAT, DATA_FORMAT, END, LINE_FORMAT, MARKER_FORMAT,
     SER_TO_CRT, SERIES, SERIES_FORMAT, SERIES_PARENT, parse_area_format, parse_line_format, u16_at,
 };
-use crate::chart::{AreaFormat, Chart, LineFormat, Role};
+use crate::chart::model::Chart;
+use crate::chart::{AreaFormat, LineFormat, Role};
 use crate::chart_property_stream::SHAPE_PROPS_STREAM_RECORD_TYPE;
 use crate::sheet_features::Area;
 use crate::{Color, Error, Package, Result, ShapePropsStream};
@@ -170,8 +172,8 @@ pub enum SeriesChange<'a> {
     MarkerColor(Color),
     /// Series line or fill from the workbook palette.
     Color(Color),
-    /// BIFF line weight.
-    Weight(i16),
+    /// Line width in English Metric Units (12,700 per point).
+    LineWidth(u32),
     /// BIFF line pattern.
     Dash(u16),
 }
@@ -197,6 +199,9 @@ pub(crate) fn series_replacement(
     let stored = selected_chart(stream, location, limits)?;
     let chart = &stored.entry.chart;
     let d = stored.details.series.get(index).ok_or_else(unsupported)?;
+    if d.records.is_empty() {
+        return Err(unsupported());
+    }
     let group = chart
         .groups
         .iter()
