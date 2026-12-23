@@ -19,6 +19,7 @@ mod parts;
 mod registry;
 mod spec;
 mod table;
+mod text;
 pub(crate) mod views;
 pub(crate) mod write;
 
@@ -288,9 +289,8 @@ impl Odp {
                 self.0.origin.clone(),
                 self.0.odf_options,
             );
-            // A derived table style changed content.xml only. The flat
-            // projection also puts automatic styles in styles.xml, so the
-            // next write must split the published bytes again.
+            // Automatic styles in a flat document project into both content.xml
+            // and styles.xml. A scene style edit only updates the former.
             if reuse_projection {
                 let _ = next.0.materialized.set(package);
             }
