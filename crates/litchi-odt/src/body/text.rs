@@ -22,7 +22,15 @@ pub(super) fn text<'a>(node: Node<'a>) -> Result<Cow<'a, str>> {
         return Ok(Cow::Borrowed(content));
     }
     let mut out = String::new();
-    walk(node.body.prefixes(), kind, content, &mut out)?;
+    let preceding_space = !matches!(kind, Kind::Text | Kind::Span | Kind::Hyperlink)
+        || node.body.data(node.id).preceding_space;
+    walk(
+        node.body.prefixes(),
+        kind,
+        content,
+        &mut out,
+        preceding_space,
+    )?;
     Ok(Cow::Owned(out))
 }
 
@@ -34,7 +42,7 @@ pub(super) fn text_of(prefixes: &Prefixes, root: Kind, content: &str) -> Result<
         return Ok(content.to_owned());
     }
     let mut out = String::new();
-    walk(prefixes, root, content, &mut out)?;
+    walk(prefixes, root, content, &mut out, true)?;
     Ok(out)
 }
 
@@ -64,7 +72,13 @@ pub(super) fn skipped(root: Kind, ns: Ns, local: &[u8]) -> bool {
     }
 }
 
-fn walk(prefixes: &Prefixes, root: Kind, content: &str, out: &mut String) -> Result<()> {
+fn walk(
+    prefixes: &Prefixes,
+    root: Kind,
+    content: &str,
+    out: &mut String,
+    last_space: bool,
+) -> Result<()> {
     let mut reader = Reader::from_str(content);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = false;
@@ -72,7 +86,7 @@ fn walk(prefixes: &Prefixes, root: Kind, content: &str, out: &mut String) -> Res
         skip_depth: 0,
         blocks: 0,
         pending_break: false,
-        last_space: true,
+        last_space,
     };
     // This is an interior fragment. The first U+FEFF is text even though
     // quick-xml consumes its bytes as a signature.

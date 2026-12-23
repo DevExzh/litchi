@@ -40,6 +40,8 @@ struct Builder<'x> {
     stack: Vec<Open>,
     /// The open character-data run and its container.
     segment: Option<(u32, u32)>,
+    // Carry the paragraph's whitespace state across inline boundaries.
+    last_space: bool,
     automatic_insert: Option<AutomaticInsert>,
     body_start: Option<u32>,
 }
@@ -57,6 +59,7 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
         styles: Vec::new(),
         stack: Vec::new(),
         segment: None,
+        last_space: true,
         automatic_insert: None,
         body_start: None,
     };
@@ -155,10 +158,19 @@ impl Builder<'_> {
                 },
                 Event::Text(text) => {
                     let whitespace = text.iter().all(u8::is_ascii_whitespace);
-                    self.character_data(start, end, whitespace && text.contains(&b'\n'));
+                    self.character_data(
+                        start,
+                        end,
+                        whitespace && text.contains(&b'\n'),
+                        text.last().is_some_and(u8::is_ascii_whitespace),
+                    );
                 },
-                Event::CData(_) | Event::GeneralRef(_) => {
-                    self.character_data(start, end, false);
+                Event::CData(data) => {
+                    self.character_data(start, end, false, data.last() == Some(&b' '));
+                },
+                Event::GeneralRef(reference) => {
+                    let space = matches!(reference.resolve_char_ref(), Ok(Some(' ')));
+                    self.character_data(start, end, false, space);
                 },
                 Event::Eof => break,
                 _ => {},
@@ -187,13 +199,14 @@ impl Builder<'_> {
             && !self.stack.iter().any(|open| matches!(open, Open::Excluded))
     }
 
-    fn character_data(&mut self, start: u32, end: u32, formatting: bool) {
+    fn character_data(&mut self, start: u32, end: u32, formatting: bool, last_space: bool) {
         if !self.in_body() {
             return;
         }
         let Some((container, direct)) = self.container() else {
             return;
         };
+        let preceding_space = std::mem::replace(&mut self.last_space, last_space);
         let owner = &mut self.nodes[container as usize];
         if !formatting && (owner.kind == Kind::Span || !direct && owner.kind.holds_runs()) {
             owner.owns_text = true;
@@ -212,6 +225,7 @@ impl Builder<'_> {
                     return;
                 }
                 if let Ok(id) = self.push_node(Kind::Text, container, start, start, end, end) {
+                    self.nodes[id as usize].preceding_space = preceding_space;
                     self.segment = Some((id, container));
                 }
             },
@@ -232,7 +246,12 @@ impl Builder<'_> {
         };
         // White space elements extend the current character-data run.
         if ns == Ns::Text && matches!(local, b"s" | b"tab" | b"line-break" | b"soft-page-break") {
-            self.character_data(start, end, false);
+            let space = match local {
+                b"soft-page-break" => self.last_space,
+                b"tab" => false,
+                _ => true,
+            };
+            self.character_data(start, end, false, space);
             return Ok(if empty { Open::Plain } else { Open::Space });
         }
         self.segment = None;
@@ -252,6 +271,9 @@ impl Builder<'_> {
         // run (e.g. notes) still belong to the enclosing paragraph.
         while kind != Kind::Span && self.nodes[parent as usize].kind == Kind::Span {
             parent = self.nodes[parent as usize].parent;
+        }
+        if matches!(kind, Kind::Paragraph | Kind::Heading) {
+            self.last_space = true;
         }
         let id = if empty {
             self.push_node(kind, parent, start, end, end, end)?
@@ -290,6 +312,7 @@ impl Builder<'_> {
                 let close = if empty { end } else { NONE };
                 self.nodes.push(NodeData {
                     kind: Kind::Body,
+                    preceding_space: true,
                     header_row: false,
                     owns_text: false,
                     parent: NONE,
@@ -387,6 +410,7 @@ impl Builder<'_> {
         let id = self.nodes.len() as u32;
         self.nodes.push(NodeData {
             kind,
+            preceding_space: self.last_space,
             owns_text: kind == Kind::Text,
             header_row: kind == Kind::Row && self.stack.last() == Some(&Open::HeaderRows),
             parent,
@@ -413,6 +437,12 @@ impl Builder<'_> {
         match open {
             Open::Node(id) => {
                 let data = &mut self.nodes[id as usize];
+                if matches!(
+                    data.kind,
+                    Kind::Footnote | Kind::Endnote | Kind::Annotation | Kind::Frame
+                ) {
+                    self.last_space = data.preceding_space;
+                }
                 data.close_start = start;
                 data.end = end;
                 if self.segment.is_some_and(|(_, owner)| owner == id) {

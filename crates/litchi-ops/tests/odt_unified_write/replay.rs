@@ -326,3 +326,39 @@ fn a_foreign_href_is_never_the_destination_of_an_edit() {
     let xml = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
     assert!(xml.contains(r#"xlink:href="foreign""#) && xml.contains(r#"x:href="http://new/""#));
 }
+
+#[test]
+fn inline_space_collapses_across_runs_and_survives_replay() {
+    let file = document(
+        "",
+        concat!(
+            r#"<text:p>a <text:a xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="https://example.org">LINK</text:a> b</text:p>"#,
+            r#"<text:p>a<text:span> b </text:span> <text:a xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="https://example.org"> c </text:a> d</text:p>"#,
+            r#"<text:p><text:span>A<text:s/></text:span> B<text:tab/><text:span> C<text:line-break/></text:span> D</text:p>"#,
+            r#"<text:p>a<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>note </text:p></text:note-body></text:note> b</text:p>"#,
+            r#"<text:p>a<text:span><text:page-number>1</text:page-number></text:span> b</text:p>"#,
+            r#"<text:p>a<text:a xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="https://example.org"> b<text:tab/></text:a> c<text:s/><text:line-break/><text:s/>d</text:p>"#,
+        ),
+    );
+    let dump = file.dump().unwrap();
+    let replay = litchi_ops::create(FileFormat::Odt)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    for (i, expected) in [
+        "a LINK b",
+        "a b c d",
+        "A B\t C\nD",
+        "a b",
+        "a1 b",
+        "a b\t c \n d",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let path = format!("/body/p[{}]", i + 1);
+        for doc in [&file, replay.file()] {
+            assert_eq!(text(doc, &path), *expected, "{path}");
+        }
+    }
+}

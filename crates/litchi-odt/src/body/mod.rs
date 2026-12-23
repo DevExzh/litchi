@@ -152,6 +152,7 @@ impl NodeId {
 
 #[derive(Clone, Debug)]
 struct NodeData {
+    preceding_space: bool,
     header_row: bool,
     owns_text: bool,
     kind: Kind,
