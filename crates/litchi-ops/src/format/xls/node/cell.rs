@@ -95,7 +95,9 @@ impl<'a> CellProps<'a> {
         if self.dumping
             && matches!(
                 key,
-                CellKey::Display
+                CellKey::Merge
+                    | CellKey::MergeAnchor
+                    | CellKey::Display
                     | CellKey::Tooltip
                     | CellKey::Link
                     | CellKey::Formula
@@ -116,6 +118,17 @@ impl<'a> CellProps<'a> {
             )
         {
             return None;
+        }
+        if matches!(key, CellKey::Merge | CellKey::MergeAnchor) {
+            let area = self.file.cell_merge(self.sheet, self.at)?;
+            return if key == CellKey::Merge {
+                Some(Value::Text(Cow::Owned(
+                    crate::format::xls::features::area_label(area),
+                )))
+            } else {
+                (self.at == (area.first_row.into(), area.first_column.into()))
+                    .then_some(Value::Bool(true))
+            };
         }
         if matches!(key, CellKey::Link | CellKey::Tooltip) {
             return self

@@ -6,6 +6,7 @@ use crate::hyperlinks::{
     Hyperlink, RECORD_TYPE, TOOLTIP_RECORD_TYPE, parse_hlink_record, parse_tooltip,
     target_less_flags,
 };
+use crate::merged_cells::{self, MergedCellRange};
 
 impl SourceBackedWorksheet {
     /// Visit decodable cell hyperlinks in worksheet record order.
@@ -19,8 +20,21 @@ impl SourceBackedWorksheet {
     /// Propagates framing, scan budget and source freshness errors. The
     /// visitor may already have seen some links when an error is returned.
     pub fn visit_cell_hyperlinks(&self, mut visit: impl FnMut(&Hyperlink)) -> Result<()> {
+        self.cell_metadata(&mut visit, None)
+    }
+
+    /// Visit hyperlinks and collect merged ranges in the same worksheet scan.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the same errors as [`Self::visit_cell_hyperlinks`].
+    pub fn cell_metadata(
+        &self,
+        visit: &mut dyn FnMut(&Hyperlink),
+        merges: Option<&mut Vec<MergedCellRange>>,
+    ) -> Result<()> {
         let owner = self.effective_owner()?;
-        let result = scan_links(&owner, self.sheet_index, &mut visit);
+        let result = scan_links(&owner, self.sheet_index, visit, merges);
         self.finish_projection(result)
     }
 }
@@ -28,7 +42,8 @@ impl SourceBackedWorksheet {
 fn scan_links(
     owner: &SourceInner,
     sheet_index: usize,
-    visit: &mut impl FnMut(&Hyperlink),
+    visit: &mut dyn FnMut(&Hyperlink),
+    mut merges: Option<&mut Vec<MergedCellRange>>,
 ) -> Result<()> {
     let sheet = &owner.sheets[sheet_index];
     // A cell lookup has already framed the sheet through EOF. Only an
@@ -80,6 +95,11 @@ fn scan_links(
             visit(&link);
         }
         match frame.kind {
+            merged_cells::RECORD_TYPE if merges.is_some() => {
+                if let Some(out) = merges.as_deref_mut() {
+                    let _ = merged_cells::parse_mergecells_record(scan.read_payload(&frame)?, out);
+                }
+            },
             RECORD_TYPE => {
                 let data = scan.read_payload(&frame)?;
                 if target_less_flags(data).is_none() {

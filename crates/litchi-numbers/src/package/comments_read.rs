@@ -4,10 +4,10 @@
 
 use std::sync::Arc;
 
+use litchi_iwa_codecs::text::annotation_author as annotation_author_codec;
 use litchi_iwa_common::WireLimits;
 use litchi_iwa_common::color::{RgbColorSpace, Rgba};
 use litchi_iwa_common::comment::AuthorId;
-use litchi_iwa_protos::annotation_author_codec;
 
 use super::{AuthorDetails, AuthorIdentity, CommentAuthor, Error, LimitKind, Package, Path};
 use crate::package::table_headers::resolve::{local_reference_identifier, singular_length_payload};

@@ -11,9 +11,9 @@
 //! Annotations are addressed by position (highlights and comments
 //! separately, in text order), replies by position within their comment.
 
+use litchi_iwa_codecs::text::annotation_author as annotation_author_codec;
 use litchi_iwa_common::comment::{AuthorId, GENERATED_AUTHOR_NAME, Uuid};
 use litchi_iwa_core::{ArchiveObject, FieldInfo, FieldPath, RawMessage, UnknownFieldRule};
-use litchi_iwa_protos::annotation_author_codec;
 use litchi_iwa_text::date_time::Instant;
 use litchi_iwa_text::position::TextRange;
 use litchi_iwa_text_wire::annotation::{
