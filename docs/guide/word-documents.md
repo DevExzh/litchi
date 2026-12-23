@@ -159,6 +159,33 @@ Word 97 and later DOC readers discard an unreadable section table and record
 default `Strict`. Earlier Word formats retain the readable sections when an
 individual section's properties are damaged.
 
+## DOCX shapes and text boxes
+
+You can add a `shape` or `textbox` to `/body`. Use the returned path to edit
+its fill, outline, preset geometry, size or placement. A shape added without
+paint has a black outline. Entering an absolute width or height replaces
+relative sizing on that axis. Choose either an offset or an alignment per
+axis, and either `fill` or `fill.gradient`. As in PPTX, changing the fill
+color replaces the whole paint, so the new color is opaque unless you
+also set `fill.opacity`. Setting the current color alone leaves the shape
+and its opacity unchanged.
+
+Only DrawingML shapes and text boxes stored directly in runs of body
+paragraphs are editable. Word often saves drawings in alternate content
+with a VML fallback. You cannot yet edit those drawings, VML shapes,
+groups, or drawings in tables, headers, hyperlinks or tracked insertions.
+
+Markdown export puts each plain text box in its own block. It accepts
+paragraphs of text, tabs and line breaks. A box containing an equation
+uses the equation exporter, which can omit other text in that box.
+Nested boxes and footnote references in a box are unsupported.
+
+The CLI reports one warning with the number of shapes skipped because
+they have no text. With `--json`, a result with omissions includes
+`warnings` alongside `text` or the saved file details. Without omissions,
+Markdown sent to standard output remains a JSON string. Rust callers can
+use `File::export_markdown_with_warnings` to receive the warning.
+
 ## Paragraph layout in binary Word documents
 
 On ordinary Word 97 and later DOC body paragraphs, set `align`, `indent`,
