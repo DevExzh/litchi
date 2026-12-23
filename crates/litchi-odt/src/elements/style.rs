@@ -457,7 +457,13 @@ impl StyleRegistry {
         Ok(())
     }
 
-    pub(crate) fn try_extend(&mut self, other: Self) -> Result<()> {
+    pub(crate) fn try_extend(&mut self, mut other: Self) -> Result<()> {
+        // Reuse the larger allocation. Entries from the incoming registry
+        // take precedence even when it becomes the destination.
+        let incoming_larger = other.styles.len() > self.styles.len();
+        if incoming_larger {
+            std::mem::swap(self, &mut other);
+        }
         for (name, style) in other.styles {
             self.styles
                 .try_reserve(1)
@@ -465,7 +471,11 @@ impl StyleRegistry {
                     resource: "ODT style registry",
                     source,
                 })?;
-            self.styles.insert(name, style);
+            if incoming_larger {
+                self.styles.entry(name).or_insert(style);
+            } else {
+                self.styles.insert(name, style);
+            }
         }
         Ok(())
     }

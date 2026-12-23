@@ -246,3 +246,24 @@ fn test_style_into_element() {
     assert_eq!(element.tag_name(), "style:style");
     assert_eq!(element.get_attribute("style:name"), Some("Test"));
 }
+
+#[test]
+fn extending_preserves_incoming_precedence_in_both_size_orders() {
+    for (old, incoming) in [(0, 4), (4, 4), (4, 0)] {
+        let registry = |family, n| {
+            let mut result = StyleRegistry::default();
+            result.add_style(Style::with_name_and_family("Shared", family));
+            for i in 0..n {
+                result.add_style(Style::with_name_and_family(&format!("{family}{i}"), family));
+            }
+            result
+        };
+        let mut styles = registry("paragraph", old);
+        styles.try_extend(registry("text", incoming)).unwrap();
+        assert_eq!(styles.styles.len(), old + incoming + 1);
+        assert_eq!(
+            styles.get_style("Shared").unwrap().family(),
+            Some(StyleFamily::Text)
+        );
+    }
+}
