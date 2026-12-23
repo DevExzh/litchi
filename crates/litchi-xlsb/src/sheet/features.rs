@@ -69,7 +69,7 @@ pub struct Features {
     pub formats: Vec<Formatting>,
     /// Office 2013 data bars linked to the priority of a classic rule.
     pub linked_bars: Vec<(u32, crate::conditional_formatting::Bar14)>,
-    /// Direct page or protection records, when requested with [`FeatureSet::SETUP_PRESENCE`].
+    /// Page settings or protection, when requested with [`FeatureSet::SETUP_PRESENCE`].
     pub has_setup: bool,
     /// Manual page breaks.
     pub page_breaks: PageBreaks,
@@ -126,7 +126,10 @@ pub(crate) fn read(
     let mut fit = None;
     let mut protection = None;
     let mut strong_protection = None;
-    if select.intersects(FeatureSet::VIEW | FeatureSet::TAB_COLOR | FeatureSet::PROTECTION) {
+    let presence = select.contains(FeatureSet::SETUP_PRESENCE);
+    if presence
+        || select.intersects(FeatureSet::VIEW | FeatureSet::TAB_COLOR | FeatureSet::PROTECTION)
+    {
         use crate::raw::kind;
         type Reader<'a> = crate::package::cells_reader::CellsReader<'a, std::io::Cursor<&'a [u8]>>;
         let mut primary = false;
@@ -156,12 +159,18 @@ pub(crate) fn read(
                         )?);
                     }
                 },
-                kind::WS_PROP if select.contains(FeatureSet::TAB_COLOR) => {
-                    let color = record.payload().get(3..11).ok_or(
-                        crate::package::PackageError::InvalidFormat("missing worksheet tab colour"),
-                    )?;
-                    tab_color = Some(crate::package::chartsheet::parse_brt_color(color)?);
-                    fit.get_or_insert(record.payload()[1] & 1 != 0);
+                kind::WS_PROP => {
+                    if let Some(flags) = record.payload().get(1) {
+                        fit.get_or_insert(flags & 1 != 0);
+                    }
+                    if select.contains(FeatureSet::TAB_COLOR) {
+                        let color = record.payload().get(3..11).ok_or(
+                            crate::package::PackageError::InvalidFormat(
+                                "missing worksheet tab colour",
+                            ),
+                        )?;
+                        tab_color = Some(crate::package::chartsheet::parse_brt_color(color)?);
+                    }
                 },
                 kind::SHEET_PROTECTION_ISO if select.contains(FeatureSet::PROTECTION) => {
                     iso = Some(record.payload());
@@ -192,21 +201,22 @@ pub(crate) fn read(
     } else {
         None
     };
-    let has_setup = select.contains(FeatureSet::SETUP_PRESENCE)
-        && layout()?.units.iter().any(|unit| {
-            use crate::raw::kind;
-            matches!(
-                unit.kind,
-                kind::BEGIN_RW_BRK
-                    | kind::BEGIN_COL_BRK
-                    | kind::MARGINS
-                    | kind::PAGE_SETUP
-                    | kind::SHEET_PROTECTION
-                    | kind::SHEET_PROTECTION_ISO
-                    | kind::PRINT_OPTIONS
-                    | kind::BEGIN_HEADER_FOOTER
-            )
-        });
+    let has_setup = presence
+        && (fit == Some(true)
+            || layout()?.units.iter().any(|unit| {
+                use crate::raw::kind;
+                matches!(
+                    unit.kind,
+                    kind::BEGIN_RW_BRK
+                        | kind::BEGIN_COL_BRK
+                        | kind::MARGINS
+                        | kind::PAGE_SETUP
+                        | kind::SHEET_PROTECTION
+                        | kind::SHEET_PROTECTION_ISO
+                        | kind::PRINT_OPTIONS
+                        | kind::BEGIN_HEADER_FOOTER
+                )
+            }));
     Ok(Features {
         has_setup,
         tolerance,

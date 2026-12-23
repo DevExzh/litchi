@@ -235,7 +235,7 @@ pub(crate) fn read_with_fit(
     Ok(Some(parsed))
 }
 
-fn fit_to_page_flag(data: &[u8], limits: Limits) -> Result<Option<bool>> {
+pub(crate) fn fit_to_page_flag(data: &[u8], limits: Limits) -> Result<Option<bool>> {
     for record in Records::new(data, limits) {
         let record = record?;
         if record.kind() == kind::WS_PROP {

@@ -3,7 +3,11 @@
 use super::{
     Arg, Code, Commit, Operation, Props, Result, Xlsb, admit, authored, error, invalid, xlsb,
 };
-use crate::format::xlsb::{projection, setup::TABLE, write::SheetTarget};
+use crate::format::xlsb::{
+    projection,
+    setup::{TABLE, fit_dimensions},
+    write::SheetTarget,
+};
 use xlsb::{Margins, sheet::FeatureSet};
 
 #[derive(Default)]
@@ -25,7 +29,9 @@ impl Layout {
                 (1, Arg::Bool(b)) => layout.headings = Some(b),
                 (2..=7, Arg::Number(n)) => layout.margins[index - 2] = Some(n),
                 (8, Arg::Int(n)) => layout.paper = Some(n as u32),
-                (9, Arg::Text(text)) if text == "none" => layout.fit = Some(None),
+                (9, Arg::Text(text)) if matches!(text.as_str(), "none" | "false" | "0") => {
+                    layout.fit = Some(None);
+                },
                 (9, Arg::Text(text)) => {
                     let (w, h) = text.split_once('x').ok_or_else(bad)?;
                     let count = |n: &str| {
@@ -47,7 +53,10 @@ impl Layout {
             page.paper_size = Some(paper);
         }
         if let Some(fit) = self.fit {
-            if let Some((width, height)) = fit {
+            // Repeating the implicit one-page fit must not create BrtPageSetup.
+            if let Some((width, height)) = fit
+                && fit_dimensions(page) != fit
+            {
                 page.fit_width = Some(width);
                 page.fit_height = Some(height);
             }

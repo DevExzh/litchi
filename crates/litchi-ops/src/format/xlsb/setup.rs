@@ -70,6 +70,12 @@ fn ids(breaks: &[xlsb::page_breaks::Break]) -> Option<Value<'static>> {
     (!ids.is_empty()).then(|| Value::Text(ids.into()))
 }
 
+/// BrtWsProp alone fits to a single page ([MS-XLSB] 2.4.875).
+pub(super) fn fit_dimensions(page: &xlsb::PageSetup) -> Option<(u32, u32)> {
+    page.fit_to_page
+        .then_some((page.fit_width.unwrap_or(1), page.fit_height.unwrap_or(1)))
+}
+
 impl Settings {
     pub(super) fn value(&self, index: usize) -> Option<Value<'static>> {
         use base64::{Engine, engine::general_purpose::STANDARD};
@@ -89,8 +95,8 @@ impl Settings {
                 Value::Number(v)
             },
             8 => Value::Int(page?.paper_size.filter(|&n| n < i32::MAX as u32)?.into()),
-            9 if page?.fit_to_page => {
-                let (w, h) = (page?.fit_width?, page?.fit_height?);
+            9 => {
+                let (w, h) = fit_dimensions(page?)?;
                 if w.max(h) > 32767 {
                     return None;
                 }

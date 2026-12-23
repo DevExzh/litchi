@@ -4,6 +4,82 @@ use super::{prop, reopen, workbook};
 use litchi_ops::{Key, NewNode, props};
 
 #[test]
+fn fitting_accepts_excel_counts_and_clear_values() {
+    for counts in ["+1x+2", "01x002"] {
+        let file = workbook()
+            .set("/Sheet1", props! {Key::wire("fitToPage") => counts})
+            .unwrap();
+        assert_eq!(prop(&file, "/Sheet1", "fitToPage").unwrap(), "1x2");
+        for off in ["none", "false", "0"] {
+            let clear = || props! {Key::wire("fitToPage") => off};
+            let changed = file.set("/Sheet1", clear()).unwrap();
+            assert!(prop(&changed, "/Sheet1", "fitToPage").is_none());
+            assert_eq!(
+                changed.set("/Sheet1", clear()).unwrap().to_bytes().unwrap(),
+                changed.to_bytes().unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn standalone_fit_flag_defaults_to_one_page() {
+    use litchi_opc::{OpcPackage, PackURI, PackageWriter, SourceLimits};
+    use litchi_xlsb::raw::{Limits, Records, kind};
+
+    let mut package =
+        OpcPackage::from_vec(workbook().to_bytes().unwrap(), SourceLimits::default()).unwrap();
+    let uri = PackURI::new("/xl/worksheets/sheet1.bin").unwrap();
+    let mut bytes = package.get_part(&uri).unwrap().blob().to_vec();
+    let mut records = Records::new(&bytes, Limits::DEFAULT);
+    let props = records
+        .find_map(|r| r.ok().filter(|r| r.kind() == kind::WS_PROP))
+        .unwrap();
+    let flags = records.offset() - props.len() + 1;
+    assert!(!records.any(|r| r.unwrap().kind() == kind::PAGE_SETUP));
+    bytes[flags] |= 1;
+    package.get_part_mut(&uri).unwrap().set_blob(bytes);
+    let original = PackageWriter::to_bytes(&package).unwrap();
+    let file = litchi_ops::open_bytes(original.clone()).unwrap();
+    for eager in [false, true] {
+        let file = reopen(&file, eager);
+        assert_eq!(prop(&file, "/Sheet1", "fitToPage").as_deref(), Some("1x1"));
+        assert_eq!(
+            file.set("/Sheet1", props! {Key::wire("fitToPage")=>"1x1"})
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            original
+        );
+        assert_eq!(
+            file.dump()
+                .unwrap()
+                .warnings()
+                .iter()
+                .filter(|w| w.message().contains("worksheet setup"))
+                .count(),
+            1
+        );
+        for fields in [
+            props! {Key::wire("fitToPage")=>"1x1", Key::wire("orientation")=>"landscape"},
+            props! {Key::wire("orientation")=>"landscape", Key::wire("fitToPage")=>"1x1"},
+        ] {
+            let changed = file.set("/Sheet1", fields).unwrap();
+            assert_eq!(prop(&changed, "/Sheet1", "fitToPage").unwrap(), "1x1");
+            assert_eq!(
+                prop(&changed, "/Sheet1", "orientation").unwrap(),
+                "landscape"
+            );
+        }
+        let cleared = file
+            .set("/Sheet1", props! {Key::wire("fitToPage")=>false})
+            .unwrap();
+        assert!(prop(&cleared, "/Sheet1", "fitToPage").is_none());
+        assert!(cleared.dump().unwrap().warnings().is_empty());
+    }
+}
+
+#[test]
 fn excel_print_settings_and_manual_breaks() {
     let bytes =
         include_bytes!("../../../../test-data/microsoft-office/excel/excel-interaction-print.xlsb");

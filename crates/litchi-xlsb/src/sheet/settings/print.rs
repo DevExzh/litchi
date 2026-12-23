@@ -282,6 +282,12 @@ fn edited(
             let mut out = Vec::new();
             crate::page_setup::PageSetup {
                 landscape: Some(landscape),
+                // Preserve implicit 1x1 fitting when orientation creates the
+                // record. A damaged optional flag need not block this edit.
+                fit_to_page: matches!(
+                    crate::page_setup::fit_to_page_flag(bytes, limits),
+                    Ok(Some(true))
+                ),
                 ..Default::default()
             }
             .write(&mut Encoder::new(&mut out, limits))?;

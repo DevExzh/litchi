@@ -65,7 +65,8 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 On a worksheet, read or set `gridlines` and `headings` to control the
 on-screen view. Use `paperSize` for the Excel paper code and `fitToPage`
 for the printed width and height in pages. For example, `2x0` fits two
-pages across with no height limit. Set `none` to turn fitting off.
+pages across with no height limit. Fitting without explicit dimensions
+reads as `1x1`. Set `false`, `0` or `none` to turn fitting off.
 The six `margin.*` values use the same inches and defaults as XLSX.
 
 Read `rowBreaks` and `colBreaks` as comma-separated break positions.
