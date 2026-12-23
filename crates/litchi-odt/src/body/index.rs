@@ -36,6 +36,7 @@ struct Builder<'x> {
     xml: &'x str,
     prefixes: Prefixes,
     nodes: Vec<NodeData>,
+    links: Links<'x>,
     styles: Vec<StyleData>,
     stack: Vec<Open>,
     /// The open character-data run and its container.
@@ -54,6 +55,7 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
         xml: content,
         prefixes: Prefixes::of_root(content),
         nodes: Vec::new(),
+        links: Links::default(),
         styles: Vec::new(),
         stack: Vec::new(),
         segment: None,
@@ -96,6 +98,7 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
         prefixes: builder.prefixes,
         style_prefixes,
         nodes: builder.nodes,
+        hrefs: builder.links.hrefs,
         styles: styles_out,
         automatic_names,
         common_names,
@@ -218,6 +221,7 @@ impl Builder<'_> {
     }
 
     fn open(&mut self, tag: &BytesStart<'_>, start: u32, end: u32, empty: bool) -> Result<Open> {
+        self.links.enter(self.xml, start, end, self.stack.len());
         let name = tag.name();
         let name = name.as_ref();
         let resolved = self.prefixes.resolve(name);
@@ -257,6 +261,9 @@ impl Builder<'_> {
         } else {
             self.push_node(kind, parent, start, end, NONE, NONE)?
         };
+        if kind == Kind::Hyperlink {
+            self.links.record(self.xml, start, end);
+        }
         Ok(if empty { Open::Plain } else { Open::Node(id) })
     }
 
@@ -443,6 +450,52 @@ impl Builder<'_> {
                 }
             },
             Open::Excluded => {},
+        }
+    }
+}
+
+/// Bindings can change inside a paragraph, including on the link itself.
+/// Retain only byte offsets so that reading a URL needs no ancestor scan.
+#[derive(Default)]
+struct Links<'a> {
+    bindings: Vec<(usize, &'a str, bool)>,
+    hrefs: Vec<(u32, std::ops::Range<u32>)>,
+}
+
+impl<'a> Links<'a> {
+    fn enter(&mut self, xml: &'a str, start: u32, end: u32, depth: usize) {
+        while self.bindings.last().is_some_and(|b| b.0 >= depth) {
+            self.bindings.pop();
+        }
+        let tag = &xml[start as usize..end as usize];
+        if tag.len() >= 13 && tag.contains("xmlns:") {
+            for (name, value) in super::xml::attributes(tag) {
+                if let Some(prefix) = name.strip_prefix("xmlns:") {
+                    self.bindings.push((
+                        depth,
+                        prefix,
+                        super::xml::unescape(value) == Ns::Xlink.uri(),
+                    ));
+                }
+            }
+        }
+    }
+
+    fn record(&mut self, xml: &str, start: u32, end: u32) {
+        for (name, value) in super::xml::attributes(&xml[start as usize..end as usize]) {
+            if let Some(prefix) = name.strip_suffix(":href")
+                && self
+                    .bindings
+                    .iter()
+                    .rev()
+                    .find(|b| b.1 == prefix)
+                    .map_or(prefix == "xlink", |b| b.2)
+            {
+                let offset = (value.as_ptr() as usize - xml.as_ptr() as usize) as u32;
+                self.hrefs
+                    .push((start, offset..offset + value.len() as u32));
+                break;
+            }
         }
     }
 }

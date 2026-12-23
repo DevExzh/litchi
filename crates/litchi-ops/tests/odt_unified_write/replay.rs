@@ -198,3 +198,31 @@ fn flat_appends_reuse_an_earlier_declaration_after_allocating_a_new_one() {
     assert_eq!(grouped.diagnostics().commits(), 1);
     assert!(grouped.file().to_bytes().unwrap() == individual.file().to_bytes().unwrap());
 }
+
+#[test]
+fn hyperlink_url_follows_scoped_xlink_declarations() {
+    let file = document(
+        "",
+        r#"
+        <text:p xmlns:xl="http://www.w3.org/1999/xlink">
+          <text:a xl:href="https://one/">one</text:a>
+          <text:a xmlns:xl="urn:other" xl:href="ignore" link:href="https://two/?a&amp;b" xmlns:link="http://www.w3.org/1999/xlink">two</text:a>
+          <text:a xl:href="https://three/">three</text:a>
+        </text:p>"#,
+    );
+    let check = |doc: &File| {
+        for (i, url) in ["https://one/", "https://two/?a&b", "https://three/"]
+            .iter()
+            .enumerate()
+        {
+            let path = format!("/body/p[1]/hyperlink[{}]", i + 1);
+            assert_eq!(prop(doc, &path, "url").as_deref(), Some(*url));
+        }
+    };
+    check(&file);
+    let replay = litchi_ops::create(FileFormat::Odt)
+        .unwrap()
+        .batch(file.dump().unwrap().items(), BatchMode::Atomic)
+        .unwrap();
+    check(replay.file());
+}

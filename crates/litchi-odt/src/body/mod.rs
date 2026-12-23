@@ -198,6 +198,7 @@ pub struct Tree {
     prefixes: Prefixes,
     style_prefixes: Prefixes,
     nodes: Vec<NodeData>,
+    hrefs: Vec<(u32, Range<u32>)>,
     styles: Vec<StyleData>,
     /// Automatic style indexes sorted by name.
     automatic_names: Vec<(Box<str>, u32)>,
@@ -606,6 +607,15 @@ impl<'a> Node<'a> {
     /// The decoded value of `attribute`, when the element carries it.
     #[must_use]
     pub fn attribute(self, attribute: Attribute) -> Option<Cow<'a, str>> {
+        if attribute == Attribute::Href && self.kind() == Kind::Hyperlink {
+            let start = self.body.data(self.id).start;
+            let hrefs = &self.body.tree.hrefs;
+            let i = hrefs.binary_search_by_key(&start, |link| link.0).ok()?;
+            let range = &hrefs[i].1;
+            return Some(xml::unescape(
+                &self.body.content[range.start as usize..range.end as usize],
+            ));
+        }
         let (ns, local) = attribute.qualified(self.kind())?;
         self.raw_attribute(ns, local)
     }
