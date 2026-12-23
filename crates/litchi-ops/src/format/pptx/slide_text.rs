@@ -103,6 +103,15 @@ impl Pptx {
                             value.len(),
                             limits.max_staged_bytes(),
                         )?;
+                        if value.contains('\u{b}') {
+                            for segment in value.split('\u{b}') {
+                                validate_text(segment)?;
+                            }
+                            return Err(error(
+                                Code::UnsupportedProperty,
+                                "a placeholder cannot store a soft break on add",
+                            ));
+                        }
                         validate_text(value)?;
                         text = Some(value.to_owned());
                     },
@@ -201,7 +210,9 @@ impl Pptx {
         let mut edit = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
-        let changed = edit.set_notes_text(slide as usize, &text)?;
+        let changed = edit
+            .set_notes_text(slide as usize, &text)
+            .map_err(|e| super::write::notes_error(e, node.props()))?;
         let (target, patch) = edit.commit()?.into_parts();
         let changed = changed && !patch.is_noop();
         let target = Arc::new(target);

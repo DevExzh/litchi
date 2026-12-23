@@ -801,20 +801,35 @@ fn resolve_cell_targets(
     file: &Xls,
     target: &TargetArg<'_>,
     limits: &SemanticLimits,
+    formula: Option<&str>,
 ) -> Result<Vec<CellTarget>> {
     let mut targets = Vec::new();
     let mut seen = HashSet::new();
     let mut non_cell = false;
     if let Some(path) = target.path() {
         let node = crate::path::resolve::get(&Nav::new(file), path)?;
-        append_cell_node(&mut targets, &mut seen, &mut non_cell, node, limits)?;
+        append_cell_node(
+            &mut targets,
+            &mut seen,
+            &mut non_cell,
+            node,
+            limits,
+            formula,
+        )?;
     } else if let Some(query) = target.query() {
         let walk = crate::query::run(Nav::new(file), query)?;
         if !walk.plan().diagnostics().is_empty() {
             return Err(invalid_query());
         }
         for node in walk.write_targets(Code::UnsupportedElement) {
-            append_cell_node(&mut targets, &mut seen, &mut non_cell, node?, limits)?;
+            append_cell_node(
+                &mut targets,
+                &mut seen,
+                &mut non_cell,
+                node?,
+                limits,
+                formula,
+            )?;
         }
     } else {
         return Err(empty_target());
@@ -835,7 +850,7 @@ fn resolve_removal_targets(
     target: &TargetArg<'_>,
     limits: &SemanticLimits,
 ) -> Result<Vec<CellTarget>> {
-    resolve_cell_targets(file, target, limits).map_err(|error| {
+    resolve_cell_targets(file, target, limits, None).map_err(|error| {
         if error.code() == Code::UnsupportedElement {
             Error::new(
                 Code::UnsupportedCapability,
@@ -854,6 +869,7 @@ fn append_cell_node(
     non_cell: &mut bool,
     node: Node<'_>,
     limits: &SemanticLimits,
+    expression: Option<&str>,
 ) -> Result<()> {
     match node.element() {
         Kind::Cell => {
@@ -864,7 +880,14 @@ fn append_cell_node(
                 );
             };
             let reference = Reference::new(row, column).map_err(native_value_error)?;
-            let (present, formula) = cell_state_facts(node.cell_state()?);
+            // Recompiling the same formula can change token classes and discard its cache.
+            let state = node.cell_state()?;
+            if let (Some(text), CellState::Stored(cell)) = (expression, state)
+                && cell.formula_text == Some(text)
+            {
+                return Ok(());
+            }
+            let (present, formula) = cell_state_facts(state);
             append_cell_target(
                 targets,
                 seen,
@@ -898,10 +921,14 @@ fn append_cell_node(
             for row in first_row..=last_row {
                 for column in first_column..=last_column {
                     let reference = Reference::new(row, column).map_err(native_value_error)?;
-                    let (present, formula) = range
-                        .grid
-                        .record((row, column))
-                        .map_or((false, false), |cell| (true, cell.formula));
+                    let cell = range.grid.record((row, column));
+                    if let (Some(text), Some(cell)) = (expression, cell)
+                        && cell.formula_text.as_deref() == Some(text)
+                    {
+                        continue;
+                    }
+                    let (present, formula) =
+                        cell.map_or((false, false), |cell| (true, cell.formula));
                     append_cell_target(
                         targets,
                         seen,
