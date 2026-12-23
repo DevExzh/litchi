@@ -157,3 +157,89 @@ fn a_late_large_block_outweighs_scattered_mixed_formats() {
         assert_eq!(prop(replay.file(), path, key).as_deref(), Some("true"));
     }
 }
+
+/// Cells that hold an empty string take part in the range of their column.
+#[test]
+fn empty_strings_do_not_split_the_values_of_a_formatted_column() {
+    let mut items: Vec<_> = (1..=5000)
+        .map(|row| {
+            let text = if row % 83 == 1 {
+                String::new()
+            } else {
+                format!("{row:0200}")
+            };
+            set(
+                format!("/Sheet1/A{row}"),
+                props! { Key::wire("value") => text },
+            )
+        })
+        .collect();
+    for (key, value) in [
+        ("alignment.vertical", PropValue::from("center")),
+        ("locked", PropValue::from(true)),
+    ] {
+        items.push(set("/Sheet1/A1:A5000", [(Key::wire(key), value)]));
+    }
+    let source = workbook().batch(items, BatchMode::Atomic).unwrap();
+    let dump = source.file().dump().unwrap();
+    assert!(dump.warnings().is_empty());
+    let formats: Vec<_> = dump
+        .items()
+        .iter()
+        .filter(|item| {
+            item.props
+                .as_ref()
+                .is_some_and(|props| props.get(Key::wire("protection.locked")).is_some())
+        })
+        .collect();
+    assert_eq!(formats.len(), 1);
+    assert_eq!(formats[0].path.as_deref(), Some("/sheet[1]/A1:A5000"));
+    let replay = workbook().batch(dump.items(), BatchMode::Atomic).unwrap();
+    for row in [1, 2, 84, 5000] {
+        let path = format!("/Sheet1/A{row}");
+        for key in ["protection.locked", "alignment.vertical"] {
+            assert_eq!(
+                prop(replay.file(), &path, key),
+                prop(source.file(), &path, key),
+                "{path} {key}"
+            );
+        }
+    }
+}
+
+/// A mixed format that loses its range slot stays on cells with and without
+/// a value.
+#[test]
+fn dropped_ranges_keep_mixed_formats_of_empty_strings() {
+    let mut items = Vec::new();
+    for row in (1..=280).step_by(2) {
+        let text = if row % 4 == 1 { "" } else { "text" };
+        items.push(set(
+            format!("/Sheet1/A{row}"),
+            props! { Key::wire("value") => text },
+        ));
+        items.push(set(
+            format!("/Sheet1/A{row}"),
+            props! { Key::wire("bold") => true },
+        ));
+        items.push(set(
+            format!("/Sheet1/A{row}"),
+            props! { Key::wire("locked") => true },
+        ));
+    }
+    let source = workbook().batch(items, BatchMode::Atomic).unwrap();
+    let dump = source.file().dump().unwrap();
+    assert!(dump.warnings().is_empty());
+    let replay = workbook().batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(replay.file().text().unwrap(), source.file().text().unwrap());
+    for row in (1..=280).step_by(2) {
+        let path = format!("/Sheet1/A{row}");
+        for key in ["font.bold", "protection.locked"] {
+            assert_eq!(
+                prop(replay.file(), &path, key).as_deref(),
+                Some("true"),
+                "{path} {key}"
+            );
+        }
+    }
+}

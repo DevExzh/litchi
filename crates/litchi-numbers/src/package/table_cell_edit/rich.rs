@@ -14,7 +14,7 @@ use litchi_iwa_common::{
 };
 use litchi_iwa_text_wire::{
     PreparedStorageRewrite, RewriteBehavior, RewriteError, RewriteLimits, StorageRewrite,
-    StorageRewriteExecutionLimits, StorageValidation, prepare_storage_text_rewrite_with_behavior,
+    StorageRewriteExecutionLimits, StorageValidation, prepare_storage_text_matches,
     validate_storage,
 };
 
@@ -120,6 +120,7 @@ impl Default for Limits {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Error {
     InvalidSource,
+    SmartField,
     Limit,
     Allocation { amount: usize },
     Overflow,
@@ -383,7 +384,7 @@ pub(super) fn plan_text(
     replacement: &str,
     limits: Limits,
 ) -> Result<Plan, Error> {
-    let prepared = prepare_text(request, replacement, limits)?;
+    let prepared = prepare_text(request, replacement, limits, &[])?;
     let requirements = prepared.execution_requirements();
     prepared.execute(requirements)
 }
@@ -393,10 +394,11 @@ pub(super) fn prepare_text<'source, 'replacement>(
     request: Request<'source, '_, '_>,
     replacement: &'replacement str,
     limits: Limits,
+    spans: &'replacement [Range<usize>],
 ) -> Result<PreparedPlan<'source, 'replacement>, Error> {
     let payload_fields = validate_request(request, limits)?;
     let validation = validate_storage(request.storage.payload, limits.text).map_err(map_text)?;
-    let storage = prepare_storage_text_rewrite_with_behavior(
+    let storage = prepare_storage_text_matches(
         request.storage.payload,
         Range {
             start: 0,
@@ -405,6 +407,7 @@ pub(super) fn prepare_text<'source, 'replacement>(
         replacement,
         RewriteBehavior::PreserveOnEqualText,
         limits.text,
+        spans,
     )
     .map_err(map_text)?;
     let storage_requirements = storage.execution_requirements();
@@ -1150,6 +1153,7 @@ fn map_wire(error: litchi_iwa_common::Error) -> Error {
 }
 fn map_text(error: RewriteError) -> Error {
     match error {
+        RewriteError::SmartField => Error::SmartField,
         RewriteError::Allocation { amount, .. } => Error::Allocation { amount },
         RewriteError::LimitExceeded { .. } | RewriteError::InvalidLimit { .. } => Error::Limit,
         RewriteError::ArithmeticOverflow { .. } => Error::Overflow,
@@ -1159,6 +1163,8 @@ fn map_text(error: RewriteError) -> Error {
 
 #[cfg(test)]
 mod tests {
+    mod replacements;
+
     use litchi_iwa_protos::Message;
     use litchi_iwa_protos::{tsp, tst, tswp};
 

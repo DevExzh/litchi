@@ -10,13 +10,21 @@ use std::collections::{BTreeSet, HashMap};
 const MAX_RANGES: usize = 64;
 type Address = (u32, u32);
 
+/// Where one cell of a mixed format goes if the format loses its range slot.
+enum Slot {
+    /// The item that writes the cell's value.
+    Item(usize),
+    /// The cell has no value, so its format becomes an item of its own.
+    Cell(Address),
+}
+
 struct Range {
     sheet: usize,
     first: Address,
     last: Address,
     props: Props<'static>,
-    // Value items to restore inline if a mixed format loses its range slot.
-    inline: Vec<usize>,
+    // The cells of a mixed format. Empty for a format that can be omitted.
+    inline: Vec<Slot>,
 }
 
 impl Range {
@@ -37,13 +45,18 @@ pub(super) struct Styles {
     active: HashMap<u32, Range>,
     row: Option<Range>,
     ranges: Vec<Range>,
+    // Cells without a value whose mixed format lost its range slot.
+    cells: Vec<Range>,
 }
 
 impl Styles {
+    /// Moves `props` of a cell into a range when they would split the values.
+    /// `has_value` says that the cell's value becomes the next item.
     pub(super) fn defer(
         &mut self,
         sheet: usize,
         at: Address,
+        has_value: bool,
         props: &mut Props<'static>,
         items: &mut [BatchItem<'static>],
     ) {
@@ -64,6 +77,11 @@ impl Styles {
         if !props.iter().any(|(key, _)| extra(key.as_str())) {
             return;
         }
+        let slot = if has_value {
+            Slot::Item(items.len())
+        } else {
+            Slot::Cell(at)
+        };
         if let Some(row) = &mut self.row
             && row.last.1 == at.1
             && row.last.0 + 1 == at.0
@@ -71,7 +89,7 @@ impl Styles {
         {
             row.last = at;
             if !row.inline.is_empty() {
-                row.inline.push(items.len());
+                row.inline.push(slot);
             }
             *props = Props::new();
             return;
@@ -87,7 +105,7 @@ impl Styles {
             first: at,
             last: at,
             props: std::mem::take(props),
-            inline: if mixed { vec![items.len()] } else { Vec::new() },
+            inline: if mixed { vec![slot] } else { Vec::new() },
         });
     }
 
@@ -120,10 +138,21 @@ impl Styles {
             if dropped.inline.is_empty() {
                 self.omitted_styles.insert(dropped.sheet);
             }
-            for index in dropped.inline {
+            for slot in dropped.inline {
                 let mut props = dropped.props.clone();
-                props.extend(items[index].props.take().into_iter().flatten());
-                items[index].props = Some(props);
+                match slot {
+                    Slot::Item(index) => {
+                        props.extend(items[index].props.take().into_iter().flatten());
+                        items[index].props = Some(props);
+                    },
+                    Slot::Cell(at) => self.cells.push(Range {
+                        sheet: dropped.sheet,
+                        first: at,
+                        last: at,
+                        props,
+                        inline: Vec::new(),
+                    }),
+                }
             }
         }
     }
@@ -159,6 +188,7 @@ impl Styles {
         let available = SemanticLimits::default()
             .max_operations()
             .saturating_sub(out.items.len());
+        self.ranges.append(&mut self.cells);
         if self.ranges.len() > available {
             self.ranges.truncate(available);
             out.warnings.push(Error::new(

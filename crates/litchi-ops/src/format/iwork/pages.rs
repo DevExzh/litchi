@@ -21,6 +21,9 @@
 //! footer text, footnote text and the document properties
 //! (`set("/metadata", ..)`) write through their leaf families.
 
+mod find;
+pub(super) use find::find;
+
 use std::collections::BTreeMap;
 
 use litchi_core::{FileFormat, Position};

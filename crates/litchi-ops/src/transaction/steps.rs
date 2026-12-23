@@ -102,6 +102,23 @@ pub(super) struct Steps {
     pub(super) last: Option<Step>,
 }
 
+#[cfg(feature = "ppt")]
+impl super::Edit {
+    /// Warning about a stale slide picture after the latest native edit.
+    /// A deferred operation only replaces this result once it runs.
+    #[must_use]
+    pub fn preview_warning(&self) -> Option<&'static str> {
+        use crate::format::ppt::write::{SidePatch, StepPatch};
+        let step = self.steps.last.as_ref()?;
+        let leaf = match &step.leaf {
+            Leaf::Ends(ends) => &ends.1,
+            single => single,
+        };
+        matches!(leaf, Leaf::Ppt(patch) if matches!(patch.as_ref(), StepPatch::Metadata(SidePatch::Chart{..})))
+            .then_some("The embedded chart changed. The slide still shows its old preview. Open and save the chart in Microsoft Graph to refresh it.")
+    }
+}
+
 impl Steps {
     pub(super) fn push(&mut self, step: Step) {
         self.append(Self {

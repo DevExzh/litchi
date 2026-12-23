@@ -55,6 +55,7 @@ paragraph_flags! {
     AutoSpaceDN => SPRM_P_F_AUTO_SPACE_DN, auto_space_dn;
     MirrorIndents => SPRM_P_F_MIRROR_INDENTS, mirror_indents;
     SuppressOverlap => SPRM_P_F_NO_ALLOW_OVERLAP, no_allow_overlap;
+    RightToLeft => SPRM_P_F_BI_DI, bi_directional;
 }
 
 /// Boolean properties supplied by the selected paragraph style or PAPX.
@@ -116,6 +117,14 @@ pub struct ParagraphProperties {
     pub justification: Justification,
     /// Legacy physical justification, when set by `sprmPJc80`
     pub physical_justification: Option<PhysicalJustification>,
+    /// Whether the effective alignment comes from sprmPJc.
+    pub logical_justification: bool,
+    /// Whether the effective left indent comes from sprmPDxaLeft.
+    pub logical_left_indent: bool,
+    /// Whether the effective right indent comes from sprmPDxaRight.
+    pub logical_right_indent: bool,
+    /// Whether the effective first-line indent comes from sprmPDxaLeft1.
+    pub logical_first_line_indent: bool,
     /// Left indent in twips (1/1440 inch)
     pub indent_left: Option<i32>,
     /// Right indent in twips
@@ -856,6 +865,35 @@ pub enum BorderStyle {
 }
 
 impl ParagraphProperties {
+    /// Alignment relative to the direction of text, including Word 97 physical alignment.
+    #[must_use]
+    pub fn alignment_in_text_direction(&self) -> Justification {
+        match (self.bi_directional, self.physical_justification) {
+            // Without a justification modifier Word 97 positions the text
+            // at the physical left, even when the paragraph runs RTL.
+            (true, None) if !self.logical_justification => Justification::Right,
+            (true, Some(PhysicalJustification::Left)) => Justification::Right,
+            (true, Some(PhysicalJustification::Right)) => Justification::Left,
+            _ => self.justification,
+        }
+    }
+
+    /// Leading and trailing indents in twips. A logical operand supersedes
+    /// a physical operand for the same side in a right-to-left paragraph.
+    #[must_use]
+    pub fn indents_in_text_direction(&self) -> [Option<i32>; 2] {
+        match (
+            self.bi_directional,
+            self.logical_left_indent,
+            self.logical_right_indent,
+        ) {
+            (true, false, false) => [self.indent_right, self.indent_left],
+            (true, true, false) => [self.indent_left, None],
+            (true, false, true) => [None, self.indent_right],
+            _ => [self.indent_left, self.indent_right],
+        }
+    }
+
     /// The paragraph's table depth: 0 outside every table, 1 in a top-level
     /// table, 2 or more in a nested table.
     ///

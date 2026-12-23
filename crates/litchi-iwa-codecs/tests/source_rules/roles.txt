@@ -1,0 +1,5 @@
+src/lib.rs structural
+src/text/mod.rs structural
+src/text/hyperlink.rs raw
+src/text/number_attachment.rs lazy buffa_number_attachment_generated
+tests/source_rules.rs test

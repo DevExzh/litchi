@@ -782,6 +782,9 @@ fn doc_enumerates_its_unprojected_element_gaps() {
 #[test]
 fn replace_is_supported_where_a_find_adapter_exists() {
     for format in [
+        FileFormat::Pages,
+        FileFormat::Keynote,
+        FileFormat::Numbers,
         FileFormat::Docx,
         FileFormat::Xlsx,
         FileFormat::Pptx,

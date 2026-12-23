@@ -1271,7 +1271,12 @@ impl Package {
             builder.set_title(Some(storage.into_text()));
         }
         let drawables = Drawables::read(self, &records, &mut budget)?;
-        let tables = slide_table_cells::presentation_tables(self, &drawables.tables, &mut budget)?;
+        let tables = slide_table_cells::presentation_tables(
+            self,
+            &drawables.tables,
+            &mut budget,
+            litchi_iwa_common::table::model::Table::display_text,
+        )?;
         let mut text = SlideText {
             tables,
             ..SlideText::default()
@@ -1647,7 +1652,9 @@ impl Package {
                                     builder.push_text_storage(Storage::from_text(value.to_owned()));
                                 }
                             },
-                            GroupText::Storage { id, occurrences } => {
+                            GroupText::Storage {
+                                id, occurrences, ..
+                            } => {
                                 let storage = text.storage(self, id, budget, path)?;
                                 for _ in 1..occurrences {
                                     budget.charge_storage(

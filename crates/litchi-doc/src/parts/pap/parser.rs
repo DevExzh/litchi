@@ -444,10 +444,12 @@ impl ParagraphProperties {
                 return Ok(());
             },
             SPRM_P_DXA_RIGHT_2000 => {
+                pap.logical_right_indent = true;
                 pap.indent_right = Some(i32::from(Self::xas(sprm, "sprmPDxaRight")?));
                 return Ok(());
             },
             SPRM_P_DXA_LEFT_2000 => {
+                pap.logical_left_indent = true;
                 pap.indent_left = Some(i32::from(Self::xas(sprm, "sprmPDxaLeft")?));
                 return Ok(());
             },
@@ -457,6 +459,7 @@ impl ParagraphProperties {
                 return Ok(());
             },
             SPRM_P_DXA_LEFT1_2000 => {
+                pap.logical_first_line_indent = true;
                 pap.indent_first_line = Some(i32::from(Self::xas(sprm, "sprmPDxaLeft1")?));
                 return Ok(());
             },
@@ -469,6 +472,7 @@ impl ParagraphProperties {
                         "sprmPJc has invalid logical justification {invalid}"
                     ))
                 })?;
+                pap.logical_justification = true;
                 pap.physical_justification = None;
                 return Ok(());
             },
@@ -599,6 +603,7 @@ impl ParagraphProperties {
                         "sprmPJc80 has invalid physical justification {invalid}"
                     ))
                 })?;
+                pap.logical_justification = false;
                 pap.physical_justification = Some(physical);
                 pap.justification = physical.normalized();
             },
@@ -676,10 +681,12 @@ impl ParagraphProperties {
             },
             // Operation 0x0E: sprmPDxaRight - Right indent
             0x0E => {
+                pap.logical_right_indent = false;
                 pap.indent_right = Some(i32::from(Self::xas(sprm, "sprmPDxaRight")?));
             },
             // Operation 0x0F: sprmPDxaLeft - Left indent
             0x0F => {
+                pap.logical_left_indent = false;
                 pap.indent_left = Some(i32::from(Self::xas(sprm, "sprmPDxaLeft")?));
             },
             // Operation 0x10: sprmPNest - Nested indent
@@ -689,6 +696,7 @@ impl ParagraphProperties {
             },
             // Operation 0x11: sprmPDxaLeft1 - First line indent
             0x11 => {
+                pap.logical_first_line_indent = false;
                 pap.indent_first_line = Some(i32::from(Self::xas(sprm, "sprmPDxaLeft1")?));
             },
             // Operation 0x12: sprmPDyaLine - Line spacing

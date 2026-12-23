@@ -549,6 +549,8 @@ class ErrorCode(enum.Enum):
     """A finite resource budget was exceeded."""
     Cancelled = "cancelled"
     """The operation was cooperatively cancelled."""
+    StalePreview = "stale_preview"
+    """An edit succeeded but the cached preview is out of date."""
 
 
 class Comparison(enum.Enum):
