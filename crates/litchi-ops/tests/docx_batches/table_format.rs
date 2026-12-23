@@ -384,3 +384,33 @@ fn warning_mode_names_the_incompatible_setting_and_keeps_the_rest() {
         }
     }
 }
+
+#[test]
+fn a_duplicate_region_does_not_hide_an_independent_dimension_or_merge() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let duplicate = r#"<w:cnfStyle w:val="000000000000"/><w:cnfStyle w:val="000000000000"/>"#;
+    let table = format!(
+        r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2400"/></w:tblGrid><w:tr><w:trPr>{duplicate}</w:trPr><w:tc><w:tcPr>{duplicate}</w:tcPr><w:p/></w:tc></w:tr></w:tbl>"#
+    );
+    let file = litchi_ops::open_bytes(bytes_with_xml(&XML.replace("<w:sectPr/>", &table))).unwrap();
+    let commands = items(
+        r#"[
+        {"command":"set","path":"/body/tbl[1]/tr[1]","props":{"cellSpacing":50,"CnFStyle":"10"}},
+        {"command":"set","path":"/body/tbl[1]/tr[1]/tc[1]","props":{"CnFStyle":"10","vmerge":"restart"}}
+    ]"#,
+    );
+    let result = file
+        .batch_with(&commands, &Options::new().unsupported(Unsupported::Warn))
+        .unwrap();
+    for (i, item) in result.value().iter().enumerate() {
+        let applied = super::applied(item);
+        assert_eq!(applied.warnings.len(), 1);
+        assert_eq!(applied.warnings[0].property_wire(), Some("CnFStyle"));
+        assert_eq!(applied.warnings[0].item(), Some(i));
+        assert!(applied.changed);
+    }
+    assert_eq!(
+        main_document_xml(result.file()).matches(duplicate).count(),
+        2
+    );
+}

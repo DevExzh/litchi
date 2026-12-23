@@ -158,6 +158,26 @@ pub(super) fn direct_error(error: Error, assignments: &[Assignment<'_>]) -> Erro
     {
         return error;
     }
+    if let crate::error::Source::DocxTransaction(litchi_docx::document::Error::Document(doc)) =
+        error.leaf()
+        && let Some(refusal) = doc.refusal()
+        && error.code() == Code::UnsupportedProperty
+    {
+        let local = refusal.operation();
+        if let Some(a) = assignments.iter().find(|a| match local {
+            "trHeight" => matches!(
+                a.setter(),
+                Setter::RowHeight | Setter::RowHeightExact | Setter::RowHeightAtLeast
+            ),
+            "tblHeader" => a.setter() == Setter::RowHeader,
+            "tblCellSpacing" => a.setter() == Setter::RowCellSpacing,
+            "gridSpan" => a.setter() == Setter::CellSpan,
+            _ => local.eq_ignore_ascii_case(a.entry.spec.name),
+        }) {
+            return error.with_property_wire(a.key.as_str());
+        }
+        return error;
+    }
     if let Some(a) = assignments.iter().rev().find(|a| {
         matches!(
             a.setter(),
@@ -171,19 +191,6 @@ pub(super) fn direct_error(error: Error, assignments: &[Assignment<'_>]) -> Erro
             a.key.as_str(),
             "the requested merge or grid offset is incompatible with this table",
         );
-    }
-    if error.code() == Code::UnsupportedCapability
-        && let Some(a) = assignments.iter().find(|a| {
-            matches!(
-                a.setter(),
-                Setter::ConditionalStyle
-                    | Setter::RowCellSpacing
-                    | Setter::RowWidthBefore
-                    | Setter::RowWidthAfter
-            )
-        })
-    {
-        return unsupported(a.key.as_str(), error.message());
     }
     error
 }

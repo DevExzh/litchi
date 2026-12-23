@@ -1883,7 +1883,17 @@ fn edit_container(
         return Ok(());
     }
     for change in changes {
-        let existing = child(container, change.local)?;
+        let existing = child(container, change.local).map_err(|error| {
+            if container.is("trPr") || container.is("tcPr") {
+                return Error::refused(
+                    litchi_core::edit::RefusalKind::UnsupportedProperty,
+                    change.local,
+                    "the row or cell contains multiple definitions of this property",
+                )
+                .into();
+            }
+            error
+        })?;
         match (existing, &change.plan) {
             (None, None) => {},
             (None, Some(plan)) => {
