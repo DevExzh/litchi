@@ -16,8 +16,6 @@ use serde_json::{Value, json};
 mod docx_shapes;
 #[path = "cli/ppt_chart.rs"]
 mod ppt_chart;
-#[path = "cli/xlsx_effects.rs"]
-mod xlsx_effects;
 
 const BIN: &str = env!("CARGO_BIN_EXE_litchi");
 
@@ -2329,6 +2327,9 @@ fn inline_ppt_titles_preserve_the_unknown_property_policy() {
         assert!(std::fs::read(&source).unwrap() == original);
     }
 }
+
+#[path = "cli/xlsx_effects.rs"]
+mod xlsx_effects;
 
 #[test]
 fn unsupported_warn_applies_the_rest_and_exits_partial() {
