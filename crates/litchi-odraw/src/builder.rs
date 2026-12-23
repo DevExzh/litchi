@@ -14,7 +14,7 @@ use zerocopy::IntoBytes as _;
 use crate::write::{self, Atom, Sp};
 use crate::{
     Limits,
-    prop::Id,
+    prop::{Id, Prop, Value},
     shape::{Flags, Native},
 };
 
@@ -40,7 +40,7 @@ impl PropertyKey for u16 {
 enum BuiltValue<'data> {
     Simple(i32),
     Blip(i32),
-    Complex(Cow<'data, [u8]>),
+    Complex(Cow<'data, [u8]>, Option<i32>),
 }
 
 /// Move-or-borrow builder for an `OfficeArt` Opt property table.
@@ -81,7 +81,22 @@ impl<'data> PropertyBuilder<'data> {
         D: Into<Cow<'data, [u8]>>,
     {
         self.properties
-            .push((id.raw(), BuiltValue::Complex(data.into())));
+            .push((id.raw(), BuiltValue::Complex(data.into(), None)));
+        self
+    }
+
+    /// Append a decoded property verbatim, including both descriptor flags
+    /// and array lengths that exclude the six-byte array header.
+    pub fn add_preserved(&mut self, prop: &Prop<'data>) -> &mut Self {
+        let bytes = match prop.value() {
+            Value::Simple(value) => return self.add_simple(prop.raw_opid(), *value),
+            Value::Complex(bytes) => *bytes,
+            Value::Array(array) => array.raw_data(),
+        };
+        self.properties.push((
+            prop.raw_opid(),
+            BuiltValue::Complex(Cow::Borrowed(bytes), Some(prop.raw_value())),
+        ));
         self
     }
 
@@ -103,7 +118,7 @@ impl<'data> PropertyBuilder<'data> {
         self.properties
             .iter()
             .try_fold(base, |size, (_, value)| match value {
-                BuiltValue::Complex(data) => {
+                BuiltValue::Complex(data, _) => {
                     i32::try_from(data.len()).map_err(|_err| {
                         write::invalid_input("complex property exceeds i32::MAX")
                     })?;
@@ -138,18 +153,18 @@ impl<'data> PropertyBuilder<'data> {
             let (raw_id, raw_value) = match value {
                 BuiltValue::Simple(simple) => (*id, *simple),
                 BuiltValue::Blip(blip) => (*id | write::BLIP_ID, *blip),
-                BuiltValue::Complex(data) => {
+                BuiltValue::Complex(data, original) => {
                     let len = i32::try_from(data.len()).map_err(|_err| {
                         write::invalid_input("complex property exceeds i32::MAX")
                     })?;
-                    (*id | write::COMPLEX, len)
+                    (*id | write::COMPLEX, original.unwrap_or(len))
                 },
             };
             writer.write_all(&raw_id.to_le_bytes())?;
             writer.write_all(&raw_value.to_le_bytes())?;
         }
         for (_, value) in &self.properties {
-            if let BuiltValue::Complex(data) = value {
+            if let BuiltValue::Complex(data, _) = value {
                 writer.write_all(data)?;
             }
         }
