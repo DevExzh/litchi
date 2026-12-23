@@ -8,6 +8,7 @@ use quick_xml::events::Event;
 use std::ops::Range;
 
 pub(crate) mod print;
+mod table_name;
 pub use print::{PrintAlternatives, PrintDetails};
 
 family!("worksheet settings");
@@ -146,6 +147,46 @@ impl Edit {
         Ok(uri.clone())
     }
 
+    fn check_table_area(
+        &self,
+        sheet: usize,
+        table: &litchi_opc::PackURI,
+        area: Rect,
+    ) -> Result<()> {
+        use litchi_opc::constants::relationship_type as rt;
+
+        let uri = self.staged.worksheet(sheet)?;
+        let xml = self.staged.blob(&uri)?;
+        let conflict = || Error::Unsupported {
+            feature: "a table range overlapping another table, worksheet filter or merged cells",
+        };
+        if memchr::memmem::find(xml, b"mergeCell").is_some()
+            && crate::workbook::cell_search::overlaps_merge(xml, area)?
+        {
+            return Err(conflict());
+        }
+        if memchr::memmem::find(xml, b"autoFilter").is_some()
+            && let Some(filter) = crate::auto_filter::parse_auto_filter(xml)?
+            && let Some(reference) = filter.reference()
+            && crate::merge::overlaps(area, Rect::from_a1(&reference.as_str().replace('$', ""))?)
+        {
+            return Err(conflict());
+        }
+        for other in crate::workbook::worksheet::related_names(
+            self.staged.opc().get_part(&uri)?.rels(),
+            &[rt::TABLE, rt::STRICT_TABLE],
+        )? {
+            if &other != table {
+                let other = crate::table::parse_table_xml(self.staged.blob(&other)?)?
+                    .ok_or_else(|| invalid("missing adjacent table"))?;
+                if crate::merge::overlaps(area, other.range()?) {
+                    return Err(conflict());
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Change a table's rectangular range or header and totals visibility.
     /// The range must keep the declared columns and leave room for its header and totals rows.
     pub fn set_table_layout(
@@ -160,7 +201,7 @@ impl Edit {
         let xml = self.staged.blob(&uri)?;
         let before = crate::table::parse_table_xml(xml)?
             .ok_or_else(|| invalid("missing table definition"))?;
-        let before_range = Rect::from_a1(&before.ref_range)?;
+        let before_range = before.range()?;
         let mut range = reference.unwrap_or(before_range);
         let headers = header
             .map(u32::from)
@@ -206,6 +247,7 @@ impl Edit {
         };
         let mut changes = Vec::new();
         if range != before_range {
+            self.check_table_area(sheet, &uri, range)?;
             changes.push(("ref", Some(range.a1())));
         }
         if let Some(header) = header {

@@ -561,7 +561,7 @@ pub const DISPLAY: PropKey<Text> = PropKey::new("display");
 /// `displayBackgroundShape` (bool): document in docx.
 pub const DISPLAY_BACKGROUND_SHAPE: PropKey<bool> = PropKey::new("displayBackgroundShape");
 
-/// `displayName` (string, read only): slideLayout, slideMaster, style, table in odm, odp, odt, oth, xls, xlsb, xlsx.
+/// `displayName` (string): slideLayout, slideMaster, style, table in odm, odp, odt, oth, xls, xlsb, xlsx.
 pub const DISPLAY_NAME: PropKey<Text> = PropKey::new("displayName");
 
 /// `displayXAxis` (bool): sparkline in xlsb, xlsx.
@@ -11218,7 +11218,7 @@ pub mod table {
     /// Declared by docx.
     pub const DIRECTION: PropKey<tokens::table::Direction> = PropKey::new("direction");
 
-    /// `displayName` (string, read only), scoped to the `table` element.
+    /// `displayName` (string), scoped to the `table` element.
     /// Declared by xls, xlsb, xlsx.
     pub const DISPLAY_NAME: PropKey<Text> = PropKey::new("displayName");
 

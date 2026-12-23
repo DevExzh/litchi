@@ -243,3 +243,40 @@ impl Xlsx {
         self.publish_names(&names, limits).map(Some)
     }
 }
+
+pub(super) static TABLE_PROPS: &[PropSpec] = &{
+    let mut fields = *crate::format::workbook::table::PROPS;
+    fields[0].access.set = true;
+    fields[1].access.set = true;
+    fields
+};
+
+type Rename<'a> = Option<(&'a str, &'a str)>;
+
+pub(super) fn table_changes<'a>(
+    props: &'a Props<'_>,
+) -> Result<(Rename<'a>, crate::format::workbook::table::Change)> {
+    let mut rename = None;
+    let mut rest = Props::new();
+    for (key, value) in props.iter() {
+        let spelling = key.as_str();
+        if !TABLE_PROPS[..2]
+            .iter()
+            .any(|prop| spelling.eq_ignore_ascii_case(prop.name))
+        {
+            rest.push(key.reborrow(), value.reborrow());
+            continue;
+        }
+        if rename.is_some() {
+            return Err(
+                Error::new(Code::InvalidArgument, "assign a table name only once")
+                    .with_property_wire(spelling),
+            );
+        }
+        let name = value.as_text().ok_or_else(|| {
+            Error::new(Code::InvalidValue, "expected a table name").with_property_wire(spelling)
+        })?;
+        rename = Some((spelling, name));
+    }
+    Ok((rename, crate::format::workbook::table::Change::read(&rest)?))
+}

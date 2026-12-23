@@ -18,6 +18,7 @@ mod paths;
 mod policy;
 mod queries;
 mod round_trip;
+mod tables;
 mod views;
 
 const SML: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";

@@ -1,0 +1,139 @@
+//! ListObject identity and dependent references.
+
+use super::{STRINGS, both, data_sheet, kitchen, small_sheet, styles, workbook};
+use crate::{Code, File, Key, props};
+
+const TABLE: &str = "/Data/table[1]";
+
+#[test]
+fn rename_updates_both_identifiers_and_preserves_the_other_facets() {
+    for xlsx in both(&kitchen()) {
+        let file = File::Xlsx(xlsx);
+        for key in ["name", "displayName"] {
+            let rename = props! {Key::wire(key) => "Orders", Key::wire("showFirstColumn") => true};
+            let commit = file.edit(|e| e.set(TABLE, rename.clone())).unwrap();
+            let bytes = commit.file().to_bytes().unwrap();
+            let reopened = crate::open_bytes(bytes.clone()).unwrap();
+            let table = reopened.get("/table[@name=Orders]").unwrap();
+            for (k, v) in [
+                ("name", "Orders"),
+                ("displayName", "Orders"),
+                ("style", "TableStyleMedium2"),
+                ("firstCol", "true"),
+                ("columns", "Region,Sales,Status"),
+            ] {
+                assert_eq!(
+                    table
+                        .view()
+                        .format()
+                        .unwrap()
+                        .find(|p| p.key() == k)
+                        .unwrap()
+                        .to_string(),
+                    v
+                );
+            }
+            assert_eq!(
+                reopened.set(TABLE, rename).unwrap().to_bytes().unwrap(),
+                bytes
+            );
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(commit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+        }
+        for invalid in [
+            "R1C1",
+            "A1",
+            "R",
+            "C",
+            "two words",
+            "2foo",
+            &"x".repeat(256),
+        ] {
+            let err = file
+                .set(TABLE, props! {Key::wire("name") => invalid})
+                .unwrap_err();
+            assert_eq!(err.code(), Code::InvalidValue, "{invalid}");
+        }
+        for duplicate in ["local", "TOTAL"] {
+            assert_eq!(
+                file.set(TABLE, props! {Key::wire("name") => duplicate})
+                    .unwrap_err()
+                    .code(),
+                Code::UnsupportedProperty
+            );
+        }
+        for props in [
+            props! {Key::wire("name") => "Orders", Key::wire("displayName") => "Other"},
+            props! {Key::wire("displayName") => "Other", Key::wire("name") => "Orders"},
+        ] {
+            assert_eq!(
+                file.set(TABLE, props).unwrap_err().code(),
+                Code::InvalidArgument
+            );
+        }
+    }
+}
+
+#[test]
+fn renaming_a_referenced_table_fails_by_property() {
+    for xml in [
+        "SUM(sALES[Status])",
+        "ROWS(Sales)",
+        "SUM(Sal&#101;s[Region])",
+    ] {
+        let other = small_sheet(
+            "Other",
+            &format!(r#"<row r="1"><c r="A1"><f>{xml}</f></c></row>"#),
+        );
+        let bytes = workbook(&[data_sheet(), other], "", STRINGS, &styles());
+        for xlsx in both(&bytes) {
+            let file = File::Xlsx(xlsx);
+            let err = file.set(TABLE, props!{Key::wire("displayNAME") => "People", Key::wire("style") => "TableStyleMedium3"}).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(err.property_wire(), Some("displayNAME"));
+            assert_eq!(
+                file.set(TABLE, props! {Key::wire("name") => "Sales"})
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                bytes
+            );
+        }
+    }
+}
+
+#[test]
+fn resizing_preserves_column_ids_and_checks_the_destination() {
+    let mut data = data_sheet();
+    data.xml = data.xml.replace("E1:F2", "B7:C8");
+    let source = workbook(&[data], "", STRINGS, &styles());
+    for owner in both(&source) {
+        let file = File::Xlsx(owner);
+        let grown = file.set(TABLE, props! {Key::wire("ref")=>"A1:C6"}).unwrap();
+        let saved = grown.to_bytes().unwrap();
+        let pkg = litchi_xlsx::Package::from_bytes(&saved).unwrap();
+        let (_, part) = pkg.workbook_ref().table("Sales").unwrap().unwrap();
+        assert_eq!(part.table().auto_filter_range.as_deref(), Some("A1:C6"));
+        assert_eq!(
+            part.table()
+                .columns
+                .iter()
+                .map(|c| c.id)
+                .collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        let err = grown
+            .set(TABLE, props! {Key::wire("REF")=>"A1:C7"})
+            .unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some("REF"));
+    }
+}

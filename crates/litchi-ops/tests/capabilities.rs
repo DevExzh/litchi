@@ -1068,6 +1068,8 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
     let table = caps.element(litchi_ops::ElementKind::Table).unwrap();
     assert!(table.operations().set);
     for key in [
+        "name",
+        "displayName",
         "ref",
         "style",
         "headerRow",

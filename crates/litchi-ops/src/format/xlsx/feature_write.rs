@@ -389,13 +389,22 @@ impl Xlsx {
         let Item::Table(table) = node.item() else {
             return Ok(None);
         };
-        let change = crate::format::workbook::table::Change::read(props)?;
-        let mut style = table.part.table().style_info.clone().unwrap_or_default();
-        let styling = change.name.is_some()
-            || change.rows.is_some()
-            || change.columns.is_some()
-            || change.first.is_some()
-            || change.last.is_some();
+        let (rename, change) = super::names::table_changes(props)?;
+        let before = table.part.table();
+        let mut style = before.style_info.clone().unwrap_or_default();
+        let styling = change.name.as_ref().is_some_and(|v| *v != style.name)
+            || change
+                .rows
+                .is_some_and(|v| Some(v) != style.show_row_stripes)
+            || change
+                .columns
+                .is_some_and(|v| Some(v) != style.show_column_stripes)
+            || change
+                .first
+                .is_some_and(|v| Some(v) != style.show_first_column)
+            || change
+                .last
+                .is_some_and(|v| Some(v) != style.show_last_column);
         if let Some(name) = change.name {
             style.name = name;
         }
@@ -414,10 +423,32 @@ impl Xlsx {
         let base = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut edit =
             base.edit_worksheet_settings(part_edit_options(&base, limits.max_snapshot_bytes()))?;
+        if let Some((key, name)) = rename {
+            edit.rename_table(node.sheet_position(), table.index, name)
+                .map_err(|err| {
+                    match err {
+                        xlsx::Error::Refused(_) | xlsx::Error::Unsupported { .. } => {
+                            error(Code::UnsupportedProperty, err.to_string())
+                        },
+                        _ => authored(err),
+                    }
+                    .with_property_wire(key)
+                })?;
+        }
         if styling {
             edit.set_table_style(node.sheet_position(), table.index, &style)?;
         }
-        if change.reference.is_some() || change.header.is_some() || change.total.is_some() {
+        if change
+            .reference
+            .is_some_and(|r| before.range().ok() != Some(r))
+            || change
+                .header
+                .is_some_and(|v| u32::from(v) != before.header_row_count.unwrap_or(1))
+            || change.total.is_some_and(|v| {
+                u32::from(v) != before.totals_row_count.unwrap_or(0)
+                    || before.totals_row_shown.is_some_and(|shown| shown != v)
+            })
+        {
             edit.set_table_layout(
                 node.sheet_position(),
                 table.index,
@@ -425,7 +456,21 @@ impl Xlsx {
                 change.header,
                 change.total,
             )
-            .map_err(authored)?;
+            .map_err(|err| {
+                if matches!(err, xlsx::Error::Unsupported { .. }) {
+                    let field = if change.reference.is_some() {
+                        "ref"
+                    } else {
+                        "totalRow"
+                    };
+                    let key = props
+                        .iter()
+                        .find(|(k, _)| k.as_str().eq_ignore_ascii_case(field));
+                    return error(Code::UnsupportedProperty, err.to_string())
+                        .with_property_wire(key.map_or(field, |(k, _)| k.as_str()));
+                }
+                authored(err)
+            })?;
         }
         let commit = edit.commit()?;
         let changed = commit.diagnostics().changed();

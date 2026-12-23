@@ -51,6 +51,7 @@ pub(crate) struct CatalogChange<'a> {
     after: NameTable,
     old: &'a [DefinedName],
     new: &'a [DefinedName],
+    table_names: &'a [&'a str],
 }
 impl<'a> CatalogChange<'a> {
     pub(crate) fn new(old: &'a [DefinedName], new: &'a [DefinedName]) -> Self {
@@ -59,12 +60,31 @@ impl<'a> CatalogChange<'a> {
             after: table(new),
             old,
             new,
+            table_names: &[],
         }
+    }
+
+    /// Follow the same formula surfaces as a defined-name edit. Table operands
+    /// can be bare names or structured references, including in extension XML.
+    pub(crate) fn table_dependency(
+        package: &OpcPackage,
+        names: &'a [DefinedName],
+        table_names: &'a [&'a str],
+    ) -> Result<Option<String>> {
+        let mut change = Self::new(names, names);
+        change.table_names = table_names;
+        change.in_package(package)
     }
 
     // A name-typed attribute can have the spelling of a constant or a cell
     // reference. It is a directory key, not an expression to tokenize.
     fn changed_name(&self, scope: NameScope, spelling: &str) -> bool {
+        if !self.table_names.is_empty() {
+            return self
+                .table_names
+                .iter()
+                .any(|name| crate::sheet::equivalent(name, spelling));
+        }
         match (
             self.before.lookup(spelling, scope, true),
             self.after.lookup(spelling, scope, true),
@@ -166,6 +186,11 @@ impl<'a> CatalogChange<'a> {
                 .position(|s| s.name.to_lowercase() == name.to_lowercase())
         };
         let changed = |from: NameScope, to: NameScope, formula: &str| {
+            if !self.table_names.is_empty() {
+                return formula
+                    .split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.' | '\\' | '?')))
+                    .any(|word| !word.is_empty() && self.changed_name(from, word));
+            }
             self.before
                 .changes_formula(&self.after, formula, from, to, index)
         };
