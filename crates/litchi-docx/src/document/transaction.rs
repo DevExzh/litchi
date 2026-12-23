@@ -48,7 +48,7 @@ use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 
 pub(crate) use durable::durable_transfer_operations;
 pub use durable::{Composition, History, JoinError, Prepared, ThreeWayError, ThreeWayPlan};
-pub(crate) use formatting::{AppendLayout, ParagraphTail};
+pub(crate) use formatting::{AppendBound, AppendLayout, ParagraphTail};
 pub use formatting::{
     BodyAnchor, BodyBlock, ElementAnchor, ElementPath, ElementStep, MAX_NEW_TABLE_DIMENSION,
     NewCell, NewParagraph, NewRun, NewTable, ParagraphEquation, RunAnchor, marks,
