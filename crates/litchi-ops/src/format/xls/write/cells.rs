@@ -42,7 +42,7 @@ pub(super) fn set_cells_with_limits(
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
     if spec::has_link(props) {
-        let targets = resolve_cell_targets(file, &target, limits)?;
+        let targets = resolve_cell_targets(file, &target, limits, None)?;
         let [cell] = targets.as_slice() else {
             return Err(
                 Error::new(Code::InvalidArgument, "a hyperlink edit needs one cell")
@@ -52,7 +52,11 @@ pub(super) fn set_cells_with_limits(
         return file.set_cell_link(cell.sheet, cell.reference, props, limits);
     }
     let plan = admit_cell_property(props, limits)?;
-    let targets = resolve_cell_targets(file, &target, limits)?;
+    let expression = match &plan.assignment {
+        CellAssignment::Formula(text) => Some(text.as_str()),
+        _ => None,
+    };
+    let targets = resolve_cell_targets(file, &target, limits, expression)?;
     let staged = targets
         .len()
         .checked_mul(plan.staged_bytes)
@@ -143,6 +147,34 @@ pub(super) fn set_cells_with_limits(
 }
 
 pub(super) fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<CellPlan> {
+    // XLS cannot combine formula and XF changes in a cell set. Name the
+    // formula in either order so warning mode can keep the formatting.
+    if props.len() > 1
+        && let Some((key, value)) = props
+            .iter()
+            .find(|(key, _)| key.as_str().eq_ignore_ascii_case("formula"))
+        && props
+            .iter()
+            .filter(|(key, _)| is_format_field(key.as_str()))
+            .count()
+            == props.len() - 1
+    {
+        let Some(text) = value.as_text() else {
+            return Err(invalid_formula().with_property_wire(key.as_str()));
+        };
+        if text.starts_with('=')
+            || text.encode_utf16().count() > MAX_FORMULA_UNITS
+            || litchi_sheet::formula::text::parse(text).is_err()
+        {
+            return Err(invalid_formula().with_property_wire(key.as_str()));
+        }
+        return Err(Error::new(
+            Code::UnsupportedProperty,
+            "set the formula separately from XLS cell formatting",
+        )
+        .with_format(FileFormat::Xls)
+        .with_property_wire(key.as_str()));
+    }
     let mut assignment = CellAssignment::Noop;
     let mut staged_bytes = WRITE_ENTRY_OVERHEAD;
     for (key, value) in props.iter() {
@@ -334,6 +366,15 @@ fn native_scalar(value: Scalar<'_>) -> Result<NativeValue> {
             Err(invalid_scalar())
         },
     }
+}
+
+fn is_format_field(key: &str) -> bool {
+    matches!(
+        CELL_WRITE_TABLE.lookup(key).map(|(_, entry)| entry.access),
+        Some(Access::SetAndAdd(setter)) if !matches!(setter,
+            CellSetter::Formula | CellSetter::Merge | CellSetter::Value | CellSetter::Clear
+        )
+    )
 }
 
 fn mixed_format() -> Error {

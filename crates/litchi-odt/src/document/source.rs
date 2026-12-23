@@ -29,7 +29,7 @@ use litchi_odf_common::{
 use zeroize::Zeroizing;
 
 use super::codec::parse_hyperlinks;
-use crate::elements::style::{StyleElements, StyleRegistry};
+use crate::elements::style::StyleRegistry;
 use crate::elements::table::Table as ElementTable;
 use crate::elements::text::{Paragraph as ElementParagraph, TextElements};
 
@@ -55,6 +55,7 @@ pub struct SourceBackedDocument {
     content: Content,
     styles: Option<Styles>,
     meta: Option<Meta>,
+    pages: crate::page_layout::geometry::Index,
     style_registry: StyleRegistry,
     text_queries: AtomicUsize,
     text_cache: OnceLock<Option<String>>,
@@ -286,17 +287,18 @@ impl SourceBackedDocument {
                 None
             };
 
+            let mut pages = Default::default();
             let mut style_registry = StyleRegistry::default();
             if let Some(styles_part) = styles.as_ref() {
-                style_registry = StyleElements::parse_styles(styles_part.xml_content())?;
+                style_registry = StyleRegistry::read(styles_part.xml_content(), &mut pages)?;
             }
             style_registry.try_extend(content_styles.finish()?)?;
 
-            Ok((content, styles, meta, style_registry, tolerance))
+            Ok((content, styles, meta, style_registry, pages, tolerance))
         })();
         let observed = source.version()?;
         ensure_current(source_version, observed)?;
-        let (content, styles, meta, style_registry, tolerance) = parsed?;
+        let (content, styles, meta, style_registry, pages, tolerance) = parsed?;
 
         Ok(Self {
             package,
@@ -305,6 +307,7 @@ impl SourceBackedDocument {
             content,
             styles,
             meta,
+            pages,
             style_registry,
             text_queries: AtomicUsize::new(0),
             text_cache: OnceLock::new(),
@@ -359,6 +362,14 @@ impl SourceBackedDocument {
         let value = self.content.xml_content();
         self.check_source()?;
         Ok(value)
+    }
+
+    /// Geometry shared by the first master page and any masters referencing its layout.
+    ///
+    /// # Errors
+    /// Returns an error if the underlying source changed.
+    pub fn page_geometry(&self) -> Result<Option<crate::page_layout::Geometry<'_>>> {
+        Ok(self.styles_xml()?.and_then(|xml| self.pages.resolve(xml)))
     }
 
     /// Borrow the optional validated `styles.xml` snapshot.

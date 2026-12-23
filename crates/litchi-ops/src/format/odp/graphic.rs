@@ -95,7 +95,7 @@ pub(super) fn read(style: &GraphicProperties<'_>, key: Attr) -> Option<Value<'st
             color.make_ascii_uppercase();
             Some(Value::Text(Cow::Owned(color)))
         },
-        Attr::Opacity | Attr::StrokeOpacity => {
+        Attr::Opacity | Attr::ImageOpacity | Attr::StrokeOpacity => {
             // ODF 1.3 Part 3 §20.409 also allows a unit fraction for strokes.
             let raw = raw?;
             let number = if let Some(percent) = raw.strip_suffix('%') {
@@ -168,7 +168,11 @@ pub(super) fn stage(
     value: Scalar<'_>,
 ) -> Result<()> {
     let invalid = || Error::new(Code::InvalidValue, "invalid ODP graphic property value");
-    let mut put = |attr, value: &str| changes.push((attr, value.to_owned()));
+    #[inline(never)]
+    fn assign(out: &mut Vec<(Attr, String)>, attr: Attr, value: &str) {
+        out.push((attr, value.to_owned()));
+    }
+    let mut put = |attr, value: &str| assign(changes, attr, value);
     match (key, value) {
         (Attr::Fill | Attr::Stroke | Attr::Shadow, Scalar::Text(s)) => {
             let (color, on, off) = paint(key);
@@ -194,7 +198,7 @@ pub(super) fn stage(
             }
         },
         (Attr::StrokeWidth, Scalar::Length(length)) => put(key, &odf_length(length)),
-        (Attr::Opacity | Attr::StrokeOpacity, Scalar::Number(n)) => {
+        (Attr::Opacity | Attr::ImageOpacity | Attr::StrokeOpacity, Scalar::Number(n)) => {
             let percent = (n * 1_000_000.0).round() / 10_000.0;
             changes.push((key, format!("{percent}%")))
         },

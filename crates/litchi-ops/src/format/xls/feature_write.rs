@@ -197,6 +197,7 @@ macro_rules! publish {
 
 #[path = "name_write.rs"]
 mod name_write;
+pub(super) mod picture;
 pub(crate) mod workbook;
 
 // ---------------------------------------------------------------------------
@@ -612,7 +613,7 @@ impl Xls {
                     .remove_hyperlink(sheet, index)
                     .map_err(native)?)
             },
-            Data::Drawing(_) => {
+            Data::Drawing(_) | Data::Picture(_) => {
                 let picture = feature.kind == Kind::Picture;
                 publish!(self, limits, |edit| edit
                     .remove_drawing(sheet, picture, index)
@@ -1205,7 +1206,8 @@ impl Xls {
         let mut rotation = 0.0;
         let (mut flip_h, mut flip_v) = (false, false);
         let mut geometry = Geometry::default();
-        for (key, name_key, arg) in admit(&features::PICTURE_TABLE, Operation::Add, props)? {
+        let (args, format) = picture::parse(Operation::Add, props, None)?;
+        for (key, name_key, arg) in args {
             match key {
                 PictureKey::Src => src = arg.text(),
                 PictureKey::Name => name = arg.text(),
@@ -1233,17 +1235,19 @@ impl Xls {
                     }
                 },
                 PictureKey::AnchorMode => geometry.mode = arg.text(),
-                PictureKey::Title
-                | PictureKey::Decorative
-                | PictureKey::Hyperlink
-                | PictureKey::ContentType
-                | PictureKey::FileSize
-                | PictureKey::Pending => {},
+                _ => {},
             }
         }
         let src = src.ok_or_else(|| missing("src", "a picture needs a src"))?;
-        let data = read_source(&src)?;
-        if !(data.starts_with(b"\x89PNG\r\n\x1a\n") || data.starts_with(&[0xff, 0xd8, 0xff])) {
+        let shared = picture::content_id(&src)?;
+        let data = if shared.is_some() {
+            Vec::new()
+        } else {
+            read_source(&src)?
+        };
+        if shared.is_none()
+            && !(data.starts_with(b"\x89PNG\r\n\x1a\n") || data.starts_with(&[0xff, 0xd8, 0xff]))
+        {
             return Err(error(
                 Code::UnsupportedCapability,
                 "the legacy drawing stores PNG and JPEG pictures",
@@ -1267,9 +1271,19 @@ impl Xls {
             flip_h,
             flip_v,
         };
-        let (commit, index) = publish!(self, limits, |edit| edit
-            .add_picture(parent.sheet, &spec)
-            .map_err(native)?);
+        let (commit, index) = publish!(self, limits, |edit| {
+            let index = if let Some(uid) = shared {
+                edit.add_shared_picture(parent.sheet, &spec, uid)
+                    .map_err(|e| native(e).with_property_wire("src"))?
+            } else {
+                edit.add_picture(parent.sheet, &spec).map_err(native)?
+            };
+            if format != sf::PictureFormat::default() {
+                edit.set_picture_format(parent.sheet, index, &DrawingChange::default(), &format)
+                    .map_err(|e| picture::failure(props, e))?;
+            }
+            index
+        });
         Ok((commit, feature_path(parent.sheet, "picture", Some(index))))
     }
 
@@ -1407,21 +1421,27 @@ impl Xls {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<WriteCommit> {
-        let Data::Drawing(drawing) = &feature.data else {
-            return Err(error(
-                Code::InternalError,
-                "a drawing node holds no drawing",
-            ));
+        let (drawing, current) = match &feature.data {
+            Data::Picture(frame) => (&frame.drawing, Some(&frame.format)),
+            Data::Drawing(drawing) => (drawing.as_ref(), None),
+            _ => {
+                return Err(error(
+                    Code::InternalError,
+                    "a drawing node holds no drawing",
+                ));
+            },
         };
+        let mut format = sf::PictureFormat::default();
         let mut change = DrawingChange::default();
         let mut geometry = Geometry::default();
         let (mut flip_h, mut flip_v) = (drawing.flip_h, drawing.flip_v);
         let mut flipped = false;
         let picture = feature.kind == Kind::Picture;
         let admitted: Vec<(&'static str, &'static str, Arg)> = if picture {
-            let args = admit(&features::PICTURE_TABLE, Operation::Set, props)?;
+            let (args, assignments) = picture::parse(Operation::Set, props, current)?;
+            format = assignments;
             if let Some((_, name, arg)) = args.iter().find(|(key, _, _)| *key == PictureKey::Src) {
-                if args.len() != 1 {
+                if props.len() != 1 {
                     return Err(invalid(
                         name,
                         "replace the embedded picture in a separate request",
@@ -1437,7 +1457,7 @@ impl Xls {
                 .iter()
                 .find(|(key, _, _)| *key == PictureKey::AnchorMode)
             {
-                if args.len() != 1 {
+                if props.len() != 1 {
                     return Err(error(
                         Code::UnsupportedCapability,
                         "set XLS picture anchorMode separately to preserve sub-cell offsets",
@@ -1547,9 +1567,15 @@ impl Xls {
             change.anchor = Some(geometry.anchor(drawing.anchor, [0, 0, 5, 5])?);
         }
         let index = feature.index as usize;
-        let (commit, ()) = publish!(self, limits, |edit| edit
-            .set_drawing(sheet, picture, index, &change)
-            .map_err(native)?);
+        let (commit, ()) = publish!(self, limits, |edit| {
+            if format == sf::PictureFormat::default() {
+                edit.set_drawing(sheet, picture, index, &change)
+                    .map_err(native)?;
+            } else {
+                edit.set_picture_format(sheet, index, &change, &format)
+                    .map_err(|e| picture::failure(props, e))?;
+            }
+        });
         Ok(commit)
     }
 }
