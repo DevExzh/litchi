@@ -55,16 +55,20 @@ fn encrypted_ods_content_names_the_entry() {
 
 #[test]
 fn encrypted_package_is_protected_before_looking_up_content() {
-    for (format, mime) in [
-        #[cfg(feature = "ods")]
-        (FileFormat::Ods, constants::ODF_SPREADSHEET),
-        #[cfg(feature = "odt")]
-        (FileFormat::Odt, constants::ODF_TEXT),
-        #[cfg(feature = "odp")]
-        (FileFormat::Odp, constants::ODF_PRESENTATION),
-        #[cfg(feature = "odg")]
-        (FileFormat::Odg, constants::ODF_DRAWING),
-    ] {
-        protected(format, mime, "encrypted-package");
-    }
+    #[cfg(feature = "ods")]
+    protected(
+        FileFormat::Ods,
+        constants::ODF_SPREADSHEET,
+        "encrypted-package",
+    );
+    #[cfg(feature = "odt")]
+    protected(FileFormat::Odt, constants::ODF_TEXT, "encrypted-package");
+    #[cfg(feature = "odp")]
+    protected(
+        FileFormat::Odp,
+        constants::ODF_PRESENTATION,
+        "encrypted-package",
+    );
+    #[cfg(feature = "odg")]
+    protected(FileFormat::Odg, constants::ODF_DRAWING, "encrypted-package");
 }
