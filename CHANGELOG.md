@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- ODS and FODS users can read, add, and format cell text runs, remove rich-text cells, and edit sheet autofilters. XLSX to ODS conversion preserves run fonts and sizes across scripts. Dumps warn when they omit run formatting.
+- ODS and FODS users can read, add, and format cell text runs, remove rich-text cells, and edit sheet autofilters. XLSX to ODS conversion keeps run fonts and sizes in mixed-script text and phrases containing spaces. Dumps warn when they omit run formatting.
 - PPTX users can set slide, layout and master backgrounds, advance slides by time or click, and apply table borders around merged cells.
 - XLSB users can replace embedded pictures in place, move pictures while keeping their sub-cell offsets, and set rows and columns to repeat on every printed page.
 - DOCX users can set fonts, kerning, shading, borders, emphasis marks, direction and vertical alignment on runs, set the font of a whole paragraph, and add borders, shading and East Asian line breaking to styles. Dumps replay these properties and warn when a shading color loses its theme reference. Long documents with many formatted runs now replay in one batch.
