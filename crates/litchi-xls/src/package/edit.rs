@@ -127,11 +127,11 @@ impl From<crate::Error> for Error {
         // other leaf refusals remain available as typed sources.
         match error {
             crate::Error::Limit {
-                kind: LimitKind::Operations,
+                kind: kind @ (LimitKind::Operations | LimitKind::PatchBytes),
                 observed,
                 maximum,
             } => Self::Limit {
-                kind: LimitKind::Operations,
+                kind,
                 observed: usize::try_from(observed).unwrap_or(usize::MAX),
                 maximum: usize::try_from(maximum).unwrap_or(usize::MAX),
             },

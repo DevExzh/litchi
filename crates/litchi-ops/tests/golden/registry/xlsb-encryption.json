@@ -844,20 +844,29 @@
         },
         "display": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "superscript": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "font.superscript"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "subscript": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "font.subscript"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "fillPattern": {
@@ -888,19 +897,24 @@
             "gray50": "mediumGray",
             "gray75": "darkGray"
           },
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "fillBg": {
           "type": "color",
           "colorContext": "spreadsheet",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "border.diagonal": {
           "type": "enum",
+          "aliases": [
+            "border.diagonal.style"
+          ],
           "values": [
             "thin",
             "medium",
@@ -916,33 +930,41 @@
             "mediumDashDotDot",
             "slantDashDot"
           ],
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "border.diagonal.color": {
           "type": "color",
           "colorContext": "spreadsheet",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "border.diagonalUp": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "border.diagonalDown": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "protection.locked": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "locked"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "protection.hidden": {
@@ -1539,6 +1561,125 @@
             "lefttoright": "ltr",
             "righttoleft": "rtl"
           },
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "superscript": {
+          "type": "bool",
+          "aliases": [
+            "font.superscript"
+          ],
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "subscript": {
+          "type": "bool",
+          "aliases": [
+            "font.subscript"
+          ],
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "protection.locked": {
+          "type": "bool",
+          "aliases": [
+            "locked"
+          ],
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "fillPattern": {
+          "type": "enum",
+          "values": [
+            "none",
+            "solid",
+            "mediumGray",
+            "darkGray",
+            "lightGray",
+            "darkHorizontal",
+            "darkVertical",
+            "darkDown",
+            "darkUp",
+            "darkGrid",
+            "darkTrellis",
+            "lightHorizontal",
+            "lightVertical",
+            "lightDown",
+            "lightUp",
+            "lightGrid",
+            "lightTrellis",
+            "gray125",
+            "gray0625"
+          ],
+          "valueAliases": {
+            "gray25": "lightGray",
+            "gray50": "mediumGray",
+            "gray75": "darkGray"
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "fillBg": {
+          "type": "color",
+          "colorContext": "spreadsheet",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.diagonal": {
+          "type": "enum",
+          "aliases": [
+            "border.diagonal.style"
+          ],
+          "values": [
+            "thin",
+            "medium",
+            "dashed",
+            "dotted",
+            "thick",
+            "double",
+            "hair",
+            "mediumDashed",
+            "dashDot",
+            "mediumDashDot",
+            "dashDotDot",
+            "mediumDashDotDot",
+            "slantDashDot",
+            "none"
+          ],
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.diagonal.color": {
+          "type": "color",
+          "colorContext": "spreadsheet",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.diagonalUp": {
+          "type": "bool",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.diagonalDown": {
+          "type": "bool",
+          "clearable": true,
           "add": false,
           "set": true,
           "get": false
@@ -4165,13 +4306,13 @@
         "bold": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "strike": {
@@ -4188,22 +4329,44 @@
         },
         "font": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
           "unit": "pt",
+          "constraint": {
+            "minEmu": 12700,
+            "maxEmu": 5194300
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "color": {
           "type": "color",
           "colorContext": "spreadsheet",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
+          "get": true
+        },
+        "superscript": {
+          "type": "bool",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "subscript": {
+          "type": "bool",
+          "clearable": true,
+          "add": false,
+          "set": true,
           "get": true
         }
       },
