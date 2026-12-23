@@ -709,11 +709,13 @@ impl ParagraphProperties {
         if pattern == ShadingPattern::Auto {
             // A clear pattern displays its background ([MS-DOC] 2.9.247).
             let rgb = |i| (1..=16).contains(&i).then(|| Self::get_ico_color(i));
-            return Ok((rgb(ico_back).is_some() || rgb(ico_fore).is_some()).then(|| Shading {
-                foreground_color: rgb(ico_fore),
-                background_color: rgb(ico_back),
-                pattern,
-            }));
+            return Ok(
+                (rgb(ico_back).is_some() || rgb(ico_fore).is_some()).then(|| Shading {
+                    foreground_color: rgb(ico_fore),
+                    background_color: rgb(ico_back),
+                    pattern,
+                }),
+            );
         }
         let palette_color = |index| match index {
             0 => Ok(None),

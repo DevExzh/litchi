@@ -62,7 +62,8 @@ impl Layouts {
                 if original[..2] != [0, 0] || original.len() != 8 {
                     return Err(DEPENDENCY);
                 }
-                let offset = u32::from_le_bytes(original[4..].try_into().map_err(|_error| DEPENDENCY)?);
+                let offset =
+                    u32::from_le_bytes(original[4..].try_into().map_err(|_error| DEPENDENCY)?);
                 let body = external::referenced(edit.editor.data(), Some(offset))
                     .map_err(|_error| DEPENDENCY)?;
                 original.truncate(2);

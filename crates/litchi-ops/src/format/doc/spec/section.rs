@@ -63,7 +63,7 @@ static DISPLAY: Tokens = Tokens::new(
 static FLOW: Tokens = Tokens::new(
     "text direction",
     &["lrTb", "tbRl", "btLr"],
-    &[("tb", 0), ("rl", 1), ("lr", 2)],
+    &[("lr", 2), ("rl", 1), ("tb", 0)],
 );
 static FOOT_RESTART: Tokens =
     Tokens::new("note restart", &["continuous", "eachSect", "eachPage"], &[]);
