@@ -205,7 +205,6 @@ pub(super) fn sync(
     xml: &[u8],
     tree: &Tree,
     shape: usize,
-    sp: usize,
     w: &str,
     edits: &mut Edits,
 ) -> Result<()> {
@@ -285,15 +284,9 @@ pub(super) fn sync(
     if let Some(value) = &weight {
         tag = with_attribute(&tag, "strokeweight", value).ok_or_else(invalid)?;
     }
-    for (paint, child, flag, key, owner) in [
-        (change.fill, "fill", "filled", "fillcolor", Some(sp)),
-        (
-            change.line,
-            "stroke",
-            "stroked",
-            "strokecolor",
-            tree.child(sp, b"ln"),
-        ),
+    for (paint, child, flag, key) in [
+        (change.fill, "fill", "filled", "fillcolor"),
+        (change.line, "stroke", "stroked", "strokecolor"),
     ] {
         let color = match paint {
             Some(Fill::Solid(Color::Rgb(c))) => Some(format!("#{c}")),
@@ -322,17 +315,8 @@ pub(super) fn sync(
                     if e.attribute(kind.as_bytes()).is_some() {
                         sub = with_attribute(&sub, kind, "solid").ok_or_else(invalid)?;
                     }
-                    if let Some(owner) = owner
-                        && tree.children(owner).any(|j| {
-                            super::FILLS.iter().any(|name| el[j].is(name.as_bytes()))
-                                && el[j + 1..]
-                                    .iter()
-                                    .take_while(|d| d.depth > el[j].depth)
-                                    .any(|d| d.is(b"alpha"))
-                        })
-                    {
-                        sub = without_attribute(&sub, "opacity").ok_or_else(invalid)?;
-                    }
+                    // The new paint is opaque, however the old one stored transparency.
+                    sub = without_attribute(&sub, "opacity").ok_or_else(invalid)?;
                     if child == "fill" {
                         for j in tree.children(i) {
                             let ext = &el[j];

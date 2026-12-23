@@ -698,7 +698,7 @@ impl ShapeChange {
                 .iter()
                 .any(|(range, bytes)| xml[range.clone()] != *bytes)
         {
-            alternate::sync(&applied, xml, tree, vml, sp, w, &mut edits)?;
+            alternate::sync(&applied, xml, tree, vml, w, &mut edits)?;
         }
         edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
         let mut result = xml.to_vec();

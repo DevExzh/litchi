@@ -221,6 +221,24 @@ fn unchanged_paint_preserves_both_opacities() {
 }
 
 #[test]
+fn a_new_solid_color_is_opaque_however_the_old_paint_was_stored() {
+    for paint in [
+        r#"<a:noFill/>"#,
+        r#"<a:blipFill><a:blip><a:alphaModFix amt="50000"/></a:blip><a:stretch/></a:blipFill>"#,
+    ] {
+        let body = alternate_box()
+            .replace(
+                r#"<a:solidFill><a:srgbClr val="ef2929"/></a:solidFill>"#,
+                paint,
+            )
+            .replace("<v:stroke ", r#"<v:fill opacity=".5"/><v:stroke "#);
+        let xml = doc_xml(&put(&open(&body, false), BOX_PATH, "fill", "AA1122"));
+        assert!(!xml.contains("opacity="), "{paint}");
+        assert!(xml.to_ascii_uppercase().contains("FILLCOLOR=\"#AA1122\""));
+    }
+}
+
+#[test]
 fn unchanged_properties_do_not_discard_legacy_shape() {
     let file = open(&alternate_box(), false);
     for (key, value) in [("geometry", "Rect"), ("wrap", "square"), ("rotation", "0")] {
