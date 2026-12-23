@@ -367,45 +367,32 @@ impl<'a> Parser<'a> {
                 }
             },
             _ => {
-                // Formatting takes effect at its lexical position. Alignment,
-                // character, and paragraph-property changes must flush pending
-                // text before changing the state attached to that preceding
-                // text. Keep this list scoped to controls that alter retained
-                // block properties: flushing on every control would multiply
-                // dense plain-text blocks without improving the paragraph
-                // model.
-                if matches!(
+                // Flush only controls that change retained properties. In
+                // particular a pending paragraph mark still belongs to the
+                // preceding paragraph when there is no intervening \pard.
+                let formatting = matches!(
                     control,
-                    ControlWord::LeftAlign
-                        | ControlWord::RightAlign
-                        | ControlWord::Center
-                        | ControlWord::Justify
-                        | ControlWord::Pard
-                        | ControlWord::SpaceBefore(_)
-                        | ControlWord::SpaceAfter(_)
-                        | ControlWord::SpaceBetween(_)
-                        | ControlWord::LineMultiple(_)
-                        | ControlWord::SpaceBeforeAuto(_)
-                        | ControlWord::SpaceAfterAuto(_)
-                        | ControlWord::ListSpaceBefore(_)
-                        | ControlWord::ListSpaceAfter(_)
-                        | ControlWord::NoSnapLineGrid(_)
-                        | ControlWord::ContextualSpacing(_)
-                        | ControlWord::LeftIndent(_)
-                        | ControlWord::RightIndent(_)
-                        | ControlWord::FirstLineIndent(_)
-                        | ControlWord::LogicalLeftIndent(_)
-                        | ControlWord::LogicalRightIndent(_)
-                        | ControlWord::CharacterFirstLineIndent(_)
-                        | ControlWord::CharacterLeftIndent(_)
-                        | ControlWord::CharacterRightIndent(_)
-                        | ControlWord::MirrorIndents(_)
-                        | ControlWord::KeepTogether
-                        | ControlWord::KeepNext
-                        | ControlWord::SideBySide(_)
-                        | ControlWord::PageBreakBefore(_)
-                        | ControlWord::WidowControl
-                        | ControlWord::NoWidowControl(_)
+                    ControlWord::Pard
+                        | ControlWord::OutlineLevel(_)
+                        | ControlWord::ParagraphNoLineNumbering(_)
+                        | ControlWord::ParagraphNoAutoTabIndent(_)
+                        | ControlWord::ParagraphRsid(_)
+                        | ControlWord::ParagraphRevisionAuthor(_)
+                        | ControlWord::ParagraphRevisionDate(_)
+                        | ControlWord::TabPosition(_)
+                        | ControlWord::TabBar(_)
+                        | ControlWord::BorderTop
+                        | ControlWord::BorderBottom
+                        | ControlWord::BorderLeft
+                        | ControlWord::BorderRight
+                        | ControlWord::BorderBar
+                        | ControlWord::BorderBetween
+                        | ControlWord::BorderBox
+                        | ControlWord::BorderWidth(_)
+                        | ControlWord::BorderColor(_)
+                        | ControlWord::BorderSpace(_)
+                        | ControlWord::BorderShadow
+                        | ControlWord::BorderFrame
                         | ControlWord::Bold(_)
                         | ControlWord::Italic(_)
                         | ControlWord::FontSize(_)
@@ -413,10 +400,6 @@ impl<'a> Parser<'a> {
                         | ControlWord::Highlight(_)
                         | ControlWord::UnderlineColor(_)
                         | ControlWord::CharacterShading(_)
-                        | ControlWord::Shading(_)
-                        | ControlWord::BackgroundPattern(_)
-                        | ControlWord::ForegroundPattern(_)
-                        | ControlWord::ParagraphShadingPattern(..)
                         | ControlWord::CharacterBackgroundPattern(_)
                         | ControlWord::CharacterForegroundPattern(_)
                         | ControlWord::CharacterShadingPattern(..)
@@ -473,7 +456,11 @@ impl<'a> Parser<'a> {
                         | ControlWord::AssociatedBaselineUp(_)
                         | ControlWord::AssociatedBaselineDown(_)
                         | ControlWord::Outline(_)
-                ) && !text_buffer.is_empty()
+                );
+                if !text_buffer.is_empty()
+                    && (formatting
+                        || Self::default_paragraph_property_key(control).is_some()
+                        || Self::table_border_style(control).is_some())
                 {
                     self.flush_text_buffer(text_buffer)?;
                 }
