@@ -9,6 +9,7 @@
 use super::codec;
 use super::model::{MAX_CHANGED_CELLS, MAX_SCENARIOS, MAX_UNKNOWN_RECORDS, Manager};
 use crate::package::error::{Error, Result};
+use crate::part_edit::{Rank, SheetLayout};
 use crate::raw::{Record, Records, kind};
 
 const MAX_MANAGER_RECORDS: usize = MAX_SCENARIOS * (MAX_CHANGED_CELLS + 2) + MAX_UNKNOWN_RECORDS;
@@ -112,11 +113,13 @@ fn locate(data: &[u8], limits: crate::raw::Limits) -> Result<Option<Block>> {
     }))
 }
 
-fn end_sheet_offset(data: &[u8], limits: crate::raw::Limits) -> Result<usize> {
+fn insertion_offset(data: &[u8], limits: crate::raw::Limits) -> Result<usize> {
     let mut iterator = Records::new(data, limits);
     let mut offset = None;
+    let mut has_cells = false;
     while let Some(result) = iterator.next() {
         let record = result?;
+        has_cells |= record.kind() == kind::END_SHEET_DATA;
         if record.kind() == kind::END_SHEET {
             if offset.replace(record.offset()).is_some() {
                 return Err(Error::Unrecognized {
@@ -125,6 +128,10 @@ fn end_sheet_offset(data: &[u8], limits: crate::raw::Limits) -> Result<usize> {
                 });
             }
         }
+    }
+    // The standalone codec also accepts a worksheet suffix without a cell table.
+    if has_cells {
+        return Ok(SheetLayout::scan_with_limits(data, limits)?.insertion(Rank::ScenarioManager));
     }
     offset.ok_or(Error::Unrecognized {
         typ: "Scenario Manager insertion",
@@ -139,8 +146,8 @@ pub fn parse_worksheet(data: &[u8], limits: crate::raw::Limits) -> Result<Option
 
 /// Replace or remove the worksheet's Scenario Manager collection.
 ///
-/// Passing `None` removes the collection. Passing `Some` inserts it before
-/// `BrtEndSheet` when absent, or replaces the existing balanced collection.
+/// Passing `None` removes the collection. Passing `Some` inserts it in worksheet
+/// order when absent, or replaces the existing balanced collection.
 /// Unknown records in an existing manager are retained only for an unchanged
 /// round trip; changing that manager is rejected as unsafe.
 pub fn replace_worksheet(
@@ -154,7 +161,7 @@ pub fn replace_worksheet(
             return Ok(data.to_vec());
         };
         let encoded = codec::write_manager(manager, limits)?;
-        let offset = end_sheet_offset(data, limits)?;
+        let offset = insertion_offset(data, limits)?;
         let capacity = data
             .len()
             .checked_add(encoded.len())

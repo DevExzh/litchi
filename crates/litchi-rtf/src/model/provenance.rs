@@ -12,6 +12,8 @@
 
 use std::ops::Range;
 
+pub(crate) mod section;
+
 /// Source bytes that produced one retained destination text story.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct StorySource {
@@ -28,6 +30,15 @@ pub(crate) type CellKey = (usize, usize, usize);
 /// the section, and paragraph position within the header/footer.
 pub(crate) type StoryParagraphKey = (usize, usize, usize);
 
+/// The lexer token of an inline picture and its UTF-8 body anchor.
+#[derive(Debug, Clone)]
+pub(crate) struct InlinePicture {
+    pub(crate) index: usize,
+    pub(crate) offset: usize,
+    pub(crate) token: usize,
+    pub(crate) wrapper: Option<crate::PictureCompatibilityKind>,
+}
+
 /// Source provenance for every retained destination text story.
 ///
 /// Entries are appended in parse order, which is also ascending key order, so
@@ -37,6 +48,7 @@ pub(crate) struct TextProvenance {
     /// Explicit horizontal margin controls, independently of parser defaults.
     pub(crate) document_margins: u8,
     pub(crate) section_geometry: Vec<u8>,
+    pub(crate) section_inheritance: Vec<u16>,
     cells: Vec<(CellKey, StorySource)>,
     header_footer_paragraphs: Vec<(StoryParagraphKey, StorySource)>,
     notes: Vec<(usize, StorySource)>,
@@ -46,7 +58,7 @@ pub(crate) struct TextProvenance {
     pub(crate) field_lines: std::collections::BTreeMap<usize, Vec<usize>>,
     pub(crate) note_lines: std::collections::BTreeMap<usize, Vec<usize>>,
     /// Body text offset of each picture opened directly in the main story.
-    pictures: Vec<(usize, usize)>,
+    pub(crate) pictures: Vec<InlinePicture>,
     pub(crate) unplaced_pictures: Vec<usize>,
     /// Main-story UTF-8 offsets of top-level tables, in table order.
     table_starts: Vec<usize>,
@@ -159,18 +171,30 @@ impl TextProvenance {
         }
     }
 
-    pub(crate) fn push_picture(&mut self, index: usize, body_offset: usize) {
-        if self.pictures.last().is_none_or(|(last, _)| *last < index) {
-            self.pictures.push((index, body_offset));
+    pub(crate) fn push_picture(
+        &mut self,
+        index: usize,
+        offset: usize,
+        token: usize,
+        wrapper: Option<crate::PictureCompatibilityKind>,
+    ) {
+        if self.pictures.last().is_none_or(|last| last.index < index) {
+            self.pictures.push(InlinePicture {
+                index,
+                offset,
+                token,
+                wrapper,
+            });
         }
     }
 
     pub(crate) fn picture(&self, index: usize) -> Option<usize> {
         self.pictures
-            .binary_search_by(|(candidate, _)| candidate.cmp(&index))
+            .binary_search_by_key(&index, |p| p.index)
             .ok()
             .and_then(|position| self.pictures.get(position))
-            .map(|(_, offset)| *offset)
+            .filter(|p| p.wrapper.is_none())
+            .map(|p| p.offset)
     }
 
     pub(crate) fn cell_end(&self, ordinal: usize) -> Option<(CellKey, Option<usize>)> {

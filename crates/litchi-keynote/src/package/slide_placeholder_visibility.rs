@@ -12,12 +12,12 @@ use std::sync::Arc;
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::ExactArtifacts;
+use litchi_iwa_codecs::keynote::placeholder_text as keynote_placeholder_text_codec;
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes,
     wire::{WireFieldView, WireView},
 };
 use litchi_iwa_core::{ArchiveObject, MessageInfo, SnappyStream};
-use litchi_iwa_protos::keynote_placeholder_text_codec;
 use thiserror::Error as ThisError;
 
 use super::{

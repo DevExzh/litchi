@@ -2,8 +2,7 @@
 
 use super::{
     HashMap, HashSet, OpcPackage, PACKAGE_URI, PackURI, PreservationProvenance,
-    PreservedRelationshipsXml, SourceMember, SourceMemberKind, SourcePart, try_owned_bytes,
-    try_owned_string,
+    PreservedRelationshipsXml, SourceMember, SourceMemberKind, SourcePart, try_owned_string,
 };
 use std::sync::Arc;
 
@@ -47,23 +46,20 @@ impl PreservationProvenance {
             .try_reserve(package.part_count())
             .ok()?;
         for part in package.iter_parts_undecoded() {
-            let partname = part.partname().clone();
-            let member_name = try_owned_string(part.partname().membername())?;
-            if part_members.insert(member_name, partname.clone()).is_some() {
+            let partname = part.partname();
+            let member_name = partname.membername();
+            if part_members.insert(member_name, partname).is_some() {
                 return None;
             }
             let relationships_uri = part.partname().rels_uri().ok()?;
             if relationship_members
-                .insert(
-                    try_owned_string(relationships_uri.membername())?,
-                    partname.clone(),
-                )
+                .insert(try_owned_string(relationships_uri.membername())?, partname)
                 .is_some()
             {
                 return None;
             }
             parts.insert(
-                partname,
+                partname.clone(),
                 SourcePart {
                     content_type: try_owned_string(part.content_type())?,
                     blob: part.payload_handle().payload().clone(),
@@ -105,7 +101,7 @@ impl PreservationProvenance {
         let mut members = Vec::new();
         members.try_reserve_exact(entry_count).ok()?;
         for raw_name in names {
-            if !seen_names.insert(try_owned_bytes(raw_name)?) {
+            if !seen_names.insert(raw_name) {
                 return None;
             }
             let Ok(name) = std::str::from_utf8(raw_name) else {
@@ -127,14 +123,14 @@ impl PreservationProvenance {
                 }
                 package_relationships_present = true;
                 SourceMemberKind::PackageRelationships
-            } else if let Some(partname) = part_members.get(name) {
+            } else if let Some(&partname) = part_members.get(name) {
                 let part = parts.get_mut(partname)?;
                 if part.member_present {
                     return None;
                 }
                 part.member_present = true;
                 SourceMemberKind::Part(partname.clone())
-            } else if let Some(partname) = relationship_members.get(name) {
+            } else if let Some(&partname) = relationship_members.get(name) {
                 let part = parts.get_mut(partname)?;
                 if part.relationships_member_present {
                     return None;

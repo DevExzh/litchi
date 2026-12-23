@@ -152,6 +152,20 @@ file refuses edits (`ProtectedError`) until `unsign()` returns a `File` whose
 first write drops the signature; an encrypted file opens locked and refuses
 every read and write.
 
+An unedited, source-backed `File` can raise `IoError` with code `io_error` if
+it detects a change to its input. Edited DOCX, PPTX and XLSX files can
+still save their own snapshots. **Calling `save()` on the edited file
+replaces any changes another program made at that path.** Use `save_as()`
+with a different path to keep both versions.
+
+When editing a DOCX or PPTX opened from a path requires a recovery copy,
+the entire file stays in memory up to 64 KiB. Larger files use a private
+file in the system temporary directory (`TMPDIR` on Unix), falling back to
+memory if temporary storage fails. The copy may contain confidential data
+and uses memory on tmpfs. It lasts until all handles sharing it are closed
+or released. Keeping the original file or an undo patch can keep both file
+descriptors open.
+
 ## Import, merge, refresh and evaluation
 
 These verbs return a `Commit` whose `value` is a typed summary.
@@ -467,7 +481,7 @@ family also derives from the built-in exception that fits it:
 | Class | Also a | Codes |
 |-------|--------|-------|
 | `LitchiError` | `Exception` | the base class; raised itself for `limit_exceeded`, `internal_error`, `cancelled` and the other codes outside a family |
-| `IoError` | `OSError` | `file_not_found`, `io_error` (also a file changed after it was opened), `file_locked`, `file_exists`, `file_required` |
+| `IoError` | `OSError` | `file_not_found`, `io_error` (including a change to an input still needed by the handle), `file_locked`, `file_exists`, `file_required` |
 | `UnsupportedError` | `ValueError` | `unsupported_format` (not an Office file, or another opener's format), `unsupported_capability` (for example flat OpenDocument), `unsupported_element`, `unsupported_type`, `unsupported_command` |
 | `CorruptFileError` | `ValueError` | `corrupt_file`, `invalid_input` |
 | `ProtectedError` | `ValueError` | `document_protected` (encrypted, password-protected or signed; a save that would drop encryption) |

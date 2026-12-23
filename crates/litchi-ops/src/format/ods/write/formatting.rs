@@ -44,7 +44,7 @@ struct Line<'a> {
     ink: Option<&'a str>,
 }
 
-fn points(length: &str) -> Option<f64> {
+pub(in crate::format::ods) fn points(length: &str) -> Option<f64> {
     let n = length_cm(length)? * 72.0 / 2.54;
     n.is_finite().then_some(n)
 }
@@ -96,7 +96,7 @@ impl<'a> Line<'a> {
     }
 }
 
-fn position(value: &str) -> Option<i8> {
+pub(in crate::format::ods) fn position(value: &str) -> Option<i8> {
     match value.split_whitespace().next()? {
         "super" => Some(1),
         "sub" => Some(-1),

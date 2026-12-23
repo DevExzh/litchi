@@ -96,6 +96,7 @@ impl<'a> Parser<'a> {
             ));
         }
         self.pos += 1;
+        let token = self.pos;
         let picture_index = self.pictures.len();
         self.parse_picture()?;
         if self.pictures.len() != picture_index + 1 {
@@ -145,6 +146,11 @@ impl<'a> Parser<'a> {
                     .to_string(),
             ));
         }
+        let state = self.current_state()?;
+        if !state.in_table && state.table_nesting_level < 2 {
+            self.text_provenance
+                .push_picture(picture_index, self.body_text_len, token, Some(kind));
+        }
         self.anchor_cell_picture(picture_index)?;
         let index = self.picture_compatibility_records.len();
         self.picture_compatibility_records
@@ -175,6 +181,7 @@ impl<'a> Parser<'a> {
         self.pos += 1; // Skip \pict
 
         let mut image_type = super::super::super::picture::ImageType::Unknown;
+        let mut metafile_mode = None;
         let mut width = None;
         let mut height = None;
         let mut goal_width = None;
@@ -213,7 +220,12 @@ impl<'a> Parser<'a> {
                         ControlWord::Macpict => {
                             image_type = super::super::super::picture::ImageType::Pict;
                         },
-                        ControlWord::Wmetafile(_) | ControlWord::Pmmetafile(_) => {
+                        ControlWord::Wmetafile(mode) => {
+                            metafile_mode = Some(*mode);
+                            image_type = super::super::super::picture::ImageType::Wmf;
+                        },
+                        ControlWord::Pmmetafile(_) => {
+                            metafile_mode = None;
                             image_type = super::super::super::picture::ImageType::Wmf;
                         },
                         ControlWord::Dibitmap(_) => {
@@ -425,6 +437,7 @@ impl<'a> Parser<'a> {
             let data_alloc = self.arena.alloc_slice_copy(&data);
             let mut picture =
                 super::super::super::picture::Picture::new(image_type, Cow::Borrowed(data_alloc));
+            picture.metafile_mode = metafile_mode;
             picture.width = width;
             picture.height = height;
             picture.goal_width = goal_width;

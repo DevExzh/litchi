@@ -19,7 +19,7 @@ pub struct Snapshot {
     groups: Option<Groups>,
     block: Option<Range<usize>>,
     envelope: Option<Range<usize>>,
-    insertion_anchor: Option<usize>,
+    has_future_records: bool,
     limits: Limits,
 }
 
@@ -70,7 +70,7 @@ impl Snapshot {
             groups: self.groups,
             block: self.block,
             envelope: self.envelope,
-            insertion_anchor: self.insertion_anchor,
+            has_future_records: self.has_future_records,
             limits: self.limits,
         }
     }
@@ -85,7 +85,7 @@ impl Snapshot {
             groups: self.groups,
             block: self.block,
             envelope: self.envelope,
-            insertion_anchor: self.insertion_anchor,
+            has_future_records: self.has_future_records,
             limits,
         }
     }
@@ -106,7 +106,7 @@ pub(crate) struct Edit {
     groups: Option<Groups>,
     block: Option<Range<usize>>,
     envelope: Option<Range<usize>>,
-    insertion_anchor: Option<usize>,
+    has_future_records: bool,
     limits: Limits,
 }
 
@@ -138,7 +138,7 @@ impl Edit {
             } else {
                 self.block.as_ref()
             },
-            self.insertion_anchor,
+            self.has_future_records,
             encoded.as_deref(),
             self.limits,
         )?;
@@ -284,7 +284,7 @@ struct Layout {
     groups: Option<Groups>,
     block: Option<Range<usize>>,
     envelope: Option<Range<usize>>,
-    insertion_anchor: Option<usize>,
+    has_future_records: bool,
 }
 
 fn scan(source: Vec<u8>, limits: Limits) -> Result<Snapshot> {
@@ -292,7 +292,7 @@ fn scan(source: Vec<u8>, limits: Limits) -> Result<Snapshot> {
         groups,
         block,
         envelope,
-        insertion_anchor,
+        has_future_records,
     } = layout(&source, limits)?;
     Ok(Snapshot {
         source,
@@ -300,7 +300,7 @@ fn scan(source: Vec<u8>, limits: Limits) -> Result<Snapshot> {
         groups,
         block,
         envelope,
-        insertion_anchor,
+        has_future_records,
     })
 }
 
@@ -510,9 +510,9 @@ fn layout(source: &[u8], limits: Limits) -> Result<Layout> {
             "BrtFRTBegin collection is not closed at end of worksheet",
         ));
     }
-    let end_sheet = end_sheet.ok_or_else(|| invalid("worksheet", "BrtEndSheet is missing"))?;
+    end_sheet.ok_or_else(|| invalid("worksheet", "BrtEndSheet is missing"))?;
     // Only an actual insertion needs to inspect the extension order.
-    let insertion_anchor = tail_boundary.is_none().then_some(end_sheet);
+    let has_future_records = tail_boundary.is_some();
     let groups = if let Some(span) = &block {
         let bytes = source
             .get(span.clone())
@@ -533,7 +533,7 @@ fn layout(source: &[u8], limits: Limits) -> Result<Layout> {
         groups,
         block,
         envelope,
-        insertion_anchor,
+        has_future_records,
     })
 }
 
@@ -567,11 +567,14 @@ fn is_sparkline_family(record: crate::raw::Kind) -> bool {
 
 /// [MS-XLSB] 2.1.7.62 orders the top-level FRTWORKSHEET blocks. An FRT
 /// inside a classic conditional format is not a worksheet extension.
-fn extension_anchor(source: &[u8], limits: Limits) -> Result<usize> {
+fn extension_anchor(source: &[u8], limits: Limits, has_future_records: bool) -> Result<usize> {
     use crate::part_edit::SheetLayout;
     let raw = crate::raw::Limits::new(limits.record_bytes(), 1);
     let sheet =
         SheetLayout::scan_with_limits(source, raw).map_err(|_error| Error::UnsupportedPlacement)?;
+    if !has_future_records {
+        return Ok(sheet.insertion(crate::part_edit::Rank::FutureRecords));
+    }
     let mut anchor = None;
     for unit in sheet.units_of(kind::FRT_BEGIN) {
         let first = Records::new(&source[unit.span.clone()], raw)
@@ -601,7 +604,7 @@ fn extension_anchor(source: &[u8], limits: Limits) -> Result<usize> {
 fn render(
     source: &[u8],
     block: Option<&Range<usize>>,
-    insertion_anchor: Option<usize>,
+    has_future_records: bool,
     encoded: Option<&[u8]>,
     limits: Limits,
 ) -> Result<Option<Vec<u8>>> {
@@ -626,10 +629,7 @@ fn render(
     } else if encoded.is_none() {
         return Ok(None);
     } else {
-        let anchor = match insertion_anchor {
-            Some(anchor) => anchor,
-            None => extension_anchor(source, limits)?,
-        };
+        let anchor = extension_anchor(source, limits, has_future_records)?;
         (anchor, anchor)
     };
     if source.get(start..end) == Some(replacement) {

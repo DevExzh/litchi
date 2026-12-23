@@ -83,7 +83,10 @@ impl Docx {
                 )?)
             })())?;
             if let Some((package, position)) = added {
-                return Ok((self.adopt_source_package(package), paragraph_path(position)));
+                return Ok((
+                    self.adopt_source_package(package)?,
+                    paragraph_path(position),
+                ));
             }
         }
         let (commit, path) = self.add(parent, node)?;
