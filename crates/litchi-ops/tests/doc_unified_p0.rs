@@ -1073,6 +1073,8 @@ fn doc_layout_requires_exact_twips_before_unit_rounding() {
     }
 }
 
+#[path = "doc_unified_p0/decoration.rs"]
+mod decoration;
 #[path = "doc_unified_p0/layout.rs"]
 mod layout;
 

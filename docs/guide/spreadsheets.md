@@ -8,6 +8,9 @@ worksheets read-only: their edits return `unsupported_capability`, a save
 writes the original bytes unchanged, and `File::export` converts them to XLSX.
 Their formula cells keep their cached results.
 
+Before sharing an edited XLS workbook, see
+[Confidential content in PPT and XLS files](editing.md#confidential-content-in-ppt-and-xls-files).
+
 ## Cells and sheets by path
 
 A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's
@@ -187,12 +190,11 @@ Set `workbook.date1904` on `/` to switch the date system in a workbook
 with a stored date setting. Serial numbers stay the same, so displayed
 dates can change.
 
-Use a separate `set` on `/` for workbook metadata such as `title`, `author`,
-`keywords` and `revisionNumber`. On an existing worksheet, set `freeze` to
-the first scrollable cell. For example, `B2` freezes the first row and
-column. Set `freeze` to `none` to unfreeze the panes.
+On an existing worksheet, set `freeze` to the first scrollable cell. For
+example, `B2` freezes the first row and column. Set `freeze` to `none` to
+unfreeze the panes.
 
-## XLSX and XLSB workbook settings
+## XLS, XLSX and XLSB workbook settings
 
 Use `set` on `/` to change these settings together. Submit other document
 properties such as `title` in a separate set in the same transaction.
@@ -209,6 +211,28 @@ properties such as `title` in a separate set in the same transaction.
 In XLSB, `firstSheet` is read-only. It gives the zero-based position of
 the leftmost tab in the primary window, including chart tabs. It can differ
 from `activeTab` and is absent if there is no workbook view.
+
+### Additional XLS settings
+
+| Property | Value |
+|---|---|
+| `activeTab` | Zero-based position of a visible tab, including chart sheets. Changing it selects that tab alone. |
+| `workbook.showObjects` | `all`, `placeholders` or `none` |
+| `workbook.lockStructure` | Boolean. Lock or unlock the workbook structure without a password. |
+| `workbook.lockWindows` | Boolean. Lock or unlock the workbook windows without a password. |
+
+In BIFF8 XLS, `get /` reports calculation values from the first worksheet.
+Setting a reported value updates any worksheets that disagree with it.
+Once they all agree, repeating that set leaves the file unchanged. A locked
+workbook or a protected sheet prevents changes to calculation and view
+settings. Clear passwordless workbook locks in a separate command before
+changing these settings. The editor cannot clear a workbook password.
+
+Use a separate `set` on `/` for metadata. Writable fields include `title`,
+`author`, `keywords`, `revisionNumber`, `extended.company` and `extended.manager`.
+An XLS dump warns when it omits a workbook password, calculation values
+that differ between sheets or workbook settings that would risk exceeding
+the replay limits.
 
 ### Additional XLSX settings
 

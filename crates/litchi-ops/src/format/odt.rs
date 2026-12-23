@@ -9,6 +9,7 @@
 //! materializes its package once, on its first edit or publication.
 
 pub(crate) mod children;
+mod document;
 mod nav;
 mod node;
 mod parts;

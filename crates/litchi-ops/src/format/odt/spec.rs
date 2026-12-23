@@ -17,7 +17,10 @@ use crate::value::{ColorContext, LengthContext, LengthSpec, LengthStyle, Tokens,
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Kind {
-    /// The document root (`/`).
+    /// The document root (`/`). Document properties also appear at
+    /// `/metadata`. The original author falls back to the last editor
+    /// when `meta:initial-creator` is absent. Dates and the
+    /// editing cycle count are read-only.
     Document,
     /// The text body (`/body`, `office:text`).
     Body,
@@ -512,7 +515,7 @@ pub(crate) const COMMENT_PROPS: &[PropSpec] = &[
 
 pub(crate) const BOOKMARK_PROPS: &[PropSpec] = &[create("name", ValueType::Text)];
 
-pub(crate) const METADATA_PROPS: &[PropSpec] = &[
+pub(crate) static METADATA_PROPS: &[PropSpec] = &[
     write("title", ValueType::Text),
     write("subject", ValueType::Text),
     write("description", ValueType::Text),
@@ -810,7 +813,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 K::Ruby,
             ],
             &["/"],
-            &[],
+            super::document::PROPS,
         ),
         element(
             K::Body,
@@ -1298,6 +1301,7 @@ pub(crate) const ABSENT: &[&str] = &[
 pub(crate) const SETTABLE: &[&str] = &[
     "bookmark",
     "comment",
+    "document",
     "endnote",
     "footer",
     "footnote",

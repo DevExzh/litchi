@@ -9,7 +9,7 @@
 //! the package metadata does not change. These are the host editors'
 //! `set_*_chart_series_{strokes, fills, symbol_fills, symbol_outlines}` and
 //! `reset_*` routes on the shared series-style write rules
-//! (`chart_style_codec::property`).
+//! (`litchi_iwa_codecs::chart::style::property`).
 //!
 //! Two layers: [`effective`] and [`rewrite`] work on payloads for an owner
 //! that publishes its own in-place rewrites; [`read()`] and [`write()`] run the
