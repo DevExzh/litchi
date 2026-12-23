@@ -9,7 +9,7 @@ writes the original bytes unchanged, and `File::export` converts them to XLSX.
 Their formula cells keep their cached results.
 
 Before sharing an edited XLS workbook, see
-[Confidential content in PPT and XLS files](editing.md#confidential-content-in-ppt-and-xls-files).
+[Confidential content in DOC, PPT and XLS files](editing.md#confidential-content-in-doc-ppt-and-xls-files).
 
 ## Cells and sheets by path
 
