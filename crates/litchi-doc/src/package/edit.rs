@@ -469,7 +469,6 @@ pub struct Edit<'a, S = OrdinaryEditState> {
     /// first body operation, conversion or commit opens the body edit through
     /// `state`. Once open it stays open until a commit takes it.
     inner: Option<body_text::Edit>,
-    paragraph_positions: Option<body_text::ParagraphPositions>,
     state: S,
     _profile: std::marker::PhantomData<&'a ()>,
 }
@@ -504,7 +503,6 @@ impl Edit<'static, OrdinaryEditState> {
             package,
             options,
             inner: None,
-            paragraph_positions: None,
             state: OrdinaryEditState,
             _profile: std::marker::PhantomData,
         })
@@ -517,7 +515,6 @@ impl Edit<'static, OrdinaryEditState> {
             options: package.retained_edit_options(),
             package,
             inner: Some(inner),
-            paragraph_positions: None,
             state: OrdinaryEditState,
             _profile: std::marker::PhantomData,
         }
@@ -536,7 +533,6 @@ impl<'a> Edit<'a, ProfiledOpen<'a>> {
             package,
             options,
             inner: None,
-            paragraph_positions: None,
             state: ProfiledOpen {
                 observer: Box::new(observer),
                 cfb_observer: Box::new(cfb_observer),
@@ -554,7 +550,6 @@ impl<'a> Edit<'a, ProfiledOpen<'a>> {
             package,
             options,
             inner,
-            paragraph_positions,
             state: _,
             _profile: _,
         } = self;
@@ -562,7 +557,6 @@ impl<'a> Edit<'a, ProfiledOpen<'a>> {
             package,
             options,
             inner,
-            paragraph_positions,
             state: OrdinaryEditState,
             _profile: std::marker::PhantomData,
         })
@@ -574,8 +568,9 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
     /// The body edit, opened now if no body operation has needed it yet. A
     /// failed open leaves it deferred, so the next use tries again.
     fn inner_mut(&mut self) -> Result<&mut body_text::Edit> {
-        self.paragraph_positions = None;
-        self.open_inner()
+        let edit = self.open_inner()?;
+        edit.clear_index();
+        Ok(edit)
     }
 
     fn open_inner(&mut self) -> Result<&mut body_text::Edit> {
@@ -591,7 +586,10 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
     /// The body edit for a commit, opened now if it is still deferred.
     fn take_inner(&mut self) -> Result<body_text::Edit> {
         match self.inner.take() {
-            Some(inner) => Ok(inner),
+            Some(mut inner) => {
+                inner.clear_index();
+                Ok(inner)
+            },
             None => self.state.open(&self.package, &self.options),
         }
     }
@@ -604,12 +602,12 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
 
     /// Exact source bytes retained by this staged edit.
     pub fn source_bytes(&mut self) -> Result<&[u8]> {
-        Ok(self.inner_mut()?.source_bytes())
+        Ok(self.open_inner()?.source_bytes())
     }
 
     /// Borrowed semantic changes staged so far, including authored text.
     pub fn changes(&mut self) -> Result<impl ExactSizeIterator<Item = body_text::ChangeRef<'_>>> {
-        Ok(self.inner_mut()?.changes())
+        Ok(self.open_inner()?.changes())
     }
 
     /// Allocation capacity held by the validated candidate, if retained.
@@ -675,11 +673,10 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
         text: &str,
         displayed: bool,
     ) -> Result<()> {
-        let mut index = self.paragraph_positions.take();
-        let result = self
-            .open_inner()?
-            .replace_indexed_paragraph(&mut index, position, text, displayed);
-        self.paragraph_positions = index;
+        let edit = self.open_inner()?;
+        let mut index = edit.take_positions();
+        let result = edit.replace_indexed_paragraph(&mut index, position, text, displayed);
+        edit.store_positions(index);
         result.map_err(Error::from)
     }
 
@@ -707,7 +704,8 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
 
     /// Set direct bold on one ordinary paragraph.
     pub fn set_paragraph_bold(&mut self, position: Position, enabled: bool) -> Result<()> {
-        self.inner_mut()?
+        self.open_inner()?
+            .formatting()
             .set_paragraph_bold(position, enabled)
             .map_err(Error::from)
     }
@@ -719,7 +717,8 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
         property: body_text::CharacterProperty,
         enabled: bool,
     ) -> Result<()> {
-        self.inner_mut()?
+        self.open_inner()?
+            .formatting()
             .set_character_property(target, property, enabled)
             .map_err(Error::from)
     }
@@ -808,7 +807,8 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
         target: body_text::TextTarget,
         value: body_text::CharacterValue<'_>,
     ) -> Result<()> {
-        self.inner_mut()?
+        self.open_inner()?
+            .formatting()
             .set_character_value(target, value, true)
             .map_err(Error::from)
     }
@@ -825,7 +825,8 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
         target: body_text::TextTarget,
         value: body_text::CharacterValue<'_>,
     ) -> Result<()> {
-        self.inner_mut()?
+        self.open_inner()?
+            .formatting()
             .stage_explicit_run_effect(target, value)
             .map_err(Error::from)
     }
@@ -1014,11 +1015,10 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
     /// Insert one ordinary main-story paragraph before `position`, or after
     /// the last one when `position` is the paragraph count.
     pub fn insert_paragraph(&mut self, position: Position, text: &str) -> Result<()> {
-        let mut index = self.paragraph_positions.take();
-        let result = self
-            .open_inner()?
-            .insert_indexed_paragraph(&mut index, position, text);
-        self.paragraph_positions = index;
+        let edit = self.open_inner()?;
+        let mut index = edit.take_positions();
+        let result = edit.insert_indexed_paragraph(&mut index, position, text);
+        edit.store_positions(index);
         result.map_err(Error::from)
     }
 
