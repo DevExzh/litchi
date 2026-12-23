@@ -10,15 +10,31 @@ use litchi_core::FileFormat;
 #[derive(Clone, Copy)]
 pub(super) enum Run {
     Rows,
+    Drawing,
 }
 
 impl Run {
     pub(super) fn start(item: &BatchItem<'_>) -> Option<Self> {
+        let verb = Verb::of(item);
+        if verb == Verb::Add {
+            let kind = item.kind.as_deref()?;
+            return (kind.eq_ignore_ascii_case("picture") || kind.eq_ignore_ascii_case("shape"))
+                .then_some(Self::Drawing);
+        }
         let (_, last) = item.path.as_deref()?.rsplit_once('/')?;
-        (Verb::of(item) == Verb::Set && last.starts_with("row[")).then_some(Self::Rows)
+        if verb == Verb::Set && last.starts_with("row[") {
+            return Some(Self::Rows);
+        }
+        let (name, _) = last.split_once('[')?;
+        (matches!(verb, Verb::Set | Verb::Remove)
+            && (name.eq_ignore_ascii_case("picture") || name.eq_ignore_ascii_case("shape")))
+        .then_some(Self::Drawing)
     }
 
     pub(super) fn accepts(self, item: &BatchItem<'_>) -> bool {
+        if matches!(self, Self::Drawing) {
+            return matches!(Self::start(item), Some(Self::Drawing));
+        }
         matches!(Verb::of(item), Verb::Set)
             && item
                 .path
@@ -58,6 +74,7 @@ impl Run {
             items,
             match self {
                 Self::Rows => crate::format::xlsx::row_batch,
+                Self::Drawing => crate::format::xlsx::drawing_batch,
             },
         ) {
             results.extend(outcomes.into_iter().map(|(changed, path)| {

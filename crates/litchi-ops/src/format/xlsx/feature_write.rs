@@ -88,6 +88,7 @@ mod chart_anchor;
 pub(crate) mod data_bars;
 pub(super) use chart_anchor::{chart_anchor, chart_bounds};
 mod drawing;
+pub(crate) use drawing::drawing_batch;
 mod equations;
 mod picture;
 pub(super) mod pivot;

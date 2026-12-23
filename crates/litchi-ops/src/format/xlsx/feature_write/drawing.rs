@@ -12,12 +12,12 @@ impl Xlsx {
         Ok(self.features_of(sheet, kind)?.len())
     }
 
-    pub(super) fn add_shape(
+    fn shape_spec(
         &self,
         parent: &Parent,
         props: &Props<'_>,
-        limits: &SemanticLimits,
-    ) -> Result<(Commit, Path<'static>)> {
+        count: Option<usize>,
+    ) -> Result<ShapeSpec> {
         let mut spec = ShapeSpec::new(
             Placement::TwoCell {
                 from: Marker::cell(1, 1),
@@ -157,10 +157,23 @@ impl Xlsx {
             Some(name) => name,
             None => format!(
                 "Shape {}",
-                self.drawing_count(parent.sheet, Kind::Shape)? + 1
+                match count {
+                    Some(count) => count,
+                    None => self.drawing_count(parent.sheet, Kind::Shape)?,
+                } + 1
             ),
         };
         let _: &Font = &spec.font;
+        Ok(spec)
+    }
+
+    pub(super) fn add_shape(
+        &self,
+        parent: &Parent,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<(Commit, Path<'static>)> {
+        let spec = self.shape_spec(parent, props, None)?;
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut edit = source
             .edit_drawings_with_options(part_edit_options(&source, limits.max_snapshot_bytes()))?;
@@ -191,9 +204,6 @@ impl Xlsx {
                 "a drawing node holds no element",
             ));
         };
-        let mut change = Change::default();
-        let mut geometry = Geometry::default();
-        let (mut flip_h, mut flip_v) = (None, None);
         let picture = feature.kind == Kind::Picture;
         let remaining = element
             .hyperlink
@@ -201,9 +211,6 @@ impl Xlsx {
             .filter(|_| picture)
             .and_then(|link| picture::without_unchanged_link(props, link));
         let props = remaining.as_ref().unwrap_or(props);
-        let mut format = PictureFormat::default();
-        // A new image for the picture.
-        let mut image = None;
         let style = if picture {
             appearance::take(
                 props,
@@ -245,83 +252,11 @@ impl Xlsx {
                 limits.max_snapshot_bytes(),
             );
         }
-        let admitted: Vec<(Option<PictureKey>, Option<ShapeKey>, &'static str, Arg)> = if picture {
-            picture::admit(Operation::Set, props)?
-                .into_iter()
-                .map(|(key, name, arg)| (Some(key), None, name, arg))
-                .collect()
-        } else {
-            admit(&features::SHAPE_TABLE, Operation::Set, props)?
-                .into_iter()
-                .map(|(key, name, arg)| (None, Some(key), name, arg))
-                .collect()
-        };
-        for (picture_key, shape_key, name, arg) in admitted {
-            let field = match (picture_key, shape_key) {
-                (Some(PictureKey::Name), _) | (_, Some(ShapeKey::Name)) => "name",
-                (Some(PictureKey::Alt), _) | (_, Some(ShapeKey::Alt)) => "alt",
-                (Some(PictureKey::X), _) | (_, Some(ShapeKey::X)) => "x",
-                (Some(PictureKey::Y), _) | (_, Some(ShapeKey::Y)) => "y",
-                (Some(PictureKey::Width), _) | (_, Some(ShapeKey::Width)) => "width",
-                (Some(PictureKey::Height), _) | (_, Some(ShapeKey::Height)) => "height",
-                (Some(PictureKey::Rotation), _) | (_, Some(ShapeKey::Rotation)) => "rotation",
-                (Some(PictureKey::Flip), _) | (_, Some(ShapeKey::Flip)) => "flip",
-                (Some(PictureKey::FlipH), _) | (_, Some(ShapeKey::FlipH)) => "flipH",
-                (Some(PictureKey::FlipV), _) | (_, Some(ShapeKey::FlipV)) => "flipV",
-                (Some(PictureKey::FlipBoth), _) | (_, Some(ShapeKey::FlipBoth)) => "flipBoth",
-                (Some(PictureKey::Src), _) => "src",
-                (Some(key), _) => {
-                    picture::picture_property(&mut format, key, name, &arg)?;
-                    continue;
-                },
-                _ => {
-                    return Err(
-                        error(Code::UnsupportedProperty, "the property is not settable")
-                            .with_property_wire(name),
-                    );
-                },
-            };
-            match field {
-                "name" => change.name = arg.text(),
-                "alt" => change.description = Some(arg.text()),
-                "x" => geometry.x = Some(measure(name, &arg)?),
-                "y" => geometry.y = Some(measure(name, &arg)?),
-                "width" => geometry.width = Some(measure(name, &arg)?),
-                "height" => geometry.height = Some(measure(name, &arg)?),
-                "rotation" => change.rotation = Some(arg.number(name)?),
-                "flip" => {
-                    let (h, v) = flip_value(name, &arg.text().unwrap_or_default())?;
-                    flip_h = Some(h);
-                    flip_v = Some(v);
-                },
-                "flipH" => flip_h = Some(arg.flag()),
-                "src" => {
-                    let src = arg.text().ok_or_else(|| {
-                        error(Code::InvalidValue, "src names an image file or a data URI")
-                            .with_property_wire("src")
-                    })?;
-                    let bytes = read_source(&src, limits.max_staged_bytes())?;
-                    let (content_type, extension) = classify(&bytes).ok_or_else(|| {
-                        error(
-                            Code::UnsupportedCapability,
-                            "the picture is not a PNG, JPEG, GIF, BMP or TIFF image",
-                        )
-                        .with_property_wire("src")
-                    })?;
-                    image = Some((bytes, content_type, extension));
-                },
-                "flipBoth" => {
-                    flip_h = Some(arg.flag());
-                    flip_v = Some(arg.flag());
-                },
-                _ => flip_v = Some(arg.flag()),
-            }
-        }
-        change.flip_h = flip_h;
-        change.flip_v = flip_v;
-        if !geometry.is_empty() {
-            change.placement = Some(geometry.placement(element.placement, [0, 0, 5, 5])?);
-        }
+        let Assignment {
+            change,
+            format,
+            image,
+        } = assignment(picture, element.placement, props, limits)?;
         let kind = if picture {
             ElementKind::Picture
         } else {
@@ -363,4 +298,226 @@ impl Xlsx {
             limits.max_snapshot_bytes(),
         )
     }
+}
+
+struct Assignment {
+    change: Change,
+    format: PictureFormat,
+    image: Option<(Vec<u8>, &'static str, &'static str)>,
+}
+
+fn assignment(
+    picture: bool,
+    placement: Option<Placement>,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<Assignment> {
+    let mut change = Change::default();
+    let mut geometry = Geometry::default();
+    let (mut flip_h, mut flip_v) = (None, None);
+    let mut format = PictureFormat::default();
+    // A new image for the picture.
+    let mut image = None;
+    let admitted: Vec<(Option<PictureKey>, Option<ShapeKey>, &'static str, Arg)> = if picture {
+        picture::admit(Operation::Set, props)?
+            .into_iter()
+            .map(|(key, name, arg)| (Some(key), None, name, arg))
+            .collect()
+    } else {
+        admit(&features::SHAPE_TABLE, Operation::Set, props)?
+            .into_iter()
+            .map(|(key, name, arg)| (None, Some(key), name, arg))
+            .collect()
+    };
+    for (picture_key, shape_key, name, arg) in admitted {
+        let field = match (picture_key, shape_key) {
+            (Some(PictureKey::Name), _) | (_, Some(ShapeKey::Name)) => "name",
+            (Some(PictureKey::Alt), _) | (_, Some(ShapeKey::Alt)) => "alt",
+            (Some(PictureKey::X), _) | (_, Some(ShapeKey::X)) => "x",
+            (Some(PictureKey::Y), _) | (_, Some(ShapeKey::Y)) => "y",
+            (Some(PictureKey::Width), _) | (_, Some(ShapeKey::Width)) => "width",
+            (Some(PictureKey::Height), _) | (_, Some(ShapeKey::Height)) => "height",
+            (Some(PictureKey::Rotation), _) | (_, Some(ShapeKey::Rotation)) => "rotation",
+            (Some(PictureKey::Flip), _) | (_, Some(ShapeKey::Flip)) => "flip",
+            (Some(PictureKey::FlipH), _) | (_, Some(ShapeKey::FlipH)) => "flipH",
+            (Some(PictureKey::FlipV), _) | (_, Some(ShapeKey::FlipV)) => "flipV",
+            (Some(PictureKey::FlipBoth), _) | (_, Some(ShapeKey::FlipBoth)) => "flipBoth",
+            (Some(PictureKey::Src), _) => "src",
+            (Some(key), _) => {
+                picture::picture_property(&mut format, key, name, &arg)?;
+                continue;
+            },
+            _ => {
+                return Err(
+                    error(Code::UnsupportedProperty, "the property is not settable")
+                        .with_property_wire(name),
+                );
+            },
+        };
+        match field {
+            "name" => change.name = arg.text(),
+            "alt" => change.description = Some(arg.text()),
+            "x" => geometry.x = Some(measure(name, &arg)?),
+            "y" => geometry.y = Some(measure(name, &arg)?),
+            "width" => geometry.width = Some(measure(name, &arg)?),
+            "height" => geometry.height = Some(measure(name, &arg)?),
+            "rotation" => change.rotation = Some(arg.number(name)?),
+            "flip" => {
+                let (h, v) = flip_value(name, &arg.text().unwrap_or_default())?;
+                flip_h = Some(h);
+                flip_v = Some(v);
+            },
+            "flipH" => flip_h = Some(arg.flag()),
+            "src" => {
+                let src = arg.text().ok_or_else(|| {
+                    error(Code::InvalidValue, "src names an image file or a data URI")
+                        .with_property_wire("src")
+                })?;
+                let bytes = read_source(&src, limits.max_staged_bytes())?;
+                let (content_type, extension) = classify(&bytes).ok_or_else(|| {
+                    error(
+                        Code::UnsupportedCapability,
+                        "the picture is not a PNG, JPEG, GIF, BMP or TIFF image",
+                    )
+                    .with_property_wire("src")
+                })?;
+                image = Some((bytes, content_type, extension));
+            },
+            "flipBoth" => {
+                flip_h = Some(arg.flag());
+                flip_v = Some(arg.flag());
+            },
+            _ => flip_v = Some(arg.flag()),
+        }
+    }
+    change.flip_h = flip_h;
+    change.flip_v = flip_v;
+    if !geometry.is_empty() {
+        change.placement = Some(geometry.placement(placement, [0, 0, 5, 5])?);
+    }
+    Ok(Assignment {
+        change,
+        format,
+        image,
+    })
+}
+
+// Only ordinal paths can reuse the anchor index. Selectors, effects,
+// click links and image replacement use the whole-drawing editor.
+pub(crate) fn drawing_batch(
+    file: &Xlsx,
+    items: &[crate::BatchItem<'_>],
+    limits: &SemanticLimits,
+) -> Option<super::super::BatchWrite> {
+    use super::{Nav, NodePlacement, Predicate};
+    use crate::batch::BatchOp;
+    let budget = limits.max_snapshot_bytes();
+    let source = file.editor_for_write_with_snapshot_limit(budget).ok()?;
+    let mut edit = None;
+    let mut sheet = None;
+    let mut outcomes = Vec::with_capacity(items.len());
+    let mut image_bytes = 0usize;
+    for item in items {
+        let op = BatchOp::try_from(item).ok()?;
+        let (parent_path, name, index) = match &op {
+            BatchOp::Add { parent, node }
+                if matches!(node.placement(), None | Some(NodePlacement::End)) =>
+            {
+                (parent.reborrow(), node.kind_name(), 0)
+            },
+            BatchOp::Set { target, .. } | BatchOp::Remove { target } => {
+                let path = target.path()?;
+                crate::path::arg::validate(path).ok()?;
+                let [parent, step] = path.path().steps() else {
+                    return None;
+                };
+                let [Predicate::Index(index)] = step.predicates() else {
+                    return None;
+                };
+                if !path.is_absolute() {
+                    return None;
+                }
+                (
+                    Path::from_steps([parent.clone()]).into(),
+                    step.name(),
+                    index.get(),
+                )
+            },
+            _ => return None,
+        };
+        let parent =
+            super::parent(&crate::path::resolve::get(&Nav::new(file), &parent_path).ok()?).ok()?;
+        if parent.reference.is_some()
+            || sheet
+                .replace(parent.sheet)
+                .is_some_and(|s| s != parent.sheet)
+        {
+            return None;
+        }
+        if edit.is_none() {
+            edit = Some(
+                source
+                    .edit_drawings_with_options(part_edit_options(&source, budget))
+                    .ok()?
+                    .batch(parent.sheet)
+                    .ok()?,
+            );
+        }
+        let run = edit.as_mut()?;
+        let picture = name.eq_ignore_ascii_case("picture");
+        let kind = if picture {
+            ElementKind::Picture
+        } else if name.eq_ignore_ascii_case("shape") {
+            ElementKind::Shape
+        } else {
+            return None;
+        };
+        outcomes.push(match op {
+            BatchOp::Add { node, .. } => {
+                let count = Some(run.count(kind));
+                let (tag, index) = if picture {
+                    let (spec, format) = file
+                        .picture_spec(&parent, node.props(), limits, count)
+                        .ok()?;
+                    image_bytes = image_bytes.checked_add(spec.image.len())?;
+                    if image_bytes > budget {
+                        return None;
+                    }
+                    let index = run.add_picture(&spec).ok()?;
+                    if format != PictureFormat::default() {
+                        run.set(kind, index, &Change::default(), &format).ok()?;
+                    }
+                    ("picture", index)
+                } else {
+                    let spec = file.shape_spec(&parent, node.props(), count).ok()?;
+                    ("shape", run.add_shape(&spec).ok()?)
+                };
+                (
+                    true,
+                    Some(Box::new(feature_path(parent.sheet, tag, Some(index)))),
+                )
+            },
+            BatchOp::Set { props, .. } => {
+                let Assignment {
+                    change,
+                    format,
+                    image: None,
+                } = assignment(picture, run.placement(kind, index), &props, limits).ok()?
+                else {
+                    return None;
+                };
+                (run.set(kind, index, &change, &format).ok()?, None)
+            },
+            BatchOp::Remove { .. } => {
+                run.remove(kind, index).ok()?;
+                (true, None)
+            },
+            _ => return None,
+        });
+    }
+    let (target, changed, charge) = super::split(edit?.commit().ok()?);
+    let commit = file
+        .publish_with_limit(source, target, changed, charge, budget)
+        .ok()?;
+    Some((commit, outcomes, Vec::new()))
 }

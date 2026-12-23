@@ -52,9 +52,11 @@ family!("drawing");
 
 type PlotUpdate<'a> = dyn Fn(&[u8]) -> Result<Option<Vec<u8>>> + 'a;
 
+mod batch;
 #[cfg(feature = "equation")]
 mod equation;
 mod picture;
+pub use batch::Batch;
 
 pub use litchi_drawingml::line::PresetDash;
 pub use litchi_drawingml::text::Underline;

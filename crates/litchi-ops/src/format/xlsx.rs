@@ -69,7 +69,7 @@ pub(crate) use dimension_write::row_batch;
 pub(crate) type Outcomes = Vec<(bool, Option<Box<crate::path::Path<'static>>>)>;
 pub(crate) type BatchWrite = (write::Commit, Outcomes, Vec<usize>);
 mod feature_write;
-pub(crate) use feature_write::data_bars;
+pub(crate) use feature_write::{data_bars, drawing_batch};
 mod features;
 mod header;
 mod layout;

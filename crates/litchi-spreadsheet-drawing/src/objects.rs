@@ -558,6 +558,12 @@ pub struct Element<C> {
 }
 
 impl<C> Element<C> {
+    /// Byte range of this object's complete anchor in the original drawing XML.
+    #[must_use]
+    pub fn anchor_span(&self) -> Range<usize> {
+        self.span.clone()
+    }
+
     fn new(kind: ElementKind, span: Range<usize>) -> Self {
         Self {
             kind,

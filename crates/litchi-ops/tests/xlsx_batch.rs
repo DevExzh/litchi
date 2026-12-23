@@ -2,9 +2,9 @@
 #![cfg(feature = "xlsx")]
 
 use litchi_core::FileFormat;
-use litchi_ops::batch::Options;
+use litchi_ops::batch::{Options, Unsupported};
 use litchi_ops::transaction::SemanticLimits;
-use litchi_ops::{BatchItem, EditOptions, File, ItemResult, Key, Props, create, props};
+use litchi_ops::{BatchItem, BatchMode, EditOptions, File, ItemResult, Key, Props, create, props};
 
 fn set(path: String, props: impl litchi_ops::IntoProps<'static>) -> BatchItem<'static> {
     let mut item = BatchItem::new("set");
@@ -72,4 +72,101 @@ fn mixed_rows_and_values_share_one_worksheet_history() {
     let replay = file.batch_with(dump.items(), &options).unwrap();
     assert_eq!(replay.file().to_bytes().unwrap(), book.to_bytes().unwrap());
     compare(&book, &commands[..12], &options);
+}
+
+const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==";
+
+fn add(kind: &'static str) -> BatchItem<'static> {
+    let mut item = BatchItem::new("add");
+    item.kind = Some(kind.into());
+    item.parent = Some("/Sheet1".into());
+    if kind == "picture" {
+        item.props = Some(Props::new().with(Key::wire("src"), PNG));
+    }
+    item
+}
+
+#[test]
+fn drawing_indices_and_results_follow_the_single_command_order() {
+    let file = create(FileFormat::Xlsx).unwrap();
+    let mut seed = 1729u32;
+    let mut next = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        seed >> 8
+    };
+    let mut counts = [0; 2];
+    let mut items = Vec::new();
+    for _ in 0..48 {
+        let which = (next() % 2) as usize;
+        let kind = ["picture", "shape"][which];
+        let count = &mut counts[which];
+        let op = next() % 5;
+        if op == 0 || *count == 0 {
+            *count += 1;
+            items.push(add(kind));
+        } else {
+            let path = format!("/Sheet1/{kind}[{}]", 1 + next() % *count);
+            if op == 1 {
+                *count -= 1;
+                let mut remove = BatchItem::new("remove");
+                remove.path = Some(path.into());
+                items.push(remove);
+            } else {
+                items.push(set(path, props! {Key::wire("alt") => "logo & caption"}));
+            }
+        }
+    }
+    compare(&file, &items, &Options::new());
+    items.insert(
+        6,
+        set(
+            "/Sheet1/picture[90]".into(),
+            props! {Key::wire("alt") => "missing"},
+        ),
+    );
+    items.insert(
+        2,
+        set(
+            "/Sheet1/picture[1]".into(),
+            props! {Key::wire("unknown") => "skip", Key::wire("alt") => "x"},
+        ),
+    );
+    for policy in [Unsupported::Refuse, Unsupported::Warn] {
+        compare(
+            &file,
+            &items,
+            &Options::new()
+                .mode(BatchMode::BestEffort)
+                .unsupported(policy),
+        );
+    }
+}
+
+#[test]
+fn picture_run_charges_only_the_drawing_endpoints() {
+    let file = create(FileFormat::Xlsx).unwrap();
+    let limits = SemanticLimits::builder()
+        .max_snapshot_bytes(1024 * 1024)
+        .unwrap()
+        .build()
+        .unwrap();
+    let options = Options::new().edit_options(EditOptions::new().semantic_limits(limits));
+    let pics = file
+        .batch_with((0..64).map(|_| add("picture")), &options)
+        .unwrap()
+        .into_file();
+    let sets = (1..=64).map(|i| {
+        set(
+            format!("/Sheet1/picture[{i}]"),
+            props! {Key::wire("alt") => format!("new {i}")},
+        )
+    });
+    let after = pics.batch_with(sets, &options).unwrap();
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some("/Sheet1/picture[1]".into());
+    let end = after
+        .file()
+        .batch_with(std::iter::repeat_n(remove, 64), &options)
+        .unwrap();
+    assert!(end.file().get("/Sheet1/picture[1]").is_err());
 }
