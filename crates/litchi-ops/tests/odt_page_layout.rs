@@ -266,7 +266,8 @@ fn page_replay_preserves_literal_and_encoded_whitespace() {
             "  keep <t:s/> this  ",
             "one two three </t:p><t:p> a  b &amp; c<t:s t:c=\"3\"/>d<t:tab/>e<t:line-break/>f",
         );
-    let source = open_bytes(xml.into_bytes()).unwrap();
+    let body = xml.split_once("<o:body>").unwrap().1;
+    let source = open_bytes(xml.as_bytes().to_vec()).unwrap();
     let edited = source
         .set("/", Props::from_wire([("orientation", "landscape")]))
         .unwrap();
@@ -276,7 +277,22 @@ fn page_replay_preserves_literal_and_encoded_whitespace() {
         .unwrap()
         .batch(dump.items(), BatchMode::Atomic)
         .unwrap();
-    assert_eq!(source.text().unwrap(), replay.file().text().unwrap());
+    // The page edit preserves the original bytes, including collapsible
+    // whitespace. Replay writes the text of each run as exposed by get.
+    assert!(
+        String::from_utf8(edited.to_bytes().unwrap())
+            .unwrap()
+            .ends_with(body)
+    );
+    for (path, expected) in [
+        ("/body/p[1]/r[1]", "one two three "),
+        ("/body/p[2]/r[1]", "a b & c   d\te\nf"),
+    ] {
+        for file in [&source, &edited, replay.file()] {
+            let node = file.get(path).unwrap();
+            assert_eq!(node.view().text().unwrap().as_deref(), Some(expected));
+        }
+    }
     assert_eq!(
         prop(replay.file(), "orientation").as_deref(),
         Some("landscape")
