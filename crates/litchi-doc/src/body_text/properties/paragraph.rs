@@ -373,7 +373,7 @@ impl Edit {
             )
             .map_err(Error::Invalid)
         };
-        let direct = papx_body_without(body, &[])?;
+        let mut direct = papx_body_without(body, &[])?;
         // A direct style selector can already supply the requested style.
         // Keep that representation, including its original header.
         let current = resolve(original_style, &direct)?;
@@ -529,8 +529,9 @@ impl Edit {
                 remove.extend_from_slice(value.opcodes());
             }
         }
-        let after = if !remove.is_empty() || style != original_style {
-            let mut layout = papx_body_without(body, &remove)?;
+        let repair = decoration::reconcile(&mut direct, &modifiers, values, properties);
+        let after = if repair || !remove.is_empty() || style != original_style {
+            let mut layout = papx_body_without(&direct, &remove)?;
             if !properties.bi_directional
                 && !values.contains(&ParagraphValue::Flag(ParagraphFlag::RightToLeft, true))
                 && !properties.mirror_indents

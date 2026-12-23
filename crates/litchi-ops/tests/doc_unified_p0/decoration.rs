@@ -431,3 +431,48 @@ fn invalid_decoration_names_the_authored_property_and_reason() {
         }
     }
 }
+
+#[test]
+fn equal_rgb_repairs_only_the_requested_stale_word_97_fallback() {
+    let doc = litchi_ops::create(litchi_core::FileFormat::Doc).unwrap();
+    let path = "/body/p[1]";
+    let border = Props::from_wire([("pbdr.top", "double;8;FF0000;2")]);
+    let shade = Props::from_wire([("shd", "pct25;00FF00;0000FF")]);
+    let mut bytes = doc
+        .set(path, border.clone())
+        .unwrap()
+        .set(path, shade.clone())
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    let old_border = [0x24, 0x64, 8, 3, 6, 2, 0x4e, 0xc6, 8];
+    let old_shade = [0x2d, 0x44, 0x82, 0x14, 0x4d, 0xc6, 10];
+    let at = |record: &[u8]| {
+        bytes
+            .windows(record.len())
+            .rposition(|w| w == record)
+            .unwrap()
+    };
+    let (edge, fill) = (at(&old_border), at(&old_shade));
+    // Change only the palette border type and the palette shading pattern.
+    bytes[edge + 3] = 1;
+    bytes[fill + 3] = 0x18;
+    let file = super::open_bytes(bytes.clone()).unwrap();
+    assert_eq!(
+        prop(&file, path, "pbdr.top").as_deref(),
+        Some("double;8;FF0000;2")
+    );
+    assert_eq!(
+        prop(&file, path, "shd").as_deref(),
+        Some("pct25;00FF00;0000FF")
+    );
+    let once = reopen(&file.set(path, border.clone()).unwrap());
+    let b = once.to_bytes().unwrap();
+    assert!(b.windows(old_border.len()).any(|w| w == old_border));
+    assert!(!b.windows(old_shade.len()).any(|w| w == old_shade));
+    assert_eq!(once.set(path, border).unwrap().to_bytes().unwrap(), b);
+    let twice = reopen(&once.set(path, shade.clone()).unwrap());
+    let b = twice.to_bytes().unwrap();
+    assert!(b.windows(old_shade.len()).any(|w| w == old_shade));
+    assert_eq!(twice.set(path, shade).unwrap().to_bytes().unwrap(), b);
+}
