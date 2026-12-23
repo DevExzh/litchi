@@ -121,9 +121,8 @@ fn descendants(spans: &[Span], parent: usize) -> impl Iterator<Item = (usize, &S
         .take_while(move |(_, s)| s.start < spans[parent].end)
 }
 
-fn paragraphs(spans: &[Span], cell: usize) -> impl Iterator<Item = usize> {
-    descendants(spans, cell)
-        .filter_map(move |(i, s)| (s.parent == Some(cell) && is_element(s, TEXT, "p")).then_some(i))
+fn paragraphs(spans: &[Span], cell: usize) -> std::vec::IntoIter<usize> {
+    super::drawing::direct(spans, cell, TEXT, "p").into_iter()
 }
 
 fn parse(
@@ -153,9 +152,8 @@ fn parse(
             }
             Ok(())
         };
-        for (i, s) in descendants(spans, p)
-            .filter(|(_, s)| s.parent == Some(p) && is_element(s, TEXT, "span"))
-        {
+        for i in super::drawing::direct(spans, p, TEXT, "span") {
+            let s = &spans[i];
             plain(start..s.start, &mut runs, &mut budget)?;
             let name = attribute(xml, s, b"text:style-name")?;
             runs.push(Run {

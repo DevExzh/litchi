@@ -2,13 +2,13 @@
 
 use super::super::{
     Group, MAX_COLUMNS, MAX_ROWS, Splice, after_rows, bind, cell_runs, drawing, escape_xml,
-    row_markup, row_runs, run_markup, select_sheet, set_attr, splice_sheet, tag_parts,
+    row_markup, row_runs, run_markup, select_sheet, set_attr, splice_sheet,
 };
 use super::{Change, Result, Run, Span, Styles, TEXT, attribute, paragraphs, parse, scan};
 use crate::advanced::{OFFICE, TABLE, invalid, resolved_attribute, start_qname};
 use crate::worksheet::validation::{MAX_TEXT_BYTES, validate_text};
 
-#[inline(never)]
+#[cold]
 pub(crate) fn edit(
     source: &[u8],
     xml: &str,
@@ -99,17 +99,14 @@ pub(crate) fn edit(
                 }
             } else if let Some(p) = paragraphs(&spans, c.span).last().map(|i| &spans[i]) {
                 if p.end == p.tag_end {
-                    replacement = format!(
-                        "{}>{replacement}</{}>",
-                        &xml[p.start..p.tag_end - 2],
-                        start_qname(xml, p)?
-                    );
+                    replacement =
+                        format!("{}>{replacement}</text:p>", &xml[p.start..p.tag_end - 2]);
                     p.start..p.end
                 } else {
                     p.close_start..p.close_start
                 }
             } else {
-                replacement = bind(format!("<text:p>{replacement}</text:p>"), xml, "text", TEXT);
+                replacement = paragraph(xml, &replacement);
                 s.close_start..s.close_start
             };
             replace_child(xml, s, tag, range, &replacement)?
@@ -139,7 +136,7 @@ pub(crate) fn edit(
         } else {
             String::new()
         };
-        let p = bind(format!("<text:p>{markup}</text:p>"), xml, "text", TEXT);
+        let p = paragraph(xml, &markup);
         (
             at..at,
             format!("{gap}<table:table-cell office:value-type=\"string\">{p}</table:table-cell>"),
@@ -189,6 +186,11 @@ pub(crate) fn edit(
     Ok((splice_sheet(source, edits, limit)?, index))
 }
 
+#[inline(never)]
+fn paragraph(xml: &str, text: &str) -> String {
+    bind(format!("<text:p>{text}</text:p>"), xml, "text", TEXT)
+}
+
 // Both a row and a cell can be self-closing before its first child is added.
 #[inline(never)]
 fn replace_child(
@@ -211,13 +213,14 @@ fn replace_child(
 #[cold]
 fn clear(xml: &str, spans: &[Span], cell: usize) -> Result<(String, String)> {
     let s = &spans[cell];
-    let (name, mut attrs, empty) = tag_parts(&xml[s.start..s.tag_end])?;
-    attrs.retain(|(key, _)| {
-        !matches!(
-            key.as_str(),
-            "office:value-type" | "calcext:value-type" | "table:style-name"
-        )
-    });
+    let mut tag = xml[s.start..s.tag_end].to_owned();
+    for key in [
+        "office:value-type",
+        "calcext:value-type",
+        "table:style-name",
+    ] {
+        tag = set_attr(&tag, key, None)?;
+    }
     let mut body = String::new();
     let mut start = s.tag_end;
     for p in paragraphs(spans, cell) {
@@ -225,7 +228,7 @@ fn clear(xml: &str, spans: &[Span], cell: usize) -> Result<(String, String)> {
         start = spans[p].end;
     }
     body.push_str(&xml[start..s.end]);
-    Ok((super::super::render_tag(&name, &attrs, empty), body))
+    Ok((tag, body))
 }
 
 fn inline(
@@ -243,18 +246,11 @@ fn inline(
         .transpose()?
         .flatten();
     let style = styles.derive(xml, spans, name.as_deref(), &change.properties, edits)?;
-    let mut tag = span.map_or("<text:span>", |s| &xml[s.start..s.tag_end]);
-    let qname = if let Some(span) = span {
-        start_qname(xml, span)?
-    } else {
-        "text:span"
-    };
-    let opened;
-    if let Some(t) = tag.strip_suffix("/>") {
-        opened = format!("{t}>");
-        tag = &opened;
+    let raw_tag = span.map_or("<text:span>", |s| &xml[s.start..s.tag_end]);
+    let mut tag = set_attr(raw_tag, "text:style-name", style.as_deref())?;
+    if tag.ends_with("/>") {
+        tag.remove(tag.len() - 2);
     }
-    let mut tag = set_attr(tag, "text:style-name", style.as_deref())?;
     if span.is_none() {
         tag = bind(tag, xml, "text", TEXT)
     }
@@ -275,5 +271,7 @@ fn inline(
     if change.insert && text.as_deref().is_none_or(str::is_empty) {
         return invalid("a new ODS run needs text");
     }
-    Ok(format!("{tag}{}</{qname}>", text.as_deref().unwrap_or(raw)))
+    tag.push_str(text.as_deref().unwrap_or(raw));
+    tag.push_str("</text:span>");
+    Ok(tag)
 }

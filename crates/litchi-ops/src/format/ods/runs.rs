@@ -167,6 +167,7 @@ fn unchanged(run: &Run, key: K, i: usize, new: &Scalar<'_>, replaces_text: bool)
     true
 }
 
+#[cold]
 fn admit(props: &Props<'_>, current: Option<&Run>) -> Result<Change> {
     let mut seen = [false; 10];
     let mut change = Change::default();
