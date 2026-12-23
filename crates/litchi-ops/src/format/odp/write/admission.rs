@@ -216,9 +216,10 @@ pub(super) fn admit(
                                 node.file().automatic_styles()?,
                                 object,
                             );
-                            if !writable
-                                || key == litchi_odf_common::drawing::GraphicAttribute::ImageOpacity
-                            {
+                            use litchi_odf_common::drawing::GraphicAttribute::{
+                                Fill, ImageOpacity,
+                            };
+                            if !writable || matches!(key, Fill | ImageOpacity) {
                                 values.reads_style = true;
                                 if agrees(&mut current, node, index, value)? {
                                     values.graphic.truncate(before);

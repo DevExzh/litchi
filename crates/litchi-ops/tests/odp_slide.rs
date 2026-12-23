@@ -442,3 +442,26 @@ fn picture_alt_can_supply_its_own_svg_namespace() {
         assert!(again.to_bytes().unwrap() == saved.to_bytes().unwrap());
     }
 }
+
+#[test]
+fn setting_the_projected_fill_keeps_the_original_colour_spelling() {
+    let path = "/slide[1]/shape[1]";
+    for mode in [r#"d:fill="solid""#, ""] {
+        let xml = FLAT.replace(r#"p:class="title""#,r#"d:style-name="G""#)
+            .replace("</office:automatic-styles>",&format!(r##"<style:style style:name="G" style:family="graphic"><style:graphic-properties {mode} d:fill-color="#ffffff"/></style:style></office:automatic-styles>"##));
+        for file in presentations(&xml) {
+            check(&file, path, "fill", "#FFFFFF");
+            let same = file
+                .set(path, props! {Key::wire("fill")=>"#FFFFFF"})
+                .unwrap();
+            assert!(same.to_bytes().unwrap() == file.to_bytes().unwrap());
+            let result = file
+                .edit(|tx| {
+                    tx.set(path, props! {Key::wire("fill")=>"0000FF"})?;
+                    tx.set(path, props! {Key::wire("fill")=>"#FFFFFF"})
+                })
+                .unwrap();
+            check(result.file(), path, "fill", "#FFFFFF");
+        }
+    }
+}
