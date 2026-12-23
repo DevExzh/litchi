@@ -6,8 +6,6 @@
 
 #[path = "xlsb_features/cell.rs"]
 mod cell;
-#[path = "xlsb_features/format_runs.rs"]
-mod format_runs;
 
 use litchi_core::FileFormat;
 use litchi_ops::transaction::SemanticLimits;
