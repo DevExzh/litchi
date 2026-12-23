@@ -1,5 +1,5 @@
 //! Replay direct Word table formatting after each row has its final cell count.
-use super::{Code, Error, Node, Out, Props, Result};
+use super::{BatchItem, Code, Error, Node, Out, Props, Result};
 use crate::Key;
 use std::fmt::Write as _;
 
@@ -28,7 +28,7 @@ impl Omitted {
             ),
             (
                 self.budget,
-                "row or cell edit",
+                "table, row or cell edit",
                 "to fit the replay history limit",
             ),
         ] {
@@ -55,11 +55,30 @@ impl Omitted {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Extra {
+    Item,
+    Cell,
+    Table,
+}
+
+impl Extra {
+    fn includes(self, key: &str) -> bool {
+        match self {
+            Self::Item => true,
+            Self::Cell => matches!(key, "width" | "cnfStyle" | "vmerge" | "hmerge"),
+            Self::Table => matches!(key, "colWidths" | "tblLook" | "direction"),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Tables {
-    extra: Vec<(usize, usize, bool)>,
+    extra: Vec<(usize, usize, Extra)>,
+    counted: usize,
+    text: usize,
     cells: usize,
-    bytes: Option<usize>,
+    remaining_xml: Option<usize>,
     omitted: Vec<Omitted>,
     rows: bool,
     merges: bool,
@@ -68,33 +87,30 @@ pub(super) struct Tables {
 
 impl Tables {
     pub(super) fn finish(out: &mut Out) {
-        let tables = std::mem::take(&mut out.docx_tables);
-        let mut omitted = tables.omitted;
-        if !tables.extra.is_empty() && Self::exceeds(out, tables.cells) {
+        let mut tables = std::mem::take(&mut out.docx_tables);
+        if !tables.extra.is_empty() && tables.exceeds(&out.items, 0, 0) {
             let mut extra = tables.extra.iter().copied().peekable();
             let mut index = 0;
             out.items.retain_mut(|item| {
                 let drop = extra.next_if(|(i, ..)| *i == index);
                 index += 1;
-                let Some((_, table, standalone)) = drop else {
+                let Some((_, table, what)) = drop else {
                     return true;
                 };
-                omitted[table].budget += 1;
-                if standalone {
+                tables.omitted[table].budget += 1;
+                if matches!(what, Extra::Item) {
                     return false;
                 }
                 if let Some(props) = item.props.as_mut() {
                     *props = std::mem::take(props)
                         .into_iter()
-                        .filter(|(k, _)| {
-                            !matches!(k.as_str(), "vmerge" | "hmerge" | "cnfStyle" | "width")
-                        })
+                        .filter(|(k, _)| !what.includes(k.as_str()))
                         .collect();
                 }
                 true
             });
         }
-        for entry in omitted {
+        for entry in tables.omitted {
             entry.report(out);
         }
     }
@@ -102,21 +118,26 @@ impl Tables {
     // Every additional cell edit keeps two complete XML snapshots. Reserve
     // room for generated paragraphs, table markup and XML escaping. If the
     // edit budget is tight, keep all of the original content operations.
-    fn exceeds(out: &Out, cells: usize) -> bool {
+    fn exceeds(&mut self, items: &[BatchItem<'_>], pending: usize, xml: usize) -> bool {
+        // Count text only once, even with many small tables. Use the source
+        // XML to reserve space for text not yet emitted by the table walk.
+        for item in &items[self.counted..] {
+            if let Some(props) = &item.props {
+                for (_, v) in props.iter() {
+                    if let Some(t) = v.as_text() {
+                        self.text = self.text.saturating_add(t.len());
+                    }
+                }
+            }
+        }
+        self.counted = items.len();
         let limits = crate::transaction::SemanticLimits::default();
-        let count = out.items.len();
-        let text: usize = out
-            .items
-            .iter()
-            .filter_map(|i| i.props.as_ref())
-            .flat_map(|p| p.iter())
-            .filter_map(|(_, v)| v.as_text())
-            .map(str::len)
-            .sum();
+        let count = items.len().saturating_add(pending);
         let bytes = 8192usize
-            .saturating_add(cells.saturating_mul(128))
+            .saturating_add(self.cells.saturating_mul(128))
             .saturating_add(count.saturating_mul(256))
-            .saturating_add(text.saturating_mul(6));
+            .saturating_add(self.text.saturating_mul(6))
+            .saturating_add(xml);
         count > limits.max_operations() || bytes > limits.max_snapshot_bytes() / count / 2
     }
 
@@ -133,19 +154,24 @@ impl Tables {
             table: index,
             ..Default::default()
         });
-        state.cells = state.cells.saturating_add(rows.saturating_mul(cols));
-        // Each additional edit can retain both XML snapshots. Account for
-        // all tables up front so a sequence of small tables has one budget.
-        let bytes = *state.bytes.get_or_insert_with(|| table.dump_table_bytes());
-        let limits = crate::transaction::SemanticLimits::default();
-        let edits = out.items.len().saturating_add(state.cells.max(bytes / 128));
-        let estimate = bytes.max(state.cells.saturating_mul(128));
-        state.skip =
-            edits >= limits.max_operations() || estimate > limits.max_snapshot_bytes() / 2 / edits;
+        let cells = rows.saturating_mul(cols);
+        state.cells = state.cells.saturating_add(cells);
+        // Reserve the add, one content edit per cell and a formatting edit
+        // per row. For a sequence of small tables, also estimate remaining
+        // edits from the indexed XML (about 96 bytes per populated cell).
+        let remaining = *state
+            .remaining_xml
+            .get_or_insert_with(|| table.dump_table_bytes());
+        let pending = 1usize
+            .saturating_add(cells)
+            .saturating_add(rows)
+            .max(remaining / 96);
+        state.skip = state.skip || state.exceeds(&out.items, pending, remaining);
         state.rows = false;
         state.merges = false;
         if let Some(block) = table.block()? {
             let xml = block.xml_bytes();
+            state.remaining_xml = Some(remaining.saturating_sub(xml.len()));
             state.rows = memchr::memmem::find(xml, b"trPr").is_some();
             if !state.skip
                 && (memchr::memmem::find(xml, b"vMerge").is_some()
@@ -156,23 +182,41 @@ impl Tables {
                     .is_some_and(|t| t.has_regular_merges().unwrap_or(false));
             }
         }
+        // New values on the table add enlarge every retained snapshot even
+        // if the dump needs no separate row or cell formatting commands.
+        let widths = Self::widths(table, cols)?;
+        if widths.iter().any(|&n| n != (9360 / cols).max(1) as u32)
+            || add.iter().any(|(k, _)| Extra::Table.includes(k.as_str()))
+        {
+            state
+                .extra
+                .push((out.items.len(), state.omitted.len() - 1, Extra::Table));
+        }
+        if !widths.is_empty() {
+            let mut value = String::new();
+            for n in &widths {
+                if !value.is_empty() {
+                    value.push(',');
+                }
+                let _ = write!(value, "{n}");
+            }
+            add.push(Key::wire("colWidths"), value);
+        }
+        Ok(widths)
+    }
+
+    fn widths(table: &crate::format::docx::Node<'_>, cols: usize) -> Result<Vec<u32>> {
         let grid = table.dump_grid()?;
         if grid.len() != cols {
             return Ok(Vec::new());
         }
         let mut widths = Vec::with_capacity(cols);
-        let mut value = String::new();
         for w in grid {
             let Some(n @ 1..) = w else {
                 return Ok(Vec::new());
             };
-            if !value.is_empty() {
-                value.push(',');
-            }
-            let _ = write!(value, "{n}");
             widths.push(n);
         }
-        add.push(Key::wire("colWidths"), value);
         Ok(widths)
     }
 
@@ -180,13 +224,12 @@ impl Tables {
         if props.is_empty() {
             return;
         }
-        let optional = |k: &str| matches!(k, "width" | "cnfStyle" | "vmerge" | "hmerge");
-        if row || props.iter().any(|(k, _)| optional(k.as_str())) {
-            let standalone = row || props.iter().all(|(k, _)| optional(k.as_str()));
+        if row || props.iter().any(|(k, _)| Extra::Cell.includes(k.as_str())) {
+            let standalone = row || props.iter().all(|(k, _)| Extra::Cell.includes(k.as_str()));
             out.docx_tables.extra.push((
                 out.items.len(),
                 out.docx_tables.omitted.len() - 1,
-                standalone,
+                if standalone { Extra::Item } else { Extra::Cell },
             ));
         }
         out.set(path, props);
@@ -312,4 +355,33 @@ pub(super) fn skipped_pictures(blocks: &litchi_docx::Blocks) -> bool {
             }
         }
     })
+}
+
+#[test]
+fn table_dump_budget_precedes_merge_validation_and_item_collection() {
+    use litchi_core::FileFormat;
+
+    // These adjacent sizes straddle the preflight cost of two populated
+    // columns. Inspect the walk before finish can discard any items.
+    for (rows, skip) in [(186, false), (187, true)] {
+        let table =
+            crate::NewNode::wire("table").prop(Key::wire("data"), vec!["a,b"; rows].join(";"));
+        let file = crate::create(FileFormat::Docx)
+            .unwrap()
+            .add("/body", table)
+            .unwrap()
+            .file
+            .set(
+                "/body/tbl[1]/tr[1]/tc[1]",
+                Props::from_wire([("vmerge", "restart")]),
+            )
+            .unwrap();
+        let mut out = Out::new(FileFormat::Docx);
+        out.items.push(super::meta());
+        super::document(&mut out, &file.root().unwrap(), FileFormat::Docx).unwrap();
+        assert_eq!(out.docx_tables.skip, skip, "{rows} rows");
+        assert_eq!(out.docx_tables.merges, !skip);
+        assert_eq!(out.docx_tables.extra.len(), usize::from(!skip));
+        assert_eq!(out.items.len(), 2 + 2 * rows + usize::from(!skip));
+    }
 }

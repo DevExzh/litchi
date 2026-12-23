@@ -625,7 +625,7 @@ fn dense_tables_omit_extra_edits_before_collecting_rows_and_merges() {
     assert_eq!(
         dump.warnings()
             .iter()
-            .filter(|e| e.message().contains("3000 row or cell edits"))
+            .filter(|e| e.message().contains("3000 table, row or cell edits"))
             .count(),
         1
     );
@@ -663,4 +663,75 @@ fn strict_table_borders_use_leading_and_trailing_edges() {
         "{result}"
     );
     assert!(!result.contains("<w:left ") && !result.contains("<w:right "));
+}
+
+#[test]
+fn wide_columns_alone_can_push_a_table_over_the_replay_history_limit() {
+    let cell = r#"<w:tc><w:tcPr><w:tcW w:w="12345" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc>"#;
+    let row = format!("<w:tr>{cell}{cell}</w:tr>");
+    let grid = r#"<w:gridCol w:w="12345"/>"#;
+    for (n, settings) in [
+        (567, ""),
+        (
+            568,
+            r#"<w:bidiVisual/><w:jc w:val="center"/><w:tblLook w:val="04A0"/>"#,
+        ),
+        (569, ""),
+    ] {
+        let table = format!(
+            "<w:tbl><w:tblPr>{settings}</w:tblPr><w:tblGrid>{grid}{grid}</w:tblGrid>{}</w:tbl>",
+            row.repeat(n)
+        );
+        let file =
+            litchi_ops::open_bytes(bytes_with_xml(&XML.replace("<w:sectPr/>", &table))).unwrap();
+        let dump = file.dump().unwrap();
+        let items = dump.items();
+        let add = items
+            .iter()
+            .find(|i| i.kind.as_deref() == Some("table"))
+            .unwrap()
+            .props
+            .as_ref()
+            .unwrap();
+        for key in ["colWidths", "tblLook", "direction"] {
+            assert!(add.get(Key::wire(key)).is_none());
+        }
+        if !settings.is_empty() {
+            assert_eq!(
+                add.get(Key::wire("align")).and_then(|v| v.as_text()),
+                Some("center")
+            );
+        }
+        assert_eq!(
+            items
+                .iter()
+                .filter(|i| i
+                    .props
+                    .as_ref()
+                    .is_some_and(|p| p.get(Key::wire("valign")).is_some()))
+                .count(),
+            n * 2
+        );
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .filter(|e| e.message().contains("replay history"))
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn clearing_an_absent_merge_in_a_spanned_table_preserves_all_bytes() {
+    let table = r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p/></w:tc></w:tr><w:tr><w:tc><w:p/></w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl>"#;
+    let file = litchi_ops::open_bytes(bytes_with_xml(&XML.replace("<w:sectPr/>", table))).unwrap();
+    let before = file.to_bytes().unwrap();
+    for row in [1, 2] {
+        let path = format!("{TABLE_PATH}/tr[{row}]/tc[1]");
+        let cleared = file
+            .set(path.as_str(), props! {Key::wire("vmerge")=>"none"})
+            .unwrap();
+        assert_eq!(cleared.to_bytes().unwrap(), before);
+    }
 }
