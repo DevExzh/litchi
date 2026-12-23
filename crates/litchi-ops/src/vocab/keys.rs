@@ -369,6 +369,9 @@ pub const CITATION: PropKey<Text> = PropKey::new("citation");
 /// `clear` (bool): cell, range in ods, xls, xlsb, xlsx.
 pub const CLEAR: PropKey<bool> = PropKey::new("clear");
 
+/// `cnfStyle` (string): cell, row in docx.
+pub const CNF_STYLE: PropKey<Text> = PropKey::new("cnfStyle");
+
 /// `colBandSize` (int): table in docx.
 pub const COL_BAND_SIZE: PropKey<i64> = PropKey::new("colBandSize");
 
@@ -810,10 +813,10 @@ pub const GRADIENTS: PropKey<Text> = PropKey::new("gradients");
 /// `grandTotalCaption` (string): pivottable in xlsx.
 pub const GRAND_TOTAL_CAPTION: PropKey<Text> = PropKey::new("grandTotalCaption");
 
-/// `gridAfter` (string, read only): row in docx.
+/// `gridAfter` (string): row in docx.
 pub const GRID_AFTER: PropKey<Text> = PropKey::new("gridAfter");
 
-/// `gridBefore` (string, read only): row in docx.
+/// `gridBefore` (string): row in docx.
 pub const GRID_BEFORE: PropKey<Text> = PropKey::new("gridBefore");
 
 /// `gridlines` (bool | string): chart, sheet in docx, ods, ppt, pptx, xls, xlsx.
@@ -1311,7 +1314,7 @@ pub const OVERFLOW_PUNCT: PropKey<bool> = PropKey::new("overflowPunct");
 /// `overlap` (int): chart in docx, ods, ppt, pptx, xls, xlsx.
 pub const OVERLAP: PropKey<i64> = PropKey::new("overlap");
 
-/// `padding` (int | length): cell, table, tc in doc, odm, odp, odt, oth, ppt, pptx, rtf.
+/// `padding` (int | length): cell, table, tc in doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
 pub const PADDING: PropKey<Length> = PropKey::new("padding");
 
 /// `page` (int, read only): drawing in pages.
@@ -1890,7 +1893,7 @@ pub const TABS: PropKey<List> = PropKey::new("tabs");
 /// `tag` (string): element, sdt in docx, odf.
 pub const TAG: PropKey<Text> = PropKey::new("tag");
 
-/// `tblLook` (string, read only): table in docx.
+/// `tblLook` (string): table in docx.
 pub const TBL_LOOK: PropKey<Text> = PropKey::new("tblLook");
 
 /// `tcFitText` (bool): cell in doc, docx, rtf.
@@ -2028,10 +2031,10 @@ pub const VISIBLE: PropKey<bool> = PropKey::new("visible");
 /// `volatile` (bool, read only): namedrange in xls, xlsx.
 pub const VOLATILE: PropKey<bool> = PropKey::new("volatile");
 
-/// `wAfter` (string, read only): row in docx.
+/// `wAfter` (string): row in docx.
 pub const W_AFTER: PropKey<Text> = PropKey::new("wAfter");
 
-/// `wBefore` (string, read only): row in docx.
+/// `wBefore` (string): row in docx.
 pub const W_BEFORE: PropKey<Text> = PropKey::new("wBefore");
 
 /// `widowControl` (bool): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
@@ -2634,6 +2637,10 @@ pub mod cell {
     /// Declared by ods, xls, xlsb, xlsx.
     pub const CLEAR: PropKey<bool> = PropKey::new("clear");
 
+    /// `cnfStyle` (string), scoped to the `cell` element.
+    /// Declared by docx.
+    pub const CNF_STYLE: PropKey<Text> = PropKey::new("cnfStyle");
+
     /// `colspan` (int), scoped to the `cell` element.
     /// Declared by docx, odm, odt, oth.
     pub const COLSPAN: PropKey<i64> = PropKey::new("colspan");
@@ -2694,7 +2701,7 @@ pub mod cell {
     /// Declared by docx, odm, odt, oth.
     pub const HIGHLIGHT: PropKey<AnyValue> = PropKey::new("highlight");
 
-    /// `hmerge` (enum, read only), scoped to the `cell` element.
+    /// `hmerge` (enum), scoped to the `cell` element.
     /// Declared by doc, docx, rtf.
     pub const HMERGE: PropKey<tokens::cell::MergeState> = PropKey::new("hmerge");
 
@@ -2802,7 +2809,7 @@ pub mod cell {
     /// Declared by odm, odt, oth.
     pub const VALUE_TYPE: PropKey<Text> = PropKey::new("valueType");
 
-    /// `vmerge` (enum, read only), scoped to the `cell` element.
+    /// `vmerge` (enum), scoped to the `cell` element.
     /// Declared by doc, docx, rtf.
     pub const VMERGE: PropKey<tokens::cell::MergeState> = PropKey::new("vmerge");
 
@@ -8646,6 +8653,10 @@ pub mod row {
     /// Declared by odm, odt, oth.
     pub const CELLS: PropKey<i64> = PropKey::new("cells");
 
+    /// `cnfStyle` (string), scoped to the `row` element.
+    /// Declared by docx.
+    pub const CNF_STYLE: PropKey<Text> = PropKey::new("cnfStyle");
+
     /// `collapsed` (bool), scoped to the `row` element.
     /// Declared by xls, xlsb, xlsx.
     pub const COLLAPSED: PropKey<bool> = PropKey::new("collapsed");
@@ -8658,11 +8669,11 @@ pub mod row {
     /// Declared by xls, xlsb, xlsx.
     pub const CUSTOM_HEIGHT: PropKey<bool> = PropKey::new("customHeight");
 
-    /// `gridAfter` (string, read only), scoped to the `row` element.
+    /// `gridAfter` (string), scoped to the `row` element.
     /// Declared by docx.
     pub const GRID_AFTER: PropKey<Text> = PropKey::new("gridAfter");
 
-    /// `gridBefore` (string, read only), scoped to the `row` element.
+    /// `gridBefore` (string), scoped to the `row` element.
     /// Declared by docx.
     pub const GRID_BEFORE: PropKey<Text> = PropKey::new("gridBefore");
 
@@ -8694,11 +8705,11 @@ pub mod row {
     /// Declared by ods.
     pub const STYLE: PropKey<Text> = PropKey::new("style");
 
-    /// `wAfter` (string, read only), scoped to the `row` element.
+    /// `wAfter` (string), scoped to the `row` element.
     /// Declared by docx.
     pub const W_AFTER: PropKey<Text> = PropKey::new("wAfter");
 
-    /// `wBefore` (string, read only), scoped to the `row` element.
+    /// `wBefore` (string), scoped to the `row` element.
     /// Declared by docx.
     pub const W_BEFORE: PropKey<Text> = PropKey::new("wBefore");
 
@@ -11214,7 +11225,7 @@ pub mod table {
     /// Declared by docx.
     pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
 
-    /// `direction` (enum, read only), scoped to the `table` element.
+    /// `direction` (enum), scoped to the `table` element.
     /// Declared by docx.
     pub const DIRECTION: PropKey<tokens::table::Direction> = PropKey::new("direction");
 
@@ -11267,7 +11278,7 @@ pub mod table {
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `padding` (int | length), scoped to the `table` element.
-    /// Declared by doc, odm, odt, oth, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const PADDING: PropKey<Length> = PropKey::new("padding");
 
     /// `ref` (string), scoped to the `table` element.
@@ -11298,7 +11309,7 @@ pub mod table {
     /// Declared by doc, docx, odm, odp, odt, oth, pptx, xls, xlsb, xlsx.
     pub const STYLE: PropKey<Text> = PropKey::new("style");
 
-    /// `tblLook` (string, read only), scoped to the `table` element.
+    /// `tblLook` (string), scoped to the `table` element.
     /// Declared by docx.
     pub const TBL_LOOK: PropKey<Text> = PropKey::new("tblLook");
 
@@ -12506,6 +12517,9 @@ pub mod docx {
         /// `cols` in `docx`'s `table` element.
         /// Declared by the format-qualified schema domain.
         pub const COLS: PropKey<Text> = PropKey::new("cols");
+        /// `padding` in `docx`'s `table` element.
+        /// Declared by the format-qualified schema domain.
+        pub const PADDING: PropKey<i64> = PropKey::new("padding");
         /// `rows` in `docx`'s `table` element.
         /// Declared by the format-qualified schema domain.
         pub const ROWS: PropKey<Text> = PropKey::new("rows");
