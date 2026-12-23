@@ -2270,6 +2270,7 @@ impl Parser<'_> {
             ControlWord::Kerning(n) => {
                 state.formatting.character_positioning.set_kerning(*n)?;
                 state.formatting.kerning = *n;
+                state.formatting.kerning_disabled = *n == 0;
             },
             ControlWord::Highlight(c) => {
                 if let Ok(index) = ColorRef::try_from(*c) {

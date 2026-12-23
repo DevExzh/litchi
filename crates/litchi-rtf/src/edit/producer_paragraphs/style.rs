@@ -204,6 +204,14 @@ pub(super) fn apply(
             },
         }
     }
+    runs.new
+        .scripts
+        .reset_omissions(runs.old.scripts, source, runs.new.font, runs.new.size);
+    // Unstyled text can carry the default document languages.
+    runs.old.scripts.inherit(
+        edit::scripts::Scripts::capture(&edit::run_format::plain(source)),
+        u64::MAX,
+    );
     // A direct height and its units must survive together.
     if (p.spacing.line, p.spacing.line_multiple) == (old_line.line, old_line.line_multiple) {
         p.spacing.line = new_line.line;

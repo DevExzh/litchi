@@ -68,7 +68,9 @@ impl Scripts {
         if let Some(size) = f.associated.font_size {
             result.set(4, size.get());
         }
-        result.set(5, f.character_positioning.kerning_half_points);
+        if f.kerning != 0 || f.kerning_disabled {
+            result.set(5, f.character_positioning.kerning_half_points);
+        }
         for (i, language) in [
             f.language,
             f.east_asian_language,
@@ -86,7 +88,32 @@ impl Scripts {
         result
     }
 
+    // Compare each declared or inherited property with the original
+    // stylesheet. A mismatched proofing copy still needs to be updated.
+    pub(super) fn skip_equal(&mut self, source: &Package, position: litchi_core::Position) {
+        for (i, &key) in FIELDS.iter().enumerate() {
+            let Some(n) = self.get(i) else {
+                continue;
+            };
+            let Some(style) = source.style_property_source(position, key) else {
+                continue;
+            };
+            let current = Self::capture(&style.formatting);
+            if current.get(i) == Some(n)
+                && !(matches!(i, 6 | 7) && current.get(i + 3).is_some_and(|v| v != n))
+            {
+                self.present &= !(1 << i);
+                if let Some(v) = self.values.get_mut(i) {
+                    *v = 0;
+                }
+            }
+        }
+    }
+
     pub(super) fn only(mut self, request: Self) -> Self {
+        if request.is_empty() {
+            return Self::EMPTY;
+        }
         // The proofing copies are independently optional in old documents.
         let companions = (request.present & ((1 << 6) | (1 << 7))) << 3;
         self.present &= request.present | companions;
@@ -116,6 +143,47 @@ impl Scripts {
                 && self.get(i).is_none()
                 && let Some(n) = source.get(i)
             {
+                self.set(i, n);
+            }
+        }
+    }
+
+    // A paragraph reset does not clear character properties. When switching
+    // away from a composite font, reset the old slots to the document or
+    // target style defaults instead of leaving part of the old font active.
+    pub(super) fn reset_omissions(
+        &mut self,
+        old: Self,
+        source: &Package,
+        primary: Option<NonZeroU16>,
+        size: Option<NonZeroU16>,
+    ) {
+        if old.present == 0 {
+            return;
+        }
+        let defaults = source.model().default_formatting().fonts;
+        let latin = primary
+            .map(|id| id.get() - 1)
+            .or(defaults.primary)
+            .unwrap_or(0);
+        let languages = source.model().language_defaults();
+        let lang = |n: Option<LanguageId>| n.unwrap_or(LanguageId::UNDEFINED).value();
+        let values = [
+            latin,
+            latin,
+            defaults.stylesheet_double_byte.unwrap_or(latin),
+            defaults
+                .stylesheet_bidi
+                .or(defaults.associated)
+                .unwrap_or(latin),
+            size.map_or(24, NonZeroU16::get),
+            0,
+            lang(languages.primary),
+            lang(languages.east_asian),
+            lang(languages.complex_script),
+        ];
+        for (i, n) in values.into_iter().enumerate() {
+            if old.get(i).is_some() && self.get(i).is_none() {
                 self.set(i, n);
             }
         }
@@ -284,6 +352,7 @@ impl RunFormatPatch {
             write("kerning", Some(n))?;
             f.character_positioning.kerning_half_points = n;
             f.kerning = n.into();
+            f.kerning_disabled = n == 0;
         }
         for (i, name, language) in [
             (6, "lang", &mut f.language),
@@ -329,7 +398,7 @@ impl RunFormatPatch {
             }
         }
         if let Some(grid) = s.grid {
-            if let Some(out) = output.as_deref_mut() {
+            if let Some(out) = output {
                 match grid {
                     crate::CharacterGrid::Parameterless => out.append(br"\cgrid ")?,
                     crate::CharacterGrid::Value(n) => {
@@ -382,6 +451,7 @@ impl crate::text::Format<'_> {
             || f.associated.italic.is_some()
             || f.associated.font_size.is_some()
             || f.kerning != 0
+            || f.kerning_disabled
             || f.language.is_some()
             || f.east_asian_language.is_some()
             || f.associated.language.is_some()
@@ -394,7 +464,7 @@ impl crate::text::Format<'_> {
         let f = self.raw();
         Some(match key {
             P::ComplexSize => f.associated.font_size?.get(),
-            P::Kerning => self.kerning_half_points(),
+            P::Kerning if f.kerning != 0 || f.kerning_disabled => self.kerning_half_points(),
             P::Language => f.language?.value(),
             P::EastAsianLanguage => f.east_asian_language?.value(),
             P::ComplexLanguage => f.associated.language?.value(),

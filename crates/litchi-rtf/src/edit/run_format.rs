@@ -543,6 +543,33 @@ impl RunFormatPatch {
         self.flags.get(Flag::AssociatedItalic)
     }
 
+    pub(super) fn style_changes(
+        mut self,
+        source: &Package,
+        position: litchi_core::Position,
+    ) -> Self {
+        use crate::style::Property as P;
+        if self.has_script_controls() {
+            self.scripts.skip_equal(source, position);
+            for (key, flag, value) in [
+                (P::ComplexBold, Flag::AssociatedBold, self.associated_bold()),
+                (
+                    P::ComplexItalic,
+                    Flag::AssociatedItalic,
+                    self.associated_italic(),
+                ),
+            ] {
+                if let Some(value) = value
+                    && let Some(style) = source.style_property_source(position, key)
+                    && source.body().style_format(style).script_value(key) == Some(value.into())
+                {
+                    self.flags = self.flags.only(!(1 << flag as u8));
+                }
+            }
+        }
+        self
+    }
+
     pub(super) fn restyle(mut self, old: Self, format: &crate::types::Formatting) -> Self {
         let mut current = Self::from_format(format, self);
         current.set_associated(

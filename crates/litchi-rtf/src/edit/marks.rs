@@ -1118,7 +1118,7 @@ impl Package {
         if context.script_fonts[0] == super::slot(context.font_ref) {
             context.character_type = Some(crate::CharacterType::LowAnsi);
         }
-        let patch = patch.resolved(&context);
+        let patch = patch.style_changes(self, position).resolved(&context);
         let mut expected = style.clone();
         patch.apply_to(&mut expected.formatting);
         let mut mask = self

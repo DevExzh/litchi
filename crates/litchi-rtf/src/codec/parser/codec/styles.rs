@@ -3526,6 +3526,7 @@ impl<'a> Parser<'a> {
             ControlWord::Kerning(value) => {
                 state.formatting.character_positioning.set_kerning(*value)?;
                 state.formatting.kerning = *value;
+                state.formatting.kerning_disabled = *value == 0;
             },
             ControlWord::Language(value) => {
                 state.formatting.language = crate::LanguageId::from_rtf(*value).ok();

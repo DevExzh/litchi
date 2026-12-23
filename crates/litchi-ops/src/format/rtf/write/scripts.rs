@@ -11,6 +11,9 @@ use crate::{
 use litchi_rtf::style::Property as P;
 
 pub(super) fn index(name: &str) -> Option<usize> {
+    if !name.contains('.') && !name.eq_ignore_ascii_case("kern") {
+        return None;
+    }
     spec::RUN_PROPS
         .get(START..)?
         .iter()
@@ -18,6 +21,8 @@ pub(super) fn index(name: &str) -> Option<usize> {
 }
 
 pub(super) fn validate(props: &Props<'_>) -> Result<()> {
+    const PRIMARY: u32 = 1 << 16;
+    const ASCII: u32 = 1;
     let mut seen = 0u32;
     if props.len() < 2 {
         return Ok(());
@@ -25,7 +30,7 @@ pub(super) fn validate(props: &Props<'_>) -> Result<()> {
     for (key, _) in props.iter() {
         let name = key.as_str();
         let mask = if name.eq_ignore_ascii_case("font") {
-            1 << 16
+            PRIMARY
         } else if let Some(i) = index(name) {
             match i {
                 0 => 3,
@@ -36,7 +41,9 @@ pub(super) fn validate(props: &Props<'_>) -> Result<()> {
         } else {
             continue;
         };
-        if seen & mask != 0 && mask != 1 << 16 || (seen | mask) & 0x10001 == 0x10001 {
+        if seen & mask != 0 && mask != PRIMARY
+            || (seen | mask) & (PRIMARY | ASCII) == (PRIMARY | ASCII)
+        {
             return Err(appearance::unsupported(
                 name,
                 "multiple assignments to the same RTF script property",
@@ -50,7 +57,7 @@ pub(super) fn validate(props: &Props<'_>) -> Result<()> {
 pub(super) fn refusal(props: &Props<'_>, error: Error) -> Error {
     if matches!(
         error.code(),
-        Code::UnsupportedCapability | Code::UnsupportedProperty
+        Code::UnsupportedCapability | Code::UnsupportedProperty | Code::DocumentProtected
     ) && let Some((key, _)) = props.iter().find(|(k, _)| index(k.as_str()).is_some())
     {
         return Error::new(Code::UnsupportedProperty, error.message().to_owned())

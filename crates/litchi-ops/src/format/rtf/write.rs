@@ -562,7 +562,7 @@ fn set_properties(
             .package
             .set_style_format(Position::new(index), patch)
             .map_err(|error| match &error {
-                litchi_rtf::edit::Error::Refused(reason) if reason.operation() == "set style font" => {
+                litchi_rtf::edit::Error::Refused(reason) if reason.operation() == "set style font" && props.iter().any(|(k,_)| k.as_str().eq_ignore_ascii_case("font")) => {
                     Error::from(error)
                         .with_property_wire("font")
                         .with_suggestion("choose a non-symbol font whose character set preserves the RTF style name")
