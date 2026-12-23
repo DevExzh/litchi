@@ -50,9 +50,11 @@ impl Compiler<'_> {
                         self.offset += 1;
                         None
                     },
-                    _ => match self.parse_primary()? {
-                        CompileExpr::Function(function) => Some(function),
-                        atom => {
+                    _ => {
+                        let atom = self.parse_primary()?;
+                        if let CompileExpr::Function(function) = atom {
+                            Some(function)
+                        } else {
                             reference = matches!(
                                 atom,
                                 CompileExpr::Ref(_)
@@ -65,7 +67,7 @@ impl Compiler<'_> {
                             Self::emit(&atom, &mut rgce, &mut rgcb, encoding)?;
                             needs_operand = false;
                             continue;
-                        },
+                        }
                     },
                 };
                 groups.push(Group {
