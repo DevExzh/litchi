@@ -17,14 +17,14 @@ use litchi_xls::sheet_features::{Area, edit::ColumnFormat};
 use std::collections::HashMap;
 use std::mem::size_of;
 
-mod appearance;
+mod features;
 mod payload;
 
 #[derive(Debug, Clone)]
 enum Action {
     Set(NativeValue),
     NewRow(layout::LayoutAssignments),
-    Merge(Area, bool),
+    Merge(Vec<Area>, bool),
     Prefix(Vec<CellTarget>, bool),
     Column(ColumnFormat),
     Clear,
@@ -104,9 +104,17 @@ impl CellProofState {
     }
 }
 
+impl Action {
+    /// Whether the worksheet-feature editor applies this change. A run of
+    /// them is one native edit, whatever sheets and kinds it mixes.
+    const fn is_feature(&self) -> bool {
+        matches!(self, Self::Column(_) | Self::Prefix(..) | Self::Merge(..))
+    }
+}
+
 impl Plan {
     pub(crate) fn unchanged_format(&self) -> bool {
-        !self.changed && matches!(self.action, Action::Column(_) | Action::Prefix(..))
+        !self.changed && self.action.is_feature()
     }
 
     fn key(&self) -> CellIdentity {
@@ -131,6 +139,7 @@ pub(crate) struct Run {
     items: Vec<Item>,
     /// For each staged cell, whether its latest operation inserted it.
     inserted: HashMap<CellIdentity, bool>,
+    features: features::Staged,
     staged_bytes: usize,
     patch_bytes: usize,
     max_staged_bytes: usize,
@@ -169,68 +178,8 @@ impl Xls {
             let Some(step) = path.path().steps().last() else {
                 return Ok(None);
             };
-            if let Some(plan) = appearance::plan(self, path, props, limits, preflush)? {
+            if let Some(plan) = features::plan(self, path, props, limits, preflush)? {
                 return Ok(Some(plan));
-            }
-            if let [(key, value)] = props.as_slice()
-                && key.eq_ignore_ascii_case("merge")
-                && (step.cell_range().is_some() || step.cell_ref().is_some())
-            {
-                let node = crate::path::resolve::get(&super::Nav::coordinates(self), path)?;
-                let text = value.as_text().unwrap_or_default();
-                let charge = text.len().max(WRITE_ENTRY_OVERHEAD);
-                super::super::structure::admit(1, charge, limits)?;
-                let enabled = super::merges::toggle(value);
-                let sheet = node.sheet_position();
-                let area = match node.item() {
-                    super::Item::Range(range) => {
-                        let (r, c, end, last) = range.rect;
-                        let rect = Area::new(r as u16, c as u16, end as u16, last as u16);
-                        if enabled.is_none()
-                            && super::super::feature_write::parse_area(text) != Some(rect)
-                        {
-                            return Ok(None);
-                        }
-                        rect
-                    },
-                    super::Item::Cell(cell) if enabled == Some(false) => {
-                        let at = cell.at();
-                        let Some(rect) = self.cell_merge(sheet, at) else {
-                            return Ok(None);
-                        };
-                        if at != (rect.first_row.into(), rect.first_column.into()) {
-                            return Ok(None);
-                        }
-                        rect
-                    },
-                    super::Item::Cell(_) => {
-                        let Some(rect) = super::super::feature_write::parse_area(text) else {
-                            return Ok(None);
-                        };
-                        rect
-                    },
-                    _ => return Ok(None),
-                };
-                let (row, col) = (u32::from(area.first_row), u32::from(area.first_column));
-                let exists = self.cell_merge(sheet, (row, col)) == Some(area);
-                let add = enabled.unwrap_or(true);
-                if !add && !exists {
-                    return Ok(None);
-                }
-                let reference = Reference::new(row, col).map_err(native_value_error)?;
-                return Ok(Some(Plan {
-                    target: CellTarget {
-                        sheet,
-                        reference,
-                        present: false,
-                        formula: false,
-                    },
-                    action: Action::Merge(area, add),
-                    patch_bytes: 0,
-                    staged_bytes: charge,
-                    changed: add != exists,
-                    original: CellProofState::Absent,
-                }));
             }
             if step.cell_ref().is_none() {
                 if !step.name().eq_ignore_ascii_case("row")
@@ -456,6 +405,7 @@ impl Run {
             edit,
             items: Vec::new(),
             inserted: HashMap::new(),
+            features: features::Staged::default(),
             staged_bytes: 0,
             patch_bytes: 0,
             max_staged_bytes: limits.max_staged_bytes(),
@@ -478,7 +428,7 @@ impl Run {
             Some(&self.edit),
             self.items
                 .first()
-                .is_some_and(|item| !matches!(item.plan.action, Action::Prefix(..))),
+                .is_some_and(|item| !item.plan.action.is_feature()),
         )
     }
 
@@ -506,10 +456,8 @@ impl Run {
     }
 
     fn repeat_needs_barrier(&self, plan: &Plan) -> bool {
-        if let Action::Prefix(cells, _) = &plan.action {
-            return cells
-                .iter()
-                .any(|cell| self.inserted.contains_key(&cell.identity()));
+        if plan.action.is_feature() {
+            return self.features.conflicts(plan);
         }
         // Removing an insertion in the same native edit also cancels
         // its ROW and any newly allocated string.
@@ -520,28 +468,11 @@ impl Run {
     }
 
     pub(crate) fn requires_barrier(&self, plan: &Plan, limits: &SemanticLimits) -> bool {
-        self.items
-            .first()
-            .is_some_and(|first| match (&first.plan.action, &plan.action) {
-                (Action::Column(_), Action::Column(_)) => {
-                    first.plan.target.sheet != plan.target.sheet
-                },
-                (Action::Merge(_, a), Action::Merge(_, b))
-                | (Action::Prefix(_, a), Action::Prefix(_, b)) => {
-                    a != b || first.plan.target.sheet != plan.target.sheet
-                },
-                (Action::NewRow(_), Action::NewRow(_)) => false,
-                (
-                    Action::Merge(..) | Action::Column(_) | Action::Prefix(..) | Action::NewRow(_),
-                    _,
-                )
-                | (
-                    _,
-                    Action::Merge(..) | Action::Column(_) | Action::Prefix(..) | Action::NewRow(_),
-                ) => true,
-                _ => false,
-            })
-            || self.repeat_needs_barrier(plan)
+        self.items.first().is_some_and(|first| {
+            let (first, next) = (&first.plan.action, &plan.action);
+            first.is_feature() != next.is_feature()
+                || matches!(first, Action::NewRow(_)) != matches!(next, Action::NewRow(_))
+        }) || self.repeat_needs_barrier(plan)
             || self
                 .staged_bytes
                 .checked_add(plan.charge())
@@ -625,15 +556,10 @@ impl Run {
                     )
                     .map_err(native_edit_error)?;
             },
-            Action::Prefix(cells, _) => {
-                self.inserted
-                    .try_reserve(cells.len())
-                    .map_err(|source| TransactionError::Allocation { source })?;
-                for cell in cells {
-                    self.inserted.insert(cell.identity(), false);
-                }
+            Action::Column(_) | Action::Prefix(..) | Action::Merge(..) => {
+                self.features.stage(&plan)?;
             },
-            Action::Column(_) | Action::Merge(..) | Action::Noop => {},
+            Action::Noop => {},
         }
         self.inserted.insert(
             plan.key(),
@@ -659,12 +585,9 @@ impl Run {
         } = self;
         let snapshot_limits = limits.with_snapshot_budget(max_snapshot_bytes);
         if let Some(first) = items.first()
-            && matches!(
-                first.plan.action,
-                Action::Merge(..) | Action::Prefix(..) | Action::Column(_)
-            )
+            && first.plan.action.is_feature()
         {
-            let apply = |n| appearance::apply(&base, &items[..n], &snapshot_limits);
+            let apply = |n| features::apply(&base, &items[..n], &snapshot_limits);
             let mut commit = apply(items.len()).map_err(|error| {
                 // A conflicting addition stays invalid in every longer prefix.
                 let mut low = 0;

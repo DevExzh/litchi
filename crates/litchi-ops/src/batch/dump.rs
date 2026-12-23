@@ -1528,6 +1528,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             }
         }
     }
+    #[cfg(feature = "xls")]
+    layout.after_sheets(out);
     if format == FileFormat::Xlsx {
         for link in file.query("hyperlink")? {
             let link = link?;

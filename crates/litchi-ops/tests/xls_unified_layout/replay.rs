@@ -53,6 +53,37 @@ fn source(
     open_bytes(write(&book).unwrap().package.to_bytes().unwrap()).unwrap()
 }
 
+/// Sheets of short texts, as this crate's own workbook writer stores them.
+fn small(sheets: usize) -> File {
+    create(FileFormat::Xls)
+        .unwrap()
+        .edit(|tx| {
+            for sheet in 1..=sheets {
+                if sheet > 1 {
+                    tx.add("/", litchi_ops::NewNode::wire("sheet"))?;
+                }
+                for cell in ["A1", "B1", "A2", "B2", "A3", "A4"] {
+                    let path = format!("/sheet[{sheet}]/{cell}");
+                    tx.set(path.as_str(), props! {Key::wire("value")=>cell})?;
+                }
+            }
+            Ok(())
+        })
+        .unwrap()
+        .file()
+        .clone()
+}
+
+/// How many edits the dump of `book` takes on a new workbook.
+fn replay_commits(book: &File) -> usize {
+    create(FileFormat::Xls)
+        .unwrap()
+        .batch(book.dump().unwrap().items(), BatchMode::Atomic)
+        .unwrap()
+        .diagnostics()
+        .commits()
+}
+
 #[test]
 fn custom_general_on_every_column_is_the_default() {
     let book = source(20, 256, 164, 3, 1, 10, false);
@@ -85,11 +116,8 @@ fn real_column_formats_and_widths_replay_once_per_sheet() {
         .unwrap()
         .batch(dump.items(), BatchMode::Atomic)
         .unwrap();
-    assert!(
-        result.diagnostics().commits() <= 15,
-        "{:?}",
-        result.diagnostics()
-    );
+    let plain = source(3, 0, 0, 20, 20, 1000, false);
+    assert_eq!(result.diagnostics().commits(), replay_commits(&plain) + 1);
     assert_eq!(result.file().text().unwrap(), book.text().unwrap());
     for sheet in 1..=3 {
         let path = format!("/Data{sheet}/col[CV]");
@@ -113,11 +141,8 @@ fn wide_and_long_prefixes_never_serialize_text_into_the_format_patch() {
             .unwrap()
             .batch(dump.items(), BatchMode::Atomic)
             .unwrap();
-        assert!(
-            replay.diagnostics().commits() <= 7,
-            "{:?}",
-            replay.diagnostics()
-        );
+        let plain = source(1, 0, 0, rows, cols, len, false);
+        assert_eq!(replay.diagnostics().commits(), replay_commits(&plain) + 1);
         assert_eq!(
             property(replay.file(), &format!("/Data1/{last}"), "quotePrefix").as_deref(),
             Some("true")
@@ -198,4 +223,118 @@ fn mixed_payload_and_format_diagnostics_are_order_independent() {
         .set("/sheet[1]/A1", props! {Key::wire("merge")=>"A1:B2,B2:C3"})
         .unwrap_err();
     assert_eq!(e.property_wire(), Some("merge"));
+}
+
+#[test]
+fn formats_prefixes_and_merges_of_all_sheets_share_one_edit() {
+    let book = small(3);
+    let original = book.to_bytes().unwrap();
+    let changed = book
+        .edit(|tx| {
+            for sheet in 1..=3 {
+                tx.set(
+                    format!("/sheet[{sheet}]/col[A]").as_str(),
+                    props! {Key::wire("numberformat")=>"@"},
+                )?;
+                tx.set(
+                    format!("/sheet[{sheet}]/A1:A4").as_str(),
+                    props! {Key::wire("quotePrefix")=>true},
+                )?;
+                tx.set(
+                    format!("/sheet[{sheet}]").as_str(),
+                    props! {Key::wire("merge")=>"A5:B6,D1:E1"},
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(changed.diagnostics().commits(), 1);
+    for sheet in 1..=3 {
+        for (path, key, value) in [
+            ("col[A]", "numberformat", "@"),
+            ("A4", "quotePrefix", "true"),
+            ("A5", "merge", "A5:B6"),
+            ("D1", "merge", "D1:E1"),
+        ] {
+            let path = format!("/sheet[{sheet}]/{path}");
+            assert_eq!(
+                property(changed.file(), &path, key).as_deref(),
+                Some(value),
+                "{path}"
+            );
+        }
+    }
+    let undone = changed.patch().inverse().apply(changed.file()).unwrap();
+    assert_eq!(undone.to_bytes().unwrap(), original);
+}
+
+#[test]
+fn a_second_change_of_one_target_sees_the_first() {
+    let book = small(1);
+    let changed = book
+        .edit(|tx| {
+            for on in [true, false, true] {
+                tx.set("/sheet[1]/A1:B1", props! {Key::wire("merge")=>false})?;
+                tx.set("/sheet[1]/A1:A2", props! {Key::wire("quotePrefix")=>on})?;
+                let code = if on { "0.00" } else { "General" };
+                tx.set("/sheet[1]/col[C]", props! {Key::wire("numberformat")=>code})?;
+                tx.set("/sheet[1]/C1:D1", props! {Key::wire("merge")=>on})?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    for (path, key, value) in [
+        ("/sheet[1]/A2", "quotePrefix", "true"),
+        ("/sheet[1]/col[C]", "numberformat", "0.00"),
+        ("/sheet[1]/C1", "merge", "C1:D1"),
+    ] {
+        assert_eq!(property(changed.file(), path, key).as_deref(), Some(value));
+    }
+}
+
+#[test]
+fn a_refused_merge_in_a_mixed_run_names_its_own_item() {
+    let book = small(2);
+    let bytes = book.to_bytes().unwrap();
+    let items: Vec<litchi_ops::BatchItem<'_>> = [
+        ("/sheet[1]/col[A]", "numberformat", "@"),
+        ("/sheet[1]", "merge", "D1:E2"),
+        ("/sheet[2]", "merge", "A1:B2"),
+        ("/sheet[2]/col[A]", "numberformat", "@"),
+    ]
+    .map(|(path, key, value)| {
+        let mut item = litchi_ops::BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(litchi_ops::Props::new().with(Key::wire(key), value));
+        item
+    })
+    .into();
+    let error = book.batch(&items, BatchMode::Atomic).unwrap_err();
+    assert_eq!(error.item(), Some(2), "{error}");
+    assert_eq!(error.property_wire(), Some("merge"));
+    assert_eq!(book.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn a_mixed_run_formats_cells_of_legacy_index_layouts() {
+    let book = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/poi/test-data/spreadsheet/1900DateWindowing.xls"
+    ))
+    .unwrap();
+    let changed = book
+        .edit(|tx| {
+            tx.set("/sheet[1]/A1", props! {Key::wire("quotePrefix")=>true})?;
+            tx.set("/sheet[1]/Y1:Z1", props! {Key::wire("merge")=>true})?;
+            Ok(())
+        })
+        .unwrap();
+    for (path, key, value) in [
+        ("/sheet[1]/A1", "quotePrefix", "true"),
+        ("/sheet[1]/Y1", "merge", "Y1:Z1"),
+    ] {
+        assert_eq!(property(changed.file(), path, key).as_deref(), Some(value));
+    }
+    let undone = changed.patch().inverse().apply(changed.file()).unwrap();
+    assert_eq!(undone.to_bytes().unwrap(), book.to_bytes().unwrap());
 }

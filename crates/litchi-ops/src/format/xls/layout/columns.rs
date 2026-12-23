@@ -53,18 +53,6 @@ pub(in crate::format::xls) fn admit(props: &Props<'_>) -> Result<Option<ColumnFo
     Ok(Some(change))
 }
 
-pub(in crate::format::xls) fn apply(
-    file: &Xls,
-    sheet: usize,
-    changes: &[ColumnFormat],
-    limits: &SemanticLimits,
-) -> Result<WriteCommit> {
-    let mut edit = file.feature_edit(limits.max_snapshot_bytes())?;
-    edit.set_column_formats(sheet, changes)
-        .map_err(|err| native(err).with_property_wire("numberformat"))?;
-    file.publish_features(edit.commit().map_err(native)?, limits)
-}
-
 pub(super) fn set(
     file: &Xls,
     targets: &[LayoutTarget],

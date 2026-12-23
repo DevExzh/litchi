@@ -42,6 +42,8 @@ pub(super) fn rows_and_cells(
 #[derive(Default)]
 pub(super) struct XlsLayout {
     extras: Vec<Extra>,
+    /// Formats and geometry of all sheets, which replay as one edit.
+    late: Vec<(usize, String, crate::Props<'static>)>,
 }
 
 #[cfg(feature = "xls")]
@@ -61,6 +63,10 @@ impl XlsLayout {
     ) -> Result<()> {
         let (skipped_heights, skipped_columns) =
             node.dump_layout(sheet, &mut |path, props, extra| {
+                if props.get(crate::Key::wire("numberformat")).is_some() {
+                    self.late.push((sheet, path.to_owned(), props));
+                    return;
+                }
                 if extra {
                     self.extras.push(Extra {
                         slot: out.items.len(),
@@ -80,7 +86,7 @@ impl XlsLayout {
         Ok(())
     }
 
-    /// Write geometry after the cells and before any protection settings.
+    /// Collect what needs the cells of the sheet to exist.
     pub(super) fn after_cells(
         &mut self,
         out: &mut Out,
@@ -103,33 +109,36 @@ impl XlsLayout {
                 (column as u32, first),
                 (column as u32, last),
             );
-            self.extras.push(Extra {
-                slot: out.items.len(),
+            self.late.push((
                 sheet,
-                height_only: false,
-            });
-            out.set(
-                &format!("/sheet[{sheet}]/{}", at.as_str()),
+                format!("/sheet[{sheet}]/{}", at.as_str()),
                 crate::Props::new().with(crate::Key::wire("quotePrefix"), true),
-            );
+            ));
         }
         if skipped {
             out.skip_sheet_format(sheet, "noncontiguous XLS quote prefixes");
         }
         match node.dump_merges() {
-            Ok(Some(list)) => {
-                self.extras.push(Extra {
-                    slot: out.items.len(),
-                    sheet,
-                    height_only: false,
-                });
-                out.set(
-                    &format!("/sheet[{sheet}]"),
-                    crate::Props::new().with(crate::Key::wire("merge"), list),
-                );
-            },
+            Ok(Some(list)) => self.late.push((
+                sheet,
+                format!("/sheet[{sheet}]"),
+                crate::Props::new().with(crate::Key::wire("merge"), list),
+            )),
             Ok(None) => {},
             Err(_) => out.skip_sheet_format(sheet, "XLS merged ranges"),
+        }
+    }
+
+    /// Write the collected items after every sheet and before the sheet
+    /// settings, which may protect a sheet.
+    pub(super) fn after_sheets(&mut self, out: &mut Out) {
+        for (sheet, path, props) in std::mem::take(&mut self.late) {
+            self.extras.push(Extra {
+                slot: out.items.len(),
+                sheet,
+                height_only: false,
+            });
+            out.set(&path, props);
         }
     }
 
