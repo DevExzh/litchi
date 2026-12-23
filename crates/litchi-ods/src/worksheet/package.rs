@@ -953,6 +953,14 @@ fn changed_row_edits(
             }
             start = end;
         }
+        if let ([old], [new]) = (&before.rows[prefix..old_end], &after.rows[prefix..new_end])
+            && old.repeat() == new.repeat()
+            && let Some(edit) =
+                wrapped::splice(xml, spans, rows[prefix], old, new, max_output_bytes)?
+        {
+            edits.push(edit);
+            continue;
+        }
         edits.push(RowEdit {
             start: spans[rows[prefix]].start,
             end: spans[rows[old_end - 1]].end,

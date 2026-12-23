@@ -439,3 +439,50 @@ fn clearing_plain_lines_is_a_noop_and_joining_keeps_the_right_summary() {
         );
     }
 }
+
+#[test]
+fn splitting_indented_repetitions_keeps_sibling_paragraphs() {
+    let cells = r#"<table:table-cell office:value-type="string"><text:p>a</text:p></table:table-cell>
+   <table:table-cell office:value-type="string" table:number-columns-repeated="3">
+    <text:p>q</text:p>
+    <text:p>next</text:p>
+   </table:table-cell>"#;
+    let rows = format!(
+        "<table:table-row>{cells}</table:table-row>\n<table:table-row table:number-rows-repeated=\"3\">{cells}</table:table-row>"
+    );
+    for content in [
+        rows.clone(),
+        format!("<table:table-row-group>{rows}</table:table-row-group>"),
+    ] {
+        let xml = format!(
+            r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+ xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+ xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+ office:mimetype="application/vnd.oasis.opendocument.spreadsheet" office:version="1.3">
+ <office:body><office:spreadsheet><table:table table:name="Data">
+  <table:table-column table:number-columns-repeated="4"/>
+  {content}
+ </table:table></office:spreadsheet></office:body>
+</office:document>"#
+        );
+        let file = litchi_ops::open_bytes(xml.into_bytes()).must();
+        for row in [1, 3] {
+            let path = format!("/Data/C{row}");
+            let changed = file
+                .set(path.as_str(), props! {Key::wire("value")=>"X"})
+                .must();
+            let changed = super::reopen(&changed, true);
+            assert_eq!(prop(&changed, &path, "value").as_deref(), Some("X"));
+            for col in ["B", "D"] {
+                assert_eq!(
+                    prop(&changed, &format!("/Data/{col}{row}"), "value").as_deref(),
+                    Some("q\nnext")
+                );
+            }
+            assert_eq!(
+                prop(&changed, "/Data/C2", "value").as_deref(),
+                Some("q\nnext")
+            );
+        }
+    }
+}

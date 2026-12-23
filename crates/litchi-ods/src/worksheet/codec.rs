@@ -450,13 +450,13 @@ impl OpenCell {
         }
         if local == b"p" {
             if parent == Some(Kind::Cell) {
+                self.paragraph_open = true;
                 if self.paragraph_count > 0 {
                     self.append_characters("\n")?;
                 }
                 self.paragraph_count = self.paragraph_count.checked_add(1).ok_or_else(|| {
                     Error::InvalidFormat("ODS cell paragraph count overflows usize".to_string())
                 })?;
-                self.paragraph_open = true;
             } else if self.paragraph_open {
                 return Err(Error::InvalidFormat(
                     "ODS cell paragraphs cannot be nested".to_string(),
@@ -511,7 +511,12 @@ impl OpenCell {
     }
 
     fn append_characters(&mut self, value: &str) -> Result<()> {
-        if self.annotation_depth > 0 || self.note_depth > 0 {
+        // Indentation between cell children is not paragraph text. Including
+        // it would turn it into real paragraphs when a repeated cell splits.
+        if self.annotation_depth > 0
+            || self.note_depth > 0
+            || (!self.paragraph_open && value.as_bytes().iter().all(u8::is_ascii_whitespace))
+        {
             return Ok(());
         }
         let next = self.text.len().checked_add(value.len()).ok_or_else(|| {

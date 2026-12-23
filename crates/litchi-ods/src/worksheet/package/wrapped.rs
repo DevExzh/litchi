@@ -46,14 +46,9 @@ pub(super) fn changes(
                 if replacement.is_empty() {
                     validate_rewritable_row(xml, spans, index, mode, Some(&mut attrs))?;
                 }
-                let span = &spans[index];
                 if count == source.repeat()
-                    && !span.empty
-                    && row.style_name == source.style_name
-                    && row.default_cell_style_name == source.default_cell_style_name
-                    && xml[span.tag_end..span.close_start].contains(['\n', '\r'])
+                    && let Some(edit) = splice(xml, spans, index, source, row, budget)?
                 {
-                    let edit = changed_cells(spans, index, source, row, budget)?;
                     budget -= edit.replacement.len();
                     edits.push(edit);
                 } else {
@@ -114,15 +109,23 @@ pub(super) fn changes(
     Ok(edits)
 }
 
-// In indented input a cell's stored text can include the whitespace around
-// its paragraphs. Reauthoring a sibling would turn that into extra paragraphs.
-fn changed_cells(
+/// Preserve sibling markup in indented rows, with or without containers.
+pub(super) fn splice(
+    xml: &str,
     spans: &[Span],
     index: usize,
     before: &crate::Row,
     after: &crate::Row,
     budget: usize,
-) -> Result<RowEdit> {
+) -> Result<Option<RowEdit>> {
+    let row = &spans[index];
+    if row.empty
+        || before.style_name != after.style_name
+        || before.default_cell_style_name != after.default_cell_style_name
+        || !xml[row.tag_end..row.close_start].contains(['\n', '\r'])
+    {
+        return Ok(None);
+    }
     let old = &before.cells;
     let new = &after.cells;
     let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
@@ -132,7 +135,6 @@ fn changed_cells(
         .zip(new[prefix..].iter().rev())
         .take_while(|(a, b)| a == b)
         .count();
-    let row = &spans[index];
     let mut start = row.close_start;
     let mut end = row.close_start;
     let mut n = 0;
@@ -151,7 +153,7 @@ fn changed_cells(
         }
     }
     if n != old.len() {
-        return Err(invalid("invalid grouped cell inventory"));
+        return Err(invalid("invalid worksheet cell inventory"));
     }
     if prefix + suffix == n {
         end = start;
@@ -160,13 +162,13 @@ fn changed_cells(
     for cell in &new[prefix..new.len() - suffix] {
         let markup = codec::write_cell_fragment(cell, None)?;
         if replacement.len().saturating_add(markup.len()) > budget {
-            return Err(invalid("grouped cell edit exceeds the output limit"));
+            return Err(invalid("worksheet cell edit exceeds the output limit"));
         }
         replacement.push_str(&markup);
     }
-    Ok(RowEdit {
+    Ok(Some(RowEdit {
         start,
         end,
         replacement,
-    })
+    }))
 }
