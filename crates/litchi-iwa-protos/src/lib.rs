@@ -747,9 +747,9 @@ mod buffa_keynote_slide_number_generated {
     ));
 }
 
-/// Private Buffa lazy view for the neutral TSWP number-attachment payload.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_number_attachment_generated {
+pub mod buffa_number_attachment_generated {
     #![allow(
         elided_lifetimes_in_paths,
         unreachable_pub,
@@ -1459,10 +1459,6 @@ pub mod theme_presets_codec;
 #[doc(hidden)]
 pub mod text_storage_codec;
 
-/// Internal strict raw-preserving codec for complete TSWP hyperlink fields.
-#[doc(hidden)]
-pub mod hyperlink_codec;
-
 /// Internal strict Numbers comment-storage projection. Generated types remain
 /// private, and replies are streamed from caller-owned source bytes.
 #[doc(hidden)]
@@ -1635,10 +1631,6 @@ pub mod keynote_slide_drawables_codec;
 /// private; the attachment table is borrowed raw source bytes.
 #[doc(hidden)]
 pub mod keynote_slide_number_codec;
-
-/// Internal strict neutral TSWP number-attachment projection.
-#[doc(hidden)]
-pub mod number_attachment_codec;
 
 /// Internal strict Keynote soundtrack-settings projection.
 #[doc(hidden)]

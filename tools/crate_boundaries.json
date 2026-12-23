@@ -147,6 +147,9 @@
       "soapberry-zip"
     ],
     "litchi-iwa-cache": [],
+    "litchi-iwa-codecs": [
+      "litchi-iwa-protos"
+    ],
     "litchi-iwa-common": [],
     "litchi-iwa-core": [
       "litchi-iwa-common",
@@ -193,6 +196,7 @@
       "litchi-iwa-common"
     ],
     "litchi-iwa-text-wire": [
+      "litchi-iwa-codecs",
       "litchi-iwa-common",
       "litchi-iwa-protos",
       "litchi-iwa-text"
@@ -585,6 +589,7 @@
     "litchi-eval",
     "litchi-iwa-archive",
     "litchi-iwa-cache",
+    "litchi-iwa-codecs",
     "litchi-iwa-common",
     "litchi-iwa-core",
     "litchi-iwa-detect",

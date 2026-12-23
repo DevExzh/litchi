@@ -16,6 +16,7 @@ mod inventory;
 mod named_styles;
 mod preset;
 pub(super) use preset::shape_info_position;
+mod replacements;
 pub(crate) mod shape_style;
 mod stage;
 mod table;
@@ -39,54 +40,12 @@ use self::inventory::{ReadFailure, ReadLimits, SlideDrawables};
 use super::structure::workspace::Workspace;
 use super::structure::{StructureError, StructureLimit};
 use super::{Package, PhysicalSource, ReadError};
+pub(super) use crate::slide::drawable::Kind;
 use crate::{DrawableSelector, SlideSelector, SlideSelectorError};
 
 pub use self::text::{Style, TextRun, TextSpan};
 use litchi_iwa_common::shape::geometry::FlipAxis;
 use litchi_iwa_common::shape::path::{InnerRadiusRatio, PolygonSides, StarPoints};
-
-/// What a slide drawable is.
-///
-/// ```
-/// use litchi_keynote::slide::drawable::Kind;
-///
-/// assert!(Kind::TextBox.has_text());
-/// assert!(!Kind::Image.has_text());
-/// ```
-#[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Kind {
-    /// A free text box.
-    TextBox,
-    /// A preset or custom shape (it may hold text).
-    Shape,
-    /// A straight or connection line.
-    Line,
-    /// A still image.
-    Image,
-    /// A movie.
-    Movie,
-    /// An audio-only movie.
-    Audio,
-    /// The slide's title placeholder.
-    TitlePlaceholder,
-    /// The slide's body placeholder.
-    BodyPlaceholder,
-    /// The slide's slide-number placeholder.
-    SlideNumberPlaceholder,
-    /// The slide's object (media) placeholder.
-    ObjectPlaceholder,
-    /// A placeholder of an unnamed native kind.
-    Placeholder,
-    /// A table.
-    Table,
-    /// A chart.
-    Chart,
-    /// A group of drawables.
-    Group,
-    /// A drawable of another native kind.
-    Other,
-}
 
 /// The non-text objects identified by a message type alone. Audio and
 /// video share a message type and need the movie payload to distinguish them.
@@ -100,34 +59,6 @@ pub(super) fn embedded_kind(message_type: u32) -> Option<Kind> {
 }
 
 impl Kind {
-    /// Whether drawables of this kind own a text storage.
-    #[must_use]
-    pub const fn has_text(self) -> bool {
-        matches!(
-            self,
-            Self::TextBox
-                | Self::Shape
-                | Self::TitlePlaceholder
-                | Self::BodyPlaceholder
-                | Self::SlideNumberPlaceholder
-                | Self::ObjectPlaceholder
-                | Self::Placeholder
-        )
-    }
-
-    /// Whether this kind is a placeholder.
-    #[must_use]
-    pub const fn is_placeholder(self) -> bool {
-        matches!(
-            self,
-            Self::TitlePlaceholder
-                | Self::BodyPlaceholder
-                | Self::SlideNumberPlaceholder
-                | Self::ObjectPlaceholder
-                | Self::Placeholder
-        )
-    }
-
     const fn geometry_editable(self) -> bool {
         matches!(self, Self::TextBox | Self::Shape | Self::Image) || self.is_placeholder()
     }
@@ -339,6 +270,8 @@ pub enum Unsupported {
     /// footnote or attachment marker (`U+FFFC`, `U+000E`), which the plain
     /// text write cannot keep consistent.
     InlineObjects,
+    /// A match crosses a protected text object.
+    ProtectedText(&'static str),
     /// The deck holds no slide table whose structure a new table can copy
     /// ([`Edit::add_table`]).
     TableTemplate,
@@ -361,6 +294,7 @@ impl fmt::Display for Unsupported {
             Self::TableStorage => f.write_str("this table cell storage"),
             Self::UnmodelledContent => f.write_str("unmodelled native content with references"),
             Self::RegistryShape => f.write_str("an unmodelled package-registry shape"),
+            Self::ProtectedText(kind) => f.write_str(kind),
             Self::InlineObjects => f.write_str("text with inline object markers"),
             Self::TableTemplate => f.write_str("a deck without a slide table to copy"),
             Self::ShapeStyle => f.write_str("a shape style outside the shared engine"),
@@ -567,6 +501,7 @@ impl From<Refusal> for Error {
 /// One staged operation with privately remembered native identity.
 #[derive(Clone)]
 enum Operation {
+    Replacement(replacements::Replacement),
     Geometry {
         slide: u64,
         drawable: u64,
@@ -1124,6 +1059,7 @@ impl<'a> Edit<'a> {
         }
         let untouched = !self.operations.iter().any(|operation| match operation {
             Operation::Geometry { .. }
+            | Operation::Replacement(_)
             | Operation::Text { .. }
             | Operation::TextStyle { .. }
             | Operation::NotesStyle { .. }
@@ -3889,6 +3825,21 @@ fn commit_operations(
                 created.push((*slide_position, *slide, drawable));
                 touched.entry(*slide).or_default().insert(drawable);
             },
+            Operation::Replacement(change) => {
+                stage::set_text_matches(
+                    &mut workspace,
+                    change.slide,
+                    change.owner,
+                    change.storage,
+                    &change.text,
+                    source,
+                    &change.matches,
+                )?;
+                touched
+                    .entry(change.slide)
+                    .or_default()
+                    .insert(change.owner);
+            },
             Operation::Text {
                 slide,
                 drawable,
@@ -4346,6 +4297,15 @@ fn commit_operations(
     }
     let bytes = workspace.publish().map_err(lift)?;
     let candidate = source.structure_reopen(bytes).map_err(map_read_error)?;
+    // A group's child has no separate top-level inventory entry.
+    for operation in operations {
+        if let Operation::Replacement(change) = operation
+            && inventory::storage_text(&candidate, change.storage, limits.wire).map_err(lift)?
+                != change.text
+        {
+            return Err(Error::Verification);
+        }
+    }
     for staged in &expected {
         if read_inventory(&candidate, staged.slide, limits)? != *staged {
             return Err(Error::Verification);

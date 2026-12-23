@@ -930,7 +930,7 @@ pub const KEEP_LINES: PropKey<bool> = PropKey::new("keepLines");
 /// `keepNext` (bool): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
 pub const KEEP_NEXT: PropKey<bool> = PropKey::new("keepNext");
 
-/// `kern` (int): placeholder, run, shape in pptx.
+/// `kern` (int): placeholder, run, shape in doc, pptx.
 pub const KERN: PropKey<i64> = PropKey::new("kern");
 
 /// `kerning` (bool): placeholder, run, shape in odp.
@@ -1230,7 +1230,7 @@ pub const NO_ENDNOTE: PropKey<bool> = PropKey::new("noEndnote");
 /// `nodeCount` (int, read only): smartart in docx, pptx.
 pub const NODE_COUNT: PropKey<i64> = PropKey::new("nodeCount");
 
-/// `noproof` (bool): paragraph, run in docx, rtf.
+/// `noproof` (bool): paragraph, run in doc, docx, rtf.
 pub const NOPROOF: PropKey<bool> = PropKey::new("noproof");
 
 /// `notes` (string): slide in ppt, pptx.
@@ -1392,7 +1392,7 @@ pub const POINT_COUNT: PropKey<i64> = PropKey::new("pointCount");
 /// `pos` (int): tab in doc, docx, odm, odt, oth, rtf.
 pub const POS: PropKey<i64> = PropKey::new("pos");
 
-/// `position` (length | string): legend, paragraph, run in docx, odc.
+/// `position` (length | string): legend, paragraph, run in doc, docx, odc.
 pub const POSITION: PropKey<Length> = PropKey::new("position");
 
 /// `poster` (string): audio, media, video in pptx.
@@ -1560,7 +1560,7 @@ pub const ROWS: PropKey<i64> = PropKey::new("rows");
 /// `rowspan` (int): cell, tc in odm, odt, oth, ppt, pptx.
 pub const ROWSPAN: PropKey<i64> = PropKey::new("rowspan");
 
-/// `rtl` (bool): presentation, run in ppt, pptx, rtf.
+/// `rtl` (bool): paragraph, presentation, run in doc, ppt, pptx, rtf.
 pub const RTL: PropKey<bool> = PropKey::new("rtl");
 
 /// `rtlGutter` (bool): section in doc, docx.
@@ -1665,7 +1665,7 @@ pub const SERIES_SHADOW: PropKey<Text> = PropKey::new("seriesShadow");
 /// `serlines` (string): chart in docx, pptx, xlsb, xlsx.
 pub const SERLINES: PropKey<Text> = PropKey::new("serlines");
 
-/// `shading` (color): cell, heading, paragraph in doc, docx, odm, odt, oth.
+/// `shading` (color): cell, heading, paragraph, run in doc, docx, odm, odt, oth.
 pub const SHADING: PropKey<Color> = PropKey::new("shading");
 
 /// `shadow` (bool | string): paragraph, picture, placeholder, run, shape, textbox in doc, docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
@@ -4941,7 +4941,7 @@ pub mod font {
     /// `font.italic` (bool): cell, comment, conditionalFormatting, paragraph, range in numbers, ods, pages, xls, xlsb, xlsx.
     pub const ITALIC: PropKey<bool> = PropKey::new("font.italic");
 
-    /// `font.latin` (string): paragraph, placeholder, run, shape in docx, keynote, odp, ppt, pptx.
+    /// `font.latin` (string): paragraph, placeholder, run, shape in doc, docx, keynote, odp, ppt, pptx.
     pub const LATIN: PropKey<Text> = PropKey::new("font.latin");
 
     /// `font.name` (string): cell, comment, conditionalFormatting, paragraph, range in numbers, ods, pages, xls, xlsb, xlsx.
@@ -6771,7 +6771,7 @@ pub mod paragraph {
     pub const CONTEXTUAL_SPACING: PropKey<bool> = PropKey::new("contextualSpacing");
 
     /// `direction` (enum), scoped to the `paragraph` element.
-    /// Declared by docx, odp, ppt, pptx, rtf.
+    /// Declared by doc, docx, odp, ppt, pptx, rtf.
     pub const DIRECTION: PropKey<tokens::paragraph::Direction> = PropKey::new("direction");
 
     /// `dstrike` (bool), scoped to the `paragraph` element.
@@ -6783,7 +6783,7 @@ pub mod paragraph {
     pub const EMBOSS: PropKey<bool> = PropKey::new("emboss");
 
     /// `fill` (color), scoped to the `paragraph` element.
-    /// Declared by docx, rtf.
+    /// Declared by doc, docx, rtf.
     pub const FILL: PropKey<Color> = PropKey::new("fill");
 
     /// `firstLineChars` (int), scoped to the `paragraph` element.
@@ -6925,6 +6925,10 @@ pub mod paragraph {
     /// `rightIndent` (length), scoped to the `paragraph` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const RIGHT_INDENT: PropKey<Length> = PropKey::new("rightIndent");
+
+    /// `rtl` (bool), scoped to the `paragraph` element.
+    /// Declared by doc.
+    pub const LAYOUT_RTL: PropKey<bool> = PropKey::new("rtl");
 
     /// `section` (int, read only), scoped to the `paragraph` element.
     /// Declared by pages.
@@ -8761,7 +8765,7 @@ pub mod run {
     pub const COLOR: PropKey<Color> = PropKey::new("color");
 
     /// `direction` (enum), scoped to the `run` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const DIRECTION: PropKey<tokens::run::Direction> = PropKey::new("direction");
 
     /// `dstrike` (bool), scoped to the `run` element.
@@ -8773,7 +8777,7 @@ pub mod run {
     pub const EMBOSS: PropKey<bool> = PropKey::new("emboss");
 
     /// `fill` (color), scoped to the `run` element.
-    /// Declared by rtf.
+    /// Declared by doc, rtf.
     pub const FILL: PropKey<Color> = PropKey::new("fill");
 
     /// `font` (string), scoped to the `run` element.
@@ -8797,7 +8801,7 @@ pub mod run {
     pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 
     /// `kern` (int), scoped to the `run` element.
-    /// Declared by pptx.
+    /// Declared by doc, pptx.
     pub const KERN: PropKey<i64> = PropKey::new("kern");
 
     /// `kerning` (bool), scoped to the `run` element.
@@ -8813,7 +8817,7 @@ pub mod run {
     pub const LINK: PropKey<Text> = PropKey::new("link");
 
     /// `noproof` (bool), scoped to the `run` element.
-    /// Declared by docx, rtf.
+    /// Declared by doc, docx, rtf.
     pub const NOPROOF: PropKey<bool> = PropKey::new("noproof");
 
     /// `outline` (bool), scoped to the `run` element.
@@ -8821,7 +8825,7 @@ pub mod run {
     pub const OUTLINE: PropKey<bool> = PropKey::new("outline");
 
     /// `position` (length), scoped to the `run` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const POSITION: PropKey<Length> = PropKey::new("position");
 
     /// `rStyle` (string), scoped to the `run` element.
@@ -8829,8 +8833,12 @@ pub mod run {
     pub const R_STYLE: PropKey<Text> = PropKey::new("rStyle");
 
     /// `rtl` (bool), scoped to the `run` element.
-    /// Declared by rtf.
+    /// Declared by doc, rtf.
     pub const RTL: PropKey<bool> = PropKey::new("rtl");
+
+    /// `shading` (color), scoped to the `run` element.
+    /// Declared by doc.
+    pub const SHADING: PropKey<Color> = PropKey::new("shading");
 
     /// `shadow` (bool), scoped to the `run` element.
     /// Declared by doc, docx, rtf.
@@ -8885,7 +8893,7 @@ pub mod run {
     pub const VERT_ALIGN: PropKey<tokens::run::VertAlign> = PropKey::new("vertAlign");
 
     /// `bold.cs` (bool), scoped to the `run` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const CS: PropKey<bool> = PropKey::new("bold.cs");
 
     /// `font.ascii` (string), scoped to the `run` element.
@@ -8901,7 +8909,7 @@ pub mod run {
     pub const CS_THEME: PropKey<tokens::run::ThemeFont> = PropKey::new("font.csTheme");
 
     /// `font.ea` (string), scoped to the `run` element.
-    /// Declared by docx, odp, ppt, pptx.
+    /// Declared by doc, docx, odp, ppt, pptx.
     pub const EA: PropKey<Text> = PropKey::new("font.ea");
 
     /// `font.eaTheme` (enum), scoped to the `run` element.
@@ -8921,7 +8929,7 @@ pub mod run {
     pub const HINT: PropKey<tokens::run::Hint> = PropKey::new("font.hint");
 
     /// `font.latin` (string), scoped to the `run` element.
-    /// Declared by docx, keynote, odp, ppt, pptx.
+    /// Declared by doc, docx, keynote, odp, ppt, pptx.
     pub const LATIN: PropKey<Text> = PropKey::new("font.latin");
 }
 

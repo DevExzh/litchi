@@ -30,7 +30,11 @@ pub(super) enum Drawable<'a> {
 // Keep adjacent uses of one storage compact until rendering, after checking
 // the owner and declarations of every individual shape.
 pub(super) enum GroupText {
-    Storage { id: u64, occurrences: usize },
+    Storage {
+        id: u64,
+        owner: Option<u64>,
+        occurrences: usize,
+    },
     Table(u64),
 }
 
@@ -181,6 +185,7 @@ impl<'a> Drawables<'a> {
                 continue;
             };
             let object = claim(package, seen, *parent, child)?;
+            let mut owner = None;
             let storage = match classify(object, *parent, true, limits, budget, path)? {
                 Drawable::Group(children) => {
                     stack.try_reserve(1).map_err(|_| allocation(1))?;
@@ -194,7 +199,10 @@ impl<'a> Drawables<'a> {
                     items.push(GroupText::Table(child));
                     continue;
                 },
-                Drawable::GroupedShape(id) => id,
+                Drawable::GroupedShape(id) => {
+                    owner = Some(child);
+                    id
+                },
                 Drawable::Placeholder(payload) => {
                     let id = super::decode_placeholder_storage_reference(payload, limits, path)?;
                     budget.charge_references(usize::from(id.is_some()), path)?;
@@ -206,13 +214,18 @@ impl<'a> Drawables<'a> {
                 if let Some(GroupText::Storage {
                     id: previous,
                     occurrences,
+                    ..
                 }) = items.last_mut()
                     && *previous == id
                 {
                     *occurrences += 1;
                 } else {
                     items.try_reserve(1).map_err(|_| allocation(1))?;
-                    items.push(GroupText::Storage { id, occurrences: 1 });
+                    items.push(GroupText::Storage {
+                        id,
+                        owner,
+                        occurrences: 1,
+                    });
                 }
             }
         }
