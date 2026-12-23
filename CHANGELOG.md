@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- ODS users can edit embedded chart titles, legends, axes, gridlines and bar spacing while preserving title formatting and unrelated package contents.
+- ODS users can edit embedded chart titles across scripts, legends, axes, gridlines and bar spacing. Dumps warn when a sheet contains charts.
 - Edit chart plot options in DOCX, PPTX, XLSX and XLSB, and position XLSX charts with cell ranges.
 - RTF users can format existing tables, rows and cells, including column widths, borders, Word-compatible cell padding and exact or minimum row heights.
 - `litchi markdown` now prints embedded pictures from PowerPoint, Excel, OpenDocument, RTF and iWork as `data:` URIs on standard output. With `--output`, the Markdown links to image files under `assets/`.
