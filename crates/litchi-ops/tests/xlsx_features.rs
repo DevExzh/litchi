@@ -8,6 +8,9 @@ use litchi_core::FileFormat;
 use litchi_ops::transaction::SemanticLimits;
 use litchi_ops::{Code, EditOptions, File, NewNode, OpenOptions, SourceMode, props};
 
+#[path = "xlsx_features/picture.rs"]
+mod picture;
+
 #[path = "xlsx_features/sparklines.rs"]
 mod sparklines;
 
