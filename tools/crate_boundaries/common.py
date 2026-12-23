@@ -189,17 +189,14 @@ KEYNOTE_CHART_ARRANGEMENT_EXPORT_SOURCES = (
     KEYNOTE_SOURCE_ROOT / "lib.rs",
 )
 KEYNOTE_CHART_ARRANGEMENT_PACKAGE_MODULE = "slide_chart_arrangement"
-CHART_ARRANGEMENT_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/chart_arrangement_codec.rs"
-)
+IWA_CHART_CODEC_ROOT = Path("crates/litchi-iwa-codecs/src/chart")
+CHART_ARRANGEMENT_CODEC_SOURCE = IWA_CHART_CODEC_ROOT / "arrangement.rs"
 RETIRED_KEYNOTE_CHART_ARRANGEMENT_CODEC_SOURCE = Path(
     "crates/litchi-iwa-protos/src/keynote_chart_arrangement_codec.rs"
 )
 RETIRED_KEYNOTE_CHART_ARRANGEMENT_CODEC_MODULE = "keynote_chart_arrangement_codec"
-CHART_ARRANGEMENT_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
-)
-CHART_ARRANGEMENT_CODEC_MODULE = "chart_arrangement_codec"
+IWA_CHART_CODEC_PUBLIC_SOURCE = IWA_CHART_CODEC_ROOT / "mod.rs"
+CHART_ARRANGEMENT_CODEC_MODULE = "arrangement"
 CHART_ARRANGEMENT_CODEC_GENERATED_MODULE = (
     "buffa_chart_arrangement_generated"
 )
@@ -4397,12 +4394,33 @@ def _chart_arrangement_all_owners_present(root: Path) -> bool:
     return True
 
 
+def _chart_generated_view(root: Path, chart: str, module: str) -> list[str]:
+    """Only the schema declares the hidden view. Neither crate may re-export it."""
+    path = root / IWA_PROTOS_FACADE_SOURCE
+    schema = _mask_rust_cfg_test_items(path.read_text(encoding="utf-8")) if path.is_file() else ""
+    modules = frozenset({module})
+    declarations = _rust_root_level_module_declarations(schema, modules)
+    hidden = re.compile(rf"(?m)#\s*\[\s*doc\s*\(\s*hidden\s*\)\s*\]\s*pub\s+mod\s+{module}\b")
+    violations = []
+    if len(declarations) != 1 or not _rust_root_level_matches(schema, hidden):
+        violations.append(f"chart view {module} must be hidden: {IWA_PROTOS_FACADE_SOURCE}")
+    for _, _, shape, body, line in declarations:
+        if shape != "inline" or not _rust_generated_module_include_is_valid(body):
+            violations.append(
+                f"chart view {module} has invalid include shape: {IWA_PROTOS_FACADE_SOURCE}:{line}"
+            )
+    for source, file in ((schema, IWA_PROTOS_FACADE_SOURCE), (chart, IWA_CHART_CODEC_PUBLIC_SOURCE)):
+        if _rust_root_generated_public_leaks(source, modules):
+            violations.append(f"must not re-export chart view {module}: {file}")
+    return violations
+
+
 def _chart_arrangement_check_codec(root: Path) -> list[str]:
     """Require the neutral private, Buffa-backed chart-arrangement boundary."""
 
     codec_path = root / CHART_ARRANGEMENT_CODEC_SOURCE
     retired_codec_path = root / RETIRED_KEYNOTE_CHART_ARRANGEMENT_CODEC_SOURCE
-    public_path = root / CHART_ARRANGEMENT_CODEC_PUBLIC_SOURCE
+    public_path = root / IWA_CHART_CODEC_PUBLIC_SOURCE
     violations: list[str] = []
     if retired_codec_path.is_file():
         violations.append(
@@ -4415,7 +4433,7 @@ def _chart_arrangement_check_codec(root: Path) -> list[str]:
             f"{CHART_ARRANGEMENT_CODEC_SOURCE}"
         ]
 
-    raw_codec = codec_path.read_text(encoding="utf-8")
+    raw_codec = iwa_codec_source(codec_path)
     codec = _mask_rust_non_code(_mask_rust_cfg_test_items(raw_codec))
     codec_attributes = _mask_rust_non_code(raw_codec)
 
@@ -4468,57 +4486,29 @@ def _chart_arrangement_check_codec(root: Path) -> list[str]:
     if not public_path.is_file():
         violations.append(
             "neutral chart-arrangement codec public module source is "
-            f"missing: {CHART_ARRANGEMENT_CODEC_PUBLIC_SOURCE}"
+            f"missing: {IWA_CHART_CODEC_PUBLIC_SOURCE}"
         )
         return sorted(set(violations))
 
     raw_public = public_path.read_text(encoding="utf-8")
     public = _mask_rust_cfg_test_items(raw_public)
-    public_code = _mask_rust_non_code(public)
     if not _rust_root_level_matches(public, CHART_ARRANGEMENT_CODEC_HIDDEN_MODULE):
         violations.append(
             "neutral chart-arrangement codec module must be hidden: "
-            f"{CHART_ARRANGEMENT_CODEC_PUBLIC_SOURCE}"
+            f"{IWA_CHART_CODEC_PUBLIC_SOURCE}"
         )
+    schema_path = root / IWA_PROTOS_FACADE_SOURCE
+    schema = schema_path.read_text(encoding="utf-8") if schema_path.is_file() else ""
     retired_module_declarations = _rust_root_level_module_declarations(
-        public,
+        _mask_rust_cfg_test_items(schema),
         frozenset({RETIRED_KEYNOTE_CHART_ARRANGEMENT_CODEC_MODULE}),
     )
     for _, _, _, _, line_number in retired_module_declarations:
         violations.append(
             "retired Keynote-specific chart-arrangement codec module must remain "
-            f"deleted: {CHART_ARRANGEMENT_CODEC_PUBLIC_SOURCE}:{line_number}"
+            f"deleted: {IWA_PROTOS_FACADE_SOURCE}:{line_number}"
         )
-    generated_declarations = _rust_root_level_module_declarations(
-        public,
-        frozenset({CHART_ARRANGEMENT_CODEC_GENERATED_MODULE}),
-    )
-    if not generated_declarations:
-        violations.append(
-            "neutral chart-arrangement codec is missing its private "
-            f"Buffa generated module: {CHART_ARRANGEMENT_CODEC_PUBLIC_SOURCE}"
-        )
-    for module, visibility, shape, body, line_number in generated_declarations:
-        if visibility is not None:
-            violations.append(
-                "neutral chart-arrangement codec generated module must "
-                f"remain private: {CHART_ARRANGEMENT_CODEC_PUBLIC_SOURCE}:{line_number}"
-            )
-        if shape == "invalid" or (
-            shape == "inline" and not _rust_generated_module_include_is_valid(body)
-        ):
-            violations.append(
-                "neutral chart-arrangement codec generated module has "
-                f"invalid include shape: {CHART_ARRANGEMENT_CODEC_PUBLIC_SOURCE}:{line_number}"
-            )
-    if _rust_root_generated_public_leaks(
-        public,
-        frozenset({CHART_ARRANGEMENT_CODEC_GENERATED_MODULE}),
-    ):
-        violations.append(
-            "neutral chart-arrangement codec must not re-export Buffa "
-            f"generated types: {CHART_ARRANGEMENT_CODEC_PUBLIC_SOURCE}"
-        )
+    violations.extend(_chart_generated_view(root, public, CHART_ARRANGEMENT_CODEC_GENERATED_MODULE))
     if re.search(
         r"(?m)#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]", codec_attributes
     ) is None:
@@ -5640,11 +5630,8 @@ IWA_CHART_METADATA_RAW_ID_PARAMETER = re.compile(
     r"\b"
 )
 
-IWA_CHART_METADATA_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/chart_metadata_codec.rs"
-)
-IWA_CHART_METADATA_CODEC_PUBLIC_SOURCE = IWA_PROTOS_FACADE_SOURCE
-IWA_CHART_METADATA_CODEC_MODULE = "chart_metadata_codec"
+IWA_CHART_METADATA_CODEC_SOURCE = IWA_CHART_CODEC_ROOT / "metadata.rs"
+IWA_CHART_METADATA_CODEC_MODULE = "metadata"
 IWA_CHART_METADATA_CODEC_GENERATED_MODULE = "buffa_chart_metadata_generated"
 IWA_CHART_METADATA_CODEC_HIDDEN_MODULE = re.compile(
     rf"(?m)#\s*\[\s*doc\s*\(\s*hidden\s*\)\s*\][\s\r\n]*"
@@ -5696,7 +5683,7 @@ IWA_CHART_METADATA_COMMON_IMPORT = re.compile(
     r"[ \t\r\n]*::[ \t\r\n]*\{[^{};]*\bmetadata\b)"
 )
 IWA_CHART_METADATA_CODEC_IMPORT = re.compile(
-    r"\blitchi_iwa_protos[ \t\r\n]*::[ \t\r\n]*chart_metadata_codec\b"
+    r"\blitchi_iwa_codecs\s*::\s*chart\s*::\s*metadata\b"
 )
 IWA_CHART_METADATA_CODEC_CALL = re.compile(
     r"\b(?:[A-Za-z_][A-Za-z0-9_]*[ \t\r\n]*::[ \t\r\n]*)*"
@@ -5769,14 +5756,11 @@ IWA_CHART_DATA_RAW_ID_PARAMETER = re.compile(
     r"\b"
 )
 
-IWA_CHART_DATA_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/chart_data_codec.rs"
-)
+IWA_CHART_DATA_CODEC_SOURCE = IWA_CHART_CODEC_ROOT / "data.rs"
 IWA_CHART_DATA_CODEC_PROJECTION_SOURCE = Path(
     "crates/litchi-iwa-protos/src/buffa-projections/TSCHChartDataArchive.proto"
 )
-IWA_CHART_DATA_CODEC_PUBLIC_SOURCE = IWA_PROTOS_FACADE_SOURCE
-IWA_CHART_DATA_CODEC_MODULE = "chart_data_codec"
+IWA_CHART_DATA_CODEC_MODULE = "data"
 IWA_CHART_DATA_CODEC_GENERATED_MODULE = "buffa_chart_data_generated"
 IWA_CHART_DATA_CODEC_HIDDEN_MODULE = re.compile(
     rf"(?m)#\s*\[\s*doc\s*\(\s*hidden\s*\)\s*\][\s\r\n]*"
@@ -5871,7 +5855,7 @@ IWA_CHART_DATA_COMMON_IMPORT = re.compile(
     r"[ \t\r\n]*::[ \t\r\n]*\{[^{};]*\b(?:data|ChartData)\b)"
 )
 IWA_CHART_DATA_CODEC_IMPORT = re.compile(
-    r"\blitchi_iwa_protos[ \t\r\n]*::[ \t\r\n]*chart_data_codec\b"
+    r"\blitchi_iwa_codecs\s*::\s*chart\s*::\s*data\b"
 )
 IWA_CHART_DATA_FOCUSED_MODULE = re.compile(
     r"(?m)^[ \t]*(?P<visibility>pub(?:\([^()]*\))?[ \t\r\n]+)?"
@@ -5912,11 +5896,8 @@ IWA_CHART_DATA_HOST_COMPAT_REEXPORT = re.compile(
 # representation directly.  Keep this boundary source-local so unrelated
 # chart-property mutations in the host can continue to use their compatibility
 # graph while the authoring seam is migrated.
-IWA_CHART_GRID_CREATION_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/chart_grid_creation_codec.rs"
-)
-IWA_CHART_GRID_CREATION_CODEC_PUBLIC_SOURCE = IWA_PROTOS_FACADE_SOURCE
-IWA_CHART_GRID_CREATION_CODEC_MODULE = "chart_grid_creation_codec"
+IWA_CHART_GRID_CREATION_CODEC_SOURCE = IWA_CHART_CODEC_ROOT / "grid_creation.rs"
+IWA_CHART_GRID_CREATION_CODEC_MODULE = "grid_creation"
 IWA_CHART_GRID_CREATION_CODEC_REQUIRED_TYPES = (
     "ChartGridCreationRequest",
     "PreparedChartGridCreation",
@@ -8035,7 +8016,7 @@ def _chart_metadata_boundary_active(root: Path) -> bool:
 
     if (root / IWA_CHART_METADATA_CODEC_SOURCE).is_file():
         return True
-    codec_public = root / IWA_CHART_METADATA_CODEC_PUBLIC_SOURCE
+    codec_public = root / IWA_CHART_CODEC_PUBLIC_SOURCE
     if codec_public.is_file():
         codec_source = _mask_rust_cfg_test_items(
             codec_public.read_text(encoding="utf-8")
@@ -8158,7 +8139,7 @@ def _chart_metadata_check_codec_source(root: Path) -> list[str]:
     """Check the private Buffa chart-metadata projection and codec seam."""
 
     codec_path = root / IWA_CHART_METADATA_CODEC_SOURCE
-    public_path = root / IWA_CHART_METADATA_CODEC_PUBLIC_SOURCE
+    public_path = root / IWA_CHART_CODEC_PUBLIC_SOURCE
     violations: list[str] = []
     if not codec_path.is_file():
         return [
@@ -8166,7 +8147,7 @@ def _chart_metadata_check_codec_source(root: Path) -> list[str]:
             f"{IWA_CHART_METADATA_CODEC_SOURCE}"
         ]
 
-    raw_codec = codec_path.read_text(encoding="utf-8")
+    raw_codec = iwa_codec_source(codec_path)
     codec = _mask_rust_non_code(_mask_rust_cfg_test_items(raw_codec))
     for name in IWA_CHART_METADATA_CODEC_REQUIRED_TYPES:
         if re.search(
@@ -8221,7 +8202,7 @@ def _chart_metadata_check_codec_source(root: Path) -> list[str]:
     if not public_path.is_file():
         violations.append(
             "neutral chart-metadata codec public module source is missing: "
-            f"{IWA_CHART_METADATA_CODEC_PUBLIC_SOURCE}"
+            f"{IWA_CHART_CODEC_PUBLIC_SOURCE}"
         )
         return sorted(set(violations))
 
@@ -8230,38 +8211,9 @@ def _chart_metadata_check_codec_source(root: Path) -> list[str]:
     if _rust_root_level_matches(public, IWA_CHART_METADATA_CODEC_HIDDEN_MODULE) == ():
         violations.append(
             "neutral chart-metadata codec module must be hidden: "
-            f"{IWA_CHART_METADATA_CODEC_PUBLIC_SOURCE}"
+            f"{IWA_CHART_CODEC_PUBLIC_SOURCE}"
         )
-    generated_declarations = _rust_root_level_module_declarations(
-        public,
-        frozenset({IWA_CHART_METADATA_CODEC_GENERATED_MODULE}),
-    )
-    if not generated_declarations:
-        violations.append(
-            "neutral chart-metadata codec is missing its private Buffa generated "
-            f"module: {IWA_CHART_METADATA_CODEC_PUBLIC_SOURCE}"
-        )
-    for _, visibility, shape, body, line_number in generated_declarations:
-        if visibility is not None:
-            violations.append(
-                "neutral chart-metadata codec generated module must remain private: "
-                f"{IWA_CHART_METADATA_CODEC_PUBLIC_SOURCE}:{line_number}"
-            )
-        if shape == "invalid" or (
-            shape == "inline" and not _rust_generated_module_include_is_valid(body)
-        ):
-            violations.append(
-                "neutral chart-metadata codec generated module has invalid include "
-                f"shape: {IWA_CHART_METADATA_CODEC_PUBLIC_SOURCE}:{line_number}"
-            )
-    if _rust_root_generated_public_leaks(
-        public,
-        frozenset({IWA_CHART_METADATA_CODEC_GENERATED_MODULE}),
-    ):
-        violations.append(
-            "neutral chart-metadata codec must not re-export Buffa generated types: "
-            f"{IWA_CHART_METADATA_CODEC_PUBLIC_SOURCE}"
-        )
+    violations.extend(_chart_generated_view(root, public, IWA_CHART_METADATA_CODEC_GENERATED_MODULE))
     return sorted(set(violations))
 
 
@@ -8323,7 +8275,7 @@ def _audit_focused_chart_metadata_owner(
             f"focused {format_name} chart-metadata owner is missing its common "
             f"ChartMetadata import: {owner_path}"
         )
-    if "chart_metadata_codec" not in owner_code:
+    if IWA_CHART_METADATA_CODEC_IMPORT.search(owner_code) is None:
         violations.append(
             f"focused {format_name} chart-metadata owner must delegate to the shared "
             f"codec: {owner_path}"
@@ -8420,7 +8372,7 @@ def _chart_data_boundary_active(root: Path) -> bool:
 
     if (root / IWA_CHART_DATA_CODEC_SOURCE).is_file():
         return True
-    codec_public = root / IWA_CHART_DATA_CODEC_PUBLIC_SOURCE
+    codec_public = root / IWA_CHART_CODEC_PUBLIC_SOURCE
     if codec_public.is_file():
         codec_source = _mask_rust_cfg_test_items(
             codec_public.read_text(encoding="utf-8")
@@ -8550,7 +8502,7 @@ def _chart_data_check_codec_source(root: Path) -> list[str]:
     """Check the private Buffa chart-data projection and codec seam."""
 
     codec_path = root / IWA_CHART_DATA_CODEC_SOURCE
-    public_path = root / IWA_CHART_DATA_CODEC_PUBLIC_SOURCE
+    public_path = root / IWA_CHART_CODEC_PUBLIC_SOURCE
     violations: list[str] = []
     if not codec_path.is_file():
         return [
@@ -8565,7 +8517,7 @@ def _chart_data_check_codec_source(root: Path) -> list[str]:
             f"{projection_path.relative_to(root)}"
         )
 
-    raw_codec = codec_path.read_text(encoding="utf-8")
+    raw_codec = iwa_codec_source(codec_path)
     codec = _mask_rust_non_code(_mask_rust_cfg_test_items(raw_codec))
     for name in IWA_CHART_DATA_CODEC_REQUIRED_TYPES:
         if re.search(
@@ -8619,7 +8571,7 @@ def _chart_data_check_codec_source(root: Path) -> list[str]:
     if not public_path.is_file():
         violations.append(
             "neutral chart-data codec public module source is missing: "
-            f"{IWA_CHART_DATA_CODEC_PUBLIC_SOURCE}"
+            f"{IWA_CHART_CODEC_PUBLIC_SOURCE}"
         )
         return sorted(set(violations))
 
@@ -8628,47 +8580,16 @@ def _chart_data_check_codec_source(root: Path) -> list[str]:
     if _rust_root_level_matches(public, IWA_CHART_DATA_CODEC_HIDDEN_MODULE) == ():
         violations.append(
             "neutral chart-data codec module must be hidden: "
-            f"{IWA_CHART_DATA_CODEC_PUBLIC_SOURCE}"
+            f"{IWA_CHART_CODEC_PUBLIC_SOURCE}"
         )
-    generated_declarations = _rust_root_level_module_declarations(
-        public, frozenset({IWA_CHART_DATA_CODEC_GENERATED_MODULE})
-    )
-    if not generated_declarations:
-        violations.append(
-            "neutral chart-data codec is missing its private Buffa generated "
-            f"module: {IWA_CHART_DATA_CODEC_PUBLIC_SOURCE}"
-        )
-    for _, visibility, shape, body, line_number in generated_declarations:
-        if visibility is not None:
-            violations.append(
-                "neutral chart-data codec generated module must remain private: "
-                f"{IWA_CHART_DATA_CODEC_PUBLIC_SOURCE}:{line_number}"
-            )
-        if shape == "invalid" or (
-            shape == "inline" and not _rust_generated_module_include_is_valid(body)
-        ):
-            violations.append(
-                "neutral chart-data codec generated module has invalid include "
-                f"shape: {IWA_CHART_DATA_CODEC_PUBLIC_SOURCE}:{line_number}"
-            )
-    if _rust_root_generated_public_leaks(
-        public, frozenset({IWA_CHART_DATA_CODEC_GENERATED_MODULE})
-    ):
-        violations.append(
-            "neutral chart-data codec must not re-export Buffa generated types: "
-            f"{IWA_CHART_DATA_CODEC_PUBLIC_SOURCE}"
-        )
+    violations.extend(_chart_generated_view(root, public, IWA_CHART_DATA_CODEC_GENERATED_MODULE))
     return sorted(set(violations))
 
 
 def _chart_data_codec_production_sources(root: Path) -> tuple[tuple[Path, str], ...]:
     """Return chart-data codec production sources, including rewrite modules.
 
-    The decoder started life as one source file and may grow a private
-    ``chart_data_codec/`` implementation directory as the writer becomes
-    larger.  Keep the boundary about the production seam rather than forcing
-    that implementation layout.  Test-only sources are deliberately excluded
-    because differential Prost fixtures are allowed there.
+    Exclude test-only sources because they can use owned message oracles.
     """
 
     codec_path = root / IWA_CHART_DATA_CODEC_SOURCE
@@ -8679,7 +8600,7 @@ def _chart_data_codec_production_sources(root: Path) -> tuple[tuple[Path, str], 
     if module_directory.is_dir():
         paths.extend(
             path
-            for path in sorted(module_directory.glob("*.rs"))
+            for path in sorted(module_directory.rglob("*.rs"))
             if path.name not in {"tests.rs", "test.rs"}
             and not path.stem.endswith("_tests")
         )
@@ -8976,7 +8897,7 @@ def _chart_grid_creation_check_codec_source(root: Path) -> list[str]:
             f"{IWA_CHART_GRID_CREATION_CODEC_SOURCE}"
         ]
 
-    raw_source = codec_path.read_text(encoding="utf-8")
+    raw_source = iwa_codec_source(codec_path)
     production_source = _mask_rust_cfg_test_items(raw_source)
     code = _mask_rust_non_code(production_source)
     violations: list[str] = []
@@ -9057,11 +8978,11 @@ def _chart_grid_creation_check_codec_source(root: Path) -> list[str]:
                 f"types: {IWA_CHART_GRID_CREATION_CODEC_SOURCE}:{line_number}"
             )
 
-    public_path = root / IWA_CHART_GRID_CREATION_CODEC_PUBLIC_SOURCE
+    public_path = root / IWA_CHART_CODEC_PUBLIC_SOURCE
     if not public_path.is_file():
         violations.append(
             "neutral chart-grid creation codec public module source is missing: "
-            f"{IWA_CHART_GRID_CREATION_CODEC_PUBLIC_SOURCE}"
+            f"{IWA_CHART_CODEC_PUBLIC_SOURCE}"
         )
     else:
         public_source = _mask_rust_cfg_test_items(
@@ -9070,7 +8991,7 @@ def _chart_grid_creation_check_codec_source(root: Path) -> list[str]:
         if IWA_CHART_GRID_CREATION_CODEC_HIDDEN_MODULE.search(public_source) is None:
             violations.append(
                 "neutral chart-grid creation codec module must be hidden: "
-                f"{IWA_CHART_GRID_CREATION_CODEC_PUBLIC_SOURCE}"
+                f"{IWA_CHART_CODEC_PUBLIC_SOURCE}"
             )
 
     return sorted(set(violations))

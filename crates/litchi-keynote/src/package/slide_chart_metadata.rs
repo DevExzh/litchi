@@ -8,8 +8,8 @@
 use std::fmt;
 
 use litchi_core::Position;
+use litchi_iwa_codecs::chart::metadata::{self as chart_metadata_codec, DecodeOptions, LabelList};
 use litchi_iwa_common::chart::{kind::Kind, metadata::ChartMetadata};
-use litchi_iwa_protos::chart_metadata_codec::{self, DecodeOptions, LabelList};
 use thiserror::Error as ThisError;
 
 use super::Package;
