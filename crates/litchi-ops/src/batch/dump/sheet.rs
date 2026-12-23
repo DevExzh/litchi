@@ -178,15 +178,7 @@ impl XlsLayout {
         if self.late_slots.is_empty() {
             return;
         }
-        let limits = crate::transaction::SemanticLimits::default();
-        let limit = if out.items.len() > limits.max_operations() {
-            "batch item limit"
-        } else if super::replay_cost::snapshot_bytes(&out.items, source)
-            // The estimate can be about a tenth low.
-            > limits.max_snapshot_bytes() / 8 * 7
-        {
-            "replay history limit"
-        } else {
+        let Some(limit) = super::replay_cost::exceeded(&out.items, source, 0) else {
             return;
         };
         let kept = self.extras.len() - self.late_slots.len();

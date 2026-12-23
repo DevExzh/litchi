@@ -11,6 +11,7 @@ use litchi_xls::worksheet::StoredCellView;
 
 use super::Xls;
 use super::children::Children;
+use super::feature_write::workbook;
 use super::owner::{CellData, ColumnLayout, Grid, LayoutLookup as _, RowLayout, SheetHandle};
 use super::spec::{
     CELL_PROPS, COLUMN_PROPS, CellKey, ColumnKey, Kind, NAMED_RANGE_PROPS, NamedRangeKey,
@@ -455,18 +456,45 @@ impl<'f> Node<'f> {
         self.file.finish(|| self.props_unfenced())
     }
 
+    // Reuse the same projection for the dump's loss warning. In particular,
+    // looking for mixed calculation fields must not scan the sheets twice.
+    pub(crate) fn dump_workbook(&self) -> Result<(Format<'_>, Option<&'static str>)> {
+        self.file.finish(|| self.workbook_format(true))
+    }
+
+    fn workbook_format(&self, compare_sheets: bool) -> Result<(Format<'_>, Option<&'static str>)> {
+        let metadata = Box::new(self.file.owner().metadata()?);
+        let date_1904 = self.file.date_1904()?;
+        let settings = if compare_sheets {
+            self.file.owner().common_workbook_settings()
+        } else {
+            self.file.owner().workbook_settings()
+        };
+        let (settings, omitted) = match settings {
+            Ok(settings) => {
+                let reason = match (settings.has_password(), settings.inconsistent_calculation()) {
+                    (true, true) => Some(
+                        "the workbook password and calculation settings that differ between worksheets",
+                    ),
+                    (true, false) => Some("the workbook password"),
+                    (false, true) => Some("calculation settings that differ between worksheets"),
+                    _ => None,
+                };
+                (settings, reason)
+            },
+            Err(_) => (Default::default(), Some("unreadable workbook settings")),
+        };
+        let props = Props::Workbook {
+            metadata,
+            date_1904,
+            settings,
+        };
+        Ok((Format::new(WORKBOOK_PROPS, Source::Xls(props)), omitted))
+    }
+
     pub(super) fn props_unfenced(&self) -> Result<Format<'_>> {
         let (table, props) = match &self.item {
-            Item::Workbook => {
-                let metadata = self.file.owner().metadata()?;
-                (
-                    WORKBOOK_PROPS,
-                    Props::Workbook {
-                        metadata: Box::new(metadata),
-                        date_1904: self.file.date_1904()?,
-                    },
-                )
-            },
+            Item::Workbook => return self.workbook_format(false).map(|(format, _)| format),
             Item::Sheet(sheet) => {
                 let view = sheet
                     .handle
@@ -572,6 +600,7 @@ pub(crate) enum Props<'a> {
     Workbook {
         metadata: Box<litchi_core::Metadata>,
         date_1904: bool,
+        settings: litchi_xls::sheet_features::edit::WorkbookSettings,
     },
     Sheet {
         name: String,
@@ -636,7 +665,17 @@ impl<'a> Props<'a> {
             Self::Workbook {
                 metadata,
                 date_1904,
-            } => workbook_value(metadata, *date_1904, WorkbookKey::at(index)?),
+                settings,
+            } => match workbook::TABLE.access(index)? {
+                crate::registry::Access::Set(workbook::Key::Metadata(key)) => {
+                    workbook_value(metadata, *date_1904, key)
+                },
+                crate::registry::Access::Set(workbook::Key::Date) => {
+                    workbook_value(metadata, *date_1904, WorkbookKey::Date1904)
+                },
+                crate::registry::Access::Set(key) => workbook::value(key, settings),
+                _ => workbook_value(metadata, *date_1904, WorkbookKey::at(index)?),
+            },
             Self::Sheet {
                 settings, print, ..
             } if index >= 3 => match index {
@@ -747,10 +786,10 @@ fn workbook_value(
             .modified
             .and_then(crate::format::workbook::utc_text),
         WorkbookKey::Date1904 => date_1904.then_some(Value::Bool(true)),
+        WorkbookKey::ExtendedManager => metadata.manager.as_deref().map(text),
+        WorkbookKey::ExtendedCompany => metadata.company.as_deref().map(text),
         WorkbookKey::ActiveTab
         | WorkbookKey::ExtendedTemplate
-        | WorkbookKey::ExtendedManager
-        | WorkbookKey::ExtendedCompany
         | WorkbookKey::ExtendedApplication
         | WorkbookKey::ExtendedPages
         | WorkbookKey::ExtendedWords
