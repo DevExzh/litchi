@@ -12,6 +12,8 @@ mod picture;
 mod source;
 #[path = "xlsb_features/titles.rs"]
 mod titles;
+#[path = "xlsb_features/validation.rs"]
+mod validation;
 
 use litchi_core::FileFormat;
 use litchi_ops::transaction::SemanticLimits;
