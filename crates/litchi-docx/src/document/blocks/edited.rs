@@ -95,6 +95,47 @@ impl Blocks {
         }
     }
 
+    /// Whether visible paragraph ordinals are the native direct paragraph
+    /// positions of `source`, the snapshot this index was read from. Unlike
+    /// [`Self::has_direct_paragraph_axis`], this also accepts a body read
+    /// through its markup compatibility declarations, which Word writes into
+    /// every document, when no block was selected or unwrapped by them.
+    #[must_use]
+    pub fn has_native_paragraph_positions(&self, source: &Snapshot) -> bool {
+        let index = match &self.index {
+            Index::Paragraphs(_) => return self.has_direct_paragraph_axis(source),
+            Index::Full(index) => index,
+        };
+        if !index.positions.is_preserved() {
+            return false;
+        }
+        let blocks = source.paragraph_count() + source.table_count();
+        let Some((blocks, section)) = index.entries.split_at_checked(blocks) else {
+            return false;
+        };
+        let (mut paragraphs, mut tables) = (0, 0);
+        for entry in blocks {
+            let count = match entry.kind {
+                BlockKind::Paragraph => &mut paragraphs,
+                BlockKind::Table => &mut tables,
+                _ => return false,
+            };
+            if entry.wrapped || entry.direct != entry.ordinal || entry.ordinal != *count {
+                return false;
+            }
+            *count += 1;
+        }
+        paragraphs as usize == source.paragraph_count()
+            && matches!(
+                section,
+                [] | [BlockEntry {
+                    kind: BlockKind::SectionProperties,
+                    wrapped: false,
+                    ..
+                }]
+            )
+    }
+
     /// Reuse this main body's visible block index for a native paragraph edit.
     /// Returns `None` when the index, namespace scopes, or patch do not
     /// establish the same block classification as indexing the published XML.
