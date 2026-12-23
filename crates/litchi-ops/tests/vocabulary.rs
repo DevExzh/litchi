@@ -669,6 +669,10 @@ fn scoped_ident(element: &str, name: &str) -> String {
     if element == "paragraph" && name == "rtl" {
         return "LAYOUT_RTL".to_owned();
     }
+    // KERN already selects markRPr.kern. The bare key seeds the initial run.
+    if (element, name) == ("paragraph", "kern") {
+        return "RUN_KERN".to_owned();
+    }
     // Cell padding already publishes TOP, LEFT, BOTTOM and RIGHT.
     if element == "tc" && (name.starts_with("border.") || name.starts_with("merge.")) {
         name.split('.').map(screaming).collect::<Vec<_>>().join("_")
