@@ -20,10 +20,9 @@ mod prebuilt;
 mod production_codec_guard;
 
 use generated_cache::Unless as _;
-use lexed_source::LexedSource;
+use lexed_source::{rust_block_comment_end, rust_code_marker_count, rust_route_literal_end};
 use production_codec_guard::source::{
-    FORBIDDEN_BUFFA_OWNERSHIP_MARKERS, FORBIDDEN_MESSAGE_MARKERS, has_forbidden_codec_marker,
-    production_codec_source,
+    FORBIDDEN_BUFFA_OWNERSHIP_MARKERS, FORBIDDEN_MESSAGE_MARKERS, production_codec_source,
 };
 
 const PROTO_DIRECTORY: &str = "src/protos";
@@ -67,7 +66,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/package_metadata_media_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_formula_codec.rs");
     println!("cargo:rerun-if-changed=src/table_merge_formula_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_hidden_state_codec.rs");
     println!("cargo:rerun-if-changed=src/production_codec_guard.rs");
     println!("cargo:rerun-if-changed=src/table_info_codec.rs");
     println!("cargo:rerun-if-changed=src/table_appearance_codec.rs");
@@ -2440,11 +2438,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "crate::buffa_table_info_generated::",
             "mod buffa_table_info_generated {",
         ),
-        (
-            "src/pages_hidden_state_codec.rs",
-            "crate::buffa_pages_hidden_state_generated::",
-            "mod buffa_pages_hidden_state_generated {",
-        ),
     ];
     // Not every focused codec needs a generated view.  Keep those raw-only
     // paths explicit as well, so adding a new `*_codec.rs` cannot silently
@@ -2599,86 +2592,10 @@ fn rust_declaration_item(declaration: &str) -> Option<&str> {
     Some(declaration)
 }
 
-/// Count a route marker only when it starts in production Rust code and does
-/// not cross a comment. String literals remain searchable because a few route
-/// markers intentionally include a literal type name; a marker that starts
-/// inside a literal is rejected. `production_codec_source` removes complete
-/// `#[cfg(test)]` items before the lexical pass.
-fn rust_code_marker_count(source: &str, marker: &str) -> usize {
-    rust_code_marker_offsets(source, marker).len()
-}
-
-fn rust_code_marker_offsets(source: &str, marker: &str) -> Vec<usize> {
-    if marker.is_empty() {
-        return Vec::new();
-    }
-
-    let lexed = LexedSource::of(source);
-    lexed
-        .production
-        .match_indices(marker)
-        .filter_map(|(start, _)| {
-            let end = start.checked_add(marker.len())?;
-            (lexed.marker_start.get(start).copied().unwrap_or(false)
-                && lexed
-                    .code
-                    .get(start..end)
-                    .is_some_and(|span| span.iter().all(|is_code| *is_code)))
-            .then_some(start)
-        })
-        .collect()
-}
-
-fn rust_code_maps(bytes: &[u8]) -> (Vec<bool>, Vec<bool>) {
-    let mut code = vec![false; bytes.len()];
-    let mut marker_start = vec![false; bytes.len()];
-    let mut cursor = 0usize;
-
-    while cursor < bytes.len() {
-        if bytes.get(cursor) == Some(&b'/') && bytes.get(cursor + 1) == Some(&b'/') {
-            cursor += 2;
-            while cursor < bytes.len() && bytes[cursor] != b'\n' {
-                cursor += 1;
-            }
-            continue;
-        }
-        if bytes.get(cursor) == Some(&b'/') && bytes.get(cursor + 1) == Some(&b'*') {
-            let mut depth = 1usize;
-            cursor += 2;
-            while cursor < bytes.len() && depth != 0 {
-                if bytes.get(cursor) == Some(&b'/') && bytes.get(cursor + 1) == Some(&b'*') {
-                    depth = depth.saturating_add(1);
-                    cursor += 2;
-                } else if bytes.get(cursor) == Some(&b'*') && bytes.get(cursor + 1) == Some(&b'/') {
-                    depth = depth.saturating_sub(1);
-                    cursor += 2;
-                } else {
-                    cursor += 1;
-                }
-            }
-            continue;
-        }
-
-        if let Some(end) = rust_route_literal_end(bytes, cursor) {
-            for is_code in &mut code[cursor..end] {
-                *is_code = true;
-            }
-            cursor = end;
-            continue;
-        }
-
-        code[cursor] = true;
-        marker_start[cursor] = true;
-        cursor += 1;
-    }
-
-    (code, marker_start)
-}
-
 /// Count one exact Rust string literal in production code. Unlike a marker
 /// count, this intentionally matches the literal token itself: generated
 /// include paths are strings, but a comment or another literal containing the
-/// same text must not satisfy the private-module boundary.
+/// same text must not satisfy the generated module boundary.
 fn rust_string_literal_count(source: &str, expected: &str) -> usize {
     let production = production_codec_source(source);
     let source = production.as_ref();
@@ -2708,190 +2625,6 @@ fn rust_string_literal_count(source: &str, expected: &str) -> usize {
         cursor = end;
     }
     count
-}
-
-/// Check a marker within the body of the one function carrying `declaration`.
-/// This keeps strict wrapper/cross-check pairs associated without depending on
-/// item order or line layout.  The small brace scanner skips comments and Rust
-/// literals so fixture text cannot manufacture a function boundary.
-fn rust_function_body_contains_marker(source: &str, declaration: &str, marker: &str) -> bool {
-    let production = production_codec_source(source);
-    let source = production.as_ref();
-    let Some(start) = rust_code_marker_offsets(source, declaration)
-        .first()
-        .copied()
-    else {
-        return false;
-    };
-    let signature_start = start.saturating_add(declaration.len());
-    let Some(opening_brace) = rust_code_opening_brace(source, signature_start) else {
-        return false;
-    };
-    let Some(end) = rust_braced_item_end(source, opening_brace) else {
-        return false;
-    };
-    rust_code_marker_count(&source[opening_brace..end], marker) != 0
-}
-
-fn rust_code_opening_brace(source: &str, mut cursor: usize) -> Option<usize> {
-    let bytes = source.as_bytes();
-    while cursor < bytes.len() {
-        if bytes.get(cursor) == Some(&b'/') && bytes.get(cursor + 1) == Some(&b'/') {
-            cursor = bytes[cursor..]
-                .iter()
-                .position(|byte| *byte == b'\n')
-                .map_or(bytes.len(), |offset| cursor + offset + 1);
-            continue;
-        }
-        if bytes.get(cursor) == Some(&b'/') && bytes.get(cursor + 1) == Some(&b'*') {
-            cursor = rust_block_comment_end(bytes, cursor);
-            continue;
-        }
-        if let Some(end) = rust_route_literal_end(bytes, cursor) {
-            cursor = end;
-            continue;
-        }
-        if bytes[cursor] == b'{' {
-            return Some(cursor);
-        }
-        cursor += 1;
-    }
-    None
-}
-
-fn rust_braced_item_end(source: &str, opening_brace: usize) -> Option<usize> {
-    let bytes = source.as_bytes();
-    let mut depth = 0usize;
-    let mut cursor = opening_brace;
-    while cursor < bytes.len() {
-        if bytes.get(cursor) == Some(&b'/') && bytes.get(cursor + 1) == Some(&b'/') {
-            cursor = bytes[cursor..]
-                .iter()
-                .position(|byte| *byte == b'\n')
-                .map_or(bytes.len(), |offset| cursor + offset + 1);
-            continue;
-        }
-        if bytes.get(cursor) == Some(&b'/') && bytes.get(cursor + 1) == Some(&b'*') {
-            cursor = rust_block_comment_end(bytes, cursor);
-            continue;
-        }
-        if let Some(end) = rust_route_literal_end(bytes, cursor) {
-            cursor = end;
-            continue;
-        }
-        match bytes[cursor] {
-            b'{' => depth = depth.checked_add(1)?,
-            b'}' => {
-                depth = depth.checked_sub(1)?;
-                if depth == 0 {
-                    return cursor.checked_add(1);
-                }
-            },
-            _ => {},
-        }
-        cursor += 1;
-    }
-    None
-}
-
-fn rust_block_comment_end(bytes: &[u8], mut cursor: usize) -> usize {
-    let mut depth = 0usize;
-    while cursor < bytes.len() {
-        if bytes.get(cursor) == Some(&b'/') && bytes.get(cursor + 1) == Some(&b'*') {
-            depth = depth.saturating_add(1);
-            cursor += 2;
-        } else if bytes.get(cursor) == Some(&b'*') && bytes.get(cursor + 1) == Some(&b'/') {
-            depth = depth.saturating_sub(1);
-            cursor += 2;
-            if depth == 0 {
-                return cursor;
-            }
-        } else {
-            cursor += 1;
-        }
-    }
-    cursor
-}
-
-/// Return the end of a Rust string, byte string, raw string, character, or
-/// byte-character literal beginning at `cursor`. Lifetimes are left in normal
-/// code so a `'name` token cannot hide a route marker.
-fn rust_route_literal_end(bytes: &[u8], cursor: usize) -> Option<usize> {
-    let (quote, raw_hashes) = if bytes.get(cursor) == Some(&b'r')
-        || (bytes.get(cursor) == Some(&b'b') && bytes.get(cursor + 1) == Some(&b'r'))
-    {
-        let prefix = if bytes[cursor] == b'b' {
-            cursor + 2
-        } else {
-            cursor + 1
-        };
-        let mut quote = prefix;
-        while bytes.get(quote) == Some(&b'#') {
-            quote += 1;
-        }
-        (bytes.get(quote) == Some(&b'"')).then_some((quote, quote - prefix))?
-    } else if bytes.get(cursor) == Some(&b'"') {
-        (cursor, 0)
-    } else if bytes.get(cursor) == Some(&b'b') && bytes.get(cursor + 1) == Some(&b'"') {
-        (cursor + 1, 0)
-    } else if bytes.get(cursor) == Some(&b'\'') {
-        let end = rust_route_char_end(bytes, cursor)?;
-        return Some(end);
-    } else if bytes.get(cursor) == Some(&b'b') && bytes.get(cursor + 1) == Some(&b'\'') {
-        let end = rust_route_char_end(bytes, cursor + 1)?;
-        return Some(end);
-    } else {
-        return None;
-    };
-
-    if raw_hashes != 0 || bytes.get(quote) == Some(&b'"') && cursor != quote {
-        let mut probe = quote + 1;
-        while probe < bytes.len() {
-            if bytes[probe] == b'"'
-                && bytes
-                    .get(probe + 1..probe + 1 + raw_hashes)
-                    .is_some_and(|tail| tail.iter().all(|byte| *byte == b'#'))
-            {
-                return Some(probe + 1 + raw_hashes);
-            }
-            probe += 1;
-        }
-        return Some(bytes.len());
-    }
-
-    let mut probe = quote + 1;
-    while probe < bytes.len() {
-        if bytes[probe] == b'\\' {
-            probe = probe.saturating_add(2);
-        } else if bytes[probe] == b'"' {
-            return Some(probe + 1);
-        } else {
-            probe += 1;
-        }
-    }
-    Some(bytes.len())
-}
-
-fn rust_route_char_end(bytes: &[u8], quote: usize) -> Option<usize> {
-    let first = *bytes.get(quote + 1)?;
-    if (first.is_ascii_alphanumeric() || first == b'_') && bytes.get(quote + 2) != Some(&b'\'') {
-        return None;
-    }
-
-    let mut probe = quote + 1;
-    while probe < bytes.len() {
-        if bytes[probe] == b'\n' || bytes[probe] == b'\r' {
-            return None;
-        }
-        if bytes[probe] == b'\\' {
-            probe = probe.saturating_add(2);
-        } else if bytes[probe] == b'\'' {
-            return Some(probe + 1);
-        } else {
-            probe += 1;
-        }
-    }
-    None
 }
 
 fn proto_identifier_byte(byte: u8) -> bool {
@@ -7196,186 +6929,14 @@ optional bool pivot_hidden = 4;\n\
             "317cb5316938889f128486f18c5fa7d6940d1392a5f59486dba30c19053979e9",
         ),
     ];
-    const PRIVATE_MODULE_DECLARATION: &str = "mod buffa_pages_hidden_state_generated {";
+    const SHARED_MODULE_DECLARATION: &str = "pub mod buffa_pages_hidden_state_generated {";
     const PRIVATE_INCLUDE_PATH: &str =
         "\"/buffa-pages-hidden-state/iwa_pages_hidden_state_buffa_protos.rs\"";
-    const ROUTER_DECLARATIONS: [&str; 39] = [
-        "const TABLE_INFO_SUPER_FIELD: u32 = 1;",
-        "const TABLE_INFO_MODEL_FIELD: u32 = 2;",
-        "const TABLE_INFO_VIEW_UIDS_FIELD: u32 = 6;",
-        "const TABLE_INFO_HIDDEN_STATES_UUID_FIELD: u32 = 8;",
-        "const TABLE_MODEL_ROWS_FIELD: u32 = 6;",
-        "const TABLE_MODEL_COLUMNS_FIELD: u32 = 7;",
-        "const TABLE_MODEL_HIDDEN_ROWS_FIELD: u32 = 14;",
-        "const TABLE_MODEL_HIDDEN_COLUMNS_FIELD: u32 = 15;",
-        "const TABLE_MODEL_COLUMN_FORMULA_OWNER_FIELD: u32 = 34;",
-        "const TABLE_MODEL_ROW_FORMULA_OWNER_FIELD: u32 = 35;",
-        "const TABLE_MODEL_USER_HIDDEN_ROWS_FIELD: u32 = 41;",
-        "const TABLE_MODEL_USER_HIDDEN_COLUMNS_FIELD: u32 = 42;",
-        "const TABLE_MODEL_HIDDEN_STATES_OWNER_FIELD: u32 = 70;",
-        "const UUID_LOWER_FIELD: u32 = 1;",
-        "const UUID_UPPER_FIELD: u32 = 2;",
-        "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
-        "const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;",
-        "const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;",
-        "const OWNER_UID_FIELD: u32 = 1;",
-        "const OWNER_STATES_FIELD: u32 = 2;",
-        "const STATE_UID_FIELD: u32 = 1;",
-        "const STATE_COLUMN_EXTENT_FIELD: u32 = 2;",
-        "const STATE_ROW_EXTENT_FIELD: u32 = 3;",
-        "const EXTENT_UID_FIELD: u32 = 1;",
-        "const EXTENT_BASE_STATES_FIELD: u32 = 2;",
-        "const EXTENT_DIRECTION_FIELD: u32 = 3;",
-        "const EXTENT_NEEDS_FILTER_UPDATE_FIELD: u32 = 6;",
-        "const EXTENT_FILTER_SET_FIELD: u32 = 8;",
-        "const ROW_STATE_UID_FIELD: u32 = 1;",
-        "const ROW_STATE_USER_HIDDEN_FIELD: u32 = 2;",
-        "const ROW_STATE_FILTERED_FIELD: u32 = 3;",
-        "const ROW_STATE_PIVOT_HIDDEN_FIELD: u32 = 4;",
-        "const MAX_RECURSION: u32 = 64;",
-        "pub fn decode_table_info(",
-        "pub fn decode_table_model(",
-        "pub fn decode_hidden_states_owner(",
-        "pub fn decode_hidden_state_extent(",
-        "pub fn decode_row_or_column_state(",
-        "pub fn rewrite_table_info(",
-    ];
-    const REWRITE_DECLARATIONS: [&str; 9] = [
-        "pub fn rewrite_table_model(",
-        "pub fn rewrite_hidden_states_owner(",
-        "pub fn rewrite_hidden_state_extent(",
-        "pub fn rewrite_row_or_column_state(",
-        "pub fn prepare_table_info_rewrite<'source>(",
-        "pub fn prepare_table_model_rewrite<'source>(",
-        "pub fn prepare_hidden_states_owner_rewrite<'source>(",
-        "pub fn prepare_hidden_state_extent_rewrite<'source>(",
-        "pub fn prepare_row_or_column_state_rewrite<'source>(",
-    ];
-    const PREFLIGHT_DECLARATIONS: &[&str] = &[
-        "fn scan_fields(",
-        "fn parse_uuid<'source>(",
-        "fn parse_reference(",
-        "fn parse_table_info<'source>(",
-        "fn parse_table_model<'source>(",
-        "fn parse_owner<'source>(",
-        "fn parse_hidden_states<'source>(",
-        "fn parse_extent<'source>(",
-        "fn parse_row_state<'source>(",
-        "fn cross_check_uuid(",
-        "fn cross_check_reference(",
-        "fn cross_check_table_info(",
-        "fn cross_check_table_model(",
-        "fn cross_check_owner(",
-        "fn cross_check_extent(",
-        "fn cross_check_row_state(",
-        "fn parse_formula_owner_dependencies(",
-        "fn cross_check_formula_owner_dependencies(",
-        "fn parse_hidden_state_formula_owner(",
-        "fn cross_check_hidden_state_formula_owner(",
-        "fn parse_filter_set(",
-        "fn cross_check_filter_set(",
-        "fn parse_cfuuid(",
-        "fn cross_check_cfuuid(",
-    ];
-    const LAZY_VIEW_DECLARATIONS: &[&str] = &[
-        "projection::UuidLazyView<'_>",
-        "projection::ReferenceLazyView<'_>",
-        "projection::TableInfoArchiveLazyView<'_>",
-        "projection::TableModelArchiveLazyView<'_>",
-        "projection::HiddenStatesOwnerArchiveLazyView<'_>",
-        "projection::HiddenStateExtentArchiveLazyView<'_>",
-        "projection::RowOrColumnStateLazyView<'_>",
-    ];
-    const DEPENDENCY_ROUTER_DECLARATIONS: &[&str] = &[
-        "const TABLE_MODEL_FILTERED_ROWS_FIELD: u32 = 40;",
-        "const TABLE_MODEL_BASE_COLUMN_ROW_UIDS_FIELD: u32 = 46;",
-        "const FORMULA_OWNER_UID_FIELD: u32 = 1;",
-        "const FORMULA_OWNER_INTERNAL_ID_FIELD: u32 = 2;",
-        "const FORMULA_OWNER_KIND_FIELD: u32 = 3;",
-        "const FORMULA_OWNER_REFERENCE_FIELD: u32 = 11;",
-        "const FORMULA_OWNER_BASE_UID_FIELD: u32 = 12;",
-        "const HIDDEN_FORMULA_OWNER_ID_FIELD: u32 = 1;",
-        "const HIDDEN_FORMULA_OWNER_NEEDS_UPDATE_FIELD: u32 = 3;",
-        "const FILTER_SET_TYPE_FIELD: u32 = 1;",
-        "const FILTER_SET_ENABLED_FIELD: u32 = 2;",
-        "const FILTER_SET_NEEDS_FORMULA_REWRITE_FIELD: u32 = 4;",
-        "const FILTER_SET_OFFSETS_FIELD: u32 = 5;",
-        "pub const COLUMN_ROW_UID_MAP_MESSAGE_TYPE: u32 = 6_267;",
-        "pub const LEGACY_COLUMN_ROW_UID_MAP_MESSAGE_TYPE: u32 = 6_200;",
-        "pub const FORMULA_OWNER_DEPENDENCIES_MESSAGE_TYPE: u32 = 4_008;",
-        "pub const HIDDEN_STATE_FORMULA_OWNER_MESSAGE_TYPE: u32 = 6_204;",
-        "pub const FILTER_SET_MESSAGE_TYPE: u32 = 6_220;",
-        "pub fn validate_column_row_uid_map_message_type(",
-        "pub fn qualify_column_row_uid_map(",
-        "pub fn decode_formula_owner_dependencies(",
-        "pub fn decode_formula_owner_dependencies_with_report(",
-        "pub fn decode_hidden_state_formula_owner(",
-        "pub fn decode_hidden_state_formula_owner_with_report(",
-        "pub fn decode_filter_set(",
-        "pub fn decode_filter_set_with_report(",
-    ];
-    const DEPENDENCY_LAZY_VIEW_DECLARATIONS: &[&str] = &[
-        "projection::FormulaOwnerDependenciesArchiveLazyView<'_>",
-        "projection::HiddenStateFormulaOwnerArchiveLazyView<'_>",
-        "projection::FilterSetArchiveLazyView<'_>",
-        "projection::CFUUIDArchiveLazyView<'_>",
-    ];
-    // Keep each public report-producing wrapper tied to its own strict
-    // preflight/cross-check pair.  These checks are deliberately set-based:
-    // implementation order is free to evolve, while a wrapper cannot become a
-    // raw generated-view shortcut without a build failure.
-    const STRICT_WRAPPER_CALLS: [(&str, &str); 8] = [
-        (
-            "pub fn decode_table_info_with_report(",
-            "cross_check_table_info(source, &parsed, options)?;",
-        ),
-        (
-            "pub fn decode_table_model_with_report(",
-            "cross_check_table_model(source, &parsed, options)?;",
-        ),
-        (
-            "pub fn decode_hidden_states_owner_with_report(",
-            "cross_check_owner(source, &parsed, options)?;",
-        ),
-        (
-            "pub fn decode_hidden_state_extent_with_report(",
-            "cross_check_extent(source, &parsed, options)?;",
-        ),
-        (
-            "pub fn decode_row_or_column_state_with_report(",
-            "cross_check_row_state(source, &parsed, options)?;",
-        ),
-        (
-            "pub fn decode_formula_owner_dependencies_with_report(",
-            "cross_check_formula_owner_dependencies(source, &parsed, options)?;",
-        ),
-        (
-            "pub fn decode_hidden_state_formula_owner_with_report(",
-            "cross_check_hidden_state_formula_owner(source, &parsed, options)?;",
-        ),
-        (
-            "pub fn decode_filter_set_with_report(",
-            "cross_check_filter_set(source, &parsed, options)?;",
-        ),
-    ];
-    const PRODUCTION_CORE_MARKERS: &[&str] = &[
-        "pub struct DecodeOptions",
-        "pub struct DecodeReport",
-        "pub struct RewriteExecutionLimits",
-        "pub struct RewriteExecutionRequirements",
-        "pub struct PreparedRewrite<'source>",
-        "fn validate_input(source: &[u8], options: DecodeOptions)",
-        "fn check_execution_limits(",
-        "fn measure_rewrite(",
-        "fn emit_rewrite(",
-    ];
-
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
     let tst = fs::read_to_string(proto_directory.join("TSTArchives.proto"))?;
     let tsce = fs::read_to_string(proto_directory.join("TSCEArchives.proto"))?;
     let projection =
         fs::read_to_string(projection_directory.join("TSTPagesHiddenStateProjection.proto"))?;
-    let codec = fs::read_to_string("src/pages_hidden_state_codec.rs")?;
     let lib = fs::read_to_string("src/lib.rs")?;
     let projection_schema = projection
         .lines()
@@ -7505,49 +7066,9 @@ optional bool pivot_hidden = 4;\n\
         || projection_digest != EXPECTED_PROJECTION_DIGEST
         || projection.len() != EXPECTED_PROJECTION_BYTES
         || projection_schema.contains("repeated ")
-        || !has_expected_module_declaration(&lib, PRIVATE_MODULE_DECLARATION)
-        || rust_code_marker_count(&lib, PRIVATE_MODULE_DECLARATION) != 1
+        || !lib.contains("#[doc(hidden)]\npub mod buffa_pages_hidden_state_generated {")
+        || rust_code_marker_count(&lib, SHARED_MODULE_DECLARATION) != 1
         || rust_string_literal_count(&lib, PRIVATE_INCLUDE_PATH) != 1
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .chain(DEPENDENCY_ROUTER_DECLARATIONS.iter())
-            .chain(REWRITE_DECLARATIONS.iter())
-            .all(|marker| rust_code_marker_count(&codec, marker) == 1)
-        || !PREFLIGHT_DECLARATIONS
-            .iter()
-            .all(|marker| rust_code_marker_count(&codec, marker) == 1)
-        || !PRODUCTION_CORE_MARKERS
-            .iter()
-            .all(|marker| rust_code_marker_count(&codec, marker) == 1)
-        || !STRICT_WRAPPER_CALLS.iter().all(|(wrapper, call)| {
-            rust_code_marker_count(&codec, wrapper) == 1
-                && rust_function_body_contains_marker(
-                    &codec,
-                    wrapper,
-                    "validate_input(source, options)?;",
-                )
-                && rust_function_body_contains_marker(&codec, wrapper, call)
-        })
-        || !LAZY_VIEW_DECLARATIONS
-            .iter()
-            .chain(DEPENDENCY_LAZY_VIEW_DECLARATIONS.iter())
-            // The owner envelope is intentionally reused by the table-model
-            // and standalone owner cross-checks. Every generated type must be
-            // exercised, while legitimate repeated call sites are allowed.
-            .all(|marker| rust_code_marker_count(&codec, marker) >= 1)
-        || rust_code_marker_count(&codec, "options.buffa().decode_lazy_view(")
-            < LAZY_VIEW_DECLARATIONS.len() + DEPENDENCY_LAZY_VIEW_DECLARATIONS.len()
-        || rust_code_marker_count(&codec, "decode_view(") != 0
-        || has_forbidden_codec_marker(&codec)
-        || FORBIDDEN_MESSAGE_MARKERS
-            .iter()
-            .any(|fragment| rust_code_marker_count(&codec, fragment) != 0)
-        || FORBIDDEN_BUFFA_OWNERSHIP_MARKERS
-            .iter()
-            .any(|fragment| rust_code_marker_count(&codec, fragment) != 0)
-        || rust_code_marker_count(&codec, "RepeatedView") != 0
-        || rust_code_marker_count(&codec, "LazyRepeatedView") != 0
-        || rust_code_marker_count(&codec, "OwnedView") != 0
     {
         return Err(
             "Pages hidden-state projection/codec drifted from canonical TSP/TST message digests/contracts, lost handwritten preflight before private lazy Buffa views, exposed generated repeated storage, or introduced Prost/owned-view production ingress"

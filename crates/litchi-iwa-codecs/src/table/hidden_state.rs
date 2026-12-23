@@ -7,7 +7,7 @@
 //! only selected graph fields, while every unrelated field (including unknown
 //! fields and groups) is copied byte-for-byte from the caller-owned source.
 //!
-//! The private Buffa sidecar contains only singular scalar/envelope fields.
+//! The hidden Buffa sidecar contains only singular scalar/envelope fields.
 //! Repeated hidden states are parsed by the bounded wire walker below, so an
 //! input-sized `RepeatedView`/owned generated collection can never cross this
 //! boundary.
@@ -17,7 +17,8 @@ use std::{num::NonZeroU64, str};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_pages_hidden_state_generated::LitchiIwaPagesHiddenStateProjection as projection;
+use litchi_iwa_protos as proto;
+use litchi_iwa_protos::buffa_pages_hidden_state_generated::LitchiIwaPagesHiddenStateProjection as projection;
 
 const TABLE_INFO_SUPER_FIELD: u32 = 1;
 const TABLE_INFO_MODEL_FIELD: u32 = 2;
@@ -1802,8 +1803,8 @@ pub fn qualify_column_row_uid_map(
     source: &[u8],
     column_count: usize,
     row_count: usize,
-    options: crate::numbers_table_physical_sort_codec::DecodeOptions,
-) -> Result<crate::numbers_table_physical_sort_codec::ColumnRowUidMapSnapshot, DecodeError> {
+    options: proto::numbers_table_physical_sort_codec::DecodeOptions,
+) -> Result<proto::numbers_table_physical_sort_codec::ColumnRowUidMapSnapshot, DecodeError> {
     Ok(qualify_column_row_uid_map_with_report(source, column_count, row_count, options)?.0)
 }
 
@@ -1812,10 +1813,10 @@ pub fn qualify_column_row_uid_map_with_report(
     source: &[u8],
     column_count: usize,
     row_count: usize,
-    options: crate::numbers_table_physical_sort_codec::DecodeOptions,
+    options: proto::numbers_table_physical_sort_codec::DecodeOptions,
 ) -> Result<
     (
-        crate::numbers_table_physical_sort_codec::ColumnRowUidMapSnapshot,
+        proto::numbers_table_physical_sort_codec::ColumnRowUidMapSnapshot,
         DecodeReport,
     ),
     DecodeError,
@@ -1837,7 +1838,7 @@ pub fn qualify_column_row_uid_map_with_report(
     let mut budget = Budget::new(local_options);
     validate_input(source, local_options)?;
     let (snapshot, child_report) =
-        crate::numbers_table_physical_sort_codec::decode_column_row_uid_map(
+        proto::numbers_table_physical_sort_codec::decode_column_row_uid_map(
             source,
             column_count,
             row_count,
@@ -1870,7 +1871,7 @@ pub fn decode_formula_owner_dependencies_with_report(
     // this bounded identity pass so a Pages router cannot silently fall back
     // to a complete generated message for ownership discovery.
     let (_dependency_snapshot, dependency_report) =
-        crate::numbers_table_cell_dependency_codec::decode_formula_owner_dependencies_with_report(
+        proto::numbers_table_cell_dependency_codec::decode_formula_owner_dependencies_with_report(
             source,
             dependency_options(options),
         )
@@ -1947,7 +1948,7 @@ pub fn measure_hidden_state_formula_owner(
 
 /// Encode one fresh type-6204 formula-owner payload canonically.
 ///
-/// The generated Buffa types remain private to this crate.  The returned
+/// The generated Buffa types stay outside the codec API.  The returned
 /// [`RewriteOutput`] owns the canonical bytes and carries the complete finite
 /// resource report used for the preflight and readback verification passes.
 pub fn encode_hidden_state_formula_owner(
@@ -2287,7 +2288,7 @@ impl Budget {
 
     fn merge_dependency_report(
         &mut self,
-        report: crate::numbers_table_cell_dependency_codec::DecodeReport,
+        report: proto::numbers_table_cell_dependency_codec::DecodeReport,
     ) -> Result<(), DecodeError> {
         self.fields = self
             .fields
@@ -2328,7 +2329,7 @@ impl Budget {
 
     fn merge_uid_map_report(
         &mut self,
-        report: crate::numbers_table_physical_sort_codec::DecodeReport,
+        report: proto::numbers_table_physical_sort_codec::DecodeReport,
     ) -> Result<(), DecodeError> {
         self.fields = self
             .fields
@@ -2437,8 +2438,8 @@ struct ParsedState<'source> {
 
 fn dependency_options(
     options: DecodeOptions,
-) -> crate::numbers_table_cell_storage_codec::DecodeOptions {
-    crate::numbers_table_cell_storage_codec::DecodeOptions::new(
+) -> proto::numbers_table_cell_storage_codec::DecodeOptions {
+    proto::numbers_table_cell_storage_codec::DecodeOptions::new(
         options.max_input_bytes,
         options.max_fields,
         options.max_work_bytes,
@@ -2449,72 +2450,74 @@ fn dependency_options(
 }
 
 fn map_dependency_error(
-    error: crate::numbers_table_cell_dependency_codec::DecodeError,
+    error: proto::numbers_table_cell_dependency_codec::DecodeError,
 ) -> DecodeError {
     let Some(limit) = error.resource_limit() else {
         return DecodeError::invalid("formula-dependency strict codec rejected payload");
     };
     match limit {
-        crate::numbers_table_cell_dependency_codec::DecodeLimit::Bytes { observed, maximum } => {
+        proto::numbers_table_cell_dependency_codec::DecodeLimit::Bytes { observed, maximum } => {
             DecodeError::limit(DecodeLimit::InputBytes { observed, maximum })
         },
-        crate::numbers_table_cell_dependency_codec::DecodeLimit::References {
+        proto::numbers_table_cell_dependency_codec::DecodeLimit::References {
             observed,
             maximum,
         } => DecodeError::limit(DecodeLimit::States { observed, maximum }),
-        crate::numbers_table_cell_dependency_codec::DecodeLimit::Text { observed, maximum } => {
+        proto::numbers_table_cell_dependency_codec::DecodeLimit::Text { observed, maximum } => {
             DecodeError::limit(DecodeLimit::RetainedBytes { observed, maximum })
         },
-        crate::numbers_table_cell_dependency_codec::DecodeLimit::Fields { observed, maximum } => {
+        proto::numbers_table_cell_dependency_codec::DecodeLimit::Fields { observed, maximum } => {
             DecodeError::limit(DecodeLimit::Fields { observed, maximum })
         },
-        crate::numbers_table_cell_dependency_codec::DecodeLimit::Work { observed, maximum } => {
+        proto::numbers_table_cell_dependency_codec::DecodeLimit::Work { observed, maximum } => {
             DecodeError::limit(DecodeLimit::WorkBytes { observed, maximum })
         },
-        crate::numbers_table_cell_dependency_codec::DecodeLimit::Nesting { observed, maximum } => {
+        proto::numbers_table_cell_dependency_codec::DecodeLimit::Nesting { observed, maximum } => {
             DecodeError::limit(DecodeLimit::Nesting { observed, maximum })
         },
-        crate::numbers_table_cell_dependency_codec::DecodeLimit::Allocation { requested } => {
+        proto::numbers_table_cell_dependency_codec::DecodeLimit::Allocation { requested } => {
             DecodeError::allocation(requested)
         },
-        crate::numbers_table_cell_dependency_codec::DecodeLimit::Retained { observed, maximum } => {
+        proto::numbers_table_cell_dependency_codec::DecodeLimit::Retained { observed, maximum } => {
             DecodeError::limit(DecodeLimit::RetainedBytes { observed, maximum })
         },
+        _ => DecodeError::invalid("formula-dependency strict codec rejected payload"),
     }
 }
 
-fn map_uid_map_error(error: crate::numbers_table_physical_sort_codec::DecodeError) -> DecodeError {
+fn map_uid_map_error(error: proto::numbers_table_physical_sort_codec::DecodeError) -> DecodeError {
     let Some(limit) = error.resource_limit() else {
         return DecodeError::invalid("column/row UID-map strict codec rejected payload");
     };
     match limit {
-        crate::numbers_table_physical_sort_codec::DecodeLimit::Bytes { observed, maximum } => {
+        proto::numbers_table_physical_sort_codec::DecodeLimit::Bytes { observed, maximum } => {
             DecodeError::limit(DecodeLimit::InputBytes { observed, maximum })
         },
-        crate::numbers_table_physical_sort_codec::DecodeLimit::Fields { observed, maximum } => {
+        proto::numbers_table_physical_sort_codec::DecodeLimit::Fields { observed, maximum } => {
             DecodeError::limit(DecodeLimit::Fields { observed, maximum })
         },
-        crate::numbers_table_physical_sort_codec::DecodeLimit::Work { observed, maximum } => {
+        proto::numbers_table_physical_sort_codec::DecodeLimit::Work { observed, maximum } => {
             DecodeError::limit(DecodeLimit::WorkBytes { observed, maximum })
         },
-        crate::numbers_table_physical_sort_codec::DecodeLimit::Nesting { observed, maximum } => {
+        proto::numbers_table_physical_sort_codec::DecodeLimit::Nesting { observed, maximum } => {
             DecodeError::limit(DecodeLimit::Nesting { observed, maximum })
         },
-        crate::numbers_table_physical_sort_codec::DecodeLimit::Records { observed, maximum }
-        | crate::numbers_table_physical_sort_codec::DecodeLimit::Elements { observed, maximum } => {
+        proto::numbers_table_physical_sort_codec::DecodeLimit::Records { observed, maximum }
+        | proto::numbers_table_physical_sort_codec::DecodeLimit::Elements { observed, maximum } => {
             DecodeError::limit(DecodeLimit::States { observed, maximum })
         },
-        crate::numbers_table_physical_sort_codec::DecodeLimit::OutputBytes {
+        proto::numbers_table_physical_sort_codec::DecodeLimit::OutputBytes {
             observed,
             maximum,
         } => DecodeError::limit(DecodeLimit::OutputBytes { observed, maximum }),
-        crate::numbers_table_physical_sort_codec::DecodeLimit::ScratchBytes {
+        proto::numbers_table_physical_sort_codec::DecodeLimit::ScratchBytes {
             observed,
             maximum,
         } => DecodeError::limit(DecodeLimit::ScratchBytes { observed, maximum }),
-        crate::numbers_table_physical_sort_codec::DecodeLimit::Allocation { requested } => {
+        proto::numbers_table_physical_sort_codec::DecodeLimit::Allocation { requested } => {
             DecodeError::allocation(requested)
         },
+        _ => DecodeError::invalid("column/row UID-map strict codec rejected payload"),
     }
 }
 

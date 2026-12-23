@@ -6,7 +6,7 @@
 //! equal to a configured maximum is accepted, and one unit below it is
 //! rejected with the corresponding typed resource.
 
-use litchi_iwa_protos::pages_hidden_state_codec::{
+use litchi_iwa_codecs::table::hidden_state::{
     AxisDirection, DecodeError, DecodeLimit, DecodeOptions, HiddenStateExtentSnapshot,
     HiddenStatesOwnerSnapshot, HiddenStatesSnapshot, RewriteExecutionLimits,
     RowOrColumnStateSnapshot, UuidSnapshot,
@@ -118,10 +118,10 @@ fn assert_decode_boundary(
     one_under: DecodeOptions,
     expected: ExpectedLimit,
 ) {
-    litchi_iwa_protos::pages_hidden_state_codec::decode_hidden_states_owner(source, exact)
+    litchi_iwa_codecs::table::hidden_state::decode_hidden_states_owner(source, exact)
         .expect("the inclusive resource maximum must be accepted");
     let error =
-        litchi_iwa_protos::pages_hidden_state_codec::decode_hidden_states_owner(source, one_under)
+        litchi_iwa_codecs::table::hidden_state::decode_hidden_states_owner(source, one_under)
             .expect_err("one below a resource maximum must be rejected");
     assert_limit(error, expected);
 }
@@ -130,7 +130,7 @@ fn assert_decode_boundary(
 fn owner_decode_accepts_exact_and_rejects_one_under_for_every_exposed_axis() {
     let source = owner_source();
     let (owner, report) =
-        litchi_iwa_protos::pages_hidden_state_codec::decode_hidden_states_owner_with_report(
+        litchi_iwa_codecs::table::hidden_state::decode_hidden_states_owner_with_report(
             &source,
             generous_options(&source),
         )
@@ -206,18 +206,17 @@ fn owner_decode_accepts_exact_and_rejects_one_under_for_every_exposed_axis() {
 fn prepared_owner_rewrite_accepts_exact_and_rejects_one_under_execution_limits() {
     let source = owner_source();
     let (owner, _) =
-        litchi_iwa_protos::pages_hidden_state_codec::decode_hidden_states_owner_with_report(
+        litchi_iwa_codecs::table::hidden_state::decode_hidden_states_owner_with_report(
             &source,
             generous_options(&source),
         )
         .expect("fixture owner must decode");
-    let prepared =
-        litchi_iwa_protos::pages_hidden_state_codec::prepare_hidden_states_owner_rewrite(
-            &source,
-            &owner,
-            generous_options(&source),
-        )
-        .expect("fixture owner must prepare");
+    let prepared = litchi_iwa_codecs::table::hidden_state::prepare_hidden_states_owner_rewrite(
+        &source,
+        &owner,
+        generous_options(&source),
+    )
+    .expect("fixture owner must prepare");
     let requirements = prepared.execution_requirements();
     assert!(requirements.output_bytes() > 0);
     assert!(requirements.fields() > 0);
@@ -288,14 +287,14 @@ fn rewrite_reports_are_stable_at_the_inclusive_boundary() {
     let source = owner_source();
     let options = generous_options(&source);
     let owner =
-        litchi_iwa_protos::pages_hidden_state_codec::decode_hidden_states_owner(&source, options)
+        litchi_iwa_codecs::table::hidden_state::decode_hidden_states_owner(&source, options)
             .expect("fixture owner must decode");
-    let output = litchi_iwa_protos::pages_hidden_state_codec::rewrite_hidden_states_owner(
+    let output = litchi_iwa_codecs::table::hidden_state::rewrite_hidden_states_owner(
         &source, &owner, options,
     )
     .expect("exact internal rewrite limits must be inclusive");
     assert_eq!(
-        litchi_iwa_protos::pages_hidden_state_codec::decode_hidden_states_owner(
+        litchi_iwa_codecs::table::hidden_state::decode_hidden_states_owner(
             output.bytes(),
             generous_options(output.bytes()),
         )

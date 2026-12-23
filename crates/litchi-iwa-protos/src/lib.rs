@@ -1099,18 +1099,16 @@ pub mod buffa_pages_body_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the Pages body-table hidden-state
-/// graph. Repeated state/dependency collections stay on handwritten bounded
-/// paths; generated views contain only singular envelopes and scalars.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_pages_hidden_state_generated {
+pub mod buffa_pages_hidden_state_generated {
     #![allow(
         unreachable_pub,
-        reason = "The hidden-state projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "The generated projection is private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -1357,12 +1355,6 @@ pub mod group_node_category_codec;
 /// to downstream crates.
 #[doc(hidden)]
 pub mod table_info_codec;
-
-/// Internal strict Pages body-table hidden-state graph projection. Generated
-/// Buffa types remain private and caller-owned source bytes remain the rewrite
-/// authority.
-#[doc(hidden)]
-pub mod pages_hidden_state_codec;
 
 /// Internal strict Numbers names projection. Generated types remain private
 /// and all decoded names borrow caller-owned source bytes.
