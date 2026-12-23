@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - PPTX users can set slide, layout and master backgrounds, advance slides by time or click, and apply table borders around merged cells.
 - XLSB users can replace embedded pictures in place, move pictures while keeping their sub-cell offsets, and set rows and columns to repeat on every printed page.
+- XLSB users can set sheet gridlines, headings, paper size, page fitting and margins, and read manual page breaks and sheet protection details.
 - DOCX users can set fonts, kerning, shading, borders, emphasis marks, direction and vertical alignment on runs, set the font of a whole paragraph, and add borders, shading and East Asian line breaking to styles. Dumps replay these properties and warn when a shading color loses its theme reference. Long documents with many formatted runs now replay in one batch.
 - ODS and FODS users can format shape text, alignment and margins, adjust picture opacity, and set shadows on shapes and pictures.
 - XLSX data bars can now use custom negative and axis colors, axis positions, and display directions.
@@ -811,7 +812,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- DOCX and PPTX edits survive truncation or replacement of the source file. If a write fails, you can discard the partial output and save again.
+- Large XLSX dumps with row heights and formatted cells replay without extra undo history. Batches stream long runs of cell values and group picture and shape edits. Pictures added to Strict drawings remain editable. Dumps warn about data bars that use the positive color for negative values even when a tab or line break precedes the rule ID.
 - Hiding, outlining or best-fitting an XLS column that has no stored width no longer makes it narrower.
 - XLS batches can write more than about 1 MB of text in a row, so dumps of text-heavy sheets replay. A cell accepts 32,767 characters in every script.
 - DOCX picture crops outside 0 to 100 percent, as Word stores them, can be set back from the value a read reports. Adding a picture with both an alignment and an offset on the same axis is refused, and a picture whose layout cannot be edited is reported as unsupported, not as an invalid value.
