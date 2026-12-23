@@ -398,7 +398,7 @@ impl<'f> Node<'f> {
             CellItem::Eager(c) => Ok(CellState::Stored(CellFields {
                 value: c.value(),
                 formula: c.is_formula(),
-                formula_text: c.formula(),
+                formula_text: c.display_formula(),
                 xf: c.xf_index(),
                 sst: c.shared_string_index().unwrap_or(u32::MAX),
             })),

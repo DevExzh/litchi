@@ -48,28 +48,6 @@ impl<'f> Node<'f> {
     }
 }
 
-/// BIFF renders every binary expression as a single parenthesized operand.
-/// Only simplify nested operands when reparsing preserves their precedence.
-fn formula_value(rendered: &str) -> Value<'_> {
-    use litchi_sheet::formula::text;
-
-    let formula = rendered.strip_prefix('=').unwrap_or(rendered);
-    let body = formula
-        .strip_prefix('(')
-        .and_then(|s| s.strip_suffix(')'))
-        .unwrap_or(formula);
-    if (formula.starts_with('(') || formula.matches('(').nth(1).is_some())
-        && let Ok(parsed) = text::parse(formula)
-    {
-        let cleaned = text::clean_rendered_xls(parsed);
-        let candidate = text::print(&cleaned);
-        if candidate != body && text::parse(&candidate).is_ok_and(|expr| expr == cleaned) {
-            return Value::Text(Cow::Owned(candidate));
-        }
-    }
-    Value::Text(Cow::Borrowed(body))
-}
-
 impl<'a> CellProps<'a> {
     pub(crate) fn dump_content(&self) -> (Option<String>, Option<String>, Option<&'static str>) {
         let kind = self.get(CellKey::Type).map(|v| v.to_string());
@@ -144,7 +122,9 @@ impl<'a> CellProps<'a> {
         match key {
             CellKey::Type => Some(Value::Token(cell_type(value))),
             CellKey::Formula => match self.state {
-                CellState::Stored(cell) => cell.formula_text.map(formula_value),
+                CellState::Stored(cell) => cell
+                    .formula_text
+                    .map(|text| Value::Text(Cow::Borrowed(text))),
                 _ => None,
             },
             CellKey::CachedValue => match self.state {

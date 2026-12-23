@@ -10,7 +10,7 @@
 
 mod grouping;
 
-pub use grouping::{clean_rendered, clean_rendered_xls};
+pub use grouping::clean_rendered;
 
 use super::{
     BinaryOp, CellRef, Constant, ErrorValue, Expr, Function, MAX_COLUMN, MAX_ROW, NameRef,

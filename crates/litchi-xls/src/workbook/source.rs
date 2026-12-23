@@ -671,7 +671,7 @@ pub struct SourceBackedCell {
     // fits in the padding beside the XF and formula flag.
     sst: u32,
     formula: bool,
-    formula_text: Option<Arc<str>>,
+    formula_text: Option<crate::formula::Rendered>,
     xf: u16,
     row: u32,
     column: u32,
@@ -708,7 +708,15 @@ impl SourceBackedCell {
     /// workbook context.
     #[must_use]
     pub fn formula(&self) -> Option<&str> {
-        self.formula_text.as_deref()
+        self.formula_text.as_ref().map(|f| f.native().as_ref())
+    }
+
+    /// Formula with native literal spelling and written grouping, without the leading equals sign.
+    #[must_use]
+    pub fn display_formula(&self) -> Option<&str> {
+        self.formula_text
+            .as_ref()
+            .map(crate::formula::Rendered::display)
     }
 
     /// Zero-based row.
@@ -4479,7 +4487,7 @@ fn target_cell_value(
     Ok(Some(SelectedCell {
         sst: cell.shared_string_index().unwrap_or(u32::MAX),
         value,
-        formula: cell.formula_arc(),
+        formula: cell.rendered_formula().cloned(),
     }))
 }
 
@@ -4487,7 +4495,7 @@ fn target_cell_value(
 struct SelectedCell {
     sst: u32,
     value: litchi_core::sheet::CellValue,
-    formula: Option<Arc<str>>,
+    formula: Option<crate::formula::Rendered>,
 }
 
 /// The whole-sheet sink: reports every stored cell in stream order and retains
@@ -4524,7 +4532,7 @@ where
                     None,
                     Some(scan.formatting),
                 );
-                (cell.value().clone(), cell.formula_arc())
+                (cell.value().clone(), cell.rendered_formula().cloned())
             },
             _ => (
                 value_from_record(record, Some(scan.formatting)).expect("non-SST cell has a value"),

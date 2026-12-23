@@ -1,0 +1,121 @@
+//! Keep the exact BIFF spelling of literals and references. The renderer
+//! wraps every binary operand for native consumers. For the cell property,
+//! keep only groups required by precedence or written by PtgParen.
+
+use litchi_sheet::formula::BinaryOp;
+use std::sync::Arc;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Rendered {
+    native: Arc<str>,
+    display: Option<Arc<str>>,
+}
+
+impl Rendered {
+    pub(crate) fn native(&self) -> &Arc<str> {
+        &self.native
+    }
+
+    pub(crate) fn display(&self) -> &str {
+        self.display.as_deref().unwrap_or_else(|| {
+            let text = self.native.strip_prefix('=').unwrap_or(&self.native);
+            text.strip_prefix('(')
+                .and_then(|s| s.strip_suffix(')'))
+                .unwrap_or(text)
+        })
+    }
+
+    pub(crate) fn literal(text: Arc<str>) -> Self {
+        Self {
+            native: text,
+            display: None,
+        }
+    }
+}
+
+/// Start of a token's fully parenthesized text and, only when an inner
+/// operator loses a wrapper, its compact spelling.
+pub(super) struct Operand {
+    pub(super) start: usize,
+    op: Option<BinaryOp>,
+    inner: Option<String>,
+}
+
+impl Operand {
+    pub(super) fn atom(start: usize) -> Self {
+        Self {
+            start,
+            op: None,
+            inner: None,
+        }
+    }
+
+    fn text<'a>(&'a self, native: &'a str, minimum: u8) -> &'a str {
+        let text = self.inner.as_deref().unwrap_or(native);
+        if self
+            .op
+            .is_some_and(|op| op.precedence() >= minimum && (minimum == 0 || op != BinaryOp::Union))
+        {
+            &text[1..text.len() - 1]
+        } else {
+            text
+        }
+    }
+
+    pub(super) fn argument<'a>(&'a self, native: &'a str) -> &'a str {
+        self.text(native, 1)
+    }
+
+    pub(super) fn changed(&self) -> bool {
+        self.op.is_some() || self.inner.is_some()
+    }
+
+    pub(super) fn formatted(start: usize, text: String) -> Self {
+        Self {
+            start,
+            op: None,
+            inner: Some(text),
+        }
+    }
+
+    pub(super) fn binary(self, right: Self, op: BinaryOp, native: &str) -> Self {
+        let operator = op.text();
+        let inner = if self.changed() || right.changed() {
+            let l = self.text(&native[self.start..right.start], op.precedence());
+            let r = right.text(&native[right.start..], op.precedence() + 1);
+            Some(["(", l, operator, r, ")"].concat())
+        } else {
+            None
+        };
+        Self {
+            start: self.start,
+            op: Some(op),
+            inner,
+        }
+    }
+
+    pub(super) fn wrapped(self, before: &str, after: &str, native: &str) -> Self {
+        let inner = if before == "(" {
+            // PtgParen explicitly wraps the operand, including at the root.
+            Some(["(", self.text(&native[self.start..], 0), ")"].concat())
+        } else {
+            self.inner.map(|text| [before, &text, after].concat())
+        };
+        Self {
+            start: self.start,
+            op: None,
+            inner,
+        }
+    }
+
+    pub(super) fn finish(self, text: String) -> Rendered {
+        let display = self
+            .inner
+            .as_ref()
+            .map(|_| Arc::from(self.text(&text[self.start..], 0)));
+        Rendered {
+            native: Arc::from(text),
+            display,
+        }
+    }
+}

@@ -341,3 +341,56 @@ fn formula_readback_preserves_grouping_and_quoted_text() {
         );
     }
 }
+
+#[test]
+fn small_decimal_formula_dump_replays_without_exponents() {
+    use litchi_ops::{BatchMode, Key, create};
+    let blank = || create(litchi_core::FileFormat::Xls).unwrap();
+    let formula = "A1*0.0000000001";
+    let book = blank()
+        .set("/Sheet1/A1", props! {Key::wire("value") => 5})
+        .unwrap()
+        .set("/Sheet1/B1", props! {Key::wire("formula") => formula})
+        .unwrap();
+    for eager in [false, true] {
+        let file = open_owner(&book.to_bytes().unwrap(), eager);
+        let dump = file.dump().unwrap();
+        let replay = blank().batch(dump.items(), BatchMode::Atomic).unwrap();
+        assert_eq!(
+            property(&file, "/Sheet1/B1", "formula").as_deref(),
+            Some(formula)
+        );
+        assert_eq!(
+            property(replay.file(), "/Sheet1/B1", "formula").as_deref(),
+            Some(formula)
+        );
+    }
+}
+
+#[test]
+fn written_parentheses_keep_replayable_numeric_literals() {
+    use litchi_ops::{BatchMode, Key, create};
+    let blank = create(litchi_core::FileFormat::Xls).unwrap();
+    for literal in ["0.0000000001", "70000.0"] {
+        let formula = format!("+A1*{literal}");
+        let file = blank
+            .set(
+                "/Sheet1/B1",
+                props! {Key::wire("formula") => formula.as_str()},
+            )
+            .unwrap();
+        let mut bytes = file.to_bytes().unwrap();
+        // Replace the unary plus on A1 with PtgParen, keeping the record size.
+        let start = bytes
+            .windows(6)
+            .position(|b| b == [0x24, 0, 0, 0, 0xc0, 0x12])
+            .unwrap();
+        bytes[start + 5] = 0x15;
+        let file = open_owner(&bytes, true);
+        let expected = format!("(A1)*{literal}");
+        assert_eq!(property(&file, "/Sheet1/B1", "formula"), Some(expected));
+        blank
+            .batch(file.dump().unwrap().items(), BatchMode::Atomic)
+            .unwrap();
+    }
+}
