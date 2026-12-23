@@ -251,6 +251,10 @@ fn section_control(value: SectionValue) -> (String, &'static [&'static [u8]]) {
     (control, family)
 }
 
+const INHERITED: Error = Error::unsupported_source(
+    r"the next RTF section inherits this setting. Add \sectd after its \sect, then edit both sections",
+);
+
 /// The splices of a section's page-setup edit, inside the section's source
 /// region: an existing control of each value's family is replaced (the
 /// others of the family removed); a missing one follows the region's
@@ -278,9 +282,7 @@ pub(super) fn section_splices(
             )
         })
     {
-        return Err(Error::unsupported_source(
-            "the next RTF section inherits this setting and needs its own section definition",
-        ));
+        return Err(INHERITED);
     }
     let bytes = source.bytes();
     let mut controls = Vec::new();
@@ -398,7 +400,13 @@ pub(super) fn regions(package: &Package, source: &Source<'_>) -> Result<Vec<Regi
     for (i, (token, span)) in source.tokens.iter().zip(&source.spans).enumerate() {
         if breaks.get(next) == Some(span) {
             let following = boundaries.get(next).and_then(|b| b.next_section);
+            // A terminal break immediately before the outer closing brace
+            // has no content to inherit settings.
             if following.is_none()
+                && source
+                    .bytes()
+                    .get(span.end..)
+                    .is_none_or(|tail| tail.trim_ascii_end() != b"}")
                 && let Some(region) = section.and_then(|i| result.get_mut(i))
             {
                 region.inherited_by_next = true;
@@ -469,7 +477,11 @@ pub(super) fn verify(source: &Package, candidate: &Package, marks: &[Mark]) -> R
                     last_update = previous;
                 }
             }
-            let error = Error::unsupported_source("an RTF section does not read back as staged");
+            let error = if previous.is_some() && last_update == previous {
+                INHERITED
+            } else {
+                Error::unsupported_source("an RTF section does not read back as staged")
+            };
             return Err(match last_update {
                 Some(i) => error.at_update(i),
                 None => error,

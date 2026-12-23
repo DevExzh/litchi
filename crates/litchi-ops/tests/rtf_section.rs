@@ -226,6 +226,10 @@ fn an_implicit_following_section_cannot_inherit_an_edit() {
         ("paperSrc.other", "3"),
     ] {
         let error = file.set(FIRST, wire_props! {key=>value}).unwrap_err();
+        assert!(
+            error.to_string().contains(r"Add \sectd after its \sect"),
+            "{error}"
+        );
         assert_eq!(
             error.code(),
             litchi_ops::Code::UnsupportedCapability,
@@ -233,4 +237,13 @@ fn an_implicit_following_section_cannot_inherit_an_edit() {
         );
     }
     assert_eq!(file.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn a_terminal_section_break_has_no_inheriting_paragraph() {
+    let file = open_bytes(br"{\rtf1\ansi\sectd\pard A\par\sect}".to_vec()).unwrap();
+    let edited = file.set(FIRST, wire_props! {"pageStart"=>1}).unwrap();
+    assert_eq!(get(&edited, FIRST, "pageStart"), "1");
+    let empty = open_bytes(br"{\rtf1\ansi\sectd\pard A\par\sect\par}".to_vec()).unwrap();
+    assert!(empty.set(FIRST, wire_props! {"pageStart"=>1}).is_err());
 }
