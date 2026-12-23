@@ -1,0 +1,262 @@
+//! Unsupported properties can be removed independently of malformed values.
+use super::{P, value};
+use litchi_ops::batch::{Options, Unsupported};
+use litchi_ops::{BatchItem, BatchMode, Code, ItemResult, Key, Props, open_bytes};
+
+const PLAIN: &[u8] = br"{\rtf1\pard A\par B\par}";
+
+fn set(path: &'static str, properties: &[(&'static str, &'static str)]) -> BatchItem<'static> {
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.into());
+    item.props = Some(properties.iter().map(|&(k, v)| (Key::wire(k), v)).collect());
+    item
+}
+
+fn check(
+    source: &[u8],
+    path: &'static str,
+    keep: (&'static str, &'static str),
+    skip: (&'static str, &'static str),
+) {
+    let file = open_bytes(source).unwrap();
+    let item = set(path, &[keep, skip]);
+    let strict = file.apply(&item).unwrap_err();
+    assert_eq!(
+        strict.code(),
+        Code::UnsupportedProperty,
+        "{skip:?} {strict}"
+    );
+    assert_eq!(strict.property_wire(), Some(skip.0));
+    assert_eq!(file.to_bytes().unwrap(), source);
+    let expected = file
+        .apply(set(path, &[keep]))
+        .unwrap()
+        .file()
+        .to_bytes()
+        .unwrap();
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let single = file.apply_with(&item, &warn).unwrap();
+    assert_eq!(single.value().warnings.len(), 1);
+    assert_eq!(single.value().warnings[0].property_wire(), Some(skip.0));
+    assert_eq!(single.file().to_bytes().unwrap(), expected);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = file.batch_with([&item], &warn.mode(mode)).unwrap();
+        let ItemResult::Applied(applied) = &commit.value()[0] else {
+            panic!("failed {skip:?}")
+        };
+        assert_eq!(applied.warnings.len(), 1);
+        assert_eq!(applied.warnings[0].code(), Code::UnsupportedProperty);
+        assert_eq!(applied.warnings[0].property_wire(), Some(skip.0));
+        assert_eq!(applied.warnings[0].item(), Some(0));
+        assert_eq!(commit.file().to_bytes().unwrap(), expected);
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            source
+        );
+    }
+}
+
+#[test]
+fn warn_keeps_the_supported_subset_and_the_original_spelling() {
+    let align = ("align", "right");
+    let fill = ("FiLl", "FF0000");
+    check(
+        include_bytes!("../../../../test-data/microsoft-office/word/word-embedded-fonts.rtf"),
+        P,
+        align,
+        ("StyleID", "1"),
+    );
+    check(PLAIN, P, align, ("styleName", "absent"));
+    check(b"{\\rtf1\\ansi\\pard A\xe9\\par B\\par}", P, align, fill);
+    check(
+        br"{\rtf1\pard A\par B\sect\sectd C\par}",
+        "/body/p[2]",
+        align,
+        ("Shading", "FF0000"),
+    );
+    check(
+        br"{\rtf1\pard{\*\pn\pnlvlblt{\pntxtb x}}A\par B\par}",
+        P,
+        align,
+        fill,
+    );
+    check(
+        br"{\rtf1\pard\hyphpar0\tx500 A\par B\par}",
+        P,
+        align,
+        ("Tabs", "700"),
+    );
+    check(PLAIN, P, ("text", "changed"), fill);
+    check(PLAIN, P, align, ("SHD", "horzStripe;FF0000"));
+    check(PLAIN, P, align, ("pBdr.Top", "dashDotStroked;4"));
+    check(PLAIN, P, align, ("UnknownKey", "1"));
+    check(
+        PLAIN,
+        "/body/p[1]/r[1]",
+        ("bold", "true"),
+        ("UnknownRunKey", "1"),
+    );
+}
+
+#[test]
+fn conflicts_refuse_the_command_and_warn_keeps_the_first_choice() {
+    for (a, b) in [
+        (("shd", "pct25;FF0000"), ("shading", "00FF00")),
+        (("lineSpacing", "2x"), ("lineRule", "exact")),
+        (("shading", "FF0000"), ("Fill", "FF0000")),
+        (("border.top", "single"), ("pBdr.Top", "double")),
+    ] {
+        check(PLAIN, P, a, b);
+        check(PLAIN, P, b, a);
+    }
+    let styled = br"{\rtf1{\stylesheet{\s1 Head;}}\pard A\par B\par}";
+    for (a, b) in [
+        (("style", "Head"), ("StyleId", "1")),
+        (("styleName", "Head"), ("style", "Head")),
+    ] {
+        check(styled, P, a, b);
+        check(styled, P, b, a);
+    }
+}
+
+#[test]
+fn an_added_paragraph_keeps_the_first_of_two_names() {
+    let file = open_bytes(br"{\rtf1{\stylesheet{\s1 Head;}}\pard A\par}".as_slice()).unwrap();
+    let add = |properties: &[(&'static str, &'static str)]| {
+        let mut item = BatchItem::new("add");
+        item.parent = Some("/body".into());
+        item.kind = Some("paragraph".into());
+        item.props = Some(properties.iter().map(|&(k, v)| (Key::wire(k), v)).collect());
+        item
+    };
+    let both = add(&[
+        ("text", "B"),
+        ("style", "Head"),
+        ("StyleId", "1"),
+        ("align", "right"),
+    ]);
+    let error = file.apply(&both).unwrap_err();
+    assert_eq!(
+        (error.code(), error.property_wire()),
+        (Code::UnsupportedProperty, Some("StyleId"))
+    );
+    let expected = file
+        .apply(add(&[("text", "B"), ("style", "Head"), ("align", "right")]))
+        .unwrap();
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let single = file.apply_with(&both, &warn).unwrap();
+    assert_eq!(single.value().warnings[0].property_wire(), Some("StyleId"));
+    assert_eq!(
+        single.file().to_bytes().unwrap(),
+        expected.file().to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn invalid_values_never_become_warnings() {
+    let file = open_bytes(PLAIN).unwrap();
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for prop in [
+        ("fill", "zz"),
+        ("styleId", "65536"),
+        ("tabs", "a"),
+        ("shd", "nonsense;FF0000"),
+        ("shd", "horzStripe;bogus"),
+        ("border.top", "wat"),
+        ("border.top", "dashDotStroked;400"),
+        ("lineSpacing", "99999pt"),
+    ] {
+        let item = set(P, &[("align", "right"), prop]);
+        let error = file.apply_with(&item, &warn).unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue, "{prop:?}");
+        assert_eq!(error.property_wire(), Some(prop.0));
+        assert_eq!(
+            file.batch_with([&item], &warn).unwrap_err().code(),
+            Code::InvalidValue
+        );
+        let result = file
+            .batch_with([&item], &warn.mode(BatchMode::BestEffort))
+            .unwrap();
+        assert!(
+            matches!(&result.value()[0],ItemResult::Failed(error) if error.code()==Code::InvalidValue)
+        );
+        assert_eq!(result.file().to_bytes().unwrap(), PLAIN);
+    }
+}
+
+#[test]
+fn joined_changes_warn_at_the_failed_item_only() {
+    let bytes =
+        br"{\rtf1{\stylesheet{\s1 Good;}{\s2\outl Bad;}}\pard A\par B\par C\par D\par E\par}";
+    let file = open_bytes(bytes.as_slice()).unwrap();
+    let mut items = [
+        set(P, &[("fill", "FF0000")]),
+        set("/body/p[2]", &[("style", "Good")]),
+        set("/body/p[3]", &[("sTyLeNaMe", "Bad")]),
+        set("/body/p[4]", &[("shading", "0000FF")]),
+        set("/body/p[5]", &[("styleId", "1")]),
+    ];
+    let error = file.batch(&items, BatchMode::Atomic).unwrap_err();
+    assert_eq!(
+        (error.code(), error.item(), error.property_wire()),
+        (Code::UnsupportedProperty, Some(2), Some("sTyLeNaMe"))
+    );
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = file.batch_with(&items, &warn.mode(mode)).unwrap();
+        for (i, r) in commit.value().iter().enumerate() {
+            let ItemResult::Applied(a) = r else {
+                panic!("item {i}")
+            };
+            assert_eq!(a.changed, i != 2);
+            if i == 2 {
+                assert_eq!(a.warnings[0].property_wire(), Some("sTyLeNaMe"));
+                assert_eq!(a.warnings[0].item(), Some(i));
+            } else {
+                assert!(a.warnings.is_empty());
+            }
+        }
+        assert_eq!(value(commit.file(), "/body/p[4]", "fill"), "#0000FF");
+        assert_eq!(value(commit.file(), "/body/p[5]", "style"), "Good");
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+    items[2].props = Some(Props::new().with(Key::wire("fill"), "00FF00"));
+    assert_eq!(
+        file.batch_with(items, &warn)
+            .unwrap()
+            .diagnostics()
+            .commits(),
+        1
+    );
+}
+
+#[test]
+fn a_reset_refuses_only_the_property_that_needs_it() {
+    // The fill and the left border do not need the reset required to
+    // replace an existing tab stop or top border.
+    let source = br"{\rtf1\pard\hyphpar0\tx500\brdrt\brdrs\brdrw10 A\par B\par}";
+    for unsupported in [("TaBs", "720"), ("pBdr.TOP", "double")] {
+        for keep in [
+            ("fill", "123456"),
+            ("border.left", "single"),
+            ("lineSpacing", "1.5x"),
+        ] {
+            check(source, P, keep, unsupported);
+        }
+    }
+}

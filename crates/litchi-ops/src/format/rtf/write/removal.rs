@@ -95,7 +95,7 @@ impl PictureRun {
 
 /// `(paragraph, picture)` of the exact path `/body/p[N]/picture[M]` (or
 /// `image`, `img`), both zero-based.
-fn picture_path(path: &Path<'_>) -> Option<(usize, usize)> {
+pub(super) fn picture_path(path: &Path<'_>) -> Option<(usize, usize)> {
     let [body, paragraph, picture] = path.steps() else {
         return None;
     };

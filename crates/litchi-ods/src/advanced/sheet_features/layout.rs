@@ -4,7 +4,7 @@ use super::{
     Group, MAX_COLUMNS, MAX_ROWS, OFFICE, Rect, Result, STYLE, Span, address,
     append_automatic_styles, attribute, automatic_styles, bind, children, column_runs, content,
     invalid, invalid_error, is_element, length_cm, row_runs, run_markup, select_sheet, set_attr,
-    splice_part,
+    splice_sheet,
 };
 
 /// A worksheet or one logical, zero-based line in it.
@@ -342,7 +342,7 @@ pub(crate) fn set(
             let span = &spans[table];
             let tag = retag(xml[span.start..span.tag_end].to_owned())?;
             edits.push((span.start..span.tag_end, tag.into_bytes()));
-            return splice_part(source, "content.xml", edits, max);
+            return splice_sheet(source, edits, max);
         },
         Target::Row(i) if i < MAX_ROWS => (
             i,
@@ -413,7 +413,7 @@ pub(crate) fn set(
         }
     };
     edits.push(item);
-    splice_part(source, "content.xml", edits, max)
+    splice_sheet(source, edits, max)
 }
 
 /// Decode sheet print ranges, including quoted table names.

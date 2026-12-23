@@ -6,6 +6,8 @@
 pub(crate) mod children;
 mod nav;
 mod node;
+mod paragraph;
+pub(crate) use paragraph::ALIASES as PARAGRAPH_ALIASES;
 mod parts;
 mod spec;
 mod stories;
@@ -76,6 +78,7 @@ struct RtfState {
     origin: Option<Arc<Path>>,
     /// The native immutable owner, including retained open policies.
     package: Package,
+    style_names: std::sync::OnceLock<Vec<usize>>,
 }
 
 const fn assert_handle<T: Send + Sync + Clone>() {}
@@ -116,6 +119,7 @@ impl Rtf {
     /// keeps saving to the same origin as its input.
     pub(crate) fn with_package(&self, package: Package) -> Self {
         Self(Arc::new(RtfState {
+            style_names: Default::default(),
             origin: self.0.origin.clone(),
             package,
         }))
@@ -289,6 +293,7 @@ impl Rtf {
         }
         let package = Package::new()?;
         Ok(Self(Arc::new(RtfState {
+            style_names: Default::default(),
             package,
             origin: None,
         })))
@@ -304,6 +309,7 @@ impl Rtf {
         let package =
             Package::from_owned_bytes_with_options(bytes, options.rtf_options.unwrap_or_default())?;
         Ok(Self(Arc::new(RtfState {
+            style_names: Default::default(),
             package,
             origin: None,
         })))
