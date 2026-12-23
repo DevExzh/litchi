@@ -12,6 +12,8 @@
 //! An edit rewrites the body's style atom or interaction pairs and re-frames
 //! only the records that contain them; every other record keeps its bytes.
 
+pub(crate) mod language;
+
 use crate::SourceLimits;
 use crate::consts::RecordType;
 use crate::hyperlink::{Interaction, InteractionLimits};
@@ -74,6 +76,7 @@ pub struct TextRuns {
     text: String,
     runs: Vec<CharacterRun>,
     links: Vec<TextLink>,
+    languages: Vec<(usize, Option<u16>)>,
     paragraphs: Vec<(usize, u16, crate::text_format_exception::TextPFException)>,
 }
 
@@ -513,6 +516,7 @@ fn parse_body<'a>(
         unknown_levels,
         ruler: None,
         text_type: kind,
+        languages: language::read(&records, units).unwrap_or_default(),
         text,
         runs,
         links,

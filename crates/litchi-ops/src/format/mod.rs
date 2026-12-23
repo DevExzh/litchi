@@ -11,6 +11,8 @@
 //! [`Signed::unsign`](crate::Signed::unsign) returns share one state and
 //! differ only in what their editor builders may do.
 
+#[cfg(any(feature = "xls", feature = "ppt"))]
+mod biff_chart;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls", feature = "ods"))]
 pub(crate) mod cell_text;
 #[cfg(any(feature = "pptx", feature = "xlsx", feature = "docx", feature = "xlsb"))]
@@ -25,6 +27,8 @@ pub(crate) mod group_space;
 pub mod iwork;
 #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod metadata;
+#[cfg(feature = "ods")]
+pub(crate) mod odf_chart;
 #[cfg(any(feature = "odt", feature = "odp"))]
 pub(crate) mod odf_math;
 #[cfg(any(feature = "ods", feature = "odp", odf_objects))]

@@ -27,7 +27,7 @@ fn literal(
     current: Option<&str>,
     target: u8,
     remove: bool,
-) -> Result<std::ops::Range<usize>> {
+) -> Result<(std::ops::Range<usize>, Option<usize>)> {
     let body = |r: &Range| &input[r.body_start..r.body_end];
     let mut links = records
         .iter()
@@ -35,7 +35,7 @@ fn literal(
         .filter(|(_, r)| r.kind == OBJECT_LINK && body(r).starts_with(&[target, 0]));
     let Some((index, link)) = links.next() else {
         return if remove && current.is_none() {
-            Ok(0..0)
+            Ok((0..0, None))
         } else {
             Err(unsupported())
         };
@@ -57,16 +57,22 @@ fn literal(
     let [before @ .., label, begin, pos] = prefix else {
         return Err(unsupported());
     };
+    // Graph uses row/column zero and a literal source for attached
+    // labels, including labels carrying its automatic text flag.
+    let graph = input.get(4..8) == Some(&[0x80, 6, 0, 0x80]);
+    let mask = if graph { 0x40 } else { 0x50 };
+    let flags = if graph { 2 } else { 0 };
     if label.kind != TEXT || body(label).len() != 32
-        || body(label)[24] & 0x50 != 0 // fAutoText or fDeleted
+        || body(label)[24] & mask != 0 // fAutoText or fDeleted
         || begin.kind != BEGIN || pos.kind != POS
-        || source.kind != BRAI || body(source) != [0, 1, 0, 0, 0, 0, 0, 0]
+        || source.kind != BRAI || body(source) != [0, 1, flags, 0, 0, 0, 0, 0]
         || text.kind != SERIES_TEXT || parse_short_text(body(text))? != current
     {
         return Err(unsupported());
     }
     if !remove {
-        return Ok(text.start..text.end);
+        let auto = (body(label)[24] & 0x10 != 0).then_some(label.body_start + 24);
+        return Ok((text.start..text.end, auto));
     }
     // In AXES the optional labels follow the last axis and precede the
     // plot area or first chart group. Leave any enclosing wrappers intact.
@@ -78,7 +84,7 @@ fn literal(
     {
         return Err(unsupported());
     }
-    Ok(label.start..records[index + 1].end)
+    Ok((label.start..records[index + 1].end, None))
 }
 
 pub(super) fn replacement(
@@ -89,7 +95,7 @@ pub(super) fn replacement(
     title: Option<&str>,
 ) -> Result<(std::ops::Range<usize>, Vec<u8>)> {
     let Some(title) = title else {
-        let block = literal(input, records, current, link, true)?;
+        let (block, _) = literal(input, records, current, link, true)?;
         return Ok((block, Vec::new()));
     };
     let current = current.ok_or_else(unsupported)?;
@@ -104,8 +110,16 @@ pub(super) fn replacement(
             "a chart title needs 1 to 255 UTF-16 code units without control characters",
         ));
     }
-    let text = literal(input, records, Some(current), link, false)?;
-    Ok((text, record(SERIES_TEXT, &short_text(title)?)?))
+    let (text, auto) = literal(input, records, Some(current), link, false)?;
+    let encoded = record(SERIES_TEXT, &short_text(title)?)?;
+    if let Some(at) = auto {
+        // A changed Graph caption is no longer automatically generated.
+        let mut bytes = input[at..text.start].to_vec();
+        bytes[0] &= !0x10;
+        bytes.extend(encoded);
+        return Ok((at..text.end, bytes));
+    }
+    Ok((text, encoded))
 }
 
 #[cfg(test)]

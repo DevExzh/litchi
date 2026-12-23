@@ -384,3 +384,22 @@ fn listed_properties_keep_formatting_when_the_source_changes_later() {
     );
     assert!(crate::node::Project::format(&cell).is_err());
 }
+
+#[cfg(any(unix, windows))]
+#[test]
+fn chart_warning_does_not_materialize_the_source_package() {
+    let file = crate::open(fixture("odf/charts/shared-axis.ods")).unwrap();
+    let crate::File::Ods(handle) = &file else {
+        panic!("expected an ODS workbook")
+    };
+    let OdsOwner::Source { package, .. } = handle.owner() else {
+        panic!("expected a source-backed workbook")
+    };
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message() == "dump skipped charts on /sheet[1]")
+    );
+    assert!(package.get().is_none());
+}

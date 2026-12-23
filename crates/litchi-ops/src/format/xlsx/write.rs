@@ -9,7 +9,6 @@
 
 use litchi_core::FileFormat;
 use litchi_xlsx::{self as xlsx, Address, Rect};
-use std::borrow::Cow;
 use std::collections::{HashSet, TryReserveError};
 use std::mem::size_of;
 
@@ -17,7 +16,7 @@ use super::node::{Node, SheetHandle};
 use super::spec::{CELL_WRITE_TABLE, CellSetter};
 use super::{Nav, Xlsx};
 use crate::error::{Code, Error, Result};
-use crate::props::{IntoProps, PropValue, Props};
+use crate::props::{IntoProps, Props};
 use crate::registry::Operation;
 use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
@@ -974,49 +973,6 @@ fn admit_number_format(value: &str, key: &str, limits: &SemanticLimits) -> Resul
     Ok(normalized.to_owned().into_boxed_str())
 }
 
-fn normalize_fill_pattern_value(value: &PropValue<'_>) -> Option<PropValue<'static>> {
-    let PropValue::Text(value) = value else {
-        return None;
-    };
-    let canonical = canonical_fill_pattern(value)?;
-    Some(PropValue::Text(Cow::Borrowed(canonical)))
-}
-
-fn canonical_fill_pattern(value: &str) -> Option<&'static str> {
-    let value = value.trim();
-    for pattern in xlsx::style::FillPattern::ALL {
-        if compact_fill_pattern_eq(value, pattern.as_str()) {
-            return Some(pattern.as_str());
-        }
-    }
-    if compact_fill_pattern_eq(value, "gray25") {
-        Some("lightGray")
-    } else if compact_fill_pattern_eq(value, "gray50") {
-        Some("mediumGray")
-    } else if compact_fill_pattern_eq(value, "gray75") {
-        Some("darkGray")
-    } else {
-        None
-    }
-}
-
-fn compact_fill_pattern_eq(left: &str, right: &str) -> bool {
-    let mut left = left
-        .chars()
-        .filter(|character| *character != '-' && *character != ' ')
-        .map(|character| character.to_ascii_lowercase());
-    let mut right = right
-        .chars()
-        .map(|character| character.to_ascii_lowercase());
-    loop {
-        match (left.next(), right.next()) {
-            (Some(left), Some(right)) if left == right => {},
-            (None, None) => return true,
-            _ => return false,
-        }
-    }
-}
-
 fn staged_bytes_limit(observed: usize, maximum: usize) -> Error {
     Error::from(TransactionError::Limit {
         kind: LimitKind::StagedBytes,
@@ -1052,7 +1008,7 @@ fn admit_properties_inner(props: &Props<'_>, limits: &SemanticLimits) -> Result<
             .map_err(|error| property_error(error, key))?;
         let entry = *entry;
         let normalized_fill_pattern = (entry.spec.name == "fillPattern")
-            .then(|| normalize_fill_pattern_value(value))
+            .then(|| crate::format::workbook::fill::normalize_fill_pattern_value(value))
             .flatten();
         let prepared_value = normalized_fill_pattern.as_ref().unwrap_or(value);
         entry
