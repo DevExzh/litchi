@@ -8,7 +8,6 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
     let blank = crate::create(format)?;
     let mut layouts: Vec<(String, Vec<String>)> = Vec::new();
     let mut slides = 0_usize;
-    let mut source_slide = 0_usize;
     for child in children(root) {
         let child = child?;
         if child.kind() != ElementKind::Slide {
@@ -16,7 +15,6 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             continue;
         }
         slides += 1;
-        source_slide += 1;
         let layout = child
             .view()
             .format()?
@@ -219,7 +217,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 Error::new(
                     Code::UnsupportedProperty,
                     format!(
-                        "dump omitted shape paint or effects on /slide[{source_slide}] that cannot be replayed"
+                        "dump omitted shape paint or effects on {} that cannot be replayed",
+                        child.positional_path()
                     ),
                 )
                 .with_format(FileFormat::Pptx),

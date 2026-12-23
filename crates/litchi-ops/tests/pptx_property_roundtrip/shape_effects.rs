@@ -483,3 +483,22 @@ fn power_point_paint_mapping_survives_an_edit_and_warns_on_replay() {
         assert_eq!(value(&file, SHAPE, "shadow"), None);
     }
 }
+
+#[test]
+fn paint_warning_names_the_source_slide_even_if_replay_skips_an_earlier_layout() {
+    let bytes = edit_part(&fixture("ooxml/pptx/sample.pptx"), SLIDE, |xml| {
+        replace(xml, "<p:spPr/>", "<p:spPr><a:grpFill/></p:spPr>")
+    });
+    let file = open_bytes(bytes)
+        .unwrap()
+        .swap("/slide[1]", "/slide[2]")
+        .unwrap();
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("paint or effects on /slide[2]")),
+        "{:?}",
+        dump.warnings()
+    );
+}
