@@ -101,11 +101,11 @@ pub(super) fn publish(
             result
         })
         .map_err(|e| {
-            let error = appearance::refusal(e);
-            match items.get(failed) {
-                Some(item) => error.with_item(item.index),
-                None => error,
-            }
+            let Some(item) = items.get(failed) else {
+                return e.into();
+            };
+            appearance::refusal(e, item.appearance_key.as_deref().unwrap_or("style"))
+                .with_item(item.index)
         })?;
     let commit = publish_format(&base, native, limits)?;
     Ok((commit.after.clone(), commit))

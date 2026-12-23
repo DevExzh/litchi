@@ -182,7 +182,10 @@ pub(super) fn paint(color: Color) -> Result<Paint> {
         Base::Rgb(c) if color == Color::rgb(c.red(), c.green(), c.blue()) => {
             Ok(Paint::Rgb(Rgb::new(c.red(), c.green(), c.blue())))
         },
-        _ => Err(invalid()),
+        _ => Err(Error::new(
+            Code::UnsupportedProperty,
+            "RTF requires automatic or opaque RGB color",
+        )),
     }
 }
 
@@ -239,16 +242,24 @@ fn shading(tables: &mut RunTables, text: &str) -> Result<Shading> {
     let mut fields = text.split(';');
     let first = fields.next().unwrap_or_default();
     let (pattern, fill) = fields.next().map_or(("clear", first), |s| (first, s));
-    let amount = PATTERNS
-        .iter()
-        .find(|(p, _)| *p == pattern)
-        .ok_or_else(invalid)?
-        .1;
     let background_color = index(tables, fill)?;
     let foreground_color = index(tables, fields.next().unwrap_or_default())?;
     if fields.next().is_some() {
         return Err(invalid());
     }
+    let Some(&(_, amount)) = PATTERNS.iter().find(|(p, _)| *p == pattern) else {
+        const STRIPES: &str = "horzStripe vertStripe reverseDiagStripe diagStripe horzCross diagCross thinHorzStripe thinVertStripe thinReverseDiagStripe thinDiagStripe thinHorzCross thinDiagCross";
+        return Err(
+            if STRIPES
+                .split_ascii_whitespace()
+                .any(|word| named(word, pattern))
+            {
+                Error::new(Code::UnsupportedProperty, "unsupported RTF shading pattern")
+            } else {
+                invalid()
+            },
+        );
+    };
     Ok(Shading {
         amount: Some(amount),
         pattern: None,
@@ -374,7 +385,7 @@ pub(super) fn assign(
                     (
                         length
                             .checked_twips()
-                            .filter(|n| *n > 0)
+                            .filter(|n| (1..=31680).contains(n))
                             .ok_or_else(invalid)?,
                         false,
                     )

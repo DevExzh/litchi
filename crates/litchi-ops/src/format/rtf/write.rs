@@ -271,7 +271,7 @@ pub(crate) fn add_command(
     }
     .map_err(|e| {
         if styled {
-            appearance::refusal(e)
+            appearance::refusal(e, appearance::key(&properties))
         } else {
             Error::from(e)
         }

@@ -111,7 +111,7 @@ pub(super) fn run_property(
     use litchi_rtf::edit::Script;
     let unsupported = || {
         Error::new(
-            Code::UnsupportedCapability,
+            Code::UnsupportedProperty,
             "the requested RTF run property is not writable",
         )
         .with_property_wire(name.to_owned())
@@ -396,7 +396,7 @@ pub(super) struct ParagraphProperties<'a> {
     pub(super) text: Option<&'a str>,
     pub(super) alignment: Option<Alignment>,
     pub(super) layout: Option<ParagraphLayoutPatch>,
-    pub(super) appearance: Vec<(usize, &'a PropValue<'a>)>,
+    pub(super) appearance: Vec<(usize, &'a str, &'a PropValue<'a>)>,
 }
 
 pub(super) fn paragraph_properties<'a>(props: &'a Props<'_>) -> Result<ParagraphProperties<'a>> {
@@ -419,7 +419,7 @@ pub(super) fn paragraph_fields<'a>(
             let bit = 1u64 << index;
             let duplicate = seen & bit != 0;
             if duplicate {
-                repeated = Some(spec.name);
+                repeated = Some(key.as_str());
                 if initial.is_some() && index == 0 {
                     return Err(Error::new(
                         Code::InvalidValue,
@@ -433,7 +433,7 @@ pub(super) fn paragraph_fields<'a>(
             if spec.access.set {
                 if matches!(index, 10 | 19..=30) {
                     if !duplicate {
-                        appearance.push((index, value));
+                        appearance.push((index, key.as_str(), value));
                     }
                 } else if let Some(slot) = values.get_mut(index) {
                     *slot = Some(value);
@@ -463,7 +463,7 @@ pub(super) fn paragraph_fields<'a>(
             }
         }
         return Err(Error::new(
-            Code::UnsupportedCapability,
+            Code::UnsupportedProperty,
             "the requested RTF paragraph property is not writable",
         )
         .with_property_wire(key.as_str().to_owned())

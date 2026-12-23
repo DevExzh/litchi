@@ -747,7 +747,7 @@ fn atomic_and_best_effort_batches_preserve_failure_indices_and_rollback() {
         .batch(commands(), BatchMode::Atomic)
         .expect_err("atomic invalid item");
     assert_eq!(error.item(), Some(1));
-    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert_eq!(error.code(), Code::UnsupportedProperty);
     assert_eq!(source.to_bytes().unwrap(), before);
 
     let commit = source
@@ -761,7 +761,7 @@ fn atomic_and_best_effort_batches_preserve_failure_indices_and_rollback() {
     assert!(matches!(
         &commit.value()[1],
         litchi_ops::ItemResult::Failed(error)
-            if error.item() == Some(1) && error.code() == Code::UnsupportedCapability
+            if error.item() == Some(1) && error.code() == Code::UnsupportedProperty
     ));
     assert!(matches!(
         &commit.value()[2],

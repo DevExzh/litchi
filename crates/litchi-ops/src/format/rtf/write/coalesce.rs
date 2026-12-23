@@ -293,6 +293,7 @@ impl SourceRef<'_> {
 
 struct Item {
     plan: Plan,
+    appearance_key: Option<Box<str>>,
     index: usize,
 }
 
@@ -409,7 +410,7 @@ impl Run {
             plan.staged_bytes = plan
                 .staged_bytes
                 .saturating_add(tables.staged_bytes() - previous);
-            self.stage(plan, index).map(Some)
+            self.stage(plan, index, props).map(Some)
         });
         self.tables = Some(tables);
         result
@@ -479,7 +480,7 @@ impl Run {
         self.items.first().map(|item| item.index)
     }
 
-    fn stage(&mut self, plan: Plan, index: usize) -> Result<bool> {
+    fn stage(&mut self, plan: Plan, index: usize, props: &Props<'_>) -> Result<bool> {
         if self.items.len() >= self.limits.max_expanded_targets() {
             return Err(TransactionError::Limit {
                 kind: LimitKind::ExpandedTargets,
@@ -527,7 +528,16 @@ impl Run {
         self.native_operations = self
             .native_operations
             .saturating_add(plan.native_operations);
-        self.items.push(Item { plan, index });
+        let appearance_key = if matches!(plan.family, Family::Appearance(_)) {
+            props.as_slice().first().map(|(k, _)| Box::from(k.as_str()))
+        } else {
+            None
+        };
+        self.items.push(Item {
+            plan,
+            index,
+            appearance_key,
+        });
         Ok(changed)
     }
 
@@ -557,6 +567,10 @@ impl Run {
         let commit = super::publish_format(&base, native, &limits)?;
         Ok((commit.after.clone(), commit))
     }
+}
+
+pub(crate) fn appearance_set(props: &Props<'_>) -> bool {
+    matches!(props.as_slice(),[(key,_)] if matches!(super::appearance::field(key.as_str()), Some((10|20,_))))
 }
 
 fn text_or_body_target(path: &Path<'_>, props: &Props<'_>) -> Option<Target> {

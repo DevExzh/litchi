@@ -56,13 +56,10 @@ pub(in crate::format::rtf) fn border(
     let invalid = || Error::new(Code::InvalidValue, "invalid RTF border value");
     let mut fields = text.split(';').map(str::trim);
     let name = fields.next().ok_or_else(invalid)?;
-    let mut b = Border::new(
-        LINES
-            .iter()
-            .find(|(key, _)| super::super::paragraph::named(key, name))
-            .ok_or_else(invalid)?
-            .1,
-    );
+    let style = LINES.iter().find(|(key, _)| super::name_eq(key, name));
+    let paragraph = tables.is_some();
+    // Check the numeric and color components even for a Word-only line.
+    let mut b = Border::new(style.map_or(Line::Single, |&(_, line)| line));
     let size = fields
         .next()
         .filter(|s| !s.is_empty())
@@ -87,6 +84,22 @@ pub(in crate::format::rtf) fn border(
     }
     if fields.next().is_some() || b.validate_table().is_err() {
         return Err(invalid());
+    }
+    if style.is_none() {
+        if !paragraph || size == 0 {
+            return Err(invalid());
+        }
+        const WORD_LINES: &str = "thinThickSmallGap thickThinSmallGap thinThickThinSmallGap thinThickMediumGap thickThinMediumGap thinThickThinMediumGap thinThickLargeGap thickThinLargeGap thinThickThinLargeGap doubleWave dashSmallGap dashDotStroked threeDEmboss threeDEngrave outset inset medium wavy wavyDouble wavyHeavy 3demboss 3dengrave";
+        return Err(
+            if WORD_LINES
+                .split_ascii_whitespace()
+                .any(|line| super::name_eq(line, name))
+            {
+                Error::new(Code::UnsupportedProperty, "unsupported RTF border style")
+            } else {
+                invalid()
+            },
+        );
     }
     Ok(b)
 }
