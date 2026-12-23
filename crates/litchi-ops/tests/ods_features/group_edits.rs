@@ -338,3 +338,33 @@ fn setting_the_displayed_fixed_width_again_preserves_the_original_measurement() 
         .must();
     assert_eq!(file.to_bytes().must(), again.to_bytes().must());
 }
+
+#[test]
+fn indented_cell_siblings_keep_their_source_paragraphs() {
+    let source = String::from_utf8(flat().to_bytes().must())
+        .unwrap()
+        .replace(
+            r#"<table:table-row table:number-rows-repeated="3">"#,
+            "<table:table-row-group><table:table-row>",
+        )
+        .replace(
+            "</table:table-row>",
+            "</table:table-row></table:table-row-group>",
+        );
+    let sibling = source
+        .split_once("<table:table-cell ")
+        .unwrap()
+        .1
+        .split_once("</table:table-cell>")
+        .unwrap()
+        .0;
+    let file = litchi_ops::open_bytes(source.as_bytes().to_vec()).must();
+    let updated = file
+        .set("/Data/B1", props! {Key::wire("value")=>"new"})
+        .must();
+    let xml = String::from_utf8(updated.to_bytes().must()).unwrap();
+    assert!(xml.contains(sibling));
+    assert!(!xml.contains("xml:space"));
+    assert_eq!(prop(&updated, "/Data/B1", "value").as_deref(), Some("new"));
+    updated.add("/Data", NewNode::wire("row")).must();
+}

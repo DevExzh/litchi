@@ -17,6 +17,7 @@ fn movable(key: &str, s: &Span) -> bool {
         "office" => SheetCopyNamespace::Office,
         "text" => SheetCopyNamespace::Text,
         "calcext" => return name == "value-type",
+        "xml" => SheetCopyNamespace::Xml,
         "xmlns" => return true,
         _ => return false,
     };
