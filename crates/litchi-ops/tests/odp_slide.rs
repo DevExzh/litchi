@@ -421,3 +421,24 @@ fn drawing_and_slide_refusals_identify_the_responsible_batch_item() {
         check(&slide.file, "/slide[3]", "name", "Last");
     }
 }
+
+#[test]
+fn picture_alt_can_supply_its_own_svg_namespace() {
+    let xml = FLAT
+        .replace(
+            r#"xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0""#,
+            "",
+        )
+        .replace(
+            "<p:notes>",
+            r#"<d:frame><d:image xlink:href="Pictures/test.png"/></d:frame><p:notes>"#,
+        );
+    let path = "/slide[1]/picture[1]";
+    for file in presentations(&xml) {
+        let changed = file.set(path, props! {Key::wire("alt")=>"Logo"}).unwrap();
+        let saved = litchi_ops::open_bytes(changed.to_bytes().unwrap()).unwrap();
+        check(&saved, path, "alt", "Logo");
+        let again = saved.set(path, props! {Key::wire("alt")=>"Logo"}).unwrap();
+        assert!(again.to_bytes().unwrap() == saved.to_bytes().unwrap());
+    }
+}
