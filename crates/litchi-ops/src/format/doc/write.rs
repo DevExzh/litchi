@@ -11,8 +11,8 @@
 //! and use the ordinary isolated setter.
 
 use litchi_core::{FileFormat, Position};
-use litchi_doc::Edit;
 use litchi_doc::body_text::{CharacterProperty, ParagraphValue, TextTarget};
+use litchi_doc::{Edit, package::edit::ParagraphLayouts};
 use std::mem::size_of;
 
 use super::{Doc, WriteCommit};
@@ -56,7 +56,7 @@ struct Item {
 /// One coalesced body-text transaction.
 pub(crate) struct Run {
     base: Doc,
-    edit: Edit<'static>,
+    edit: ParagraphLayouts,
     items: Vec<Item>,
     last_target: Option<(Box<str>, Position)>,
     signed: bool,
@@ -98,14 +98,23 @@ impl Doc {
         if !toggle && !key.eq_ignore_ascii_case("text") {
             // Keep style, text and character combinations together on the
             // isolated path. Signed edits need the isolated no-op proof.
-            if self.signature() == super::Signature::Signed || props.len() > 9 {
+            if self.signature() == super::Signature::Signed
+                || props.len() > super::spec::PARAGRAPH_PROPS.len()
+            {
                 return Ok(None);
             }
             let mut layout = Vec::with_capacity(props.len());
             for (key, value) in props.iter() {
+                if key.eq_ignore_ascii_case("tabs") {
+                    super::edit::decoration::tabs(key.as_str(), value, &mut layout)?;
+                    continue;
+                }
                 let Some(setting) = super::edit::paragraph_value(key.as_str(), value)? else {
                     return Ok(None);
                 };
+                if super::edit::decoration::border_issue(setting).is_some() {
+                    return Ok(None);
+                }
                 // Let the ordinary parser reconcile repeated keys and aliases.
                 if layout.iter().any(|prior| {
                     matches!((prior, setting),
@@ -115,6 +124,7 @@ impl Doc {
                 }
                 layout.push(setting);
             }
+            super::edit::decoration::check_keys(props)?;
             let node = crate::path::resolve::get(&super::Nav::new(self), path)?;
             return Ok(node.paragraph_position().map(|position| Plan {
                 position,
@@ -190,7 +200,7 @@ impl Run {
         ))?;
         Ok(Self {
             base: base.clone(),
-            edit,
+            edit: ParagraphLayouts::new(edit),
             items: Vec::new(),
             last_target: None,
             signed: base.signature() == crate::format::signature::Signature::Signed,
@@ -209,6 +219,7 @@ impl Run {
             .sort_by_key(|(position, _, _)| std::cmp::Reverse(*position));
         for (position, text, _index) in std::mem::take(&mut self.deferred_text) {
             self.edit
+                .edit_mut()?
                 .replace_displayed_paragraph(self.base.edit_position(position)?, &text)?;
         }
         Ok(())
@@ -253,6 +264,9 @@ impl Run {
             }) {
                 return false;
             }
+            if matches!(plan.change, Change::Layout(_)) {
+                return true;
+            }
             !self.items.iter().any(|item| {
                 item.position == plan.position && item.change.is_text() != plan.change.is_text()
             })
@@ -266,7 +280,14 @@ impl Run {
     /// Conservative retained-snapshot charge used before commit. The final
     /// rendered snapshot is charged again by `flush_pending`.
     pub(crate) fn snapshot_bytes(&mut self) -> Result<usize> {
-        let source = self.edit.source_bytes()?.len().saturating_mul(2);
+        let source = self.edit.source_len()?.saturating_mul(2);
+        if self
+            .items
+            .first()
+            .is_some_and(|i| matches!(i.change, Change::Layout(_)))
+        {
+            return Ok(source.saturating_add(size_of::<litchi_doc::Patch>()));
+        }
         let text = self
             .items
             .iter()
@@ -284,6 +305,7 @@ impl Run {
         plan: Plan,
         index: usize,
         spelling: Option<&str>,
+        props: &Props<'_>,
     ) -> Result<bool> {
         self.base.check_source_for_write()?;
         let prospective = self.snapshot_bytes_for(&plan)?.ok_or_else(|| {
@@ -302,9 +324,9 @@ impl Run {
             Change::Layout(values) => {
                 limit(LimitKind::Operations, values.len(), self.max_operations)?;
                 let slot = self.base.edit_position(plan.position)?;
-                let before = self.edit.changes()?.len();
-                self.edit.set_paragraph_values(slot, values)?;
-                self.edit.changes()?.len() != before
+                self.edit
+                    .set(slot, values)
+                    .map_err(|err| super::edit::decoration::layout_error(err, props))?
             },
             Change::Text(text) => {
                 let prior = self
@@ -331,7 +353,7 @@ impl Run {
                     self.deferred_text
                         .push((plan.position, text.clone(), index));
                 } else {
-                    self.edit.replace_displayed_paragraph(
+                    self.edit.edit_mut()?.replace_displayed_paragraph(
                         self.base.edit_position(plan.position)?,
                         text,
                     )?;
@@ -362,7 +384,7 @@ impl Run {
                     })
                     .unwrap_or(*holds);
                 if !holds {
-                    self.edit.set_character_property(
+                    self.edit.edit_mut()?.set_character_property(
                         TextTarget::body_paragraph(plan.position),
                         *property,
                         *enabled,
@@ -389,16 +411,19 @@ impl Run {
     }
 
     fn snapshot_bytes_for(&mut self, plan: &Plan) -> Result<Option<usize>> {
-        let Some(source) = self.edit.source_bytes()?.len().checked_mul(2) else {
+        let Some(source) = self.edit.source_len()?.checked_mul(2) else {
             return Ok(None);
         };
-        let text = self
-            .items
-            .iter()
-            .fold(0usize, |total, item| match &item.change {
-                Change::Text(text) => total.saturating_add(text.len().saturating_mul(2)),
-                Change::Toggle { .. } | Change::Layout(_) => total,
-            });
+        let text = if matches!(plan.change, Change::Layout(_)) {
+            0
+        } else {
+            self.items
+                .iter()
+                .fold(0usize, |total, item| match &item.change {
+                    Change::Text(text) => total.saturating_add(text.len().saturating_mul(2)),
+                    Change::Toggle { .. } | Change::Layout(_) => total,
+                })
+        };
         let incoming = match &plan.change {
             Change::Text(text) => text.len().saturating_mul(2),
             Change::Toggle { .. } | Change::Layout(_) => 0,
@@ -437,7 +462,7 @@ impl Run {
             })
         });
         let before = base.clone();
-        let commit = edit.commit()?;
+        let commit = edit.finish()?.commit()?;
         base.check_source_for_write()?;
         let changed = commit.diagnostics().changed();
         let staged_snapshot_bytes = super::patch_snapshot_bytes(commit.patch());
