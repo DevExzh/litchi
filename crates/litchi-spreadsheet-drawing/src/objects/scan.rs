@@ -6,6 +6,22 @@ use super::{
 };
 use quick_xml::events::BytesStart;
 
+// Take the first value of each field in one pass, even when the tag
+// contains other qualified names with the same local spelling.
+fn fields(tag: &BytesStart<'_>, keys: [&[u8]; 4]) -> [Option<String>; 4] {
+    use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+    let mut result: [Option<String>; 4] = Default::default();
+    for attr in tag.unchecked_attributes().flatten() {
+        let name = attr.key.local_name();
+        if let Some(i) = keys.iter().position(|key| *key == name.as_ref())
+            && result[i].is_none()
+        {
+            result[i] = Some(super::decoded(&attr.value));
+        }
+    }
+    result
+}
+
 /// Scan a drawing part's top-level anchors. Names are matched by local name
 /// under the `SpreadsheetDrawing` and `DrawingML` vocabularies.
 pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<C>>, usize, u32)> {
@@ -32,12 +48,8 @@ pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<
             .read_event()
             .map_err(|error| invalid(format!("drawing markup: {error}")))?;
         let end = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
-        let (element, empty) = match &event {
-            Event::Start(element) => (Some(element.clone()), false),
-            Event::Empty(element) => (Some(element.clone()), true),
-            _ => (None, false),
-        };
-        if let Some(element) = element {
+        let empty = matches!(event, Event::Empty(_));
+        if let Event::Start(element) | Event::Empty(element) = event {
             let local = element.local_name();
             let local = local.as_ref();
             let depth = stack.len();
@@ -93,10 +105,12 @@ pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<
                 let own = true;
                 match local {
                     b"cNvPr" if depth == 4 => {
-                        object.id = attribute(&element, b"id").and_then(|id| id.parse().ok());
-                        object.name = attribute(&element, b"name");
-                        object.description = attribute(&element, b"descr");
-                        object.title = attribute(&element, b"title");
+                        let [id, name, description, title] =
+                            fields(&element, [b"id", b"name", b"descr", b"title"]);
+                        object.id = id.and_then(|id| id.parse().ok());
+                        object.name = name;
+                        object.description = description;
+                        object.title = title;
                         if let Some(id) = object.id {
                             max_id = max_id.max(id);
                         }
@@ -150,23 +164,27 @@ pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<
                     {
                         object.fill = Some(Fill::None);
                     },
-                    b"srgbClr" => {
+                    // Effects and gradient stops are decoded by the paint reader.
+                    b"srgbClr"
+                        if stack
+                            .last()
+                            .is_some_and(|t| t.local_name().as_ref() == b"solidFill") =>
+                    {
                         let color = attribute(&element, b"val").and_then(|v| C::from_hex(&v));
-                        let parent = stack.last().map(|e| e.local_name().into_inner());
                         let grand = stack.len().checked_sub(2).and_then(|at| stack.get(at));
                         if let Some(color) = color {
-                            match (grand.map(|e| e.local_name().into_inner()), parent, depth) {
-                                (Some(b"spPr"), Some(b"solidFill"), 5) => {
+                            match (grand.map(|e| e.local_name().into_inner()), depth) {
+                                (Some(b"spPr"), 5) => {
                                     object.fill = Some(Fill::Solid(color));
                                 },
-                                (Some(b"ln"), Some(b"solidFill"), 6) => {
+                                (Some(b"ln"), 6) => {
                                     if let Some(Line::Solid { color: slot, .. }) =
                                         object.line.as_mut()
                                     {
                                         *slot = color;
                                     }
                                 },
-                                (Some(b"rPr"), Some(b"solidFill"), _) if first_run => {
+                                (Some(b"rPr"), _) if first_run => {
                                     object.font.color = Some(color);
                                 },
                                 _ => {},
@@ -219,9 +237,8 @@ pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<
                     b"bodyPr" => {
                         object.valign = attribute(&element, b"anchor")
                             .and_then(|value| VerticalAlign::parse(&value));
-                        let insets = [b"lIns".as_slice(), b"tIns", b"rIns", b"bIns"].map(|key| {
-                            attribute(&element, key).and_then(|v| v.parse::<i64>().ok())
-                        });
+                        let insets = fields(&element, [b"lIns", b"tIns", b"rIns", b"bIns"])
+                            .map(|raw| raw.and_then(|v| v.parse::<i64>().ok()));
                         if insets.iter().any(Option::is_some) {
                             // The schema defaults: 0.1in left and right, 0.05in
                             // top and bottom.
@@ -241,16 +258,15 @@ pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<
                         object.align = attribute(&element, b"algn").and_then(|v| Align::parse(&v));
                     },
                     b"rPr" if first_run => {
-                        object.font.bold =
-                            attribute(&element, b"b").map(|v| v == "1" || v == "true");
-                        object.font.italic =
-                            attribute(&element, b"i").map(|v| v == "1" || v == "true");
-                        object.font.underline = attribute(&element, b"u")
+                        let [bold, italic, underline, size] =
+                            fields(&element, [b"b", b"i", b"u", b"sz"]);
+                        object.font.bold = bold.map(|v| v == "1" || v == "true");
+                        object.font.italic = italic.map(|v| v == "1" || v == "true");
+                        object.font.underline = underline
                             .and_then(|value| Underline::from_dml(&value).ok())
                             .filter(|underline| *underline != Underline::None);
-                        object.font.size = attribute(&element, b"sz")
-                            .and_then(|v| v.parse::<f64>().ok())
-                            .map(|v| v / 100.0);
+                        object.font.size =
+                            size.and_then(|v| v.parse::<f64>().ok()).map(|v| v / 100.0);
                     },
                     b"latin"
                         if first_run
@@ -271,11 +287,10 @@ pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<
         }
         match event {
             Event::Text(text) if in_text => {
-                let raw = String::from_utf8_lossy(text.as_ref()).into_owned();
-                let value = quick_xml::escape::unescape(&raw)
-                    .map_or(raw.clone(), std::borrow::Cow::into_owned);
                 if let Some(paragraph) = paragraphs.last_mut() {
-                    paragraph.push_str(&value);
+                    let raw = String::from_utf8_lossy(text.as_ref());
+                    let value = quick_xml::escape::unescape(&raw);
+                    paragraph.push_str(value.as_deref().unwrap_or(&raw));
                 }
             },
             Event::Text(text) if marker_field.is_some() => {

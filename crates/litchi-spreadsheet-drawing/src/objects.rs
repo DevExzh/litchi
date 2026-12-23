@@ -744,14 +744,21 @@ fn drawing_in(relationships: &Relationships) -> Result<Option<PackURI>> {
 }
 
 fn attribute(element: &BytesStart<'_>, key: &[u8]) -> Option<String> {
-    litchi_ooxml_common::xml::attributes::first_wins(element)
+    use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+    // Lookup stops at the first well-formed match. Tracking earlier names
+    // cannot change that result and allocates for every tag in a drawing.
+    let attr = element
+        .unchecked_attributes()
         .flatten()
-        .find_map(|attribute| {
-            (attribute.key.local_name().as_ref() == key).then(|| {
-                let raw = String::from_utf8_lossy(&attribute.value).into_owned();
-                quick_xml::escape::unescape(&raw).map_or(raw.clone(), std::borrow::Cow::into_owned)
-            })
-        })
+        .find(|a| a.key.local_name().as_ref() == key)?;
+    Some(decoded(&attr.value))
+}
+
+fn decoded(bytes: &[u8]) -> String {
+    let raw = String::from_utf8_lossy(bytes);
+    quick_xml::escape::unescape(&raw)
+        .unwrap_or(std::borrow::Cow::Borrowed(&raw))
+        .into_owned()
 }
 
 fn relationship_attribute(element: &BytesStart<'_>, key: &[u8]) -> Option<String> {

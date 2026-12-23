@@ -170,14 +170,22 @@ pub(super) fn glow_text((c, r, n): (Color, u32, u32)) -> Option<String> {
     Some(format!("{s}-{}-{}", pt(r), pct(n)))
 }
 pub(super) fn shadow_text((c, b, d, a, n): Shadow) -> String {
-    format!(
-        "{}-{}-{}-{}-{}",
-        color_name(c),
-        pt(b),
-        decimal(f64::from(a) / 60_000., 5),
-        pt(d),
-        pct(n)
-    )
+    let mut text = color_name(c);
+    text.reserve(32);
+    for (v, unit, digits) in [
+        (b, 12_700, 5),
+        (a, 60_000, 5),
+        (d, 12_700, 5),
+        (n, 1_000, 3),
+    ] {
+        if v.is_multiple_of(unit) {
+            let _ = write!(text, "-{}", v / unit);
+        } else {
+            text.push('-');
+            text.push_str(&decimal(f64::from(v) / f64::from(unit), digits));
+        }
+    }
+    text
 }
 
 // Compound paints can encode one alpha but no other color transforms.
