@@ -255,7 +255,7 @@ pub(crate) fn worksheet_link(
     limits: RawLimits,
 ) -> Result<(u16, Option<Vec<u8>>)> {
     let sheet =
-        u32::try_from(sheet).map_err(|_| Error::InvalidFormat("invalid worksheet index"))?;
+        u32::try_from(sheet).map_err(|_error| Error::InvalidFormat("invalid worksheet index"))?;
     let mut splices = Vec::new();
     let index = sheet_xti(
         stream,

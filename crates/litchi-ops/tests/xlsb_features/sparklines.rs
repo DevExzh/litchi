@@ -13,23 +13,20 @@ fn excel_members_keep_their_own_ranges_and_share_their_format() {
     for eager in [false, true] {
         let file = reopen(&litchi_ops::open_bytes(bytes.to_vec()).unwrap(), eager);
         let before = file.to_bytes().unwrap();
-        let same = file
-            .set(
-                FIRST,
-                props! {
-                    Key::wire("color") => "#376092", Key::wire("highPoint") => true,
-                    Key::wire("dataRange") => "Sheet3!B2:E2", Key::wire("location") => "F2"
-                },
-            )
-            .unwrap();
-        assert_eq!(same.to_bytes().unwrap(), before);
+        let node = file.get(FIRST).unwrap();
+        let mut props = litchi_ops::Props::new();
+        for p in node.view().format().unwrap() {
+            props.push(Key::wire(p.key()), p.value().to_string());
+        }
+        assert_eq!(props.len(), 21);
+        assert_eq!(file.set(FIRST, props).unwrap().to_bytes().unwrap(), before);
         let edit = file
             .edit(|tx| {
-                tx.set(SECOND,props!{
-                Key::wire("location") => "H4", Key::wire("dataRange") => "'Sheet1'!$C$2:$C$4",
-                Key::wire("type") => "win-loss", Key::wire("color") => "accent2+tint-25",
-                Key::wire("lineWeight") => 1.5, Key::wire("highPoint") => false
-            })?;
+                tx.set(SECOND, props! {
+                    Key::wire("location") => "H4", Key::wire("dataRange") => "'Sheet1'!$C$2:$C$4",
+                    Key::wire("type") => "win-loss", Key::wire("color") => "accent2+tint-25",
+                    Key::wire("lineWeight") => 1.5, Key::wire("highPoint") => false
+                })?;
                 Ok::<_, litchi_ops::Error>(())
             })
             .unwrap();
@@ -131,18 +128,18 @@ fn sparkline_insert_reset_remove_and_refused_edits() {
         let before = file.to_bytes().unwrap();
         assert!(file.add("/sheet[1]", node()).is_err());
         for bad in [
-            props! {Key::wire("cell")=>"B1",Key::wire("location")=>"C1"},
-            props! {Key::wire("location")=>"C1",Key::wire("ref")=>"B1"},
-            props! {Key::wire("lineWeight")=>1600,Key::wire("type")=>"column"},
-            props! {Key::wire("type")=>"column",Key::wire("data")=>"A1:B2"},
-            props! {Key::wire("data")=>"Missing!A1", Key::wire("markers")=>false},
+            props! {Key::wire("cell") => "B1", Key::wire("location") => "C1"},
+            props! {Key::wire("location") => "C1", Key::wire("ref") => "B1"},
+            props! {Key::wire("lineWeight") => 1600, Key::wire("type") => "column"},
+            props! {Key::wire("type") => "column", Key::wire("data") => "A1:B2"},
+            props! {Key::wire("data") => "Missing!A1", Key::wire("markers") => false},
         ] {
             assert!(file.set(path, bad).is_err());
         }
         assert_eq!(file.to_bytes().unwrap(), before);
         for props in [
-            props! {Key::wire("markers")=>PropValue::Null, Key::wire("markersColor")=>"#AABBCC"},
-            props! {Key::wire("markersColor")=>"#AABBCC", Key::wire("markers")=>PropValue::Null},
+            props! {Key::wire("markers") => PropValue::Null, Key::wire("markersColor") => "#AABBCC"},
+            props! {Key::wire("markersColor") => "#AABBCC", Key::wire("markers") => PropValue::Null},
         ] {
             let reset = file.set(path, props).unwrap();
             assert_eq!(prop(&reset, path, "markers").unwrap(), "false");
@@ -170,7 +167,7 @@ fn matching_followup_keeps_the_add_and_undo_restores_the_original_package() {
             )?;
             tx.set(
                 path,
-                props! {Key::wire("range")=>"Sheet1!A1", Key::wire("lineWeight")=>0.75},
+                props! {Key::wire("range") => "Sheet1!A1", Key::wire("lineWeight") => 0.75},
             )?;
             Ok::<_, litchi_ops::Error>(())
         })

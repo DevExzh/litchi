@@ -132,7 +132,7 @@ impl Edit {
     pub fn data_range(&mut self, sheet: usize, reference: &str) -> Result<super::Formula> {
         use crate::package::PackageError as Error;
         let invalid = || Error::InvalidFormula("expected one sparkline source row or column");
-        let area = litchi_sheet::Rect::from_a1(reference).map_err(|_| invalid())?;
+        let area = litchi_sheet::Rect::from_a1(reference).map_err(|_error| invalid())?;
         if area.rows() > 1 && area.columns() > 1 {
             return Err(invalid());
         }
