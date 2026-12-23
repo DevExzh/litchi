@@ -426,14 +426,22 @@
           "values": [
             "none",
             "single",
-            "double",
-            "dotted",
-            "dash",
-            "wave",
-            "thick",
             "words",
+            "double",
+            "thick",
+            "dotted",
+            "dottedHeavy",
+            "dash",
+            "dashedHeavy",
+            "dashLong",
+            "dashLongHeavy",
             "dotDash",
-            "dotDotDash"
+            "dashDotHeavy",
+            "dotDotDash",
+            "dashDotDotHeavy",
+            "wave",
+            "wavyHeavy",
+            "wavyDouble"
           ],
           "add": true,
           "set": true,
@@ -829,13 +837,13 @@
             "lightGray"
           ],
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "strike": {
           "type": "bool",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "caps": {
@@ -881,6 +889,104 @@
           "get": false
         },
         "imprint": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "font.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "font.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "font.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "bold.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "italic.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "size.cs": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "underline.color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "font.ascii": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "font.hAnsi": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "font.hint": {
+          "type": "enum",
+          "values": [
+            "default",
+            "eastAsia",
+            "cs"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "lang.latin": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "lang.ea": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "lang.cs": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "position": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "noproof": {
           "type": "bool",
           "add": true,
           "set": false,
@@ -958,14 +1064,22 @@
           "values": [
             "none",
             "single",
-            "double",
-            "dotted",
-            "dash",
-            "wave",
-            "thick",
             "words",
+            "double",
+            "thick",
+            "dotted",
+            "dottedHeavy",
+            "dash",
+            "dashedHeavy",
+            "dashLong",
+            "dashLongHeavy",
             "dotDash",
-            "dotDotDash"
+            "dashDotHeavy",
+            "dotDotDash",
+            "dashDotDotHeavy",
+            "wave",
+            "wavyHeavy",
+            "wavyDouble"
           ],
           "add": true,
           "set": true,
@@ -1040,8 +1154,8 @@
         },
         "hidden": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "dstrike": {
@@ -1176,11 +1290,109 @@
           "get": true
         },
         "shading": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.ascii": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.hAnsi": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.hint": {
+          "type": "enum",
+          "values": [
+            "default",
+            "eastAsia",
+            "cs"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "underline.color": {
           "type": "color",
           "colorContext": "word",
           "add": true,
           "set": true,
-          "get": false
+          "get": true
+        },
+        "scale": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "em": {
+          "type": "enum",
+          "values": [
+            "none",
+            "dot",
+            "comma",
+            "circle",
+            "underDot"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "snapToGrid": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bdr": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading.val": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "shading.fill": {
+          "type": "color",
+          "colorContext": "word",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "shading.color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -2081,14 +2293,22 @@
           "values": [
             "none",
             "single",
-            "double",
-            "dotted",
-            "dash",
-            "wave",
-            "thick",
             "words",
+            "double",
+            "thick",
+            "dotted",
+            "dottedHeavy",
+            "dash",
+            "dashedHeavy",
+            "dashLong",
+            "dashLongHeavy",
             "dotDash",
-            "dotDotDash"
+            "dashDotHeavy",
+            "dotDotDash",
+            "dashDotDotHeavy",
+            "wave",
+            "wavyHeavy",
+            "wavyDouble"
           ],
           "add": false,
           "set": false,
@@ -2726,14 +2946,22 @@
           "values": [
             "none",
             "single",
-            "double",
-            "dotted",
-            "dash",
-            "wave",
-            "thick",
             "words",
+            "double",
+            "thick",
+            "dotted",
+            "dottedHeavy",
+            "dash",
+            "dashedHeavy",
+            "dashLong",
+            "dashLongHeavy",
             "dotDash",
-            "dotDotDash"
+            "dashDotHeavy",
+            "dotDotDash",
+            "dashDotDotHeavy",
+            "wave",
+            "wavyHeavy",
+            "wavyDouble"
           ],
           "add": false,
           "set": false,

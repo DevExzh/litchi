@@ -58,6 +58,21 @@ fn projection(bytes: Vec<u8>, formatting: &mut Sha256) -> String {
                         | "kern"
                         | "position"
                         | "fill"
+                        | "font.ascii"
+                        | "font.hAnsi"
+                        | "font.hint"
+                        | "lang.latin"
+                        | "lang.ea"
+                        | "lang.cs"
+                        | "scale"
+                        | "underline.color"
+                        | "bdr"
+                        | "em"
+                        | "snapToGrid"
+                        | "shading"
+                        | "shading.val"
+                        | "shading.fill"
+                        | "shading.color"
                 ) {
                     record(&mut hash, property.key());
                     record(&mut hash, &value);
