@@ -3,8 +3,12 @@ fuzz/fuzz_targets/comment_storage_reply_codec.rs fuzz
 fuzz/fuzz_targets/movie_playback_codec.rs fuzz
 src/chart/mod.rs structural
 src/chart/style.rs raw
+src/chart/style/extension.rs raw
+src/chart/style/links.rs raw
 src/chart/style/merge.rs raw
+src/chart/style/property.rs raw
 src/chart/style/tests.rs test
+src/chart/style/wire.rs raw
 src/drawable/container.rs lazy buffa_drawable_container_generated
 src/drawable/container/tests.rs test
 src/drawable/image_adjustments.rs lazy buffa_image_adjustments_generated
