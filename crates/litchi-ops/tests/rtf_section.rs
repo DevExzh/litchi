@@ -1,0 +1,134 @@
+#![cfg(feature = "rtf")]
+
+use litchi_ops::{File, open_bytes, wire_props};
+
+const FIRST: &str = "/section[1]";
+const SECOND: &str = "/section[2]";
+const TWO: &str = r"{\rtf1\ansi\sectd\pgnstarts4\pgncont\pgnlcrm\linemod3\pard A\par\sect\sectd\rtlsect\pgnucltr\pard B\par}";
+
+fn get(file: &File, path: &str, key: &str) -> String {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn section_aliases_and_restart_round_trip_with_an_exact_inverse() {
+    let source = open_bytes(TWO.as_bytes().to_vec()).unwrap();
+    let result=source.edit(|edit|{
+        edit.set(FIRST,wire_props!{"pageNumberFmt"=>"upperRoman","pageNumStart"=>8,"bidi"=>true,"lineNumbers"=>"page","lineNumberCountBy"=>3,"lineNumberDistance"=>180,"paperSrc.first"=>1,"paperSrc.other"=>2})?;
+        Ok(())
+    }).unwrap();
+    let file = result.file();
+    let bytes = file.to_bytes().unwrap();
+    let output = std::str::from_utf8(&bytes).unwrap();
+    assert!(output.contains(r"\pgnstarts8\pgnrestart"));
+    assert!(!output.contains(r"\pgncont"));
+    assert!(output.ends_with(r"\pard A\par\sect\sectd\rtlsect\pgnucltr\pard B\par}"));
+    for (key, value) in [
+        ("pageStart", "8"),
+        ("pageNumFmt", "upperRoman"),
+        ("direction", "rtl"),
+        ("lineNumbers", "restartPage"),
+        ("lineNumberCountBy", "3"),
+        ("lineNumberDistance", "180"),
+        ("paperSrc.first", "1"),
+        ("paperSrc.other", "2"),
+    ] {
+        assert_eq!(get(file, FIRST, key), value);
+        assert_eq!(
+            bytes,
+            file.set(FIRST, wire_props! {key=>value})
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+        );
+    }
+    assert_eq!(get(file, SECOND, "pageNumFmt"), "upperLetter");
+    assert_eq!(
+        result
+            .patch()
+            .inverse()
+            .apply(file)
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        TWO.as_bytes()
+    );
+    assert_eq!(
+        file.dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .filter(|w| w.message().contains("section settings"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn selections_compare_each_section_and_reject_duplicates_in_both_orders() {
+    use litchi_core::selector::{Path, Scope};
+    use litchi_ops::query::Query;
+    let source = open_bytes(TWO.as_bytes().to_vec()).unwrap();
+    let all = Query::parse("section")
+        .unwrap()
+        .with_scope(Scope::Path(Box::new(Path::parse("/").unwrap())));
+    let file = source.set(all, wire_props! {"pageStart"=>4}).unwrap();
+    assert_eq!(get(&file, SECOND, "pageStart"), "4");
+    assert!(
+        String::from_utf8(file.to_bytes().unwrap())
+            .unwrap()
+            .contains(r"\pgnstarts4\pgncont")
+    );
+    for props in [
+        wire_props! {"pageStart"=>4,"pageNumberStart"=>5},
+        wire_props! {"pageNumberStart"=>5,"pageStart"=>4},
+        wire_props! {"dir"=>"ltr","direction"=>"rtl"},
+        wire_props! {"paperSrc.first"=>1,"lineNumberCountBy"=>0},
+    ] {
+        assert!(source.set(FIRST, props).is_err());
+    }
+    assert_eq!(source.to_bytes().unwrap(), TWO.as_bytes());
+}
+
+#[test]
+fn line_numbering_respects_explicit_counts_and_binary_groups() {
+    let mut bytes = br"{\rtf1\ansi\sectd\linemod7\pard A{\pict\pngblip\bin4 ".to_vec();
+    bytes.extend_from_slice(&[0xff, b'{', b'}', b'\\']);
+    bytes.extend_from_slice(br"}B\par}");
+    let source = open_bytes(bytes.clone()).unwrap();
+    for props in [
+        wire_props! {"lineNumberCountBy"=>7,"lineNumbers"=>"section"},
+        wire_props! {"lineNumbers"=>"section","lineNumberCountBy"=>7},
+    ] {
+        let file = source.set(FIRST, props).unwrap();
+        assert_eq!(get(&file, FIRST, "lineNumberCountBy"), "7");
+        assert_eq!(get(&file, FIRST, "lineNumbers"), "restartSection");
+        assert!(
+            file.to_bytes()
+                .unwrap()
+                .ends_with(&bytes[bytes.iter().position(|b| *b == 0xff).unwrap()..])
+        );
+    }
+}
+
+#[test]
+fn distinct_sections_share_a_commit() {
+    let source = open_bytes(TWO.as_bytes().to_vec()).unwrap();
+    let result = source
+        .edit(|edit| {
+            edit.set(FIRST, wire_props! {"pageStart"=>6})?;
+            edit.set(SECOND, wire_props! {"lineNumbers"=>"continuous"})?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(result.diagnostics().commits(), 1);
+    assert_eq!(get(result.file(), FIRST, "pageStart"), "6");
+    assert_eq!(get(result.file(), SECOND, "lineNumberCountBy"), "1");
+}

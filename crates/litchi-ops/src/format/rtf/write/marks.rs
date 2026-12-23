@@ -179,7 +179,7 @@ fn text<'a>(props: &'a Props<'_>, key: &'static str) -> Result<Option<&'a str>> 
         .transpose()
 }
 
-mod section;
+pub(super) mod section;
 use section::section_values;
 
 /// The words of a field instruction, a quoted argument kept whole.
@@ -433,15 +433,17 @@ pub(super) fn set(
             })
         },
         Some(Target::Section(_)) => {
-            let values = section_values(props)?;
-            publish(file, targets.len(), limits, |edit| {
-                for target in targets {
-                    if let Target::Section(index) = target {
-                        edit.set_section_values(*index, &values)?;
+            let mut plans = Vec::new();
+            for target in targets {
+                if let Target::Section(index) = target {
+                    let values =
+                        section_values(props, &file.0.package.sections()[*index].properties)?;
+                    if !values.is_empty() {
+                        plans.push((*index, values));
                     }
                 }
-                Ok(())
-            })
+            }
+            section::publish(file, plans, limits)
         },
         Some(Target::Bookmark(_)) => {
             admit_keys(props, spec::BOOKMARK_PROPS, false)?;

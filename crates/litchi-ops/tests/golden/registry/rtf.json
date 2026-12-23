@@ -2043,13 +2043,13 @@
         "pageNumFmt": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "pageStart": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "direction": {
@@ -2059,7 +2059,7 @@
             "rtl"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "vAlign": {
@@ -2070,6 +2070,45 @@
             "both",
             "bottom"
           ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lineNumbers": {
+          "type": "enum",
+          "values": [
+            "continuous",
+            "restartPage",
+            "restartSection"
+          ],
+          "valueAliases": {
+            "page": "restartPage",
+            "section": "restartSection"
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lineNumberCountBy": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lineNumberDistance": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "paperSrc.first": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "paperSrc.other": {
+          "type": "int",
           "add": false,
           "set": true,
           "get": true

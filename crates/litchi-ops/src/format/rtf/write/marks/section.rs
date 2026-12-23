@@ -1,46 +1,188 @@
 //! Unified section property assignments.
-use super::{Props, Result, admit_keys, boolean, integer, invalid, spec, token, twips};
 use litchi_rtf::edit::SectionValue;
-use litchi_rtf::{PageOrientation, SectionBreakType, VerticalAlignment};
+use litchi_rtf::{
+    PageNumberFormat as Format, PageOrientation, SectionBreakType,
+    SectionLineNumberRestart as Restart, SectionProperties, TextDirection, VerticalAlignment,
+};
 
-/// The page-setup values `props` sets on a section.
-pub(super) fn section_values(props: &Props<'_>) -> Result<Vec<SectionValue>> {
+use super::{
+    Code, Commit, Error, FileFormat, Path, Props, Result, Rtf, SemanticLimits, boolean, integer,
+    invalid, spec, token, twips,
+};
+use crate::format::rtf::parts::page_number_format;
+
+static ALIASES: [(&str, usize); 6] = [
+    ("dir", 17),
+    ("bidi", 17),
+    ("pageNumberFormat", 15),
+    ("pageNumberFmt", 15),
+    ("pageNumberStart", 16),
+    ("pageNumStart", 16),
+];
+
+fn resolve(name: &str) -> Option<usize> {
+    spec::SECTION_PROPS
+        .iter()
+        .position(|p| p.access.set && p.name.eq_ignore_ascii_case(name))
+        .or_else(|| {
+            ALIASES
+                .iter()
+                .find(|(a, _)| a.eq_ignore_ascii_case(name))
+                .map(|p| p.1)
+        })
+}
+
+pub(super) fn section_values(
+    props: &Props<'_>,
+    old: &SectionProperties,
+) -> Result<Vec<SectionValue>> {
     let specs = spec::SECTION_PROPS;
-    admit_keys(props, specs, false)?;
     let mut values = Vec::new();
-    for (key, value) in props.iter() {
-        let key = specs
-            .iter()
-            .find(|spec| spec.name.eq_ignore_ascii_case(key.as_str()))
-            .map_or("", |spec| spec.name);
-        values.push(match key {
-            "type" => SectionValue::BreakType(match token(specs, key, value)? {
+    let mut seen = 0u32;
+    let mut line_restart = false;
+    for (name, value) in props.iter() {
+        let i = resolve(name.as_str()).ok_or_else(|| {
+            Error::new(
+                Code::UnsupportedCapability,
+                "the requested RTF section property is not writable",
+            )
+            .with_property_wire(name.as_str().to_owned())
+            .with_format(FileFormat::Rtf)
+        })?;
+        let key = specs[i].name;
+        let bad = || invalid(key, "invalid or repeated RTF section setting");
+        if seen & (1 << i) != 0 {
+            return Err(bad());
+        }
+        seen |= 1 << i;
+        let n = || integer(specs, key, value);
+        let count = || u16::try_from(n()?).map_err(|_| bad());
+        values.push(match i {
+            15 => {
+                let s = value.as_text().ok_or_else(bad)?;
+                if page_number_format(old.page_number_format).eq_ignore_ascii_case(s) {
+                    continue;
+                }
+                static FORMATS: [Format; 5] = [
+                    Format::Decimal,
+                    Format::UpperRoman,
+                    Format::LowerRoman,
+                    Format::UpperLetter,
+                    Format::LowerLetter,
+                ];
+                SectionValue::PageFormat(
+                    FORMATS
+                        .iter()
+                        .copied()
+                        .find(|f| page_number_format(*f).eq_ignore_ascii_case(s))
+                        .ok_or_else(bad)?,
+                )
+            },
+            16 => {
+                let v = i32::try_from(n()?).map_err(|_| bad())?;
+                if v == old.page_number_start {
+                    continue;
+                }
+                if v < 0 {
+                    return Err(bad());
+                }
+                SectionValue::PageStart(v)
+            },
+            17 => {
+                let rtl = if name.eq_ignore_ascii_case("bidi")
+                    && !value.as_text().is_some_and(|s| {
+                        s.eq_ignore_ascii_case("rtl") || s.eq_ignore_ascii_case("ltr")
+                    }) {
+                    value.with_coerced(crate::value::ValueType::Bool, |v| match v {
+                        Some(crate::value::Scalar::Bool(v)) => Ok(v),
+                        _ => Err(bad()),
+                    })?
+                } else {
+                    token(specs, key, value)? == "rtl"
+                };
+                let d = if rtl {
+                    TextDirection::RightToLeft
+                } else {
+                    TextDirection::LeftToRight
+                };
+                if old.direction == Some(d) {
+                    continue;
+                }
+                SectionValue::Direction(d)
+            },
+            19 => {
+                let r = match token(specs, key, value)? {
+                    "restartSection" => Restart::Section,
+                    "restartPage" => Restart::Page,
+                    _ => Restart::Continuous,
+                };
+                if old.line_numbering.restart == Some(r) {
+                    continue;
+                }
+                line_restart = true;
+                SectionValue::LineRestart(r)
+            },
+            20 => {
+                let v = count()?;
+                if v == 0 {
+                    return Err(bad());
+                }
+                if old.line_numbering.increment == Some(v) {
+                    continue;
+                }
+                SectionValue::LineCount(v)
+            },
+            21 => {
+                let v = i32::try_from(n()?).map_err(|_| bad())?;
+                if !(0..=31_680).contains(&v) {
+                    return Err(bad());
+                }
+                if old.line_numbering.distance == Some(v) {
+                    continue;
+                }
+                SectionValue::LineDistance(v)
+            },
+            22 => {
+                let v = count()?;
+                if old.paper_source.first == Some(v) {
+                    continue;
+                }
+                SectionValue::FirstTray(v)
+            },
+            23 => {
+                let v = count()?;
+                if old.paper_source.other == Some(v) {
+                    continue;
+                }
+                SectionValue::OtherTray(v)
+            },
+            0 => SectionValue::BreakType(match token(specs, key, value)? {
                 "continuous" => SectionBreakType::Continuous,
                 "nextColumn" => SectionBreakType::Column,
                 "evenPage" => SectionBreakType::EvenPage,
                 "oddPage" => SectionBreakType::OddPage,
                 _ => SectionBreakType::Page,
             }),
-            "pageWidth" => SectionValue::PageWidth(twips(specs, key, value)?),
-            "pageHeight" => SectionValue::PageHeight(twips(specs, key, value)?),
-            "orientation" => SectionValue::Orientation(match token(specs, key, value)? {
+            1 => SectionValue::PageWidth(twips(specs, key, value)?),
+            2 => SectionValue::PageHeight(twips(specs, key, value)?),
+            3 => SectionValue::Orientation(match token(specs, key, value)? {
                 "landscape" => PageOrientation::Landscape,
                 _ => PageOrientation::Portrait,
             }),
-            "marginTop" => SectionValue::MarginTop(twips(specs, key, value)?),
-            "marginBottom" => SectionValue::MarginBottom(twips(specs, key, value)?),
-            "marginLeft" => SectionValue::MarginLeft(twips(specs, key, value)?),
-            "marginRight" => SectionValue::MarginRight(twips(specs, key, value)?),
-            "marginHeader" => SectionValue::HeaderDistance(twips(specs, key, value)?),
-            "marginFooter" => SectionValue::FooterDistance(twips(specs, key, value)?),
-            "marginGutter" => SectionValue::MarginGutter(twips(specs, key, value)?),
-            "columns" => SectionValue::Columns(
+            4 => SectionValue::MarginTop(twips(specs, key, value)?),
+            5 => SectionValue::MarginBottom(twips(specs, key, value)?),
+            6 => SectionValue::MarginLeft(twips(specs, key, value)?),
+            7 => SectionValue::MarginRight(twips(specs, key, value)?),
+            8 => SectionValue::HeaderDistance(twips(specs, key, value)?),
+            9 => SectionValue::FooterDistance(twips(specs, key, value)?),
+            10 => SectionValue::MarginGutter(twips(specs, key, value)?),
+            11 => SectionValue::Columns(
                 u16::try_from(integer(specs, key, value)?)
                     .map_err(|_error| invalid(key, "RTF section columns run from 1 to 64"))?,
             ),
-            "columnSpace" => SectionValue::ColumnSpacing(twips(specs, key, value)?),
-            "titlePage" => SectionValue::TitlePage(boolean(specs, key, value)?),
-            "vAlign" => SectionValue::VerticalAlignment(match token(specs, key, value)? {
+            12 => SectionValue::ColumnSpacing(twips(specs, key, value)?),
+            14 => SectionValue::TitlePage(boolean(specs, key, value)?),
+            18 => SectionValue::VerticalAlignment(match token(specs, key, value)? {
                 "center" => VerticalAlignment::Center,
                 "both" => VerticalAlignment::Justify,
                 "bottom" => VerticalAlignment::Bottom,
@@ -51,5 +193,86 @@ pub(super) fn section_values(props: &Props<'_>) -> Result<Vec<SectionValue>> {
             },
         });
     }
+    if seen == 0 {
+        return Err(Error::new(
+            Code::InvalidArgument,
+            "expected an RTF section property",
+        ));
+    }
+    // A restart needs an interval. Resolve it after the whole call so an
+    // explicit count wins regardless of key order.
+    if line_restart && old.line_numbering.increment.is_none() && seen & (1 << 20) == 0 {
+        values.push(SectionValue::LineCount(1));
+    }
     Ok(values)
+}
+
+pub(in crate::format::rtf::write) fn path(path: &Path<'_>, props: &Props<'_>) -> Option<usize> {
+    let [step] = path.steps() else { return None };
+    if !path.is_absolute()
+        || !step.name().eq_ignore_ascii_case("section")
+        || !props
+            .iter()
+            .all(|(k, _)| matches!(resolve(k.as_str()), Some(15..=17 | 19..=23)))
+    {
+        return None;
+    }
+    Some(step.index()?.get())
+}
+
+pub(in crate::format::rtf::write) struct Batch {
+    pub(in crate::format::rtf::write) first: usize,
+    items: Vec<(usize, Vec<SectionValue>)>,
+    seen: Vec<bool>,
+}
+
+impl Batch {
+    pub(in crate::format::rtf::write) fn new(file: &Rtf, first: usize) -> Self {
+        Self {
+            first,
+            items: Vec::new(),
+            seen: vec![false; file.0.package.sections().len()],
+        }
+    }
+
+    pub(in crate::format::rtf::write) fn push(
+        &mut self,
+        file: &Rtf,
+        index: usize,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<Option<bool>> {
+        if self.items.len() >= limits.max_expanded_targets().min(4096)
+            || self.seen.get(index) != Some(&false)
+        {
+            return Ok(None);
+        }
+        let values = section_values(props, &file.0.package.sections()[index].properties)?;
+        let changed = !values.is_empty();
+        self.seen[index] = true;
+        if changed {
+            self.items.push((index, values));
+        }
+        Ok(Some(changed))
+    }
+
+    pub(in crate::format::rtf::write) fn commit(
+        self,
+        file: &Rtf,
+        limits: &SemanticLimits,
+    ) -> Result<(Rtf, Commit)> {
+        let result = publish(file, self.items, limits)?;
+        Ok((result.after.clone(), result))
+    }
+}
+
+pub(super) fn publish(
+    file: &Rtf,
+    updates: Vec<(usize, Vec<SectionValue>)>,
+    limits: &SemanticLimits,
+) -> Result<Commit> {
+    let native = super::super::native_edit(file, limits)?
+        .commit_sections(updates)
+        .map_err(Error::from)?;
+    super::super::publish_format(file, native, limits)
 }

@@ -91,7 +91,7 @@ const fn section_type(kind: SectionBreakType) -> &'static str {
 }
 
 /// The DOCX `pageNumFmt` of a page-number format.
-fn page_number_format(format: PageNumberFormat) -> Cow<'static, str> {
+pub(super) fn page_number_format(format: PageNumberFormat) -> Cow<'static, str> {
     Cow::Borrowed(match format {
         PageNumberFormat::Decimal => "decimal",
         PageNumberFormat::UpperRoman => "upperRoman",
@@ -149,6 +149,15 @@ pub(crate) fn section_value(
             VerticalAlignment::Justify => "both",
             VerticalAlignment::Bottom => "bottom",
         })),
+        19 => Some(Value::Token(match properties.line_numbering.restart? {
+            litchi_rtf::SectionLineNumberRestart::Continuous => "continuous",
+            litchi_rtf::SectionLineNumberRestart::Section => "restartSection",
+            litchi_rtf::SectionLineNumberRestart::Page => "restartPage",
+        })),
+        20 => Some(Value::Int(properties.line_numbering.increment?.into())),
+        21 => Some(Value::Int(properties.line_numbering.distance?.into())),
+        22 => Some(Value::Int(properties.paper_source.first?.into())),
+        23 => Some(Value::Int(properties.paper_source.other?.into())),
         _ => None,
     }
 }
@@ -271,5 +280,19 @@ pub(crate) fn shape_value<'a>(shape: &'a litchi_rtf::Shape<'a>, index: usize) ->
         6 => Some(Value::Text(geometry(shape.shape_type))),
         7 => (!shape.name.is_empty()).then(|| Value::Text(Cow::Borrowed(shape.name.as_ref()))),
         _ => None,
+    }
+}
+
+impl Rtf {
+    pub(crate) fn has_section_settings(&self) -> bool {
+        self.0.package.sections().iter().any(|section| {
+            let p = &section.properties;
+            p.page_number_start != 1
+                || p.page_number_format != PageNumberFormat::Decimal
+                || p.page_number_restart.is_some()
+                || p.direction.is_some()
+                || !p.line_numbering.is_empty()
+                || !p.paper_source.is_empty()
+        })
     }
 }

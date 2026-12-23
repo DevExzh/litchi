@@ -892,8 +892,14 @@ pub(crate) static DIRECTION: Tokens = Tokens::new("direction", &["ltr", "rtl"], 
 /// Page extents and margins, printed as OfficeCLI prints extents.
 pub(crate) const EXTENT: LengthSpec = LengthSpec::EXTENT;
 
+static LINE_RESTART: Tokens = Tokens::new(
+    "line restart",
+    &["continuous", "restartPage", "restartSection"],
+    &[("page", 1), ("section", 2)],
+);
+
 /// A section's page setup, under the DOCX section keys DOC uses.
-pub(crate) const SECTION_PROPS: &[PropSpec] = &[
+pub(crate) static SECTION_PROPS: &[PropSpec] = &[
     prop("type", ValueType::Token(&SECTION_TYPE), READ_SET),
     prop("pageWidth", ValueType::Length(EXTENT), READ_SET),
     prop("pageHeight", ValueType::Length(EXTENT), READ_SET),
@@ -909,10 +915,15 @@ pub(crate) const SECTION_PROPS: &[PropSpec] = &[
     prop("columnSpace", ValueType::Length(EXTENT), READ_SET),
     prop("columns.separator", ValueType::Bool, Access::READ),
     prop("titlePage", ValueType::Bool, READ_SET),
-    prop("pageNumFmt", ValueType::Text, Access::READ),
-    prop("pageStart", ValueType::Int, Access::READ),
-    prop("direction", ValueType::Token(&DIRECTION), Access::READ),
+    prop("pageNumFmt", ValueType::Text, READ_SET),
+    prop("pageStart", ValueType::Int, READ_SET),
+    prop("direction", ValueType::Token(&DIRECTION), READ_SET),
     prop("vAlign", ValueType::Token(&SECTION_VALIGN), READ_SET),
+    prop("lineNumbers", ValueType::Token(&LINE_RESTART), READ_SET),
+    prop("lineNumberCountBy", ValueType::Int, READ_SET),
+    prop("lineNumberDistance", ValueType::Int, READ_SET),
+    prop("paperSrc.first", ValueType::Int, READ_SET),
+    prop("paperSrc.other", ValueType::Int, READ_SET),
 ];
 
 /// A bookmark: its name.

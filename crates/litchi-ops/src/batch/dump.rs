@@ -167,6 +167,15 @@ impl File {
         };
         let mut out = Out::new(format);
         out.items.push(meta());
+        #[cfg(feature = "rtf")]
+        if let File::Rtf(rtf) = self
+            && rtf.has_section_settings()
+        {
+            out.warnings.push(Error::new(
+                Code::UnsupportedElement,
+                "dump skipped RTF section settings because replay cannot create sections",
+            ));
+        }
         let root = self.root()?;
         match (plan, self) {
             // A dump is one synchronous read. As in a query step, check
