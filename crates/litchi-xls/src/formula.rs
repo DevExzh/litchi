@@ -814,7 +814,12 @@ impl<'a> FormulaDecoder<'a> {
             fmt::Write::write_str(&mut sink, ":").map_err(|_error| ())?;
             write_cell_reference(&mut sink, row, column)?;
         }
-        self.operands.push(Operand::atom(start));
+        let operand = if self.project && !prefix.is_empty() {
+            Operand::sheet_reference(start, prefix, &self.text[start + prefix.len()..])
+        } else {
+            Operand::atom(start)
+        };
+        self.operands.push(operand);
         Ok(())
     }
 

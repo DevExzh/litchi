@@ -50,6 +50,15 @@ impl Operand {
         }
     }
 
+    pub(super) fn sheet_reference(start: usize, prefix: &str, address: &str) -> Self {
+        if let Some(name) = prefix.strip_prefix('\'').and_then(|s| s.strip_suffix("'!"))
+            && !litchi_sheet::formula::text::needs_quotes(name)
+        {
+            return Self::formatted(start, [name, "!", address].concat());
+        }
+        Self::atom(start)
+    }
+
     fn text<'a>(&'a self, native: &'a str, minimum: u8) -> &'a str {
         let text = self.inner.as_deref().unwrap_or(native);
         // A comma can be bare at the root or on the left of another
@@ -114,6 +123,12 @@ impl Operand {
         let display = self
             .inner
             .as_ref()
+            // Simple formulas keep the native quoted sheet prefix. A lone
+            // written pair at the root still needs its explicit spelling.
+            .filter(|_| {
+                (self.op.is_none() && text[self.start..].starts_with('('))
+                    || text.matches('(').nth(1).is_some()
+            })
             .map(|_| Arc::from(self.text(&text[self.start..], 0)));
         Rendered {
             native: Arc::from(text),
@@ -148,4 +163,28 @@ fn unions_keep_only_written_groups_and_argument_boundaries() {
     }
     tokens.extend([0x24, 1, 0, 0, 0xc0, 0x10, 0x15]);
     check(&tokens, "(A1,B1,C1,A2)");
+}
+
+#[test]
+fn simple_and_nested_sheet_references_keep_their_display_spelling() {
+    let mut context = super::FormulaContext::default();
+    context.add_sup_book(&[1, 0, 1, 4]);
+    context.add_extern_sheet(&[1, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+    for (name, nested) in [
+        ("Totals", "Totals!B3+1+2"),
+        ("Grand Total", "'Grand Total'!B3+1+2"),
+        ("B3", "'B3'!B3+1+2"),
+    ] {
+        context.set_sheet_names(vec![name.into()]);
+        let mut tokens = vec![0x5a, 0, 0, 2, 0, 1, 0xc0];
+        let simple = super::render_cell(&tokens, Some(&context)).unwrap();
+        assert_eq!(simple.display(), format!("'{name}'!B3"));
+        tokens.extend([0x1e, 1, 0, 0x03]);
+        let single = super::render_cell(&tokens, Some(&context)).unwrap();
+        assert_eq!(single.display(), format!("'{name}'!B3+1"));
+        tokens.extend([0x1e, 2, 0, 0x03]);
+        let grouped = super::render_cell(&tokens, Some(&context)).unwrap();
+        assert_eq!(grouped.display(), nested);
+        assert_eq!(grouped.native().as_ref(), format!("=(('{name}'!B3+1)+2)"));
+    }
 }
