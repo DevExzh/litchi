@@ -17,3 +17,5 @@ pip install litchi-py
 - [Supported formats](https://github.com/DevExzh/litchi/blob/main/docs/FEATURE_MATRIX.md)
 
 Licensed under the Apache License, Version 2.0.
+
+This software is based in part on the work of the Independent JPEG Group.

@@ -1,5 +1,4 @@
-//! Embedded-object links recorded during the worksheet pass, so that a
-//! chart lookup does not read `content.xml` again.
+//! Embedded objects and drawings recorded during the worksheet pass.
 
 use super::{LayoutIndex, WorksheetHandler, XLINK_NAMESPACE};
 use crate::model::protection::optional_attribute_resolved;
@@ -19,6 +18,18 @@ impl WorksheetHandler {
     ) {
         let local = tag.local_name();
         let (uri, name): (&str, &[u8]) = match local.as_ref() {
+            b"custom-shape" | b"rect" | b"ellipse" | b"image" => {
+                if self.current_sheet.is_some()
+                    && let Some(sheet) = self.columns.layout.sheets.last_mut()
+                    && !sheet.drawings
+                    && let (ResolveResult::Bound(Namespace(uri)), _) =
+                        resolver.resolve_element(tag.name())
+                    && uri == ns::DRAWNS.as_bytes()
+                {
+                    sheet.drawings = true;
+                }
+                return;
+            },
             b"object" | b"object-ole" => (XLINK_NAMESPACE, b"href"),
             b"document" => (ns::OFFICENS, b"mimetype"),
             _ => return,
@@ -51,6 +62,12 @@ impl WorksheetHandler {
 }
 
 impl LayoutIndex {
+    /// Whether the worksheet contains a drawing shape or image.
+    #[must_use]
+    pub fn has_drawings(&self, sheet: usize) -> bool {
+        self.sheets.get(sheet).is_some_and(|s| s.drawings)
+    }
+
     /// The object links of a sheet in document order, `None` for an inline chart.
     pub(crate) fn object_links(&self, sheet: usize) -> &[Option<String>] {
         self.sheets

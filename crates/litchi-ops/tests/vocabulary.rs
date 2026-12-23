@@ -467,6 +467,11 @@ fn scoped_key_type(
     {
         return KeyType::Plain("Text");
     }
+    // The style highlight key takes Word's named colors. ODF exposes RGB
+    // through its format-qualified keys.
+    if (element, name) == ("style", "highlight") && property.types.contains("enum") {
+        return KeyType::Tokens(enum_name.unwrap().clone());
+    }
     let terminal = name.rsplit('.').next().unwrap_or(name);
     if (matches!(terminal, "x" | "y" | "width" | "height")
         && matches!(
@@ -670,6 +675,9 @@ fn scoped_ident(element: &str, name: &str) -> String {
     } else if element == "cell" && matches!(name, "bold" | "italic" | "size" | "color") {
         // Spreadsheet BOLD, ITALIC and SIZE name font.*. COLOR names border.all.color.
         format!("TEXT_{}", screaming(last))
+    } else if element == "paragraph" && name == "rtl" {
+        // Paragraph RTL already denotes markRPr.rtl. The bare key seeds the initial run.
+        "RUN_RTL".to_owned()
     } else if element == "cell" && name.starts_with("padding.") {
         format!("PADDING_{}", screaming(last))
     } else if element == "chart"
@@ -677,6 +685,9 @@ fn scoped_ident(element: &str, name: &str) -> String {
     {
         // COLOR and OVERLAY already mean series1.color and legend.overlay.
         format!("{}_{}", screaming(group), screaming(last))
+    } else if (element, name) == ("style", "font.latin") {
+        // LATIN already selects lang.latin.
+        "FONT_LATIN".to_owned()
     } else if element == "shape" && name.starts_with("effective.") {
         // Keep EA and LATIN bound to the writable font properties.
         format!("EFFECTIVE_{}", screaming(last))

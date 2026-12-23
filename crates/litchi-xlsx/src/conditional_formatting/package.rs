@@ -15,11 +15,11 @@ use super::model::{
 use crate::error::{Error, Result, allocation, invalid};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 
-const CORE: &[u8] = b"http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-const STRICT: &[u8] = b"http://purl.oclc.org/ooxml/spreadsheetml/main";
+pub(super) const CORE: &[u8] = b"http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+pub(super) const STRICT: &[u8] = b"http://purl.oclc.org/ooxml/spreadsheetml/main";
 const X14: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
 const MCE: &[u8] = b"http://schemas.openxmlformats.org/markup-compatibility/2006";
-const MAX_WORKSHEET_BYTES: usize = 32 * 1024 * 1024;
+pub(super) const MAX_WORKSHEET_BYTES: usize = 32 * 1024 * 1024;
 const MAX_FRAGMENT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DEPTH: usize = 128;
 const MAX_EVENTS: usize = 1_000_000;
@@ -277,7 +277,7 @@ fn validate_core_rule(rule: &Rule) -> Result<()> {
 
 /// Rewrite a fragment written with the `x:` prefix and a local declaration
 /// into the root's prefix, without the declaration.
-fn in_root_prefix(fragment: &[u8], namespace: &[u8], prefix: &[u8]) -> Vec<u8> {
+pub(super) fn in_root_prefix(fragment: &[u8], namespace: &[u8], prefix: &[u8]) -> Vec<u8> {
     let mut declaration = b" xmlns:x=\"".to_vec();
     declaration.extend_from_slice(namespace);
     declaration.push(b'"');
@@ -303,7 +303,7 @@ fn in_root_prefix(fragment: &[u8], namespace: &[u8], prefix: &[u8]) -> Vec<u8> {
     out
 }
 
-fn write_collections(values: &[Formatting], namespace: &[u8]) -> Result<Vec<u8>> {
+pub(super) fn write_collections(values: &[Formatting], namespace: &[u8]) -> Result<Vec<u8>> {
     let mut output = Vec::new();
     for formatting in values {
         output.extend_from_slice(b"<x:conditionalFormatting xmlns:x=\"");
@@ -865,7 +865,7 @@ fn spreadsheet_namespace(namespace: &ResolveResult<'_>) -> Option<&'static [u8]>
     }
 }
 
-fn spreadsheet(namespace: &ResolveResult<'_>) -> bool {
+pub(super) fn spreadsheet(namespace: &ResolveResult<'_>) -> bool {
     spreadsheet_namespace(namespace).is_some()
 }
 

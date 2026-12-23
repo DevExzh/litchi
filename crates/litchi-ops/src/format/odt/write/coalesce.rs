@@ -16,12 +16,13 @@ use litchi_odt::body::{NodeId, authored_size};
 use litchi_odt::transaction::{Edit, EnvelopeKind};
 
 use super::{
-    Commit, Kind, LeafKind, LeafNew, LeafPlacement, Location, NewNode, Path, PathArg, Planned,
-    bound, finish,
+    BodyPlan, Commit, Kind, LeafKind, LeafNew, LeafPlacement, Location, NewNode, Path, PathArg,
+    Planned, bound, finish,
 };
 use crate::Result;
 use crate::format::odt::Odt;
 use crate::transaction::{LimitKind, SemanticLimits};
+use litchi_odt::body::NamedStyleEdit;
 
 /// The most leaf body edits one run stages (the leaf's own ceiling).
 const MAX_RUN_OPERATIONS: usize = 65_536;
@@ -41,6 +42,8 @@ pub(crate) struct Run {
     edit: Edit,
     limits: SemanticLimits,
     first_index: Option<usize>,
+    styles: Vec<bool>,
+    added_styles: std::collections::HashSet<String>,
     /// Number of children after sequential appends, by parent.
     appended: BTreeMap<NodeId, usize>,
     formatting: Option<NodeId>,
@@ -62,6 +65,8 @@ impl Run {
             edit: base.body_edit()?,
             limits: *limits,
             first_index: None,
+            styles: Vec::new(),
+            added_styles: Default::default(),
             appended: BTreeMap::new(),
             formatting: None,
             operations: 0,
@@ -78,7 +83,7 @@ impl Run {
     }
 
     pub(crate) fn has_appends(&self) -> bool {
-        !self.appended.is_empty()
+        !self.appended.is_empty() || !self.added_styles.is_empty()
     }
 
     /// Only end insertions preserve the source ordinals. A later operation
@@ -104,6 +109,12 @@ impl Run {
         {
             return Ok(None);
         }
+        if super::add_kind(node.kind_name()) == Some(Kind::Style) {
+            return self.append_style(parent, node, index);
+        }
+        if !self.added_styles.is_empty() {
+            return Ok(None);
+        }
         let Some(kind @ (Kind::Paragraph | Kind::Run)) = super::add_kind(node.kind_name()) else {
             return Ok(None);
         };
@@ -115,20 +126,12 @@ impl Run {
         if self.formatting.is_some_and(|pending| pending != id) {
             return Ok(None);
         }
-        let Ok(new) = super::new_node(kind, node.props(), self.base.body()?) else {
+        let body = self.base.body()?;
+        let Ok(new) = append_node(kind, node, body) else {
             return Ok(None);
         };
-        let authored = match &new {
-            LeafNew::Span { text, properties } => {
-                authored_size(self.base.body()?, text, properties, &Default::default())
-            },
-            LeafNew::Paragraph { text, .. } => authored_size(
-                self.base.body()?,
-                text,
-                &Default::default(),
-                &Default::default(),
-            ),
-            _ => return Ok(None),
+        let Some(authored) = new.append_size(body) else {
+            return Ok(None);
         };
         let total = self.authored.saturating_add(authored);
         if authored > MAX_APPEND_AUTHORED || total > MAX_RUN_AUTHORED {
@@ -136,17 +139,16 @@ impl Run {
         }
         match &new {
             LeafNew::Span { .. }
-                if target.kind() == LeafKind::Paragraph
+                if !self.base.is_flat()
+                    && target.kind() == LeafKind::Paragraph
                     && !self.appended.contains_key(&NodeId::BODY) =>
             {
                 self.edit
                     .append_body_run(id, &new)
                     .map_err(super::staging_error)?;
             },
-            LeafNew::Paragraph { style: None, .. }
-                if id == NodeId::BODY
-                    && self.appended.keys().all(|id| *id == NodeId::BODY)
-                    && super::paragraph_formatting(kind, node.props()).is_empty() =>
+            LeafNew::Paragraph { .. } | LeafNew::FormattedParagraph { .. }
+                if id == NodeId::BODY && self.appended.keys().all(|id| *id == NodeId::BODY) =>
             {
                 self.edit
                     .insert(Location::new(id, LeafPlacement::End), &new)
@@ -169,14 +171,96 @@ impl Run {
         Ok(Some(path))
     }
 
+    #[cold]
+    fn append_style(
+        &mut self,
+        parent: &PathArg<'_>,
+        node: &NewNode<'_>,
+        index: usize,
+    ) -> Result<Option<Path<'static>>> {
+        if !self.appended.is_empty() || !self.styles.is_empty() {
+            return Ok(None);
+        }
+        let body = self.base.body()?;
+        if self.base.is_flat() && body.common_styles().next().is_none() {
+            return Ok(None);
+        }
+        let parent = crate::path::resolve::get(&super::Nav::new(&self.base), parent)?;
+        if !matches!(parent.kind, Kind::Document | Kind::Styles) {
+            return Ok(None);
+        }
+        let Ok((family, id, changes)) =
+            super::styles::prepare_add(&self.base, node.props(), &self.limits)
+        else {
+            return Ok(None);
+        };
+        let display = changes.display_name.as_deref().unwrap_or(&id);
+        let key = format!("{family}:{id}");
+        let label = format!("{family} {display}");
+        if self.added_styles.contains(&key) || self.added_styles.contains(&label) {
+            return Ok(None);
+        }
+        // A staged ID shadows any matching display name in the source.
+        // Publish before resolving the reference with normal ID precedence.
+        for property in ["basedOn", "next"] {
+            if let Some(target) = super::add_text(node.props(), property)?
+                && self.added_styles.contains(&format!("{family}:{target}"))
+            {
+                return Ok(None);
+            }
+        }
+        let shared = body.common_style(&id).is_some()
+            || self.added_styles.contains(&format!(
+                "{}:{id}",
+                if family == "text" {
+                    "paragraph"
+                } else {
+                    "text"
+                }
+            ));
+        self.edit
+            .stage_named_style(family, &id, NamedStyleEdit::Add(&changes))
+            .map_err(super::staging_error)?;
+        self.added_styles.insert(key);
+        self.added_styles.insert(label);
+        self.first_index.get_or_insert(index);
+        self.operations += 1;
+        let step = if shared {
+            format!(
+                "{}:{id}",
+                if family == "text" {
+                    "character"
+                } else {
+                    family
+                }
+            )
+        } else {
+            id
+        };
+        Ok(Some(Path::from_steps([
+            super::Step::new("styles"),
+            super::Step::new(step),
+        ])))
+    }
+
     /// Whether `plan` must start a new run: it lies inside content an
     /// earlier set replaces, replaces content an earlier set edits, or
     /// would exceed the run's ceilings.
     pub(crate) fn requires_barrier(&self, plan: &Planned) -> bool {
-        if self.operations.saturating_add(plan.operations()) > MAX_RUN_OPERATIONS {
+        let plan = match plan {
+            Planned::Body(p) => p,
+            Planned::Style(p) => {
+                return self.has_appends()
+                    || self.operations >= MAX_RUN_OPERATIONS
+                    || self.styles.get(p.ordinal).copied().unwrap_or(false);
+            },
+        };
+        if !self.added_styles.is_empty()
+            || self.operations.saturating_add(plan.operations()) > MAX_RUN_OPERATIONS
+        {
             return true;
         }
-        let Planned { id, range, staged } = plan;
+        let BodyPlan { id, range, staged } = plan;
         if self.has_appends() {
             return self.appended.contains_key(&NodeId::BODY)
                 || self.appended.contains_key(id)
@@ -205,7 +289,7 @@ impl Run {
         inside_replaced || replaces_touched
     }
 
-    fn formatting_size(&self, plan: &Planned) -> usize {
+    fn formatting_size(&self, plan: &BodyPlan) -> usize {
         let staged = &plan.staged;
         self.base.body().map_or(usize::MAX, |body| {
             authored_size(
@@ -223,6 +307,31 @@ impl Run {
     ///
     /// The leaf's staging refusal, or a transaction limit.
     pub(crate) fn stage(&mut self, plan: Planned, index: usize) -> Result<bool> {
+        let plan = match plan {
+            Planned::Body(p) => p,
+            Planned::Style(p) => {
+                let staged = self.staged_bytes.saturating_add(p.bytes);
+                bound(
+                    LimitKind::StagedBytes,
+                    staged,
+                    self.limits.max_staged_bytes(),
+                )?;
+                let changed = p.changes != Default::default();
+                if changed {
+                    self.edit
+                        .stage_named_style(p.family, &p.id, NamedStyleEdit::Set(&p.changes))
+                        .map_err(super::staging_error)?;
+                    if p.ordinal >= self.styles.len() {
+                        self.styles.resize(p.ordinal + 1, false);
+                    }
+                    self.styles[p.ordinal] = true;
+                }
+                self.operations += 1;
+                self.staged_bytes = staged;
+                self.first_index.get_or_insert(index);
+                return Ok(changed);
+            },
+        };
         let operations = self.operations.saturating_add(plan.operations());
         bound(
             LimitKind::Operations,
@@ -262,4 +371,27 @@ impl Run {
         let commit = finish(&self.base, self.edit, self.operations, &self.limits)?;
         Ok((self.base, commit))
     }
+}
+
+/// Single adds can format the inserted node in a second edit. An append run
+/// instead supplies those same properties when rendering the paragraph.
+fn append_node(
+    kind: Kind,
+    node: &NewNode<'_>,
+    body: litchi_odt::body::Body<'_>,
+) -> Result<LeafNew> {
+    let new = super::new_node(kind, node.props(), body)?;
+    let LeafNew::Paragraph { text, style } = new else {
+        return Ok(new);
+    };
+    let props = super::paragraph_formatting(kind, node.props());
+    if props.is_empty() {
+        return Ok(LeafNew::Paragraph { text, style });
+    }
+    let format = super::translate(kind, &props, body)?;
+    Ok(LeafNew::FormattedParagraph {
+        text,
+        style,
+        properties: Box::new((format.text_properties, format.paragraph_properties)),
+    })
 }
