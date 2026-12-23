@@ -186,9 +186,9 @@ struct Coverage {
     equations: bool,
 }
 
-fn coverage(tree: &Node) -> Result<Coverage, &'static str> {
+fn coverage(children: &[Node]) -> Result<Coverage, &'static str> {
     let mut covered = Coverage::default();
-    for p in &tree.children {
+    for p in children {
         if p.is("tcPr") || p.is("tbl") || marker(p) {
             continue;
         }
@@ -232,10 +232,29 @@ fn inline_children(node: &Node) -> &[Node] {
 pub(crate) fn cell_text(
     xml: &[u8],
     inherited: &[(Option<Vec<u8>>, Vec<u8>)],
-    mut mode: CellText<'_>,
+    mode: CellText<'_>,
 ) -> Result<Option<Vec<u8>>, SpliceError> {
     let tree = scan(xml, b"tc", b"p", WRAPPERS, inherited)?.tree;
-    let covered = match coverage(&tree) {
+    paragraphs(xml, inherited, mode, &tree.children)
+}
+
+/// Visit a single paragraph with the same wrapper and namespace rules as a cell.
+pub(crate) fn paragraph_runs(
+    xml: &[u8],
+    inherited: &[(Option<Vec<u8>>, Vec<u8>)],
+    mode: CellText<'_>,
+) -> Result<Option<Vec<u8>>, SpliceError> {
+    let tree = scan(xml, b"p", b"", WRAPPERS, inherited)?.tree;
+    paragraphs(xml, inherited, mode, std::slice::from_ref(&tree))
+}
+
+fn paragraphs(
+    xml: &[u8],
+    inherited: &[(Option<Vec<u8>>, Vec<u8>)],
+    mut mode: CellText<'_>,
+    children: &[Node],
+) -> Result<Option<Vec<u8>>, SpliceError> {
+    let covered = match coverage(children) {
         Ok(covered) => covered,
         Err(_) if matches!(mode, CellText::Read { .. }) => return Ok(None),
         Err(reason) => return Err(cell_refusal(reason).into()),
@@ -259,7 +278,7 @@ pub(crate) fn cell_text(
     let mut use_mark = visit_runs && !covered.runs;
     let mut edits = Vec::new();
     let mut staged = xml.len();
-    for p in tree.children.iter().filter(|node| node.is("p")) {
+    for p in children.iter().filter(|node| node.is("p")) {
         let scope = child_scope(xml, p, inherited)?;
         let mut runs = Vec::new();
         for item in p.children.iter().filter(|_| visit_runs) {
