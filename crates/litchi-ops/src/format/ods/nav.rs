@@ -151,7 +151,13 @@ impl<'f> Nav<'f> {
                 } else {
                     sheet.cell(row as usize, column as usize)
                 };
-                Lookup::Found(Node::new_cell(self.file, position, (row, column), cell))
+                Lookup::Found(Node::new_cell(
+                    self.file,
+                    position,
+                    (row, column),
+                    cell,
+                    self.file.has_runs(position),
+                ))
             },
             (Kind::Range, Select::Range(range)) => {
                 Lookup::Found(Node::new_range(self.file, position, rect(range)))

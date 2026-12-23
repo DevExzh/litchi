@@ -71,6 +71,7 @@ pub(super) struct CellItem<'f> {
     pub(super) at: (u32, u32),
     /// The run covering the coordinate, when one is stored.
     pub(super) cell: Option<&'f Cell>,
+    pub(super) has_runs: bool,
     /// The A1 label, written on first use (a walk that never reads it
     /// writes none).
     label: OnceLock<Label>,
@@ -125,12 +126,14 @@ impl<'f> Node<'f> {
         sheet: u32,
         (row, column): (u32, u32),
         cell: Option<&'f Cell>,
+        has_runs: bool,
     ) -> Self {
         Self {
             file,
             item: Item::Cell(CellItem {
                 at: (row, column),
                 cell,
+                has_runs,
                 label: OnceLock::new(),
             }),
             sheet,
@@ -921,7 +924,9 @@ impl<'f> Project<'f> for Node<'f> {
         self.file.finish(|| {
             let count = match &self.item {
                 Item::Workbook => self.file.worksheet_count()?,
-                Item::Cell(cell) => self.file.runs(self.sheet, cell.at)?.len(),
+                Item::Cell(cell) if cell.has_runs => {
+                    self.file.indexed_runs(self.sheet, cell.at)?.len()
+                },
                 Item::Feature(f) if let super::features::Data::Chart(chart, None) = &f.data => {
                     chart.axis_count()
                 },

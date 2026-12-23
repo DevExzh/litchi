@@ -28,6 +28,10 @@ impl Ods {
         if !self.has_runs(sheet) {
             return Ok(&[]);
         }
+        self.indexed_runs(sheet, at)
+    }
+
+    pub(super) fn indexed_runs(&self, sheet: u32, at: (u32, u32)) -> Result<&[Run]> {
         let index = self
             .cache()
             .runs

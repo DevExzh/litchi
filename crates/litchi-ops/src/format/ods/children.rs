@@ -46,6 +46,7 @@ enum State<'f> {
     Sheet(Box<SheetItems<'f>>),
     Cells {
         sheet: u32,
+        has_runs: bool,
         rows: &'f Sheet,
         cells: CellIter<'f>,
     },
@@ -84,6 +85,7 @@ enum Phase {
 /// The walk over one worksheet's kinds.
 struct SheetItems<'f> {
     sheet: u32,
+    has_runs: bool,
     data: &'f Sheet,
     index: &'f SheetIndex,
     kinds: KindSet<Kind>,
@@ -139,6 +141,7 @@ impl<'f> SheetItems<'f> {
                             self.sheet,
                             (entry.row, entry.column),
                             entry.cell(self.data),
+                            self.has_runs,
                         )));
                     }
                     self.advance();
@@ -247,6 +250,7 @@ impl<'f> Children<'f> {
                         file,
                         state: State::Cells {
                             sheet: position,
+                            has_runs: file.has_runs(position),
                             rows: sheet,
                             cells: CellIter::Slice(sheet_index(file, position)?.cells().iter()),
                         },
@@ -256,6 +260,7 @@ impl<'f> Children<'f> {
                     file,
                     state: State::Sheet(Box::new(SheetItems {
                         sheet: position,
+                        has_runs: file.has_runs(position),
                         data: sheet,
                         index: sheet_index(file, position)?,
                         kinds,
@@ -266,7 +271,9 @@ impl<'f> Children<'f> {
                     })),
                 }
             },
-            Item::Cell(cell) if kinds.contains(Kind::Run) => Self::runs(parent, cell.at)?,
+            Item::Cell(cell) if cell.has_runs && kinds.contains(Kind::Run) => {
+                Self::runs(parent, cell.at)?
+            },
             Item::Feature(f) if f.kind == Kind::Chart && kinds.contains(Kind::Axis) => Self {
                 file,
                 state: State::Axes {
@@ -290,7 +297,7 @@ impl<'f> Children<'f> {
             state: State::Runs {
                 sheet,
                 at,
-                items: file.runs(sheet, at)?.iter().enumerate(),
+                items: file.indexed_runs(sheet, at)?.iter().enumerate(),
             },
         })
     }
@@ -310,6 +317,7 @@ impl<'f> Children<'f> {
         Ok(Self {
             file,
             state: State::Cells {
+                has_runs: file.has_runs(parent.sheet_position()),
                 sheet: parent.sheet_position(),
                 rows: parent.sheet()?,
                 cells: CellIter::Rect(index.cells_in(rect)),
@@ -339,12 +347,13 @@ impl<'f> Children<'f> {
             Item::Row(row) => Self {
                 file,
                 state: State::Cells {
+                    has_runs: file.has_runs(parent.sheet_position()),
                     sheet: parent.sheet_position(),
                     rows: parent.sheet()?,
                     cells: CellIter::Slice(parent.index()?.row_cells(row.index).iter()),
                 },
             },
-            Item::Cell(cell) => Self::runs(parent, cell.at)?,
+            Item::Cell(cell) if cell.has_runs => Self::runs(parent, cell.at)?,
             Item::Feature(f) if f.kind == Kind::Chart => Self::walk(parent, KindSet::ALL, file)?,
             Item::Range(range) => Self::cells_in(parent, range.rect, file)?,
             _ => Self::done(file),
@@ -424,8 +433,19 @@ impl<'f> Children<'f> {
                 }
                 Ok(node)
             },
-            State::Cells { sheet, rows, cells } => Ok(cells.next().map(|entry| {
-                Node::new_cell(file, *sheet, (entry.row, entry.column), entry.cell(rows))
+            State::Cells {
+                sheet,
+                has_runs,
+                rows,
+                cells,
+            } => Ok(cells.next().map(|entry| {
+                Node::new_cell(
+                    file,
+                    *sheet,
+                    (entry.row, entry.column),
+                    entry.cell(rows),
+                    *has_runs,
+                )
             })),
             State::Rows { sheet, rows } => Ok(rows
                 .next()

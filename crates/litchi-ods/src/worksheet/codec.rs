@@ -1589,6 +1589,18 @@ impl WorksheetHandler {
         }
     }
 
+    fn record_span(&mut self, local: &[u8]) {
+        if local == b"span"
+            && self
+                .current_cell
+                .as_ref()
+                .is_some_and(|c| c.paragraph_open && c.annotation_depth == 0 && c.note_depth == 0)
+            && let Some(sheet) = self.columns.layout.sheets.last_mut()
+        {
+            sheet.rich_text = true;
+        }
+    }
+
     /// Process one resolved event after its attribute list was checked.
     ///
     /// `namespace` is the caller-classified resolution of the event's
@@ -1602,17 +1614,6 @@ impl WorksheetHandler {
         resolver: &NamespaceResolver,
         decoder: Decoder,
     ) -> Result<()> {
-        if namespace == NamespaceKind::Text
-            && let Event::Start(tag) | Event::Empty(tag) = event
-            && tag.local_name().as_ref() == b"span"
-            && self
-                .current_cell
-                .as_ref()
-                .is_some_and(|c| c.paragraph_open && c.annotation_depth == 0 && c.note_depth == 0)
-            && let Some(sheet) = self.columns.layout.sheets.last_mut()
-        {
-            sheet.rich_text = true;
-        }
         match event {
             Event::Start(element) => {
                 if self.stack.len() >= MAX_XML_DEPTH {
@@ -1658,6 +1659,7 @@ impl WorksheetHandler {
                         }
                     },
                     Kind::Text => {
+                        self.record_span(local.as_ref());
                         if let Some(cell) = self.current_cell.as_mut() {
                             cell.start_text(
                                 local.as_ref(),
@@ -1880,6 +1882,7 @@ impl WorksheetHandler {
                         row.cells.push(cell);
                     },
                     Kind::Text if self.current_cell.is_some() => {
+                        self.record_span(local.as_ref());
                         let parent = self.stack.last().copied();
                         if let Some(cell) = self.current_cell.as_mut() {
                             cell.handle_empty_text(
