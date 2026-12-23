@@ -247,7 +247,7 @@ fn warning_skips_only_unrepresentable_keys() {
         assert_eq!(prop(commit.file(), path, "height").as_deref(), Some("18pt"));
     }
     let error = file
-        .apply_with(&set("/Sheet1", "rowGroups", "2:5,4:8"), &options)
+        .apply_with(set("/Sheet1", "rowGroups", "2:5,4:8"), &options)
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
     assert_eq!(error.property_wire(), Some("rowGroups"));
