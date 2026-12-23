@@ -4,7 +4,8 @@ use crate::Result;
 use crate::opened::{Limits, removal_proof, xml};
 use crate::shape::{Scene, Shape};
 use litchi_core::Position;
-use std::collections::{BTreeSet, VecDeque};
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use std::collections::BTreeSet;
 
 /// A direct shape appended at the end of a slide.
 #[doc(hidden)]
@@ -80,13 +81,15 @@ impl ShapeBatch<'_> {
                 if scene.iter().any(|s| s.id().is_none()) {
                     return Err(invalid("shape removal requires identifiable shapes"));
                 }
-                let mut direct: VecDeque<_> = shapes.clone().collect();
+                let direct: Vec<_> = shapes.clone().map(|s| s.common().index()).collect();
+                let mut remaining = Remaining::new(direct.len());
                 let mut spans = Vec::new();
                 let mut ids = BTreeSet::new();
                 for &ordinal in ordinals {
-                    let shape = direct
+                    let index = remaining
                         .remove(ordinal)
                         .ok_or_else(|| invalid("missing direct shape"))?;
+                    let shape = scene.at(direct[index])?;
                     let span = shape.span()?.range(bytes.len())?;
                     // Any qualified attribute may point at a relationship.
                     // Leave those shapes to the dependency-aware single edit.
@@ -95,7 +98,7 @@ impl ShapeBatch<'_> {
                         use quick_xml::events::Event;
                         match reader.read_event().map_err(|_| invalid("invalid shape"))? {
                             Event::Start(e) | Event::Empty(e) => {
-                                for a in e.attributes() {
+                                for a in e.checked_attributes() {
                                     let k = a.map_err(|_| invalid("invalid shape attribute"))?.key;
                                     if k.prefix().is_some() && k.as_namespace_binding().is_none() {
                                         return Err(invalid("shape may own relationships"));
@@ -135,5 +138,37 @@ impl Edit {
             .get_part_mut(&selected.part_name)?
             .set_blob(xml);
         Ok((count, shapes))
+    }
+}
+
+/// Fenwick tree of remaining direct shapes. The requested ordinal is in
+/// the current slide, but every splice needs an original scene position.
+struct Remaining(Vec<usize>);
+
+impl Remaining {
+    fn new(len: usize) -> Self {
+        // Initially each interval contains all its positions.
+        Self((0..=len).map(|i| i & i.wrapping_neg()).collect())
+    }
+
+    fn remove(&mut self, mut ordinal: usize) -> Option<usize> {
+        let mut start = 0;
+        let mut step = self.0.len().next_power_of_two();
+        while step != 0 {
+            if let Some(&count) = self.0.get(start + step)
+                && count <= ordinal
+            {
+                ordinal -= count;
+                start += step;
+            }
+            step >>= 1;
+        }
+        let mut i = start + 1;
+        self.0.get(i)?;
+        while i < self.0.len() {
+            self.0[i] -= 1;
+            i += i & i.wrapping_neg();
+        }
+        Some(start)
     }
 }

@@ -35,6 +35,12 @@ pub(super) fn apply(
                 found: 0,
             })
         }));
+    } else if group.len() > litchi_pptx::MAX_SOURCE_BACKED_SLIDE_BATCH {
+        // A source edit has a finite slide count. Smaller runs can also
+        // publish the valid prefix of a batch before an unsupported item.
+        let (left, right) = group.split_at(group.len() / 2);
+        apply(edit, verb, left, unsupported, first, results)?;
+        apply(edit, verb, right, unsupported, first + left.len(), results)?;
     } else {
         // Reuse ordinary dispatch for unsupported content and exact diagnostics.
         edit.flush_pending()?;

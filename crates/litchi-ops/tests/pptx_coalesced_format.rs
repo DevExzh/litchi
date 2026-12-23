@@ -287,3 +287,39 @@ fn structural_runs_keep_paths_sequential_bytes_and_exact_undo() {
         assert_eq!(file.to_bytes().unwrap(), bytes);
     }
 }
+
+#[test]
+fn shape_runs_respect_the_native_source_slide_limit() {
+    let mut builder = litchi_pptx::builder::Builder::new().unwrap();
+    let deck = builder.presentation().unwrap();
+    let count = litchi_pptx::MAX_SOURCE_BACKED_SLIDE_BATCH + 1;
+    for _ in 0..count {
+        deck.add_slide()
+            .unwrap()
+            .add_text_box("A", 0, 0, 914400, 914400);
+    }
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    let file = open(&bytes, false);
+    let fills = (1..=count).map(|n| {
+        item(
+            format!("/slide[{n}]/shape[1]"),
+            Props::new().with(litchi_ops::Key::wire("fill"), "#ABCDEF"),
+        )
+    });
+    let err = file.batch(fills.clone(), BatchMode::Atomic).unwrap_err();
+    assert_eq!(err.item(), Some(count - 1));
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+    let filled = file
+        .batch(fills.take(count - 1), BatchMode::Atomic)
+        .unwrap();
+    assert!(changes(filled.value()).into_iter().all(|v| v));
+    assert!(filled.diagnostics().commits() <= 2);
+    let removals = (1..count).map(|n| {
+        let mut cmd = BatchItem::new("remove");
+        cmd.path = Some(format!("/slide[{n}]/shape[1]").into());
+        cmd
+    });
+    let removed = filled.file().batch(removals, BatchMode::Atomic).unwrap();
+    assert!(removed.diagnostics().commits() <= 2);
+    assert!(removed.file().get("/slide[1]/shape[1]").is_err());
+}
