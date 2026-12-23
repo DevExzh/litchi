@@ -201,6 +201,7 @@ pub struct Tree {
     style_prefixes: Prefixes,
     nodes: Vec<NodeData>,
     numbered: Vec<numbering::Wrapper>,
+    list_ids: Vec<(Box<str>, u32)>,
     lists: std::sync::OnceLock<Option<Box<Parts>>>,
     styles: Vec<StyleData>,
     /// Automatic style indexes sorted by name.

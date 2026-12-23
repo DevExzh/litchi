@@ -21,10 +21,17 @@ pub enum Numbering {
 pub(super) struct Wrapper {
     pub node: u32,
     pub group: u32,
+    pub bullet: bool,
     pub start: u32,
     pub open_end: u32,
     pub close: u32,
     pub end: u32,
+}
+
+impl Wrapper {
+    pub(super) fn nested(&self, node: Node<'_>) -> bool {
+        node.body.content[self.open_end as usize..node.range().start].contains(":list>")
+    }
 }
 
 impl Body<'_> {
@@ -129,21 +136,23 @@ impl<'a> Node<'a> {
                     None => {
                         // A native level can declare its own initial value.
                         // Only its first item starts at that value.
-                        let first = self
-                            .parent()
-                            .filter(|p| p.kind() == Kind::ListItem)
-                            .and_then(|item| {
-                                item.parent().filter(|list| {
+                        let seeded = if let Some(w) = self.wrapper() {
+                            w.group == 0 && self.first_in_group(w)
+                        } else {
+                            self.parent().is_some_and(|item| {
+                                item.parent().is_some_and(|list| {
                                     list.children().next().is_some_and(|c| c.id() == item.id())
+                                        && !list.continues()
                                 })
-                            });
-                        match first {
-                            Some(list) if !list.continues() => match entry.start_value() {
+                            })
+                        };
+                        match seeded {
+                            true => match entry.start_value() {
                                 None | Some(1) => None,
                                 Some(n) if n <= 32767 => Some(n as u16),
                                 _ => return None,
                             },
-                            _ => None,
+                            false => None,
                         }
                     },
                 };
@@ -175,23 +184,49 @@ impl<'a> Node<'a> {
             )
     }
 
-    /// An independent list following another numbered paragraph needs
-    /// a restart on replay. An interrupted list cannot express its link
-    /// to an earlier paragraph in the flat batch vocabulary.
+    fn group_name(self, w: &Wrapper) -> Option<std::borrow::Cow<'a, str>> {
+        let tag = &self.body.content[w.start as usize..w.open_end as usize];
+        xml::attribute(
+            tag,
+            self.body.prefixes(),
+            Ns::Text,
+            if w.group == 0 {
+                "list-id"
+            } else {
+                "continue-list"
+            },
+        )
+    }
+
+    fn first_in_group(self, w: &Wrapper) -> bool {
+        self.group_name(w)
+            .is_some_and(|name| super::lookup(&self.body.tree.list_ids, &name) == Some(self.id.0))
+    }
+
+    /// An independent list after another numbered paragraph requires a
+    /// restart. A link across an interruption cannot survive a flat replay.
     #[doc(hidden)]
     #[must_use]
     pub fn list_boundary(self) -> Option<bool> {
         if let Some(w) = self.wrapper() {
-            if w.group == 0 {
+            let mut at = self.previous_block();
+            while let Some(prev) = at.and_then(Node::wrapper) {
+                if !prev.bullet || !prev.nested(at?) {
+                    break;
+                }
+                at = at?.previous_block();
+            }
+            let prior = at.and_then(Node::wrapper).filter(|w| !w.bullet);
+            if prior.is_some_and(|prev| {
+                if w.group != 0 {
+                    prev.group == w.group
+                } else {
+                    prev.group == 0 && self.group_name(w) == self.group_name(prev)
+                }
+            }) {
                 return None;
             }
-            let prior = self.previous_block().and_then(Node::wrapper);
-            if prior.is_some_and(|prev| prev.group == w.group) {
-                return None;
-            }
-            let begins = self.body.content[..w.start as usize]
-                .ends_with(&format!("xml:id=\"litchiList{}\"/>", w.group));
-            return if begins {
+            return if self.first_in_group(w) {
                 prior.map(|_| true)
             } else {
                 Some(false)
@@ -205,7 +240,19 @@ impl<'a> Node<'a> {
         {
             return None;
         }
-        let prev = root.previous_block()?;
+        let before = root.previous_block();
+        if let Some(id) = root.raw_attribute(Ns::Text, "continue-list") {
+            // Only the immediately replayable list can supply the counter.
+            // It can name the target itself or already continue that target.
+            return (!before.is_some_and(|n| {
+                n.kind() == Kind::List
+                    && (n.raw_attribute(Ns::Xml, "id").as_deref() == Some(&id)
+                        || n.raw_attribute(Ns::Text, "continue-list").as_deref() == Some(&id))
+                    && n.style_name() == root.style_name()
+            }))
+            .then_some(false);
+        }
+        let prev = before?;
         if root.continues() {
             return (prev.kind() != Kind::List).then_some(false);
         }

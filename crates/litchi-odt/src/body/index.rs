@@ -38,6 +38,7 @@ struct Builder<'x> {
     prefixes: Prefixes,
     nodes: Vec<NodeData>,
     numbered: Vec<super::numbering::Wrapper>,
+    list_ids: Vec<(Box<str>, u32)>,
     styles: Vec<StyleData>,
     stack: Vec<Open>,
     /// The open character-data run and its container.
@@ -57,6 +58,7 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
         prefixes: Prefixes::of_root(content),
         nodes: Vec::new(),
         numbered: Vec::new(),
+        list_ids: Vec::new(),
         styles: Vec::new(),
         stack: Vec::new(),
         segment: None,
@@ -95,11 +97,13 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
             .any(|s| s.text.is_some() || s.paragraph.is_some());
         common_names = super::names::index(&mut styles_out, first, styles_xml, &style_prefixes);
     }
+    super::names::sort_names(&mut builder.list_ids);
     Ok(Tree {
         prefixes: builder.prefixes,
         style_prefixes,
         nodes: builder.nodes,
         numbered: builder.numbered,
+        list_ids: builder.list_ids,
         lists: Default::default(),
         styles: styles_out,
         automatic_names,
@@ -274,10 +278,20 @@ impl Builder<'_> {
                 0
             };
             if group != 0 || (!empty && local == b"numbered-paragraph") {
+                let key = if group == 0 {
+                    "list-id"
+                } else {
+                    "continue-list"
+                };
+                if let Some(id) = attribute(tag, &self.prefixes, Ns::Text, key) {
+                    self.list_ids
+                        .push((id.into_owned().into_boxed_str(), self.nodes.len() as u32));
+                }
                 let i = self.numbered.len();
                 self.numbered.push(super::numbering::Wrapper {
                     node: self.nodes.len() as u32,
                     group,
+                    bullet: tag.contains("litchi_Bullet"),
                     start,
                     open_end: end,
                     close: end,

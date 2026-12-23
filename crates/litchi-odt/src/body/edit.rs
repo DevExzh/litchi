@@ -2022,6 +2022,14 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     let mut splices = std::mem::take(&mut edits.ruby_edits);
     let ruby_changed = !splices.is_empty();
     edits.expand_cells(body)?;
+    if body.root().is_empty_element() && !edits.styles.lists.anchors.is_empty() {
+        let anchors = std::mem::take(&mut edits.styles.lists.anchors);
+        edits
+            .expansions
+            .entry(NodeId::BODY.0)
+            .or_default()
+            .insert(0, Fragment::Markup(anchors));
+    }
     let node_edits = std::mem::take(&mut edits.nodes);
     for (id, edit) in &node_edits {
         let target = node(body, NodeId(*id))?;
@@ -2067,6 +2075,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             start_tag: false,
         });
     }
+    edits.publish_anchors(body, &mut splices);
     for marker in &edits.marker_removals {
         splices.push(Splice {
             range: marker.clone(),

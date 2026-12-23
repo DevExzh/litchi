@@ -17,19 +17,22 @@ impl Numbering {
 #[derive(Default, Debug)]
 pub(super) struct Lists {
     names: [Option<String>; 2],
-    append: Option<u32>,
+    append: [Option<u32>; 2],
+    pub(super) anchors: String,
     last_id: u32,
 }
 
 impl Lists {
     pub(super) fn break_sequence(&mut self) {
-        self.append = Some(0);
+        self.append = [Some(0); 2];
     }
 }
 #[derive(Clone, Debug, Default)]
 pub(super) struct Label {
     pub(super) open: String,
     group: u32,
+    bullet: bool,
+    nested: bool,
 }
 
 impl super::NodeEdit {
@@ -133,27 +136,24 @@ impl super::BodyEdits {
             Numbering::Bullet(level) => (true, level, None),
             Numbering::Ordered(level, start) => (false, level, start),
         };
-        // The existing edit map already holds pending labels. Read the
-        // preceding sibling there before consulting the source document.
-        let previous = |n: Node<'_>| {
-            self.nodes
-                .get(&n.id().0)
-                .and_then(|edit| edit.numbering.as_ref().map(|label| label.group))
-                .or_else(|| n.wrapper().map(|w| w.group))
-        };
+        let kind = usize::from(bullet);
         let mut group = match target {
             Some(node) => node
                 .wrapper()
+                .filter(|w| w.group != 0 && w.bullet == bullet)
                 .map(|w| w.group)
-                .or_else(|| node.previous_block().and_then(previous))
+                .or_else(|| self.nearest(node.previous_block(), bullet, false))
                 .or_else(|| {
-                    // A positioned insert can precede the very first item.
                     let next = node.next_sibling()?.wrapper()?;
-                    (node.range().end == next.start as usize).then_some(next.group)
+                    (node.range().end == next.start as usize && next.bullet == bullet)
+                        .then_some(next.group)
                 }),
-            None => self.styles.lists.append.or_else(|| {
-                body.node(NodeId(body.data(NodeId::BODY).last_child))
-                    .and_then(previous)
+            None => self.styles.lists.append[kind].or_else(|| {
+                self.nearest(
+                    body.node(NodeId(body.data(NodeId::BODY).last_child)),
+                    bullet,
+                    true,
+                )
             }),
         }
         .unwrap_or_default();
@@ -171,20 +171,88 @@ impl super::BodyEdits {
                     .filter_map(|s| s.split(['"', '\'']).next()?.parse::<u32>().ok())
                     .max()
                     .unwrap_or_default();
+                if lists.last_id != 0
+                    && body.content().contains(&format!(
+                        "<{t}:list xml:id=\"litchiList{}\"/>",
+                        lists.last_id
+                    ))
+                    && !body
+                        .tree()
+                        .numbered
+                        .iter()
+                        .any(|w| w.group == lists.last_id)
+                {
+                    group = lists.last_id;
+                }
             }
-            group = lists
-                .last_id
-                .checked_add(1)
-                .ok_or_else(|| invalid("ODT list identifiers exhausted"))?;
-            lists.last_id = group;
-            let _ = write!(out, "<{t}:list xml:id=\"litchiList{group}\"/>");
+            if group == 0 {
+                group = lists
+                    .last_id
+                    .checked_add(1)
+                    .ok_or_else(|| invalid("ODT list identifiers exhausted"))?;
+                lists.last_id = group;
+                let _ = write!(lists.anchors, "<{t}:list xml:id=\"litchiList{group}\"/>");
+            }
         }
         if target.is_none() {
-            lists.append = Some(group);
+            lists.append[kind] = Some(group);
+            if bullet && level == 0 {
+                lists.append[0] = Some(0);
+            }
         }
         let name = self.styles.list_name(body, bullet)?;
         open(&mut out, t, name, group, level, start);
-        Ok(Label { open: out, group })
+        Ok(Label {
+            open: out,
+            group,
+            bullet,
+            nested: level > 0,
+        })
+    }
+
+    // Appending a new top-level list after a bullet starts a fresh
+    // decimal sequence. An existing item keeps the list it belongs to.
+    fn nearest(&self, mut at: Option<Node<'_>>, bullet: bool, append: bool) -> Option<u32> {
+        while let Some(n) = at {
+            let (group, kind, nested) = if let Some(label) = self
+                .nodes
+                .get(&n.id().0)
+                .and_then(|e| e.numbering.as_deref())
+            {
+                (label.group, label.bullet, label.nested)
+            } else {
+                let w = n.wrapper()?;
+                (w.group, w.bullet, w.nested(n))
+            };
+            if group == 0 || kind == bullet {
+                return Some(group);
+            }
+            if append && !bullet && !nested {
+                break;
+            }
+            at = n.previous_block();
+        }
+        None
+    }
+
+    // Keep identities before the first body block, outside removable
+    // sections and before either end of a cross-list swap.
+    pub(super) fn publish_anchors(&mut self, body: Body<'_>, splices: &mut Vec<Splice>) {
+        let anchors = std::mem::take(&mut self.styles.lists.anchors);
+        if anchors.is_empty() {
+            return;
+        }
+        if let Some(at) = super::first_offset(body.root()) {
+            if let Some(splice) = splices.iter_mut().find(|s| s.range == (at..at)) {
+                splice.bytes.insert_str(0, &anchors);
+            } else {
+                splices.push(Splice {
+                    range: at..at,
+                    bytes: anchors,
+                    start_tag: false,
+                });
+            }
+        }
     }
 }
 
