@@ -17,3 +17,6 @@ pub mod shape_properties;
 
 #[doc(hidden)]
 pub mod shape_style;
+
+#[doc(hidden)]
+pub mod movie_caption;
