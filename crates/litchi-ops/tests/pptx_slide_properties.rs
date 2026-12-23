@@ -436,3 +436,37 @@ fn slide_query_uses_each_original_transition_and_fill() {
         );
     }
 }
+
+#[test]
+fn notes_on_non_slide_selectors_are_refused() {
+    let bytes = std::fs::read("../../test-data/ooxml/pptx/shapes.pptx").unwrap();
+    let file = open(&bytes, false);
+    for kind in [
+        "table",
+        "picture",
+        "notes",
+        "shape",
+        "connector",
+        "paragraph",
+        "run",
+        "tc",
+    ] {
+        let selector = format!("/slide[1] {kind}");
+        for fields in [
+            [("notes", "hi"), ("name", "zz")],
+            [("name", "zz"), ("notes", "hi")],
+        ] {
+            let key = if matches!(kind, "paragraph" | "run" | "tc") {
+                fields[0].0
+            } else {
+                "notes"
+            };
+            let err = file
+                .set(selector.as_str(), Props::from_wire(fields))
+                .unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty, "{kind}");
+            assert_eq!(err.property_wire(), Some(key), "{kind}");
+        }
+    }
+    assert!(file.to_bytes().unwrap() == bytes);
+}

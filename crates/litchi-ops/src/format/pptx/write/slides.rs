@@ -112,7 +112,13 @@ impl Pptx {
                         owned.push_str(value);
                         layout = Some(owned);
                     },
-                    SlideProperty::Notes => unreachable!("notes are routed before slide metadata"),
+                    SlideProperty::Notes => {
+                        return Err(error(
+                            Code::UnsupportedProperty,
+                            "notes can only be written on a slide path",
+                        )
+                        .with_property_wire("notes"));
+                    },
                     SlideProperty::Title | SlideProperty::Text => {
                         unreachable!("the title and text shorthand is add only")
                     },
