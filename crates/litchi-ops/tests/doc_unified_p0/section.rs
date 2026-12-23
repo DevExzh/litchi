@@ -504,6 +504,8 @@ fn unsupported_word_settings_report_the_input_key_and_keep_siblings() {
         ("FOOTNOTEPR.pos", "sectEnd"),
         ("ENDnotePr.numRestart", "eachPage"),
         ("textDirection", "tbLrV"),
+        ("textDirection", "off"),
+        ("formProt", "none"),
         ("pgBorders.left", "apples;8"),
         ("lineNumberCountBY", "101"),
         ("lineNumberDistance", "31681"),
@@ -635,4 +637,32 @@ fn omitted_page_setup_gets_one_warning() {
         )
         .unwrap();
     assert_eq!(message(&changed), 1);
+}
+
+#[test]
+fn unrepresentable_ole_time_can_be_skipped_in_a_mixed_edit() {
+    use litchi_ops::{
+        BatchItem,
+        batch::{Options, Unsupported},
+    };
+    let doc = create(litchi_core::FileFormat::Doc).unwrap();
+    let mut item = BatchItem::new("set");
+    item.path = Some("/".into());
+    item.props = Some(Props::from_wire([
+        ("title", "Calendar"),
+        ("CrEaTeD", "1500-01-01T00:00:00Z"),
+        ("mirrorMargins", "true"),
+    ]));
+    let result = doc
+        .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+        .unwrap();
+    assert_eq!(result.value().warnings[0].property_wire(), Some("CrEaTeD"));
+    assert_eq!(
+        prop(result.file(), "/", "title").as_deref(),
+        Some("Calendar")
+    );
+    assert_eq!(
+        prop(result.file(), "/", "mirrorMargins").as_deref(),
+        Some("true")
+    );
 }
