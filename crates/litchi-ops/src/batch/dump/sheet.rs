@@ -198,10 +198,9 @@ impl XlsLayout {
                 let skipped = if !keep_heights && drop.len() - start == heights {
                     "XLS empty-row heights at the batch item limit"
                 } else if drop[start..].iter().any(|&i| {
-                    out.items[i].props.as_ref().is_some_and(|p| {
-                        p.get(crate::Key::wire("merge")).is_some()
-                            || p.get(crate::Key::wire("quotePrefix")).is_some()
-                    })
+                    ["merge", "quotePrefix"]
+                        .iter()
+                        .any(|key| super::replay_cost::assigns(&out.items[i], key))
                 }) {
                     "XLS layout, merged ranges or quote prefixes at the batch item limit"
                 } else {

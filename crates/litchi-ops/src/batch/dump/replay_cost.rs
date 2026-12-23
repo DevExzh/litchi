@@ -28,14 +28,19 @@ enum Kind {
     Single,
 }
 
+/// Whether an item assigns this property.
+#[inline(never)]
+pub(super) fn assigns(item: &BatchItem<'_>, key: &'static str) -> bool {
+    item.props
+        .as_ref()
+        .is_some_and(|props| props.get(Key::wire(key)).is_some())
+}
+
 fn kind(item: &BatchItem<'_>) -> Kind {
-    let Some(props) = item.props.as_ref() else {
-        return Kind::Single;
-    };
-    let has = |key: &'static str| props.get(Key::wire(key)).is_some();
+    let has = |key| assigns(item, key);
     if has("numberformat") && item.path.as_deref().is_some_and(|p| p.contains("/col["))
         || has("merge")
-        || has("quotePrefix") && props.len() == 1
+        || has("quotePrefix") && item.props.as_ref().is_some_and(|props| props.len() == 1)
     {
         Kind::Feature
     } else if has("height") {

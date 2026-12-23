@@ -23,6 +23,7 @@ use litchi_xls::sheet_features::edit::{CellAppearance, MergeChange};
 use std::collections::HashSet;
 
 /// Visit the packed kind and coordinate of every target of a change.
+#[inline(never)]
 fn visit_targets(plan: &Plan, visit: &mut dyn FnMut(u64)) {
     let sheet = plan.target.sheet;
     let pack = |kind: u64, sheet: usize, row: u16, column: u16| {
