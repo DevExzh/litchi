@@ -33,8 +33,9 @@ pub(in super::super) fn input<'a>(
         Setter::CellHorizontalMerge | Setter::CellVerticalMerge => match boolean() {
             Some(true) => return "continue".into(),
             Some(false) => true,
-            None => text
-                .is_some_and(|s| s.eq_ignore_ascii_case("clear") || s.eq_ignore_ascii_case("none")),
+            None => text.is_some_and(|s| {
+                s.is_empty() || s.eq_ignore_ascii_case("clear") || s.eq_ignore_ascii_case("none")
+            }),
         },
         Setter::TableLayout(LayoutKey::Padding) | Setter::RowCellSpacing => {
             if let Some(s) = text
