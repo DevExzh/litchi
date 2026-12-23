@@ -427,3 +427,53 @@ fn one_embedded_source_replays_independent_frames_across_sheets() {
         Some("10")
     );
 }
+
+/// Excel ends the web address of a drawing object with a serialization tail
+/// whose flags have reserved bits set.
+#[test]
+fn links_with_the_tail_excel_writes_are_read_and_kept() {
+    let utf16 = |text: &str| {
+        text.encode_utf16()
+            .chain([0])
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>()
+    };
+    let url = "https://example.org/report";
+    let written = utf16(&format!("{url}{}", "x".repeat(12)));
+    let mut native = utf16(url);
+    native.extend([
+        0x79, 0x58, 0x81, 0xF4, 0x3B, 0x1D, 0x7F, 0x48, 0xAF, 0x2C, 0x82, 0x5D, 0xC4, 0x85, 0x27,
+        0x63,
+    ]);
+    native.extend(0u32.to_le_bytes());
+    native.extend(0x0300_ABA5u32.to_le_bytes());
+    assert_eq!(native.len(), written.len());
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), PNG)
+                .prop(Key::wire("hyperlink"), format!("{url}{}", "x".repeat(12))),
+        )
+        .unwrap()
+        .file;
+    let mut data = stream(&file);
+    let at = data
+        .windows(written.len())
+        .position(|window| window == written)
+        .expect("the link as litchi writes it");
+    data[at..at + native.len()].copy_from_slice(&native);
+
+    let file = from_stream(&data);
+    assert_eq!(prop(&file, FIRST, "hyperlink").as_deref(), Some(url));
+    let same = file
+        .set(FIRST, props! { Key::wire("hyperlink") => url })
+        .unwrap();
+    assert_eq!(stream(&same), data);
+    let dump = file.dump().unwrap();
+    let replay = workbook().batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(
+        prop(replay.file(), FIRST, "hyperlink").as_deref(),
+        Some(url)
+    );
+}

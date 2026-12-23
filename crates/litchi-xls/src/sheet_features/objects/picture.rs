@@ -69,7 +69,7 @@ impl Edit {
         let missing = || {
             refused(
                 RefusalKind::InvalidValue,
-                "expected one embedded picture with this content ID",
+                "no single embedded picture has this content ID; first add the picture that holds the image, or give the image itself",
             )
         };
         let globals = super::Globals::parse(&self.stream)?;
