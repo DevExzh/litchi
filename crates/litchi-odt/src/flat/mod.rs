@@ -27,6 +27,7 @@ use crate::generic::{Family, FlatDocument};
 type FamilyResult<T> = std::result::Result<T, OdfError>;
 
 pub(crate) mod atomic;
+mod styles;
 
 /// Whether a commit changed the document bytes.
 pub use litchi_core::edit::Diagnostics;

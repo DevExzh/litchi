@@ -482,6 +482,16 @@ const MP4: &str = "data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDJpc29t";
 const MP3: &str = "data:audio/mpeg;base64,SUQzAwAAAAAAAA==";
 
 const RECIPES: &[Recipe] = &[
+    // The web template already declares the generic "Litchi" name and
+    // references both paragraph styles. Add an unused character style.
+    Recipe {
+        format: "oth",
+        element: "style",
+        fixture: "unified-ops/acceptance-fixtures/frames.oth",
+        parent: "/styles",
+        props: &[("name", "Emphasis"), ("type", "character")],
+        start: false,
+    },
     // An equation takes one of `latex` and `omml`, never both.
     Recipe {
         format: "xlsx",
