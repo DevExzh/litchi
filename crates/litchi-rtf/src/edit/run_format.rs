@@ -72,6 +72,8 @@ enum Flag {
     Imprint,
     NoProof,
     Rtl,
+    AssociatedBold,
+    AssociatedItalic,
 }
 
 impl RunFlags {
@@ -510,8 +512,33 @@ impl RunFormatPatch {
         !Self::changed_from(current, self).is_empty()
     }
 
+    // Internal style declarations only. The ordinary run API exposes
+    // primary text formatting and does not set these flags.
+    pub(super) fn set_associated(&mut self, bold: Option<bool>, italic: Option<bool>) {
+        if let Some(value) = bold {
+            self.flags.set(Flag::AssociatedBold, value);
+        }
+        if let Some(value) = italic {
+            self.flags.set(Flag::AssociatedItalic, value);
+        }
+    }
+
+    pub(super) fn associated_bold(self) -> Option<bool> {
+        self.flags.get(Flag::AssociatedBold)
+    }
+    pub(super) fn associated_italic(self) -> Option<bool> {
+        self.flags.get(Flag::AssociatedItalic)
+    }
+
     pub(super) fn restyle(mut self, old: Self, format: &crate::types::Formatting) -> Self {
-        let own = Self::changed_from(old, Self::from_format(format, self));
+        let mut current = Self::from_format(format, self);
+        current.set_associated(
+            self.associated_bold()
+                .map(|_| format.associated.bold.unwrap_or(false)),
+            self.associated_italic()
+                .map(|_| format.associated.italic.unwrap_or(false)),
+        );
+        let own = Self::changed_from(old, current);
         self.flags.values = (self.flags.values & !own.flags.present) | own.flags.values;
         self.font = own.font.or(self.font);
         self.color = own.color.or(self.color);
@@ -638,6 +665,12 @@ impl RunFormatPatch {
         }
         if let Some(value) = self.italic() {
             formatting.italic = value;
+        }
+        if let Some(value) = self.associated_bold() {
+            formatting.associated.bold = Some(value);
+        }
+        if let Some(value) = self.associated_italic() {
+            formatting.associated.italic = Some(value);
         }
         if let Some(value) = self.underline {
             formatting.underline = value;

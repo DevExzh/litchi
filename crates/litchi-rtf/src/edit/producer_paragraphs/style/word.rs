@@ -26,8 +26,13 @@ fn check(expected: &Formatting, run: &Formatting) -> Result<(), Error> {
     if expected.kerning != 0 && expected.kerning != run.kerning {
         return Err(unsupported("kerning"));
     }
-    if expected.associated != Default::default() && expected.associated != run.associated {
-        return Err(unsupported("associated character formatting"));
+    let a = &expected.associated;
+    let b = &run.associated;
+    if a.font_ref.is_some() && a.font_ref != b.font_ref
+        || a.font_size.is_some() && a.font_size != b.font_size
+        || a.language.is_some() && a.language != b.language
+    {
+        return Err(unsupported("associated font, size or language"));
     }
     if expected.direction.is_some() && expected.direction != run.direction
         || expected.complex_script.is_some() && expected.complex_script != run.complex_script
@@ -42,6 +47,8 @@ fn check(expected: &Formatting, run: &Formatting) -> Result<(), Error> {
 
 #[derive(Default)]
 struct Defaults {
+    bold: Option<bool>,
+    italic: Option<bool>,
     alpha: bool,
     numbers: bool,
     adjust: bool,
@@ -54,7 +61,7 @@ pub(super) fn apply(
     next: Position,
     p: &mut Paragraph,
     existing: Option<crate::text::Paragraph<'_>>,
-) -> Result<(), Error> {
+) -> Result<super::Characters, Error> {
     let mut old = Defaults::default();
     let mut new = Defaults::default();
     for (mut ancestor, flags, validate) in
@@ -81,6 +88,8 @@ pub(super) fn apply(
                     }
                 }
             }
+            flags.bold = flags.bold.or(style.formatting.associated.bold);
+            flags.italic = flags.italic.or(style.formatting.associated.italic);
             if let Some(para) = &style.paragraph {
                 flags.alpha |= para.line_breaking.auto_space_alphabetic;
                 flags.numbers |= para.line_breaking.auto_space_numbers;
@@ -110,5 +119,14 @@ pub(super) fn apply(
         old.contextual,
         new.contextual,
     );
-    Ok(())
+    let mut runs = super::Characters::default();
+    let bold = old.bold.is_some() || new.bold.is_some();
+    let italic = old.italic.is_some() || new.italic.is_some();
+    for (patch, values) in [(&mut runs.old, old), (&mut runs.new, new)] {
+        patch.set_associated(
+            bold.then_some(values.bold.unwrap_or(false)),
+            italic.then_some(values.italic.unwrap_or(false)),
+        );
+    }
+    Ok(runs)
 }

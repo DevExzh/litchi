@@ -388,3 +388,24 @@ fn word_paragraph_defaults_are_materialized_and_runs_are_checked_individually() 
     let err = f.set(P, props! {Key::wire("style")=>"Child"}).unwrap_err();
     assert!(err.message().contains("language"), "{err}");
 }
+
+#[test]
+fn word_quote_style_sets_paired_emphasis_without_overwriting_script_fonts() {
+    let bytes = include_bytes!("../../../../test-data/microsoft-office/word/word-rtf-minimal.rtf");
+    let file = open_bytes(bytes.as_slice()).unwrap();
+    let next = file.set(P, props! {Key::wire("style")=>"Quote"}).unwrap();
+    assert_eq!(value(&next, P, "style"), "Quote");
+    assert_eq!(value(&next, "/body/p[1]/r[1]", "italic"), "true");
+    let output = next.to_bytes().unwrap();
+    assert!(output.windows(4).any(|part| part == br"\ai1"));
+    assert_eq!(
+        next.set(P, props! {Key::wire("style")=>"Quote"})
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        output
+    );
+    let err = file.set(P, props! {Key::wire("style")=>"1"}).unwrap_err();
+    assert_eq!(err.code(), litchi_ops::Code::UnsupportedCapability);
+    assert!(err.message().contains("character type"));
+}

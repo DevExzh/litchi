@@ -6524,6 +6524,8 @@ fn encoded_run_format_controls(
         output.append(if rtl { br"\rtlch " } else { br"\ltrch " })?;
     }
     for (word, flag) in [
+        ("ab", patch.associated_bold()),
+        ("ai", patch.associated_italic()),
         ("shad", patch.shadow()),
         ("embo", patch.emboss()),
         ("impr", patch.imprint()),

@@ -99,10 +99,9 @@ pub(super) fn apply(
     let previous = p.paragraph_style.and_then(|n| position(source, n));
     let next =
         position(source, id).ok_or(Error::unsupported_source("unknown RTF paragraph style"))?;
-    word::apply(source, previous, next, p, existing)?;
+    let mut runs = word::apply(source, previous, next, p, existing)?;
     let default = edit::paragraph_format::default_paragraph(source);
     let plain = Formatting::default();
-    let mut runs = Characters::default();
     let mut old_line = default.spacing;
     let mut new_line = default.spacing;
     for &key in FIELDS {

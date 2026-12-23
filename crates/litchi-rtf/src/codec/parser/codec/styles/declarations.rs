@@ -102,7 +102,9 @@ pub(super) fn unsupported(
     match control {
         // The two selectors are the state after a paragraph reset. Word
         // also emits automatic spacing and grid adjustment explicitly.
-        ControlWord::WrapDefault(_)
+        ControlWord::AssociatedItalic(_)
+        | ControlWord::AssociatedBold(_)
+        | ControlWord::WrapDefault(_)
         | ControlWord::FontAlignAuto(_)
         | ControlWord::AutoSpaceAlphabetic(None | Some(1))
         | ControlWord::AutoSpaceNumbers(None | Some(1))
