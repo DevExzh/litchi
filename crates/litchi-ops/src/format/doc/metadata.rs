@@ -114,6 +114,7 @@ impl Doc {
     }
 }
 
+use super::marks_write::section::{layout_error, refused, state_error};
 use super::spec::DOCUMENT_PROPS;
 use crate::node::Value;
 use std::borrow::Cow;
@@ -198,6 +199,8 @@ impl Doc {
         let mut grid = Vec::new();
         let mut seen = 0u32;
         let mut mapped = Props::new();
+        let mut layout_key = None;
+        let mut grid_key = None;
         for (key, v) in props.iter() {
             let name = key.as_str();
             let Some((index, spec)) = DOCUMENT_PROPS
@@ -213,14 +216,21 @@ impl Doc {
                 .with_format(FileFormat::Doc));
             };
             if seen & (1 << index) != 0 {
-                return Err(
-                    Error::new(Code::InvalidArgument, "duplicate DOC document property")
-                        .with_property_wire(name.to_owned())
-                        .with_format(FileFormat::Doc),
-                );
+                return Err(Error::new(
+                    Code::UnsupportedProperty,
+                    "duplicate DOC document property",
+                )
+                .with_property_wire(name.to_owned())
+                .with_format(FileFormat::Doc));
             }
             seen |= 1 << index;
-            let key = spec.name;
+            if index >= 18 {
+                layout_key.get_or_insert(name);
+            }
+            if index >= 22 {
+                grid_key.get_or_insert(name);
+            }
+            let key = name;
             let bad = || {
                 Error::new(Code::InvalidValue, "invalid DOC setting")
                     .with_property_wire(key)
@@ -231,10 +241,14 @@ impl Doc {
                 19 => settings.auto_hyphenation = Some(boolean(v, key)?),
                 20 => settings.facing_pages = Some(boolean(v, key)?),
                 21 => {
-                    settings.default_tab_stop = Some(match v.to_string().parse::<u16>() {
+                    let interval = match v.to_string().parse::<u16>() {
                         Ok(n) => n,
                         Err(_) => unsigned_twips(v, key)?,
-                    })
+                    };
+                    if interval > 32767 {
+                        return Err(bad());
+                    }
+                    settings.default_tab_stop = Some(interval);
                 },
                 22 => grid.push(V::GridMode(match token(v, spec.ty, key)? {
                     "lines" => Grid::LinesOnly,
@@ -242,44 +256,106 @@ impl Doc {
                     "snapToChars" => Grid::EnforceCharacterGrid,
                     _ => Grid::Disabled,
                 })),
-                23 => grid.push(V::GridLinePitch(
-                    int(v, key)?.try_into().map_err(|_| bad())?,
-                )),
-                24 => grid.push(V::GridCharSpace(
-                    int(v, key)?.try_into().map_err(|_| bad())?,
-                )),
+                23 => {
+                    let pitch = int(v, key)?;
+                    if !(1..=31680).contains(&pitch) {
+                        return Err(bad());
+                    }
+                    grid.push(V::GridLinePitch(pitch as u16));
+                },
+                24 => {
+                    let space = int(v, key)?;
+                    if !(-670925..=6488064).contains(&space) {
+                        return Err(bad());
+                    }
+                    grid.push(V::GridCharSpace(space as i32));
+                },
                 _ => mapped.push(
-                    crate::Key::wire(if index == 10 { "application" } else { key }),
+                    crate::Key::wire(if index == 10 {
+                        "application"
+                    } else {
+                        spec.name
+                    }),
                     v.reborrow(),
                 ),
             }
         }
-        if mapped.len() == props.len() {
-            return self
-                .edit_metadata(Change::Properties(&mapped), limits)
-                .map(Some);
-        }
-        if !mapped.is_empty() {
-            return Err(Error::new(
-                Code::UnsupportedCapability,
-                "set DOC metadata and document settings in separate operations",
-            )
-            .with_format(FileFormat::Doc));
-        }
-        let mut edit = self.native_edit(limits)?;
+        let Some(key) = layout_key else {
+            return self.root_metadata(props, &mapped, limits).map(Some);
+        };
+        let mut edit = self.native_edit(limits).map_err(|e| state_error(e, key))?;
         if settings != Default::default() {
-            edit.set_document_settings(settings)?;
+            edit.set_document_settings(settings)
+                .map_err(|e| layout_error(e, props, key))?;
         }
-        if !grid.is_empty() {
-            if self.parsed().sections().len() != 1 {
-                return Err(Error::new(
-                    Code::UnsupportedCapability,
-                    "a document grid requires a single DOC section",
-                )
-                .with_format(FileFormat::Doc));
-            }
-            edit.set_section_values(litchi_core::Position::new(0), &grid)?;
+        if let Some(name) = grid_key {
+            let position = self
+                .parsed()
+                .sections()
+                .len()
+                .checked_sub(1)
+                .ok_or_else(|| refused(name, "the DOC has no final section"))?;
+            edit.set_section_values(litchi_core::Position::new(position), &grid)
+                .map_err(|e| layout_error(e, props, name))?;
         }
-        self.publish(edit, props.len(), limits).map(Some)
+        let layout = self
+            .publish(edit, props.len(), limits)
+            .map_err(|e| state_error(e, key))?;
+        if mapped.is_empty() {
+            return Ok(Some(layout));
+        }
+
+        // No intermediate version escapes the operation. Bound the two
+        // staged patches together, then retain just the original and final
+        // images. A signed no-op can have a primary patch for both steps.
+        let remaining = limits
+            .max_snapshot_bytes()
+            .saturating_sub(layout.snapshot_bytes);
+        let mut result =
+            layout
+                .after
+                .root_metadata(props, &mapped, &limits.with_snapshot_budget(remaining))?;
+        if let (StepPatch::Primary(first), StepPatch::Metadata(last)) =
+            (&layout.patch, result.patch)
+        {
+            let patch = last.after_document_edit(first)?;
+            result.snapshot_bytes =
+                ole_metadata::snapshot_bytes(patch.before_bytes(), patch.after_bytes());
+            result.patch = StepPatch::Metadata(patch);
+            result.before = layout.before;
+            result.operations = props.len();
+            Ok(Some(result))
+        } else {
+            Ok(Some(layout))
+        }
+    }
+
+    fn root_metadata(
+        &self,
+        props: &Props<'_>,
+        mapped: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<WriteCommit> {
+        self.edit_metadata(Change::Properties(mapped), limits)
+            .map_err(|e| {
+                let Some((first, _)) = mapped.iter().next() else {
+                    return e;
+                };
+                let name = e.property_wire().unwrap_or(first.as_str());
+                let name = if name == "application" {
+                    "extended.application"
+                } else {
+                    name
+                };
+                let key = props
+                    .iter()
+                    .find(|(key, _)| key.as_str().eq_ignore_ascii_case(name))
+                    .map(|(key, _)| key.as_str());
+                if let Some(key) = key {
+                    state_error(e, key)
+                } else {
+                    e
+                }
+            })
     }
 }

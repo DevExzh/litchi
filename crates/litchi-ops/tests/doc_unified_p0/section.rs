@@ -544,3 +544,63 @@ fn unsupported_word_settings_report_the_input_key_and_keep_siblings() {
         );
     }
 }
+
+#[test]
+fn mixed_root_edit_is_atomic_and_addresses_the_final_grid() {
+    let original =
+        include_bytes!("../../../../test-data/microsoft-office/word/word-tables-layout.doc");
+    let doc = open_bytes(original.to_vec()).unwrap();
+    let mut settings = [
+        ("title", "Printing"),
+        ("mirrorMargins", "true"),
+        ("docGrid.type", "lines"),
+        ("docGrid.linePitch", "401"),
+    ];
+    for _ in 0..2 {
+        settings.reverse();
+        let commit = doc
+            .edit(|tx| {
+                tx.set("/", Props::from_wire(settings))?;
+                Ok::<_, litchi_ops::Error>(())
+            })
+            .unwrap();
+        let saved = reopen(commit.file());
+        for (key, value) in settings {
+            assert_eq!(prop(&saved, "/", key).as_deref(), Some(value));
+        }
+        let before = litchi_doc::Package::from_bytes(original)
+            .unwrap()
+            .document();
+        let after = litchi_doc::Package::from_bytes(&saved.to_bytes().unwrap())
+            .unwrap()
+            .document();
+        assert_eq!(before.sections()[0], after.sections()[0]);
+        assert_eq!(after.sections()[1].page_grid.line_pitch_twips, Some(401));
+        assert_eq!(
+            saved
+                .set("/", Props::from_wire(settings))
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            saved.to_bytes().unwrap()
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            original
+        );
+    }
+    assert!(
+        doc.set(
+            "/",
+            Props::from_wire([("mirrorMargins", "true"), ("created", "yesterday")])
+        )
+        .is_err()
+    );
+    assert_eq!(doc.to_bytes().unwrap(), original);
+}
