@@ -26,7 +26,6 @@ mod tests {
             "keynote_movie_caption",
             include_str!("keynote_movie_caption_codec.rs"),
         ),
-        ("movie_playback", include_str!("movie_playback_codec.rs")),
         (
             "keynote_movie_geometry",
             include_str!("keynote_movie_geometry_codec.rs"),

@@ -303,10 +303,9 @@ mod buffa_keynote_movie_caption_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the selected scalar playback fields
-/// of one TSD MovieArchive. The complete media graph remains source-owned.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_movie_playback_generated {
+pub mod buffa_movie_playback_generated {
     #![allow(
         unreachable_pub,
         reason = "The Buffa projection is intentionally private to this crate."
@@ -1468,12 +1467,6 @@ pub mod keynote_chart_caption_codec;
 /// preservation authority.
 #[doc(hidden)]
 pub mod keynote_movie_caption_codec;
-
-/// Internal strict raw-preserving MovieArchive playback-settings codec.
-/// Generated Buffa values remain private and the source payload is the
-/// preservation authority.
-#[doc(hidden)]
-pub mod movie_playback_codec;
 
 /// Internal strict raw-preserving Keynote MovieArchive geometry projection.
 /// Generated Buffa values remain private and the source payload is the

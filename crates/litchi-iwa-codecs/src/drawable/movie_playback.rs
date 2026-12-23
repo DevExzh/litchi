@@ -9,7 +9,7 @@ use std::{fmt, mem::size_of};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_movie_playback_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_movie_playback_generated::LitchiIwaProjection as projection;
 
 const SUPER_FIELD: u32 = 1;
 const START_FIELD: u32 = 3;

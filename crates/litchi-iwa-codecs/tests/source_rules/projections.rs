@@ -162,3 +162,27 @@ fn image_adjustments_routing_and_encoding() {
         &["try_encode", ".encode(", "RepeatedView", "prost"],
     );
 }
+
+#[test]
+fn movie_playback_routing_and_encoding() {
+    check_codec(
+        "drawable/movie_playback",
+        &[
+            "const SUPER_FIELD: u32 = 1;",
+            "const START_FIELD: u32 = 3;",
+            "const END_FIELD: u32 = 4;",
+            "const POSTER_FIELD: u32 = 5;",
+            "const LEGACY_LOOP_FIELD: u32 = 6;",
+            "const VOLUME_FIELD: u32 = 7;",
+            "const MODERN_LOOP_FIELD: u32 = 24;",
+            "const MAX_RECURSION: u32 = 64;",
+            "pub fn decode_movie_playback(",
+            "pub fn decode_movie_playback_with_report(",
+            "pub fn prepare_movie_playback_rewrite<'source>(",
+            "pub fn rewrite_movie_playback(",
+            "fn force_buffa(",
+            "decode_lazy_view(source)",
+        ],
+        &["try_encode", ".encode(", "RepeatedView", "prost"],
+    );
+}

@@ -276,7 +276,7 @@ IWA_MEDIA_PLAYBACK_OWNER_MODULES = {
     "Pages": re.compile(r"(?m)^[ \t]*mod[ \t]+(?:r#)?movie_playback\s*;"),
 }
 IWA_MEDIA_PLAYBACK_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/movie_playback_codec.rs"
+    "crates/litchi-iwa-codecs/src/drawable/movie_playback.rs"
 )
 IWA_MEDIA_PLAYBACK_GENERATED_LEAK = re.compile(
     r"\b(?:[A-Za-z_][A-Za-z0-9_]*::)?(?:MovieArchive|MovieArchiveMessage)\s*::\s*decode\s*\("

@@ -1244,12 +1244,12 @@ KEYNOTE_MOVIE_PLAYBACK_TRANSACTION_MODULE = re.compile(
     r"(?m)^[ \t]*(?:pub[ \t]+)?mod[ \t]+(?:r#)?transaction\b"
 )
 KEYNOTE_MOVIE_PLAYBACK_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/movie_playback_codec.rs"
+    "crates/litchi-iwa-codecs/src/drawable/movie_playback.rs"
 )
 KEYNOTE_MOVIE_PLAYBACK_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
+    "crates/litchi-iwa-codecs/src/drawable/mod.rs"
 )
-KEYNOTE_MOVIE_PLAYBACK_CODEC_MODULE = "movie_playback_codec"
+KEYNOTE_MOVIE_PLAYBACK_CODEC_MODULE = "movie_playback"
 KEYNOTE_MOVIE_PLAYBACK_CODEC_FUNCTIONS = frozenset(
     {
         "decode_movie_playback_with_report",
@@ -1298,11 +1298,11 @@ KEYNOTE_MOVIE_PLAYBACK_CODEC_MARKER_GROUPS = {
     ),
 }
 KEYNOTE_MOVIE_PLAYBACK_FUZZ_SOURCES = (
-    Path("crates/litchi-iwa-protos/fuzz/fuzz_targets/movie_playback_codec.rs"),
+    Path("crates/litchi-iwa-codecs/fuzz/fuzz_targets/movie_playback_codec.rs"),
     Path("crates/litchi-keynote/fuzz/fuzz_targets/keynote_movie_playback.rs"),
 )
 KEYNOTE_MOVIE_PLAYBACK_FUZZ_CORPORA = (
-    Path("crates/litchi-iwa-protos/fuzz/corpus/movie_playback_codec"),
+    Path("crates/litchi-iwa-codecs/fuzz/corpus/movie_playback_codec"),
     Path("crates/litchi-keynote/fuzz/corpus/keynote_movie_playback"),
 )
 KEYNOTE_MOVIE_PLAYBACK_PACKAGE_MARKER_GROUPS = {

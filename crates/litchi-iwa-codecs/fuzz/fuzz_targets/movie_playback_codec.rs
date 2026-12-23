@@ -4,7 +4,7 @@ use std::hint::black_box;
 use std::sync::OnceLock;
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::movie_playback_codec::{
+use litchi_iwa_codecs::drawable::movie_playback::{
     DecodeOptions, MoviePlaybackWrite, RewriteExecutionLimits, decode_movie_playback_with_report,
     prepare_movie_playback_rewrite, rewrite_movie_playback,
 };

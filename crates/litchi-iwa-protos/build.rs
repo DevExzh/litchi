@@ -104,7 +104,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/pages_media_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_movie_caption_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_movie_caption_codec.rs");
-    println!("cargo:rerun-if-changed=src/movie_playback_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_movie_geometry_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_media_properties_codec.rs");
     println!("cargo:rerun-if-changed=src/shape_properties_codec.rs");
@@ -2400,11 +2399,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_keynote_movie_caption_generated {",
         ),
         (
-            "src/movie_playback_codec.rs",
-            "crate::buffa_movie_playback_generated::",
-            "mod buffa_movie_playback_generated {",
-        ),
-        (
             "src/keynote_movie_geometry_codec.rs",
             "crate::buffa_keynote_movie_geometry_generated::",
             "mod buffa_keynote_movie_geometry_generated {",
@@ -3862,25 +3856,8 @@ optional int32 loop_option = 24;\n\
 }";
     const EXPECTED_PROJECTION_DIGEST: &str =
         "b42ebea4039c7bee3d049de00b2b7a997b6c8e5d18851aa8c6a916eb9a7986f5";
-    const ROUTER_DECLARATIONS: [&str; 14] = [
-        "const SUPER_FIELD: u32 = 1;",
-        "const START_FIELD: u32 = 3;",
-        "const END_FIELD: u32 = 4;",
-        "const POSTER_FIELD: u32 = 5;",
-        "const LEGACY_LOOP_FIELD: u32 = 6;",
-        "const VOLUME_FIELD: u32 = 7;",
-        "const MODERN_LOOP_FIELD: u32 = 24;",
-        "const MAX_RECURSION: u32 = 64;",
-        "pub fn decode_movie_playback(",
-        "pub fn decode_movie_playback_with_report(",
-        "pub fn prepare_movie_playback_rewrite<'source>(",
-        "pub fn rewrite_movie_playback(",
-        "fn force_buffa(",
-        "decode_lazy_view(source)",
-    ];
-    const PRIVATE_MODULE_DECLARATION: &str = "mod buffa_movie_playback_generated {";
-    const PRIVATE_MODULE_PATH: &str =
-        "\"/buffa-movie-playback/iwa_movie_playback_buffa_protos.rs\"";
+    const SHARED_MODULE_DECLARATION: &str = "mod buffa_movie_playback_generated {";
+    const SHARED_MODULE_PATH: &str = "\"/buffa-movie-playback/iwa_movie_playback_buffa_protos.rs\"";
 
     let tsd = fs::read_to_string(proto_directory.join("TSDArchives.proto"))?;
     let projection =
@@ -3893,8 +3870,6 @@ optional int32 loop_option = 24;\n\
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let codec = fs::read_to_string("src/movie_playback_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     let Some(movie) = proto_message_block(&tsd, "MovieArchive") else {
         return Err("movie playback provenance lost the canonical MovieArchive message".into());
@@ -3907,24 +3882,8 @@ optional int32 loop_option = 24;\n\
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
         || projection_digest != EXPECTED_PROJECTION_DIGEST
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| production_codec.matches(declaration).count() == 1)
-        || !has_exact_private_module_declaration(&lib, PRIVATE_MODULE_DECLARATION)
-        || lib.matches(PRIVATE_MODULE_PATH).count() != 1
-        || FORBIDDEN_MESSAGE_MARKERS
-            .iter()
-            .any(|fragment| production_codec.contains(fragment))
-        || FORBIDDEN_BUFFA_OWNERSHIP_MARKERS
-            .iter()
-            .any(|fragment| production_codec.contains(fragment))
-        || production_codec.contains("RepeatedView")
-        || production_codec.contains("LazyRepeatedView")
-        || production_codec.contains("prost")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
+        || !lib.contains(&format!("#[doc(hidden)]\npub {SHARED_MODULE_DECLARATION}"))
+        || lib.matches(SHARED_MODULE_PATH).count() != 1
     {
         return Err(
             "movie playback projection/router drifted from canonical TSD MovieArchive fields, lost its private lazy-view boundary, introduced repeated storage, or added production encoding"

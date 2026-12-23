@@ -8,3 +8,6 @@ pub mod container;
 
 #[doc(hidden)]
 pub mod image_adjustments;
+
+#[doc(hidden)]
+pub mod movie_playback;
