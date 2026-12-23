@@ -184,18 +184,31 @@ pub(super) fn exceeded(
 
 /// Reserve space for the existing commands first, including metadata keys.
 /// Picture additions each take an independent pair of workbook snapshots.
-pub(super) fn remaining(items: &[BatchItem<'_>], source: usize, metadata: usize) -> (usize, usize) {
+pub(super) fn remaining(
+    items: &[BatchItem<'_>],
+    source: usize,
+    metadata: usize,
+) -> (usize, usize, usize) {
     let limits = SemanticLimits::default();
+    let (history, size) = estimate(items, source);
     (
         limits
             .max_operations()
             .saturating_sub(items.len().saturating_add(metadata)),
-        (limits.max_snapshot_bytes() / 4 * 3).saturating_sub(snapshot_bytes(items, source)),
+        (limits.max_snapshot_bytes() / 4 * 3).saturating_sub(history),
+        // Start with the workbook the existing commands rebuild. Charging the
+        // full source here would count pictures before they have been added.
+        size,
     )
 }
 
 /// The history charge of all `items`, for a source file of `source` bytes.
 fn snapshot_bytes(items: &[BatchItem<'_>], source: usize) -> usize {
+    estimate(items, source).0
+}
+
+/// Estimated history and resulting workbook size.
+fn estimate(items: &[BatchItem<'_>], source: usize) -> (usize, usize) {
     let mut size = EMPTY_BOOK;
     // The sizes of the workbook at each edit, and all patches.
     let mut sizes = 0_usize;
@@ -232,7 +245,15 @@ fn snapshot_bytes(items: &[BatchItem<'_>], source: usize) -> usize {
         1.0
     };
     // An edit keeps the workbook before and after it.
-    patches.saturating_add((2.0 * ratio * sizes as f64) as usize)
+    let history = patches.saturating_add((2.0 * ratio * sizes as f64) as usize);
+    (
+        history,
+        if source > EMPTY_BOOK {
+            size.min(source)
+        } else {
+            size
+        },
+    )
 }
 
 #[cfg(test)]
@@ -257,6 +278,11 @@ mod tests {
                 .with(Key::wire("src"), "a".repeat(40000)),
         );
         assert_eq!(cost(&picture).stored, PICTURE + 30000);
+        assert_eq!(remaining(&[], 1 << 20, 0).2, EMPTY_BOOK);
+        assert_eq!(
+            remaining(std::slice::from_ref(&picture), 1 << 20, 0).2,
+            EMPTY_BOOK + PICTURE + 30000
+        );
         assert!(snapshot_bytes(&[picture], 0) > 60000);
     }
 
