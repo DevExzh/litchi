@@ -96,6 +96,7 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
         prefixes: builder.prefixes,
         style_prefixes,
         nodes: builder.nodes,
+        links: Default::default(),
         styles: styles_out,
         automatic_names,
         common_names,

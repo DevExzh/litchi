@@ -88,3 +88,30 @@ impl<'a> Compiler<'a> {
         Ok(ParsedFormula { rgce, rgcb })
     }
 }
+
+#[test]
+fn powers_associate_left_and_signs_bind_before_percent() {
+    for (text, expected) in [
+        (
+            "2^3^2",
+            &[0x1e, 2, 0, 0x1e, 3, 0, 0x07, 0x1e, 2, 0, 0x07][..],
+        ),
+        (
+            "2^(3^2)",
+            &[0x1e, 2, 0, 0x1e, 3, 0, 0x1e, 2, 0, 0x07, 0x15, 0x07],
+        ),
+        (
+            "2^-3^2",
+            &[0x1e, 2, 0, 0x1e, 3, 0, 0x13, 0x07, 0x1e, 2, 0, 0x07],
+        ),
+        ("-2%^2", &[0x1e, 2, 0, 0x13, 0x14, 0x1e, 2, 0, 0x07]),
+        ("-(2%)", &[0x1e, 2, 0, 0x14, 0x15, 0x13]),
+    ] {
+        assert_eq!(Compiler::compile(text).unwrap().rgce, expected, "{text}");
+        assert_eq!(
+            Compiler::compile_shared(text, 0, 0).unwrap().rgce,
+            expected,
+            "{text}"
+        );
+    }
+}
