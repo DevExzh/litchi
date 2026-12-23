@@ -55,7 +55,7 @@ fn width(token: &str) -> Option<u8> {
     None
 }
 
-fn border(wire: &str, key: &'static str) -> Result<Border> {
+pub(in crate::format::doc) fn border(wire: &str, key: &'static str) -> Result<Border> {
     let bad = || invalid("expected STYLE;SIZE;COLOR;SPACE or SIZE STYLE COLOR", key);
     let mut fields = [""; 4];
     if wire.contains(';') {

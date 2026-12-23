@@ -490,7 +490,7 @@ pub(crate) static ORIENTATION: Tokens = Tokens::new("orientation", &["portrait",
 pub(crate) static LINE_NUMBERS: Tokens = Tokens::new(
     "line numbering",
     &["restartPage", "restartSection", "continuous"],
-    &[],
+    &[("page", 0), ("section", 1)],
 );
 
 /// A section's vertical alignment (`sprmSVjc`).

@@ -19,10 +19,53 @@ pub(crate) static SECTION_PROPS: &[PropSpec] = &[
     prop("titlePage", ValueType::Bool, READ_SET),
     prop("pageNumFmt", ValueType::Text, READ_SET),
     prop("pageStart", ValueType::Int, READ_SET),
-    read("lineNumbers", ValueType::Token(&LINE_NUMBERS)),
-    read("lineNumberCountBy", ValueType::Int),
-    read("lineNumberDistance", ValueType::Int),
+    prop("lineNumbers", ValueType::Token(&LINE_NUMBERS), READ_SET),
+    prop("lineNumberCountBy", ValueType::Int, READ_SET),
+    prop("lineNumberDistance", ValueType::Int, READ_SET),
     prop("direction", ValueType::Token(&DIRECTION), READ_SET),
     prop("rtlGutter", ValueType::Bool, READ_SET),
     prop("vAlign", ValueType::Token(&SECTION_VALIGN), READ_SET),
+    prop("pgBorders", ValueType::Token(&BORDERS), SET_ONLY),
+    prop("pgBorders.top", ValueType::Text, READ_SET),
+    prop("pgBorders.left", ValueType::Text, READ_SET),
+    prop("pgBorders.bottom", ValueType::Text, READ_SET),
+    prop("pgBorders.right", ValueType::Text, READ_SET),
+    prop("pgBorders.offsetFrom", ValueType::Token(&OFFSET), READ_SET),
+    prop("pgBorders.zOrder", ValueType::Token(&ORDER), READ_SET),
+    prop("pgBorders.display", ValueType::Token(&DISPLAY), READ_SET),
+    prop("paperSrc.first", ValueType::Int, READ_SET),
+    prop("paperSrc.other", ValueType::Int, READ_SET),
+    prop("textDirection", ValueType::Token(&FLOW), READ_SET),
+    prop("formProt", ValueType::Bool, READ_SET),
+    prop("footnotePr.numFmt", ValueType::Text, READ_SET),
+    prop(
+        "footnotePr.numRestart",
+        ValueType::Token(&FOOT_RESTART),
+        READ_SET,
+    ),
+    prop("footnotePr.pos", ValueType::Token(&FOOT_POS), READ_SET),
+    prop("endnotePr.numFmt", ValueType::Text, READ_SET),
+    prop(
+        "endnotePr.numRestart",
+        ValueType::Token(&END_RESTART),
+        READ_SET,
+    ),
 ];
+
+static BORDERS: Tokens = Tokens::new("borders", &["box", "none"], &[]);
+static OFFSET: Tokens = Tokens::new("border offset", &["page", "text"], &[]);
+static ORDER: Tokens = Tokens::new("border order", &["front", "back"], &[]);
+static DISPLAY: Tokens = Tokens::new(
+    "border display",
+    &["allPages", "firstPage", "notFirstPage"],
+    &[],
+);
+static FLOW: Tokens = Tokens::new(
+    "text direction",
+    &["lrTb", "tbRl", "btLr"],
+    &[("tb", 0), ("rl", 1), ("lr", 2)],
+);
+static FOOT_RESTART: Tokens =
+    Tokens::new("note restart", &["continuous", "eachSect", "eachPage"], &[]);
+static END_RESTART: Tokens = Tokens::new("note restart", &["continuous", "eachSect"], &[]);
+static FOOT_POS: Tokens = Tokens::new("foot position", &["pageBottom", "beneath"], &[]);
