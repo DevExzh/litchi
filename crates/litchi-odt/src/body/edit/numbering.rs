@@ -2,7 +2,7 @@
 use super::{
     Body, Kind, Node, NodeId, Ns, Result, Splice, StyleAllocator, invalid, layout, rewrite_tag, xml,
 };
-use crate::body::{Numbering, parts::ListLevelKind};
+use crate::body::Numbering;
 use std::fmt::Write;
 
 impl Numbering {
@@ -77,6 +77,7 @@ impl StyleAllocator {
         Ok(Some(label.into_boxed_str()))
     }
 
+    #[cold]
     fn list_name(&mut self, body: Body<'_>, bullet: bool) -> Result<&str> {
         let slot = &mut self.lists.names[usize::from(bullet)];
         if slot.is_none() {
@@ -89,50 +90,42 @@ impl StyleAllocator {
                 "litchi_Decimal"
             }
             .to_owned();
-            while let Some(style) = parts.list_style(&name) {
-                if (1..=9).all(|i| {
-                    style.level(i).is_some_and(|level| {
-                        if bullet {
-                            level.kind() == ListLevelKind::Bullet
-                                && level.bullet_char().as_deref() == Some("•")
-                        } else {
-                            level.kind() == ListLevelKind::Number
-                                && level.num_format().as_deref() == Some("1")
-                                && level.suffix().as_deref() == Some(".")
-                        }
-                    })
-                }) {
-                    *slot = Some(name);
-                    return Ok(slot.as_deref().unwrap_or_default());
-                }
-                name.push('_');
-            }
             let p = body.prefixes();
             let t = p.prefix(Ns::Text);
             let s = p.prefix(Ns::Style);
-            let mut def = format!("<{t}:list-style {s}:name=\"{name}\">");
-            layout::declare(&mut def, p);
-            let kind = if bullet { "bullet" } else { "number" };
-            for i in 1..=9 {
-                let _ = write!(def, "<{t}:list-level-style-{kind} {t}:level=\"{i}\"");
-                if bullet {
-                    let _ = write!(def, " {t}:bullet-char=\"•\"");
-                } else {
-                    let _ = write!(def, " {s}:num-format=\"1\" {s}:num-suffix=\".\"");
+            loop {
+                let mut def = format!("<{t}:list-style {s}:name=\"{name}\">");
+                layout::declare(&mut def, p);
+                let kind = if bullet { "bullet" } else { "number" };
+                for i in 1..=9 {
+                    let _ = write!(def, "<{t}:list-level-style-{kind} {t}:level=\"{i}\"");
+                    if bullet {
+                        let _ = write!(def, " {t}:bullet-char=\"•\"");
+                    } else {
+                        let _ = write!(def, " {s}:num-format=\"1\" {s}:num-suffix=\".\"");
+                    }
+                    let _ = write!(
+                        def,
+                        "><{s}:list-level-properties {t}:space-before=\"{}pt\" {t}:min-label-width=\"18pt\"/></{t}:list-level-style-{kind}>",
+                        (i - 1) * 18
+                    );
                 }
-                let _ = write!(
-                    def,
-                    "><{s}:list-level-properties {t}:space-before=\"{}pt\" {t}:min-label-width=\"18pt\"/></{t}:list-level-style-{kind}>",
-                    (i - 1) * 18
-                );
+                let _ = write!(def, "</{t}:list-style>");
+                match parts.list_style(&name) {
+                    Some(existing) if existing.declaration() != def => name.push('_'),
+                    None => {
+                        self.definitions.push(def);
+                        break;
+                    },
+                    _ => break,
+                }
             }
-            let _ = write!(def, "</{t}:list-style>");
-            self.definitions.push(def);
             *slot = Some(name);
         }
         Ok(slot.as_deref().unwrap_or_default())
     }
 
+    #[inline(never)]
     pub(super) fn label(
         &mut self,
         body: Body<'_>,

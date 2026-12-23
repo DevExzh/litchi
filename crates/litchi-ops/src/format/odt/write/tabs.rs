@@ -1,7 +1,7 @@
 //! DOCX-compatible positions in twips with optional alignment and leader.
-use super::{OdfLength, PropValue, Props, Result, Scalar, ValueType, tab_props, wrong};
+use super::{OdfLength, PropValue, Props, Result, tab_props, wrong};
 use crate::Key;
-use crate::format::odt::parts::tab_value;
+use crate::format::odt::parts::{tab_kind, tab_leader, twips};
 use crate::node::Value;
 use litchi_odf_common::value::LengthUnit;
 use litchi_odt::body::{TabStopSpec, parts::TabStop};
@@ -13,13 +13,9 @@ pub(in crate::format::odt) fn value(stops: Vec<TabStop<'_>>) -> Option<Value<'st
     let mut items = Vec::with_capacity(stops.len());
     let mut previous = -1;
     for stop in stops {
-        let (Value::Int(pos), Value::Token(kind), Value::Token(leader)) = (
-            tab_value(&stop, 0)?,
-            tab_value(&stop, 1)?,
-            tab_value(&stop, 2)?,
-        ) else {
-            return None;
-        };
+        let pos = twips(stop.position())?;
+        let kind = tab_kind(&stop);
+        let leader = tab_leader(&stop);
         if pos <= previous || pos > 31680 {
             return None;
         }
@@ -35,6 +31,7 @@ pub(in crate::format::odt) fn value(stops: Vec<TabStop<'_>>) -> Option<Value<'st
     Some(Value::from(items))
 }
 
+#[inline(never)]
 pub(super) fn parse(value: &PropValue<'_>) -> Result<Vec<TabStopSpec>> {
     let bad = || wrong("tabs");
     let mut stops = Vec::new();
@@ -66,15 +63,20 @@ pub(super) fn parse(value: &PropValue<'_>) -> Result<Vec<TabStopSpec>> {
         stops.push(stop);
         Ok(())
     };
-    value.with_coerced(ValueType::List, |v| match v {
-        None => Ok(()),
-        Some(Scalar::Text(text)) => text.split(',').try_for_each(&mut push),
-        Some(Scalar::List(items)) => items.iter().try_for_each(|s| push(s)),
-        _ => Err(bad()),
-    })?;
-    stops.sort_unstable_by_key(|s| s.0);
+    match value {
+        PropValue::Null => {},
+        PropValue::Text(text) => text.split(',').try_for_each(&mut push)?,
+        PropValue::List(items) => items.iter().try_for_each(|s| push(s))?,
+        _ => return Err(bad()),
+    }
+    sort(&mut stops);
     if stops.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err(bad());
     }
     Ok(stops.into_iter().map(|s| s.1).collect())
+}
+
+#[inline(never)]
+pub(super) fn sort(stops: &mut super::TabList) {
+    stops.sort_by_key(|(position, _)| position.unwrap_or(i64::MAX));
 }

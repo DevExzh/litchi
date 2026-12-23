@@ -889,6 +889,10 @@ impl<'a> ListStyle<'a> {
         attribute(&xml[self.data().span.tag()], prefixes, ns, local)
     }
 
+    pub(super) fn declaration(self) -> &'a str {
+        &self.source().0[self.data().span.range()]
+    }
+
     /// The position among [`PartsView::list_styles`].
     #[must_use]
     pub const fn index(self) -> usize {

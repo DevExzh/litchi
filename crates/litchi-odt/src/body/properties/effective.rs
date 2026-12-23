@@ -112,6 +112,7 @@ impl<'a> Style<'a> {
         let value = &self.effective().paragraph;
         ParagraphProperties {
             fields: Cow::Borrowed(&value.fields),
+            edges: Cow::Borrowed(&value.edges),
             conflicting_edges: value.conflicting_edges,
             keep_lines: value.keep_lines,
             widows: value.widows,

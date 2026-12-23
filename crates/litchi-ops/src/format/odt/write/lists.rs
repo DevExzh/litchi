@@ -19,6 +19,7 @@ pub(in crate::format::odt) fn value(n: Numbering, index: usize) -> Option<Value<
     }
 }
 
+#[inline(never)]
 pub(super) fn request(props: &Props<'_>, node: Option<&Node<'_>>) -> Result<Option<Numbering>> {
     let original = node
         .and_then(Node::leaf)

@@ -14,7 +14,7 @@ use super::xml::{self, Ns, Prefixes};
 mod effective;
 pub(super) use effective::Resolved;
 
-type Slots<'a, const N: usize = 12> = [Option<Field<'a>>; N];
+type Slots<'a> = [Option<Field<'a>>; 12];
 
 // A direct read borrows the XML. A cached declaration outlives the view
 // and shares its allocation with every style that inherits the value.
@@ -239,7 +239,8 @@ impl<'a> TextProperties<'a> {
 /// Paragraph properties a style sets (`style:paragraph-properties`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ParagraphProperties<'a> {
-    fields: Cow<'a, Slots<'a, 19>>,
+    fields: Cow<'a, Slots<'a>>,
+    pub(super) edges: Cow<'a, [(super::TableProperty, Field<'a>)]>,
     pub(super) conflicting_edges: u8,
     keep_lines: Option<bool>,
     widows: Option<bool>,
@@ -278,10 +279,10 @@ impl<'a> ParagraphProperties<'a> {
                 (Ns::Fo, b"keep-with-next") => 7,
                 (Ns::Fo, b"break-before") => 8,
                 (Ns::Fo, b"background-color") => 9,
-                (Ns::Style, b"contextual-spacing") => 18,
+                (Ns::Style, b"contextual-spacing") => 10,
                 (Ns::Fo, key) if key.starts_with(b"border") || key.starts_with(b"padding") => {
                     super::edit::edges::overlay(
-                        &mut fields[10..18],
+                        self.edges.to_mut(),
                         &mut explicit,
                         &mut declared,
                         &mut self.conflicting_edges,
@@ -337,15 +338,16 @@ impl<'a> ParagraphProperties<'a> {
     /// The border or padding on one paragraph side, including shorthand.
     #[must_use]
     pub fn edge(&self, side: super::TableProperty) -> Option<&str> {
-        use super::edit::table::{PADDING, SIDES};
-        let i = SIDES.iter().chain(&PADDING).position(|k| *k == side)?;
-        self.fields[10 + i].as_deref()
+        self.edges
+            .iter()
+            .find(|(k, _)| *k == side)
+            .map(|(_, v)| &**v)
     }
 
     /// Whether to suppress spacing between paragraphs using this style.
     #[must_use]
     pub fn contextual_spacing(&self) -> Option<bool> {
-        match self.fields[18].as_deref()? {
+        match self.fields[10].as_deref()? {
             "true" | "1" => Some(true),
             "false" | "0" => Some(false),
             _ => None,
@@ -528,6 +530,7 @@ impl TextPropertyUpdate {
 
     /// Whether the edit sets nothing.
     #[must_use]
+    #[inline(never)]
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
@@ -762,6 +765,7 @@ impl ParagraphPropertyUpdate {
 
     /// Whether the edit sets nothing.
     #[must_use]
+    #[inline(never)]
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }

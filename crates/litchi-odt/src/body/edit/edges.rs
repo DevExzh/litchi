@@ -7,7 +7,7 @@ use crate::body::properties::Field;
 // A local shorthand replaces inherited values, but individual sides in
 // this same declaration win independently of XML attribute order.
 pub(in crate::body) fn overlay<'a>(
-    fields: &mut [Option<Field<'a>>],
+    fields: &mut Vec<(TableProperty, Field<'a>)>,
     explicit: &mut u8,
     declared: &mut u8,
     conflicting: &mut u8,
@@ -28,15 +28,20 @@ pub(in crate::body) fn overlay<'a>(
         let bit = 1 << i;
         if *declared & bit == 0 {
             *conflicting &= !bit;
-        } else if fields[i].as_ref() != Some(&value) {
-            *conflicting |= bit;
+        }
+        if let Some((_, held)) = fields.iter_mut().find(|(k, _)| k == side) {
+            if *declared & bit != 0 && *held != value {
+                *conflicting |= bit;
+            }
+            if direct || *explicit & bit == 0 {
+                *held = value.clone();
+            }
+        } else {
+            fields.push((*side, value.clone()));
         }
         *declared |= bit;
         if direct {
             *explicit |= bit;
-        }
-        if direct || *explicit & bit == 0 {
-            fields[i] = Some(value.clone());
         }
     }
 }
@@ -89,43 +94,43 @@ pub(super) fn rewrite(
             .find(|(name, _)| prefixes.is(name.as_bytes(), ns, key))
             .map(|(_, raw)| xml::unescape(raw))
     };
-    let count = changes.len();
-    for (short, sides) in [("border", &SIDES), ("padding", &PADDING)] {
-        let mut touched = [false; 4];
-        for (i, side) in sides.iter().enumerate() {
-            touched[i] = changes[..count]
-                .iter()
-                .any(|(_, k, _)| *k == side.attribute().2);
-        }
-        if !touched.contains(&true) {
-            continue;
-        }
-        let all = read(Ns::Fo, short);
-        if all.is_some() {
-            changes.push((Ns::Fo, short, None));
-        }
-        let widths = (short == "border")
-            .then(|| read(Ns::Style, "border-line-width"))
-            .flatten();
-        if widths.is_some() {
-            changes.push((Ns::Style, "border-line-width", None));
-        }
-        for (i, side) in sides.iter().enumerate() {
-            let key = side.attribute().2;
-            if touched[i] {
-                if short == "border" {
-                    changes.push((Ns::Style, LINE_WIDTHS[i], None));
-                }
-                continue;
-            }
-            for (ns, k, value) in [(Ns::Fo, key, &all), (Ns::Style, LINE_WIDTHS[i], &widths)] {
-                if let Some(value) = value
-                    && read(ns, k).is_none()
-                {
-                    changes.push((ns, k, Some(value.to_string())));
-                }
-            }
+    let mut touched = 0;
+    for (_, name, _) in &changes {
+        if let Some(i) = SIDES
+            .iter()
+            .chain(&PADDING)
+            .position(|side| side.attribute().2 == *name)
+        {
+            touched |= 1u8 << i;
         }
     }
+    let mut expand = |ns, short, mask: u8| {
+        if mask == 0 {
+            return;
+        }
+        let common = read(ns, short);
+        if common.is_some() {
+            changes.push((ns, short, None));
+        }
+        for i in 0..4 {
+            let name = match short {
+                "border" => SIDES[i].attribute().2,
+                "padding" => PADDING[i].attribute().2,
+                _ => LINE_WIDTHS[i],
+            };
+            if mask & (1 << i) != 0 {
+                if ns == Ns::Style {
+                    changes.push((ns, name, None));
+                }
+            } else if let Some(value) = &common
+                && read(ns, name).is_none()
+            {
+                changes.push((ns, name, Some(value.to_string())));
+            }
+        }
+    };
+    expand(Ns::Fo, "border", touched & 15);
+    expand(Ns::Fo, "padding", touched >> 4);
+    expand(Ns::Style, "border-line-width", touched & 15);
     rewrite_tag(tag, prefixes, &changes)
 }

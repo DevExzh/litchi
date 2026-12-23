@@ -30,8 +30,12 @@ pub(super) fn check(seen: &mut u64, index: usize, v: &PropValue<'_>) -> Result<(
     Ok(())
 }
 
+#[cold]
 pub(super) fn unsupported(name: &str) -> crate::Error {
-    if name.eq_ignore_ascii_case("spaceBeforeAuto") || name.eq_ignore_ascii_case("spaceAfterAuto") {
+    if matches!(
+        name.to_ascii_lowercase().as_str(),
+        "spacebeforeauto" | "spaceafterauto"
+    ) {
         refusal(
             Code::UnsupportedProperty,
             "automatic before and after spacing have no ODF paragraph equivalent",
@@ -57,6 +61,7 @@ pub(super) fn check_add(kind: Kind, props: &Props<'_>) -> Result<()> {
 }
 
 /// Compare typed input as well as the printed length and tab-list forms.
+#[inline(never)]
 pub(super) fn equal(
     v: &PropValue<'_>,
     ty: super::ValueType,
@@ -74,9 +79,6 @@ pub(super) fn equal(
                 .split(',')
                 .map(str::trim)
                 .eq(items.iter().map(String::as_str)),
-            (Some(Scalar::Length(_)), Scalar::Length(_)) if value != Some(current) => v
-                .as_text()
-                .is_some_and(|s| s == current.display(Some(ty)).to_string()),
             _ => value == Some(current),
         })
     })
@@ -107,6 +109,7 @@ impl<'a> Assignments<'a> {
         }
     }
 
+    #[inline(never)]
     pub(super) fn stage(
         &mut self,
         staged: &mut super::Staged,

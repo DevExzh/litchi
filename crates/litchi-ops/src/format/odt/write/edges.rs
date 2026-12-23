@@ -60,6 +60,7 @@ pub(in crate::format::odt) fn value(
     Some(Value::Text(text.into()))
 }
 
+#[inline(never)]
 pub(super) fn set(
     p: &mut ParagraphPropertyUpdate,
     index: usize,
@@ -122,7 +123,9 @@ fn border(raw: &str) -> Option<String> {
     if !(1.0..=65535.0).contains(&size) {
         return None;
     }
-    crate::format::odf_table::border(&format!("{kind};{size};{color}"))
+    let style = if kind == "single" { "solid" } else { kind };
+    let hex = color.strip_prefix('#').unwrap_or(color);
+    Some(format!("{}pt {style} #{hex}", size / 8.0))
 }
 
 pub(in crate::format::odt) fn conflicting(p: &ParagraphProperties<'_>, index: usize) -> bool {

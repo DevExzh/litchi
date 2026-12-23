@@ -846,7 +846,7 @@ fn set_parts(
                     refusal(Code::InternalError, "an ODT tab stop no longer resolves")
                 })?;
                 operations += tab_props(props, stop, false)?;
-                list.sort_by_key(|(position, _)| position.unwrap_or(i64::MAX));
+                tabs::sort(list);
             },
             _ => {
                 return Err(refusal(
