@@ -1183,6 +1183,18 @@ fn set_sheet_with_limits(
         check_target_limits(positions.len(), size_of::<litchi_xlsb::PageSetup>(), limits)?;
         return file.set_layout(&positions, props, limits.max_snapshot_bytes());
     }
+    if let Some((_, title)) = props
+        .iter()
+        .find_map(|(key, _)| super::spec::TITLES.lookup(key.as_str()))
+    {
+        check_limits(positions.len(), &SheetAssignments::default(), limits)?;
+        return file.set_titles(
+            &positions,
+            props,
+            title.spec.name,
+            limits.max_snapshot_bytes(),
+        );
+    }
     let assignments = admit_sheet_properties(Operation::Set, props, limits)?;
     check_limits(positions.len(), &assignments, limits)?;
 

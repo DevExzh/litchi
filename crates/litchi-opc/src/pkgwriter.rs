@@ -21,6 +21,8 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 
+mod index;
+
 const EXACT_SOURCE_CHUNK_BYTES: usize = 64 * 1024;
 
 struct Counted<'a, W> {
@@ -272,9 +274,7 @@ impl<'package> PublicationPlan<'package> {
         package: &'package OpcPackage,
         audit_limits: xml_minifier::audit::Limits,
     ) -> Result<Self> {
-        let provenance = package
-            .preservation_source()
-            .map(|(_source, provenance)| provenance);
+        let provenance = package.preservation_source();
         let mut parts = Vec::new();
         parts
             .try_reserve_exact(package.part_count())
@@ -499,38 +499,44 @@ enum PreservationWrite<W> {
 }
 
 fn try_write_preserved<W: Write>(
-    writer: W,
+    mut writer: W,
     package: &OpcPackage,
     publication: &PublicationPlan<'_>,
 ) -> Result<PreservationWrite<W>> {
-    let Some((source, provenance)) = package.preservation_source() else {
-        return Ok(PreservationWrite::Fallback(writer));
-    };
-    let Ok(archive) = soapberry_zip::ZipArchive::from_slice(source) else {
-        return Ok(PreservationWrite::Fallback(writer));
-    };
-    let archive = archive.into_zip_archive();
-    let mut buffer = Vec::new();
-    buffer
-        .try_reserve_exact(soapberry_zip::RECOMMENDED_BUFFER_SIZE)
-        .map_err(|source| crate::OpcError::Allocation {
-            resource: "OPC ZIP preservation index",
-            source,
-        })?;
-    buffer.resize(soapberry_zip::RECOMMENDED_BUFFER_SIZE, 0_u8);
-    let Ok(index) = soapberry_zip::PreservationIndex::new(
-        &archive,
-        &mut buffer,
-        soapberry_zip::office::ArchiveLimits::default(),
-    ) else {
-        return Ok(PreservationWrite::Fallback(writer));
-    };
-    if index.archive_end_offset() != source.len() as u64 {
-        // Preserve only a complete source archive.  Otherwise a successful
-        // preservation write would silently discard bytes after the EOCD.
-        return Ok(PreservationWrite::Fallback(writer));
+    // Share the full member plan across stream and byte-vector sinks.
+    match write_preserved(&mut writer, package, publication)? {
+        PreservationWrite::Written(_) => Ok(PreservationWrite::Written(writer)),
+        PreservationWrite::Fallback(_) => Ok(PreservationWrite::Fallback(writer)),
     }
-    if index.entries().len() != provenance.members.len() {
+}
+
+fn write_preserved<'w>(
+    writer: &'w mut dyn Write,
+    package: &OpcPackage,
+    publication: &PublicationPlan<'_>,
+) -> Result<PreservationWrite<&'w mut dyn Write>> {
+    let Some(provenance) = package.preservation_source() else {
+        return Ok(PreservationWrite::Fallback(writer));
+    };
+    let archive;
+    let index = if let Some(source) = package.archive_bytes() {
+        let Ok(zip) = soapberry_zip::ZipArchive::from_slice(source) else {
+            return Ok(PreservationWrite::Fallback(writer));
+        };
+        archive = zip.into_zip_archive();
+        let Some(index) = index::Index::owned(&archive, source.len() as u64)? else {
+            return Ok(PreservationWrite::Fallback(writer));
+        };
+        index
+    } else if let Some((source, checksums)) = provenance.positional.as_deref()
+        && let Ok(Some(index)) = source.member_index()
+    {
+        index::Index::Positional(source, index, checksums)
+    } else {
+        return Ok(PreservationWrite::Fallback(writer));
+    };
+    let entries = index.entries();
+    if entries.len() != provenance.members.len() {
         return Ok(PreservationWrite::Fallback(writer));
     }
 
@@ -573,12 +579,12 @@ fn try_write_preserved<W: Write>(
         .sort_unstable_by(|left, right| left.partname.as_str().cmp(right.partname.as_str()));
     let mut omitted_ids = HashSet::new();
     omitted_ids
-        .try_reserve(index.entries().len())
+        .try_reserve(entries.len())
         .map_err(|source| crate::OpcError::Allocation {
             resource: "OPC omitted preservation members",
             source,
         })?;
-    for (source_member, indexed_entry) in provenance.members.iter().zip(index.entries()) {
+    for (source_member, indexed_entry) in provenance.members.iter().zip(entries) {
         let omitted = match &source_member.kind {
             SourceMemberKind::Part(partname) => !planned_parts.contains_key(partname),
             SourceMemberKind::PartRelationships(partname) => planned_parts
@@ -622,7 +628,7 @@ fn try_write_preserved<W: Write>(
     if provenance
         .members
         .iter()
-        .zip(index.entries())
+        .zip(entries)
         .any(|(member, indexed_entry)| {
             !matches!(&member.kind, SourceMemberKind::Unknown)
                 && preservation_member_name(member, indexed_entry).is_none()
@@ -634,7 +640,7 @@ fn try_write_preserved<W: Write>(
         && provenance
             .members
             .iter()
-            .zip(index.entries())
+            .zip(entries)
             .any(|(member, indexed_entry)| {
                 preservation_member_name(member, indexed_entry).is_none()
                     || matches!(&member.kind, SourceMemberKind::Unknown)
@@ -654,7 +660,7 @@ fn try_write_preserved<W: Write>(
                 resource: "OPC source preservation member names",
                 source,
             })?;
-        for (member, indexed_entry) in provenance.members.iter().zip(index.entries()) {
+        for (member, indexed_entry) in provenance.members.iter().zip(entries) {
             let Some(name) = preservation_member_name(member, indexed_entry) else {
                 return Ok(PreservationWrite::Fallback(writer));
             };
@@ -840,7 +846,7 @@ fn try_write_preserved<W: Write>(
         .map_err(|_| crate::OpcError::ZipError("OPC omitted member count overflow".into()))?;
     let mut appended_members = 0_u64;
     let mut appended_bytes = 0_u64;
-    for (member, indexed_entry) in provenance.members.iter().zip(index.entries()) {
+    for (member, indexed_entry) in provenance.members.iter().zip(entries) {
         if omitted_ids.contains(&indexed_entry.id()) {
             continue;
         }
@@ -915,7 +921,8 @@ fn try_write_preserved<W: Write>(
             crate::OpcError::ZipError("OPC appended member bytes overflow".into())
         })?;
     }
-    let conservative_output_bound = (source.len() as u64)
+    let conservative_output_bound = index
+        .archive_end_offset()
         .checked_add(regenerated_bytes.saturating_mul(2))
         .and_then(|size| size.checked_add(regenerated_members.saturating_mul(64 * 1024)))
         .and_then(|size| size.checked_add(appended_bytes.saturating_mul(2)))
@@ -927,7 +934,7 @@ fn try_write_preserved<W: Write>(
         return Ok(PreservationWrite::Fallback(writer));
     }
     let mut plan = soapberry_zip::PreservationPlan::new();
-    plan.try_reserve_exact(index.entries().len())
+    plan.try_reserve_exact(entries.len())
         .map_err(|source| crate::OpcError::Allocation {
             resource: "OPC preservation actions",
             source,
@@ -939,7 +946,7 @@ fn try_write_preserved<W: Write>(
         resource: "OPC appended preservation members",
         source,
     })?;
-    for (source_member, indexed_entry) in provenance.members.iter().zip(index.entries()) {
+    for (source_member, indexed_entry) in provenance.members.iter().zip(entries) {
         let action = if omitted_ids.contains(&indexed_entry.id()) {
             soapberry_zip::PreservationAction::Omit(indexed_entry.id())
         } else {
@@ -1044,19 +1051,23 @@ fn try_write_preserved<W: Write>(
             })?;
     }
 
-    index
-        .write_to(&plan, Chunked { inner: writer })
-        .map(|writer| PreservationWrite::Written(writer.inner))
-        .map_err(|error| crate::OpcError::ZipError(error.to_string()))
+    // A positional archive only accelerates publication. Until the first
+    // write, we can still use the captured parts if its version changed.
+    if !index.try_write(
+        &plan,
+        &mut Chunked {
+            inner: &mut *writer,
+        },
+    )? {
+        return Ok(PreservationWrite::Fallback(writer));
+    }
+    Ok(PreservationWrite::Written(writer))
 }
 
 /// A plan reached the full writer with members only preservation can publish.
 ///
-/// Pristine members exist only while an owned source archive backs the
-/// package, and such a package never reaches the full writer: it is refused
-/// with [`owned_source_preservation_error`] first. This keeps that reasoning
-/// enforced instead of assumed, so a future route cannot silently drop a
-/// member the plan left to the source.
+/// A positional source can become unavailable before publication. The
+/// full writer then requires every pristine member to have been materialized.
 fn unmaterialized_publication_error() -> crate::OpcError {
     crate::OpcError::PreservationUnavailable {
         reason: "publication plan retained source members the full writer cannot republish"

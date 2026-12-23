@@ -203,6 +203,8 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                 && matches!(
                     name,
                     "direction"
+                        | "printTitleRows"
+                        | "printTitleCols"
                         | "freeze"
                         | "zoom"
                         | "tabColor"
@@ -251,7 +253,8 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                     || range_write_only
                     || matches!(
                         (element.name(), name),
-                        ("cell", "ref") | ("sheet", "direction")
+                        ("cell", "ref")
+                            | ("sheet", "direction" | "printTitleRows" | "printTitleCols")
                     )),
                 "{}.{name}",
                 element.name()
