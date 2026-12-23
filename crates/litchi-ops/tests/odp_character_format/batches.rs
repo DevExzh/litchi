@@ -199,3 +199,32 @@ fn new_text_removes_the_reason_for_a_refusal_within_a_batch() {
         }
     }
 }
+
+#[test]
+fn general_font_covers_all_scripts_and_respects_explicit_faces() {
+    let file = super::styled_run(r#"style:font-name-asian="Face" style:font-name-complex="CS""#);
+    for props in [
+        props! { Key::wire("font") => "DejaVu Sans", Key::wire("font.ea") => "Face" },
+        props! { Key::wire("font.ea") => "Face", Key::wire("font") => "DejaVu Sans" },
+    ] {
+        let edited = reopen(&file.set(BOX, props).unwrap());
+        for (key, want) in [
+            ("font", "DejaVu Sans"),
+            ("font.ea", "Face"),
+            ("font.cs", "DejaVu Sans"),
+        ] {
+            assert_eq!(prop(&edited, FIRST, key).as_deref(), Some(want));
+        }
+        let same = edited
+            .set(BOX, props! {Key::wire("font") => "DejaVu Sans"})
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), edited.to_bytes().unwrap());
+    }
+    let edited = file
+        .set(FIRST, props! {Key::wire("font") => "Noto Serif"})
+        .unwrap();
+    assert_eq!(
+        prop(&edited, FIRST, "font.ea").as_deref(),
+        Some("Noto Serif")
+    );
+}

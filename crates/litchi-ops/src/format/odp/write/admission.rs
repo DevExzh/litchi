@@ -36,6 +36,7 @@ pub(super) fn admit(
     let mut current = None;
     let mut same_style = !matches!(kind, Kind::Cell | Kind::Notes);
     let mut position = false;
+    let mut all_scripts = false;
     let mut seen = 0_u128;
     for (key, value) in props.iter() {
         let key = key.as_str();
@@ -132,15 +133,11 @@ pub(super) fn admit(
                         let Some(Scalar::Text(font)) = value else {
                             unreachable!("ODP font coercion requires text")
                         };
-                        if values
-                            .format
-                            .font
-                            .as_deref()
-                            .is_some_and(|name| name != font)
-                        {
+                        all_scripts = entry.spec.name == "font";
+                        if values.format.font.is_some() {
                             return Err(Error::new(
                                 Code::InvalidArgument,
-                                "font and font.latin disagree",
+                                "font and font.latin both set the Latin font",
                             ));
                         }
                         values.format.font = Some(font.to_owned());
@@ -282,6 +279,16 @@ pub(super) fn admit(
                 .attributes
                 .retain(|(key, _)| *key == litchi_odp::scene::TextAttribute::WritingMode);
             values.format.attributes = requested.attributes;
+        }
+    }
+    // The general font shortcut spans all scripts. A script-specific
+    // font in the same call takes precedence regardless of input order.
+    if all_scripts && let Some(font) = &values.format.font {
+        use litchi_odp::scene::TextAttribute::{Asian, Complex};
+        for attr in [Asian, Complex] {
+            if !values.format.attributes.iter().any(|(key, _)| *key == attr) {
+                values.format.attributes.push((attr, font.clone()));
+            }
         }
     }
     Ok(values)
