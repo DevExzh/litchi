@@ -400,3 +400,54 @@ fn clear_word_character_border() {
     assert_eq!(prop(&cleared, path, "bdr"), None);
     assert_eq!(super::text(&file, path), super::text(&cleared, path));
 }
+
+#[test]
+fn unavailable_paragraph_shortcuts_leave_other_assignments_in_warn_mode() {
+    let options = Options::new().unsupported(Unsupported::Warn);
+    let path = "/body/p[1]";
+    for bytes in [
+        include_bytes!("../../../../test-data/ole/doc/footnote.doc").as_slice(),
+        include_bytes!("../../../../test-data/ole/doc/hyperlink.doc").as_slice(),
+    ] {
+        let file = open_bytes(bytes.to_vec()).unwrap();
+        let aligned = file
+            .set(path, Props::from_wire([("align", "center")]))
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        assert_ne!(prop(&file, path, "align").as_deref(), Some("center"));
+        for (key, value) in [
+            ("HighLight", "yellow"),
+            ("STRIKE", "true"),
+            ("Bold.CS", "true"),
+            ("iTalic.cs", "true"),
+            ("Size.Cs", "17pt"),
+            ("Font.Latin", "DejaVu Sans"),
+            ("font.EA", "Times New Roman"),
+            ("font.CS", "Times New Roman"),
+            ("Underline.Color", "112233"),
+        ] {
+            let single = set(path, Props::from_wire([(key, value)]));
+            let err = file.apply(&single).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty, "{key} {err}");
+            assert_eq!(err.property_wire(), Some(key));
+            let item = set(path, Props::from_wire([(key, value), ("align", "center")]));
+            let check = |warnings: &[litchi_ops::Error]| {
+                assert_eq!(warnings.len(), 1, "{key}");
+                assert_eq!(warnings[0].property_wire(), Some(key));
+                assert_eq!(warnings[0].code(), Code::UnsupportedProperty);
+            };
+            let result = file.apply_with(&item, &options).unwrap();
+            check(&result.value().warnings);
+            assert!(result.file().to_bytes().unwrap() == aligned, "{key}");
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let result = file.batch_with([&item], &options.mode(mode)).unwrap();
+                let ItemResult::Applied(applied) = &result.value()[0] else {
+                    panic!("{key}")
+                };
+                check(&applied.warnings);
+                assert!(result.file().to_bytes().unwrap() == aligned, "{key}");
+            }
+        }
+    }
+}

@@ -653,10 +653,10 @@ impl Format {
         let Some(key) = self.run_only_key() else {
             return error;
         };
+        // A paragraph shortcut may encounter a field or a reference mark
+        // after staging earlier runs. Name the key so warning mode can
+        // discard that attempt and retry the other assignments.
         if matches!(
-            self,
-            Self::Character(_) | Self::HighAnsi(_) | Self::Ascii(_) | Self::ScriptFont(..)
-        ) && matches!(
             error.code(),
             Code::UnsupportedCapability | Code::NotFound | Code::DocumentProtected
         ) {
