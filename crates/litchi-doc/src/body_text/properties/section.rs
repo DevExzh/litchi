@@ -1,12 +1,18 @@
 //! Direct section layout in SEPX records.
 use super::{Change, Edit, Error, MarkChange, Refusal, Result, grpprl_without, invalid};
 use crate::parts::numbering::NumberFormat;
-use crate::section::{BreakKind, VerticalJustification};
+use crate::parts::pap::Border;
+use crate::section::{
+    BreakKind, FootnotePosition, LineNumberRestart, NoteNumberRestart, TextFlow,
+    VerticalJustification, borders,
+};
 use crate::sprm_operations::{
     SPRM_S_C_COLUMNS, SPRM_S_DXA_COL_SPACING, SPRM_S_DXA_COL_WIDTH, SPRM_S_F_BIDI,
     SPRM_S_F_EVENLY_SPACED, SPRM_S_L_BETWEEN,
 };
 use litchi_core::Position;
+
+mod notes;
 
 /// One section page-setup value set through `sprmS*` SEPX properties.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +58,46 @@ pub enum SectionValue {
     TitlePage(bool),
     /// `sprmSVjc`: vertical alignment of the page content.
     VerticalAlignment(VerticalJustification),
+    /// A page border line in top, left, bottom and right order.
+    PageBorder(u8, Border),
+    /// Page border display, stacking and distance reference.
+    BorderPlacement(borders::ApplyTo, borders::Depth, borders::Offset),
+    /// How printed line numbers restart.
+    LineRestart(LineNumberRestart),
+    /// Lines between labels, or zero to turn off numbering.
+    LineInterval(u16),
+    /// Distance from text in twips. Zero selects automatic placement.
+    LineDistance(u16),
+    /// Printer paper source for the first page.
+    FirstTray(u16),
+    /// Printer paper source for subsequent pages.
+    OtherTray(u16),
+    /// Orientation and progression of section text.
+    TextFlow(TextFlow),
+    /// Apply document form protection to this section.
+    FormProtection(bool),
+    /// Footnote numbering format.
+    FootnoteFormat(NumberFormat),
+    /// Endnote numbering format.
+    EndnoteFormat(NumberFormat),
+    /// Footnote numbering restart.
+    FootnoteRestart(NoteNumberRestart),
+    /// Endnote numbering restart.
+    EndnoteRestart(NoteNumberRestart),
+    /// Placement of footnotes within a page.
+    FootnotePosition(FootnotePosition),
+    /// First number for continuously numbered footnotes.
+    FootnoteStart(u16),
+    /// First number for continuously numbered endnotes.
+    EndnoteStart(u16),
+    /// Collect endnotes at the document end instead of each section end.
+    EndnotesAtDocumentEnd(bool),
+    /// Text grid mode of the section.
+    GridMode(crate::section::PageGridMode),
+    /// Text grid line pitch, in twips.
+    GridLinePitch(u16),
+    /// Difference from normal character pitch, in 1/4096-point units.
+    GridCharSpace(i32),
 }
 
 const SPRM_S_NFC_PGN: u16 = 0x300E;
@@ -133,6 +179,56 @@ impl SectionValue {
                 }
                 (SPRM_S_F_PGN_RESTART, vec![u8::from(start.is_some())])
             },
+            // [MS-DOC] 2.6.4. sprmSFProtected stores the exemption, so its
+            // polarity is the inverse of the formProt setting.
+            Self::FormProtection(on) => (0x3006, vec![u8::from(!on)]),
+            Self::FirstTray(n) => (0x5007, word(n)),
+            Self::OtherTray(n) => (0x5008, word(n)),
+            Self::LineRestart(mode) => (0x3013, vec![mode as u8]),
+            Self::LineInterval(n) if n <= 100 => (0x5015, word(n)),
+            Self::LineDistance(n) if n <= 31680 => (0x9016, word(n)),
+            Self::TextFlow(flow) => (0x5033, word(flow as u16)),
+            Self::FootnoteFormat(fmt) => (0x5040, word(fmt as u16)),
+            Self::EndnoteFormat(fmt) => (0x5042, word(fmt as u16)),
+            Self::FootnoteRestart(mode) => (0x303c, vec![mode as u8]),
+            Self::EndnoteRestart(mode) if mode != NoteNumberRestart::EachPage => {
+                (0x303e, vec![mode as u8])
+            },
+            Self::FootnotePosition(pos) => (0x303b, vec![1 + pos as u8]),
+            Self::GridMode(mode) => (0x5032, word(mode as u16)),
+            Self::GridLinePitch(n @ 1..=31680) => (0x9031, word(n)),
+            Self::GridCharSpace(n @ -670925..=6488064) => (0x7030, n.to_le_bytes().to_vec()),
+            Self::GridLinePitch(_) | Self::GridCharSpace(_) => {
+                return Err(Error::Refused(Refusal::InvalidProperty));
+            },
+            Self::FootnoteStart(start @ 0..=16383) => (0x503f, word(start)),
+            Self::EndnoteStart(start @ 0..=16383) => (0x5041, word(start)),
+            // The DOP chooses the scope. Cancel any local suppression when
+            // the caller explicitly asks to place notes at this section end.
+            Self::EndnotesAtDocumentEnd(true) => return Ok(()),
+            Self::EndnotesAtDocumentEnd(false) => (0x3012, vec![1]),
+            Self::BorderPlacement(apply, depth, offset) => (
+                0x522f,
+                word(apply as u16 | (depth as u16) << 3 | (offset as u16) << 5),
+            ),
+            Self::PageBorder(side @ 0..=3, line) => {
+                let side = u16::from(side);
+                let mut pair = Vec::new();
+                super::paragraph::decoration::border_pair(
+                    &mut pair,
+                    0x702b + side,
+                    0xd234 + side,
+                    line,
+                )?;
+                encoded.push((0x702b + side, pair[2..6].to_vec()));
+                (0xd234 + side, pair[8..].to_vec())
+            },
+            Self::FootnoteStart(_)
+            | Self::EndnoteStart(_)
+            | Self::LineInterval(_)
+            | Self::LineDistance(_)
+            | Self::PageBorder(..)
+            | Self::EndnoteRestart(_) => return Err(Error::Refused(Refusal::InvalidProperty)),
             Self::TitlePage(value) => (SPRM_S_F_TITLE_PAGE, vec![u8::from(value)]),
             Self::VerticalAlignment(value) => (
                 SPRM_S_VJC,
@@ -150,6 +246,40 @@ impl SectionValue {
 }
 
 impl Edit {
+    pub(crate) fn set_document_settings(
+        &mut self,
+        values: crate::package::edit::DocumentSettings,
+    ) -> Result<()> {
+        let dop = self.editor.dop_bytes().map_err(Error::Invalid)?;
+        crate::parts::document_properties::DocumentPropertiesBase::parse(dop)
+            .map_err(Error::Invalid)?;
+        let mut updated = dop.to_vec();
+        for (offset, bit, value) in [
+            (0, 1, values.facing_pages),
+            (5, 0x10, values.auto_hyphenation),
+            (6, 0x20, values.mirror_margins),
+        ] {
+            if let Some(on) = value {
+                updated[offset] = (updated[offset] & !bit) | if on { bit } else { 0 };
+            }
+        }
+        if let Some(twips) = values.default_tab_stop {
+            if twips > i16::MAX as u16 {
+                return Err(Error::Refused(Refusal::InvalidProperty));
+            }
+            updated[10..12].copy_from_slice(&twips.to_le_bytes());
+        }
+        if updated != dop {
+            self.ensure_operation_capacity()?;
+            self.editor
+                .set_section_layout(None, Some(&updated))
+                .map_err(Error::Invalid)?;
+            self.auxiliary_operations += 1;
+            self.auxiliary_changed = true;
+        }
+        Ok(())
+    }
+
     /// Set section page-setup values on section `section` (in `PlcfSed`
     /// order), replacing the section's SPRMs for those properties.
     ///
@@ -166,8 +296,26 @@ impl Edit {
         let (_, _, before) = sections
             .get(section.get())
             .ok_or(Error::Refused(Refusal::SectionNotFound))?;
-        if let Some(after) = encoded_section_values(before, values)? {
-            self.set_section_grpprl(section, &after)?;
+        let after = encoded_section_values(before, values)?;
+        let dop = notes::update(&self.editor, sections.len(), before, values)?;
+        if after.is_some() || dop.is_some() {
+            self.ensure_operation_capacity()?;
+            self.editor
+                .set_section_layout(
+                    after.as_deref().map(|bytes| (section.get(), bytes)),
+                    dop.as_deref(),
+                )
+                .map_err(Error::Invalid)?;
+            if let Some(after) = after {
+                self.changes.push(Change::Mark(MarkChange::Section {
+                    section,
+                    before: before.clone(),
+                    after,
+                }));
+            } else {
+                self.auxiliary_operations += 1;
+            }
+            self.auxiliary_changed |= dop.is_some();
         }
         Ok(())
     }
@@ -202,7 +350,7 @@ impl Edit {
         }
         self.ensure_operation_capacity()?;
         self.editor
-            .set_section_grpprl(section.get(), after)
+            .set_section_layout(Some((section.get(), after)), None)
             .map_err(Error::Invalid)?;
         self.changes.push(Change::Mark(MarkChange::Section {
             section,
@@ -229,10 +377,10 @@ fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Opti
     // of modifiers, so deduplicate the setting, not the encoded opcodes.
     let mut selected = Vec::new();
     for value in values.iter().rev() {
-        if !selected
-            .iter()
-            .any(|prior| std::mem::discriminant(prior) == std::mem::discriminant(value))
-        {
+        if !selected.iter().any(|prior| match (prior, value) {
+            (SectionValue::PageBorder(a, _), SectionValue::PageBorder(b, _)) => a == b,
+            _ => std::mem::discriminant(prior) == std::mem::discriminant(value),
+        }) {
             selected.push(*value);
         }
     }
@@ -248,15 +396,76 @@ fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Opti
             }
             replace_start = true;
         }
+        let start = encoded.len();
         value.encode(&mut encoded)?;
+        if let SectionValue::PageBorder(_, line) = value {
+            // Brc has a length byte on disk. Compare the decoded operands of
+            // *both* forms, including the nearest Word 97 palette colour.
+            let [legacy, current] = &encoded[start..] else {
+                unreachable!()
+            };
+            let last = |op| stored.iter().filter(|s| s.opcode == op).last();
+            let old = last(legacy.0);
+            let new = last(current.0);
+            if (old.is_some()
+                || new.is_some()
+                || line.style == crate::parts::pap::BorderStyle::None)
+                && old.is_none_or(|r| r.operand_bytes() == legacy.1)
+                && new.is_none_or(|r| r.operand_bytes() == &current.1[1..])
+            {
+                encoded.truncate(start);
+            }
+        }
     }
-    // Omitted flags and the page-number format all have a zero default.
-    // Keep the original representation when assigning that default.
+    // Restart and distance apply only when the interval is nonzero.
+    if values.iter().any(|v| {
+        matches!(
+            v,
+            SectionValue::LineDistance(_) | SectionValue::LineRestart(_)
+        )
+    }) {
+        if values.contains(&SectionValue::LineInterval(0)) {
+            return Err(Error::Refused(Refusal::InvalidProperty));
+        }
+        if !encoded.iter().any(|(op, _)| *op == 0x5015)
+            && stored
+                .iter()
+                .filter(|s| s.opcode == 0x5015)
+                .last()
+                .and_then(|s| s.operand_word())
+                .unwrap_or_default()
+                == 0
+        {
+            encoded.push((0x5015, 1u16.to_le_bytes().to_vec()));
+        }
+    }
+    if encoded.iter().any(|(op, b)| *op == 0x5032 && b[0] != 0)
+        && !encoded.iter().any(|(op, _)| *op == 0x9031)
+        && !stored.iter().any(|s| s.opcode == 0x9031)
+    {
+        return Err(Error::Refused(Refusal::InvalidProperty));
+    }
+    // Omitted SEPX fields keep their Word defaults. Do this only after
+    // resolving dependent settings such as line numbering.
     encoded.retain(|(op, operand)| {
-        !matches!(
-            *op,
+        let default: u16 = match *op {
             SPRM_S_L_BETWEEN | SPRM_S_F_BIDI | SPRM_S_F_RTL_GUTTER | SPRM_S_NFC_PGN
-        ) || operand != &[0]
+            | SPRM_S_VJC | 0x3013 | 0x5015 | 0x9016 | 0x5033 | 0x522f | 0x303c | 0x303e
+            | 0x5040 => 0,
+            SPRM_S_B_ORIENTATION | 0x3012 | 0x303b | 0x503f | 0x5041 => 1,
+            SPRM_S_BKC | 0x5042 => 2,
+            SPRM_S_XA_PAGE => 12240,
+            SPRM_S_YA_PAGE => 15840,
+            SPRM_S_DYA_TOP | SPRM_S_DYA_BOTTOM => 1440,
+            SPRM_S_DXA_LEFT | SPRM_S_DXA_RIGHT => 1800,
+            SPRM_S_DZA_GUTTER | 0x5032 => 0,
+            0x7030 => {
+                return operand.iter().any(|&b| b != 0) || stored.iter().any(|s| s.opcode == *op);
+            },
+            SPRM_S_DYA_HDR_TOP | SPRM_S_DYA_HDR_BOTTOM | SPRM_S_DXA_COLUMNS => 720,
+            _ => return true,
+        };
+        operand.as_slice() != &default.to_le_bytes()[..operand.len()]
             || stored.iter().any(|sprm| sprm.opcode == *op)
     });
     let requested_columns = encoded
@@ -310,6 +519,9 @@ fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Opti
     for (opcode, operand) in &encoded {
         after.extend_from_slice(&opcode.to_le_bytes());
         after.extend_from_slice(operand);
+    }
+    if after.len() > i16::MAX as usize {
+        return Err(Error::Refused(Refusal::InvalidProperty));
     }
     if before == after {
         return Ok(None);
@@ -365,5 +577,45 @@ mod section_order_tests {
             encoded_section_values(&properties, &[SectionValue::Columns(1)]),
             Err(Error::Refused(Refusal::TrackedText))
         ));
+    }
+
+    #[test]
+    fn a_page_line_checks_both_generations_before_skipping() {
+        let line = SectionValue::PageBorder(
+            0,
+            Border {
+                width: 8,
+                style: crate::parts::pap::BorderStyle::Single,
+                color: Some((18, 52, 86)),
+                spacing: 4,
+                frame: false,
+                shadow: true,
+            },
+        );
+        let mut bytes = encoded_section_values(&[], &[line]).unwrap().unwrap();
+        assert_eq!(bytes.len(), 17);
+        assert!(encoded_section_values(&bytes, &[line]).unwrap().is_none());
+        assert!(
+            encoded_section_values(&bytes[6..], &[line])
+                .unwrap()
+                .is_none()
+        );
+        let original = bytes.clone();
+        bytes[2] = 16;
+        assert_eq!(
+            encoded_section_values(&bytes, &[line]).unwrap().unwrap(),
+            original
+        );
+        let mut unknown = vec![0x3a, 0x70, 1, 2, 3, 4];
+        unknown.extend_from_slice(&bytes);
+        let changed = encoded_section_values(&unknown, &[line]).unwrap().unwrap();
+        assert_eq!(&changed[..6], &unknown[..6]);
+        assert_eq!(&changed[6..], &original);
+    }
+
+    #[test]
+    fn a_section_cannot_exceed_the_signed_sepx_length() {
+        let before = [0x3a, 0x70, 0, 0, 0, 0].repeat(5461);
+        assert!(encoded_section_values(&before, &[SectionValue::FirstTray(2)]).is_err());
     }
 }

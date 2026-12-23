@@ -465,11 +465,33 @@ impl RevisionEditor {
         };
     }
 
-    /// Point section `index` at a new SEPX holding `grpprl`, appended to the
-    /// `WordDocument` stream; the old SEPX bytes stay unreferenced.
-    pub(crate) fn set_section_grpprl(&mut self, index: usize, grpprl: &[u8]) -> Result<()> {
+    pub(crate) fn dop_bytes(&self) -> Result<&[u8]> {
+        let (offset, length) = fib_pair(&self.word, super::DOP)?;
+        let dop = slice(&self.table, offset, length, "DOP")?;
+        // The counted FIB layout determines the DOP generation ([MS-DOC]
+        // 2.5.1 and 2.7.1). Never grow an older record into a newer one.
+        match (u16_at(&self.word, 152)?, dop.len()) {
+            (93, 500) | (108, 544) | (136, 594) | (164, 616) | (183, 674 | 690 | 694) => Ok(dop),
+            _ => Err(corrupted(
+                "DOC document settings do not match the file version",
+            )),
+        }
+    }
+
+    /// Publish the replacement SEPX and any coupled document properties
+    /// together. The original tables may be shared with other sections.
+    pub(crate) fn set_section_layout(
+        &mut self,
+        section: Option<(usize, &[u8])>,
+        dop: Option<&[u8]>,
+    ) -> Result<()> {
         let mut candidate = self.clone();
-        candidate.append_section_grpprl(index, grpprl)?;
+        if let Some((index, grpprl)) = section {
+            candidate.append_section_grpprl(index, grpprl)?;
+        }
+        if let Some(bytes) = dop {
+            append_table_block(&mut candidate.word, &mut candidate.table, super::DOP, bytes)?;
+        }
         candidate.commit()?;
         *self = candidate;
         Ok(())

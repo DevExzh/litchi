@@ -267,6 +267,16 @@ impl Document {
         self.0.sections.sections()
     }
 
+    /// Top, left, bottom and right page border lines of a zero-based section,
+    /// including full RGB colours. Art borders remain on the section model.
+    pub fn page_border_lines(
+        &self,
+        index: usize,
+    ) -> Option<&[Option<crate::parts::pap::Border>; 4]> {
+        let lines = &self.0.sections.lines;
+        Some(&lines[lines.binary_search_by_key(&index, |x| x.0).ok()?].1)
+    }
+
     /// Find the section containing `cp` using half-open section ranges.
     #[must_use]
     pub fn section_at_cp(&self, cp: u32) -> Option<&crate::section::Section> {
