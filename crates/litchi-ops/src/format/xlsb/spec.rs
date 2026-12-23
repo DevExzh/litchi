@@ -1197,7 +1197,7 @@ static ELEMENTS: [ElementSpec<Kind>; 28] = [
     ),
     with_props(
         &workbook::SPEC.elements[14],
-        crate::format::workbook::objects::SPARK,
+        crate::format::workbook::objects::sparkline::PROPS,
         None,
     ),
     with_props(

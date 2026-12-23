@@ -19,6 +19,8 @@
 //! handler; where this adapter is stricter (an unknown CF `type`, a list
 //! literal with quotes) it refuses rather than guesses.
 
+pub(super) mod sparkline;
+
 use super::appearance;
 use std::sync::OnceLock;
 
@@ -168,6 +170,7 @@ impl Images {
 /// of an inferred empty marker.
 #[derive(Debug, Clone)]
 enum NativeFeatureProof {
+    Sparklines(xlsb::sparkline::edit::Patch),
     Settings(xlsb::sheet::settings::Patch),
     Comments(xlsb::comments::edit::Patch),
     Hyperlinks(xlsb::hyperlinks::edit::Patch),
@@ -181,6 +184,7 @@ enum NativeFeatureProof {
 impl NativeFeatureProof {
     fn is_noop(&self) -> bool {
         match self {
+            Self::Sparklines(patch) => patch.is_noop(),
             Self::Comments(patch) => patch.is_noop(),
             Self::Hyperlinks(patch) => patch.is_noop(),
             Self::Drawings(patch) => patch.is_noop(),
@@ -239,6 +243,13 @@ macro_rules! feature_commit {
     };
 }
 
+feature_commit!(
+    xlsb::sparkline::edit::Commit,
+    edit_sparklines,
+    edit_sparklines_with_options,
+    sparkline,
+    Sparklines
+);
 feature_commit!(
     xlsb::sheet::settings::Commit,
     edit_worksheet_settings,
@@ -1132,6 +1143,9 @@ impl Xlsb {
             ));
         }
         match kind {
+            Kind::Sparkline if parent.reference.is_none() => {
+                self.sparkline(parent.sheet, None, Some(node.props()), max_snapshot_bytes)
+            },
             Kind::Comment => self.add_comment(&parent, node.props(), max_snapshot_bytes),
             Kind::Hyperlink => self.add_hyperlink(&parent, node.props(), max_snapshot_bytes),
             Kind::Picture => self.add_picture(&parent, node.props(), max_snapshot_bytes),
@@ -1185,6 +1199,15 @@ impl Xlsb {
         };
         let sheet = node.sheet_position();
         Ok(Some(match feature.kind {
+            Kind::Sparkline => {
+                self.sparkline(
+                    sheet,
+                    Some(feature),
+                    Some(props),
+                    limits.max_snapshot_bytes(),
+                )?
+                .0
+            },
             Kind::Comment => self.set_comment(sheet, feature, props, limits)?,
             Kind::Hyperlink => self.set_hyperlink(sheet, feature, props, limits)?,
             Kind::Picture | Kind::Shape => self.set_drawing(sheet, feature, props, limits)?,
@@ -1209,6 +1232,12 @@ impl Xlsb {
             return Ok(None);
         };
         let sheet = node.sheet_position();
+        if feature.kind == Kind::Sparkline {
+            return Ok(Some(
+                self.sparkline(sheet, Some(feature), None, limits.max_snapshot_bytes())?
+                    .0,
+            ));
+        }
         let editor = self.editor_for_write()?;
         let commit = match &feature.data {
             Data::Comment(note) => {
@@ -1277,7 +1306,9 @@ impl Xlsb {
                 edit.set_auto_filter(sheet, None).map_err(native)?;
                 publish!(self, edit, limits)
             },
-            Data::Run(_) | Data::Object(_) | Data::Detected(_) => return Ok(None),
+            Data::Sparkline { .. } | Data::Run(_) | Data::Object(_) | Data::Detected(_) => {
+                return Ok(None);
+            },
             Data::Break(_) => {
                 let mut breaks = self.breaks(sheet, feature.kind)?;
                 remove_at(&mut breaks, feature.index)?;

@@ -79,6 +79,11 @@ pub(crate) struct Feature {
 pub(crate) enum Data {
     Detected(crate::format::workbook::detected::Block),
     Object(Object),
+    Sparkline {
+        location: String,
+        data: Option<String>,
+        group: Arc<xlsb::sparkline::Group>,
+    },
     Run(Box<super::runs::Run>),
     Comment(Note),
     Hyperlink(Box<xlsb::hyperlinks::Hyperlink>),
@@ -153,6 +158,7 @@ impl Feature {
             Data::Detected(block) => Cow::Borrowed(&block.columns),
             Data::Run(run) => Cow::Borrowed(&run.text),
             Data::Object(object) => Cow::Borrowed(object.label()),
+            Data::Sparkline { location, .. } => Cow::Borrowed(location),
             Data::Comment(note) => Cow::Borrowed(note.text.as_str()),
             Data::Hyperlink(link) => Cow::Borrowed(
                 link.display
@@ -178,6 +184,7 @@ impl Feature {
             Data::Detected(block) => Cow::Borrowed(&block.columns),
             Data::Run(run) => Cow::Borrowed(&run.text),
             Data::Object(object) => Cow::Borrowed(object.label()),
+            Data::Sparkline { location, .. } => Cow::Borrowed(location),
             Data::Comment(note) => {
                 Cow::Owned(format!("{}: {}", note.reference.as_str(), note.text))
             },
@@ -206,6 +213,15 @@ impl Feature {
             Data::Detected(block) => block.value(index),
             Data::Run(run) => run.value(index),
             Data::Object(object) => object.value(index),
+            Data::Sparkline {
+                location,
+                data,
+                group,
+            } => match index {
+                0 => Some(Value::Text(location.as_str().into())),
+                2 => Some(Value::Text(data.as_deref()?.into())),
+                _ => super::feature_write::sparkline::value(group, index),
+            },
             Data::Comment(note) => match *COMMENT_KEYS.get(index)? {
                 CommentKey::AnchoredTo => {
                     Some(owned(format!("/{sheet}/{}", note.reference.as_str())))
@@ -256,7 +272,7 @@ pub(super) fn props(kind: Kind) -> &'static [PropSpec] {
         Kind::DetectedTable => crate::format::workbook::spec::DETECTED_PROPS,
         Kind::Run => super::runs::PROPS,
         Kind::MergeCell => objects::MERGE,
-        Kind::Sparkline => objects::SPARK,
+        Kind::Sparkline => objects::sparkline::PROPS,
         Kind::Slicer => objects::SLICER,
         Kind::PivotTable => objects::PIVOT,
         Kind::Comment => COMMENT_PROPS,
@@ -552,12 +568,16 @@ pub(super) fn list_handle(file: &Xlsb, handle: &SheetHandle, kind: Kind) -> Resu
                     .worksheet_sparklines(handle.position().get())?,
             };
             let mut items = Vec::new();
-            for group in groups.iter().flat_map(|groups| groups.iter()) {
+            for group in groups
+                .into_iter()
+                .flat_map(xlsb::sparkline::Groups::into_vec)
+            {
+                let group = Arc::new(group);
                 for spark in group.sparklines() {
                     let at = spark.location();
-                    items.push(Data::Object(Object::Sparkline {
+                    items.push(Data::Sparkline {
                         location: a1(at.row(), at.column()),
-                        kind: group.kind(),
+                        group: Arc::clone(&group),
                         data: spark
                             .formula()
                             .map(|formula| match handle {
@@ -570,7 +590,7 @@ pub(super) fn list_handle(file: &Xlsb, handle: &SheetHandle, kind: Kind) -> Resu
                                     .map_err(Error::from),
                             })
                             .transpose()?,
-                    }));
+                    });
                 }
             }
             items
@@ -1660,6 +1680,7 @@ fn break_value(
 /// The canonical names of the feature elements: settable, addable and
 /// removable through the unified verbs (`capabilities()`).
 pub(crate) const FEATURE_ELEMENTS: &[&str] = &[
+    "sparkline",
     "comment",
     "hyperlink",
     "picture",
