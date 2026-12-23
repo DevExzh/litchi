@@ -9,6 +9,7 @@ pub mod cross_slide_copy;
 mod deferred;
 mod durable;
 mod insertion;
+mod retained;
 pub mod svg;
 mod topology;
 mod topology_admission;

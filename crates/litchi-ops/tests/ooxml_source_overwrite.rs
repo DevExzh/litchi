@@ -1,6 +1,6 @@
 //! An edited document can outlive the file it was opened from.
 
-#![cfg(all(feature = "docx", feature = "pptx", any(unix, windows)))]
+#![cfg(all(any(feature = "docx", feature = "pptx"), any(unix, windows)))]
 
 use litchi_ops::{File, Key, open, props};
 use std::fs;
@@ -9,10 +9,12 @@ use std::path::Path;
 
 fn edit(file: &File, second: bool) -> File {
     match file {
+        #[cfg(feature = "docx")]
         File::Docx(_) => file.set(
             "/body/p[1]",
             props! {Key::wire("align") => if second { "right" } else { "center" }},
         ),
+        #[cfg(feature = "pptx")]
         File::Pptx(_) => file.set(
             "/slide[1]",
             props! {Key::wire("name") => if second { "Second" } else { "First" }},
@@ -52,6 +54,7 @@ fn exercise(fixture: &str) {
     for action in [
         "same",
         "hardlink",
+        #[cfg(unix)]
         "symlink",
         "second",
         "twice",
@@ -78,12 +81,9 @@ fn exercise(fixture: &str) {
                         fs::hard_link(&path, &other).unwrap();
                         &other
                     },
+                    #[cfg(unix)]
                     "symlink" => {
-                        #[cfg(unix)]
                         std::os::unix::fs::symlink(&path, &other).unwrap();
-                        #[cfg(windows)]
-                        continue;
-                        #[cfg(unix)]
                         &other
                     },
                     _ => &path,
@@ -104,9 +104,22 @@ fn exercise(fixture: &str) {
                 assert_eq!(fs::read(&path).unwrap(), expected);
             },
             "fail" => {
-                let mut prefix = [0; 256];
-                edited.write_to(prefix.as_mut_slice()).unwrap_err();
-                fs::write(&path, prefix).unwrap();
+                struct Full(Option<fs::File>);
+                impl Write for Full {
+                    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                        self.0
+                            .take()
+                            .ok_or_else(|| io::Error::other("disk full"))?
+                            .write(&bytes[..bytes.len().min(256)])
+                    }
+                    fn flush(&mut self) -> io::Result<()> {
+                        Ok(())
+                    }
+                }
+                edited
+                    .write_to(Full(Some(fs::File::create(&path).unwrap())))
+                    .unwrap_err();
+                assert_ne!(fs::metadata(&path).unwrap().len(), 0);
             },
             "truncate" => fs::write(&path, &original[..original.len() / 2]).unwrap(),
             "replace" => {
@@ -135,11 +148,13 @@ fn exercise(fixture: &str) {
     }
 }
 
+#[cfg(feature = "docx")]
 #[test]
 fn edited_document_keeps_its_members() {
     exercise("word/word-text-structure.docx");
 }
 
+#[cfg(feature = "pptx")]
 #[test]
 fn edited_presentation_keeps_its_members() {
     exercise("powerpoint/powerpoint-visual-objects.pptx");

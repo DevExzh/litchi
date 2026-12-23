@@ -172,6 +172,18 @@ impl Package {
         result
     }
 
+    /// Retain the physical source for publication after the input file changes.
+    ///
+    /// # Errors
+    /// Returns a source, allocation or I/O error if capture fails.
+    pub fn retain_edit_source(&mut self) -> Result<()> {
+        if let Some(topology) = &mut self.effective {
+            topology.retain_edit_source()?;
+            self.physical.retain_edit_source()?;
+        }
+        Ok(())
+    }
+
     /// Recheck the physical archive and every retained transfer source/context.
     pub fn check_source(&self) -> Result<()> {
         if let Some(deferred) = &self.deferred {

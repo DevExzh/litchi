@@ -1542,7 +1542,7 @@ impl WorkEdit {
                 let commit = edit.commit().map_err(Error::from)?;
                 let diagnostics = commit.diagnostics();
                 let (package, patch) = commit.into_parts();
-                (source.adopt_source_package(package), patch, diagnostics)
+                (source.adopt_source_package(package)?, patch, diagnostics)
             },
         };
         if let Some(blocks) = source

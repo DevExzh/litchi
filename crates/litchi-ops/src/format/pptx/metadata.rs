@@ -151,10 +151,7 @@ impl Pptx {
 
     /// Adopt an eager metadata revision with its committed metadata cached.
     fn adopt_metadata(&self, package: Arc<pptx::Package>, metadata: Metadata) -> Self {
-        let source_guard = match &self.0.owner {
-            PptxOwner::Source(source) => Some(source.clone()),
-            PptxOwner::Eager(_) => self.0.source_guard.clone(),
-        };
+        let source_guard = self.eager_source_guard();
         Self(Opened::new(PptxState {
             owner: PptxOwner::Eager(package),
             source_guard,
