@@ -65,6 +65,7 @@ fn add_and_equal_set_publish_one_reversible_table() {
             ("firstCol", "true"),
             ("lastCol", "true"),
             ("bandedCols", "true"),
+            ("bandedRows", "false"),
             ("totalRow", "true"),
         ] {
             assert_eq!(prop(&file, TABLE, key).as_deref(), Some(value), "{key}");

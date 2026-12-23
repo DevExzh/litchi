@@ -1516,16 +1516,15 @@ fn column_value(column: &xlsb::sheet::ColumnInfo, key: ColumnKey) -> Option<Valu
 
 fn table_value(table: &xlsb::package::table::Table, key: TableKey) -> Option<Value<'_>> {
     let style = table.style_info.as_ref();
-    let flag = |value: bool| value.then_some(Value::Bool(true));
     match key {
         TableKey::Name => table.name.as_deref().map(text),
         TableKey::DisplayName => table.display_name.as_deref().map(text),
         TableKey::Ref => Some(Value::Text(Cow::Owned(table_ref(table)))),
         TableKey::Style => style.and_then(|style| style.name.as_deref()).map(text),
-        TableKey::BandedRows => style.and_then(|style| flag(style.show_row_stripes)),
-        TableKey::BandedCols => style.and_then(|style| flag(style.show_column_stripes)),
-        TableKey::FirstCol => style.and_then(|style| flag(style.show_first_column)),
-        TableKey::LastCol => style.and_then(|style| flag(style.show_last_column)),
+        TableKey::BandedRows => style.map(|style| Value::Bool(style.show_row_stripes)),
+        TableKey::BandedCols => style.map(|style| Value::Bool(style.show_column_stripes)),
+        TableKey::FirstCol => style.map(|style| Value::Bool(style.show_first_column)),
+        TableKey::LastCol => style.map(|style| Value::Bool(style.show_last_column)),
         TableKey::HeaderRow => Some(Value::Bool(table.header_row_count != 0)),
         TableKey::TotalRow => Some(Value::Bool(
             table.totals_row_count != 0 || table.totals_row_shown,
