@@ -12,6 +12,7 @@
 #![allow(non_ascii_idents)]
 
 mod codec;
+pub mod density;
 pub mod dib;
 pub mod emf;
 pub mod emfplus;
