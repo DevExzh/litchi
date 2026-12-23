@@ -7,7 +7,7 @@ use crate::registry::{Access, Constraint, Entry, Table};
 use crate::{Code, Result, value::Color};
 use litchi_xlsb::{self as xlsb, sheet::FeatureSet};
 
-pub(super) static TABLE: Table<usize, 10, 0> = {
+pub(crate) static TABLE: Table<usize, 10, 0> = {
     let mut entries = [Entry::read(print::DETAILS[0]); 10];
     let mut i = 0;
     while i < print::LAYOUT.len() {
@@ -88,15 +88,14 @@ impl Settings {
                 }
                 Value::Number(v)
             },
-            8 => Value::Int(page?.paper_size?.into()),
-            9 if page?.fit_to_page => Value::Text(
-                format!(
-                    "{}x{}",
-                    page?.fit_width.unwrap_or(1),
-                    page?.fit_height.unwrap_or(1)
-                )
-                .into(),
-            ),
+            8 => Value::Int(page?.paper_size.filter(|&n| n < i32::MAX as u32)?.into()),
+            9 if page?.fit_to_page => {
+                let (w, h) = (page?.fit_width?, page?.fit_height?);
+                if w.max(h) > 32767 {
+                    return None;
+                }
+                Value::Text(format!("{w}x{h}").into())
+            },
             10 => return ids(&d.breaks.rows),
             11 => return ids(&d.breaks.columns),
             12 => Value::Text(format!("{:04X}", d.password_hash?).into()),
@@ -207,7 +206,8 @@ impl SheetHandle {
             details.breaks = features.page_breaks;
             details.password_hash = features.protection.and_then(|p| p.password_hash);
             details.strong = features.strong_protection;
-            if let Some(view) = features.view {
+            if select.contains(FeatureSet::VIEW) {
+                let view = features.view.unwrap_or_default();
                 details.display = Some([view.display.grid_lines, view.display.row_column_headers]);
                 out.view(&view);
             }

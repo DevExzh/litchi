@@ -1,6 +1,8 @@
 //! Apply the same layout assignments to each sheet's own stored settings.
 
-use super::{Arg, Commit, Operation, Props, Result, Xlsb, admit, authored, invalid, xlsb};
+use super::{
+    Arg, Code, Commit, Operation, Props, Result, Xlsb, admit, authored, error, invalid, xlsb,
+};
 use crate::format::xlsb::{projection, setup::TABLE, write::SheetTarget};
 use xlsb::{Margins, sheet::FeatureSet};
 
@@ -10,7 +12,7 @@ struct Layout {
     headings: Option<bool>,
     margins: [Option<f64>; 6],
     paper: Option<u32>,
-    fit: Option<(u32, u32)>,
+    fit: Option<Option<(u32, u32)>>,
 }
 
 impl Layout {
@@ -23,10 +25,16 @@ impl Layout {
                 (1, Arg::Bool(b)) => layout.headings = Some(b),
                 (2..=7, Arg::Number(n)) => layout.margins[index - 2] = Some(n),
                 (8, Arg::Int(n)) => layout.paper = Some(n as u32),
+                (9, Arg::Text(text)) if text == "none" => layout.fit = Some(None),
                 (9, Arg::Text(text)) => {
                     let (w, h) = text.split_once('x').ok_or_else(bad)?;
-                    layout.fit =
-                        Some((w.parse().map_err(|_| bad())?, h.parse().map_err(|_| bad())?));
+                    let count = |n: &str| {
+                        n.parse::<u32>()
+                            .ok()
+                            .filter(|&n| n <= 32767)
+                            .ok_or_else(bad)
+                    };
+                    layout.fit = Some(Some((count(w)?, count(h)?)));
                 },
                 _ => return Err(invalid(name, "invalid worksheet layout value")),
             }
@@ -38,10 +46,12 @@ impl Layout {
         if let Some(paper) = self.paper {
             page.paper_size = Some(paper);
         }
-        if let Some((width, height)) = self.fit {
-            page.fit_to_page = true;
-            page.fit_width = Some(width);
-            page.fit_height = Some(height);
+        if let Some(fit) = self.fit {
+            if let Some((width, height)) = fit {
+                page.fit_width = Some(width);
+                page.fit_height = Some(height);
+            }
+            page.fit_to_page = fit.is_some();
         }
         if self.margins.iter().any(Option::is_some) {
             let m = page.margins.get_or_insert(Margins {
@@ -78,6 +88,22 @@ impl Xlsb {
         props: &Props<'_>,
         maximum: usize,
     ) -> Result<Commit> {
+        use crate::format::xlsb::spec::{DIRECTION, SHEET_WRITE_TABLE, TITLES};
+        // A warning-mode retry must keep a tab edit that already worked on
+        // its own, regardless of which property came first.
+        if props.iter().any(|(k, _)| {
+            let key = k.as_str();
+            SHEET_WRITE_TABLE.lookup(key).is_some()
+                || key.eq_ignore_ascii_case(DIRECTION.spec.name)
+                || TITLES.lookup(key).is_some()
+        }) && let Some((_, entry)) = props.iter().find_map(|(k, _)| TABLE.lookup(k.as_str()))
+        {
+            return Err(error(
+                Code::UnsupportedProperty,
+                "set page layout separately from tab properties and print titles",
+            )
+            .with_property_wire(entry.spec.name));
+        }
         let layout = Layout::parse(props)?;
         let base = self.editor_for_write()?;
         let mut edit =

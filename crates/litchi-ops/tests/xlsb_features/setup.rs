@@ -68,6 +68,7 @@ fn page_edits_are_local_reversible_and_order_independent() {
     let assignments = [
         ("gridlines", "false"),
         ("headings", "false"),
+        ("orientation", "landscape"),
         ("paperSize", "9"),
         ("fitToPage", "2x0"),
         ("margin.top", "0.375"),
@@ -113,6 +114,11 @@ fn page_edits_are_local_reversible_and_order_independent() {
                     .unwrap(),
                 bytes
             );
+            let off = read
+                .set("/Other", props! {Key::wire("fitToPage") => "none"})
+                .unwrap();
+            assert!(prop(&off, "/Other", "fitToPage").is_none());
+            assert_eq!(prop(&off, "/Other", "paperSize").unwrap(), "9");
         }
     }
     assert!(
@@ -128,6 +134,33 @@ fn page_edits_are_local_reversible_and_order_independent() {
         props! {Key::wire("paperSize") => -1},
     ] {
         assert!(file.set("/Other", bad).is_err());
+    }
+}
+
+#[test]
+fn warning_mode_keeps_the_supported_assignment() {
+    use litchi_ops::batch::{Options, Unsupported};
+    for (other, value, skipped, kept, expected) in [
+        ("unsupported", "x", "unsupported", "gridlines", "false"),
+        ("name", "Data", "gridlines", "name", "Data"),
+    ] {
+        for reverse in [false, true] {
+            let mut fields = props! {Key::wire("gridlines")=>false, Key::wire(other)=>value};
+            if reverse {
+                fields.reverse();
+            }
+            let mut item = litchi_ops::BatchItem::new("set");
+            item.path = Some("/Sheet1".into());
+            item.props = Some(litchi_ops::Props::from_props(fields).unwrap());
+            let file = workbook();
+            assert!(file.apply(&item).is_err());
+            let result = file
+                .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+                .unwrap();
+            assert_eq!(result.value().warnings.len(), 1);
+            assert_eq!(result.value().warnings[0].property_wire(), Some(skipped));
+            assert_eq!(prop(result.file(), "/sheet[1]", kept).unwrap(), expected);
+        }
     }
 }
 

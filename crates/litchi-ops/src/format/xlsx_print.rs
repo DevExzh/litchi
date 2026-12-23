@@ -203,6 +203,25 @@ pub(crate) fn take<'a>(
     if print.is_empty() {
         return Ok((change, print, rest));
     }
+    #[cfg(feature = "xlsb")]
+    if format == FileFormat::Xlsb
+        && change.is_none()
+        && rest.iter().any(|(key, _)| {
+            crate::format::xlsb::LAYOUT_TABLE
+                .lookup(key.as_str())
+                .is_some()
+        })
+    {
+        // Apply the other page fields before orientation so the second
+        // edit sees the same newly inserted page setup record.
+        let mut layout = Props::new();
+        for (key, value) in rest.iter() {
+            if TABLE.lookup(key.as_str()).is_none() {
+                layout.push(key.clone(), value.clone());
+            }
+        }
+        return Ok((Some(settings::Change::default()), print, layout));
+    }
     if change.is_some() || seen.into_iter().filter(|&assigned| assigned).count() != rest.len() {
         return Err(Error::new(
             Code::UnsupportedCapability,
