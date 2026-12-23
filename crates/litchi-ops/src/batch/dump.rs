@@ -336,6 +336,8 @@ fn meta() -> BatchItem<'static> {
 }
 
 struct Out {
+    #[cfg(feature = "odt")]
+    omitted_odt_urls: bool,
     omitted_rtf_pictures: bool,
     #[cfg(feature = "xlsb")]
     xlsb_styles: xlsb::Styles,
@@ -384,6 +386,8 @@ impl Out {
     fn new(format: FileFormat) -> Self {
         Self {
             format,
+            #[cfg(feature = "odt")]
+            omitted_odt_urls: false,
             omitted_rtf_pictures: false,
             #[cfg(feature = "xlsb")]
             xlsb_styles: xlsb::Styles::default(),
@@ -1474,6 +1478,14 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                 let rest = out.known_styles(&child, rest, &doc.styles);
                 let text = text(&child)?;
                 rebuilt.push_str(&text);
+                #[cfg(feature = "odt")]
+                if kind == ElementKind::Hyperlink
+                    && out.format == FileFormat::Odt
+                    && odt::plain_link(out, path, &add, &text)
+                {
+                    runs += 1;
+                    continue;
+                }
                 if !text.is_empty() {
                     // v2: a soft line break inside a run is `\v`.
                     add.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));

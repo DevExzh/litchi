@@ -1283,16 +1283,7 @@ fn validate_attribute(body: Body<'_>, attribute: Attribute, value: Option<&str>)
         },
         Attribute::Href => {
             let value = value.ok_or_else(required)?;
-            if value.is_empty() || value.len() > 8192 {
-                return Err(invalid("ODT hyperlink targets hold 1 to 8192 bytes"));
-            }
-            xml::check_text(value, "hyperlink target")?;
-            let scheme = value.split(':').next().unwrap_or_default();
-            if value.contains(':') && scheme.eq_ignore_ascii_case("javascript") {
-                return Err(invalid(
-                    "ODT hyperlinks stay inert: script targets are refused",
-                ));
-            }
+            super::check_href(value)?;
         },
         Attribute::Title | Attribute::TargetFrame => {
             if let Some(value) = value {

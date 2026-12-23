@@ -148,3 +148,25 @@ impl<'a> Node<'a> {
         None
     }
 }
+
+/// Validate an ODT hyperlink target for insertion or replacement.
+///
+/// # Errors
+/// Returns an error for an empty or oversized URL, invalid XML text or
+/// a script target.
+pub fn check_href(value: &str) -> litchi_core::Result<()> {
+    if value.is_empty() || value.len() > 8192 {
+        return Err(litchi_core::Error::InvalidFormat(
+            "ODT hyperlink targets hold 1 to 8192 bytes".into(),
+        ));
+    }
+    xml::check_text(value, "hyperlink target")?;
+    let scheme = value.split(':').next().unwrap_or_default();
+    if value.contains(':') && scheme.eq_ignore_ascii_case("javascript") {
+        return Err(litchi_core::Error::InvalidFormat(
+            "ODT hyperlinks stay inert: script targets are refused".into(),
+        ));
+    }
+
+    Ok(())
+}

@@ -57,6 +57,7 @@ pub use edit::table::TableProperty;
 pub(crate) use edit::{BodyEdits, apply as apply_body_edits};
 pub use edit::{Location, NewNode, Placement, admits};
 pub use fields::{TextField, fields, text_fields};
+pub use links::check_href;
 pub use parts::{Parts, PartsView};
 pub use properties::{
     CellProperties, ParagraphProperties, ParagraphPropertyUpdate, TabStopSpec, TextProperties,

@@ -279,6 +279,19 @@ fn a_foreign_href_is_never_the_destination_of_an_edit() {
         r#"<text:p xmlns:xlink="urn:other"><text:a xlink:href="foreign">label</text:a></text:p>"#;
     let file = document("", foreign);
     assert_eq!(prop(&file, path, "url"), None);
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.property_wire() == Some("url"))
+            .count(),
+        1
+    );
+    let replay = litchi_ops::create(FileFormat::Odt)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(text(replay.file(), "/body/p[1]"), "label");
     let mut item = BatchItem::new("set");
     item.path = Some(path.into());
     item.props = Some(Props::from_wire([

@@ -78,3 +78,32 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
     out.add(path, ElementKind::Run, props);
     Ok(true)
 }
+
+/// A missing or unrepresentable target cannot be replayed as an ODT
+/// hyperlink. Retain its label in place and report the loss once.
+pub(super) fn plain_link(out: &mut Out, path: &str, add: &Props<'_>, text: &str) -> bool {
+    if add
+        .get(crate::keys::URL)
+        .and_then(crate::PropValue::as_text)
+        .is_some_and(|url| litchi_odt::body::check_href(url).is_ok())
+    {
+        return false;
+    }
+    if !out.omitted_odt_urls {
+        out.omitted_odt_urls = true;
+        out.warnings.push(
+            crate::Error::new(
+                crate::Code::UnsupportedProperty,
+                "dump kept link text without a usable ODT hyperlink target",
+            )
+            .with_property_wire("url")
+            .with_format(FileFormat::Odt),
+        );
+    }
+    out.add(
+        path,
+        ElementKind::Run,
+        Props::new().with(crate::Key::wire("text"), text.replace('\n', "\u{b}")),
+    );
+    true
+}
