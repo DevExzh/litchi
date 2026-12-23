@@ -500,6 +500,108 @@
           "set": true,
           "get": true
         },
+        "gridlines": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "headings": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "margin.left": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "margin.right": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "margin.top": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "margin.bottom": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "margin.header": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "margin.footer": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "paperSize": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "fitToPage": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "rowBreaks": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "colBreaks": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "passwordHash": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "protection.algorithm": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "protection.hash": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "protection.salt": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "protection.spinCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "direction": {
           "type": "enum",
           "values": [
