@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use litchi_core::{Error, Result};
-use litchi_odf_common::drawing::GraphicAttribute;
+use litchi_odf_common::drawing::{GraphicAttribute, style::properties_tag};
 
 use super::markup::{Encoded, StartTag, encode, escape_attribute, open_tag, template};
 use super::styles::TextPropertyUpdate;
@@ -1720,22 +1720,6 @@ impl<'a> Planner<'a> {
         self.push(right, Fragment::Relocated(left));
         Ok(())
     }
-}
-
-/// A new style properties element carrying `changes`.
-fn properties_tag(style: &str, kind: &str, changes: &[(String, Option<String>)]) -> String {
-    let mut out = format!("<{style}:{kind}");
-    for (key, value) in changes {
-        if let Some(value) = value {
-            out.push(' ');
-            out.push_str(key);
-            out.push_str("=\"");
-            out.push_str(&escape_attribute(value));
-            out.push('"');
-        }
-    }
-    out.push_str("/>");
-    out
 }
 
 fn paragraph_qname(raw: &str) -> Result<String> {
