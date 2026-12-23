@@ -1,6 +1,9 @@
 //! Direct table formatting through existing DOC paths.
 #![cfg(feature = "doc")]
 
+#[path = "doc_table_format/compatibility.rs"]
+mod compatibility;
+
 use std::io::Cursor;
 
 use litchi_cfb::{OleFile, OleFileLimits};
