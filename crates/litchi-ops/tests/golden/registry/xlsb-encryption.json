@@ -402,6 +402,136 @@
           "set": true,
           "get": true
         },
+        "gridlines": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "headings": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "margin.left": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 48.99999999999999
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "margin.right": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 48.99999999999999
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "margin.top": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 48.99999999999999
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "margin.bottom": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 48.99999999999999
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "margin.header": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 48.99999999999999
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "margin.footer": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 48.99999999999999
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "paperSize": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 2147483646
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "fitToPage": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "rowBreaks": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "colBreaks": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "passwordHash": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "protection.algorithm": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "protection.hash": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "protection.salt": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "protection.spinCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "direction": {
           "type": "enum",
           "values": [

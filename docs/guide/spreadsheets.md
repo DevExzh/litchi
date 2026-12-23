@@ -65,6 +65,17 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 ## XLSB worksheet layout
 
+On a worksheet, read or set `gridlines` and `headings` to control the
+on-screen view. Use `paperSize` for the Excel paper code and `fitToPage`
+for the printed width and height in pages. For example, `2x0` fits two
+pages across with no height limit. Fitting without explicit dimensions
+reads as `1x1`. Set `false`, `0` or `none` to turn fitting off.
+The six `margin.*` values use the same inches and defaults as XLSX.
+
+Read `rowBreaks` and `colBreaks` as comma-separated break positions.
+Add a `pagebreak` with either `row` or `col`. A dump warns once per
+worksheet when it leaves out view switches, page setup or protection.
+
 On a sheet such as `/Sheet1`, set `printTitleRows` to `1:2` and
 `printTitleCols` to `A:C` to repeat those bands on every printed page.
 You can set either band independently. Both keys are write-only.
