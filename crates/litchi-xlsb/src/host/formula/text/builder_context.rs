@@ -116,6 +116,13 @@ mod tests {
         // Whole-column areas and grouped unions keep their sheet qualifiers.
         assert!(context.compile("Data!$J$1:$J$1048576", 0).is_ok());
         assert!(context.compile("(Data!$A$1:$A$2,Data!$B$1)", 0).is_ok());
+        assert_eq!(
+            context
+                .compile("Data!A1:Data!B2 'Data'!B2:'Data'!C2", 0)
+                .unwrap(),
+            context.compile("Data!A1:B2 Data!B2:C2", 0).unwrap()
+        );
+        assert!(context.compile("Data!A1:Calc!B2", 0).is_err());
         assert!(context.compile("Missing!A1", 0).is_err());
         assert!(context.compile("SUM(Data:Calc!A1)", 0).is_err());
     }

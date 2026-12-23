@@ -129,6 +129,9 @@ impl Compiler<'_> {
                 if matches!(token, ptg::PTG_UNION | ptg::PTG_ISECT) {
                     require_reference(&mut rgce, reference)?;
                 }
+                if token == ptg::PTG_PERCENT {
+                    reference = None;
+                }
                 operators.push((precedence, token));
                 needs_operand = token != ptg::PTG_PERCENT;
                 continue;
@@ -187,7 +190,7 @@ fn reference_classes_and_precedence() {
         &[ptg::PTG_ISECT, ptg::PTG_UNION, ptg::PTG_PAREN, 0x44]
     );
     assert_eq!(&bytes[31..], &[0x42, 2, 4, 0]);
-    for invalid in ["1 2", "(1,A1)", "A1,2", "A1,,B1", "SUM(A1+,B1)"] {
+    for invalid in ["1 2", "(1,A1)", "A1,2", "A1,,B1", "SUM(A1+,B1)", "A1%,B1"] {
         assert!(Compiler::compile(invalid).is_err(), "{invalid}");
     }
 }

@@ -824,7 +824,23 @@ impl<'a> Compiler<'a> {
         let first = parse_a1_reference(&first_text)
             .ok_or_else(|| self.error("invalid sheet-qualified cell reference"))?;
         let second = if self.consume(":") {
-            let second_text = self.parse_identifier()?;
+            // Excel can repeat the same worksheet on both endpoints of
+            // an area inside a reference expression.
+            self.skip_spaces();
+            let quoted = self.peek_char() == Some('\'');
+            let mut second_text = if quoted {
+                self.parse_quoted_sheet_name()?
+            } else {
+                self.parse_identifier()?
+            };
+            if self.consume("!") {
+                if last_sheet.is_some() || !excel_name_eq(first_sheet, &second_text) {
+                    return Err(self.error("range endpoints name different worksheets"));
+                }
+                second_text = self.parse_identifier()?;
+            } else if quoted {
+                return Err(self.error("expected worksheet separator"));
+            }
             Some(
                 parse_a1_reference(&second_text)
                     .ok_or_else(|| self.error("invalid sheet-qualified range end"))?,
