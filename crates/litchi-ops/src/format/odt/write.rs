@@ -1648,8 +1648,11 @@ pub(crate) fn table_columns(table: LeafNode<'_>) -> usize {
         .fold(0usize, usize::saturating_add)
 }
 
-/// One direct-path set of one body node, planned against a run's base
-/// handle.
+/// A body or style assignment planned against the run's source handle.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "only one plan lives at a time and boxing the body would allocate per paragraph"
+)]
 pub(crate) enum Planned {
     Body(BodyPlan),
     Style(Box<styles::Set>),
