@@ -1,13 +1,18 @@
 //! Validate assignments against the same registry indices on add and set.
 use super::super::spec::{CELL_PROPS, ROW_PROPS, TABLE_PROPS, index_of};
-use super::{CELL_REGISTRY, Code, Error, Kind, Props, ROW_REGISTRY, Result, TABLE_REGISTRY};
+use super::{
+    Assignment, CELL_REGISTRY, Code, Error, Kind, Operation, Props, ROW_REGISTRY, Result, Setter,
+    TABLE_REGISTRY,
+};
+use litchi_docx::properties::TablePropertyUpdate;
 
 pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result<()> {
     if props.len() <= 1 {
         return Ok(());
     }
     let mut seen = 0_u64;
-    for (key, _) in props.iter() {
+    let mut claimed = 0_u64;
+    for (key, input) in props.iter() {
         let found = match kind {
             Kind::Table => TABLE_REGISTRY.lookup(key.as_str()),
             Kind::Row => ROW_REGISTRY.lookup(key.as_str()),
@@ -24,17 +29,32 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
             (Kind::Row, "height" | "height.exact" | "height.atLeast") => {
                 1 << const { index_of(ROW_PROPS, "height") }
             },
-            (Kind::Cell, "width" | "colspan") => 1 << const { index_of(CELL_PROPS, "width") },
+            (Kind::Cell, "colspan") => {
+                1 << const { index_of(CELL_PROPS, "width") }
+                    | 1 << const { index_of(CELL_PROPS, "vmerge") }
+            },
+            (Kind::Cell, "hmerge" | "vmerge") => 1 << const { index_of(CELL_PROPS, "vmerge") },
             _ => 0,
         };
-        if seen & (mask | overlaps) != 0 {
-            return Err(Error::new(
-                Code::InvalidValue,
-                "conflicting or repeated table properties",
-            )
-            .with_property_wire(key.as_str().to_owned()));
+        if seen & mask != 0 {
+            return Err(Error::new(Code::InvalidValue, "repeated table property")
+                .with_property_wire(key.as_str().to_owned()));
         }
-        seen |= mask | overlaps;
+        if claimed & (mask | overlaps) != 0 {
+            // A syntactically invalid value must fail even when it also
+            // overlaps another assignment in a warning-mode command.
+            entry
+                .prepare(Operation::Set, input, |setter, value| match setter {
+                    Setter::TableLayout(k) => k.apply(&mut TablePropertyUpdate::default(), value),
+                    _ if kind == Kind::Row => setter.apply_row(&mut Default::default(), value),
+                    _ if kind == Kind::Cell => setter.apply_cell(&mut Default::default(), value),
+                    _ => Ok(()),
+                })
+                .map_err(|e| super::property_error(e, key))?;
+            return Err(unsupported(key.as_str(), "conflicting table properties"));
+        }
+        seen |= mask;
+        claimed |= mask | overlaps;
     }
     Ok(())
 }
@@ -43,11 +63,23 @@ pub(super) fn format_story(
     story: &mut litchi_docx::document::raw::Tree,
     path: &litchi_docx::document::ElementPath,
     kind: super::TargetKind,
-    assignments: &[super::Assignment<'_>],
+    assignments: &[Assignment<'_>],
+    props: &Props<'_>,
 ) -> Result<()> {
-    use super::{Operation, Setter, TargetKind};
-    if let Some(update) = super::table_layout(assignments, kind == TargetKind::Cell)? {
-        story.set_table_properties_at(path, &update)?;
+    use super::TargetKind;
+    if let Some(update) = super::table_layout(assignments, kind == TargetKind::Cell, true)? {
+        apply_layout(
+            &update,
+            props,
+            kind == TargetKind::Cell,
+            Operation::Set,
+            &mut |u| {
+                story
+                    .set_table_properties_at(path, u)
+                    .map(|_| ())
+                    .map_err(Error::from)
+            },
+        )?;
         if assignments
             .iter()
             .all(|a| matches!(a.setter(), Setter::TableLayout(_)))
@@ -62,7 +94,10 @@ pub(super) fn format_story(
                 if matches!(a.setter(), Setter::TableLayout(_)) {
                     continue;
                 }
-                result = a.entry.prepare(Operation::Set, &a.value, &mut *change);
+                result = a
+                    .entry
+                    .prepare(Operation::Set, &a.value, &mut *change)
+                    .map_err(|e| super::property_error(e, &a.key));
                 if result.is_err() {
                     break;
                 }
@@ -72,7 +107,9 @@ pub(super) fn format_story(
         TargetKind::Row => {
             let change: &mut dyn FnMut(&mut litchi_docx::properties::Row) =
                 &mut |row| apply(&mut |s, v| s.apply_row(row, v));
-            story.format_row_at(path, change)?;
+            story
+                .format_row_at(path, change)
+                .map_err(|e| direct_error(e.into(), assignments))?;
         },
         TargetKind::Table => {
             let change: &mut dyn FnMut(&mut litchi_docx::properties::Table) =
@@ -80,9 +117,115 @@ pub(super) fn format_story(
             story.format_table_at(path, change)?;
         },
         TargetKind::Cell => {
-            story.format_cell_at(path, &mut |c| apply(&mut |s, v| s.apply_cell(c, v)))?;
+            story
+                .format_cell_at(path, &mut |c| apply(&mut |s, v| s.apply_cell(c, v)))
+                .map_err(|e| direct_error(e.into(), assignments))?;
         },
         _ => {},
     }
     result
+}
+
+fn unsupported(key: &str, message: &str) -> Error {
+    Error::new(Code::UnsupportedProperty, message.to_owned())
+        .with_format(litchi_core::FileFormat::Docx)
+        .with_property_wire(key)
+}
+
+pub(in super::super) fn grid_error(props: &Props<'_>) -> Error {
+    let key = props
+        .iter()
+        .filter_map(|(k, _)| {
+            ROW_REGISTRY.lookup(k.as_str()).and_then(|(_, e)| {
+                matches!(e.spec.name, "gridBefore" | "gridAfter").then_some(k.as_str())
+            })
+        })
+        .last();
+    unsupported(
+        key.unwrap_or("cols"),
+        "the cells and skipped columns must fill the table grid",
+    )
+}
+
+// Only errors after scalar admission can describe incompatible target markup.
+// Never turn malformed values, limits or source failures into a skipped edit.
+pub(super) fn direct_error(error: Error, assignments: &[Assignment<'_>]) -> Error {
+    if error.property_wire().is_some()
+        || !matches!(
+            error.code(),
+            Code::UnsupportedCapability | Code::InvalidValue | Code::UnsupportedProperty
+        )
+    {
+        return error;
+    }
+    if let Some(a) = assignments.iter().rev().find(|a| {
+        matches!(
+            a.setter(),
+            Setter::CellVerticalMerge
+                | Setter::CellHorizontalMerge
+                | Setter::RowGridBefore
+                | Setter::RowGridAfter
+        )
+    }) {
+        return unsupported(
+            a.key.as_str(),
+            "the requested merge or grid offset is incompatible with this table",
+        );
+    }
+    if error.code() == Code::UnsupportedCapability
+        && let Some(a) = assignments.iter().find(|a| {
+            matches!(
+                a.setter(),
+                Setter::ConditionalStyle
+                    | Setter::RowCellSpacing
+                    | Setter::RowWidthBefore
+                    | Setter::RowWidthAfter
+            )
+        })
+    {
+        return unsupported(a.key.as_str(), error.message());
+    }
+    error
+}
+
+// A combined layout splice can fail on just one existing XML element. Only
+// on failure, identify that element in the discarded edit. The caller drops
+// the entire edit before the warning policy retries the remaining keys.
+pub(in super::super) fn apply_layout(
+    update: &TablePropertyUpdate,
+    props: &Props<'_>,
+    cell: bool,
+    operation: Operation,
+    apply: &mut dyn FnMut(&TablePropertyUpdate) -> Result<()>,
+) -> Result<()> {
+    let Err(error) = apply(update) else {
+        return Ok(());
+    };
+    if matches!(
+        error.code(),
+        Code::UnsupportedCapability | Code::InvalidValue | Code::UnsupportedProperty
+    ) {
+        for (key, input) in props.iter() {
+            let found = if cell {
+                CELL_REGISTRY.lookup(key.as_str())
+            } else {
+                TABLE_REGISTRY.lookup(key.as_str())
+            };
+            let Some((_, entry)) = found else { continue };
+            let mut probe = TablePropertyUpdate::default();
+            let layout = entry.prepare(operation, input, |setter, value| {
+                let Setter::TableLayout(k) = setter else {
+                    return Ok(false);
+                };
+                k.apply(&mut probe, value)?;
+                Ok(true)
+            })?;
+            if layout
+                && (props.len() == 1 || apply(&probe).is_err_and(|e| e.code() == error.code()))
+            {
+                return Err(unsupported(key.as_str(), error.message()));
+            }
+        }
+    }
+    Err(error)
 }

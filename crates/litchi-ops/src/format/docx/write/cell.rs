@@ -67,7 +67,7 @@ impl WorkEdit {
                 .format_cell_at(path, &mut apply)
                 .map(|_| ())
                 .map_err(Error::from));
-            result.and(staged)?;
+            result.and(staged.map_err(|error| super::table::direct_error(error, assignments)))?;
         }
         if text || fit.is_some() {
             let mut paragraph_error = None;

@@ -139,11 +139,19 @@ fn reject_overlapping_properties_in_both_orders() {
     ] {
         for [x, y] in [[a, b], [b, a]] {
             let result = file.set(path, props! {Key::wire(x.0)=>x.1,Key::wire(y.0)=>y.1});
+            let repeated =
+                x.0.eq_ignore_ascii_case(y.0) || matches!(x.0, "firstCol" | "firstColumn");
+            let error = result.unwrap_err();
             assert_eq!(
-                result.unwrap_err().code(),
-                Code::InvalidValue,
+                error.code(),
+                if repeated {
+                    Code::InvalidValue
+                } else {
+                    Code::UnsupportedProperty
+                },
                 "{x:?} {y:?}"
             );
+            assert_eq!(error.property_wire(), Some(y.0));
         }
     }
 }
@@ -220,6 +228,11 @@ fn continuations_require_a_predecessor_and_replay_in_order() {
             .unwrap()
             .set(next, marker("continue"))
             .unwrap();
+        let width = layout_value(&changed, next, "width").unwrap();
+        let unchanged = changed
+            .set(next, props! {Key::wire("width")=>width})
+            .unwrap();
+        assert_eq!(unchanged.to_bytes().unwrap(), changed.to_bytes().unwrap());
         let same = changed.set(next, marker("continue")).unwrap();
         assert_eq!(same.to_bytes().unwrap(), changed.to_bytes().unwrap());
         let replay = litchi_ops::create(litchi_core::FileFormat::Docx)
@@ -316,4 +329,58 @@ fn story_tables_keep_separate_owners() {
         );
     }
     assert_eq!(main_document_xml(&edited), main_document_xml(&file));
+}
+
+#[test]
+fn warning_mode_names_the_incompatible_setting_and_keeps_the_rest() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let initial = open(false).batch(items(r#"[{"command":"add","parent":"/body","type":"table","props":{"rows":2,"cols":2}}]"#),BatchMode::Atomic).unwrap().into_file();
+    for (path, bad, value, valid, keep) in [
+        (TABLE_PATH, "tblLook.FirstRow", "true", "caption", "kept"),
+        ("/body/tbl[1]/tr[1]", "GRIDbefore", "1", "cantSplit", "true"),
+        (
+            "/body/tbl[1]/tr[1]/tc[1]",
+            "vMERGE",
+            "continue",
+            "nowrap",
+            "true",
+        ),
+        (
+            "/body/tbl[1]/tr[1]/tc[1]",
+            "hMerge",
+            "continue",
+            "nowrap",
+            "true",
+        ),
+    ] {
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+            let mut batch = items(
+                r#"[{"command":"set","path":"/body/p[1]","props":{"text":"first"}},{"command":"set","path":"/"}]"#,
+            );
+            batch[1].path = Some(path.into());
+            let mut props = litchi_ops::Props::new().with(Key::wire(valid), keep);
+            if path == TABLE_PATH {
+                props.push(Key::wire("tblLook"), "0420");
+            }
+            props.push(Key::wire(bad), value);
+            batch[1].props = Some(props);
+            let single = initial.apply_with(&batch[1], &options).unwrap();
+            assert_eq!(single.value().warnings[0].property_wire(), Some(bad));
+            assert_eq!(
+                layout_value(single.file(), path, valid).as_deref(),
+                Some(keep)
+            );
+            let commit = initial.batch_with(&batch, &options).unwrap();
+            let warnings = &super::applied(&commit.value()[1]).warnings;
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(warnings[0].code(), Code::UnsupportedProperty);
+            assert_eq!(warnings[0].property_wire(), Some(bad));
+            assert_eq!(warnings[0].item(), Some(1));
+            assert_eq!(
+                layout_value(commit.file(), path, valid).as_deref(),
+                Some(keep)
+            );
+        }
+    }
 }

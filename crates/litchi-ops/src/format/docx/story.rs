@@ -121,7 +121,18 @@ impl Docx {
             let raw = story.insert_table_at(&body, anchor, &table)?;
             let path = body.child(ElementStep::Table(raw));
             if layout != Default::default() {
-                story.set_table_properties_at(&path, &layout)?;
+                super::write::apply_layout(
+                    &layout,
+                    node.props(),
+                    false,
+                    crate::registry::Operation::Add,
+                    &mut |u| {
+                        story
+                            .set_table_properties_at(&path, u)
+                            .map(|_| ())
+                            .map_err(Error::from)
+                    },
+                )?;
             }
             if let Some(borders) = borders {
                 let change: &mut dyn FnMut(&mut litchi_docx::properties::Table) =

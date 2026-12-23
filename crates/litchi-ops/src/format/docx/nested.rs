@@ -72,7 +72,14 @@ impl Docx {
                 let mut edit = WorkEdit::from(editor)?;
                 let raw = edit.insert_table_at(&container, anchor, &table)?;
                 if layout != Default::default() {
-                    edit.seed_table(&container.child(ElementStep::Table(raw)), &layout)?;
+                    let path = container.child(ElementStep::Table(raw));
+                    super::write::apply_layout(
+                        &layout,
+                        node.props(),
+                        false,
+                        Operation::Add,
+                        &mut |u| edit.seed_table(&path, u),
+                    )?;
                 }
                 // `border.*`: the new table's borders.
                 if let Some(borders) = borders {
@@ -100,10 +107,7 @@ impl Docx {
                         .checked_sub(props.grid_before.unwrap_or(0) as usize)
                         .and_then(|n| n.checked_sub(props.grid_after.unwrap_or(0) as usize));
                     if count.is_none_or(|n| n == 0 || cells.is_some_and(|c| c != n)) {
-                        return Err(Error::new(
-                            Code::InvalidValue,
-                            "the cells and skipped columns must fill the table grid",
-                        ));
+                        return Err(super::write::grid_error(node.props()));
                     }
                     cells = count;
                 }

@@ -305,13 +305,6 @@ impl TablePropertyUpdate {
             if expected.invalid_properties().next().is_some() {
                 return Err(unsupported("a direct cell property is invalid"));
             }
-            if expected.vertical_merge == Some(Merge::Continue)
-                || expected.horizontal_merge == Some(Merge::Continue)
-            {
-                return Err(unsupported(
-                    "the cell continues a horizontal or vertical merge",
-                ));
-            }
             if matches!(
                 self.cell_width,
                 Some(Width::Twips(Twips(..0)) | Width::Percent(..0))
@@ -355,6 +348,13 @@ impl TablePropertyUpdate {
             );
             if changes.is_empty() {
                 return Ok(None);
+            }
+            if expected.vertical_merge == Some(Merge::Continue)
+                || expected.horizontal_merge == Some(Merge::Continue)
+            {
+                return Err(unsupported(
+                    "the cell continues a horizontal or vertical merge",
+                ));
             }
             let bytes = splice(
                 xml,

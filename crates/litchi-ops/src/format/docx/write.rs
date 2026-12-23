@@ -40,7 +40,7 @@ macro_rules! both {
 
 mod cell;
 mod table;
-pub(super) use table::check_structure;
+pub(super) use table::{apply_layout, check_structure, grid_error};
 mod find;
 mod paragraph_runs;
 mod wrapped;
@@ -526,7 +526,7 @@ impl Docx {
         let mut assignments = admit_assignments(targets[0].kind, &props)?;
         if matches!(targets[0].kind, TargetKind::Table | TargetKind::Cell) {
             let cell = targets[0].kind == TargetKind::Cell;
-            let layout = table_layout(&assignments, cell)?;
+            let layout = table_layout(&assignments, cell, command_text)?;
             if cell || layout.is_some() {
                 self.owner().check_source()?;
                 let mut work = WorkEdit::from(editor)?;
@@ -537,10 +537,21 @@ impl Docx {
                         ));
                     };
                     if let Some(update) = &layout {
-                        work.seed_table(path, update)?;
+                        if command_text {
+                            apply_layout(update, &props, cell, Operation::Set, &mut |u| {
+                                work.seed_table(path, u)
+                            })?;
+                        } else {
+                            work.seed_table(path, update)?;
+                        }
                     }
                     if cell {
                         work.format_cell(path, &assignments)?;
+                    } else if assignments
+                        .iter()
+                        .any(|a| !matches!(a.setter(), Setter::TableLayout(_)))
+                    {
+                        work.format_structure(target, &assignments)?;
                     }
                 }
                 return O::publish(work, self);
@@ -703,7 +714,7 @@ impl Docx {
             eager.edit_story(super::story::target(&key), |story| -> Result<()> {
                 for ((_, path), _) in group {
                     if matches!(kind, TargetKind::Table | TargetKind::Row | TargetKind::Cell) {
-                        table::format_story(story, path, kind, &assignments)?;
+                        table::format_story(story, path, kind, &assignments, props)?;
                         continue;
                     }
                     for assignment in &assignments {
@@ -996,6 +1007,9 @@ impl WorkEdit {
                     if failure.is_some() {
                         break;
                     }
+                    if matches!(assignment.setter(), Setter::TableLayout(_)) {
+                        continue;
+                    }
                     if let Err(error) = assignment.entry.prepare(
                         Operation::Set,
                         &assignment.value,
@@ -1014,7 +1028,10 @@ impl WorkEdit {
             }),
         };
         // A refused value wins over what the staged change then did.
-        failure.map_or(result, Err)
+        failure.map_or_else(
+            || result.map_err(|error| table::direct_error(error, assignments)),
+            Err,
+        )
     }
 
     /// Apply one admitted assignment to an element reached by its leaf path.
@@ -1739,6 +1756,7 @@ fn apply_story(
 fn table_layout(
     assignments: &[Assignment<'_>],
     cell: bool,
+    command: bool,
 ) -> Result<Option<litchi_docx::properties::TablePropertyUpdate>> {
     if !assignments
         .iter()
@@ -1747,19 +1765,24 @@ fn table_layout(
         return Ok(None);
     }
     let mut update = litchi_docx::properties::TablePropertyUpdate::default();
+    let text = cell && assignments.iter().any(|a| a.setter() == Setter::CellText);
     for assignment in assignments {
         assignment
             .entry
             .prepare(Operation::Set, &assignment.value, |setter, value| {
                 let Setter::TableLayout(key) = setter else {
-                    if cell && setter != Setter::CellText {
-                        return Ok(());
-                    }
-                    return Err(element::refusal(
-                        "set table layout separately from text, style or borders",
-                    ));
+                    return Ok(());
                 };
-                key.apply(&mut update, value)
+                key.apply(&mut update, value)?;
+                if text {
+                    let message = "set cell layout separately from replacement text";
+                    return Err(if command {
+                        Error::new(Code::UnsupportedProperty, message)
+                    } else {
+                        element::refusal(message)
+                    });
+                }
+                Ok(())
             })
             .map_err(|error| property_error(error, &assignment.key))?;
     }
