@@ -812,7 +812,8 @@ impl<'a> Props<'a> {
             PropValues::Object(object, _, file, graphic)
                 if matches!(self.kind, Kind::Shape | Kind::Placeholder)
                     && index >= super::spec::SHAPE_BASE.len()
-                    || self.kind == Kind::Picture && key == "opacity" =>
+                    || self.kind == Kind::Picture
+                        && (key == "opacity" || index >= super::registry::CROP_START) =>
             {
                 let attr = if self.kind == Kind::Picture {
                     litchi_odf_common::drawing::GraphicAttribute::ImageOpacity
@@ -835,6 +836,12 @@ impl<'a> Props<'a> {
                         object,
                     )
                 });
+                if self.kind == Kind::Picture && index >= super::registry::CROP_START {
+                    let raw = style
+                        .as_ref()?
+                        .get(litchi_odf_common::drawing::GraphicAttribute::Clip)?;
+                    return super::crop::read(&raw, index - super::registry::CROP_START);
+                }
                 super::graphic::read(style.as_ref()?, attr)
             },
             PropValues::Object(object, _, file, _)

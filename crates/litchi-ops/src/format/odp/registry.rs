@@ -20,6 +20,7 @@ pub(crate) enum Setter {
     Page(super::slide::Setting),
     Alt,
     Source,
+    Crop(usize),
     Link,
     /// `svg:x`.
     X,
@@ -368,8 +369,10 @@ static SHAPE: Properties<SHAPE_WRITE_COUNT, 0> = {
     }
     compact(entries, [])
 };
-static PICTURE: Properties<{ FRAME_WRITE_COUNT + 3 }, 0> = {
-    let mut entries = write_entries::<{ FRAME_WRITE_COUNT + 3 }>(FRAME_PROPS, GEOMETRY);
+pub(super) const CROP_START: usize = FRAME_WRITE_COUNT + 2;
+const PICTURE_COUNT: usize = CROP_START + super::crop::KEYS.len() + 1;
+static PICTURE: Properties<PICTURE_COUNT, 4> = {
+    let mut entries = write_entries::<PICTURE_COUNT>(FRAME_PROPS, GEOMETRY);
     entries[2].access = Access::Set(Setter::Alt);
     let mut i = 0;
     while i < FRAME_WRITE_COUNT {
@@ -380,8 +383,8 @@ static PICTURE: Properties<{ FRAME_WRITE_COUNT + 3 }, 0> = {
     }
     let mut src = PropSpec::new("src", ValueType::Text);
     src.access.get = false;
-    entries[FRAME_WRITE_COUNT + 2] = Entry::read(src);
-    entries[FRAME_WRITE_COUNT + 2].access = Access::Add(Setter::Source);
+    entries[PICTURE_COUNT - 1] = Entry::read(src);
+    entries[PICTURE_COUNT - 1].access = Access::Add(Setter::Source);
     entries[FRAME_WRITE_COUNT] = Entry::read(PropSpec::new("link", ValueType::Text));
     entries[FRAME_WRITE_COUNT].access = Access::Set(Setter::Link);
     let opacity = &mut entries[FRAME_WRITE_COUNT + 1];
@@ -390,7 +393,34 @@ static PICTURE: Properties<{ FRAME_WRITE_COUNT + 3 }, 0> = {
         litchi_odf_common::drawing::GraphicAttribute::ImageOpacity,
     ));
     opacity.constraint = Constraint::Number { min: 0., max: 1. };
-    compact(entries, [])
+    let mut i = 0;
+    while i < super::crop::KEYS.len() {
+        let mut edge = Entry::read(PropSpec::new(super::crop::KEYS[i], ValueType::Text));
+        edge.access = Access::SetAndAdd(Setter::Crop(i));
+        entries[CROP_START + i] = edge;
+        i += 1;
+    }
+    compact(
+        entries,
+        [
+            Alias {
+                name: "crop.left",
+                entry: CROP_START + 1,
+            },
+            Alias {
+                name: "crop.top",
+                entry: CROP_START + 2,
+            },
+            Alias {
+                name: "crop.right",
+                entry: CROP_START + 3,
+            },
+            Alias {
+                name: "crop.bottom",
+                entry: CROP_START + 4,
+            },
+        ],
+    )
 };
 pub(super) static PICTURE_PROPS: &[PropSpec] = PICTURE.specs.split_at(PICTURE.specs.len() - 1).0;
 pub(crate) const FRAME_WRITE_TABLE: crate::registry::Table<Setter, FRAME_WRITE_COUNT, 0> =

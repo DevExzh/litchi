@@ -107,3 +107,51 @@ fn bad_picture_never_stages_a_frame_or_a_member() {
         assert_eq!(before, file.to_bytes().unwrap());
     }
 }
+
+#[test]
+fn crop_edges_are_source_lengths_and_update_independently() {
+    for file in presentations(FLAT) {
+        let first = file
+            .add(
+                FIRST,
+                picture(PNG).prop(Key::wire("crop"), "1cm,2cm,3cm,4cm"),
+            )
+            .unwrap()
+            .file;
+        assert!(xml(&first).contains("rect(2cm,3cm,4cm,1cm)"));
+        check(&first, PATH, "cropLeft", "1cm");
+        for reverse in [false, true] {
+            let edited = if reverse {
+                first.set(
+                    PATH,
+                    props! {Key::wire("crop.top")=>"5mm",Key::wire("cropLeft")=>"1cm"},
+                )
+            } else {
+                first.set(
+                    PATH,
+                    props! {Key::wire("cropLeft")=>"1cm",Key::wire("crop.top")=>"5mm"},
+                )
+            }
+            .unwrap();
+            check(&edited, PATH, "crop", "1cm,0.5cm,3cm,4cm");
+            let same = edited
+                .set(PATH, props! {Key::wire("cropTop")=>"5mm"})
+                .unwrap();
+            assert_eq!(edited.to_bytes().unwrap(), same.to_bytes().unwrap());
+            let keys = if reverse {
+                ["crop", "crop.top"]
+            } else {
+                ["crop.top", "crop"]
+            };
+            assert!(first.set(PATH,props!{Key::wire(keys[0])=>"1cm,2cm,3cm,4cm",Key::wire(keys[1])=>"1cm,2cm,3cm,4cm"}).is_err());
+        }
+        assert!(
+            first
+                .set(
+                    PATH,
+                    props! {Key::wire("cropBottom")=>"1cm",Key::wire("crop.bottom")=>"2cm"}
+                )
+                .is_err()
+        );
+    }
+}

@@ -127,11 +127,18 @@ pub(super) fn add(
         .page(page)
         .ok_or_else(|| super::unsupported_target("missing ODP slide"))?
         .objects();
+    if !values.graphic.is_empty() {
+        edit.splice_scene(&[Change::SetGraphicProperties {
+            object: litchi_odp::scene::ObjectRef::new(page, objects.len()),
+            properties: values.graphic,
+        }])
+        .map_err(leaf_error)?;
+    }
     let ordinal = objects
         .iter()
         .filter(|object| object_kind(object) == Kind::Picture)
         .count();
     let mut steps = parent.steps().to_vec();
     steps.push(crate::node::PathStep::at("picture", Position::new(ordinal)));
-    Ok((finish(file, edit, 1, limits, true)?, owned_path(&steps)))
+    Ok((finish(file, edit, 1, limits, false)?, owned_path(&steps)))
 }

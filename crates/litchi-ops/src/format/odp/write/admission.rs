@@ -35,6 +35,7 @@ pub(super) fn admit(
     let mut same_style = !matches!(kind, Kind::Cell | Kind::Notes);
     let mut position = false;
     let mut all_scripts = false;
+    let mut crop = super::super::crop::Crop::default();
     let mut seen = 0_u128;
     for (key, value) in props.iter() {
         let key = key.as_str();
@@ -185,6 +186,13 @@ pub(super) fn admit(
                         } else {
                             values.format.align = litchi_odf_common::value::TextAlign::parse(s);
                         }
+                    },
+                    Setter::Crop(index) => {
+                        let Some(Scalar::Text(value)) = value else {
+                            unreachable!("picture crop")
+                        };
+                        values.reads_style = true;
+                        crop.set(index, value)?;
                     },
                     Setter::Source => {
                         let Some(Scalar::Text(src)) = value else {
@@ -357,5 +365,6 @@ pub(super) fn admit(
             values.format.attributes = requested.attributes;
         }
     }
+    crop.apply(target, &mut values.graphic)?;
     Ok(values)
 }
