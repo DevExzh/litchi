@@ -51,17 +51,18 @@ pub(super) fn section_values(
             )
         })?;
         let key = specs[i].name;
-        let bad = || invalid(key, "invalid or repeated RTF section setting");
-        if seen & (1 << i) != 0 {
+        let bad = || invalid(name.as_str(), "invalid or repeated RTF section setting");
+        let repeated = seen & (1 << i) != 0;
+        if repeated && !matches!(i, 15..=17 | 19..=23) {
             return Err(bad());
         }
         seen |= 1 << i;
-        let n = || integer(specs, key, value);
+        let n = || integer(specs, key, value).map_err(|_| bad());
         let count = || u16::try_from(n()?).map_err(|_| bad());
         let setting = match i {
             15 => {
                 let s = value.as_text().ok_or_else(bad)?;
-                if page_number_format(old.page_number_format).eq_ignore_ascii_case(s) {
+                if !repeated && page_number_format(old.page_number_format).eq_ignore_ascii_case(s) {
                     continue;
                 }
                 static FORMATS: [Format; 5] = [
@@ -81,7 +82,8 @@ pub(super) fn section_values(
             },
             16 => {
                 let v = i32::try_from(n()?).map_err(|_| bad())?;
-                if v == old.page_number_start
+                if !repeated
+                    && v == old.page_number_start
                     && old.page_number_restart == Some(litchi_rtf::PageNumberRestart::Restart)
                 {
                     continue;
@@ -101,26 +103,26 @@ pub(super) fn section_values(
                         _ => Err(bad()),
                     })?
                 } else {
-                    token(specs, key, value)? == "rtl"
+                    token(specs, key, value).map_err(|_| bad())? == "rtl"
                 };
                 let d = if rtl {
                     TextDirection::RightToLeft
                 } else {
                     TextDirection::LeftToRight
                 };
-                if old.direction == Some(d) {
+                if !repeated && old.direction == Some(d) {
                     continue;
                 }
                 SectionValue::Direction(d)
             },
             19 => {
-                let r = match token(specs, key, value)? {
+                let r = match token(specs, key, value).map_err(|_| bad())? {
                     "restartSection" => Restart::Section,
                     "restartPage" => Restart::Page,
                     _ => Restart::Continuous,
                 };
                 line_restart = Some(name.as_str());
-                if old.line_numbering.restart == Some(r) {
+                if !repeated && old.line_numbering.restart == Some(r) {
                     continue;
                 }
                 SectionValue::LineRestart(r)
@@ -130,7 +132,7 @@ pub(super) fn section_values(
                 if v == 0 {
                     return Err(bad());
                 }
-                if old.line_numbering.increment == Some(v) {
+                if !repeated && old.line_numbering.increment == Some(v) {
                     continue;
                 }
                 SectionValue::LineCount(v)
@@ -140,21 +142,21 @@ pub(super) fn section_values(
                 if !(0..=31_680).contains(&v) {
                     return Err(bad());
                 }
-                if old.line_numbering.distance == Some(v) {
+                if !repeated && old.line_numbering.distance == Some(v) {
                     continue;
                 }
                 SectionValue::LineDistance(v)
             },
             22 => {
                 let v = count()?;
-                if old.paper_source.first == Some(v) {
+                if !repeated && old.paper_source.first == Some(v) {
                     continue;
                 }
                 SectionValue::FirstTray(v)
             },
             23 => {
                 let v = count()?;
-                if old.paper_source.other == Some(v) {
+                if !repeated && old.paper_source.other == Some(v) {
                     continue;
                 }
                 SectionValue::OtherTray(v)
@@ -195,6 +197,12 @@ pub(super) fn section_values(
                 return Err(invalid(key, "the RTF section property is not writable"));
             },
         };
+        if repeated {
+            return Err(unsupported(
+                name.as_str(),
+                "conflicting RTF section assignments",
+            ));
+        }
         setting
             .check_inheritance(package, index)
             .map_err(|reason| unsupported(name.as_str(), reason))?;

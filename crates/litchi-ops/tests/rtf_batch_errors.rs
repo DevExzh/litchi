@@ -279,3 +279,42 @@ fn invalid_values_are_never_skipped_as_unsupported() {
         assert_eq!(best.file().to_bytes().unwrap(), input);
     }
 }
+
+#[test]
+fn conflicting_aliases_skip_the_later_spelling() {
+    let input = br"{\rtf1\ansi\sectd\pard A{\pict\pngblip 00}B{\pict\pngblip 00}\par\sect\sectd\pard C\par}";
+    for (path, a, b, value, other, kept, extra) in [
+        (
+            "/body/p[1]/picture[2]",
+            "width",
+            "W",
+            "2in",
+            "1in",
+            "alt",
+            "ok",
+        ),
+        (
+            "/section[2]",
+            "pageStart",
+            "PageNumStart",
+            "7",
+            "1",
+            "pageWidth",
+            "9in",
+        ),
+    ] {
+        for (first, last) in [(a, b), (b, a)] {
+            warned(
+                input,
+                path,
+                litchi_ops::wire_props! {first=>value,last=>other,kept=>extra}
+                    .into_iter()
+                    .collect(),
+                &[last],
+                litchi_ops::wire_props! {first=>value,kept=>extra}
+                    .into_iter()
+                    .collect(),
+            );
+        }
+    }
+}

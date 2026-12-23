@@ -109,15 +109,9 @@ fn parse(props: &Props<'_>, limit: usize) -> Result<PicturePatch> {
             )
         })?;
         let bad = || invalid().with_property_wire(key.as_str().to_owned());
-        let mask = 1 << index;
-        if seen & mask != 0 {
-            return Err(bad());
-        }
-        seen |= mask;
-        if index == 9 {
-            src = Some(value.as_text().ok_or_else(invalid)?);
-            continue;
-        }
+        // The compound spelling assigns all four edges. Check conflicts
+        // after parsing, so malformed values remain invalid in warning mode.
+        let mask = if index == 4 { 0b1111 << 5 } else { 1 << index };
         let mut scratch = CoerceScratch::new();
         let scalar = value
             .coerce(PICTURE_PROPS[index].ty, &mut scratch)
@@ -152,20 +146,24 @@ fn parse(props: &Props<'_>, limit: usize) -> Result<PicturePatch> {
             (5..=8, Some(Scalar::Text(s))) => {
                 patch.crop[index - 5] = Some(percentage(s, false).ok_or_else(bad)?)
             },
+            (9, _) => src = Some((key, value.as_text().ok_or_else(bad)?)),
             _ => return Err(bad()),
         }
-        if seen & (1 << 4) != 0 && seen & (0b1111 << 5) != 0 {
+        if seen & mask != 0 {
             return Err(unsupported(
                 key.as_str(),
-                "set either crop or individual crop edges",
+                "conflicting RTF picture assignments",
             ));
         }
+        seen |= mask;
     }
     if seen == 0 {
         return Err(invalid());
     }
-    if let Some(src) = src {
-        patch.data = Some(read_source(src, limit).map_err(|e| e.with_property_wire("src"))?);
+    if let Some((key, src)) = src {
+        patch.data = Some(
+            read_source(src, limit).map_err(|e| e.with_property_wire(key.as_str().to_owned()))?,
+        );
     }
     Ok(patch)
 }
