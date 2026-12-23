@@ -51,3 +51,21 @@ fn shared_rulers_and_invalid_tab_stops_are_not_written() {
         assert_eq!(error.property_wire(), Some("TaBs"));
     }
 }
+
+#[test]
+fn slide_text_uses_the_legacy_master_fonts_and_native_ruler() {
+    let deck = open(super::PREFS);
+    let theme = props(&deck, "/theme");
+    let root = props(&deck, "/");
+    assert_eq!(theme["headingFont"], "Times New Roman");
+    assert_eq!(theme["bodyFont.ea"], "Lucida Sans Unicode");
+    assert_eq!(root["theme.font.major.latin"], theme["headingFont"]);
+    assert_eq!(root["theme.font.minor.eastAsia"], theme["bodyFont.ea"]);
+    let first = "/slide[1]/shape[1]/paragraph[1]";
+    let tabs = &props(&deck, first)["tabs"];
+    assert_eq!(
+        tabs,
+        "1140, 2280, 3420, 4560, 5700, 6840, 7980, 9120, 10260, 11400, 12540"
+    );
+    same(&deck, first, &[&format!("tabs={tabs}")]);
+}

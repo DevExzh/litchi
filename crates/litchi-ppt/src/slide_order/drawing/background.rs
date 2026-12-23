@@ -574,7 +574,7 @@ impl BackgroundEdit {
         }
         let same = current.paint.as_ref() == Some(&paint)
             && !DrawingDefaults::default().stale_shade_colors(local);
-        let opacity = self.opacity.or_else(|| {
+        let opacity = self.opacity.or({
             if same || matches!(self.paint, None | Some(DrawingChange::KeepImage)) {
                 current.opacity
             } else {
