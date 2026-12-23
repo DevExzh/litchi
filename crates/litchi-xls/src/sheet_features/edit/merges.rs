@@ -34,6 +34,18 @@ impl From<crate::merged_cells::MergedCellRange> for Area {
     }
 }
 
+/// The rectangle as one integer, to look it up.
+fn packed(area: &Area) -> u64 {
+    [
+        area.first_row,
+        area.last_row,
+        area.first_column,
+        area.last_column,
+    ]
+    .iter()
+    .fold(0, |bits, &edge| bits << 16 | u64::from(edge))
+}
+
 /// Worksheet merge geometry in record order, indexed by column.
 /// Even a full-height merge needs only one interval per column.
 #[derive(Debug, Default)]
@@ -50,10 +62,15 @@ impl MergeIndex {
     /// Returns a refusal for an invalid rectangle or intersecting ranges.
     pub fn new(ranges: Vec<Area>) -> Result<Self> {
         let mut columns: Vec<Vec<u32>> = Vec::new();
-        let mut order: Vec<_> = (0..ranges.len()).collect();
-        order.sort_unstable_by_key(|&i| ranges[i].first_row);
+        // The row above the position, so that the order is plain integers.
+        let mut order: Vec<u64> = (0u64..)
+            .zip(&ranges)
+            .map(|(i, r)| u64::from(r.first_row) << 32 | i)
+            .collect();
+        order.sort_unstable();
         for i in order {
-            let r = ranges[i];
+            let i = i as u32;
+            let r = ranges[i as usize];
             if r.last_column > 255
                 || r.first_column > r.last_column
                 || r.first_row > r.last_row
@@ -75,7 +92,7 @@ impl MergeIndex {
                     return Err(invalid("merged ranges cannot overlap"));
                 }
                 // Non-overlapping rectangles cannot outnumber the cells of a BIFF8 sheet.
-                column.push(i as u32);
+                column.push(i);
             }
         }
         Ok(Self { ranges, columns })
@@ -204,8 +221,12 @@ impl Edit {
         let old = ranges.len();
         match change {
             MergeChange::Add(add) => {
-                let mut seen: HashSet<_> = ranges.iter().copied().collect();
-                ranges.extend(add.iter().copied().filter(|r| seen.insert(*r)));
+                let mut seen: HashSet<u64> = ranges.iter().map(packed).collect();
+                for area in add {
+                    if seen.insert(packed(area)) {
+                        ranges.push(*area);
+                    }
+                }
                 if ranges.len() != old {
                     let mut index = MergeIndex::new(ranges)?;
                     for column in &mut index.columns {
@@ -239,28 +260,29 @@ impl Edit {
                     ranges = index.ranges;
                 }
             },
-            MergeChange::Anchor(row, col) => {
-                ranges.retain(|a| (a.first_row, a.first_column) != (row, col))
-            },
-            MergeChange::Remove([rect]) => {
-                if ranges.iter().any(|a| a.overlaps(*rect) && a != rect) {
+            MergeChange::Anchor(..) | MergeChange::Remove(_) | MergeChange::Sweep(_) => {
+                let exact = match change {
+                    MergeChange::Remove(exact) => exact,
+                    _ => &[],
+                };
+                let mut pending: HashSet<u64> = exact.iter().map(packed).collect();
+                ranges.retain(|a| match change {
+                    MergeChange::Anchor(row, col) => (a.first_row, a.first_column) != (row, col),
+                    MergeChange::Sweep(rect) => {
+                        a.first_row < rect.first_row
+                            || a.first_column < rect.first_column
+                            || a.last_row > rect.last_row
+                            || a.last_column > rect.last_column
+                    },
+                    _ => !pending.remove(&packed(a)),
+                });
+                // One rectangle without any merge is already unmerged.
+                if !pending.is_empty()
+                    && (exact.len() > 1 || ranges.iter().any(|a| a.overlaps(exact[0])))
+                {
                     return Err(invalid("unmerge requires the exact merged range"));
                 }
-                ranges.retain(|a| a != rect);
             },
-            MergeChange::Remove(exact) => {
-                let mut pending: HashSet<_> = exact.iter().copied().collect();
-                ranges.retain(|r| !pending.remove(r));
-                if !pending.is_empty() {
-                    return Err(invalid("unmerge requires exact merged ranges"));
-                }
-            },
-            MergeChange::Sweep(rect) => ranges.retain(|a| {
-                a.first_row < rect.first_row
-                    || a.first_column < rect.first_column
-                    || a.last_row > rect.last_row
-                    || a.last_column > rect.last_column
-            }),
         }
         if old != ranges.len() {
             let mut replacement = Vec::new();

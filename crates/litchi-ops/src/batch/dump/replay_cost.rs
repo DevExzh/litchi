@@ -83,20 +83,22 @@ pub(super) fn snapshot_bytes(items: &[BatchItem<'_>], source: usize) -> usize {
     let both_copies = |size: usize| (2.0 * ratio * size as f64) as usize;
     let mut size = EMPTY_BOOK;
     let mut charge = 0_usize;
-    let mut items = items.iter().peekable();
-    while let Some(item) = items.next() {
-        let run = kind(item);
-        let mut patch = CHANGE + TEXT_COPIES * content(item).0;
-        size += added(item);
-        while let Some(next) = items.next_if(|next| run != Kind::Single && kind(next) == run) {
-            let bytes = CHANGE + TEXT_COPIES * content(next).0;
-            if run == Kind::Value && patch + bytes > RUN {
-                charge = charge.saturating_add(both_copies(size) + patch);
-                patch = 0;
-            }
-            size += added(next);
-            patch += bytes;
+    let mut patch = 0;
+    let mut run = Kind::Single;
+    for item in items {
+        let next = kind(item);
+        let bytes = CHANGE + TEXT_COPIES * content(item).0;
+        let joins =
+            next == run && run != Kind::Single && !(run == Kind::Value && patch + bytes > RUN);
+        if !joins && patch > 0 {
+            charge = charge.saturating_add(both_copies(size) + patch);
+            patch = 0;
         }
+        run = next;
+        size += added(item);
+        patch += bytes;
+    }
+    if patch > 0 {
         charge = charge.saturating_add(both_copies(size) + patch);
     }
     charge
