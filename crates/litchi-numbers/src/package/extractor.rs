@@ -29,6 +29,7 @@ use super::{Index, Resolved};
 use crate::MAX_TEXT_BYTES;
 use crate::cell::FiniteF64;
 use crate::cell::Value as CellValue;
+use litchi_iwa_codecs::text::comment_storage as comment_storage_codec;
 use litchi_iwa_common::comment::{AuthorId, Comment, StorageId, Uuid};
 use litchi_iwa_common::formula::FiniteF64 as CommonFiniteF64;
 use litchi_iwa_common::formula::FormulaCachedValue;
@@ -40,7 +41,6 @@ use litchi_iwa_common::wire::{WireDescent, preflight_wire_tree};
 use litchi_iwa_common::{LimitKind, WireLimits};
 #[cfg(test)]
 use litchi_iwa_protos::Message as _;
-use litchi_iwa_protos::comment_storage_codec;
 use litchi_iwa_protos::group_node_category_codec::{self, CategoryValueView, GroupNodeView};
 use litchi_iwa_protos::table_info_codec;
 #[cfg(test)]

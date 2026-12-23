@@ -34,6 +34,8 @@ use crate::capabilities::{Capabilities, Support};
 use crate::node::{Node, Value, ViewOptions};
 use crate::{Code, Error, File, PropValue, Props, Result};
 
+#[cfg(feature = "xls")]
+mod replay_cost;
 mod sheet;
 
 /// A document as OfficeCLI v2 batch items.
@@ -317,6 +319,8 @@ struct Out {
     xlsb_styles: xlsb::Styles,
     #[cfg(any(feature = "ods", feature = "xls"))]
     omitted_cell_styles: bool,
+    #[cfg(feature = "xls")]
+    prefixes: sheet::Prefixes,
     format: FileFormat,
     capabilities: Capabilities,
     /// The registry's writable properties per element kind, looked up once
@@ -358,6 +362,8 @@ impl Out {
             xlsb_styles: xlsb::Styles::default(),
             #[cfg(any(feature = "ods", feature = "xls"))]
             omitted_cell_styles: false,
+            #[cfg(feature = "xls")]
+            prefixes: sheet::Prefixes::default(),
             capabilities: Capabilities::of(format),
             writable: Vec::new(),
             #[cfg(feature = "doc")]
@@ -1621,7 +1627,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         #[cfg(feature = "xlsx")]
         bars.collect(&child, sheets);
         #[cfg(feature = "xls")]
-        if separate {
+        if let Some(node) = child.as_xls() {
+            layout.after_cells(out, node, sheets);
             let path = format!("/sheet[{sheets}]");
             let mut props = Props::new();
             for (key, value) in out.props(
@@ -1647,6 +1654,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             }
         }
     }
+    #[cfg(feature = "xls")]
+    layout.after_sheets(out);
     if format == FileFormat::Xlsx {
         for link in file.query("hyperlink")? {
             let link = link?;
@@ -1710,7 +1719,11 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         for (path, settings) in sheet_settings {
             out.set(&path, settings);
         }
-        layout.finish(out);
+        let source = match file {
+            File::Xls(book) => book.retained_source_len(),
+            _ => 0,
+        };
+        layout.finish(out, source);
     }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.
@@ -1996,7 +2009,7 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
                 "FALSE" | "false" | "0" => PropValue::Bool(false),
                 _ => PropValue::from(text.clone()),
             },
-            _ => PropValue::from(text.clone()),
+            _ => PropValue::from(text),
         };
         content.push(crate::Key::wire("value"), value);
     }
@@ -2007,6 +2020,14 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
             content.push(crate::Key::wire("value"), PropValue::Null);
         }
         out.set(&path, content);
+        #[cfg(feature = "xls")]
+        if props.len() == 1
+            && props.get(crate::Key::wire("quotePrefix")).is_some()
+            && let Some((col, row)) = cell.as_xls().and_then(|node| node.cell())
+        {
+            out.prefixes.record(col, row);
+            return Ok(());
+        }
         out.set(&path, props);
     } else {
         #[cfg(feature = "xlsb")]

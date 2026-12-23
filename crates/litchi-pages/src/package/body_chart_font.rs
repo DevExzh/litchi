@@ -55,7 +55,7 @@ pub enum LimitKind {
     /// Shared wire resource.
     Wire(litchi_iwa_common::LimitKind),
     /// Generated chart-style codec resource.
-    Codec(litchi_iwa_protos::chart_style_codec::LimitKind),
+    Codec(litchi_iwa_codecs::chart::style::LimitKind),
     /// Package-metadata registry rewrite resource.
     Registry(litchi_iwa_protos::package_metadata_codec::RewriteLimit),
 }
@@ -307,7 +307,7 @@ fn map_engine_error(error: engine::Error) -> Error {
                 _ => Error::InvalidSource,
             },
             style_graph::Error::Codec(error) => match error {
-                litchi_iwa_protos::chart_style_codec::Error::Limit {
+                litchi_iwa_codecs::chart::style::Error::Limit {
                     kind,
                     observed,
                     maximum,
@@ -316,7 +316,7 @@ fn map_engine_error(error: engine::Error) -> Error {
                     observed: observed as u64,
                     maximum: maximum as u64,
                 },
-                litchi_iwa_protos::chart_style_codec::Error::Allocation { bytes } => {
+                litchi_iwa_codecs::chart::style::Error::Allocation { bytes } => {
                     Error::Allocation { amount: bytes }
                 },
                 _ => Error::InvalidSource,
@@ -337,7 +337,7 @@ fn map_engine_error(error: engine::Error) -> Error {
             _ => Error::InvalidSource,
         },
         engine::Error::Codec(error) => match error {
-            litchi_iwa_protos::chart_style_codec::Error::Limit {
+            litchi_iwa_codecs::chart::style::Error::Limit {
                 kind,
                 observed,
                 maximum,
@@ -346,7 +346,7 @@ fn map_engine_error(error: engine::Error) -> Error {
                 observed: observed as u64,
                 maximum: maximum as u64,
             },
-            litchi_iwa_protos::chart_style_codec::Error::Allocation { bytes } => {
+            litchi_iwa_codecs::chart::style::Error::Allocation { bytes } => {
                 Error::Allocation { amount: bytes }
             },
             _ => Error::InvalidSource,
@@ -438,17 +438,17 @@ fn engine_limits(package: &Package, budget: &ArrangementBudget) -> Result<engine
         .residual_input_bytes()
         .map_err(map_arrangement_error)?
         .min(package_bytes)
-        .min(litchi_iwa_protos::chart_style_codec::Limits::DEFAULT.max_bytes())
+        .min(litchi_iwa_codecs::chart::style::Limits::DEFAULT.max_bytes())
         .max(1);
     let output = budget
         .residual_output_bytes()
         .map_err(map_arrangement_error)?
         .min(package_bytes)
-        .min(litchi_iwa_protos::chart_style_codec::Limits::DEFAULT.max_bytes())
+        .min(litchi_iwa_codecs::chart::style::Limits::DEFAULT.max_bytes())
         .max(1);
     let fields = wire
         .max_fields()
-        .min(litchi_iwa_protos::chart_style_codec::Limits::DEFAULT.max_fields())
+        .min(litchi_iwa_codecs::chart::style::Limits::DEFAULT.max_fields())
         .max(1);
     let work = budget
         .residual_work_bytes()
@@ -475,7 +475,7 @@ fn engine_limits(package: &Package, budget: &ArrangementBudget) -> Result<engine
         output,
         u32::try_from(wire.max_nesting()).map_err(|_| Error::InvalidSource)?,
         work,
-        package_bytes.min(litchi_iwa_protos::chart_style_codec::Limits::DEFAULT.max_bytes()),
+        package_bytes.min(litchi_iwa_codecs::chart::style::Limits::DEFAULT.max_bytes()),
         allocations,
         retained,
         scratch,

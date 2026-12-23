@@ -130,12 +130,30 @@ characters twice and adds two characters of padding, up to 255. Set
 `autofit` to `false` to keep the width and clear the best-fit marker.
 Choose either a fixed `width` or `autofit=true` in one edit.
 
+Set `numberformat` on a column to change its default Excel format code.
+Existing cells keep their individual formats.
+
+## XLS merged cells
+
+Set `merge` to `true` on a range such as `/Sheet1/A1:C2`. The top-left
+cell holds the value. Other cells may keep their formatting, but a value
+or formula there prevents the merge. You can also supply a comma-separated
+list such as `A1:C2,E1:F1` on a cell or sheet. Merges cannot overlap
+each other, a table, or the range of an array formula, shared formula or
+data table.
+
+Read `merge` on a cell for its merged address, or on a range to check
+for an exact match. The top-left cell reports `mergeAnchor=true`.
+Set `merge` to `false` on that cell or the exact range to unmerge it.
+Use `sweep` on a larger range to remove every merge wholly inside it.
+
 ## XLS cell formats and dates
 
 Write the cell value or formula first. A separate `set` on a stored BIFF8
 cell or a range of stored cells can combine `font.name`, `font.size`,
 `font.color`, `font.bold`, `font.italic`, `strike`, `underline` and
 `numberformat` with alignment, fill, border and protection settings.
+Set `quotePrefix` to `true` to mark prefixed text without changing the stored value.
 Include the top-left cell when formatting a merged region.
 Use `null` to clear an underline or restore the General number format.
 
@@ -157,6 +175,13 @@ number formats unless the workbook supplies its own code for that ID.
 When a font name or format code cannot be written, or a color is outside
 the standard palette, the dump omits that property and records a warning
 in `Dump::warnings`.
+
+A dump groups standalone quote prefixes into one range per column. If
+those cells form separate runs within a column, the dump keeps the cell
+values, skips those prefixes and reports a warning. Column formats, quote
+prefixes and merges are also left out, with a warning per sheet, when they
+would take the replay beyond the batch item limit or, in a workbook with
+much text, the default history limit.
 
 Set `workbook.date1904` on `/` to switch the date system in a workbook
 with a stored date setting. Serial numbers stay the same, so displayed

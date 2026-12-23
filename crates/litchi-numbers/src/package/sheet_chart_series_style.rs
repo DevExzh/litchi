@@ -11,9 +11,9 @@
 //! use (the host's `ensure_exclusive`). Nothing is allocated and the package
 //! metadata does not change.
 
+use litchi_iwa_codecs::chart::style::{self as codec, Archive, Limits};
 use litchi_iwa_common::chart::kind::Kind as ChartKind;
 use litchi_iwa_core::RawMessage;
-use litchi_iwa_protos::chart_style_codec::{self as codec, Archive, Limits};
 use litchi_iwa_style::series::style as engine;
 use litchi_iwa_style::series::{Refusal as EngineRefusal, SymbolError};
 

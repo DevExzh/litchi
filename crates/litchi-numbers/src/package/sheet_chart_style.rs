@@ -1,6 +1,6 @@
 //! Implementation of the public [`crate::sheet::chart::style`] transaction:
 //! chart-level inspector properties of one sheet chart on the shared chart
-//! style engine (`litchi_iwa_protos::chart_style_codec`).
+//! style engine (`litchi_iwa_codecs::chart::style`).
 //!
 //! The chart's style objects are found through the codec's reference
 //! projection of the chart drawable; each change maps a common value
@@ -12,11 +12,11 @@
 
 use std::fmt;
 
+use litchi_iwa_codecs::chart::style::{self as codec, Archive, Limits};
 use litchi_iwa_common::chart::kind::Kind as ChartKind;
 use litchi_iwa_common::chart::legend;
 use litchi_iwa_common::shape::shadow::Shadow as StoredShadow;
 use litchi_iwa_core::RawMessage;
-use litchi_iwa_protos::chart_style_codec::{self as codec, Archive, Limits};
 use litchi_iwa_style::chart_style::chart as engine;
 use litchi_iwa_style::series::style as series_style;
 use litchi_iwa_style::series::{Refusal as EngineRefusal, SymbolError};

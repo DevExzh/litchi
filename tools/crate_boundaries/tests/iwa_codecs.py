@@ -85,6 +85,32 @@ class IwaCodecBoundaryTests(unittest.TestCase):
                             if prefix + "protos" in rule:
                                 self.assertIn(prefix + "codecs", rule)
 
+    def test_all_views_from_each_role_are_reviewed(self):
+        roles = (
+            "src/lib.rs structural\n"
+            "src/one.rs lazy buffa_a_generated buffa_b_generated\n"
+            "src/two.rs bounded buffa_b_generated\n"
+        )
+        self.assertEqual(common.iwa_codec_views(roles), {"buffa_a_generated", "buffa_b_generated"})
+
+    def test_split_codec_checks_include_children_and_keep_oracles_gated(self):
+        codec = self.root / "codec.rs"
+        codec.write_text("mod read;\n#[cfg(test)]\nmod tests;\n", encoding="utf-8")
+        children = self.root / "codec"
+        children.mkdir()
+        (children / "read.rs").write_text("fn read_payload() {}", encoding="utf-8")
+        (children / "tests.rs").write_text("fn oracle() {}", encoding="utf-8")
+        source = common.iwa_codec_source(codec)
+        self.assertIn("fn oracle()", source)
+        production = common._mask_rust_cfg_test_items(source)
+        self.assertIn("fn read_payload()", production)
+        self.assertNotIn("fn oracle()", production)
+
+    def test_comment_reply_coverage_survives_line_comments_in_sibling_tests(self):
+        self.assertEqual(
+            numbers.audit_numbers_table_cell_comment_reply_codec_rewrite_source_topology(), []
+        )
+
     def test_only_schema_and_codec_crates_can_import_generated_views(self):
         view = min(common.IWA_CODEC_EXPOSED_VIEWS)
         statement = f"use litchi_iwa_protos::{view} as projection;\n"
