@@ -251,7 +251,9 @@ percentage from 1 to 600. Set `em` to `dot`, `comma`, `circle`, `underDot`
 or `none` for East Asian emphasis marks.
 
 For a coloured wavy underline, set `underline` to `wave` and `underline.color`
-to `#0055CC`. The run border `bdr` takes values such as `single;8;336699;0`.
+to `#0055CC`. When a style supplies the underline, setting only
+`underline.color` keeps the inherited pattern in DOC and selects a single
+underline in DOCX. The run border `bdr` takes values such as `single;8;336699;0`.
 For patterned shading, use `shading` with a pattern, background and foreground
 such as `pct25;FFFFFF;112233`. Changing `fill` preserves the pattern.
 
