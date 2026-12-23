@@ -1,6 +1,7 @@
 //! Slide settings on shared and private drawing-page styles.
 #![cfg(feature = "odp")]
 
+#[path = "odp_slide/links.rs"]
 mod links;
 
 use litchi_odf_common::flat::{Limits, Parts};
@@ -10,6 +11,7 @@ const FIRST: &str = "/slide[1]";
 const SECOND: &str = "/slide[2]";
 const FLAT: &str = r##"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
  xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+ xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
  xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
  xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
  xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"

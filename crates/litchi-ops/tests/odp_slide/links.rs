@@ -43,12 +43,12 @@ fn listener_binds_its_event_name_for_both_link_surfaces() {
 
 #[test]
 fn removing_both_click_targets_keeps_independent_object_edits() {
-    let listener = r#"<office:event-listeners><p:event-listener script:event-name="dom:click" p:action="show" xlink:href="https://old/"/></office:event-listeners>"#;
+    let listener = r#"<office:event-listeners><p:event-listener script:event-name="dom:click" xmlns:dom="http://www.w3.org/2001/xml-events" p:action="show" xlink:type="simple" xlink:show="embed" xlink:actuate="onRequest" xlink:href="https://old/"/></office:event-listeners>"#;
     for content in ["", listener] {
         let source = FLAT
             .replace(
                 r#"<d:frame p:class="title">"#,
-                r#"<d:a xlink:href="https://old/"> <d:frame>"#,
+                r#"<d:a xlink:type="simple" xlink:href="https://old/"> <d:frame>"#,
             )
             .replace(
                 "</d:text-box></d:frame>\n",
