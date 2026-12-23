@@ -1,4 +1,5 @@
 mod bitmap;
+pub use bitmap::validate_bitmap;
 
 use std::{
     borrow::Cow,

@@ -27,6 +27,6 @@ pub mod wmf;
 pub use codec::{
     ConversionDiagnostic, ConversionReport, ConvertedFormat, ConvertedImage, InputFormat, Limits,
     Options, OutputFormat, convert, convert_metafile, decode_data, to_jpeg, to_png, to_svg,
-    to_webp, wmf_with_header,
+    to_webp, validate_bitmap, wmf_with_header,
 };
 pub use file::Convert;

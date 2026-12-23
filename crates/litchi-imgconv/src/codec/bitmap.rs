@@ -31,3 +31,14 @@ pub(super) fn decode(bytes: &[u8], limits: &Limits) -> Result<DynamicImage> {
         .map_err(|error| parse(format!("failed to decode bitmap: {error}")))?;
     Ok(image)
 }
+
+/// Check that a compressed bitmap can be decoded within the given resource limits.
+///
+/// # Errors
+/// Returns an error for unrecognised, oversized or undecodable data.
+pub fn validate_bitmap(bytes: &[u8], limits: Limits) -> Result<()> {
+    if bytes.len() > limits.max_encoded_bytes {
+        return Err(parse("encoded bitmap exceeds the size limit"));
+    }
+    decode(bytes, &limits).map(drop)
+}
