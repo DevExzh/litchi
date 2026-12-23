@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- ODS and FODS users can group and collapse rows and columns, repeat print titles, and set a worksheet's auto-filter range.
 - PPTX users can set slide, layout and master backgrounds, advance slides by time or click, and apply table borders around merged cells.
 - XLS users can edit workbook calculation settings, the active tab, object visibility, passwordless structure and window locks, and company and manager metadata.
 - XLSB users can replace embedded pictures in place, move pictures while keeping their sub-cell offsets, and set rows and columns to repeat on every printed page.
