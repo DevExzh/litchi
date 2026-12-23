@@ -857,6 +857,9 @@ fn apply_comment(
                     CommentSetter::Author => annotation.set_creator(text),
                     CommentSetter::Date => annotation.set_date(text),
                     CommentSetter::Text => {
+                        if text.is_some_and(|value| value == annotation.text()) {
+                            return Ok(());
+                        }
                         annotation.clear_body();
                         for line in text.unwrap_or_default().split('\n') {
                             annotation.push_paragraph(line);
