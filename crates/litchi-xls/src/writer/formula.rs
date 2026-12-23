@@ -639,7 +639,7 @@ impl FormulaTokenizer {
                         output.push(Ptg::Func(func_idx, argc));
                     } else if expect_operand {
                         return Err(Error::InvalidFormula("Empty parentheses".into()));
-                    } else if numbers.close_group() {
+                    } else if numbers.close_group(&output.pending) {
                         output.push(Ptg::Paren);
                     }
                     expect_operand = false;
