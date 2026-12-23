@@ -12,7 +12,7 @@ impl SourceWorksheet {
     pub fn has_tables(&self) -> Result<bool> {
         self.owner.execution_check()?;
         let sheet = self.owner.package.part(&self.data.part_uri)?;
-        self.finish_result(Ok(crate::workbook::worksheet::has_tables(sheet.rels())))
+        Ok(crate::workbook::worksheet::has_tables(sheet.rels()))
     }
 
     /// Every table owned by this worksheet, in the order
