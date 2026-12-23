@@ -1,6 +1,9 @@
 //! Physical ownership checks for run and paragraph formatting, and copy-on-write PAPX pages.
 
+mod character;
 mod direct;
+
+pub(super) use character::ordered;
 
 use super::{
     PLCFBTE_PAPX, Result, RevisionEditor, SectionBounds, align512, append_table_block,
@@ -66,12 +69,13 @@ impl RevisionEditor {
             && end <= self.main_ccp
             && super::containing_piece(&self.pieces, start).is_some_and(|piece| end <= piece.end)
             && !self.crosses_section(start, end)
-            && self.has_uniform_character_format(start, end)?
+            && self.same_run_properties(start, end)?
             && !self.has_special_character_format(start, end)?)
     }
 
     pub(crate) fn can_format_run(&self, start: u32, end: u32) -> Result<bool> {
-        self.can_format_story_run(start, end, self.main_ccp)
+        Ok(self.can_format_story_run(start, end, self.main_ccp)?
+            && self.same_run_properties(start, end)?)
     }
 
     pub(crate) fn can_format_story_run(&self, start: u32, end: u32, limit: u32) -> Result<bool> {
@@ -106,8 +110,9 @@ impl RevisionEditor {
         if self.section_bounds == SectionBounds::Unchecked {
             super::properties::validate_section_streams(&self.word, &self.table)?;
         }
-        Ok(self.has_uniform_character_format(start, end)?
-            && !self.has_special_character_format(start, end)?)
+        // A note or cell uses an exact snapshot for undo. The CHPX splice
+        // transforms each stored group separately, even for a single reader run.
+        Ok(!self.has_special_character_format(start, end)?)
     }
 
     /// A PAPX boundary inside a piece is interpreted as a paragraph end

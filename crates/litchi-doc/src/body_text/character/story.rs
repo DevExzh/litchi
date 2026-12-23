@@ -72,7 +72,7 @@ impl Edit {
         }
         self.ensure_operation_capacity()?;
         self.editor
-            .stage_character_sprms(start, end, ops, &fragment)
+            .stage_character_sprms(start, end, ops, &fragment, true)
             .map_err(character_edit_error)?;
         self.auxiliary_changed = true;
         self.auxiliary_operations += 1;

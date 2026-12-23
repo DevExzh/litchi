@@ -267,6 +267,39 @@ impl CharacterValueProperty {
         }
     }
 
+    /// Whether a single undo fragment can restore this direct property on
+    /// both runs. Equal displayed values can mix inherited and direct settings.
+    #[must_use]
+    pub fn same_direct(self, doc: &crate::Document, left: &crate::Run, right: &crate::Run) -> bool {
+        let opcodes = self.opcodes();
+        fn select<'a>(
+            group: crate::sprm::Grpprl<'a>,
+            opcodes: &'static [u16],
+        ) -> impl Iterator<Item = (u16, &'a [u8])> {
+            group
+                .iter()
+                .filter(move |r| opcodes.contains(&r.opcode))
+                .map(|r| (r.opcode, r.operand_bytes()))
+        }
+        let mut previous = None;
+        for (_, bytes) in doc
+            .character_groups(left)
+            .chain(doc.character_groups(right))
+        {
+            let Ok(group) = crate::sprm::Grpprl::parse(bytes) else {
+                return false;
+            };
+            if let Some(first) = previous {
+                if !select(first, opcodes).eq(select(group, opcodes)) {
+                    return false;
+                }
+            } else {
+                previous = Some(group);
+            }
+        }
+        true
+    }
+
     /// Every direct SPRM opcode the property owns.
     pub(super) const fn opcodes(self) -> &'static [u16] {
         match self {
@@ -685,6 +718,7 @@ impl Edit {
                 span.end_cp,
                 property.opcodes(),
                 &fragment,
+                false,
             )
         } else {
             self.editor.set_character_sprms(
