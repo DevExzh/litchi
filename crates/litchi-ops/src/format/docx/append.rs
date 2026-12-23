@@ -154,16 +154,20 @@ impl Run {
                 }
                 direct = indexed.is_none();
             }
+            // Grouped content is checked against the default package limits.
+            if direct && self.base.ooxml_read_limits() != litchi_opc::SourceLimits::default() {
+                return Ok(None);
+            }
             let result = match (item, &mut self.edit) {
                 _ if indexed.is_some() => indexed.transpose(),
                 (Item::Plain(paragraph) | Item::Formatted(paragraph), Native::Eager(edit)) => {
-                    edit.push(paragraph).map(Some)
+                    edit.try_push(paragraph)
                 },
                 (Item::Plain(paragraph) | Item::Formatted(paragraph), Native::Source(edit)) => {
-                    edit.push(paragraph).map(Some)
+                    edit.try_push(paragraph)
                 },
-                (Item::Run(run), Native::Eager(edit)) => edit.push_run(run).map(Some),
-                (Item::Run(run), Native::Source(edit)) => edit.push_run(run).map(Some),
+                (Item::Run(run), Native::Eager(edit)) => edit.try_push_run(run),
+                (Item::Run(run), Native::Source(edit)) => edit.try_push_run(run),
             };
             match result {
                 Ok(Some(position)) => {

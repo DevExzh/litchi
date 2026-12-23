@@ -8,14 +8,21 @@ use crate::document::LimitKind;
 
 use super::super::{MAX_DOCUMENT_DEPTH, MAX_DOCUMENT_NODES, MAX_DOCUMENT_XML_BYTES};
 use super::{
-    Edit, Error, NewRun, Operation, ParagraphTail, Result, invalid, opened, run_markup, spliced,
+    AppendBound, Edit, Error, NewRun, Operation, ParagraphTail, Result, invalid, opened,
+    run_markup, spliced,
 };
 
 impl ParagraphTail {
     /// Append `run` to the last pushed paragraph and return its position
     /// among the paragraph's direct runs. The run joins that paragraph's
     /// operation, with the bytes a separate run insertion would write.
-    pub(crate) fn push_run(&mut self, edit: &mut Edit, run: &NewRun) -> Result<Position> {
+    /// `Ok(None)` stages nothing, as in [`Self::push`].
+    pub(crate) fn push_run(
+        &mut self,
+        edit: &mut Edit,
+        run: &NewRun,
+        bound: Option<&mut AppendBound>,
+    ) -> Result<Option<Position>> {
         let paragraph = edit
             .operations
             .len()
@@ -26,6 +33,13 @@ impl ParagraphTail {
         let prefix = self.prefix.as_deref().unwrap_or(b"w");
         let xml =
             run_markup(prefix, edit.projected.conformance, run).map_err(spliced(paragraph))?;
+        let bound = match bound {
+            Some(bound) => match bound.with(&xml) {
+                Some(next) => Some((bound, next)),
+                None => return Ok(None),
+            },
+            None => None,
+        };
         let Some(Operation::InsertParagraphFragment { xml: fragment, .. }) = edit.operations.last()
         else {
             return Err(Error::SemanticPrecondition);
@@ -102,6 +116,9 @@ impl ParagraphTail {
         self.nodes = nodes;
         let position = Position::new(self.runs);
         self.runs += 1;
-        Ok(position)
+        if let Some((bound, next)) = bound {
+            *bound = next;
+        }
+        Ok(Some(position))
     }
 }

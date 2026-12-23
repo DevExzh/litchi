@@ -127,3 +127,26 @@ fn cell_runs_are_charged_for_what_they_insert() {
     // The table charges the document before and after it, each run its bytes.
     assert!(commit.diagnostics().snapshot_bytes() < 300_000);
 }
+
+#[test]
+fn paragraphs_after_a_table_join_one_edit() {
+    let table =
+        r#"[{"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":1}}]"#;
+    let source = blank().batch(items(table), BatchMode::Atomic).unwrap();
+    let source = source.file();
+    let commands = items(
+        r#"[{"command":"add","parent":"/body","type":"p","props":{"text":"a"}},{"command":"add","parent":"/body","type":"p","props":{"text":"b"}}]"#,
+    );
+    let first = source.apply(&commands[0]).unwrap();
+    let second = first.file().apply(&commands[1]).unwrap();
+    let commit = source.batch(commands, BatchMode::Atomic).unwrap();
+    assert_eq!(commit.diagnostics().commits(), 1);
+    assert!(
+        commit.diagnostics().snapshot_bytes()
+            < first.diagnostics().snapshot_bytes() + second.diagnostics().snapshot_bytes()
+    );
+    assert_eq!(
+        commit.file().to_bytes().unwrap(),
+        second.file().to_bytes().unwrap()
+    );
+}

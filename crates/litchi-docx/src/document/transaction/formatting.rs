@@ -42,8 +42,10 @@ use super::{
 use crate::properties;
 type Result<T, E = Error> = std::result::Result<T, E>;
 
+mod append_bound;
 mod element;
 mod tail_runs;
+pub(crate) use append_bound::AppendBound;
 pub(crate) use element::{
     ChartMarkup, FontHint, PictureMarkup, PictureRewrite, SmartArtMarkup, object_numbers,
 };
@@ -532,7 +534,14 @@ impl ParagraphTail {
         self.first_operation == 0 && self.bytes == 0
     }
 
-    pub(crate) fn push(&mut self, edit: &mut Edit, paragraph: &NewParagraph) -> Result<Position> {
+    /// Append one paragraph. `Ok(None)` stages nothing and means that `bound`
+    /// cannot prove the document stays within the publication limits.
+    pub(crate) fn push(
+        &mut self,
+        edit: &mut Edit,
+        paragraph: &NewParagraph,
+        bound: Option<&mut AppendBound>,
+    ) -> Result<Option<Position>> {
         let index = edit.operations.len() - self.first_operation;
         let position = Position::new(self.first_paragraph + index);
         let conformance = edit.projected.conformance;
@@ -543,6 +552,13 @@ impl ParagraphTail {
             matches!(conformance, Conformance::Strict),
         )
         .map_err(spliced(position))?;
+        let bound = match bound {
+            Some(bound) => match bound.with(&xml) {
+                Some(next) => Some((bound, next)),
+                None => return Ok(None),
+            },
+            None => None,
+        };
         edit.reserve_operation()?;
         let text_bytes = edit.checked_text_total(xml.len())?;
         let bytes = self.bytes.saturating_add(xml.len());
@@ -581,7 +597,10 @@ impl ParagraphTail {
         self.bytes = bytes;
         self.nodes = nodes;
         self.runs = paragraph.runs().len();
-        Ok(position)
+        if let Some((bound, next)) = bound {
+            *bound = next;
+        }
+        Ok(Some(position))
     }
 
     pub(crate) fn finish(self, edit: &mut Edit) -> Result<()> {
