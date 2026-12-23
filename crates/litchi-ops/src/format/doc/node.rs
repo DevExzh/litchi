@@ -791,7 +791,7 @@ impl<'a> NodeProps<'a> {
                 }
             },
             Self::Run { run, doc, replay } => {
-                if replay && matches!(index,15|30..=34|36|37|47..=49) {
+                if replay && matches!(index, 15 | 30..=34 | 36 | 37 | 47..=49) {
                     return None;
                 }
                 run::value(run, doc, index)
@@ -799,7 +799,11 @@ impl<'a> NodeProps<'a> {
             Self::Table(table) => table::table_value(table, index),
             Self::Row(row) => table::row_value(row, index),
             Self::Cell(cell, grid_width, doc) => match index {
-                21.. => run::uniform(cell.paragraphs_including_nested(), doc, index - 21),
+                spec::CELL_TEXT.. => run::uniform(
+                    cell.paragraphs_including_nested(),
+                    doc,
+                    index - spec::CELL_TEXT,
+                ),
                 _ => table::cell_value(cell, grid_width, index),
             },
             Self::HeaderFooter(story) => match index {

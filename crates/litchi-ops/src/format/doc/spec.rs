@@ -309,6 +309,8 @@ pub(super) const RUN_SCRIPT: usize = 23;
 pub(crate) use run::RUN_PROPS;
 
 mod table;
+/// First text shortcut after the cell layout properties.
+pub(super) const CELL_TEXT: usize = 21;
 pub(crate) use table::{CELL_PROPS, ROW_PROPS, TABLE_PROPS};
 
 /// Header and footer properties, in [`super::node::NodeProps`] index order.

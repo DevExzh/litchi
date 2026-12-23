@@ -96,7 +96,7 @@ fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
     let specs = match kind {
         Kind::Table => spec::TABLE_PROPS,
         Kind::Row => spec::ROW_PROPS,
-        _ => spec::CELL_PROPS,
+        _ => &spec::CELL_PROPS[..spec::CELL_TEXT],
     };
     let mut values = Vec::new();
     for (name, v) in props.iter() {

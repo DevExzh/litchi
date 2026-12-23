@@ -60,7 +60,7 @@ pub(in crate::format::doc) fn set(
     let (story, specs) = match node.kind {
         Kind::Footnote => (Story::Footnote, &spec::NOTE_PROPS[2..]),
         Kind::Endnote => (Story::Endnote, &spec::NOTE_PROPS[2..]),
-        Kind::Cell => (Story::Main, &spec::CELL_PROPS[21..]),
+        Kind::Cell => (Story::Main, &spec::CELL_PROPS[spec::CELL_TEXT..]),
         _ => return Ok(None),
     };
     let mut layout = Props::new();
