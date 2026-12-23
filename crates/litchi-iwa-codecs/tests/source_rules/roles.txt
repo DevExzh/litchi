@@ -56,7 +56,11 @@ src/chart/style/merge.rs raw
 src/chart/style/property.rs raw
 src/chart/style/tests.rs test
 src/chart/style/wire.rs raw
-src/chart/title.rs lazy buffa_keynote_chart_title_generated
+src/chart/title.rs wire
+src/chart/title/read.rs lazy buffa_keynote_chart_title_generated
+src/chart/title/rewrite.rs wire
+src/chart/title/tests.rs test
+src/chart/title/wire.rs wire
 src/drawable/container.rs lazy buffa_drawable_container_generated
 src/drawable/container/tests.rs test
 src/drawable/image_adjustments.rs lazy buffa_image_adjustments_generated
