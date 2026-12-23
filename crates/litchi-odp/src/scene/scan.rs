@@ -415,13 +415,14 @@ impl Scanner<'_> {
     fn run(&mut self) -> Result<()> {
         loop {
             let start = self.base + position(self.reader.buffer_position())?;
-            let (resolved, event) = self
+            let event = self
                 .reader
-                .read_resolved_event()
+                .read_event()
                 .map_err(|error| invalid(format!("invalid ODP content XML: {error}")))?;
             // Only the opening event needs its namespace. Retain the
             // supported vocabulary across the mutable scanner call.
-            let element_namespace = if matches!(event, Event::Start(_) | Event::Empty(_)) {
+            let element_namespace = if let Event::Start(tag) | Event::Empty(tag) = &event {
+                let (resolved, _) = self.reader.resolver().resolve_element(tag.name());
                 match namespace(&resolved) {
                     Some(TEXT_NS) => Some(TEXT_NS),
                     Some(DRAW_NS) => Some(DRAW_NS),
@@ -1053,20 +1054,20 @@ impl Scanner<'_> {
         match self.parent() {
             Some(Frame::Paragraph) => {
                 if let Some(paragraph) = &mut self.paragraph {
-                    paragraph.text.push_text(text);
                     let plain = paragraph
                         .plain
                         .get_or_insert_with(|| RunBuilder::new(RunKind::Text, start, start, end));
                     plain.content_end = end;
-                    plain.text.push_text(text);
+                    paragraph.text.push_pair(&mut plain.text, text);
                 }
             },
             Some(frame @ (Frame::Run | Frame::InRun)) => {
                 if let Some(paragraph) = &mut self.paragraph {
-                    paragraph.text.push_text(text);
                     if let Some(run) = &mut paragraph.run {
-                        run.text.push_text(text);
+                        paragraph.text.push_pair(&mut run.text, text);
                         run.direct_text |= frame == Frame::Run;
+                    } else {
+                        paragraph.text.push_text(text);
                     }
                 }
             },
