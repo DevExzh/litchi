@@ -21,6 +21,21 @@ fn alternate_content_moves_whole_and_the_inverse_restores_the_source() {
         )
     });
     for file in owners(&bytes) {
+        let mut item = BatchItem::new("set");
+        item.path = Some(CONNECTOR.into());
+        item.props = Some(Props::from_wire([("Z-Order", "front"), ("From", "clear")]));
+        let warn =
+            litchi_ops::batch::Options::new().unsupported(litchi_ops::batch::Unsupported::Warn);
+        let moved = file.apply_with(&item, &warn).unwrap();
+        assert_eq!(moved.value().warnings[0].property_wire(), Some("From"));
+        assert_eq!(
+            value(moved.file(), CONNECTOR, "zorder").as_deref(),
+            Some("3")
+        );
+        assert_eq!(
+            value(moved.file(), CONNECTOR, "startShape").as_deref(),
+            Some("8")
+        );
         let before = slide_xml(&file);
         let start = before.find("<mc:AlternateContent").unwrap();
         let end = before.find("</mc:AlternateContent>").unwrap() + "</mc:AlternateContent>".len();

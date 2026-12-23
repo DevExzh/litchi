@@ -199,6 +199,25 @@ impl Connections {
                 }
             }
         }
+        // The connection writer cannot target just one compatibility
+        // branch. Leave unchanged ends alone and identify the requested
+        // change so a move of the whole drawing can still proceed.
+        if scene.is_rewritten()
+            && let Some(i) = (0..2).find(|&i| endpoints.clear[i] || endpoints.sites[i].is_some())
+        {
+            let key = if self.sides[i].is_some() {
+                ["fromSide", "toSide"][i]
+            } else if self.indices[i].is_some() {
+                ["fromIdx", "toIdx"][i]
+            } else {
+                ["from", "to"][i]
+            };
+            return Err(error(
+                Code::UnsupportedProperty,
+                "connector ends cannot be edited across markup compatibility branches",
+            )
+            .with_property_wire(key));
+        }
         if let Some(i) = self.sides.iter().position(Option::is_some)
             && (endpoints
                 .connector
