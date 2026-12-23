@@ -308,6 +308,7 @@ feature_commit!(
 );
 
 mod cell_link;
+mod setup;
 mod titles;
 pub(super) use cell_link::cell_link_key;
 
@@ -1153,6 +1154,18 @@ impl Xlsb {
             Kind::Cf => self.add_cf(&parent, implied, node.props(), max_snapshot_bytes),
             Kind::DataValidation => self.add_validation(&parent, node.props(), max_snapshot_bytes),
             Kind::Autofilter => self.add_autofilter(&parent, node.props(), max_snapshot_bytes),
+            Kind::ColBreak
+                if node.kind_name().eq_ignore_ascii_case("pagebreak")
+                    && node
+                        .props()
+                        .iter()
+                        .any(|(k, _)| k.as_str().eq_ignore_ascii_case("row")) =>
+            {
+                Err(error(
+                    Code::InvalidArgument,
+                    "a page break must specify either row or col",
+                ))
+            },
             Kind::RowBreak | Kind::ColBreak => {
                 self.add_break(&parent, kind, node.props(), max_snapshot_bytes)
             },

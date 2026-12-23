@@ -840,10 +840,24 @@ impl<'f> Node<'f> {
     }
 
     pub(crate) fn props_for(&self, requested: Option<&str>) -> Result<Format<'_>> {
-        self.file.0.owner.finish(|| self.props_unfenced(requested))
+        self.file
+            .0
+            .owner
+            .finish(|| self.props_unfenced(requested, None))
     }
 
-    fn props_unfenced(&self, requested: Option<&str>) -> Result<Format<'_>> {
+    pub(crate) fn dump_sheet_props(&self, omitted: &mut bool) -> Result<Format<'_>> {
+        self.file
+            .0
+            .owner
+            .finish(|| self.props_unfenced(None, Some(omitted)))
+    }
+
+    fn props_unfenced(
+        &self,
+        requested: Option<&str>,
+        omitted: Option<&mut bool>,
+    ) -> Result<Format<'_>> {
         let (table, props) = match &self.item {
             Item::Workbook => (WORKBOOK_PROPS, workbook_props(self.file, requested)?),
             Item::Sheet(sheet) => (
@@ -853,6 +867,7 @@ impl<'f> Node<'f> {
                         self.file,
                         sheet.handle.position().get(),
                         requested,
+                        omitted,
                     )?),
                     name: sheet.handle.name().to_owned(),
                     state: sheet.handle.state(),
@@ -1239,7 +1254,7 @@ pub(crate) enum Props<'a> {
         calculation: Option<&'a xlsb::calc::Props>,
     },
     Sheet {
-        settings: Box<super::spec::print::Settings>,
+        settings: Box<super::setup::Settings>,
         name: String,
         state: xlsb::sheet::State,
     },
