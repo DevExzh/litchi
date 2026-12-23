@@ -252,3 +252,56 @@ fn warning_skips_only_unrepresentable_keys() {
     assert_eq!(error.code(), Code::InvalidValue);
     assert_eq!(error.property_wire(), Some("rowGroups"));
 }
+
+#[test]
+fn a_disjoint_title_does_not_hide_an_outline_from_the_dump() {
+    let input = layout_file(
+        "",
+        concat!(
+            "<table:table-header-rows><table:table-row><table:table-cell/></table:table-row></table:table-header-rows>",
+            "<table:table-row><table:table-cell/></table:table-row>",
+            "<table:table-row-group><table:table-header-rows><table:table-row><table:table-cell/></table:table-row></table:table-header-rows></table:table-row-group>"
+        ),
+    );
+    let dump = input.dump().must();
+    assert_eq!(dump.warnings().len(), 1);
+    let replay = litchi_ops::create(FileFormat::Ods)
+        .must()
+        .batch(dump.items(), BatchMode::Atomic)
+        .must();
+    assert_eq!(
+        prop(replay.file(), "/Data", "rowGroups").as_deref(),
+        Some("3:3")
+    );
+}
+
+#[test]
+fn another_sheet_can_own_the_expected_anonymous_filter_name() {
+    let source=part(&workbook(),"content.xml").replace("</office:spreadsheet>",concat!(
+        r#"<table:table table:name="Other"><table:table-column/><table:table-row><table:table-cell/></table:table-row></table:table>"#,
+        r#"<table:database-ranges><table:database-range table:name="__Anonymous_Sheet_DB__0" table:target-range-address="Other.A1:Other.B2" table:display-filter-buttons="true"/></table:database-ranges>"#,
+        "</office:spreadsheet>"
+    ));
+    let book = litchi_ods::Builder::new()
+        .content_xml(source)
+        .build()
+        .unwrap();
+    let updated = litchi_ops::open_bytes(book.as_bytes().to_vec())
+        .must()
+        .set("/Sheet1", props! {Key::wire("autoFilter")=>"A1:C3"})
+        .must();
+    assert_eq!(
+        prop(&updated, "/Other", "autoFilter").as_deref(),
+        Some("A1:B2")
+    );
+    assert_eq!(
+        prop(&updated, "/Sheet1", "autoFilter").as_deref(),
+        Some("A1:C3")
+    );
+    assert_eq!(
+        part(&updated, "content.xml")
+            .matches("__Anonymous_Sheet_DB__0")
+            .count(),
+        1
+    );
+}

@@ -394,12 +394,18 @@ impl<'a> Changes<'a> {
             if let Some(cm) = changes.layout.size_cm
                 && let Some(Value::Length(size)) = file.layout_value(sheet as u32, target, 0)
                 && (cm * 360_000.).round() as i64 == size.emu()
-                && !matches!(
-                    file.layout_value(sheet as u32, target, 2),
-                    Some(Value::Bool(true))
-                )
             {
-                changes.layout.size_cm = None;
+                // A size alone fixes an automatic dimension. An explicit
+                // autofit in the same command takes precedence in either order.
+                let auto = file.layout_value(sheet as u32, target, 2);
+                if changes.layout.optimal.is_some() || !matches!(auto, Some(Value::Bool(true))) {
+                    changes.layout.size_cm = None;
+                    if let Some(Value::Bool(flag)) = auto
+                        && Some(flag) == changes.layout.optimal
+                    {
+                        changes.layout.optimal = None;
+                    }
+                }
             }
             if let Some(value) = changes.filter
                 && let Some(idx) = file.layout_index()

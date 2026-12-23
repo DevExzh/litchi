@@ -5,7 +5,29 @@ use super::super::{after_rows, invalid, row_runs, set_attr, splice_sheet, tag_pa
 use crate::advanced::{
     LogicalRowOperation, OFFICE, Result, Span, TABLE, sheet_copy_element_supported,
 };
+use crate::advanced::{SheetCopyNamespace, sheet_copy_attribute_supported, sheet_copy_namespace};
 use crate::worksheet::codec::write_rows_bounded;
+
+fn movable(key: &str, s: &Span) -> bool {
+    let Some((prefix, name)) = key.split_once(':') else {
+        return key == "xmlns";
+    };
+    let namespace = match prefix {
+        "table" => SheetCopyNamespace::Table,
+        "office" => SheetCopyNamespace::Office,
+        "text" => SheetCopyNamespace::Text,
+        "calcext" => return name == "value-type",
+        "xmlns" => return true,
+        _ => return false,
+    };
+    !name.ends_with("-spanned")
+        && sheet_copy_attribute_supported(
+            sheet_copy_namespace(s.namespace.as_deref().unwrap_or_default().as_bytes()),
+            s.local.as_bytes(),
+            namespace,
+            name.as_bytes(),
+        )
+}
 
 pub(in crate::advanced) fn shift(
     source: &[u8],
@@ -20,7 +42,13 @@ pub(in crate::advanced) fn shift(
             for row in rows {
                 crate::advanced::audit_inserted_row(row)?;
             }
-            (*at, Some(rows))
+            let markup = match rows.as_slice() {
+                [row] if row.cells.is_empty() && row.repeat() == 1 => {
+                    super::super::row_markup(1, &[], "", None)
+                },
+                _ => write_rows_bounded(rows, max)?,
+            };
+            (*at, Some(markup))
         },
         [LogicalRowOperation::Remove { at, count: 1 }] => (*at, None),
         _ => return invalid("grouped sheets require a single row insertion or removal"),
@@ -48,29 +76,7 @@ pub(in crate::advanced) fn shift(
             || tag_parts(&xml[s.start..s.tag_end])?
                 .1
                 .iter()
-                .any(|(key, _)| {
-                    !key.starts_with("xmlns")
-                        && !matches!(
-                            key.as_str(),
-                            "table:name"
-                                | "table:style-name"
-                                | "table:default-cell-style-name"
-                                | "table:visibility"
-                                | "table:display"
-                                | "table:number-rows-repeated"
-                                | "table:number-columns-repeated"
-                                | "office:value-type"
-                                | "calcext:value-type"
-                                | "office:value"
-                                | "office:date-value"
-                                | "office:boolean-value"
-                                | "office:time-value"
-                                | "office:currency"
-                                | "office:string-value"
-                                | "text:style-name"
-                                | "text:c"
-                        )
-                })
+                .any(|(key, _)| !movable(key, s))
         {
             return invalid("grouped row shift would move dependent or unknown content");
         }
@@ -84,6 +90,13 @@ pub(in crate::advanced) fn shift(
     let mut markup = String::new();
     let range = if let Some(run) = rows.iter().find(|r| at < r.first + r.repeat) {
         let s = &spans[run.span];
+        let mut start = spans[..run.span]
+            .last()
+            .filter(|prev| {
+                prev.parent == s.parent
+                    && super::is_element(prev, crate::advanced::TEXT, "soft-page-break")
+            })
+            .map_or(s.start, |prev| prev.start);
         let repeat = |n: u32| -> Result<String> {
             let tag = set_attr(
                 &xml[s.start..s.tag_end],
@@ -94,11 +107,11 @@ pub(in crate::advanced) fn shift(
         };
         if let Some(data) = insert {
             if at == run.first {
-                markup = write_rows_bounded(data, max)?;
-                s.start..s.start
+                markup = data;
+                start..start
             } else {
                 markup = repeat(at - run.first)?;
-                markup.push_str(&write_rows_bounded(data, max)?);
+                markup.push_str(&data);
                 markup.push_str(&repeat(run.repeat - (at - run.first))?);
                 s.start..s.end
             }
@@ -110,18 +123,22 @@ pub(in crate::advanced) fn shift(
             let mut outer = s;
             while let Some(p) = outer.parent.filter(|&i| i != table) {
                 let w = &spans[p];
-                if !xml[w.tag_end..outer.start].trim().is_empty()
+                if !xml[w.tag_end..start].trim().is_empty()
                     || !xml[outer.end..w.close_start].trim().is_empty()
                 {
                     break;
                 }
                 outer = w;
+                start = w.start;
             }
-            outer.start..outer.end
+            if total == 1 {
+                markup = super::super::row_markup(1, &[], "", None);
+            }
+            start..outer.end
         }
     } else {
         let pos = after_rows(spans, table);
-        markup = write_rows_bounded(insert.map_or(&[][..], |v| v.as_slice()), max)?;
+        markup = insert.unwrap_or_default();
         pos..pos
     };
     splice_sheet(source, vec![(range, super::compact(markup)?)], max)

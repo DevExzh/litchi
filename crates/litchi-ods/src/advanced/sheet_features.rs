@@ -2421,17 +2421,28 @@ fn auto_filter_span(
     xml: &str,
     spans: &[Span],
     sheet: &str,
-    anonymous: &str,
+    anonymous: &mut String,
 ) -> Result<(Option<usize>, Option<usize>, usize)> {
     let container = descendants_of(spans, OFFICE, "spreadsheet", TABLE, "database-ranges")
         .first()
         .copied();
     let mut found = None;
     let mut count = 0;
+    let mut collision = false;
+    let mut largest = 0_u64;
     if let Some(container) = container {
         for index in children(spans, container, TABLE, "database-range") {
             count += 1;
             let span = &spans[index];
+            let name = attribute(xml, span, b"table:name")?;
+            if let Some(n) = name
+                .as_deref()
+                .and_then(|s| s.strip_prefix("__Anonymous_Sheet_DB__"))
+                .and_then(|s| s.parse::<u64>().ok())
+            {
+                largest = largest.max(n);
+                collision |= name.as_deref() == Some(anonymous.as_str());
+            }
             let owner = attribute(xml, span, b"table:target-range-address")?
                 .and_then(|address| parse_address(&address))
                 .and_then(|(owner, _)| owner);
@@ -2442,8 +2453,7 @@ fn auto_filter_span(
                 attribute(xml, span, b"table:display-filter-buttons")?.as_deref(),
                 Some("true" | "1")
             );
-            let name = attribute(xml, span, b"table:name")?;
-            if buttons || name.as_deref() == Some(anonymous) {
+            if buttons || name.as_deref() == Some(anonymous.as_str()) {
                 if found.is_some() {
                     return Err(Error::Refused(litchi_core::edit::Refusal::new(
                         litchi_core::edit::RefusalKind::UnsupportedOperation,
@@ -2454,6 +2464,12 @@ fn auto_filter_span(
                 found = Some(index);
             }
         }
+    }
+    if collision && found.is_none() {
+        let next = largest
+            .checked_add(1)
+            .ok_or_else(|| invalid_error("ODS database range names exhausted"))?;
+        *anonymous = format!("__Anonymous_Sheet_DB__{next}");
     }
     Ok((container, found, count))
 }
@@ -2472,8 +2488,8 @@ pub(crate) fn set_auto_filter(
         .iter()
         .position(|index| *index == table)
         .unwrap_or(0);
-    let anonymous = format!("__Anonymous_Sheet_DB__{sheet_index}");
-    let (container, existing, count) = auto_filter_span(&xml, &spans, sheet, &anonymous)?;
+    let mut anonymous = format!("__Anonymous_Sheet_DB__{sheet_index}");
+    let (container, existing, count) = auto_filter_span(&xml, &spans, sheet, &mut anonymous)?;
     let edit = match (range, existing) {
         (None, None) => return Ok(source.to_vec()),
         (None, Some(index)) => {

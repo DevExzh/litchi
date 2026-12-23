@@ -55,7 +55,7 @@ impl Bands {
                         r.end = at;
                     }
                 }
-                !r.is_empty()
+                r.start < r.end
             });
             let next = self.groups.partition_point(|g| g.0.start <= at);
             let count = right.len();
