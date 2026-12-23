@@ -12,7 +12,7 @@ use std::io::{self, Write};
 #[derive(Debug)]
 pub struct CopyChecksums(Vec<Member>);
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Member {
     length: u64,
     local_crc: u32,
@@ -26,54 +26,26 @@ impl<R: ReaderAt> PreservationIndex<'_, R> {
     /// Returns a read error on a truncated source or an allocation error if
     /// the per-member checksum table cannot be reserved.
     pub fn copy_checksums(&self) -> Result<CopyChecksums, Error> {
-        self.capture(None)
-    }
-
-    /// Copy the exact archive while recording checksums for later raw copies.
-    ///
-    /// # Errors
-    /// Returns the errors of [`Self::copy_checksums`] or a sink write failure.
-    /// Discard partial output on any error.
-    pub fn copy_with_checksums_to(&self, sink: &mut dyn Write) -> Result<CopyChecksums, Error> {
-        self.capture(Some(sink))
-    }
-
-    fn capture(&self, mut sink: Option<&mut dyn Write>) -> Result<CopyChecksums, Error> {
         let mut members = Vec::new();
         members
             .try_reserve_exact(self.entries.len())
             .map_err(|e| allocation("ZIP copy checksums", e))?;
         let mut scratch = [0; COPY_CHUNK_SIZE];
         let mut accounting = ZipOperationAccounting::default();
-        members.resize_with(self.entries.len(), Member::default);
-        let mut discard = io::sink();
-        let mut end = 0;
-        for &index in &self.local_order {
-            let entry = &self.entries[index];
-            end = entry.local_span.end;
+        for entry in &self.entries {
             let local_crc = copy_range(
                 self.source,
                 &entry.local_span,
-                &mut sink.as_deref_mut().unwrap_or(&mut discard),
+                &mut io::sink(),
                 &mut scratch,
                 &mut accounting,
                 true,
             )?;
-            members[index] = Member {
+            members.push(Member {
                 length: entry.local_span.end - entry.local_span.start,
                 local_crc,
                 central_crc: crate::crc32(&entry.central_bytes),
-            };
-        }
-        if let Some(mut sink) = sink {
-            copy_range(
-                self.source,
-                &(end..self.archive_end_offset),
-                &mut sink,
-                &mut scratch,
-                &mut accounting,
-                false,
-            )?;
+            });
         }
         Ok(CopyChecksums(members))
     }
@@ -138,32 +110,6 @@ mod tests {
         let index =
             PreservationIndex::new(&archive, &mut [0; 1024], ArchiveLimits::default()).unwrap();
         index.copy_checksums().unwrap()
-    }
-
-    #[test]
-    fn backup_keeps_physical_order_when_directory_order_differs() {
-        let mut writer = ZipArchiveWriter::new(Vec::new());
-        writer.write_stored_file("a", b"first").unwrap();
-        writer.write_stored_file("b", b"second").unwrap();
-        let mut bytes = writer.finish().unwrap();
-        let start = bytes.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
-        let end = bytes.windows(4).position(|w| w == b"PK\x05\x06").unwrap();
-        bytes[start..end].rotate_left((end - start) / 2);
-        let archive = ZipArchive::from_slice(bytes.as_slice())
-            .unwrap()
-            .into_zip_archive();
-        let index =
-            PreservationIndex::new(&archive, &mut [0; 1024], ArchiveLimits::default()).unwrap();
-        let mut copy = Vec::new();
-        let checksums = index.copy_with_checksums_to(&mut copy).unwrap();
-        assert_eq!(copy, bytes);
-        let mut output = Vec::new();
-        assert!(
-            index
-                .write_checked_to(&PreservationPlan::copy_all(&index), &checksums, &mut output)
-                .unwrap()
-        );
-        assert_eq!(output, bytes);
     }
 
     #[test]

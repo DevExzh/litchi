@@ -1,10 +1,11 @@
 //! Private backing for edited packages whose original file can be truncated.
 
 use super::{
-    Arc, AtomicUsize, OnceLock, OpcError, OwnedSource, PRESERVATION_INDEX_STACK_BYTES,
-    PreparedTopology, ReadAt, Result, SourceBackedPackage, SourceVersion,
+    Arc, AtomicUsize, OnceLock, OpcError, OwnedSource, PreparedTopology, ReadAt, Result,
+    SourceBackedPackage, SourceVersion,
 };
-use std::io::{self, Write};
+use std::io;
+use std::sync::Weak;
 
 #[derive(Default)]
 pub(super) struct SourceReads {
@@ -18,7 +19,6 @@ pub(super) struct SourceReads {
 pub(super) struct EditSource {
     version: SourceVersion,
     bytes: Box<dyn ReadAt>,
-    pub(super) checksums: Option<soapberry_zip::CopyChecksums>,
 }
 
 impl ReadAt for EditSource {
@@ -63,32 +63,15 @@ impl SourceBackedPackage {
 
     fn capture_edit_source(&self) -> Result<EditSource> {
         let version = self.source.version;
-        let mut scratch = [0; PRESERVATION_INDEX_STACK_BYTES];
-        let index = self
-            .archive
-            .preservation_index(&mut scratch, self.limits.zip_limits())
-            .ok()
-            .filter(|index| index.archive_end_offset() == self.source.length);
-        let copy = |sink: &mut dyn Write| -> Result<_> {
-            if let Some(index) = &index {
-                return Ok(Some(index.copy_with_checksums_to(sink)?));
-            }
-            // Keep the original publication policy for unusual ZIP layouts.
-            self.source_artifact().write_to(sink)?;
-            Ok(None)
-        };
-        // A document edit can preserve large pictures without ever decoding
-        // them. Keep that property even when the input file ceases to exist.
+        // Once captured, both the ZIP index and raw copies read exclusively
+        // from private storage. Normal member reads still verify the ZIP CRC.
         #[cfg(any(unix, windows))]
         if self.source.length > super::SOURCE_PUBLICATION_CHUNK_BYTES as u64
-            && let Ok(mut file) = tempfile::tempfile()
-            && let Ok(checksums) = copy(&mut file)
-            && let Ok(bytes) = super::FileSource::from_file(file)
+            && let Ok(bytes) = self.copy_to_temporary_file()
         {
             return Ok(EditSource {
                 version,
                 bytes: Box::new(bytes),
-                checksums,
             });
         }
         let len = usize::try_from(self.source.length).map_err(|_| {
@@ -101,12 +84,58 @@ impl SourceBackedPackage {
                 resource: "OPC edit source",
                 source,
             })?;
-        let checksums = copy(&mut bytes)?;
+        bytes.resize(len, 0);
+        self.source.source.read_exact_at(0, &mut bytes)?;
         Ok(EditSource {
             version,
             bytes: Box::new(OwnedSource::new(bytes)),
-            checksums,
         })
+    }
+
+    #[cfg(any(unix, windows))]
+    fn copy_to_temporary_file(&self) -> Result<super::FileSource> {
+        let mut file = tempfile::tempfile()?;
+        if !self
+            .source
+            .source
+            .try_copy_file(self.source.length, &mut file)?
+        {
+            self.source_artifact().write_to(&mut file)?;
+        }
+        Ok(super::FileSource::from_file(file)?)
+    }
+}
+
+// The package or artifact that owns the index pins the original source until
+// it has a private copy. The index itself need not keep a second descriptor.
+struct ArchiveInput(Weak<dyn ReadAt>);
+
+impl ArchiveInput {
+    fn source(&self) -> io::Result<Arc<dyn ReadAt>> {
+        self.0
+            .upgrade()
+            .ok_or_else(|| io::Error::other("archive input is no longer available"))
+    }
+}
+
+impl ReadAt for ArchiveInput {
+    fn version(&self) -> io::Result<SourceVersion> {
+        self.source()?.version()
+    }
+    fn len(&self) -> io::Result<u64> {
+        self.source()?.len()
+    }
+    fn read_at(&self, offset: u64, output: &mut [u8]) -> io::Result<usize> {
+        self.source()?.read_at(offset, output)
+    }
+}
+
+impl super::SourceSnapshot {
+    pub(super) fn for_archive(&self) -> Self {
+        Self {
+            source: Arc::new(ArchiveInput(Arc::downgrade(&self.source))),
+            ..self.clone()
+        }
     }
 }
 

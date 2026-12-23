@@ -7822,7 +7822,11 @@ impl SourceBackedPackage {
         let archive = match indexed_archive_with_limits(
             SourceReader {
                 owned: direct,
-                snapshot: snapshot.clone(),
+                snapshot: if owned_source.is_none() && context.is_none() {
+                    snapshot.for_archive()
+                } else {
+                    snapshot.clone()
+                },
                 read_ahead: read_ahead.as_ref().map(Arc::downgrade),
                 prefetch: prefetch.clone(),
             },
@@ -14905,24 +14909,9 @@ impl SourceBackedPackage {
                     Err(error) => Err(map_preservation_error(error)),
                 }
             } else {
-                let mut sink = Chunked { inner: cooperative };
-                if let Some(checksums) = self
-                    .source
-                    .monitor_reads
-                    .retained
-                    .get()
-                    .and_then(|copy| copy.checksums.as_ref())
-                {
-                    match index.write_checked_to(&plan, checksums, &mut sink) {
-                        Ok(true) => sink.flush().map_err(OpcError::IoError),
-                        Ok(false) => Err(overlay_unavailable("retained ZIP directory changed")),
-                        Err(error) => Err(map_preservation_error(error)),
-                    }
-                } else {
-                    index
-                        .write_to(&plan, sink)
-                        .map_err(map_preservation_error)
-                        .and_then(|mut sink| sink.flush().map_err(OpcError::IoError))
+                match index.write_to(&plan, Chunked { inner: cooperative }) {
+                    Ok(mut sink) => sink.flush().map_err(OpcError::IoError),
+                    Err(error) => Err(map_preservation_error(error)),
                 }
             }
         };
