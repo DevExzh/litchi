@@ -554,8 +554,8 @@ fn table_perimeter_and_merged_seams() {
             assert_eq!(prop(&changed, corner, key), None);
         }
         for key in ["border.bottom", "border.right"] {
-            assert_eq!(prop(&changed, anchor, key), None);
-            assert_eq!(prop(&changed, corner, key).as_deref(), Some(stroke));
+            assert_eq!(prop(&changed, anchor, key).as_deref(), Some(stroke));
+            assert_eq!(prop(&changed, corner, key), None);
         }
         for assignments in [
             ["border.all=1pt solid #AABBCC", "border.left=none"],
@@ -581,5 +581,50 @@ fn table_perimeter_and_merged_seams() {
         for key in ["border.horizontal", "border.vertical", "border.left"] {
             assert_eq!(prop(&result, path, key).as_deref(), Some(stroke));
         }
+    }
+}
+
+#[test]
+fn merged_dividers_follow_the_anchor_and_update_existing_copies() {
+    use litchi_ops::Key;
+    let anchor = "/slide[1]/table[1]/tr[1]/tc[1]";
+    let copy = "/slide[1]/table[1]/tr[1]/tc[2]";
+    let file = open(&fixture(), false)
+        .set(copy, props! {Key::wire("border.right")=>"1pt solid 0000FF"})
+        .unwrap()
+        .set(anchor, props! {Key::wire("colspan")=>2})
+        .unwrap()
+        .set(
+            TABLE,
+            props! {
+                Key::wire("border.right")=>"2pt solid FF0000",
+                Key::wire("border.horizontal")=>"1pt solid 008800",
+                Key::wire("border.vertical")=>"none"
+            },
+        )
+        .unwrap();
+    let file = reopen(&file, false);
+    for path in [anchor, copy, TABLE] {
+        assert_eq!(
+            prop(&file, path, "border.right").as_deref(),
+            Some("2pt solid #FF0000")
+        );
+    }
+    for (path, key) in [(TABLE, "border.horizontal"), (anchor, "border.bottom")] {
+        assert_eq!(prop(&file, path, key).as_deref(), Some("1pt solid #008800"));
+    }
+    assert_eq!(
+        prop(&file, TABLE, "border.vertical").as_deref(),
+        Some("none")
+    );
+    assert_eq!(prop(&file, copy, "border.bottom"), None);
+    let cleared = file
+        .set(TABLE, props! {Key::wire("border.all")=>"none"})
+        .unwrap();
+    for path in [anchor, copy, TABLE] {
+        assert_eq!(
+            prop(&cleared, path, "border.right").as_deref(),
+            Some("none")
+        );
     }
 }

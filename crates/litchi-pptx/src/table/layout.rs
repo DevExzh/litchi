@@ -70,12 +70,11 @@ struct Projection {
     heights: Option<Option<i64>>,
     row_cells: usize,
     ragged: bool,
-    pending_bottom: Option<Option<CellBorder>>,
     perimeter: [Option<Option<CellBorder>>; 4],
     all: Option<Option<CellBorder>>,
-    above: Vec<Option<CellBorder>>,
+    above: Vec<[Option<CellBorder>; 4]>,
+    previous: [Option<CellBorder>; 4],
     covered: [bool; 2],
-    pending_right: Option<Option<CellBorder>>,
     dividers: [Option<Option<CellBorder>>; 2],
     cell: [Option<CellBorder>; 4],
     line: Option<(CellEdge, Stroke)>,
@@ -140,10 +139,6 @@ impl Projection {
                 Column
             },
             (Some(Table), b"tr") => {
-                if let Some(bottom) = self.pending_bottom.take() {
-                    include(&mut self.dividers[0], bottom);
-                }
-                self.pending_right = None;
                 self.row_cells = 0;
                 self.layout.rows += 1;
                 if self.layout.rows > super::shape::MAX_ROWS {
@@ -216,32 +211,32 @@ impl Projection {
                 }
             },
             Node::Cell => {
-                let [left, right, top, bottom] = self.cell;
+                // Carry the anchor's strokes through its continuations.
+                // Compare facing edges only across logical cell boundaries.
+                let above = self.above.get(self.row_cells).copied().unwrap_or_default();
+                if self.covered[0] && self.row_cells > 0 {
+                    self.cell = self.previous;
+                } else if self.covered[1] {
+                    self.cell = above;
+                }
+                let [left, _, top, _] = self.cell;
                 if self.row_cells == 0 {
                     include(&mut self.perimeter[0], left);
                 } else if !self.covered[0] {
-                    include(&mut self.all, self.pending_right.flatten());
-                    include(&mut self.all, left);
+                    include(&mut self.dividers[1], self.previous[1]);
+                    include(&mut self.dividers[1], left);
                 }
                 if self.layout.rows == 1 {
                     include(&mut self.perimeter[2], top);
-                    self.above.push(bottom);
+                    self.above.push(self.cell);
                 } else if let Some(previous) = self.above.get_mut(self.row_cells) {
                     if !self.covered[1] {
-                        include(&mut self.all, *previous);
-                        include(&mut self.all, top);
+                        include(&mut self.dividers[0], above[3]);
+                        include(&mut self.dividers[0], top);
                     }
-                    *previous = bottom;
+                    *previous = self.cell;
                 }
-                if let Some(previous) = self.pending_right {
-                    include(&mut self.dividers[1], previous);
-                    include(&mut self.dividers[1], left);
-                }
-                self.pending_right = Some(right);
-                if self.layout.rows > 1 {
-                    include(&mut self.dividers[0], top);
-                }
-                include(&mut self.pending_bottom, bottom);
+                self.previous = self.cell;
                 self.row_cells += 1;
                 if self.row_cells > super::shape::MAX_CELLS {
                     return Err(super::shape::limit(
@@ -252,7 +247,7 @@ impl Projection {
                 }
             },
             Node::Row => {
-                include(&mut self.perimeter[1], self.pending_right.flatten());
+                include(&mut self.perimeter[1], self.previous[1]);
                 if self.layout.rows == 1 {
                     self.layout.first_row_cells = self.row_cells;
                 } else if self.layout.first_row_cells != self.row_cells {
@@ -323,7 +318,12 @@ pub(super) fn read(xml: &[u8], scope: Option<NamespaceResolver>, display: bool) 
     p.layout.uniform_height = p.heights.flatten();
     if !p.ragged {
         p.layout.inner_borders = p.dividers.map(Option::flatten);
-        p.perimeter[3] = p.pending_bottom;
+        for cell in p.above {
+            include(&mut p.perimeter[3], cell[3]);
+        }
+        for divider in p.dividers.into_iter().flatten() {
+            include(&mut p.all, divider);
+        }
         p.layout.outer_borders = p.perimeter.map(Option::flatten);
         for edge in p.layout.outer_borders {
             include(&mut p.all, edge);

@@ -112,9 +112,7 @@ pub(super) fn set_cells(
 ) -> Result<()> {
     use super::structure::bound;
     use crate::transaction::LimitKind;
-    use litchi_pptx::opened::{
-        MAX_SHAPE_PROPERTIES_REPLACEMENTS, TextAssignment, TextProperties, TextTarget,
-    };
+    use litchi_pptx::opened::{MAX_SHAPE_PROPERTIES_REPLACEMENTS, TextAssignment};
 
     let rows = grid.len();
     let cols = grid.first().copied().unwrap_or(0) as usize;
@@ -150,58 +148,24 @@ pub(super) fn set_cells(
         count.saturating_mul(size_of::<TextAssignment<'_>>()),
         limits.max_staged_bytes(),
     )?;
-    let sides = [
-        CellEdge::Left,
-        CellEdge::Right,
-        CellEdge::Top,
-        CellEdge::Bottom,
-    ];
-    let templates: [Vec<_>; 16] = std::array::from_fn(|mask| {
-        sides
-            .iter()
-            .enumerate()
-            .filter_map(|(i, &edge)| {
-                let slot = if mask & (1 << i) != 0 {
-                    2 + i
-                } else {
-                    1 - i / 2
-                };
-                borders[6].or(borders[slot]).map(|v| (edge, v))
-            })
-            .collect()
-    });
+    let strokes = [2, 3, 4, 5, 0, 1].map(|i| borders[6].or(borders[i]));
+    let has_borders = strokes.iter().any(Option::is_some);
     let mut assignments = Vec::new();
     assignments
         .try_reserve_exact(count)
         .map_err(|source| crate::transaction::Error::Allocation { source })?;
     for row in 0..rows {
+        let fill = fills[usize::from(row != 0)];
+        if fill.is_none() && !has_borders {
+            continue;
+        }
         for col in 0..cols {
-            let mask = usize::from(col == 0)
-                | (usize::from(col + 1 == cols) << 1)
-                | (usize::from(row == 0) << 2)
-                | (usize::from(row + 1 == rows) << 3);
-            if !templates[mask].is_empty() && fills == [None; 2] {
-                assignments.push(TextAssignment::table_edges(
-                    shape,
-                    row.into(),
-                    col.into(),
-                    &templates[mask],
-                ));
-                continue;
-            }
-            let mut props = TextProperties::default().with_cell_borders(&templates[mask]);
-            if let Some(fill) = fills[usize::from(row != 0)] {
-                props = props.with_fill(Some(fill));
-            } else if templates[mask].is_empty() {
-                continue;
-            }
-            assignments.push(TextAssignment::new(
-                TextTarget::Cell {
-                    shape,
-                    row: row.into(),
-                    column: col.into(),
-                },
-                props,
+            assignments.push(TextAssignment::table_strokes(
+                shape,
+                row.into(),
+                col.into(),
+                &strokes,
+                fill,
             ));
         }
     }

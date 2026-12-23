@@ -513,7 +513,7 @@ impl<'a> TextProperties<'a> {
 /// One formatting assignment for [`super::Edit::set_text_properties`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextAssignment<'a> {
-    table_edges: bool,
+    table_edges: table_edges::Edges<'a>,
     target: TextTarget,
     properties: TextProperties<'a>,
 }
@@ -525,7 +525,7 @@ impl<'a> TextAssignment<'a> {
         Self {
             target,
             properties,
-            table_edges: false,
+            table_edges: table_edges::Edges::Cell,
         }
     }
     /// The addressed element.
@@ -879,9 +879,9 @@ fn stage_admitted_text_edits(
                 let inherited = selected.scope.as_ref();
                 let exposed;
                 let mut grid_edit;
-                let edit = if edit.table_edges {
-                    exposed = cells.exposed_edges(element, row, column, edit.properties.borders)?;
-                    if exposed.is_empty() {
+                let edit = if edit.table_edges != table_edges::Edges::Cell {
+                    exposed = cells.exposed_edges(element, row, column, edit)?;
+                    if exposed.is_empty() && edit.properties.fill.is_none() {
                         continue;
                     }
                     grid_edit = *edit;
@@ -1234,7 +1234,10 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
             "paragraph properties cannot be assigned to an individual run",
         ));
     }
-    if properties.is_empty() && !matches!(edit.target, TextTarget::CellMerge { .. }) {
+    if properties.is_empty()
+        && !matches!(edit.table_edges, table_edges::Edges::Grid(_))
+        && !matches!(edit.target, TextTarget::CellMerge { .. })
+    {
         return Err(Error::Invalid(
             "a text property edit assigns nothing".into(),
         ));
