@@ -2542,6 +2542,25 @@ fn validation_formula(
     )?))
 }
 
+fn check_dropdown(source: &xlsx::Package, sheet: usize, props: &Props<'_>) -> Result<()> {
+    if let Some((key, _)) = props
+        .iter()
+        .find(|(k, _)| k.as_str().eq_ignore_ascii_case("showDropDown"))
+        && let Some(tab) = source.workbook_ref().sheet(sheet)?
+        && tab
+            .protection()?
+            .sheet_protection()
+            .is_some_and(|p| p.sheet_locked())
+    {
+        return Err(error(
+            Code::UnsupportedProperty,
+            "the worksheet protects the validation dropdown",
+        )
+        .with_property_wire(key.as_str()));
+    }
+    Ok(())
+}
+
 fn apply_validation(
     validation: &mut xlsx::data_validation::Validation,
     props: &Props<'_>,
@@ -2688,6 +2707,7 @@ impl Xlsx {
         validation.set_show_input_message(true);
         apply_validation(&mut validation, props, Operation::Add)?;
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+        check_dropdown(&source, parent.sheet, props)?;
         let mut edit = source.edit_data_validations_with_options(part_edit_options(
             &source,
             limits.max_snapshot_bytes(),
@@ -2757,6 +2777,11 @@ impl Xlsx {
         let (collection, item) = locate(&collections, feature.index)?;
         let mut validations = collections[collection].validations().to_vec();
         apply_validation(&mut validations[item], props, Operation::Set)?;
+        if validations[item].show_drop_down()
+            != collections[collection].validations()[item].show_drop_down()
+        {
+            check_dropdown(&source, sheet, props)?;
+        }
         let changed_rects = rects(validations[item].sqref());
         let clash = collections.iter().enumerate().any(|(position, held)| {
             held.validations().iter().enumerate().any(|(index, other)| {

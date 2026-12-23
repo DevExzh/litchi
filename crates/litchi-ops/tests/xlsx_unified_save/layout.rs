@@ -543,6 +543,15 @@ fn raw_validation_dropdown_flag_hides_the_arrow() {
         )
         .unwrap()
         .file;
+    let protected = added
+        .set(TAB, props! {Key::wire("protect") => true})
+        .unwrap();
+    protected.set(path, props! {raw() => true}).unwrap();
+    let err = protected
+        .set(path, props! {Key::wire("ShowDropdown") => false})
+        .unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedProperty);
+    assert_eq!(err.property_wire(), Some("ShowDropdown"));
     let bytes = added.to_bytes().unwrap();
     for eager in [true, false] {
         let file = open_bytes_owner(bytes.clone(), eager);
