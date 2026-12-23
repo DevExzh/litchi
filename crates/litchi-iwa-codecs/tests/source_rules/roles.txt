@@ -21,9 +21,16 @@ src/text/annotation_author/encode.rs bounded buffa_annotation_author_generated
 src/text/annotation_author/read.rs lazy buffa_annotation_author_generated
 src/text/annotation_author/rewrite.rs raw
 src/text/annotation_author/tests.rs test
-src/text/comment_storage.rs lazy buffa_comment_storage_generated
+src/text/comment_storage.rs wire
+src/text/comment_storage/leaf.rs leaf buffa_comment_storage_generated
 src/text/comment_storage/lifecycle.rs raw
 src/text/comment_storage/lifecycle/lifecycle_tests.rs test
+src/text/comment_storage/read.rs lazy buffa_comment_storage_generated
+src/text/comment_storage/replies.rs wire
+src/text/comment_storage/rewrite.rs raw
+src/text/comment_storage/scan.rs wire
+src/text/comment_storage/tests.rs test
+src/text/comment_storage/tests/leaf_tests.rs test
 src/text/hyperlink.rs raw
 src/text/mod.rs structural
 src/text/number_attachment.rs lazy buffa_number_attachment_generated
