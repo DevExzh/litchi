@@ -4,7 +4,12 @@ use crate::{Error, Result};
 use std::fmt::Write;
 
 impl SlideBackground {
-    pub(crate) fn background_fill(&self, id: Option<&str>, strict: bool) -> Result<String> {
+    pub(crate) fn background_fill(
+        &self,
+        id: Option<&str>,
+        strict: bool,
+        unscaled: bool,
+    ) -> Result<String> {
         let mut xml = String::new();
         match self {
             Self::None => {},
@@ -30,14 +35,24 @@ impl SlideBackground {
                         _ => return Err(Error::Write),
                     });
                 }
-                xml = litchi_drawingml::fill::linear_xml(
-                    b"a",
-                    &colors,
-                    &positions,
-                    *angle as u16,
-                    strict,
-                    false,
-                )?;
+                xml = if unscaled {
+                    litchi_drawingml::fill::unscaled_linear_xml(
+                        b"a",
+                        &colors,
+                        &positions,
+                        *angle as u16,
+                        strict,
+                    )?
+                } else {
+                    litchi_drawingml::fill::linear_xml(
+                        b"a",
+                        &colors,
+                        &positions,
+                        *angle as u16,
+                        strict,
+                        false,
+                    )?
+                };
             },
             Self::Picture { style, .. } => {
                 let id = id.ok_or(Error::Write)?;

@@ -97,3 +97,19 @@ fn unrepresentable_colors_are_refused() {
     }
     assert_eq!(file.to_bytes().unwrap(), bytes);
 }
+
+#[test]
+fn unscaled_gradient_replays_with_its_angle_and_scaling() {
+    let bytes = with_fill(
+        r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs></a:gsLst><a:lin ang="2700000" scaled="0"/></a:gradFill>"#,
+    );
+    let file = open_bytes(bytes.clone()).unwrap();
+    let paint = value(&file, PATH, "background");
+    assert_eq!(paint.as_deref(), Some("linear;FF0000;0000FF;45;scaled=0"));
+    assert_reapply(&bytes, PATH, "background");
+    let dump = file.dump().unwrap();
+    assert!(dump.warnings().is_empty());
+    let replay = blank().batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(value(replay.file(), PATH, "background"), paint);
+    assert!(slide_xml(replay.file()).contains(r#"scaled="0""#));
+}

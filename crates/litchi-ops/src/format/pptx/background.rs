@@ -57,6 +57,7 @@ pub(super) fn paint(text: &str) -> Option<SlideBackground> {
     if let Some(c) = formatting::color(text) {
         return Some(SlideBackground::solid(color(c)?));
     }
+    let text = text.strip_suffix(";scaled=0").unwrap_or(text);
     let text = text.strip_prefix("gradient:").unwrap_or(text);
     let normalized;
     let text = if let Some((stops, a)) = text.rsplit_once('-')
@@ -117,6 +118,8 @@ pub(super) fn assign(
                 edit.paint = Some(parse(Some(Scalar::Text(hex)), limits)?);
             } else {
                 edit.paint = Some(parse(v, limits)?);
+                edit.unscaled = matches!(v, Some(Scalar::Text(s)) if s.trim().ends_with(";scaled=0"))
+                    && matches!(edit.paint, Some(SlideBackground::Gradient { .. }));
             }
         },
         _ => return Err(invalid()),

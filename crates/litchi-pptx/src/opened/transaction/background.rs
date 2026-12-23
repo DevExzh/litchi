@@ -16,6 +16,8 @@ use crate::{Error, Result, media_parts::Conformance};
 pub struct BackgroundEdit {
     /// A new background. Leave absent to modify the current fill.
     pub paint: Option<SlideBackground>,
+    /// Keep the linear gradient angle independent of the slide aspect ratio.
+    pub unscaled: bool,
     /// Image placement, stretch or tile.
     pub mode: Option<PictureStyle>,
     /// Tile scale on both axes in percent, from 1 through 500.
@@ -77,6 +79,9 @@ impl Edit {
     }
 
     fn background(&mut self, parts: &[PackURI], ty: &str, change: &BackgroundEdit) -> Result<bool> {
+        if change.unscaled && !matches!(change.paint, Some(SlideBackground::Gradient { .. })) {
+            return Err(invalid("unscaled angles require a gradient"));
+        }
         if change.paint.is_none() && !change.adjusts_fill() {
             return Ok(false);
         }
@@ -169,7 +174,11 @@ impl Edit {
                 )
             });
             let (p, a, r) = conformance_namespaces(conformance);
-            let fill = value.background_fill(rid.as_deref(), conformance == Conformance::Strict)?;
+            let fill = value.background_fill(
+                rid.as_deref(),
+                conformance == Conformance::Strict,
+                change.unscaled,
+            )?;
             let next = super::super::text_format::background::replace(
                 owner.blob(),
                 &fill,

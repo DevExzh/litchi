@@ -156,6 +156,7 @@ impl Visual {
                         &tag,
                         &reader,
                         open,
+                        None,
                     )
                     .is_none();
                     Part::Other
@@ -203,10 +204,18 @@ impl Visual {
                 },
                 (Some(Part::BackgroundProps), b"gradFill") if dml => {
                     let mut style = litchi_pptx::opened::ShapeStyle::default();
-                    result.fill = read_style(&mut style, false, &tag, &reader, open)
-                        .filter(|()| style.opacity.is_none())
-                        .and_then(|()| super::super::style::value(&style, ShapeKey::Gradient))
-                        .map(|v| v.to_string());
+                    let mut scaled = true;
+                    result.fill =
+                        read_style(&mut style, false, &tag, &reader, open, Some(&mut scaled))
+                            .filter(|()| style.opacity.is_none())
+                            .and_then(|()| super::super::style::value(&style, ShapeKey::Gradient))
+                            .map(|v| {
+                                if scaled {
+                                    v.to_string()
+                                } else {
+                                    format!("{v};scaled=0")
+                                }
+                            });
                     Part::Other
                 },
                 (Some(Part::ShapeProps | Part::BackgroundProps), b"solidFill") if dml => Part::Fill,
@@ -529,6 +538,7 @@ fn read_style(
     tag: &BytesStart<'_>,
     reader: &NsReader<&[u8]>,
     open: bool,
+    scaling: Option<&mut bool>,
 ) -> Option<()> {
     let mut r = reader.clone();
     r.config_mut().expand_empty_elements = true;
@@ -538,10 +548,16 @@ fn read_style(
         b"gradFill" if open => {
             fill::only_attributes(tag, &[])?;
             let mut stops = Vec::new();
-            let Fill::Linear(colors, angle) = Fill::read_linear(&mut r, Some((&mut stops, paint)))?
+            let (Fill::Linear(colors, angle), scaled) =
+                Fill::read_linear_with_scale(&mut r, Some((&mut stops, paint)))?
             else {
                 return None;
             };
+            if let Some(flag) = scaling {
+                *flag = scaled;
+            } else if !scaled {
+                return None;
+            }
             let a = stops.first()?.1;
             if stops.iter().any(|(_, n)| *n != a) {
                 return None;
