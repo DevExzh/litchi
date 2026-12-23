@@ -1638,7 +1638,7 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
     );
     #[cfg(feature = "docx")]
     let grid = match table.as_docx() {
-        Some(node) => docx::Tables::grid(out, node, rows.len(), columns, &mut add)?,
+        Some(node) => docx::Tables::grid(out, node, index, rows.len(), columns, &mut add)?,
         None => Vec::new(),
     };
     out.add(parent, ElementKind::Table, add);
@@ -1654,30 +1654,7 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
                     .get(c)
                     .copied()
                     .unwrap_or_else(|| (9360 / columns).max(1) as u32);
-                match docx.dump_cell_layout(
-                    width,
-                    out.docx_tables.merges,
-                    out.docx_tables.omit_regions,
-                ) {
-                    Ok(Some(props))
-                        if props.iter().all(|(key, _)| {
-                            matches!(key.as_str(), "width" | "cnfStyle" | "vmerge" | "hmerge")
-                        }) =>
-                    {
-                        docx::Tables::set(out, &cell_path, props)
-                    },
-                    Ok(Some(props)) => out.set(&cell_path, props),
-                    Ok(None) => {},
-                    // Malformed direct formatting must not prevent the
-                    // existing paragraph dump from preserving cell content.
-                    Err(error) if error.code() == Code::CorruptFile => {
-                        out.warnings.push(Error::new(
-                            Code::UnsupportedProperty,
-                            format!("dump skipped unreadable cell formatting at {cell_path}"),
-                        ));
-                    },
-                    Err(error) => return Err(error),
-                }
+                docx::Tables::cell(out, docx, &cell_path, width)?;
             }
             let mut paragraphs = 0_usize;
             for child in children(cell) {
@@ -1704,14 +1681,8 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
             out.remove(&format!("{path}/tr[{}]/tc[{}]", r + 1, c + 1));
         }
         #[cfg(feature = "docx")]
-        if out.format == FileFormat::Docx && out.docx_tables.rows {
-            docx::Tables::row(
-                out,
-                &rows[r],
-                &format!("{path}/tr[{}]", r + 1),
-                row_cells.len(),
-                columns,
-            )?;
+        if out.format == FileFormat::Docx {
+            docx::Tables::row(out, &rows[r], &path, r + 1, row_cells.len(), columns)?;
         }
     }
     Ok(())

@@ -575,3 +575,58 @@ fn batch_formats_story_paragraphs_tables_rows_and_cell_text() {
     }
     assert_eq!(main_document_xml(&file), main_document_xml(&initial));
 }
+
+#[test]
+fn warnings_count_only_direct_omissions_per_table() {
+    let row = r#"<w:tr><w:trPr><w:gridBefore w:val="2"/></w:trPr><w:tc><w:p/></w:tc></w:tr>"#;
+    let table = format!("<w:tbl><w:tblPr/><w:tblGrid/>{}</w:tbl>", row.repeat(5));
+    let other = r#"<w:tbl><w:tblPr/><w:tblGrid/><w:tr><w:trPr><w:jc w:val="center"/></w:trPr><w:tc><w:tcPr><w:tcPrChange w:id="1" w:author="A"><w:tcPr><w:vMerge/></w:tcPr></w:tcPrChange></w:tcPr><w:p><w:r><w:t>vMerge hMerge</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
+    let file = litchi_ops::open_bytes(bytes_with_xml(
+        &XML.replace("<w:sectPr/>", &format!("{table}{table}{other}")),
+    ))
+    .unwrap();
+    let dump = file.dump().unwrap();
+    let messages = dump
+        .warnings()
+        .iter()
+        .map(|w| w.message())
+        .collect::<Vec<_>>();
+    assert!(
+        !messages.iter().any(|m| m.contains("merge markers")),
+        "{messages:?}"
+    );
+    assert_eq!(
+        messages.iter().filter(|m| m.contains("5 rows")).count(),
+        2,
+        "{messages:?}"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("tbl[3]") && m.contains("1 row")),
+        "{messages:?}"
+    );
+}
+
+#[test]
+fn dense_tables_omit_extra_edits_before_collecting_rows_and_merges() {
+    let row = r#"<w:tr><w:trPr><w:trHeight w:val="400"/></w:trPr><w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr><w:p/></w:tc></w:tr>"#;
+    let table = format!(
+        r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>{}</w:tbl>"#,
+        row.repeat(1500)
+    );
+    let file = litchi_ops::open_bytes(bytes_with_xml(&XML.replace("<w:sectPr/>", &table))).unwrap();
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.items()
+            .iter()
+            .all(|i| i.path.as_deref().is_none_or(|p| !p.contains("/tr[")))
+    );
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|e| e.message().contains("3000 row or cell edits"))
+            .count(),
+        1
+    );
+}

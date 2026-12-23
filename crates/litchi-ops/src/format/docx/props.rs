@@ -1823,6 +1823,17 @@ fn plain_cell(xml: &[u8], expected: Option<u32>) -> bool {
 }
 
 impl Node<'_> {
+    pub(crate) fn dump_table_bytes(&self) -> usize {
+        let Some(block) = self.own_block() else {
+            return 0;
+        };
+        let kind = litchi_docx::BlockKind::Table;
+        (0..block.container.count(kind))
+            .filter_map(|i| block.container.nth(kind, litchi_core::Position::new(i)))
+            .map(|block| block.xml_bytes().len())
+            .sum()
+    }
+
     pub(crate) fn dump_grid(&self) -> Result<Vec<Option<u32>>> {
         match &self.value {
             Value::Table(block) => super::column::grid(block),
@@ -1834,17 +1845,24 @@ impl Node<'_> {
         &self,
         cells: usize,
         columns: usize,
+        skip: bool,
+        dropped: &mut usize,
     ) -> Result<(crate::Props<'static>, bool)> {
         let mut props = crate::Props::new();
         let Value::Row(source) = &self.value else {
             return Ok((props, false));
         };
         let direct = source.properties()?;
+        if skip {
+            *dropped += usize::from(direct != direct::Row::default());
+            return Ok((props, false));
+        }
         let fits = cells as u64
             + u64::from(direct.grid_before.unwrap_or(0))
             + u64::from(direct.grid_after.unwrap_or(0))
             == columns as u64;
-        let mut omitted = direct.invalid_properties().next().is_some();
+        let mut omitted =
+            direct.invalid_properties().next().is_some() || direct.justification.is_some();
         for (i, spec) in ROW_PROPS.iter().enumerate() {
             let Some(value) = row(&direct, i) else {
                 continue;
@@ -1884,17 +1902,46 @@ impl Node<'_> {
         &self,
         width: u32,
         merges: bool,
-        omit_regions: bool,
+        skip: bool,
+        dropped: &mut usize,
+        skipped_merges: &mut usize,
     ) -> Result<Option<crate::Props<'static>>> {
         let Value::Cell(source) = &self.value else {
             return Ok(None);
         };
+        if let Some(raw) = source
+            .xml_bytes()
+            .strip_prefix(br#"<w:tc><w:tcPr><w:tcW w:w=""#)
+            && let Some(end) = memchr::memchr(b'"', raw)
+            && let Some(rest) = raw[end..]
+                .strip_prefix(br#"" w:type="dxa"/></w:tcPr>"#)
+                .or_else(|| raw[end..].strip_prefix(br#"" w:type="dxa"></w:tcW></w:tcPr>"#))
+            && let Some(n) = std::str::from_utf8(&raw[..end])
+                .ok()
+                .and_then(|s| s.parse::<u32>().ok())
+            && (skip || n == width)
+            && memchr::memmem::find(rest, b"tcPr").is_none()
+        {
+            *dropped += usize::from(n != width);
+            return Ok(None);
+        }
         if plain_cell(source.xml_bytes(), Some(width)) {
             return Ok(None);
         }
         let direct = source.properties()?;
         require_valid(direct.invalid_properties().next().is_some())?;
         let mut props = crate::Props::new();
+        let has_merge = direct.vertical_merge.is_some() || direct.horizontal_merge.is_some();
+        let changed_width = direct
+            .width
+            .filter(|&w| w != Width::Twips(direct::Twips(i64::from(width))));
+        if skip {
+            *dropped += usize::from(
+                has_merge || direct.conditional_style.is_some() || changed_width.is_some(),
+            );
+        } else if has_merge && !merges {
+            *skipped_merges += 1;
+        }
         if merges {
             for (key, marker) in [
                 ("vmerge", direct.vertical_merge),
@@ -1905,14 +1952,14 @@ impl Node<'_> {
                 }
             }
         }
-        if !omit_regions && let Some(style) = direct.conditional_style {
+        if !skip && let Some(style) = direct.conditional_style {
             props.push(
                 crate::Key::wire("cnfStyle"),
                 format!("{:012b}", style.mask()),
             );
         }
-        if let Some(w) = direct.width
-            && w != Width::Twips(direct::Twips(i64::from(width)))
+        if !skip
+            && let Some(w) = changed_width
             && let Some(value) = replay_width(w)
         {
             props.push(crate::Key::wire("width"), value);

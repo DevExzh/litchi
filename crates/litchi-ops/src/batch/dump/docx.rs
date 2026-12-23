@@ -4,34 +4,105 @@ use crate::Key;
 use std::fmt::Write as _;
 
 #[derive(Default)]
+struct Omitted {
+    table: usize,
+    rows: usize,
+    merges: usize,
+    budget: usize,
+    bad_cells: usize,
+    first_bad: String,
+}
+
+impl Omitted {
+    fn report(&self, out: &mut Out) {
+        for (n, unit, what) in [
+            (
+                self.rows,
+                "row",
+                "with unsupported or unreadable formatting",
+            ),
+            (
+                self.merges,
+                "cell",
+                "with merge markers outside a rectangular grid",
+            ),
+            (
+                self.budget,
+                "row or cell edit",
+                "to fit the replay history limit",
+            ),
+        ] {
+            if n != 0 {
+                out.warnings.push(Error::new(
+                    Code::UnsupportedProperty,
+                    format!(
+                        "dump skipped {n} {unit}{} {what} at /body/tbl[{}]",
+                        if n == 1 { "" } else { "s" },
+                        self.table
+                    ),
+                ));
+            }
+        }
+        if self.bad_cells != 0 {
+            out.warnings.push(Error::new(
+                Code::UnsupportedProperty,
+                format!(
+                    "dump skipped unreadable formatting in {} cells starting at {}",
+                    self.bad_cells, self.first_bad
+                ),
+            ));
+        }
+    }
+}
+
+#[derive(Default)]
 pub(super) struct Tables {
-    extra: Vec<usize>,
+    extra: Vec<(usize, usize, bool)>,
     cells: usize,
-    pub(super) merges: bool,
-    pub(super) rows: bool,
-    pub(super) omit_regions: bool,
-    warned_budget: bool,
+    bytes: Option<usize>,
+    omitted: Vec<Omitted>,
+    rows: bool,
+    merges: bool,
+    skip: bool,
 }
 
 impl Tables {
-    fn warn_budget(out: &mut Out) {
-        if !out.docx_tables.warned_budget {
-            out.docx_tables.warned_budget = true;
-            out.warnings.push(Error::new(
-                Code::UnsupportedProperty,
-                "dump skipped DOCX row and cell formatting to fit the replay history limit",
-            ));
+    pub(super) fn finish(out: &mut Out) {
+        let tables = std::mem::take(&mut out.docx_tables);
+        let mut omitted = tables.omitted;
+        if !tables.extra.is_empty() && Self::exceeds(out, tables.cells) {
+            let mut extra = tables.extra.iter().copied().peekable();
+            let mut index = 0;
+            out.items.retain_mut(|item| {
+                let drop = extra.next_if(|(i, ..)| *i == index);
+                index += 1;
+                let Some((_, table, standalone)) = drop else {
+                    return true;
+                };
+                omitted[table].budget += 1;
+                if standalone {
+                    return false;
+                }
+                if let Some(props) = item.props.as_mut() {
+                    *props = std::mem::take(props)
+                        .into_iter()
+                        .filter(|(k, _)| {
+                            !matches!(k.as_str(), "vmerge" | "hmerge" | "cnfStyle" | "width")
+                        })
+                        .collect();
+                }
+                true
+            });
+        }
+        for entry in omitted {
+            entry.report(out);
         }
     }
 
     // Every additional cell edit keeps two complete XML snapshots. Reserve
     // room for generated paragraphs, table markup and XML escaping. If the
     // edit budget is tight, keep all of the original content operations.
-    pub(super) fn finish(out: &mut Out) {
-        let tables = &out.docx_tables;
-        if tables.extra.is_empty() {
-            return;
-        }
+    fn exceeds(out: &Out, cells: usize) -> bool {
         let limits = crate::transaction::SemanticLimits::default();
         let count = out.items.len();
         let text: usize = out
@@ -43,77 +114,46 @@ impl Tables {
             .map(str::len)
             .sum();
         let bytes = 8192usize
-            .saturating_add(tables.cells.saturating_mul(128))
+            .saturating_add(cells.saturating_mul(128))
             .saturating_add(count.saturating_mul(256))
             .saturating_add(text.saturating_mul(6));
-        if count > limits.max_operations() || bytes > limits.max_snapshot_bytes() / count / 2 {
-            let mut extra = tables.extra.iter().copied().peekable();
-            let mut index = 0;
-            out.items.retain(|_| {
-                let keep = extra.next_if_eq(&index).is_none();
-                index += 1;
-                keep
-            });
-            for item in &mut out.items {
-                if item.path.as_deref().is_some_and(|p| {
-                    p.ends_with(']') && p.rsplit('/').next().is_some_and(|s| s.starts_with("tc["))
-                }) && let Some(props) = item.props.as_mut()
-                {
-                    *props = std::mem::take(props)
-                        .into_iter()
-                        .filter(|(k, _)| {
-                            !matches!(k.as_str(), "vmerge" | "hmerge" | "cnfStyle" | "width")
-                        })
-                        .collect();
-                }
-            }
-            Self::warn_budget(out);
-        }
+        count > limits.max_operations() || bytes > limits.max_snapshot_bytes() / count / 2
     }
 
     pub(super) fn grid(
         out: &mut Out,
         table: &crate::format::docx::Node<'_>,
+        index: usize,
         rows: usize,
         cols: usize,
         add: &mut Props<'static>,
     ) -> Result<Vec<u32>> {
-        out.docx_tables.cells = out
-            .docx_tables
-            .cells
-            .saturating_add(rows.saturating_mul(cols));
-        out.docx_tables.merges = false;
-        out.docx_tables.rows = false;
-        out.docx_tables.omit_regions = false;
+        let state = &mut out.docx_tables;
+        state.omitted.push(Omitted {
+            table: index,
+            ..Default::default()
+        });
+        state.cells = state.cells.saturating_add(rows.saturating_mul(cols));
+        // Each additional edit can retain both XML snapshots. Account for
+        // all tables up front so a sequence of small tables has one budget.
+        let bytes = *state.bytes.get_or_insert_with(|| table.dump_table_bytes());
+        let limits = crate::transaction::SemanticLimits::default();
+        let edits = out.items.len().saturating_add(state.cells.max(bytes / 128));
+        let estimate = bytes.max(state.cells.saturating_mul(128));
+        state.skip =
+            edits >= limits.max_operations() || estimate > limits.max_snapshot_bytes() / 2 / edits;
+        state.rows = false;
+        state.merges = false;
         if let Some(block) = table.block()? {
-            let bytes = block.xml_bytes();
-            // Count tags before allocating per-row and per-cell commands that
-            // would exceed the snapshot budget. Paired tags count twice.
-            let capacity = crate::transaction::SemanticLimits::default().max_snapshot_bytes()
-                / 128
-                / rows
-                / cols;
-            let marks = memchr::memmem::find_iter(bytes, b"trPr").count();
-            out.docx_tables.rows = marks > 0 && marks <= capacity;
-            out.docx_tables.omit_regions = rows.saturating_mul(cols) > capacity / 2
-                && memchr::memmem::find_iter(bytes, b"cnfStyle")
-                    .nth(capacity)
-                    .is_some();
-            if marks > capacity || out.docx_tables.omit_regions {
-                Self::warn_budget(out);
-            }
-            if memchr::memmem::find(bytes, b"vMerge").is_some()
-                || memchr::memmem::find(bytes, b"hMerge").is_some()
+            let xml = block.xml_bytes();
+            state.rows = memchr::memmem::find(xml, b"trPr").is_some();
+            if !state.skip
+                && (memchr::memmem::find(xml, b"vMerge").is_some()
+                    || memchr::memmem::find(xml, b"hMerge").is_some())
             {
-                out.docx_tables.merges = table
+                state.merges = table
                     .table()?
                     .is_some_and(|t| t.has_regular_merges().unwrap_or(false));
-                if !out.docx_tables.merges {
-                    out.warnings.push(Error::new(
-                        Code::UnsupportedProperty,
-                        "dump skipped merge markers outside a rectangular grid",
-                    ));
-                }
             }
         }
         let grid = table.dump_grid()?;
@@ -136,37 +176,114 @@ impl Tables {
         Ok(widths)
     }
 
-    pub(super) fn set(out: &mut Out, path: &str, props: Props<'static>) {
-        if !props.is_empty() {
-            out.docx_tables.extra.push(out.items.len());
-            out.set(path, props);
+    fn set(out: &mut Out, path: &str, props: Props<'static>, row: bool) {
+        if props.is_empty() {
+            return;
         }
+        let optional = |k: &str| matches!(k, "width" | "cnfStyle" | "vmerge" | "hmerge");
+        if row || props.iter().any(|(k, _)| optional(k.as_str())) {
+            let standalone = row || props.iter().all(|(k, _)| optional(k.as_str()));
+            out.docx_tables.extra.push((
+                out.items.len(),
+                out.docx_tables.omitted.len() - 1,
+                standalone,
+            ));
+        }
+        out.set(path, props);
+    }
+
+    pub(super) fn cell(
+        out: &mut Out,
+        cell: &crate::format::docx::Node<'_>,
+        path: &str,
+        width: u32,
+    ) -> Result<()> {
+        let state = &mut out.docx_tables;
+        let Some(report) = state.omitted.last_mut() else {
+            return Ok(());
+        };
+        match cell.dump_cell_layout(
+            width,
+            state.merges,
+            state.skip,
+            &mut report.budget,
+            &mut report.merges,
+        ) {
+            Ok(Some(props)) => Self::set(out, path, props, false),
+            Ok(None) => {},
+            Err(error) if error.code() == Code::CorruptFile => {
+                if report.bad_cells == 0 {
+                    report.first_bad = path.to_owned();
+                }
+                report.bad_cells += 1;
+            },
+            Err(error) => return Err(error),
+        }
+        Ok(())
     }
 
     pub(super) fn row(
         out: &mut Out,
         node: &Node<'_>,
         path: &str,
+        index: usize,
         cells: usize,
         columns: usize,
     ) -> Result<()> {
+        let state = &mut out.docx_tables;
+        if !state.rows {
+            return Ok(());
+        }
         let Some(node) = node.as_docx() else {
             return Ok(());
         };
-        let Ok((props, omitted)) = node.dump_row(cells, columns) else {
-            out.warnings.push(Error::new(
-                Code::UnsupportedProperty,
-                format!("dump skipped unreadable row properties at {path}"),
-            ));
+        let Some(report) = state.omitted.last_mut() else {
             return Ok(());
         };
-        if omitted {
-            out.warnings.push(Error::new(
-                Code::UnsupportedProperty,
-                format!("dump skipped unsupported row dimensions at {path}"),
-            ));
+        if state.skip
+            && let Some(row) = node.as_row()?
+        {
+            // In a conventional row these names share the row prefix and
+            // the first property is direct. Other spellings, including
+            // namespace changes, go through the typed reader.
+            let xml = row.xml_bytes();
+            if memchr::memmem::find(xml, b"trPr").is_none() {
+                return Ok(());
+            }
+            if let Some(tag) = xml.strip_prefix(b"<w:tr><w:trPr><w:")
+                && let Some(end) = memchr::memchr(b'>', tag)
+                && memchr::memmem::find(&tag[..end], b"xmlns").is_none()
+                && matches!(
+                    tag[..end]
+                        .split(|b| b.is_ascii_whitespace() || *b == b'/')
+                        .next(),
+                    Some(
+                        b"trHeight"
+                            | b"cnfStyle"
+                            | b"gridBefore"
+                            | b"gridAfter"
+                            | b"wBefore"
+                            | b"wAfter"
+                            | b"tblCellSpacing"
+                            | b"cantSplit"
+                            | b"tblHeader"
+                            | b"hidden"
+                    )
+                )
+            {
+                report.budget += 1;
+                return Ok(());
+            }
         }
-        Self::set(out, path, props);
+        match node.dump_row(cells, columns, state.skip, &mut report.budget) {
+            Err(_) => report.rows += 1,
+            Ok((props, omitted)) => {
+                report.rows += usize::from(omitted);
+                if !props.is_empty() {
+                    Self::set(out, &format!("{path}/tr[{index}]"), props, true);
+                }
+            },
+        }
         Ok(())
     }
 }
