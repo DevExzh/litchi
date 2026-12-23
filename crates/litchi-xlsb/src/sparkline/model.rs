@@ -6,6 +6,8 @@
 
 //! Package-neutral sparkline values and invariants.
 
+mod change;
+
 use std::{mem::size_of, num::FpCategory};
 
 use bitflags::bitflags;

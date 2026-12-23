@@ -36,6 +36,16 @@ impl SourceBackedWorksheet {
         })
     }
 
+    /// Whether the worksheet stream contains a sparkline collection.
+    pub fn has_sparklines(&self) -> Result<bool> {
+        self.fenced(|| {
+            let part = self.inner.package.part(self.physical_partname()?)?;
+            Ok(crate::sparkline::worksheet::has_groups(
+                part.data()?.as_bytes(),
+            ))
+        })
+    }
+
     /// The sparkline groups of this worksheet in record order.
     pub fn worksheet_sparklines(&self) -> Result<Option<crate::sparkline::Groups>> {
         self.fenced(|| {
