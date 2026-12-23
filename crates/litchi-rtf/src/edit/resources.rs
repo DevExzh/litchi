@@ -150,15 +150,21 @@ impl RunTables {
                     && fonts.is_defined(id)
                 {
                     let bit = 1 << theme as usize;
-                    if let Some(role)=roles.get_mut(theme as usize) {*role = if seen & bit == 0 { slot(id) } else { None };}
+                    if let Some(role) = roles.get_mut(theme as usize) {
+                        *role = if seen & bit == 0 { slot(id) } else { None };
+                    }
                     seen |= bit;
                 }
             }
             roles
         });
-        let id = roles.get(theme as usize).copied().flatten().ok_or(Error::unsupported_source(
-            "expected a unique matching theme font in the RTF font table",
-        ))?;
+        let id = roles
+            .get(theme as usize)
+            .copied()
+            .flatten()
+            .ok_or(Error::unsupported_source(
+                "expected a unique matching theme font in the RTF font table",
+            ))?;
         let i = super::scripts::key_index(key)
             .filter(|i| *i < 4)
             .ok_or(Error::unsupported_source("expected an RTF script font"))?;
