@@ -1786,7 +1786,8 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
     }
     #[cfg(feature = "xlsb")]
     if out.format == FileFormat::Xlsb {
-        out.xlsb_styles.end_sheet(index, &mut out.warnings);
+        out.xlsb_styles
+            .end_sheet(index, &mut out.items, &mut out.warnings);
     }
     // A formatting item per cell would split consecutive values into
     // separate workbook commits and could exhaust the replay budget.
@@ -1870,13 +1871,6 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
     }
-    #[cfg(feature = "xlsb")]
-    if !props.is_empty()
-        && let Node::Xlsb(node) = cell
-        && let Some(at) = node.cell()
-    {
-        out.xlsb_styles.defer(sheet, at, &mut props);
-    }
     let text = text(cell)?;
     let mut content = Props::new();
     if let Some(formula) = formula.filter(|formula| !formula.is_empty()) {
@@ -1907,6 +1901,14 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
         out.set(&path, content);
         out.set(&path, props);
     } else {
+        #[cfg(feature = "xlsb")]
+        if !content.is_empty()
+            && !props.is_empty()
+            && let Node::Xlsb(node) = cell
+            && let Some(at) = node.cell()
+        {
+            out.xlsb_styles.defer(sheet, at, &mut props, &mut out.items);
+        }
         for (key, value) in content.iter() {
             props.push(key.clone(), value.clone());
         }

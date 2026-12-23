@@ -1,11 +1,12 @@
 //! Keep XLSB formatting from splitting a batch of consecutive scalar writes.
 
-use super::{Code, Error, Out, Props};
+use super::{BatchItem, Code, Error, Out, Props};
 use crate::format::workbook::Label;
 use crate::transaction::SemanticLimits;
+use std::cmp::Reverse;
+use std::collections::{BTreeSet, HashMap};
 
-// Each independent range edit retains another workbook snapshot. Keep a
-// bounded number even for a checkerboard of isolated locked cells.
+// Leave room for value commands even for a checkerboard of isolated locks.
 const MAX_RANGES: usize = 64;
 type Address = (u32, u32);
 
@@ -14,18 +15,38 @@ struct Range {
     first: Address,
     last: Address,
     props: Props<'static>,
+    // Value items to restore inline if a mixed format loses its range slot.
+    inline: Vec<usize>,
+}
+
+impl Range {
+    fn position(&self) -> (usize, u32, u32) {
+        (self.sheet, self.first.1, self.first.0)
+    }
+
+    fn priority(&self) -> (Reverse<u32>, (usize, u32, u32)) {
+        let cells = (self.last.0 - self.first.0 + 1) * (self.last.1 - self.first.1 + 1);
+        (Reverse(cells), self.position())
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Styles {
     pub(super) omitted_default_lock: bool,
-    omitted_styles: bool,
+    omitted_styles: BTreeSet<usize>,
+    active: HashMap<u32, Range>,
     row: Option<Range>,
     ranges: Vec<Range>,
 }
 
 impl Styles {
-    pub(super) fn defer(&mut self, sheet: usize, at: Address, props: &mut Props<'static>) {
+    pub(super) fn defer(
+        &mut self,
+        sheet: usize,
+        at: Address,
+        props: &mut Props<'static>,
+        items: &mut [BatchItem<'static>],
+    ) {
         let extra = |key: &str| {
             matches!(
                 key,
@@ -49,51 +70,74 @@ impl Styles {
             && row.props == *props
         {
             row.last = at;
+            if !row.inline.is_empty() {
+                row.inline.push(items.len());
+            }
             *props = Props::new();
             return;
         }
-        self.finish_row();
-        if self.ranges.len() == MAX_RANGES {
-            // Keep the existing command for an already formatted cell.
-            // A patterned foreground belongs to the pattern, not a solid fill.
-            let patterned = props.get(crate::Key::wire("fillPattern")).is_some();
-            if props
-                .iter()
-                .all(|(key, _)| extra(key.as_str()) || (patterned && key.as_str() == "fill"))
-            {
-                *props = Props::new();
-                self.omitted_styles = true;
-            }
-            return;
-        }
+        self.finish_row(items);
+        // A patterned foreground belongs to the pattern, not a solid fill.
+        let patterned = props.get(crate::Key::wire("fillPattern")).is_some();
+        let mixed = props
+            .iter()
+            .any(|(key, _)| !(extra(key.as_str()) || patterned && key.as_str() == "fill"));
         self.row = Some(Range {
             sheet,
             first: at,
             last: at,
             props: std::mem::take(props),
+            inline: if mixed { vec![items.len()] } else { Vec::new() },
         });
     }
 
-    fn finish_row(&mut self) {
+    fn finish_row(&mut self, items: &mut [BatchItem<'static>]) {
         let Some(row) = self.row.take() else { return };
         let width = (row.last.0 - row.first.0 + 1) as usize;
         let max_rows = SemanticLimits::default().max_expanded_targets() / width;
-        if let Some(range) = self.ranges.iter_mut().rev().find(|range| {
-            range.sheet == row.sheet
-                && range.first.0 == row.first.0
-                && range.last.0 == row.last.0
-                && range.last.1 + 1 == row.first.1
-                && (row.last.1 - range.first.1 + 1) as usize <= max_rows
-                && range.props == row.props
-        }) {
+        // Only the last rectangle starting at this column can still grow.
+        if let Some(range) = self.active.get_mut(&row.first.0)
+            && range.last.0 == row.last.0
+            && range.last.1 + 1 == row.first.1
+            && (row.last.1 - range.first.1 + 1) as usize <= max_rows
+            && range.props == row.props
+        {
             range.last = row.last;
-            return;
+            range.inline.extend(row.inline);
+        } else if let Some(finished) = self.active.insert(row.first.0, row) {
+            self.retain_largest(finished, items);
         }
-        self.ranges.push(row);
     }
 
-    pub(super) fn end_sheet(&mut self, sheet: usize, warnings: &mut Vec<Error>) {
-        self.finish_row();
+    fn retain_largest(&mut self, range: Range, items: &mut [BatchItem<'static>]) {
+        let at = self
+            .ranges
+            .partition_point(|other| other.priority() < range.priority());
+        self.ranges.insert(at, range);
+        if self.ranges.len() > MAX_RANGES
+            && let Some(dropped) = self.ranges.pop()
+        {
+            if dropped.inline.is_empty() {
+                self.omitted_styles.insert(dropped.sheet);
+            }
+            for index in dropped.inline {
+                let mut props = dropped.props.clone();
+                props.extend(items[index].props.take().into_iter().flatten());
+                items[index].props = Some(props);
+            }
+        }
+    }
+
+    pub(super) fn end_sheet(
+        &mut self,
+        sheet: usize,
+        items: &mut [BatchItem<'static>],
+        warnings: &mut Vec<Error>,
+    ) {
+        self.finish_row(items);
+        for range in std::mem::take(&mut self.active).into_values() {
+            self.retain_largest(range, items);
+        }
         if std::mem::take(&mut self.omitted_default_lock) {
             let message = format!(
                 "dump skipped the default cell lock on /sheet[{sheet}]. These cells replay unlocked"
@@ -103,24 +147,27 @@ impl Styles {
                     .with_property_wire("protection.locked"),
             );
         }
-        if std::mem::take(&mut self.omitted_styles) {
-            warnings.push(Error::new(
+    }
+
+    pub(super) fn emit(mut self, out: &mut Out) {
+        for sheet in self.omitted_styles {
+            out.warnings.push(Error::new(
                 Code::UnsupportedProperty,
                 format!("dump skipped fragmented XLSB cell formatting on /sheet[{sheet}]"),
             ));
         }
-    }
-
-    pub(super) fn emit(self, out: &mut Out) {
-        let limit = SemanticLimits::default().max_operations();
+        let available = SemanticLimits::default()
+            .max_operations()
+            .saturating_sub(out.items.len());
+        if self.ranges.len() > available {
+            self.ranges.truncate(available);
+            out.warnings.push(Error::new(
+                Code::UnsupportedProperty,
+                "dump skipped XLSB cell formatting at the batch item limit",
+            ));
+        }
+        self.ranges.sort_unstable_by_key(Range::position);
         for range in self.ranges {
-            if out.items.len() == limit {
-                out.warnings.push(Error::new(
-                    Code::UnsupportedProperty,
-                    "dump skipped XLSB cell formatting at the batch item limit",
-                ));
-                break;
-            }
             let address = Label::range(range.first, range.last);
             out.set(
                 &format!("/sheet[{}]/{}", range.sheet, address.as_str()),

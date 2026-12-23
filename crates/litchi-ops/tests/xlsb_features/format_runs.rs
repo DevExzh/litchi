@@ -126,3 +126,34 @@ fn a_partially_applicable_range_reports_its_own_item_and_rolls_back() {
         prop(&base, "/Sheet1/B1", "border.diagonal.color")
     );
 }
+
+#[test]
+fn a_late_large_block_outweighs_scattered_mixed_formats() {
+    let mut items = vec![set("/Sheet1/A1:A3000", props! { Key::wire("value") => 1 })];
+    for row in (1..=127).step_by(2) {
+        items.push(set(
+            format!("/Sheet1/A{row}"),
+            props! { Key::wire("superscript") => true },
+        ));
+    }
+    items.push(set(
+        "/Sheet1/A200:A3000",
+        props! { Key::wire("locked") => true },
+    ));
+    let source = workbook().batch(items, BatchMode::Atomic).unwrap();
+    let dump = source.file().dump().unwrap();
+    assert!(dump.warnings().is_empty());
+    assert_eq!(dump.items().len(), 3066);
+    assert_eq!(
+        dump.items().last().unwrap().path.as_deref(),
+        Some("/sheet[1]/A200:A3000")
+    );
+    let replay = workbook().batch(dump.items(), BatchMode::Atomic).unwrap();
+    for (path, key) in [
+        ("/Sheet1/A127", "superscript"),
+        ("/Sheet1/A200", "protection.locked"),
+        ("/Sheet1/A3000", "protection.locked"),
+    ] {
+        assert_eq!(prop(replay.file(), path, key).as_deref(), Some("true"));
+    }
+}
