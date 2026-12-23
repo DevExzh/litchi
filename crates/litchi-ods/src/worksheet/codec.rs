@@ -1,6 +1,7 @@
 //! Streaming ODF worksheet parser and canonical table writer.
 
 mod bands;
+mod filters;
 pub(crate) mod objects;
 
 use super::{Cell, CellValue, Row, Sheet};
@@ -1387,6 +1388,7 @@ pub struct LayoutIndex {
     sheets: Vec<SheetLayout>,
     hidden: Vec<(usize, usize)>,
     columns: Vec<ColumnLayout>,
+    filters: filters::Filters,
 }
 
 #[derive(Clone, Debug)]
@@ -1527,6 +1529,15 @@ impl WorksheetHandler {
         decoder: Decoder,
         open: bool,
     ) {
+        if self.current_sheet.is_none()
+            && tag.local_name().as_ref() == b"database-range"
+            && self.stack.len() == 4
+            && self.stack[2] == Kind::Workbook
+        {
+            self.columns
+                .layout
+                .index_filter(tag, resolver, decoder, open);
+        }
         if self.stack.len() != self.column_depth
             || self.current_sheet.is_none()
             || self.column == usize::MAX

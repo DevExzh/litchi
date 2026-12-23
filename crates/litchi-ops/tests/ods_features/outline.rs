@@ -145,3 +145,76 @@ fn independent_axes_and_empty_sheet_padding() {
         Some("B:E")
     );
 }
+
+#[test]
+fn auto_filter_sheet_and_child_agree_and_replay() {
+    let file = super::workbook()
+        .set("/Sheet1", props! { Key::wire("autoFilter") => "A1:D5" })
+        .must();
+    let sheet = "/Sheet1";
+    assert_eq!(prop(&file, sheet, "autoFilter").as_deref(), Some("A1:D5"));
+    assert_eq!(
+        prop(&file, "/Sheet1/autofilter", "range").as_deref(),
+        Some("A1:D5")
+    );
+    let again = file
+        .set(sheet, props! {Key::wire("autoFilter")=>"$A$1:$D$5"})
+        .must();
+    assert_eq!(file.to_bytes().must(), again.to_bytes().must());
+    let dump = file.dump().must();
+    let copy = litchi_ops::create(FileFormat::Ods)
+        .must()
+        .batch(dump.items(), BatchMode::Atomic)
+        .must()
+        .into_file();
+    assert_eq!(prop(&copy, sheet, "autoFilter").as_deref(), Some("A1:D5"));
+    let cleared = copy
+        .set(
+            sheet,
+            props! {Key::wire("autoFilter")=>litchi_ops::PropValue::Null},
+        )
+        .must();
+    assert_eq!(prop(&cleared, sheet, "autoFilter"), None);
+}
+
+#[test]
+fn flat_outline_and_filter_warnings_are_sheet_local() {
+    let xml = concat!(
+        r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,
+        r#"xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" office:version="1.3" "#,
+        r#"office:mimetype="application/vnd.oasis.opendocument.spreadsheet"><office:body><office:spreadsheet>"#,
+        r#"<table:table table:name="Data"><table:table-column/><table:table-row><table:table-cell/></table:table-row></table:table>"#,
+        r#"<table:table table:name="Other"><table:table-column/><table:table-row><table:table-cell/></table:table-row></table:table>"#,
+        r#"<table:database-ranges><table:database-range table:name="First" table:target-range-address="Data.A1:Data.C3" table:display-filter-buttons="true"/>"#,
+        r#"<table:database-range table:name="Second" table:target-range-address="Data.F1:Data.G3" table:display-filter-buttons="true"/>"#,
+        r#"</table:database-ranges></office:spreadsheet></office:body></office:document>"#
+    );
+    let file = litchi_ops::open_bytes(xml.as_bytes().to_vec()).must();
+    let updated = file
+        .set(
+            "/Other",
+            props! {
+                Key::wire("printTitleRows") => "1:2",
+                Key::wire("rowGroups") => "2:7!",
+                Key::wire("autoFilter") => "A1:A5"
+            },
+        )
+        .must();
+    assert_eq!(
+        prop(&updated, "/Other/row[2]", "collapsed").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        prop(&updated, "/Other", "autoFilter").as_deref(),
+        Some("A1:A5")
+    );
+    assert_eq!(prop(&updated, "/Data", "autoFilter"), None);
+    assert!(
+        updated
+            .set("/Data", props! {Key::wire("autoFilter")=>"A1:A5"})
+            .is_err()
+    );
+    let dump = updated.dump().must();
+    assert_eq!(dump.warnings().len(), 1);
+    assert!(dump.warnings()[0].to_string().contains("auto-filter"));
+}

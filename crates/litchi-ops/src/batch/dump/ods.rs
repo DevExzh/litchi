@@ -12,6 +12,9 @@ pub(super) struct Layout {
 
 impl Layout {
     pub(super) fn collect(&mut self, out: &mut Out, node: &Node<'_>, index: usize) {
+        if node.omitted_filter() {
+            out.skip_sheet_format(index, "ODS auto-filter conditions or multiple ranges");
+        }
         match node.dump_bands() {
             Some((props, bytes)) if !props.is_empty() => {
                 self.xml_bytes = bytes;
@@ -51,7 +54,7 @@ impl Layout {
         let skip = bytes.saturating_mul(snapshots).saturating_mul(2) > limits.max_snapshot_bytes();
         for (sheet, props) in self.pending {
             if skip || out.items.len() >= limits.max_operations() {
-                out.skip_sheet_format(sheet, "ODS outline and print titles at the replay limit");
+                out.skip_sheet_format(sheet, "ODS sheet layout or auto-filter at the replay limit");
             } else {
                 out.set(&format!("/sheet[{sheet}]"), props);
             }

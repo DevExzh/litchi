@@ -1591,6 +1591,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         // the tab editor and must remain separate, including on the first tab.
         let exclude: &[&str] = if separate {
             &["hidden", "tabColor"]
+        } else if format == FileFormat::Ods {
+            &["hidden", "autoFilter"]
         } else {
             &["hidden"]
         };

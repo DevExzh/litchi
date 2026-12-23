@@ -34,6 +34,7 @@ enum Key {
     Outline,
     Collapsed,
     Band(bool, bool),
+    Filter,
 }
 use Key::{
     Band, Collapsed, DefaultStyle, Direction, Freeze, Grid, Hidden, Name, Optimal, Outline, Print,
@@ -44,7 +45,9 @@ const fn entry(name: &'static str, ty: ValueType, key: Key) -> Entry<Key> {
     Entry {
         spec: PropSpec::new(name, ty),
         access: match key {
-            Name | Hidden | TabColor | Size | Optimal | DefaultStyle => Access::SetAndAdd(key),
+            Name | Hidden | TabColor | Size | Optimal | DefaultStyle | Key::Filter => {
+                Access::SetAndAdd(key)
+            },
             _ => Access::Set(key),
         },
         constraint: match key {
@@ -59,12 +62,12 @@ const fn entry(name: &'static str, ty: ValueType, key: Key) -> Entry<Key> {
         },
         clear: matches!(
             key,
-            DefaultStyle | TabColor | Outline | Collapsed | Band(..)
+            DefaultStyle | TabColor | Outline | Collapsed | Band(..) | Key::Filter
         ),
     }
 }
 static DIRECTION: Tokens = Tokens::new("direction", &["rtl", "ltr"], &[]);
-static SHEET: Table<Key, 15, 0> = Table::new(
+static SHEET: Table<Key, 16, 0> = Table::new(
     [
         entry("name", ValueType::Text, Name),
         entry("zoom", ValueType::Int, Zoom),
@@ -85,6 +88,7 @@ static SHEET: Table<Key, 15, 0> = Table::new(
         entry("printTitleCols", ValueType::Text, Band(false, false)),
         entry("rowGroups", ValueType::Text, Band(true, true)),
         entry("colGroups", ValueType::Text, Band(false, true)),
+        entry("autoFilter", ValueType::Text, Key::Filter),
     ],
     [],
 );
@@ -202,6 +206,9 @@ impl Ods {
                     7 if style?.hidden? => Value::Token("hidden"),
                     8 if style?.rtl? => Value::Token("rtl"),
                     9 => Value::Bool(layout.sheet(s).0?),
+                    15 => {
+                        Value::Text(features::rect_label(layout.auto_filter(&data.name).0?).into())
+                    },
                     10 => Value::Text(Cow::Owned(features::ranges(&sf::layout::print_ranges(
                         layout.sheet(s).1?,
                     )?))),
@@ -240,6 +247,7 @@ pub(super) struct Changes {
     layout: Layout,
     view: sf::ViewChange,
     bands: [Option<sf::layout::Bands>; 2],
+    filter: Option<Option<sf::Rect>>,
     level: Option<u32>,
     collapsed: Option<bool>,
 }
@@ -285,6 +293,16 @@ impl Changes {
                 .prepare(op, value, |k, v| {
                     let edit = &mut changes.layout;
                     match (k, v) {
+                        (Key::Filter, Some(Scalar::Text(s))) => {
+                            changes.filter =
+                                Some(Some(feature_write::parse_rect(s).ok_or_else(|| {
+                                    feature_write::invalid(
+                                        "autoFilter",
+                                        "expected an A1 filter range",
+                                    )
+                                })?))
+                        },
+                        (Key::Filter, None) => changes.filter = Some(None),
                         (Outline, Some(Scalar::Int(n))) => changes.level = Some(n as u32),
                         (Outline, None) => changes.level = Some(0),
                         (Collapsed, Some(Scalar::Bool(b))) => changes.collapsed = Some(b),
@@ -358,6 +376,20 @@ impl Changes {
         }
         if matches!(op, Operation::Set) {
             changes.resolve_bands(file, sheet, target)?;
+            if let Some(value) = changes.filter
+                && let Some(idx) = file.layout_index()
+            {
+                let (original, complex) = idx.auto_filter(&file.worksheets()?[sheet].name);
+                if original.is_none() && complex {
+                    return Err(feature_write::invalid(
+                        "autoFilter",
+                        "multiple ODS auto-filters on one sheet",
+                    ));
+                }
+                if original == value {
+                    changes.filter = None;
+                }
+            }
         }
         Ok(changes)
     }
@@ -405,6 +437,10 @@ impl Changes {
                 edit.set_sheet_bands(sheet, i == 1, bands)
                     .map_err(feature_write::native)?;
             }
+        }
+        if let Some(filter) = self.filter {
+            edit.set_sheet_auto_filter(sheet, filter)
+                .map_err(feature_write::native)?;
         }
         if self.view != sf::ViewChange::default() {
             edit.set_sheet_view(sheet, &self.view)

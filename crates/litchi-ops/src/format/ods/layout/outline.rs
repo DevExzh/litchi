@@ -134,6 +134,13 @@ impl Changes {
 }
 
 impl super::super::node::Node<'_> {
+    pub(crate) fn omitted_filter(&self) -> bool {
+        self.file().layout_index().is_some_and(|idx| {
+            self.sheet()
+                .is_ok_and(|sheet| idx.auto_filter(&sheet.name).1)
+        })
+    }
+
     pub(crate) fn dump_bands(&self) -> Option<(crate::Props<'static>, usize)> {
         let mut props = crate::Props::new();
         let sheet = self.sheet_position() as usize;
@@ -153,6 +160,12 @@ impl super::super::node::Node<'_> {
                     props.push(crate::Key::wire(name), text.into_owned());
                 }
             }
+        }
+        if let Some(rect) = layout.auto_filter(&self.sheet().ok()?.name).0 {
+            props.push(
+                crate::Key::wire("autoFilter"),
+                super::features::rect_label(rect),
+            );
         }
         let bytes = if props.is_empty() {
             0

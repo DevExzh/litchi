@@ -897,7 +897,10 @@ fn read_spans(
     for container in descendants_of(spans, OFFICE, "spreadsheet", TABLE, "database-ranges") {
         for range in children(spans, container, TABLE, "database-range") {
             let span = &spans[range];
-            if attribute(xml, span, b"table:display-filter-buttons")?.as_deref() != Some("true") {
+            if !matches!(
+                attribute(xml, span, b"table:display-filter-buttons")?.as_deref(),
+                Some("true" | "1")
+            ) {
                 continue;
             }
             let Some(target) = attribute(xml, span, b"table:target-range-address")? else {
@@ -2435,8 +2438,10 @@ fn auto_filter_span(
             if owner.as_deref() != Some(sheet) {
                 continue;
             }
-            let buttons =
-                attribute(xml, span, b"table:display-filter-buttons")?.as_deref() == Some("true");
+            let buttons = matches!(
+                attribute(xml, span, b"table:display-filter-buttons")?.as_deref(),
+                Some("true" | "1")
+            );
             let name = attribute(xml, span, b"table:name")?;
             if buttons || name.as_deref() == Some(anonymous) {
                 if found.is_some() {
