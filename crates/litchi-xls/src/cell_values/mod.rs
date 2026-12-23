@@ -22,6 +22,7 @@
 
 mod format;
 mod layout;
+mod patch_size;
 use layout::patch::{append_layout_semantic, apply_layout_semantic, verify_layout_readback};
 mod record_group;
 mod structural;
@@ -5901,6 +5902,7 @@ impl SemanticPatch {
         resource_changes: &[ResourceChange],
         layout_changes: &[&layout::LayoutChange],
     ) -> Result<Self> {
+        patch_size::check_texts(snapshot, changes, structural_changes, resource_changes)?;
         let limits = semantic_patch_limits();
         let mut operations = Vec::new();
         operations
@@ -10207,6 +10209,9 @@ fn resolve_shared_strings(sheets: &mut [SheetData], shared_strings: &[String]) -
 /// three bytes each.
 const MAX_CELL_TEXT_BYTES: usize = 32_767 * 3;
 
+/// The JSON size of the longest semantic cell patch.
+const MAX_PATCH_BYTES: usize = 4 * 1024 * 1024;
+
 fn semantic_patch_limits() -> PatchLimits {
     PatchLimits::new(
         BlobLimits::new(0, 0, 0),
@@ -10214,7 +10219,7 @@ fn semantic_patch_limits() -> PatchLimits {
         MAX_STAGED_CHANGES,
         8,
         MAX_CELL_TEXT_BYTES,
-        4_194_304,
+        MAX_PATCH_BYTES,
     )
 }
 

@@ -129,6 +129,14 @@ fn a_long_sheet_name_counts_toward_the_patch() {
     }
 }
 
+/// A divided run fills each patch: about 5 MB of new text takes few commits.
+#[test]
+fn a_divided_run_fills_each_native_patch() {
+    let texts = (0..170).map(|row| format!("{row:05} {}", "text ".repeat(5_998)));
+    let (count, _) = commits(&blank(), texts);
+    assert!((2..=6).contains(&count), "{count}");
+}
+
 /// A refused command after a long run names its own item and changes nothing.
 #[test]
 fn a_failure_after_a_divided_run_keeps_its_item() {

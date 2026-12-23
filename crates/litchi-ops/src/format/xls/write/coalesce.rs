@@ -18,6 +18,8 @@ use std::mem::size_of;
 
 mod split;
 
+pub(crate) use split::Parts;
+
 #[derive(Debug, Clone)]
 pub(crate) enum Action {
     Set(NativeValue),
@@ -515,9 +517,9 @@ impl Run {
         Ok(changed)
     }
 
-    /// The commit of the run, and those that continue it when its patch is
-    /// too large for one native edit.
-    pub(crate) fn commit(self) -> Result<(Xls, super::WriteCommit, Vec<super::WriteCommit>)> {
+    /// The commit of the run, or of its first part and what continues it when
+    /// the patch is too large for one native edit.
+    pub(crate) fn commit(self) -> Result<(Xls, super::WriteCommit, Option<Parts>)> {
         let Self {
             base,
             source,
@@ -546,14 +548,17 @@ impl Run {
         if let Err(error) = &native
             && !allow_repeated
             && items.len() > 1
-            && split::is_needed(error)
+            && let Some(capacity) = split::exceeded(error)
         {
             drop(source);
-            let mut commits = Vec::new();
-            let mut remaining = max_snapshot_bytes;
-            split::commit(&base, &items, &limits, &mut remaining, &mut commits)?;
-            let (first, following) = split::first(commits)?;
-            return Ok((base, first, following));
+            let mut parts = Parts::new(base.clone(), items, limits, max_snapshot_bytes, capacity);
+            let Some((_, first)) = parts.next()? else {
+                return Err(
+                    Error::new(Code::InternalError, "a divided XLS run is empty")
+                        .with_format(FileFormat::Xls),
+                );
+            };
+            return Ok((base, first, Some(parts)));
         }
         let result = native
             .map_err(native_edit_error)
@@ -579,7 +584,7 @@ impl Run {
             });
         let freshness = base.check_source_for_write();
         match freshness.and(result) {
-            Ok(commit) => Ok((base, commit, Vec::new())),
+            Ok(commit) => Ok((base, commit, None)),
             Err(error) => Err(locate_failure(&base, &source, &items, error)),
         }
     }
