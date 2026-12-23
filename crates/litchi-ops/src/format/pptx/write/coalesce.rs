@@ -696,13 +696,18 @@ fn shape_plan(
     }
     let request = super::Request::admit(kind, props, limits)?;
     let mut parsed = None;
+    let mut ordinary = ordinary_plan(file, path, direct, props, limits, scene_cache, &mut parsed);
+    if let Ok(Some(plan)) = &mut ordinary
+        && let Some(format) = &mut plan.format
+    {
+        format.values.include_paragraph_mark = request.include_paragraph_mark;
+    }
     if !super::reapply::candidate(target, props) {
-        return ordinary_plan(file, path, direct, props, limits, scene_cache, &mut parsed);
+        return ordinary;
     }
     // A possible no-op must be resolved against the published owner. When
     // the ordinary plan overlaps a pending edit, the barrier publishes that
     // edit first and the replanned assignment is compared then.
-    let ordinary = ordinary_plan(file, path, direct, props, limits, scene_cache, &mut parsed);
     if let Ok(Some(plan)) = &ordinary
         && pending(plan)
     {
@@ -1249,6 +1254,13 @@ fn format_plan(
         // Cell scopes are planned by `story_plan`.
         Scope::Cell(..) | Scope::CellParagraph(..) | Scope::CellRun(..) => return Ok(None),
     };
+    // The local character comparison does not cover tab stops, list
+    // markers or language. Use the actual per-assignment splice result.
+    let change = if values.has_paragraph_or_language() {
+        ChangeReport::AtCommit
+    } else {
+        ChangeReport::Known(changed)
+    };
     Ok(Some(Plan {
         target: Target {
             slot: true,
@@ -1262,7 +1274,7 @@ fn format_plan(
             scope,
             values,
         })),
-        change: ChangeReport::Known(changed),
+        change,
         staged_bytes,
         original_text,
         notes: false,

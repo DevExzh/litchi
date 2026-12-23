@@ -85,6 +85,7 @@ pub(in crate::format::pptx) struct TextValues {
     character: CharacterFormat<'static>,
     paragraph: ParagraphFormat,
     paragraph_language: Option<Option<String>>,
+    pub(super) include_paragraph_mark: bool,
     tabs: Option<Box<[Tab]>>,
     frame: TextFrameFormat,
     drawing: DrawingFormat,
@@ -218,16 +219,26 @@ impl TextValues {
     }
 
     fn has_extended_format(&self) -> bool {
+        self.has_separate_format() || self.has_paragraph_or_language()
+    }
+
+    fn has_separate_format(&self) -> bool {
         self.style.is_some()
             || self.adjustments.is_some()
             || self.span != [None; 2]
             || !self.borders.is_empty()
             || self.drawing != DrawingFormat::default()
             || self.frame != TextFrameFormat::default()
-            || self.paragraph != ParagraphFormat::default()
+            || self.east_asian.is_some()
+            || self.complex_script.is_some()
+            || self.character != CharacterFormat::default()
+    }
+
+    pub(super) fn has_paragraph_or_language(&self) -> bool {
+        self.paragraph != ParagraphFormat::default()
             || self.paragraph_language.is_some()
             || self.tabs.is_some()
-            || self.character() != CharacterFormat::default()
+            || self.language.is_some()
     }
 
     pub(super) fn assigns_rgb(&self) -> bool {
@@ -242,7 +253,7 @@ impl TextValues {
     /// leave cell properties and geometry on their dedicated routes.
     pub(in crate::format::pptx) fn coalescible(&self) -> bool {
         !self.is_empty()
-            && !self.has_extended_format()
+            && !self.has_separate_format()
             && self.fill.is_none()
             && self.valign.is_none()
             && self.margins.iter().all(Option::is_none)
@@ -364,6 +375,9 @@ impl TextValues {
             .with_text_frame(self.frame)
             .with_drawing_format(self.drawing)
             .with_paragraph_format(self.paragraph);
+        if self.include_paragraph_mark {
+            properties = properties.with_empty_paragraph_mark();
+        }
         if let Some(lang) = &self.paragraph_language {
             properties = properties.with_paragraph_language(lang.as_deref());
         }
@@ -1210,7 +1224,7 @@ impl Pptx {
         limits: &SemanticLimits,
         include_paragraph_mark: bool,
     ) -> Result<Commit> {
-        let values = match kind {
+        let mut values = match kind {
             TextKind::Paragraph => admit(&PARAGRAPH_WRITE_TABLE, props, limits)?,
             TextKind::Run => admit(&RUN_WRITE_TABLE, props, limits)?,
             TextKind::Cell => admit(&CELL_WRITE_TABLE, props, limits)?,
@@ -1377,10 +1391,8 @@ impl Pptx {
             ));
         }
         targets.sort_by_key(|(notes, slide, _)| (*notes, *slide));
-        let mut properties = values.properties();
-        if include_paragraph_mark {
-            properties = properties.with_empty_paragraph_mark();
-        }
+        values.include_paragraph_mark = include_paragraph_mark;
+        let properties = values.properties();
         let mut groups: Vec<(usize, Vec<TextAssignment<'_>>)> = Vec::new();
         let mut notes_groups: Vec<(usize, Vec<TextAssignment<'_>>)> = Vec::new();
         for (notes, slide, target) in &targets {

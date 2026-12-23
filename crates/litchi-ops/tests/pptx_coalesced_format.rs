@@ -330,3 +330,57 @@ fn shape_runs_respect_the_native_source_slide_limit() {
     assert!(removed.diagnostics().commits() <= 2);
     assert!(removed.file().get("/slide[1]/shape[1]").is_err());
 }
+
+#[test]
+fn paragraph_run_and_shape_list_edits_share_one_commit_and_exact_undo() {
+    let bytes = fixture(4);
+    let key = litchi_ops::Key::wire;
+    let plan = vec![
+        (
+            "/slide[1]/shape[1]/paragraph[1]".to_owned(),
+            Props::new()
+                .with(key("level"), "2")
+                .with(key("marginLeft"), "24pt")
+                .with(key("indent"), "-12pt")
+                .with(key("tabs"), "720,1in:ctr")
+                .with(key("lineSpacing"), "125%")
+                .with(key("lang"), "fr-CA"),
+        ),
+        (run(2), Props::new().with(key("lang"), "fr-FR")),
+        (
+            "/slide[1]/shape[3]".to_owned(),
+            Props::new().with(key("list"), "numbered"),
+        ),
+        (
+            "/slide[1]/shape[4]/paragraph[1]".to_owned(),
+            Props::new().with(key("level"), "2"),
+        ),
+    ];
+    let items: Vec<_> = plan
+        .iter()
+        .map(|(path, props)| item(path.clone(), props.clone()))
+        .collect();
+    for eager in [false, true] {
+        let file = open(&bytes, eager);
+        let batch = file.batch(&items, BatchMode::Atomic).unwrap();
+        assert_eq!(batch.diagnostics().commits(), 1);
+        assert_eq!(changes(batch.value()), vec![true; 4]);
+        assert_eq!(batch.file().to_bytes().unwrap(), sequential(&file, &plan));
+        let same = batch.file().batch(&items, BatchMode::Atomic).unwrap();
+        assert_eq!(changes(same.value()), vec![false; 4]);
+        assert_eq!(
+            same.file().to_bytes().unwrap(),
+            batch.file().to_bytes().unwrap()
+        );
+        assert_eq!(
+            batch
+                .patch()
+                .inverse()
+                .apply(batch.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}
