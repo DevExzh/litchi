@@ -121,7 +121,10 @@ fn parse_tabs(value: Option<Scalar<'_>>) -> Result<Box<[litchi_ppt::TextTabStop]
             .last()
             .is_some_and(|s: &litchi_ppt::TextTabStop| s.position == position)
         {
-            return Err(invalid_geometry("tabs coincide in PPT master units"));
+            return Err(crate::Error::new(
+                crate::Code::UnsupportedProperty,
+                "these tab stops coincide after rounding to PPT master units",
+            ));
         }
         out.push(litchi_ppt::TextTabStop {
             position,

@@ -41,6 +41,7 @@ fn shared_rulers_and_invalid_tab_stops_are_not_written() {
     let many = set(&one, RECT, &["text=First\rSecond"]);
     for (file, field, code) in [
         (&many, "TaBs=720:center", Code::UnsupportedProperty),
+        (&one, "TaBs=1.0005in,1in", Code::UnsupportedProperty),
         (&one, "TaBs=720:nonsense", Code::InvalidValue),
         (&one, "TaBs=720,720:right", Code::InvalidValue),
     ] {
@@ -49,6 +50,30 @@ fn shared_rulers_and_invalid_tab_stops_are_not_written() {
             .unwrap_err();
         assert_eq!(error.code(), code);
         assert_eq!(error.property_wire(), Some("TaBs"));
+        if code == Code::UnsupportedProperty {
+            if field == "TaBs=720:center" {
+                assert!(error.message().contains("whole text box"), "{error}");
+            }
+            use litchi_ops::{
+                BatchItem, Props,
+                batch::{Options, Unsupported},
+            };
+            let mut item = BatchItem::new("set");
+            item.path = Some(PARA.into());
+            item.props = Some(Props::from_wire([
+                ("bold", "true"),
+                field.split_once('=').unwrap(),
+            ]));
+            let changed = file
+                .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+                .unwrap();
+            assert_eq!(changed.value().warnings[0].property_wire(), Some("TaBs"));
+            assert_eq!(props(changed.file(), PARA)["bold"], "true");
+            assert_eq!(
+                props(changed.file(), PARA).get("tabs"),
+                props(file, PARA).get("tabs")
+            );
+        }
     }
 }
 

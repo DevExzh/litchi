@@ -46,6 +46,12 @@ impl Transaction {
         {
             return Ok(());
         }
+        if tabs.is_some() && body.text().contains('\r') {
+            return Err(Error::Refused(Refusal::UnsupportedElement {
+                element: "tabs",
+                reason: "tab stops belong to the whole text box and would change other paragraphs",
+            }));
+        }
         if body.text().is_empty() {
             return Err(Error::Refused(Refusal::UnsupportedElement {
                 element: "paragraph",
