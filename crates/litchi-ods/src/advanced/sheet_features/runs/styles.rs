@@ -1,7 +1,7 @@
 //! Copy-on-write automatic text styles for spreadsheet spans.
 
 use super::super::{
-    OFFICE, STYLE, SVG, Splice, append_automatic_styles, escape_xml, render_tag, tag_parts,
+    OFFICE, STYLE, SVG, Splice, append_automatic_styles, drawing, escape_xml, render_tag, tag_parts,
 };
 use super::{Result, Span, attribute, container, descendants, invalid_error, is_element};
 use crate::advanced::{invalid, scan_part, validate_token, write_style_open};
@@ -90,7 +90,9 @@ pub(super) fn script(ch: char) -> Option<usize> {
 }
 
 impl Property {
-    pub(super) fn names(self) -> &'static [&'static str] {
+    /// Qualified ODF attribute names, in Western, Asian and complex order
+    /// for properties with distinct script variants.
+    pub fn names(self) -> &'static [&'static str] {
         let i = self as usize;
         if i < SCRIPT_NAMES.len() {
             &SCRIPT_NAMES[i]
@@ -114,23 +116,6 @@ impl Property {
                     || tail.starts_with("style-name")
             },
             _ => self.names().contains(&name),
-        }
-    }
-}
-
-// Keep producer extensions in source order and put the editable fields in
-// registry order. The same assignments in any order share an automatic style.
-fn canonicalize(attrs: &mut [(String, String)]) {
-    let mut end = attrs.len();
-    for &key in SCRIPT_NAMES
-        .as_flattened()
-        .iter()
-        .chain(&COMMON_NAMES)
-        .rev()
-    {
-        if let Some(i) = attrs[..end].iter().position(|(k, _)| k == key) {
-            attrs[i..end].rotate_left(1);
-            end -= 1;
         }
     }
 }
@@ -218,7 +203,6 @@ impl Styles {
             for (_, child) in descendants(spans, i) {
                 if child.parent == Some(i) && is_element(child, STYLE, "text-properties") {
                     style.attributes = tag_parts(&xml[child.start..child.tag_end])?.1;
-                    canonicalize(&mut style.attributes);
                 } else {
                     style.opaque = true;
                 }
@@ -279,10 +263,15 @@ impl Styles {
         if attrs.is_empty() {
             return Ok(parent);
         }
-        canonicalize(&mut attrs);
         for (n, &index) in &self.names {
             let s = &self.entries[index];
-            if s.automatic && !s.opaque && s.parent == parent && s.attributes == attrs {
+            // Attribute order is immaterial. Reuse the producer's original spelling.
+            if s.automatic
+                && !s.opaque
+                && s.parent == parent
+                && s.attributes.len() == attrs.len()
+                && attrs.iter().all(|(k, v)| s.get(k) == Some(v.as_str()))
+            {
                 return Ok(Some(n.clone()));
             }
         }
@@ -317,9 +306,8 @@ fn ensure_face(xml: &str, spans: &[Span], family: &str, edits: &mut Vec<Splice>)
     );
     if let Some(i) = container(spans, "font-face-decls") {
         let owner = &spans[i];
-        for (_, s) in descendants(spans, i)
-            .filter(|(_, s)| s.parent == Some(i) && is_element(s, STYLE, "font-face"))
-        {
+        for j in drawing::direct(spans, i, STYLE, "font-face") {
+            let s = &spans[j];
             if attribute(xml, s, b"style:name")?.as_deref() == Some(family) {
                 if attribute(xml, s, b"svg:font-family")?
                     .is_some_and(|name| name.trim_matches(['\'', '"']) != family)
@@ -329,15 +317,7 @@ fn ensure_face(xml: &str, spans: &[Span], family: &str, edits: &mut Vec<Splice>)
                 return Ok(());
             }
         }
-        let tag = &xml[owner.start..owner.tag_end];
-        if let Some(start) = tag.strip_suffix("/>") {
-            edits.push((
-                owner.start..owner.end,
-                format!("{start}>{face}</{}>", tag_parts(tag)?.0).into_bytes(),
-            ));
-        } else {
-            edits.push((owner.close_start..owner.close_start, face.into_bytes()));
-        }
+        edits.push(drawing::insert(xml, owner, owner.close_start, face)?);
     } else {
         let i = container(spans, "automatic-styles")
             .or_else(|| container(spans, "body"))

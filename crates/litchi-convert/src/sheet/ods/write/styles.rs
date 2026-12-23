@@ -216,31 +216,28 @@ fn color(book: &Workbook, c: Color) -> Option<String> {
 fn text_properties(book: &Workbook, font: &Font, run: bool) -> String {
     let family = escaped(&font.name);
     let size = twips_to_pt(i64::from(font.height));
-    let mut s =
-        format!(r#"<style:text-properties fo:font-family="{family}" fo:font-size="{size}""#);
+    let mut s = String::from("<style:text-properties");
     // Calc resolves span typefaces through content.xml's face declarations.
-    if run {
-        if !family.is_empty() {
-            let _ = write!(
-                s,
-                r#" style:font-name="{family}" style:font-name-asian="{family}" style:font-name-complex="{family}""#
-            );
-        }
-        let _ = write!(
-            s,
-            r#" style:font-size-asian="{size}" style:font-size-complex="{size}""#
-        );
-    }
-    if font.bold {
-        s.push_str(r#" fo:font-weight="bold""#);
-        if run {
-            s.push_str(r#" style:font-weight-asian="bold" style:font-weight-complex="bold""#);
-        }
-    }
-    if font.italic {
-        s.push_str(r#" fo:font-style="italic""#);
-        if run {
-            s.push_str(r#" style:font-style-asian="italic" style:font-style-complex="italic""#);
+    use litchi_ods::advanced::sheet_features::runs::Property as P;
+    for (key, value) in [
+        (P::Family, Some(family.as_str())),
+        (
+            P::FontName,
+            (run && !family.is_empty()).then_some(family.as_str()),
+        ),
+        (P::Size, Some(size.as_str())),
+        (P::Weight, font.bold.then_some("bold")),
+        (P::Slant, font.italic.then_some("italic")),
+    ] {
+        if let Some(value) = value {
+            let names = key.names();
+            for name in if run && key != P::Family {
+                names
+            } else {
+                &names[..1]
+            } {
+                let _ = write!(s, r#" {name}="{value}""#);
+            }
         }
     }
     if font.strike {

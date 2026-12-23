@@ -19,6 +19,7 @@ use crate::{
 };
 
 impl Ods {
+    #[inline(never)]
     pub(super) fn has_runs(&self, sheet: u32) -> bool {
         self.layout_index()
             .is_some_and(|idx| idx.has_rich_text(sheet as usize))
@@ -384,6 +385,7 @@ pub(super) fn add(
     Ok((commit, path(sheet, at, step).to_path()))
 }
 
+#[inline(never)]
 pub(super) fn path(sheet: u32, at: (u32, u32), step: PathStep<'static>) -> NodePath<'static> {
     NodePath::inline(&[
         PathStep::at("sheet", Position::new(sheet as usize)),

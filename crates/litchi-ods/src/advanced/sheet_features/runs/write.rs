@@ -1,8 +1,8 @@
 //! Splice one span and split its enclosing physical repetitions as needed.
 
 use super::super::{
-    Group, MAX_COLUMNS, MAX_ROWS, Splice, after_rows, bind, cell_runs, escape_xml, row_markup,
-    row_runs, run_markup, select_sheet, set_attr, splice_sheet, tag_parts,
+    Group, MAX_COLUMNS, MAX_ROWS, Splice, after_rows, bind, cell_runs, drawing, escape_xml,
+    row_markup, row_runs, run_markup, select_sheet, set_attr, splice_sheet, tag_parts,
 };
 use super::{Change, Result, Run, Span, Styles, TEXT, attribute, paragraphs, parse, scan};
 use crate::advanced::{OFFICE, TABLE, invalid, resolved_attribute, start_qname};
@@ -178,16 +178,13 @@ pub(crate) fn edit(
         };
         markup.push_str(&format!("<table:table-row>{cell}</table:table-row>"));
         let sheet = &spans[table];
-        if let Some(start) = xml[sheet.start..sheet.end].strip_suffix("/>") {
-            let name = start_qname(xml, sheet)?;
-            let replacement = format!(
-                r#"{start}><table:table-column table:number-columns-repeated="{}"/>{markup}</{name}>"#,
+        if sheet.tag_end == sheet.end {
+            markup = format!(
+                r#"<table:table-column table:number-columns-repeated="{}"/>{markup}"#,
                 col + 1
             );
-            edits.push((sheet.start..sheet.end, replacement.into_bytes()));
-        } else {
-            edits.push((at..at, markup.into_bytes()));
         }
+        edits.push(drawing::insert(xml, sheet, at, markup)?);
     }
     Ok((splice_sheet(source, edits, limit)?, index))
 }
