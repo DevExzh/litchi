@@ -1,11 +1,9 @@
 //! Replace picture-frame BLIPs without changing any other consumers of a slot.
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use litchi_odraw::image::{self, builder::BlipBuilder};
 
-use super::{
-    Error, PackageError, Position, Result, Target, Transaction, invalid, unsupported, wire,
-};
+use super::{Error, PackageError, Position, Refusal, Result, Target, Transaction, invalid, wire};
 use crate::slide_order::{
     blank::{find_nested, replace_nested},
     build_picture_fbse, picture_stream, read_payload_u32,
@@ -15,6 +13,13 @@ use crate::{Presentation, RecordType, shapes::PictureFrameKind};
 
 const GROUP: &[u16] = &[RecordType::PPDrawing as u16, 0xf002, 0xf003];
 const STORE: &[u16] = &[RecordType::PPDrawingGroup as u16, 0xf000, 0xf001];
+
+fn unsupported(reason: &'static str) -> Error {
+    Error::Refused(Refusal::UnsupportedElement {
+        element: "src",
+        reason,
+    })
+}
 
 fn missing() -> Error {
     unsupported("expected an unambiguous embedded PPT picture frame and picture store")
@@ -140,18 +145,16 @@ fn replace_frames(before: &[u8], mut selected: HashMap<u32, (u32, u32)>) -> Resu
     replace_nested(before, GROUP, &output)
 }
 
-fn append_bitmap(pictures: &mut Vec<u8>, slots: usize, data: &[u8]) -> Result<Vec<u8>> {
-    let kind = crate::writer::blip::detect(data)
-        .filter(|kind| !kind.is_meta())
-        .ok_or_else(|| invalid("PPT needs a PNG, JPEG, BMP or TIFF picture"))?;
+fn append_bitmap(
+    pictures: &mut Vec<u8>,
+    slots: usize,
+    kind: image::Kind,
+    data: &[u8],
+) -> Result<Vec<u8>> {
     if slots == 4095 {
         return Err(PackageError::ResourceLimit("the PPT picture store is full".into()).into());
     }
     let offset = u32::try_from(pictures.len()).map_err(|_| missing())?;
-    let data = crate::writer::blip::bitmap_payload(data);
-    if kind == image::Kind::Dib && data.len() < 12 {
-        return Err(invalid("the BMP source has a truncated bitmap header"));
-    }
     let image = BlipBuilder::bitmap(kind, data).map_err(|_| missing())?;
     image
         .write(pictures, Default::default())
@@ -180,12 +183,28 @@ impl Transaction {
         if original.is_empty() {
             return Err(missing());
         }
-        let context =
-            image::Context::new().with_delay(image::Delay::new(&original, Default::default()));
+        let delay = image::Delay::new(&original, Default::default());
+        let context = image::Context::new().with_delay(delay);
         let mut pictures = original.clone();
-        let mut added = HashMap::new();
+        // Inactive slots can still own a delayed BLIP retained for undo.
+        // Match the actual bytes too, since a producer can repeat a UID.
+        let mut stored = HashMap::new();
+        for (i, block) in blocks.iter().enumerate() {
+            if let image::Block::Entry(entry) = block
+                && entry.size() != 0
+                && let Some(offset) = entry.delay_offset()
+                && let Ok(image::Block::Blip(blip)) = delay.at(offset)
+                && entry.size() as usize == blip.record().len() as usize + 8
+                && entry.win() == blip.kind()
+                && blip
+                    .uids()
+                    .is_some_and(|ids| ids.effective() == entry.uid())
+            {
+                stored.insert(blip.data(), i + 1);
+            }
+        }
         let mut changed = Vec::new();
-        let mut pages = BTreeMap::<usize, Vec<_>>::new();
+        let mut pages = vec![Vec::new(); self.working.document.slides().len()];
         let positions: HashMap<_, _> = self
             .working
             .document
@@ -201,12 +220,12 @@ impl Transaction {
                 .ok_or_else(missing)?
                 .persist_id();
             let position = positions.get(&persist).ok_or_else(missing)?;
-            pages
-                .entry(*position)
-                .or_default()
-                .push((target.shape().get(), data));
+            pages[*position].push((target.shape().get(), data));
         }
-        for (position, targets) in pages {
+        for (position, targets) in pages.into_iter().enumerate() {
+            if targets.is_empty() {
+                continue;
+            }
             let slide = reader.slide_at(position)?.ok_or_else(missing)?;
             let shapes = slide.shapes()?;
             let mut selected = HashMap::new();
@@ -227,7 +246,9 @@ impl Transaction {
                 if selected.contains_key(&shape.id()) {
                     return Err(invalid("a picture was assigned more than once"));
                 }
-                if blip.data() == data || blip.data() == crate::writer::blip::bitmap_payload(data) {
+                let kind = crate::writer::blip::replacement_kind(data).map_err(Error::Refused)?;
+                let payload = crate::writer::blip::bitmap_payload(data);
+                if blip.data() == data || blip.data() == payload {
                     selected.insert(shape.id(), (old as u32, old as u32));
                     continue;
                 }
@@ -237,12 +258,12 @@ impl Transaction {
                 ) {
                     return Err(missing());
                 }
-                let next = if let Some(&next) = added.get(data) {
+                let next = if let Some(&next) = stored.get(payload) {
                     next
                 } else {
-                    entries.push(append_bitmap(&mut pictures, entries.len(), data)?);
+                    entries.push(append_bitmap(&mut pictures, entries.len(), kind, payload)?);
                     counts.push(0);
-                    added.insert(data, entries.len());
+                    stored.insert(payload, entries.len());
                     entries.len()
                 };
                 counts[old] = counts[old].checked_sub(1).ok_or_else(missing)?;
@@ -285,11 +306,13 @@ impl Transaction {
             before: document.into(),
             after: after.into(),
         });
-        changed.push(Rewrite {
-            owner: Owner::Pictures,
-            before: original.into(),
-            after: pictures.into(),
-        });
+        if pictures.len() != original.len() {
+            changed.push(Rewrite {
+                owner: Owner::Pictures,
+                before: original.into(),
+                after: pictures.into(),
+            });
+        }
         self.publish_pages(changed)?;
         self.live_document_changed = true;
         Ok(())

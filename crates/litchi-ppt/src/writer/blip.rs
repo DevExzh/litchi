@@ -5,6 +5,9 @@
 //! that FBSEs live in the Dgg BStore while BLIPs form the headerless
 //! `Pictures` BStoreDelay stream.
 
+mod frame;
+pub use frame::replacement_kind;
+
 use std::io::{self, Write};
 
 use litchi_odraw::image::builder::{BlipBuilder, StoreBuilder};
