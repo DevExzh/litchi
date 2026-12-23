@@ -481,6 +481,8 @@ fn fit_to_page_defaults_are_readable_and_byte_exact() {
     for setup in [
         "",
         r#"<pageSetup paperSize="9"/>"#,
+        r#"<pageSetup fitToWidth="1"/>"#,
+        r#"<pageSetup fitToHeight="1"/>"#,
         r#"<pageSetup fitToWidth="1" fitToHeight="1"/>"#,
     ] {
         let xml = format!(
@@ -506,9 +508,9 @@ fn fit_to_page_defaults_are_readable_and_byte_exact() {
             let skipped = dump
                 .warnings()
                 .iter()
-                .filter(|e| e.message().contains("fitToPage"))
+                .filter(|e| e.property_wire() == Some("fitToPage"))
                 .count();
-            assert_eq!(skipped, usize::from(!setup.contains("fitToWidth")));
+            assert_eq!(skipped, 1, "{setup}");
             let same = file.set(TAB, props! {fit.clone() => "1x1"}).unwrap();
             let same = same.set(TAB, props! {fit.clone() => "1x1"}).unwrap();
             assert_eq!(same.to_bytes().unwrap(), bytes);
