@@ -16,8 +16,8 @@ struct Anchor {
     replacement: Option<Vec<u8>>,
 }
 
-/// A single worksheet's drawing commands. An error discards the run at the
-/// caller. Removed media names and drawing ids can be reused immediately.
+/// A single worksheet's drawing commands. Discard the batch on any error.
+/// Removed media names and drawing ids can be reused immediately.
 pub struct Batch {
     edit: Edit,
     drawing: PackURI,
@@ -57,14 +57,20 @@ impl Edit {
                 ElementKind::Shape => shapes.push_back(anchors.len()),
                 _ => {},
             }
-            ids.push((element.id.unwrap_or(0), anchors.len()));
+            let (span, id) = element.anchor(xml)?;
+            ids.push((id, anchors.len()));
             anchors.push(Anchor {
-                span: element.anchor_span(),
+                span,
                 placement: element.placement,
                 replacement: None,
             });
         }
-        let mut references = HashMap::new();
+        let rels = self.staged.opc().get_part(&drawing)?.rels();
+        // The OPC allocator reserves numeric aliases such as rId01.
+        if rels.iter().any(|r| r.r_id().starts_with("rId0")) {
+            return Err(unsupported_drawing());
+        }
+        let mut references: HashMap<_, _> = rels.iter().map(|r| (r.r_id().to_owned(), 0)).collect();
         quotes(&mut references, xml, true);
         let mut owners = HashMap::new();
         for link in crate::part_edit::internal_links(self.staged.opc()) {
@@ -73,11 +79,6 @@ impl Edit {
                     .entry(target.as_str().to_ascii_lowercase())
                     .or_default() += 1;
             }
-        }
-        // A group or compatibility branch may contain additional ids.
-        let next = objects::next_id(xml, &limits)?;
-        if next > ids.peek().map_or(1, |v| v.0).saturating_add(1).max(2) {
-            ids.push((next - 1, usize::MAX));
         }
         Ok(Batch {
             bytes: xml.len(),
@@ -109,11 +110,11 @@ impl Edit {
 // Match the full-part quoted-value test in objects::detach, including
 // references inside unprojected anchors and extension content.
 fn quotes(counts: &mut HashMap<String, usize>, data: &[u8], add: bool) {
-    for value in data.split(|b| *b == b'"').filter(|s| s.starts_with(b"rId")) {
+    for value in data.split(|b| *b == b'"') {
         if let Ok(value) = std::str::from_utf8(value) {
             if let Some(n) = counts.get_mut(value) {
                 *n = if add { *n + 1 } else { n.saturating_sub(1) };
-            } else if add {
+            } else if add && value.starts_with("rId") {
                 counts.insert(value.to_owned(), 1);
             }
         }
@@ -215,6 +216,11 @@ impl Batch {
             let name = format!("/xl/media/image{cursor}.{ext}");
             *cursor += 1;
             if self.media.insert(name.clone()) {
+                // A dangling link may already own the proposed name. Let the
+                // ordinary relationship allocator decide whether to reuse it.
+                if self.owners.get(&name).is_some_and(|n| *n != 0) {
+                    return Err(unsupported_drawing());
+                }
                 break name;
             }
         };
@@ -347,9 +353,6 @@ impl Batch {
         let detached = objects::detach(&xml, kind, 0, &self.limits)?;
         quotes(&mut self.references, &xml[range.clone()], false);
         for id in detached.released {
-            if !id.starts_with("rId") {
-                return Err(unsupported_drawing());
-            }
             if self.references.get(&id).copied().unwrap_or(0) == 0 {
                 self.release(&id)?;
             }
@@ -379,7 +382,7 @@ impl Batch {
         let Some(rel) = part.rels_mut().remove(id) else {
             return Ok(());
         };
-        if let Ok(n) = id[3..].parse::<usize>() {
+        if let Some(n) = id.strip_prefix("rId").and_then(|n| n.parse::<usize>().ok()) {
             self.next_rel = self.next_rel.min(n.max(1));
         }
         if rel.is_external() {
