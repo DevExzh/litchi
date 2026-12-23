@@ -8094,6 +8094,7 @@ fn rewrite_movie_title_operation(
                 encoding="utf-8",
             )
             tests = root / boundaries.KEYNOTE_SLIDE_MEDIA_LIFECYCLE_COMMENT_CODEC_TEST_SOURCE
+            tests.parent.mkdir(parents=True, exist_ok=True)
             tests.write_text(
                 "#[test]\nfn lifecycle_rewrite_round_trip() { prepare_comment_storage_lifecycle_rewrite(); execution_requirements; execute; replacing_storage_uuid; unknown; }\n",
                 encoding="utf-8",
