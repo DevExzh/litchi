@@ -24,6 +24,9 @@ enum Kind {
     NoBreakHyphen,
     SoftHyphen,
     Drawing,
+    WordShape,
+    ShapeStory,
+    StoryProperties(usize),
     Object,
     FootnoteReference,
     EndnoteReference,
@@ -92,6 +95,15 @@ impl Run {
                 }
             }
 
+            if let Some((
+                kind @ (Kind::WordShape | Kind::ShapeStory | Kind::StoryProperties(_)),
+                _,
+                start,
+            )) = &mut capture
+            {
+                *kind = shape_content(*kind, &event, &namespace, depth - *start);
+            }
+
             match event {
                 Event::Start(element) => {
                     depth = depth.checked_add(1).ok_or_else(|| {
@@ -121,6 +133,17 @@ impl Run {
                             run_depth = Some(depth);
                             saw_run = true;
                         }
+                    } else if let Some((kind @ Kind::Drawing, _, start)) = &mut capture
+                        && depth == *start + 4
+                        && element.local_name().as_ref() == b"wsp"
+                        && namespace
+                            == quick_xml::name::ResolveResult::Bound(quick_xml::name::Namespace(
+                                crate::textbox::WPS_NAMESPACE,
+                            ))
+                    {
+                        // A direct payload of graphicData. Group and nested story
+                        // children must not turn the outer frame into a text box.
+                        *kind = Kind::WordShape;
                     } else if run_depth.is_some_and(|root| depth == root + 1)
                         && !is_fragment_word_name(
                             &namespace,
@@ -228,6 +251,48 @@ impl Run {
     }
 }
 
+/// Only plain text stories can use the drawing inventory's text. Keep
+/// equations and other embedded semantics on the ordinary drawing path.
+/// Depth counts open elements beneath w:drawing. The direct shape is at
+/// depth four, followed by wps:txbx and w:txbxContent.
+fn shape_content(
+    kind: Kind,
+    event: &Event<'_>,
+    namespace: &quick_xml::name::ResolveResult<'_>,
+    depth: usize,
+) -> Kind {
+    match (kind, event) {
+        (Kind::WordShape, Event::Start(element))
+            if element.local_name().as_ref() == b"txbxContent" =>
+        {
+            if depth == 5 && crate::namespace::is_wordprocessing_namespace(namespace) {
+                Kind::ShapeStory
+            } else {
+                Kind::Drawing
+            }
+        },
+        (Kind::ShapeStory, Event::Start(element) | Event::Empty(element)) => {
+            if !crate::namespace::is_wordprocessing_namespace(namespace) {
+                return Kind::Drawing;
+            }
+            match (depth, element.local_name().as_ref()) {
+                (6, b"p") | (7, b"r") | (8, b"t" | b"br" | b"cr" | b"tab") => kind,
+                (7, b"pPr") | (8, b"rPr") => {
+                    if matches!(event, Event::Start(_)) {
+                        Kind::StoryProperties(depth + 1)
+                    } else {
+                        kind
+                    }
+                },
+                _ => Kind::Drawing,
+            }
+        },
+        (Kind::StoryProperties(start), Event::End(_)) if depth == start => Kind::ShapeStory,
+        (Kind::ShapeStory, Event::End(_)) if depth == 6 => Kind::WordShape,
+        _ => kind,
+    }
+}
+
 fn classify(
     namespace: &quick_xml::name::ResolveResult<'_>,
     name: quick_xml::name::QName<'_>,
@@ -301,10 +366,10 @@ fn push_content(
         Kind::CarriageReturn => contents.push(RunContent::CarriageReturn),
         Kind::NoBreakHyphen => contents.push(RunContent::NoBreakHyphen),
         Kind::SoftHyphen => contents.push(RunContent::SoftHyphen),
-        Kind::Drawing => {
+        Kind::Drawing | Kind::WordShape | Kind::ShapeStory | Kind::StoryProperties(_) => {
             let images = parse_inline_images(raw)?;
             if images.is_empty() {
-                push_unknown(contents, &range);
+                push_unknown(contents, &range, matches!(kind, Kind::WordShape));
             } else {
                 contents.extend(
                     images
@@ -315,7 +380,7 @@ fn push_content(
         },
         Kind::Object => match parse_embedded_object(raw)? {
             Some(object) => contents.push(RunContent::EmbeddedObject(Box::new(object))),
-            None => push_unknown(contents, &range),
+            None => push_unknown(contents, &range, false),
         },
         Kind::FootnoteReference => contents.push(RunContent::FootnoteReference(note_id(
             raw,
@@ -331,7 +396,7 @@ fn push_content(
         },
         Kind::FootnoteMark => contents.push(RunContent::FootnoteMark),
         Kind::EndnoteMark => contents.push(RunContent::EndnoteMark),
-        Kind::Unknown => push_unknown(contents, &range),
+        Kind::Unknown => push_unknown(contents, &range, false),
     }
     Ok(())
 }
@@ -388,8 +453,8 @@ fn scalar_element(
     }
 }
 
-fn push_unknown(contents: &mut Vec<RunContent>, source: &XmlRef) {
+fn push_unknown(contents: &mut Vec<RunContent>, source: &XmlRef, word_shape: bool) {
     contents.push(RunContent::Unknown(Box::new(
-        OpaqueRunContent::from_xml_ref(source.clone()),
+        OpaqueRunContent::from_xml_ref(source.clone(), word_shape),
     )));
 }

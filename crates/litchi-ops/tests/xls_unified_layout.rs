@@ -206,7 +206,7 @@ fn invalid_layout_values_are_typed_and_atomic() {
         ),
         (
             "/Data/col[A]",
-            litchi_ops::Props::from_props(props! { litchi_ops::Key::wire("outline") => 1 })
+            litchi_ops::Props::from_props(props! { litchi_ops::Key::wire("outline") => 8 })
                 .unwrap(),
         ),
     ] {
@@ -266,5 +266,361 @@ fn layout_path_writes_publish_the_native_edit_bytes() {
             "eager={eager}"
         );
         assert_eq!(owner.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn outline_markers_clear_independently_and_replay_without_cells() {
+    use litchi_core::FileFormat;
+    use litchi_ops::{BatchMode, Key, PropValue, create};
+    let bytes = fixture();
+    for eager in [false, true] {
+        let owner = open_owner(&bytes, eager);
+        let mut file = owner
+            .set(
+                "/Data/row[9]",
+                props! { Key::wire("outline") => 0, Key::wire("collapsed") => false },
+            )
+            .unwrap();
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+        for path in ["/Data/row[9]", "/Data/col[C]"] {
+            let commit = file
+                .edit(|tx| {
+                    tx.set(
+                        path,
+                        props! {
+                            Key::wire("group") => 3,
+                            Key::wire("collapsed") => true,
+                            Key::wire("hidden") => true
+                        },
+                    )?;
+                    Ok::<_, litchi_ops::Error>(())
+                })
+                .unwrap();
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(commit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+            file = litchi_ops::open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+            let same = file
+                .set(path, props! { Key::wire("outlineLevel") => 3 })
+                .unwrap();
+            assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+            let cleared = file
+                .set(path, props! { Key::wire("outline") => PropValue::Null })
+                .unwrap();
+            assert_eq!(property(&cleared, path, "outlineLevel"), None);
+            assert_eq!(
+                property(&cleared, path, "collapsed").as_deref(),
+                Some("true")
+            );
+            let shown = cleared
+                .set(path, props! { Key::wire("collapsed") => PropValue::Null })
+                .unwrap();
+            assert_eq!(property(&shown, path, "collapsed"), None);
+            assert_eq!(property(&shown, path, "hidden").as_deref(), Some("true"));
+            assert_eq!(
+                file.set(
+                    path,
+                    props! {Key::wire("outline") => 3, Key::wire("outlineLevel") => 4}
+                )
+                .unwrap_err()
+                .code(),
+                Code::InvalidArgument
+            );
+        }
+        let dump = file.dump().unwrap();
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        for path in ["/Data/row[9]", "/Data/col[C]"] {
+            for book in [&file, replay.file()] {
+                assert_eq!(property(book, path, "outlineLevel").as_deref(), Some("3"));
+                assert_eq!(property(book, path, "collapsed").as_deref(), Some("true"));
+                assert_eq!(property(book, path, "hidden").as_deref(), Some("true"));
+            }
+        }
+        assert_eq!(replay.file().dump().unwrap().items(), dump.items());
+    }
+}
+
+#[test]
+fn new_outlined_rows_replay_in_one_layout_run_before_values() {
+    use litchi_ops::{BatchMode, Key, create};
+    let book = create(litchi_core::FileFormat::Xls).unwrap();
+    let populated = book
+        .edit(|tx| {
+            for i in 1..=3000 {
+                tx.set(
+                    format!("/sheet[1]/row[{i}]").as_str(),
+                    props! {
+                        Key::wire("outline") => 1,
+                        Key::wire("hidden") => true
+                    },
+                )?;
+            }
+            for i in 1..=3000 {
+                tx.set(
+                    format!("/sheet[1]/A{i}").as_str(),
+                    props! { Key::wire("value") => i },
+                )?;
+            }
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap();
+    assert_eq!(populated.diagnostics().commits(), 2);
+    let dump = populated.file().dump().unwrap();
+    let replay = book.batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(replay.file().dump().unwrap().items(), dump.items());
+    assert_eq!(
+        property(replay.file(), "/sheet[1]/row[3000]", "outlineLevel").as_deref(),
+        Some("1")
+    );
+}
+
+#[test]
+fn autofit_estimates_unicode_lines_and_preserves_the_outline() {
+    use litchi_ops::keys;
+    let path = "/Data/col[B]";
+    for eager in [false, true] {
+        let owner = open_owner(&fixture(), eager);
+        let file = owner
+            .set("/Data/B1", props! { keys::cell::VALUE => "short\n界Aﾊ☕" })
+            .unwrap();
+        let assignments = || props! {keys::column::AUTOFIT => true, keys::column::OUTLINE => 2};
+        let commit = file.edit(|tx| tx.set(path, assignments())).unwrap();
+        let bytes = commit.file().to_bytes().unwrap();
+        let fitted = open_owner(&bytes, eager);
+        assert_eq!(property(&fitted, path, "width").as_deref(), Some("8"));
+        assert_eq!(
+            property(&fitted, path, "outlineLevel").as_deref(),
+            Some("2")
+        );
+        assert_eq!(
+            fitted.set(path, assignments()).unwrap().to_bytes().unwrap(),
+            bytes
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+        let fit_flag = |file: &File| {
+            let book = litchi_xls::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+            book.reader_ref()
+                .unwrap()
+                .xls_worksheet(0)
+                .unwrap()
+                .column_layout(1)
+                .unwrap()
+                .is_best_fit()
+        };
+        assert!(fit_flag(&fitted));
+        let fixed = fitted
+            .set(path, props! {keys::column::AUTOFIT => false})
+            .unwrap();
+        assert!(!fit_flag(&fixed));
+        assert_eq!(property(&fixed, path, "width").as_deref(), Some("8"));
+        assert_eq!(
+            file.set(
+                path,
+                props! {keys::column::AUTOFIT => true, keys::column::WIDTH => 10.0}
+            )
+            .unwrap_err()
+            .code(),
+            Code::InvalidArgument
+        );
+        let wide = fixed
+            .set("/Data/B1", props! { keys::cell::VALUE => "界".repeat(150) })
+            .unwrap()
+            .set(path, assignments())
+            .unwrap();
+        assert_eq!(property(&wide, path, "width").as_deref(), Some("255"));
+    }
+}
+
+#[test]
+fn protected_sheet_refuses_outline_and_autofit_writes() {
+    use litchi_ops::{Key, keys};
+    let book = open_owner(&fixture(), true)
+        .set("/Data", props! { Key::wire("protect") => true })
+        .unwrap();
+    let bytes = book.to_bytes().unwrap();
+    let row = book
+        .set("/sheet[1]/row[7]", props! {keys::row::OUTLINE => 2})
+        .unwrap_err();
+    assert_eq!(row.code(), Code::DocumentProtected, "{row}");
+    let column = book
+        .set("/sheet[1]/col[B]", props! {keys::column::AUTOFIT => true})
+        .unwrap_err();
+    assert_eq!(column.code(), Code::DocumentProtected, "{column}");
+    assert_eq!(book.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn named_and_positional_rows_share_a_run_and_report_changes_per_row() {
+    use litchi_ops::{BatchItem, BatchMode, ItemResult, Key, Props};
+    for eager in [false, true] {
+        let bytes = fixture();
+        let owner = open_owner(&bytes, eager);
+        let items = [
+            ("/Data/row[3]", "30pt"),
+            ("/sheet[1]/row[1]", "22pt"),
+            ("/Data/row[4]", "20pt"),
+        ]
+        .map(|(path, height)| {
+            let mut item = BatchItem::new("set");
+            item.path = Some(path.into());
+            item.props = Some(Props::new().with(Key::wire("height"), height));
+            item
+        });
+        let commit = owner.batch(&items, BatchMode::Atomic).unwrap();
+        assert_eq!(commit.diagnostics().commits(), 1);
+        let changes: Vec<_> = commit
+            .value()
+            .iter()
+            .map(|item| match item {
+                ItemResult::Applied(applied) => applied.changed,
+                other => panic!("unexpected result: {other:?}"),
+            })
+            .collect();
+        assert_eq!(changes, [false, true, true]);
+        let repeated = commit.file().batch(&items, BatchMode::Atomic).unwrap();
+        assert!(!repeated.diagnostics().changed());
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
+fn empty_row_heights_yield_to_values_and_outlines_at_the_replay_limit() {
+    use litchi_core::FileFormat;
+    use litchi_ops::{BatchMode, create};
+    use litchi_xls::writer::book::{Book, Cell, RowInfo, Sheet, Value, write};
+
+    let mut sheet = Sheet::new("Data");
+    sheet.default_row_height = Some(320);
+    sheet.cells.push(Cell {
+        row: 0,
+        column: 0,
+        xf: 0,
+        value: Value::Number(12.0),
+        formula: None,
+    });
+    sheet.rows = (1..=11000).map(|r| (r, RowInfo::default())).collect();
+    // The middle case fits on its own but would displace the other items.
+    for custom_rows in [0, 9999, 11000] {
+        for row in sheet.rows.values_mut().take(custom_rows) {
+            row.height = Some(400);
+        }
+        sheet.rows.get_mut(&1).unwrap().hidden = true;
+        sheet.rows.get_mut(&1).unwrap().outline = 2;
+        sheet.rows.get_mut(&11000).unwrap().collapsed = true;
+        let book = Book {
+            sheets: vec![sheet.clone()],
+            ..Book::default()
+        };
+        let file =
+            litchi_ops::open_bytes(write(&book).unwrap().package.to_bytes().unwrap()).unwrap();
+        let dump = file.dump().unwrap();
+        assert_eq!(
+            dump.warnings().len(),
+            usize::from(custom_rows != 0),
+            "{:?}",
+            dump.warnings()
+        );
+        if custom_rows != 0 {
+            assert!(dump.warnings()[0].to_string().contains("/sheet[1]"));
+        }
+        assert_eq!(dump.items().len(), 6);
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        let file = replay.file();
+        assert_eq!(
+            file.get("/Data/A1")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("12")
+        );
+        assert_eq!(
+            property(file, "/Data/row[2]", "outlineLevel").as_deref(),
+            Some("2")
+        );
+        assert_eq!(
+            property(file, "/Data/row[2]", "hidden").as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            property(file, "/Data/row[11001]", "collapsed").as_deref(),
+            Some("true")
+        );
+    }
+}
+
+#[test]
+fn omitted_column_widths_and_visibility_share_one_sheet_warning() {
+    let owner = open_owner(&fixture(), false);
+    let dump = owner.dump().unwrap();
+    assert_eq!(dump.warnings().len(), 1);
+    let warning = dump.warnings()[0].to_string();
+    assert!(
+        warning.contains("/sheet[1]") && warning.contains("column"),
+        "{warning}"
+    );
+}
+
+#[test]
+fn autofit_uses_displayed_dates_and_percentages() {
+    use litchi_core::FileFormat;
+    use litchi_ops::{Key, create};
+    for format in [
+        FileFormat::Xls,
+        #[cfg(feature = "xlsb")]
+        FileFormat::Xlsb,
+    ] {
+        for (number, code, expected) in [(45292.0, "yyyy-mm-dd", "12"), (0.5, "0.00%", "8")] {
+            let book = create(format)
+                .unwrap()
+                .set("/Sheet1/A1", props! {Key::wire("value") => number})
+                .unwrap()
+                .set("/Sheet1/A1", props! {Key::wire("numberformat") => code})
+                .unwrap();
+            for eager in [false, true] {
+                let file = open_owner(&book.to_bytes().unwrap(), eager);
+                let fitted = file
+                    .set("/Sheet1/col[A]", props! { Key::wire("autofit") => true })
+                    .unwrap();
+                assert_eq!(
+                    property(&fitted, "/Sheet1/col[A]", "width").as_deref(),
+                    Some(expected),
+                    "{format:?} {code}"
+                );
+            }
+        }
     }
 }

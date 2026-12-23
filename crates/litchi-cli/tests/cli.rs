@@ -12,6 +12,9 @@ use litchi_ops::node::ViewOptions;
 use litchi_ops::view::Mode;
 use serde_json::{Value, json};
 
+#[path = "cli/docx_shapes.rs"]
+mod docx_shapes;
+
 const BIN: &str = env!("CARGO_BIN_EXE_litchi");
 
 fn fixture(relative: &str) -> PathBuf {
