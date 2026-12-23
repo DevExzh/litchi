@@ -33,22 +33,7 @@ impl ParagraphLayouts {
         position: Position,
         values: &[body_text::ParagraphValue],
     ) -> Result<bool> {
-        use body_text::ParagraphValue as V;
-        if self.pending.is_none()
-            && !values.iter().any(|v| {
-                matches!(
-                    v,
-                    V::Border(..)
-                        | V::Shading(_)
-                        | V::Pattern(_)
-                        | V::Foreground(_)
-                        | V::Background(_)
-                        | V::Tab(_)
-                        | V::SnapToGrid(_)
-                        | V::AdjustRightIndent(_)
-                )
-            })
-        {
+        if self.pending.is_none() && !values.iter().any(body_text::ParagraphValue::decoration) {
             let before = self.edit.changes()?.len();
             self.edit.set_paragraph_values(position, values)?;
             return Ok(self.edit.changes()?.len() != before);

@@ -72,6 +72,14 @@ pub enum ParagraphValue {
 }
 
 impl ParagraphValue {
+    pub(crate) fn decoration(&self) -> bool {
+        self.compound()
+            || matches!(
+                self,
+                Self::Border(..) | Self::SnapToGrid(_) | Self::AdjustRightIndent(_)
+            )
+    }
+
     // Word 97 physical and later logical variants describe the same
     // distances on non-mirrored left-to-right paragraphs ([MS-DOC] 2.6.2).
     fn opcodes(self) -> &'static [u16] {
@@ -300,12 +308,12 @@ impl Edit {
         requested_style: Option<u16>,
         values: &[ParagraphValue],
     ) -> Result<()> {
-        let (start, mark, before) = self.untracked_paragraph(position)?;
-        if before.get(2..4) == Some(&SPRM_P_HUGE_PAPX.to_le_bytes()) {
+        if values.iter().any(ParagraphValue::decoration) {
             let mut layouts = Layouts::new(self)?;
             layouts.stage(self, position, requested_style, values)?;
             return layouts.apply(self);
         }
+        let (start, mark, before) = self.untracked_paragraph(position)?;
         let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
         let after = Self::updated_layout(&before, requested_style, values, &sheet)?;
         self.apply_layout(position, start, mark, before, &after)
