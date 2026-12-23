@@ -1,4 +1,4 @@
-use super::{File, FileFormat, NewNode, prop, regressions::document};
+use super::{File, FileFormat, NewNode, prop, regressions::document, text};
 use litchi_ops::{BatchItem, BatchMode, Key, Props};
 
 fn add(kind: &'static str, pairs: &[(&'static str, &'static str)]) -> BatchItem<'static> {
@@ -155,4 +155,31 @@ fn formatted_appends_share_a_commit_and_match_single_edits() {
         assert_eq!(grouped.item(), Some(4));
         assert_eq!(file.to_bytes().unwrap(), original);
     }
+}
+
+#[test]
+fn inherited_formatting_replays_many_incompressible_paragraphs() {
+    let mut state = 7_u32;
+    let mut paragraphs = String::new();
+    for _ in 0..400 {
+        paragraphs.push_str(r#"<text:p text:style-name="Body">"#);
+        for _ in 0..1200 {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            paragraphs.push(char::from(b'a' + ((state >> 24) % 26) as u8));
+        }
+        paragraphs.push_str("</text:p>");
+    }
+    let source = document(
+        r##"<style:style style:name="Body" style:family="paragraph"><style:paragraph-properties fo:text-align="justify" fo:margin-top="0.1in" fo:line-height="115%"/><style:text-properties fo:font-weight="bold" fo:font-size="11pt" fo:color="#223344"/></style:style>"##,
+        &paragraphs,
+    );
+    let dump = source.dump().unwrap();
+    let blank = litchi_ops::create(FileFormat::Odt).unwrap();
+    let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert!(replay.diagnostics().commits() <= 3);
+    assert_eq!(text(replay.file(), "/body"), text(&source, "/body"));
+    assert_eq!(
+        prop(replay.file(), "/body/p[400]", "color").as_deref(),
+        Some("#223344")
+    );
 }

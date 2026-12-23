@@ -11,6 +11,8 @@
 //! charts, SmartArt, comments, fields, resources such as styles and
 //! masters) is skipped and reported in [`Dump::warnings`].
 
+#[cfg(feature = "odt")]
+mod odt;
 mod presentation;
 use presentation::presentation;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
@@ -953,6 +955,8 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
         // any layout, so absent indents and spacing stay absent on replay.
         group_doc_settings(out, first_item, paragraphs, &single_runs);
     }
+    #[cfg(feature = "odt")]
+    odt::group(out, first_item);
     Ok(())
 }
 
