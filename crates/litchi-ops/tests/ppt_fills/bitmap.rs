@@ -194,3 +194,92 @@ fn malformed_sources_and_stop_lists_are_not_skippable() {
         assert_eq!(error.property_wire(), Some(key));
     }
 }
+
+#[test]
+fn fills_use_physical_slots_even_when_the_store_header_disagrees() {
+    let png = format!("image={}", image());
+    let path = "/slide[1]/shape[1]";
+    let resaved = include_bytes!(
+        "../../../../test-data/office-interop/libreoffice-resaved/45543-transition-litchi.ppt"
+    );
+    let shared = include_bytes!("../../../../test-data/poi/test-data/slideshow/44770.ppt");
+    let mut excessive = resaved.to_vec();
+    let at = excessive
+        .windows(8)
+        .position(|w| w == [31, 0, 1, 240, 88, 0, 0, 0])
+        .unwrap();
+    excessive[at..at + 2].copy_from_slice(&u16::MAX.to_le_bytes());
+    for (src, count, declared) in [
+        (resaved.as_slice(), 2u16, 1),
+        (shared.as_slice(), 14, 1),
+        (excessive.as_slice(), 2, 4095),
+    ] {
+        let original = litchi_ops::open_bytes(src.to_vec()).unwrap();
+        let package = litchi_ppt::Package::from_bytes(src).unwrap();
+        let reader = package.presentation().unwrap();
+        let old = reader.image_store().unwrap().unwrap();
+        assert_eq!(old.record().instance(), declared);
+        assert_eq!(old.len(), count);
+        for prop in [png.as_str(), "pattern=pct25:#FF0000:#FFFFFF"] {
+            let edit = original
+                .edit(|e| e.set(path, wire_entries([prop])))
+                .unwrap();
+            let bytes = edit.file().to_bytes().unwrap();
+            let saved = litchi_ops::open_bytes(bytes.clone()).unwrap();
+            let package = litchi_ppt::Package::from_bytes(&bytes).unwrap();
+            let reader = package.presentation().unwrap();
+            let store = reader.image_store().unwrap().unwrap();
+            assert_eq!(store.record().instance(), count + 1);
+            assert_eq!(store.len(), count + 1);
+            assert!(store.record().data().starts_with(old.record().data()));
+            inspect(&saved, path, |props, data, picture| {
+                assert_eq!(props.get_int(Id::FillBlip), Some(i32::from(count) + 1));
+                let slot = &data[old.record().data().len()..];
+                assert_eq!(slot[32..36], 1u32.to_le_bytes());
+                if prop == png {
+                    assert_eq!(
+                        picture,
+                        include_bytes!("../../../../test-data/equations/x-squared.png")
+                    );
+                } else {
+                    assert_eq!(
+                        value(&saved, path, "pattern").as_deref(),
+                        prop.strip_prefix("pattern=")
+                    );
+                }
+            });
+            assert!(
+                saved
+                    .set(path, wire_entries([prop]))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == bytes
+            );
+            assert!(
+                edit.patch()
+                    .inverse()
+                    .apply(&saved)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == src
+            );
+
+            // A resave may replace the count with one again. Releasing a
+            // fill must still find the final slot, without renumbering it.
+            let mut resaved = bytes;
+            let header = (((count + 1) << 4) | 15).to_le_bytes();
+            let marker = [header[0], header[1], 1, 0xf0];
+            let at = resaved.windows(4).rposition(|w| w == marker).unwrap();
+            resaved[at..at + 2].copy_from_slice(&0x1fu16.to_le_bytes());
+            let resaved = litchi_ops::open_bytes(resaved).unwrap();
+            let clear = resaved.set(path, wire_entries(["fill=445566"])).unwrap();
+            inspect(&clear, path, |props, data, _| {
+                assert!(!props.has(Id::FillBlip));
+                assert!(data.starts_with(old.record().data()));
+                assert_eq!(data[old.record().data().len()..][32..36], [0; 4]);
+            });
+        }
+    }
+}
