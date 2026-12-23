@@ -8,6 +8,9 @@ worksheets read-only: their edits return `unsupported_capability`, a save
 writes the original bytes unchanged, and `File::export` converts them to XLSX.
 Their formula cells keep their cached results.
 
+Before sharing an edited XLS workbook, see
+[Confidential content in PPT and XLS files](editing.md#confidential-content-in-ppt-and-xls-files).
+
 ## Cells and sheets by path
 
 A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's

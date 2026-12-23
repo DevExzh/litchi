@@ -94,6 +94,7 @@ pub(crate) enum LegacyOpen<T> {
 /// Read a local picture from the handle whose size was admitted. A pipe
 /// or growing file can deliver more than its reported length.
 #[cfg(any(
+    feature = "ppt",
     feature = "pptx",
     feature = "docx",
     feature = "doc",
