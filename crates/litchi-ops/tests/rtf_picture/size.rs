@@ -98,3 +98,36 @@ fn unknown_units_need_explicit_extents_only_on_cropped_axes() {
         }
     }
 }
+
+#[test]
+fn a_crop_or_resize_preserves_the_original_goal_as_closely_as_possible() {
+    let raw=br"{\rtf1\ansi\pard A{\pict\picwgoal6000\pichgoal3000\picscalex100\picscaley100\pngblip 00}\par}";
+    let file = open_bytes(raw.to_vec()).unwrap();
+    let resized = file
+        .set(FIRST, wire_props! {"width"=>"2in","height"=>"1in"})
+        .unwrap();
+    let crop = || wire_props! {"crop"=>"10,0,20,5"};
+    for (before, size) in [(&file, [6000, 3000]), (&resized, [2880, 1440])] {
+        let edited = before.set(FIRST, crop()).unwrap();
+        let bytes = edited.to_bytes().unwrap();
+        let native = litchi_rtf::Package::from_bytes(&bytes).unwrap();
+        let picture = &native.pictures()[0];
+        assert_eq!(picture.display_twips(), size.map(Some));
+        assert!(picture.goal_width.unwrap().abs_diff(6000) < 120);
+        assert!(picture.goal_height.unwrap().abs_diff(3000) < 60);
+        if size[0] == 6000 {
+            assert_eq!(picture.goal_width, Some(5995));
+            assert_eq!(picture.scale_x, Some(143));
+        }
+        super::assert_crop(&edited, [10., 0., 20., 5.]);
+        assert_eq!(
+            edited.set(FIRST, crop()).unwrap().to_bytes().unwrap(),
+            bytes
+        );
+        let props = wire_props! {"crop"=>property(&edited,"crop"),"height"=>property(&edited,"height"),"width"=>property(&edited,"width")};
+        assert_eq!(edited.set(FIRST, props).unwrap().to_bytes().unwrap(), bytes);
+    }
+    for v in ["99.999,0,0,0", "0,0,0,99.999"] {
+        assert!(file.set(FIRST, wire_props! {"crop"=>v}).is_err());
+    }
+}

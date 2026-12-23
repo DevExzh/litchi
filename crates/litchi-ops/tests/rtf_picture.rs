@@ -84,15 +84,14 @@ fn resolve_equal_edges_against_the_final_extent_in_both_orders() {
         wire_props! {"width"=>"3in","cropLeft"=>"10%"},
     ] {
         let next = file.set(FIRST, p).unwrap();
-        assert_eq!(property(&next, "crop"), "10,0,0,0");
+        assert_crop(&next, [10., 0., 0., 0.]);
         assert_eq!(property(&next, "width"), "7.62cm");
-        assert_eq!(
-            String::from_utf8(next.to_bytes().unwrap())
-                .unwrap()
-                .matches(r"\piccropl960")
-                .count(),
-            2
-        );
+        let native = litchi_rtf::Package::from_bytes(&next.to_bytes().unwrap()).unwrap();
+        for copy in &native.pictures()[..2] {
+            let goal = copy.goal_width.unwrap();
+            assert!(goal.abs_diff(2880) < 58);
+            assert_eq!(copy.crop.left, Some((goal + 5) / 10));
+        }
     }
     for p in [
         wire_props! {"cropLeft"=>"10","crop"=>"0"},

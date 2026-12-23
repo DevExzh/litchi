@@ -84,56 +84,86 @@ impl Axis {
             return Err(CROP);
         }
         let target = extent.or(drawn).filter(|v| *v > 0).ok_or(CROP)?;
+        let original = self.goal.filter(|n| *n > 0).unwrap_or(target);
+        let candidate = Self::at_goal(original, fractions, self.scale).ok_or(CROP)?;
+        if !resize && candidate.edges == self.edges {
+            return Ok(None);
+        }
+        let span = candidate.visible().filter(|v| *v > 0).ok_or(CROP)?;
         let scaled = i64::from(target) * 100;
+        let exact = (scaled + span - 1) / span;
+        if exact <= i64::from(i16::MAX)
+            && (exact != 100 || span == i64::from(original))
+            && exact * span < scaled + 100
+            && let Ok(scale) = i32::try_from(exact)
+        {
+            return Ok(Some(Self { scale, ..candidate }));
+        }
 
-        // Keep the goal if an integer percentage produces the exact extent.
-        // At 100% some readers ignore the crop when computing the extent.
-        if let Some(goal) = self.goal.filter(|n| *n > 0) {
-            let mut candidate = Self::at_goal(goal, fractions, self.scale).ok_or(CROP)?;
-            if !resize && candidate.edges == self.edges {
-                return Ok(None);
-            }
-            if let Some(span) = candidate.visible().filter(|n| *n > 0) {
-                let scale = (scaled + span - 1) / span;
-                if let Ok(scale) = i32::try_from(scale) {
-                    candidate.scale = scale;
-                    if (scale != 100 || span == i64::from(goal))
-                        && candidate.drawn() == Some(target)
-                    {
-                        return Ok(Some(candidate));
+        // For a fixed integer scale, the visible span must be in
+        // [100 * target / scale, (100 * target + 99) / scale]. Each of
+        // the two independently rounded crops can shift it by half a twip.
+        // Search outwards from the ideal scale, stopping once the entire
+        // interval is farther away than the closest exact goal so far.
+        let base = i64::from(original);
+        let full = i64::from(FULL);
+        let ideal = scaled * full / remaining / base;
+        let mut best = None;
+        let mut distance = i64::MAX;
+        for step in [-1, 1] {
+            let mut scale = if step < 0 { ideal } else { ideal + 1 };
+            // Bound the work even for extreme signed crops and sizes.
+            for _ in 0..64 {
+                if !(1..=i64::from(i16::MAX)).contains(&scale) {
+                    break;
+                }
+                let s = scale;
+                scale += step;
+                // Some readers ignore the crop in the extent at 100%.
+                if s == 100 && remaining != full {
+                    continue;
+                }
+                let low = (scaled + s - 1) / s;
+                let high = (scaled + 99) / s;
+                if low > high {
+                    continue;
+                }
+                let first = ((low - 1) * full / remaining).max(1);
+                let last = ((high + 1) * full / remaining).min(i64::from(i32::MAX));
+                if first > last {
+                    continue;
+                }
+                let nearest = base.clamp(first, last);
+                if (nearest - base).abs() >= distance {
+                    break;
+                }
+                for delta in 0..=(last - first).min(32) {
+                    for goal in [nearest - delta, nearest + delta] {
+                        let diff = (goal - base).abs();
+                        if diff >= distance || !(first..=last).contains(&goal) {
+                            continue;
+                        }
+                        if let Some(axis) = Self::at_goal(goal as i32, fractions, s as i32)
+                            && axis.drawn() == Some(target)
+                        {
+                            best = Some(axis);
+                            distance = diff;
+                        }
+                    }
+                    if (nearest - base).abs() + delta >= distance {
+                        break;
                     }
                 }
             }
         }
-        if fractions == [0, 0] {
+        if best.is_none() && fractions == [0, 0] {
             return Ok(Some(Self {
                 goal: Some(target),
                 scale: 100,
                 edges: [0, 0],
             }));
         }
-
-        // Recompute both edges against the final goal. Rounding each edge
-        // can move their sum by a twip. Smaller scales give more unscaled
-        // twips per displayed twip, including for large negative crops.
-        for scale in [self.scale, 50, 25, 10, 1] {
-            if scale <= 0 || scale == 100 {
-                continue;
-            }
-            let s = i64::from(scale);
-            let visible = (scaled + s - 1) / s;
-            let ideal = (visible * i64::from(FULL) + remaining / 2) / remaining;
-            for goal in [ideal, ideal + 1, ideal - 1, ideal + 2] {
-                if let Ok(g) = i32::try_from(goal)
-                    && g > 0
-                    && let Some(candidate) = Self::at_goal(g, fractions, scale)
-                    && candidate.drawn() == Some(target)
-                {
-                    return Ok(Some(candidate));
-                }
-            }
-        }
-        Err(CROP)
+        best.map(Some).ok_or(CROP)
     }
 }
 
