@@ -4137,7 +4137,7 @@ impl RevisionEditor {
         put_u32(target, 64, size)
     }
 
-    fn data(&self) -> &[u8] {
+    pub(crate) fn data(&self) -> &[u8] {
         self.pending_data
             .as_deref()
             .or_else(|| self.package.stream(&self.data_path))

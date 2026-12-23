@@ -221,7 +221,7 @@ impl TapParser<'_> {
     ///
     /// Based on POI's color index mapping.
 
-    pub(in crate::parts::tap_parser) fn ico_to_rgb(ico: u8) -> Option<(u8, u8, u8)> {
+    pub(crate) fn ico_to_rgb(ico: u8) -> Option<(u8, u8, u8)> {
         Some(match ico {
             0 => return None,
             1 => (0, 0, 0),
