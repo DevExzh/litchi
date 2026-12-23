@@ -18,6 +18,7 @@
 mod assignment;
 pub(crate) mod decoration;
 mod run;
+pub(super) mod story;
 pub(super) use run::color;
 use run::{Format, fill};
 

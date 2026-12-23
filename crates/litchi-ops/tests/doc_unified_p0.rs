@@ -1503,6 +1503,7 @@ fn underline_readback_tracks_replaced_utf16_ranges() {
     }
 }
 
+#[path = "doc_unified_p0/run_format.rs"]
 mod run_format;
 #[path = "doc_unified_p0/text_format.rs"]
 mod text_format;

@@ -514,10 +514,10 @@ impl<'f> Node<'f> {
             ),
             Item::Table(table) => (spec::TABLE_PROPS, NodeProps::Table(table)),
             Item::Row(row) => (spec::ROW_PROPS, NodeProps::Row(row)),
-            Item::Cell(cell, width) => (spec::CELL_PROPS, NodeProps::Cell(cell, *width)),
+            Item::Cell(cell, width) => (spec::CELL_PROPS, NodeProps::Cell(cell, *width, doc)),
             Item::Story { story, number } => match story.as_ref() {
                 Story::HeaderFooter(story) => (spec::STORY_PROPS, NodeProps::HeaderFooter(story)),
-                Story::Note(_) => (spec::NOTE_PROPS, NodeProps::Note(*number)),
+                Story::Note(note) => (spec::NOTE_PROPS, NodeProps::Note(*number, note, doc)),
                 Story::Comment(comment) => {
                     (spec::COMMENT_PROPS, NodeProps::Comment { comment, doc })
                 },
@@ -676,9 +676,9 @@ pub(crate) enum NodeProps<'a> {
     },
     Table(&'a litchi_doc::Table),
     Row(&'a litchi_doc::Row),
-    Cell(&'a litchi_doc::Cell, Option<i32>),
+    Cell(&'a litchi_doc::Cell, Option<i32>, &'a Doc),
     HeaderFooter(&'a litchi_doc::HeaderFooter),
-    Note(usize),
+    Note(usize, &'a litchi_doc::Footnote, &'a Doc),
     Comment {
         comment: &'a litchi_doc::Comment,
         doc: &'a Doc,
@@ -798,12 +798,16 @@ impl<'a> NodeProps<'a> {
             },
             Self::Table(table) => table::table_value(table, index),
             Self::Row(row) => table::row_value(row, index),
-            Self::Cell(cell, grid_width) => table::cell_value(cell, grid_width, index),
+            Self::Cell(cell, grid_width, doc) => match index {
+                21.. => run::uniform(cell.paragraphs_including_nested(), doc, index - 21),
+                _ => table::cell_value(cell, grid_width, index),
+            },
             Self::HeaderFooter(story) => match index {
                 1 => Some(Value::Token(story_type(story.header_footer_type))),
                 _ => None,
             },
-            Self::Note(number) => match index {
+            Self::Note(number, note, doc) => match index {
+                2..=6 => run::uniform(&note.paragraphs, doc, index - 2),
                 1 => i64::try_from(number).ok().map(Value::Int),
                 _ => None,
             },

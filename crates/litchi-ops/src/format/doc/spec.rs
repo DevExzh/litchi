@@ -318,9 +318,25 @@ pub(crate) const STORY_PROPS: &[PropSpec] = &[
 ];
 
 /// Footnote and endnote properties, in [`super::node::NodeProps`] index order.
-pub(crate) const NOTE_PROPS: &[PropSpec] = &[
+pub(crate) static NOTE_PROPS: &[PropSpec] = &[
     prop("text", ValueType::Text, Access::READ),
     prop("number", ValueType::Int, Access::READ),
+    prop("font", ValueType::Text, READ_SET),
+    prop("size", ValueType::Length(LengthSpec::FONT_SIZE), READ_SET),
+    prop("bold", ValueType::Bool, READ_SET),
+    prop("italic", ValueType::Bool, READ_SET),
+    prop("color", ValueType::Color(ColorContext::Word), READ_SET),
+    prop("underline", ValueType::Token(&UNDERLINE), SET_ONLY),
+    prop("font.latin", ValueType::Text, SET_ONLY),
+    prop("font.ea", ValueType::Text, SET_ONLY),
+    prop("font.cs", ValueType::Text, SET_ONLY),
+    prop("bold.cs", ValueType::Bool, SET_ONLY),
+    prop("italic.cs", ValueType::Bool, SET_ONLY),
+    prop(
+        "size.cs",
+        ValueType::Length(LengthSpec::FONT_SIZE),
+        SET_ONLY,
+    ),
 ];
 
 /// Comment properties, in [`super::node::NodeProps`] index order.
@@ -1231,6 +1247,8 @@ const _: () = assert!(
 /// Elements the unified DOC writer sets (including hyperlinks,
 /// bookmarks, tab stops and sections).
 pub(crate) const SETTABLE: &[&str] = &[
+    "footnote",
+    "endnote",
     "document",
     "tbl",
     "tr",

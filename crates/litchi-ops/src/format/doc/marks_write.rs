@@ -8,7 +8,7 @@
 //! is not staged, so a call that changes nothing returns the source handle.
 
 pub(crate) mod section;
-mod table;
+pub(super) mod table;
 
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
@@ -345,6 +345,8 @@ fn names_mark(path: &crate::path::PathArg<'_>) -> bool {
             "table",
             "row",
             "cell",
+            "footnote",
+            "endnote",
             "hyperlink",
             "link",
             "bookmark",
@@ -384,6 +386,9 @@ impl Doc {
         let nav = Nav::new(self);
         let node = crate::path::resolve::get(&nav, path)?;
         let kind = node.element_kind();
+        if let Some(commit) = super::edit::story::set(&node, path, props, limits)? {
+            return Ok(Some(commit));
+        }
         if !matches!(
             kind,
             Kind::Table

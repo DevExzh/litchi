@@ -240,3 +240,58 @@ fn script_conflicts_and_fill_preserve_independent_values() {
         Some("pct25;332211;112233")
     );
 }
+
+#[test]
+fn note_and_cell_shortcuts_exclude_marks_and_neighbors() {
+    for (bytes, path, other) in [
+        (
+            rich_doc(),
+            "/body/tbl[1]/tr[1]/tc[1]",
+            "/body/tbl[1]/tr[1]/tc[2]",
+        ),
+        (
+            include_bytes!("../../../../test-data/ole/doc/footnote.doc").to_vec(),
+            "/footnote[1]",
+            "/endnote[1]",
+        ),
+        (
+            include_bytes!("../../../../test-data/ole/doc/3endnotes.doc").to_vec(),
+            "/endnote[2]",
+            "/endnote[1]",
+        ),
+    ] {
+        let source = open_bytes(bytes.clone()).unwrap();
+        let values = Props::from_wire([
+            ("bold", "true"),
+            ("size", "15pt"),
+            ("color", "#224466"),
+            ("underline", "wave"),
+        ]);
+        let commit = source
+            .edit(|tx| {
+                tx.set(path, values.clone())?;
+                Ok(())
+            })
+            .unwrap_or_else(|e| panic!("{path}: {e}"));
+        let saved = reopen(commit.file());
+        assert_eq!(prop(&saved, path, "bold").as_deref(), Some("true"));
+        assert_eq!(prop(&saved, path, "size").as_deref(), Some("15pt"));
+        assert_eq!(prop(&saved, path, "color").as_deref(), Some("#224466"));
+        let mark = format!("{path}/p[1]/r[1]");
+        if !path.starts_with("/body") {
+            assert_eq!(prop(&saved, &mark, "color"), prop(&source, &mark, "color"));
+        }
+        assert_eq!(prop(&saved, other, "size"), prop(&source, other, "size"));
+        assert!(saved.to_bytes().unwrap() == saved.set(path, values).unwrap().to_bytes().unwrap());
+        assert!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == bytes
+        );
+    }
+}

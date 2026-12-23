@@ -16,7 +16,7 @@ impl Edit {
         let (start, end) = (range.start(), range.end());
         let (first, limit) = self
             .editor
-            .story_range(story.index())
+            .story_range(story.character_count_slot())
             .map_err(Error::Invalid)?;
         if start < first
             || end > limit

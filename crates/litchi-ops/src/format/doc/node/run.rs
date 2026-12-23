@@ -263,3 +263,18 @@ impl super::Node<'_> {
         )
     }
 }
+
+pub(super) fn uniform<'a>(
+    paragraphs: &'a [litchi_doc::Paragraph],
+    doc: &'a Doc,
+    index: usize,
+) -> Option<Value<'a>> {
+    let slot = [1, 2, 3, 4, 5, 6, 7, 13][index];
+    let mut runs = paragraphs
+        .iter()
+        .flat_map(|p| p.iter_runs())
+        .filter(|r| r.text().ok() != Some("\u{2}"));
+    let first = value(runs.next()?, doc, slot)?;
+    runs.all(|r| value(r, doc, slot).as_ref() == Some(&first))
+        .then_some(first)
+}
