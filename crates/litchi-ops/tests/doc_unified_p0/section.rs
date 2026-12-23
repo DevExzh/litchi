@@ -244,3 +244,113 @@ fn root_properties_are_reversible_and_replay_with_text() {
         );
     }
 }
+
+#[test]
+fn implicit_doc_defaults_and_warn_mode_keep_unrelated_properties() {
+    use litchi_ops::{
+        BatchItem,
+        batch::{Options, Unsupported},
+    };
+    let file = create(litchi_core::FileFormat::Doc).unwrap();
+    let original = file.to_bytes().unwrap();
+    let mut settings = [
+        ("footnotePr.numStart", "1"),
+        ("endnotePr.numStart", "1"),
+        ("endnotePr.numFmt", "lowerRoman"),
+        ("pgBorders.offsetFrom", "text"),
+        ("textDirection", "lrTb"),
+    ];
+    for _ in 0..2 {
+        settings.reverse();
+        assert_eq!(
+            file.set(FIRST, Props::from_wire(settings))
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            original
+        );
+    }
+    for (path, key, value) in [("/", "author", "Editor"), (FIRST, "lineNumberCountBy", "3")] {
+        let mut props = [(key, value), ("unknownProperty", "true")];
+        for _ in 0..2 {
+            props.reverse();
+            let mut item = BatchItem::new("set");
+            item.path = Some(path.into());
+            item.props = Some(Props::from_wire(props));
+            let commit = file
+                .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+                .unwrap();
+            assert_eq!(commit.value().warnings.len(), 1);
+            assert_eq!(prop(commit.file(), path, key).as_deref(), Some(value));
+        }
+    }
+}
+
+#[test]
+fn metadata_replays_after_large_body_replacements() {
+    let file = create(litchi_core::FileFormat::Doc)
+        .unwrap()
+        .set(
+            "/body/p[1]",
+            Props::new().with(Key::wire("text"), "x".repeat(4 * 1024 * 1024 + 1)),
+        )
+        .unwrap()
+        .set("/", Props::from_wire([("title", "Large")]))
+        .unwrap()
+        .set(FIRST, Props::from_wire([("lineNumberCountBy", "8")]))
+        .unwrap();
+    let back = replay(&file);
+    assert_eq!(prop(&back, "/", "title").as_deref(), Some("Large"));
+    assert_eq!(
+        prop(&back, FIRST, "lineNumberCountBy").as_deref(),
+        Some("8")
+    );
+}
+
+#[test]
+fn word97_page_lines_keep_the_stored_width_and_palette() {
+    // Brc80 widths below two render as two eighths of a point.
+    let bytes = include_bytes!("../../../../test-data/ole/doc/duplicate-style-names.doc");
+    let file = open_bytes(bytes.to_vec()).unwrap();
+    let value = prop(&file, FIRST, "pgBorders.left").unwrap();
+    assert_eq!(value, "single;1;008000;1");
+    let same = file
+        .set(FIRST, Props::from_wire([("pgBorders.left", value)]))
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn column_gaps_are_per_section_and_survive_other_edits() {
+    use litchi_doc::section::columns::{Column, Layout};
+    let mut writer = litchi_doc::Builder::new();
+    writer.add_paragraph("Three columns").unwrap();
+    writer
+        .set_section_columns(
+            Layout::unequal(
+                vec![
+                    Column::new(2500, Some(220)).unwrap(),
+                    Column::new(2600, Some(320)).unwrap(),
+                    Column::new(3000, None).unwrap(),
+                ],
+                false,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let file = super::layout::built(writer);
+    let changed = file
+        .set(
+            FIRST,
+            Props::from_wire([("paperSrc.other", "5"), ("columns", "3")]),
+        )
+        .unwrap();
+    assert_eq!(
+        prop(&changed, FIRST, "columns.equalWidth").as_deref(),
+        Some("false")
+    );
+    assert_eq!(
+        prop(&changed, FIRST, "colSpaces").as_deref(),
+        Some("220,320")
+    );
+}

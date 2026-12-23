@@ -1,5 +1,5 @@
 //! Settings that can be restored to the one section on a blank DOC.
-use super::{BatchItem, Code, Command, ElementKind, Error, FileFormat, Node, Out, Props, Result};
+use super::{Code, Command, ElementKind, Error, FileFormat, Node, Out, Props, Result};
 use crate::format::{doc, ole_metadata};
 use crate::transaction::SemanticLimits;
 
@@ -55,36 +55,29 @@ pub(super) fn settings(out: &mut Out, root: &Node<'_>, source: &doc::Doc) -> Res
             "dump skipped DOC properties outside the OLE writer's range",
         );
     }
-    if let Some(props) = doc::replay_section(source) {
-        insert(out, "/section[1]", props);
-    } else {
+    let (section, skipped) = doc::replay_section(source);
+    if skipped {
         warn(
             out,
             "dump skipped section settings that a single new DOC section cannot reproduce",
         );
     }
-    insert(out, "/", layout);
-    insert(out, "/", metadata);
+    for (path, props) in [("/section[1]", section), ("/", layout), ("/", metadata)] {
+        if props.is_empty() {
+            continue;
+        }
+        if out.items.len() >= SemanticLimits::default().max_operations() {
+            warn(out, "dump skipped DOC settings at the batch item limit");
+            break;
+        }
+        // Keep body edits together. In particular, an OLE metadata edit
+        // before a long paragraph can constrain its replacement size.
+        out.set(path, props);
+    }
     Ok(())
 }
 
 fn warn(out: &mut Out, message: &'static str) {
     out.warnings
         .push(Error::new(Code::UnsupportedProperty, message).with_format(FileFormat::Doc));
-}
-
-fn insert(out: &mut Out, path: &'static str, props: Props<'static>) {
-    if props.is_empty() {
-        return;
-    }
-    if out.items.len() >= SemanticLimits::default().max_operations() {
-        warn(out, "dump skipped DOC settings at the batch item limit");
-        return;
-    }
-    // Apply to the blank template after its font records, before large text
-    // edits. Each additional history entry then holds only a small document.
-    let mut item = BatchItem::new("set");
-    item.path = Some(path.into());
-    item.props = Some(props);
-    out.items.insert(1, item);
 }

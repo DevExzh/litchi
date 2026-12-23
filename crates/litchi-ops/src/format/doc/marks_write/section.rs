@@ -293,44 +293,50 @@ impl<'a> Layout<'a> {
     }
 }
 
-/// Only the existing final section can be addressed on a freshly created DOC.
-/// Compare the parsed fields before allocating any replay properties.
-pub(crate) fn replay_section(doc: &super::Doc) -> Option<super::Props<'static>> {
+/// A new DOC has one section. Collect representable properties even when
+/// an unrelated border or note setting needs a warning.
+pub(crate) fn replay_section(doc: &super::Doc) -> (super::Props<'static>, bool) {
     use crate::Key;
     let reader = doc.parsed();
     let sections = reader.sections();
     let mut props = super::Props::new();
     let [s] = sections else {
-        return sections.is_empty().then_some(props);
+        return (props, !sections.is_empty());
     };
     let lines = reader.page_border_lines(0);
-    let legacy = reader.fib().table_pointer_count().is_some_and(|c| c <= 108);
     let b = &s.page_borders;
-    if lines.is_some_and(|edges| {
-        edges.iter().flatten().any(|e| {
-            !matches!(e.width, 2..=96)
-                || matches!(e.style, BorderStyle::Inset | BorderStyle::Outset)
-                || e.shadow
-                || e.frame
-        })
-    }) || [b.top, b.left, b.bottom, b.right]
-        .iter()
-        .flatten()
-        .any(|e| matches!(e.style, litchi_doc::section::borders::Style::Art(_)))
-    {
-        return None;
-    }
+    let mut skipped = s.columns.unequal_columns().is_some()
+        || [b.top, b.left, b.bottom, b.right]
+            .iter()
+            .flatten()
+            .any(|e| matches!(e.style, litchi_doc::section::borders::Style::Art(_)));
     for (i, spec) in SECTION_PROPS.iter().enumerate().skip(17) {
         let v = match i {
             17..=19 if s.line_numbering.interval > 0 => super::super::marks::section_value(s, i),
-            24..=30 if lines.is_some() || *b != Borders::default() => read(s, doc, lines, i),
+            24..=27 => {
+                let Some(edge) = lines.and_then(|l| l[i - 24]) else {
+                    continue;
+                };
+                if matches!(edge.style, BorderStyle::Inset | BorderStyle::Outset) {
+                    skipped = true;
+                    continue;
+                }
+                skipped |= edge.shadow || edge.frame;
+                read(s, doc, lines, i)
+            },
+            28..=30 if *b != Borders::default() => read(s, doc, lines, i),
             31..=32 if s.paper != Default::default() => read(s, doc, lines, i),
-            33 if s.text_flow != TextFlow::default() => Some(read(s, doc, lines, i)?),
+            33 if s.text_flow != TextFlow::default() => {
+                let flow = read(s, doc, lines, i);
+                skipped |= flow.is_none();
+                flow
+            },
             34 if s.behavior.protection != Protection::DocumentDefault => read(s, doc, lines, i),
             35..=42 => {
                 let v = read(s, doc, lines, i);
-                // The blank DOC has continuous numbering from one. Word
-                // ignores offsets in SEPX when numbering restarts.
+                // A fresh DOC uses continuous numbering from one. Older
+                // documents can restart at a custom value which a modern
+                // SEPX would ignore.
                 match (i, v.as_ref()) {
                     (35, Some(Value::Token("decimal")))
                     | (38, Some(Value::Token("lowerRoman")))
@@ -338,13 +344,16 @@ pub(crate) fn replay_section(doc: &super::Doc) -> Option<super::Props<'static>> 
                     | (37, Some(Value::Token("pageBottom")))
                     | (40 | 41, Some(Value::Int(1)))
                     | (42, Some(Value::Token("sectEnd"))) => continue,
-                    (39, Some(Value::Token("eachPage"))) => return None,
+                    (39, Some(Value::Token("eachPage"))) | (35..=39 | 42, None) => {
+                        skipped = true;
+                        continue;
+                    },
                     (40 | 41, Some(_))
-                        if legacy
-                            && read(s, doc, lines, if i == 40 { 36 } else { 39 })
-                                != Some(Value::Token("continuous")) =>
+                        if read(s, doc, lines, if i == 40 { 36 } else { 39 })
+                            != Some(Value::Token("continuous")) =>
                     {
-                        return None;
+                        skipped = true;
+                        continue;
                     },
                     _ => v,
                 }
@@ -360,5 +369,5 @@ pub(crate) fn replay_section(doc: &super::Doc) -> Option<super::Props<'static>> 
             }
         }
     }
-    Some(props)
+    (props, skipped)
 }

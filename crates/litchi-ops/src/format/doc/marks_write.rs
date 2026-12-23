@@ -311,8 +311,12 @@ fn section_values(
                 },
             ),
             other => {
-                return Err(unsupported("the DOC section property is not writable")
-                    .with_property_wire(other.to_owned()));
+                return Err(Error::new(
+                    Code::UnsupportedProperty,
+                    "the DOC section property is not writable",
+                )
+                .with_format(FileFormat::Doc)
+                .with_property_wire(other.to_owned()));
             },
         });
     }
