@@ -196,6 +196,12 @@ impl File {
                 owner.ensure_current()?;
                 result?;
                 docx::Tables::finish(&mut out);
+                if docx.cached_body().is_some_and(docx::skipped_pictures) {
+                    out.warnings.push(Error::new(
+                        Code::UnsupportedElement,
+                        "dump skipped pictures in the DOCX body",
+                    ));
+                }
             },
             (Plan::Document, _) => document(&mut out, &root, format)?,
             (Plan::Workbook, _) => workbook(&mut out, &root, self, format)?,

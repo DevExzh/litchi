@@ -189,3 +189,29 @@ impl Tables {
         Ok(())
     }
 }
+
+// The ordinary paragraph view lists runs, not pictures. Inspect only the
+// cached visible blocks, without resolving image relationships or media.
+pub(super) fn skipped_pictures(blocks: &litchi_docx::Blocks) -> bool {
+    use quick_xml::events::Event;
+    blocks.iter().any(|block| {
+        let xml = block.xml_bytes();
+        if memchr::memmem::find(xml, b"blip").is_none()
+            && memchr::memmem::find(xml, b"imagedata").is_none()
+        {
+            return false;
+        }
+        let mut reader = quick_xml::Reader::from_reader(xml);
+        loop {
+            match reader.read_event() {
+                Ok(Event::Start(tag) | Event::Empty(tag))
+                    if matches!(tag.local_name().as_ref(), b"blip" | b"imagedata") =>
+                {
+                    return true;
+                },
+                Ok(Event::Eof) | Err(_) => return false,
+                _ => {},
+            }
+        }
+    })
+}
