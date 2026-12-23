@@ -270,7 +270,8 @@ verbs (`set`, `add`, `remove`, `move_to`, `swap`, transactions, batches,
 
 | Operation | Formats |
 |---|---|
-| Find and replace, template merge | DOC, DOCX, RTF, ODT, OTH, ODM, PPT, PPTX, ODP, XLS, XLSX, XLSB, ODS |
+| Find and replace | DOC, DOCX, RTF, ODT, OTH, ODM, PPT, PPTX, ODP, XLS, XLSX, XLSB, ODS, Pages, Numbers, Keynote |
+| Template merge | DOC, DOCX, RTF, ODT, OTH, ODM, PPT, PPTX, ODP, XLS, XLSX, XLSB, ODS |
 | Refresh | DOC, DOCX, ODT, OTH, ODM, PPTX, ODP, XLS, XLSX, XLSB |
 | CSV/TSV import | XLS, XLSX, XLSB, ODS |
 | Formula evaluation | XLS, XLSX, XLSB |

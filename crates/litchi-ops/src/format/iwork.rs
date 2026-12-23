@@ -63,6 +63,7 @@ macro_rules! kinds {
 
 pub(crate) mod children;
 mod error;
+mod find;
 mod nav;
 mod node;
 mod part;
