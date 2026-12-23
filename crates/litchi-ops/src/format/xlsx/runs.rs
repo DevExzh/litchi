@@ -29,126 +29,15 @@ use super::node::{Item, Node, RunItem, SheetHandle};
 use super::write::{Commit, edit_with_snapshot_limit};
 use super::{Nav, Xlsx};
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::runs::RunSetter;
+pub(crate) use crate::format::workbook::runs::{RUN_PROPS, RUN_WRITE_TABLE};
 use crate::node::Value;
-use crate::node::spec::PropSpec;
 use crate::path::navigate::{Lookup, Select};
 use crate::props::{PropValue, Props};
-use crate::registry::{Access, Alias, Constraint, Entry, Operation, Table};
+use crate::registry::Operation;
 use crate::target::TargetArg;
 use crate::transaction::SemanticLimits;
-use crate::value::{ColorContext, Length, LengthSpec, Scalar, ValueType};
-
-/// The run keys a write admits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RunSetter {
-    Text,
-    Bold,
-    Italic,
-    Strike,
-    Underline,
-    Superscript,
-    Subscript,
-    Size,
-    Color,
-    Font,
-}
-
-const fn both(name: &'static str, ty: ValueType, setter: RunSetter) -> Entry<RunSetter> {
-    Entry {
-        spec: PropSpec::new(name, ty),
-        access: Access::SetAndAdd(setter),
-        constraint: Constraint::None,
-        clear: true,
-    }
-}
-
-/// The run registry: read keys in OfficeCLI's `RunToNode` order, `text`
-/// write-only.
-pub(crate) const RUN_WRITE_TABLE: Table<RunSetter, 10, 9> = Table::new(
-    [
-        Entry {
-            spec: {
-                let mut spec = PropSpec::new("text", ValueType::Text);
-                spec.access.get = false;
-                spec
-            },
-            access: Access::SetAndAdd(RunSetter::Text),
-            constraint: Constraint::None,
-            clear: false,
-        },
-        both("bold", ValueType::Bool, RunSetter::Bold),
-        both("italic", ValueType::Bool, RunSetter::Italic),
-        both("strike", ValueType::Bool, RunSetter::Strike),
-        both(
-            "underline",
-            ValueType::Token(&super::spec::XLSX_UNDERLINE),
-            RunSetter::Underline,
-        ),
-        both("superscript", ValueType::Bool, RunSetter::Superscript),
-        both("subscript", ValueType::Bool, RunSetter::Subscript),
-        Entry {
-            spec: PropSpec::new("size", ValueType::Length(LengthSpec::FONT_SIZE)),
-            access: Access::SetAndAdd(RunSetter::Size),
-            constraint: Constraint::Length {
-                min: Length::ZERO,
-                max: Length::from_points(409),
-            },
-            clear: true,
-        },
-        both(
-            "color",
-            ValueType::Color(ColorContext::Spreadsheet),
-            RunSetter::Color,
-        ),
-        Entry {
-            spec: PropSpec::new("font", ValueType::Text),
-            access: Access::SetAndAdd(RunSetter::Font),
-            constraint: Constraint::NotEmpty,
-            clear: true,
-        },
-    ],
-    [
-        Alias {
-            name: "font.bold",
-            entry: 1,
-        },
-        Alias {
-            name: "font.italic",
-            entry: 2,
-        },
-        Alias {
-            name: "font.strike",
-            entry: 3,
-        },
-        Alias {
-            name: "font.underline",
-            entry: 4,
-        },
-        Alias {
-            name: "font.size",
-            entry: 7,
-        },
-        Alias {
-            name: "fontsize",
-            entry: 7,
-        },
-        Alias {
-            name: "font.color",
-            entry: 8,
-        },
-        Alias {
-            name: "font.name",
-            entry: 9,
-        },
-        Alias {
-            name: "fontname",
-            entry: 9,
-        },
-    ],
-);
-
-/// The run element's properties (read and capability table).
-pub(crate) const RUN_PROPS: &[PropSpec] = &RUN_WRITE_TABLE.readable();
+use crate::value::Scalar;
 
 /// The run read keys, by their index in [`RUN_PROPS`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

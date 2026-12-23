@@ -10,7 +10,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLS users can crop pictures and add, replace or clear external hyperlinks. Dumps store each shared PNG or JPEG once and warn about omitted picture offsets and formatting.
 - RTF users can resize, crop and replace inline pictures, edit their alt text, and set page and line numbering, text direction and paper trays for each section. Cropping keeps the drawn size. If that size is unknown, supply the width and height with the crop. Word compatibility pairs now count as one inline picture, so saved `picture[N]` paths may shift.
+- ODS and FODS users can read, add, and format cell text runs, remove rich-text cells, and edit sheet autofilters. With `--unsupported warn`, run edits skip unsupported properties and apply the rest. XLSX to ODS conversion keeps run fonts and sizes in mixed-script text and phrases containing spaces. Dumps warn when they omit run formatting.
 - DOCX users can set the final section’s layout from the document root, override note formatting by script, edit control aliases and tags, and batch run additions in a table cell. Warning mode keeps supported edits when layout or control changes are unavailable.
 - DOC users can set paragraph borders, patterned shading, tab stops and grid alignment, adjust right indents automatically, and append paragraphs to files saved by LibreOffice.
 - ODT and FODT users can read and edit the title, subject, description, author, last editor and keywords at `/`, and read the creation date, modification date and revision number.
@@ -40,6 +42,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - PPT users can read and set the proofing language (`lang`) of text runs, paragraphs, shapes, placeholders and new text boxes. Text formats that PPT cannot store are refused with the reason.
 - Binary PowerPoint users can name slides, edit solid master backgrounds, add unattached connectors and read connector endpoints, picture IDs and embedded theme fonts. The `/theme` read now reports values shared across slide masters and overriding slides. Corrected colors and scheme names come from the active palette, ignoring alternate palettes. Legacy scheme colors are editable in decks without embedded themes or color maps.
 - Binary PowerPoint now reports row heights and column widths in slide units for offset and scaled tables. Users can resize rows and columns, edit existing borders and set table alt text. Slides with unique drawing IDs and unshared shape IDs support adding, positioning and styling shapes and text boxes even when a new ID cluster is needed.
+- ODP and FODP users can read slide text and notes, hide slides, set solid backgrounds, directional transitions and advance timing, edit picture alt text and opacity, and add or remove shape and picture links.
 - ODP users can set fonts, highlights, capitalization, strikeout and letter spacing on shapes, text boxes and runs, adjust paragraph alignment, margins, indentation and line spacing, and raise or lower individual runs.
 - ODT and flat ODT users can edit named paragraph and character styles, inspect inherited formatting and replay large batches of formatted paragraphs. Style queries use `name` for the display name and `id` for the stored identifier.
 - ODT users can apply named character styles to runs, format paragraphs and headings, keep lines together and control widows and orphans.

@@ -598,7 +598,7 @@ fn link_click_and_line_break_changes_splice_their_markup() {
     );
     assert!(added.contains(concat!(
         r#"<svg:title>Alt</svg:title><office:event-listeners><presentation:event-listener "#,
-        r#"script:event-name="dom:click" presentation:action="next-page"/></office:event-listeners><text:p>Plain"#
+        r#"script:event-name="dom:click" presentation:action="next-page" xmlns:dom="http://www.w3.org/2001/xml-events"/></office:event-listeners><text:p>Plain"#
     )));
     let removed = apply(
         &xml,

@@ -153,19 +153,18 @@ fn plain_text_runs_are_wrapped_and_paragraphs_restyled() {
 fn formatting_no_ops_and_refusals() {
     let xml = styled();
     let scene = Scene::parse(&xml).unwrap();
-    // T1 is already bold: an exact no-op.
-    let plan_bold = plan(
-        &xml,
-        &scene,
-        &[Change::SetTextProperties {
-            story: title(0),
-            paragraph: 0,
-            run: Some(1),
-            properties: edit(|properties| properties.bold = Some(true)),
-        }],
-    )
-    .unwrap();
-    assert!(plan_bold.is_empty());
+    // The first edit supplies the missing Asian and complex-script weights.
+    let bold = [Change::SetTextProperties {
+        story: title(0),
+        paragraph: 0,
+        run: Some(1),
+        properties: edit(|properties| properties.bold = Some(true)),
+    }];
+    let updated = apply(&xml, &bold);
+    assert!(updated.contains(r#"style:font-weight-asian="bold""#));
+    assert!(updated.contains(r#"style:font-weight-complex="bold""#));
+    let parsed = Scene::parse(&updated).unwrap();
+    assert!(plan(&updated, &parsed, &bold).unwrap().is_empty());
     let invalid = plan(
         &xml,
         &scene,
