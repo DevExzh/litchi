@@ -124,11 +124,11 @@ mod buffa_data_reference_generated {
 pub mod buffa_theme_archive_generated {
     #![allow(
         unreachable_pub,
-        reason = "The theme sidecar is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa generated theme views are private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -167,7 +167,7 @@ pub mod buffa_comment_storage_generated {
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
@@ -189,11 +189,11 @@ pub mod buffa_annotation_author_generated {
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa generated annotation-author views are private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -250,20 +250,16 @@ mod buffa_keynote_document_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the Keynote chart-caption edge.
-///
-/// Only the drawable `super`, caption reference, and nested identifier are
-/// generated. The chart extension closure and unrelated source fields remain
-/// caller-owned for strict validation and preservation.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_chart_caption_generated {
+pub mod buffa_keynote_chart_caption_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
@@ -306,11 +302,11 @@ mod buffa_keynote_movie_caption_generated {
 pub mod buffa_movie_playback_generated {
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa 0.9.2 generated views are private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -328,11 +324,11 @@ pub mod buffa_image_adjustments_generated {
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa generated views are private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -374,11 +370,11 @@ pub mod buffa_keynote_media_properties_generated {
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa generated views are private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -419,11 +415,11 @@ pub mod buffa_keynote_media_creation_generated {
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa generated views are private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -482,17 +478,12 @@ mod buffa_keynote_build_creation_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the selected Keynote chart-title
-/// generated extension fields.
-///
-/// Only fields 21 and 23 of the generated chart non-style extension are
-/// generated. The outer non-style envelope, chart graph, and all unknown
-/// source bytes remain caller-owned.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_chart_title_generated {
+pub mod buffa_keynote_chart_title_generated {
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
@@ -505,13 +496,12 @@ mod buffa_keynote_chart_title_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the selected Keynote chart-legend
-/// generated-extension field.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_chart_legend_generated {
+pub mod buffa_keynote_chart_legend_generated {
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
@@ -524,19 +514,16 @@ mod buffa_keynote_chart_legend_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the selected shared chart Arrange
-/// controls. The chart drawable envelope carries only the nested drawable
-/// `super`; the lock booleans and every unrelated source byte remain owned by
-/// the strict handwritten codec.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_chart_arrangement_generated {
+pub mod buffa_chart_arrangement_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
@@ -549,23 +536,20 @@ mod buffa_chart_arrangement_generated {
     ));
 }
 
-/// Private Buffa lazy-view projections for the selected modern and legacy
-/// chart metadata messages.  The handwritten codec owns strict framing,
-/// extension routing, and source preservation; these generated views expose
-/// only the typed fields needed after that preflight.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_chart_metadata_generated {
+pub mod buffa_chart_metadata_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "The Buffa build output is private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -574,18 +558,16 @@ mod buffa_chart_metadata_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for modern chart data. Repeated grid
-/// rows and values are intentionally absent; the handwritten codec streams
-/// those source spans and forces only the selected `GridValue` scalars.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_chart_data_generated {
+pub mod buffa_chart_data_generated {
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "The Buffa build output is private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -594,17 +576,16 @@ mod buffa_chart_data_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the selected Keynote chart-axis
-/// title generated-extension fields.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_chart_axis_title_generated {
+pub mod buffa_keynote_chart_axis_title_generated {
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa 0.9.2 generated views are private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -613,22 +594,20 @@ mod buffa_keynote_chart_axis_title_generated {
     ));
 }
 
-/// Private Buffa borrowed-view projection for the selected Keynote chart value
-/// axis settings. The handwritten codec performs strict raw preflight before
-/// accessing this view; generated values never cross this crate boundary.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_chart_axis_value_settings_generated {
+pub mod buffa_keynote_chart_axis_value_settings_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa 0.9.2 generated views are private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -736,7 +715,7 @@ pub mod buffa_number_attachment_generated {
         elided_lifetimes_in_paths,
         unreachable_pub,
         non_snake_case,
-        reason = "Buffa generated projection is private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     include!(concat!(
         env!("OUT_DIR"),
@@ -1213,11 +1192,11 @@ pub mod buffa_drawable_parent_generated {
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa generated output is private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -1235,11 +1214,11 @@ pub mod buffa_drawable_container_generated {
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa generated output is private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -1442,11 +1421,6 @@ pub mod group_node_category_codec;
 #[doc(hidden)]
 pub mod keynote_document_codec;
 
-/// Internal strict Keynote chart-caption projection. Generated types remain
-/// private and caller-owned source bytes remain authoritative.
-#[doc(hidden)]
-pub mod keynote_chart_caption_codec;
-
 /// Internal strict Keynote MovieArchive title/caption edge projection.
 /// Generated types remain private and caller-owned source bytes remain the
 /// preservation authority.
@@ -1478,72 +1452,6 @@ pub mod keynote_shape_creation_codec;
 /// Generated projection types remain private to this crate.
 #[doc(hidden)]
 pub mod keynote_build_creation_codec;
-
-/// Format-neutral strict chart-caption edge projection and wire rewrite.
-///
-/// `keynote_chart_caption_codec` remains the compatibility spelling used by
-/// the focused Keynote package; this alias owns the shared TSCH/TSD/TSP edge
-/// reused by Pages and Numbers without exposing generated Buffa types.
-#[doc(hidden)]
-pub mod chart_caption_codec {
-    pub use super::keynote_chart_caption_codec::*;
-}
-
-/// Internal generated-free encoder for one canonical inline Keynote chart
-/// caption graph. Generated protobuf types remain test-only or private to
-/// their existing owners.
-#[doc(hidden)]
-pub mod keynote_chart_caption_graph_codec;
-
-/// Internal strict Keynote chart-title generated-extension projection.
-/// Generated types remain private and caller-owned source bytes remain the
-/// preservation authority.
-#[doc(hidden)]
-pub mod keynote_chart_title_codec;
-
-/// Internal strict Keynote chart-legend visibility projection. Generated
-/// types remain private and source bytes remain the preservation authority.
-#[doc(hidden)]
-pub mod keynote_chart_legend_codec;
-
-/// Internal strict shared chart Arrange-state projection. Generated types
-/// remain private and caller-owned source bytes remain the preservation
-/// authority.
-#[doc(hidden)]
-pub mod chart_arrangement_codec;
-
-/// Internal strict modern/legacy chart metadata projection. Generated types
-/// remain private and caller-owned source bytes are the preservation
-/// authority.
-#[doc(hidden)]
-pub mod chart_metadata_codec;
-
-/// Internal strict modern chart grid-data projection. Generated types remain
-/// private; labels and values are borrowed from caller-owned wire bytes.
-#[doc(hidden)]
-pub mod chart_data_codec;
-
-/// Internal bounded Buffa authoring for fresh inline chart grids. Generated
-/// scalar views remain private; repeated rows, values, labels, and identifier
-/// entries are streamed into one caller-owned output buffer.
-#[doc(hidden)]
-pub mod chart_grid_creation_codec;
-
-#[cfg(test)]
-#[path = "chart_grid_creation_codec/tests.rs"]
-mod chart_grid_creation_codec_tests;
-
-/// Internal strict Keynote chart-axis-title generated-extension projection.
-/// Generated types remain private and caller-owned source bytes remain the
-/// preservation authority.
-#[doc(hidden)]
-pub mod keynote_chart_axis_title_codec;
-
-/// Internal strict Keynote value-axis settings projection. Generated types
-/// remain private and caller-owned source bytes remain the preservation
-/// authority.
-#[doc(hidden)]
-pub mod keynote_chart_axis_value_settings_codec;
 
 /// Internal strict Keynote placeholder text-owner projection. Generated types
 /// remain inaccessible and source bytes stay authoritative.
