@@ -910,6 +910,14 @@ const RECIPES: &[Recipe] = &[
     // The XLSB worksheet features take the XLSX recipes.
     Recipe {
         format: "xlsb",
+        element: "sparkline",
+        fixture: "create()",
+        parent: "/Sheet1",
+        props: &[("dataRange", "A1:A4"), ("location", "B1")],
+        start: false,
+    },
+    Recipe {
+        format: "xlsb",
         element: "comment",
         fixture: "create()",
         parent: "/Sheet1",

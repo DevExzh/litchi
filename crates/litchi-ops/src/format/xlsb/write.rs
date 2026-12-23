@@ -1880,6 +1880,14 @@ fn append_sheet(
         .with_format(FileFormat::Xlsb)
         .with_suggestion("use a path such as /sheet[1]/row[3] or /sheet[1]/col[B]"));
     }
+    if node.element() == Kind::Sparkline {
+        return Err(Error::new(
+            Code::UnsupportedCapability,
+            "XLSB sparkline edits require a single member path",
+        )
+        .with_format(FileFormat::Xlsb)
+        .with_suggestion("use a path such as /sheet[1]/sparkline[2]"));
+    }
     if node.element() != Kind::Sheet {
         return Err(Error::new(
             Code::UnsupportedElement,
