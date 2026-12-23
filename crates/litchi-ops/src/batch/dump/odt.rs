@@ -48,16 +48,29 @@ pub(super) fn group(out: &mut Out, first: usize) {
 /// to represent these properties and must not have to parse them again.
 pub(super) fn omitted(
     node: &super::Node<'_>,
-    props: &super::Props<'_>,
+    props: &mut super::Props<'_>,
     dropped: &mut Vec<&'static str>,
     warned: &mut u8,
 ) {
     let Some(p) = node.as_odt().and_then(|n| n.leaf()) else {
         return;
     };
-    if *warned & 1 == 0 && p.is_numbered() && props.get(crate::Key::wire("listStyle")).is_none() {
-        *warned |= 1;
-        dropped.push("listStyle");
+    if p.is_numbered() {
+        let kind = props
+            .get(crate::Key::wire("listStyle"))
+            .and_then(super::PropValue::as_text);
+        let start = crate::Key::wire("start");
+        let boundary = if kind == Some("ordered") && props.get(start.clone()).is_none() {
+            p.list_boundary()
+        } else {
+            None
+        };
+        if boundary == Some(true) {
+            props.push(start, 1i64);
+        } else if *warned & 1 == 0 && (kind.is_none() || boundary == Some(false)) {
+            *warned |= 1;
+            dropped.push("listStyle");
+        }
     }
     if *warned & 6 != 6
         && let Some(name) = p.style_name()

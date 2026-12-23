@@ -125,3 +125,18 @@ fn a_plain_cell_run_and_its_new_layout_share_one_command() {
         Some("1.42pt")
     );
 }
+
+#[test]
+fn adjacent_lists_restart_only_at_the_new_list() {
+    let list = r#"<text:list text:style-name="N"><text:list-item><text:p>A</text:p></text:list-item><text:list-item><text:p>B</text:p></text:list-item></text:list>"#;
+    let src = document(NUMBERS, &list.repeat(2));
+    let dump = src.dump().unwrap();
+    let blank = litchi_ops::create(FileFormat::Odt).unwrap();
+    let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    for i in 1..=4 {
+        assert_eq!(
+            prop(replay.file(), &format!("/body/p[{i}]"), "start").as_deref(),
+            (i == 3).then_some("1")
+        );
+    }
+}

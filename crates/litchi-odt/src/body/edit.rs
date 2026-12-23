@@ -246,7 +246,7 @@ struct NodeEdit {
     kept: Vec<Kept>,
     text_properties: Option<TextPropertyUpdate>,
     paragraph_properties: Option<ParagraphPropertyUpdate>,
-    numbering: Option<Box<str>>,
+    numbering: Option<Box<numbering::Label>>,
     table: Vec<(table::TableProperty, String)>,
     cell_paragraph: Option<String>,
     update_headers: bool,
@@ -664,7 +664,7 @@ impl BodyEdits {
                 target.kind()
             )));
         }
-        let label = self.styles.stage_numbering(target, properties.numbering)?;
+        let label = self.stage_numbering(target, properties.numbering)?;
         self.claim(body, id, start_tag_range(target), Claim::StartTag)?;
         self.edit_mut(id).merge_paragraph(properties, label);
         Ok(())
@@ -2037,7 +2037,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             &mut splices,
         )?;
         if let Some(label) = &edit.numbering {
-            numbering::wrap(target, label, &mut splices, first);
+            numbering::wrap(target, &label.open, &mut splices, first);
         }
     }
     for (id, fragments) in std::mem::take(&mut edits.expansions) {

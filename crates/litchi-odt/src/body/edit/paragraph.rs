@@ -46,7 +46,7 @@ impl BodyEdits {
         };
         let label = paragraph
             .numbering
-            .map(|n| self.styles.label(body, None, n))
+            .map(|n| self.label(body, None, n).map(|label| label.open))
             .transpose()?
             .unwrap_or_default();
         out.push_str(&label);

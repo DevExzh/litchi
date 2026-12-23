@@ -127,19 +127,60 @@ impl<'a> Node<'a> {
             _ => None,
         }
     }
-}
+    // Node ids follow document order. Only the ancestors of the preceding
+    // node need inspection, even for a paragraph at the end of a long list.
+    pub(super) fn previous_block(self) -> Option<Self> {
+        let parent = self.parent()?;
+        let mut n = self.body.node(super::NodeId(self.id.0.checked_sub(1)?))?;
+        while n.id() != parent.id() {
+            if self.body.data(n.id()).next_sibling == self.id.0 {
+                return Some(n);
+            }
+            n = n.parent()?;
+        }
+        None
+    }
 
-pub(super) fn preceding(body: Body<'_>, target: Option<Node<'_>>) -> Option<u32> {
-    let id = if let Some(target) = target {
-        let rows = &body.tree.numbered;
-        let i = rows.partition_point(|w| w.node < target.id.0);
-        let id = super::NodeId(rows.get(i.checked_sub(1)?)?.node);
-        if body.data(id).next_sibling != target.id.0 {
+    /// An independent list following another numbered paragraph needs
+    /// a restart on replay. An interrupted list cannot express its link
+    /// to an earlier paragraph in the flat batch vocabulary.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn list_boundary(self) -> Option<bool> {
+        if let Some(w) = self.wrapper() {
+            if w.group == 0 {
+                return None;
+            }
+            let prior = self.previous_block().and_then(Node::wrapper);
+            if prior.is_some_and(|prev| prev.group == w.group) {
+                return None;
+            }
+            let begins = self.body.content[..w.start as usize]
+                .ends_with(&format!("xml:id=\"litchiList{}\"/>", w.group));
+            return if begins {
+                prior.map(|_| true)
+            } else {
+                Some(false)
+            };
+        }
+        let item = self.parent()?;
+        let root = item.parent()?;
+        if item.kind() != Kind::ListItem
+            || root.kind() != Kind::List
+            || root.children().next()?.id() != item.id()
+        {
             return None;
         }
-        id
-    } else {
-        super::NodeId(body.data(super::NodeId::BODY).last_child)
-    };
-    body.node(id)?.wrapper().map(|w| w.group)
+        let prev = root.previous_block()?;
+        if root.raw_attribute(Ns::Text, "continue-list").is_some()
+            || matches!(
+                root.raw_attribute(Ns::Text, "continue-numbering")
+                    .as_deref(),
+                Some("true" | "1")
+            )
+        {
+            return (prev.kind() != Kind::List).then_some(false);
+        }
+        (prev.kind() == Kind::List || prev.wrapper().is_some()).then_some(true)
+    }
 }

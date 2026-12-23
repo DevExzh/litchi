@@ -17,8 +17,6 @@ impl Numbering {
 #[derive(Default, Debug)]
 pub(super) struct Lists {
     names: [Option<String>; 2],
-    // A following sibling inherits only the identity of the list.
-    following: std::collections::HashMap<NodeId, u32>,
     append: Option<u32>,
     last_id: u32,
 }
@@ -27,27 +25,18 @@ impl Lists {
     pub(super) fn break_sequence(&mut self) {
         self.append = Some(0);
     }
-
-    fn remember(&mut self, target: Option<Node<'_>>, n: u32) {
-        if let Some(node) = target {
-            let data = node.body().data(node.id());
-            if data.next_sibling != super::super::NONE {
-                self.following.insert(NodeId(data.next_sibling), n);
-                return;
-            }
-            if data.parent != NodeId::BODY.0 {
-                return;
-            }
-        }
-        self.append = Some(n);
-    }
+}
+#[derive(Clone, Debug, Default)]
+pub(super) struct Label {
+    pub(super) open: String,
+    group: u32,
 }
 
 impl super::NodeEdit {
     pub(super) fn merge_paragraph(
         &mut self,
         props: &super::ParagraphPropertyUpdate,
-        label: Option<Box<str>>,
+        label: Option<Box<Label>>,
     ) {
         let paragraph = self.paragraph_properties.get_or_insert_default();
         paragraph.merge(props);
@@ -61,21 +50,22 @@ impl super::NodeEdit {
     }
 }
 
-impl StyleAllocator {
+impl super::BodyEdits {
     // Check the source while the originating batch item is still known.
     pub(super) fn stage_numbering(
         &mut self,
         node: Node<'_>,
         numbering: Option<Numbering>,
-    ) -> Result<Option<Box<str>>> {
+    ) -> Result<Option<Box<Label>>> {
         let Some(n) = numbering else {
             return Ok(None);
         };
         check(node)?;
         let label = self.label(node.body(), Some(node), n)?;
-        Ok(Some(label.into_boxed_str()))
+        Ok(Some(Box::new(label)))
     }
-
+}
+impl StyleAllocator {
     #[cold]
     fn list_name(&mut self, body: Body<'_>, bullet: bool) -> Result<&str> {
         let slot = &mut self.lists.names[usize::from(bullet)];
@@ -123,45 +113,55 @@ impl StyleAllocator {
         }
         Ok(slot.as_deref().unwrap_or_default())
     }
+}
 
+impl super::BodyEdits {
     #[inline(never)]
     pub(super) fn label(
         &mut self,
         body: Body<'_>,
         target: Option<Node<'_>>,
         numbering: Numbering,
-    ) -> Result<String> {
+    ) -> Result<Label> {
         let (bullet, level, start) = match numbering {
             Numbering::None => {
-                self.lists.remember(target, 0);
-                return Ok(String::new());
+                return Ok(Label::default());
             },
             Numbering::Bullet(level) => (true, level, None),
             Numbering::Ordered(level, start) => (false, level, start),
         };
-        let mut group = target
-            .and_then(Node::wrapper)
-            .map(|w| w.group)
-            .or_else(|| match target {
-                Some(n) => self.lists.following.remove(&n.id()),
-                None => self.lists.append,
-            })
-            .or_else(|| super::super::numbering::preceding(body, target))
-            .or_else(|| {
-                // An insertion at the very start of an existing list is
-                // after its identity and before its first item.
-                let node = target?;
-                let next = node.next_sibling()?.wrapper()?;
-                (node.range().end == next.start as usize).then_some(next.group)
-            })
-            .unwrap_or_default();
+        // The existing edit map already holds pending labels. Read the
+        // preceding sibling there before consulting the source document.
+        let previous = |n: Node<'_>| {
+            self.nodes
+                .get(&n.id().0)
+                .and_then(|edit| edit.numbering.as_ref().map(|label| label.group))
+                .or_else(|| n.wrapper().map(|w| w.group))
+        };
+        let mut group = match target {
+            Some(node) => node
+                .wrapper()
+                .map(|w| w.group)
+                .or_else(|| node.previous_block().and_then(previous))
+                .or_else(|| {
+                    // A positioned insert can precede the very first item.
+                    let next = node.next_sibling()?.wrapper()?;
+                    (node.range().end == next.start as usize).then_some(next.group)
+                }),
+            None => self.styles.lists.append.or_else(|| {
+                body.node(NodeId(body.data(NodeId::BODY).last_child))
+                    .and_then(previous)
+            }),
+        }
+        .unwrap_or_default();
+        let lists = &mut self.styles.lists;
         let t = body.prefixes().prefix(Ns::Text);
         let mut out = String::new();
         if group == 0 {
             // An empty list carries the identity independently of the first
             // item, so moving or deleting that item leaves a valid reference.
-            if self.lists.last_id == 0 {
-                self.lists.last_id = body
+            if lists.last_id == 0 {
+                lists.last_id = body
                     .content()
                     .split("litchiList")
                     .skip(1)
@@ -169,18 +169,19 @@ impl StyleAllocator {
                     .max()
                     .unwrap_or_default();
             }
-            group = self
-                .lists
+            group = lists
                 .last_id
                 .checked_add(1)
                 .ok_or_else(|| invalid("ODT list identifiers exhausted"))?;
-            self.lists.last_id = group;
+            lists.last_id = group;
             let _ = write!(out, "<{t}:list xml:id=\"litchiList{group}\"/>");
         }
-        self.lists.remember(target, group);
-        let name = self.list_name(body, bullet)?;
+        if target.is_none() {
+            lists.append = Some(group);
+        }
+        let name = self.styles.list_name(body, bullet)?;
         open(&mut out, t, name, group, level, start);
-        Ok(out)
+        Ok(Label { open: out, group })
     }
 }
 

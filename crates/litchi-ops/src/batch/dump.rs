@@ -660,7 +660,7 @@ impl Out {
         }
         #[cfg(feature = "odt")]
         if self.format == FileFormat::Odt && element == ElementKind::Paragraph {
-            odt::omitted(node, &props, &mut dropped, &mut self.omitted_odt);
+            odt::omitted(node, &mut props, &mut dropped, &mut self.omitted_odt);
         }
         for key in dropped {
             self.warnings.push(

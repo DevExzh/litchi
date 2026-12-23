@@ -53,8 +53,11 @@ impl NewNode {
             Some(pair) => size(p, text, &pair.0, &pair.1),
             None => size(p, text, &Default::default(), &Default::default()),
         };
-        if properties.is_some_and(|pair| pair.1.numbering.is_some()) {
-            bytes = bytes.saturating_add(7 * ITEM + 7 * p.prefix(Ns::Text).len());
+        if let Some(super::Numbering::Bullet(level) | super::Numbering::Ordered(level, _)) =
+            properties.and_then(|pair| pair.1.numbering)
+        {
+            let items = 8 + 4 * usize::from(level);
+            bytes = bytes.saturating_add(items * (ITEM + p.prefix(Ns::Text).len()));
         }
         if let Some(name) = style {
             bytes = bytes.saturating_add(size(p, name, &Default::default(), &Default::default()));
