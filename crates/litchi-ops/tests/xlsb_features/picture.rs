@@ -135,3 +135,57 @@ fn excel_picture_readback_is_a_no_op_with_marker_offsets() {
         Some("image/gif")
     );
 }
+
+#[test]
+fn path_edit_does_not_charge_unchanged_relationship_xml() {
+    use super::{Code, EditOptions, SemanticLimits};
+    use std::io::{Cursor, Write};
+
+    let original = workbook()
+        .add("/Sheet1", picture())
+        .unwrap()
+        .file
+        .to_bytes()
+        .unwrap();
+    let mut input = zip::ZipArchive::new(Cursor::new(original)).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pictures.xlsb");
+    let mut output = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for i in 0..input.len() {
+        let mut file = input.by_index(i).unwrap();
+        let name = file.name().unwrap().into_owned();
+        output.start_file(&name, options).unwrap();
+        std::io::copy(&mut file, &mut output).unwrap();
+        if name == "xl/drawings/_rels/drawing1.xml.rels" {
+            output.write_all(&vec![b' '; 128 * 1024]).unwrap();
+        }
+    }
+    drop(output.finish().unwrap());
+    let file = litchi_ops::open(&path).unwrap();
+    let rename = |maximum| {
+        let limits = SemanticLimits::builder()
+            .max_snapshot_bytes(maximum)
+            .unwrap()
+            .build()
+            .unwrap();
+        file.edit_with_options(EditOptions::new().semantic_limits(limits), |edit| {
+            edit.set(PATH, props! {Key::wire("name")=>"Updated"})?;
+            Ok(())
+        })
+    };
+    let edit = rename(8192).unwrap();
+    let used = edit.diagnostics().snapshot_bytes();
+    assert_eq!(rename(used - 1).unwrap_err().code(), Code::LimitExceeded);
+    assert!(rename(used).is_ok());
+    assert_eq!(
+        edit.patch()
+            .inverse()
+            .apply(edit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        std::fs::read(path).unwrap()
+    );
+}

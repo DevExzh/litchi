@@ -681,16 +681,18 @@ impl PartPatch {
         let mut accounting = RetainedAccounting::default();
         for delta in &self.deltas {
             accounting.add_str(delta.name.as_str());
+            let xml_changed = delta.before.as_ref().map(|s| &s.relationships.xml)
+                != delta.after.as_ref().map(|s| &s.relationships.xml);
             if let Some(state) = &delta.before {
-                accounting.add_state(state);
+                accounting.add_state(state, xml_changed);
             }
             if let Some(state) = &delta.after {
-                accounting.add_state(state);
+                accounting.add_state(state, xml_changed);
             }
         }
         if let Some((before, after)) = &self.root {
-            accounting.add_relationship_state(before);
-            accounting.add_relationship_state(after);
+            accounting.add_relationship_state(before, true);
+            accounting.add_relationship_state(after, true);
         }
         if let Some(manifests) = &self.manifests {
             let (before, after) = manifests.get();
@@ -723,10 +725,10 @@ impl PartPatch {
             let before_metadata = before.part_metadata(name);
             let after_metadata = after.part_metadata(name);
             if let Some(metadata) = before_metadata {
-                accounting.add_metadata_state(before, name, metadata)?;
+                accounting.add_metadata_state(before, name, metadata, lexical_changed)?;
             }
             if let Some(metadata) = after_metadata {
-                accounting.add_metadata_state(after, name, metadata)?;
+                accounting.add_metadata_state(after, name, metadata, lexical_changed)?;
             }
 
             // A relationship image is retained for each non-payload-only
@@ -737,7 +739,7 @@ impl PartPatch {
                 (Some(left), Some(right)) => {
                     left.content_type() != right.content_type()
                         || !relationships_equal(left.rels(), right.rels())
-                        || !before.same_retained_relationships(after, name)?
+                        || lexical_changed
                 },
                 _ => true,
             };
@@ -763,8 +765,8 @@ impl PartPatch {
         // not part payloads.  They are metadata-only to inspect, so account
         // them before any State::of call can inflate a source member.
         if let Some((root_before, root_after)) = Self::root(before, after)? {
-            accounting.add_relationship_state(&root_before);
-            accounting.add_relationship_state(&root_after);
+            accounting.add_relationship_state(&root_before, true);
+            accounting.add_relationship_state(&root_after, true);
             accounting.add_str("/");
             accounting.add_str("/");
         }

@@ -11,9 +11,8 @@ use std::sync::Arc;
 ///
 /// The patch keeps images, relationship data and publication-manifest proof,
 /// not Rust container capacity or parser caches.  The semantic budget charges
-/// each before/after endpoint, even when package clones share an allocation;
-/// duplicate views of one endpoint (for example a relationship image and its
-/// state) are accounted only once.
+/// both endpoint payloads and edge lists. Unchanged relationship XML is
+/// shared source data, so only changed lexical images count against history.
 #[derive(Debug, Default)]
 pub(super) struct RetainedAccounting {
     pub(super) bytes: usize,
@@ -36,8 +35,8 @@ impl RetainedAccounting {
         self.add_bytes(bytes);
     }
 
-    pub(super) fn add_relationship_state(&mut self, state: &RelationshipState) {
-        if let Some(bytes) = &state.xml {
+    pub(super) fn add_relationship_state(&mut self, state: &RelationshipState, xml_changed: bool) {
+        if xml_changed && let Some(bytes) = &state.xml {
             self.add_arc(bytes);
         }
         for relationship in &state.entries {
@@ -47,10 +46,10 @@ impl RetainedAccounting {
         }
     }
 
-    pub(super) fn add_state(&mut self, state: &State) {
+    pub(super) fn add_state(&mut self, state: &State, xml_changed: bool) {
         self.add_str(&state.content_type);
         self.add_arc(&state.blob);
-        self.add_relationship_state(&state.relationships);
+        self.add_relationship_state(&state.relationships, xml_changed);
     }
 
     pub(super) fn add_metadata_state(
@@ -58,10 +57,14 @@ impl RetainedAccounting {
         package: &OpcPackage,
         name: &PackURI,
         metadata: litchi_opc::PartMetadata<'_>,
+        xml_changed: bool,
     ) -> Result<()> {
         self.add_str(metadata.content_type());
         self.add_storage(metadata.payload_len()?);
-        self.add_relationship_state(&RelationshipState::read(package, name, metadata.rels())?);
+        self.add_relationship_state(
+            &RelationshipState::read(package, name, metadata.rels())?,
+            xml_changed,
+        );
         Ok(())
     }
 
