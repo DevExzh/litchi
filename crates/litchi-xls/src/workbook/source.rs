@@ -4506,10 +4506,10 @@ struct SelectedCell {
     formula: Option<crate::formula::Rendered>,
 }
 
-/// The whole-sheet sink: reports every stored cell in stream order and retains
-/// nothing of its own.
+/// Report every stored cell in order, with formula scratch scoped to this scan.
 struct VisitCells<F> {
     visitor: F,
+    formulas: crate::formula::StreamRenderer,
 }
 
 impl<F> CellSink for VisitCells<F>
@@ -4525,7 +4525,6 @@ where
     ) -> Result<()> {
         scan.owner
             .check_cell_xf(scan.formatting, cell_xf_index(record), record.row());
-        // Only a formula needs a semantic cell to render its tokens.
         // Resolve SST references directly, without constructing a temporary
         // missing-SST error and discarding it for each string cell.
         let (value, formula_text) = match record {
@@ -4537,7 +4536,7 @@ where
             // once. Decode the borrowed tokens without building a lazy Cell.
             CellRecord::Formula { formula, .. } => (
                 value_from_record(record, Some(scan.formatting)).expect("a formula has a value"),
-                crate::formula::render_cell(formula, None),
+                self.formulas.render(formula),
             ),
             _ => (
                 value_from_record(record, Some(scan.formatting)).expect("non-SST cell has a value"),
@@ -5365,7 +5364,10 @@ where
         context.check().map_err(SourceBackedError::from)?;
     }
     owner.ensure_current()?;
-    let mut sink = VisitCells { visitor };
+    let mut sink = VisitCells {
+        visitor,
+        formulas: Default::default(),
+    };
     scan_worksheet(owner, sheet_index, execution, &mut sink)
 }
 

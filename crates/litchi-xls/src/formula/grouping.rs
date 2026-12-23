@@ -119,7 +119,7 @@ impl Operand {
         }
     }
 
-    pub(super) fn finish(self, text: String) -> Rendered {
+    pub(super) fn finish(self, text: &str) -> Rendered {
         let display = self
             .inner
             .as_ref()

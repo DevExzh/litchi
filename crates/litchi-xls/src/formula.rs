@@ -6,8 +6,10 @@
 //! returns `None`, so malformed or unsupported expressions remain lossless.
 
 mod grouping;
+mod stream;
 use grouping::Operand;
 pub(crate) use grouping::Rendered;
+pub(crate) use stream::StreamRenderer;
 
 use super::external_link::{Links, NameBody};
 use litchi_sheet::formula::BinaryOp;
@@ -751,13 +753,13 @@ impl<'a> FormulaDecoder<'a> {
         Ok(())
     }
 
-    fn render_cell(mut self) -> Option<Rendered> {
+    fn render_cell(&mut self) -> Option<Rendered> {
         self.project = true;
         self.decode().ok()?;
         if self.text.len() > MAX_RENDERED_FORMULA_BYTES {
             return None;
         }
-        Some(self.operands.pop()?.finish(self.text))
+        Some(self.operands.pop()?.finish(&self.text))
     }
 
     /// Decodes the stream and returns its text, prefix included, which must
