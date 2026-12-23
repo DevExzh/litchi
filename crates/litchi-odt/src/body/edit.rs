@@ -2241,7 +2241,12 @@ fn classify(bytes: String, start_tag: bool) -> Result<AuthoredXmlFragment> {
     if bytes.is_empty() {
         Ok(AuthoredXmlFragment::deletion())
     } else if (start_tag || bytes.starts_with("</")) && bytes.contains("><") {
-        AuthoredXmlFragment::list_boundary(&bytes)
+        let mut boundary = AuthoredXmlFragment::deletion();
+        for tag in bytes.split_inclusive('>') {
+            let start = !tag.starts_with("</") && !tag.ends_with("/>");
+            boundary.append(classify(tag.to_owned(), start)?);
+        }
+        Ok(boundary)
     } else if start_tag {
         AuthoredXmlFragment::start_tag(bytes.into_bytes())
     } else if bytes.starts_with("</") {
