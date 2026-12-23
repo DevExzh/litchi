@@ -2,6 +2,9 @@
 use super::{NewNode, prop, props, reopen, workbook};
 use litchi_ops::{BatchMode, Key, batch};
 
+#[path = "data_bars/stored.rs"]
+mod stored;
+
 #[test]
 fn add_extend_reopen_and_undo() {
     for name in ["databar", "conditionalformatting"] {
