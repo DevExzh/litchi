@@ -157,7 +157,9 @@ pub(super) fn is_toc(field: &Field) -> bool {
     field.field_type().eq_ignore_ascii_case("TOC")
 }
 
-fn text_boxes(docx: &Docx) -> Result<Vec<TextBox>> {
+pub(super) fn text_boxes(docx: &Docx) -> Result<Vec<TextBox>> {
+    #[cfg(test)]
+    super::shape::BOX_READS.set(super::shape::BOX_READS.get() + 1);
     source_or(
         docx,
         |package| package.document()?.text_boxes(),
@@ -846,13 +848,7 @@ crate::registry::registry! {
     }
 }
 
-// A text box: its shape name and preset geometry.
-crate::registry::registry! {
-    pub(crate) TEXT_BOX_PROPS, TEXT_BOX_REGISTRY: MarkSetter {
-    read("name", ValueType::Text),
-    read("geometry", ValueType::Text),
-    }
-}
+pub(super) use super::shape::TEXT_BOX_PROPS;
 
 /// The kind's property table.
 pub(super) fn table(kind: Kind) -> &'static [PropSpec] {

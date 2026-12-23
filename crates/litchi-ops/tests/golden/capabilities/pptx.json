@@ -4573,26 +4573,26 @@
         },
         "level": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "indent": {
           "type": "length",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "marginLeft": {
           "type": "length",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "marginRight": {
           "type": "length",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "direction": {
@@ -4607,8 +4607,8 @@
         },
         "lineSpacing": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "spaceBefore": {
@@ -4631,8 +4631,20 @@
         },
         "list": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "tabs": {
+          "type": "list",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang": {
+          "type": "string",
+          "add": true,
+          "set": true,
           "get": true
         },
         "text": {

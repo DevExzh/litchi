@@ -170,6 +170,13 @@ fn run_capabilities_admit_sets_adds_and_removal_with_ordering_gaps() {
         "font",
         "color",
         "highlight",
+        "underline.color",
+        "fill",
+        "shadow",
+        "emboss",
+        "imprint",
+        "noproof",
+        "rtl",
         "size",
         "bold",
         "italic",
@@ -195,13 +202,13 @@ fn run_capabilities_admit_sets_adds_and_removal_with_ordering_gaps() {
             .gaps()
             .any(|gap| matches!(gap.subject(), Subject::OperationWire { element: "run", .. }))
     );
-    assert!(
-        file.set(
+    let changed = file
+        .set(
             "/body/p[1]/r[1]",
-            props! {litchi_ops::Key::wire("font")=>"Other"}
+            props! {litchi_ops::Key::wire("font")=>"Other"},
         )
-        .is_err()
-    );
+        .unwrap();
+    assert_eq!(property(&changed, "/body/p[1]/r[1]", "font"), "Other");
     assert!(
         file.set(
             Query::parse("p, r").unwrap(),

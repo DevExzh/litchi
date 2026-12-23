@@ -1928,6 +1928,7 @@ pub(crate) struct Parser<'a> {
     language_defaults: crate::DocumentLanguageDefaults,
     default_formatting: crate::DocumentDefaultFormatting,
     default_font_selectors_seen: u8,
+    document_widow_control: bool,
     document_direction: Option<TextDirection>,
     gutter_on_right: bool,
     /// Embedded and linked objects
@@ -2788,6 +2789,7 @@ pub(crate) struct ParsedDocument<'a> {
     pub default_tab_width_twips: Option<u32>,
     pub language_defaults: crate::DocumentLanguageDefaults,
     pub default_formatting: crate::DocumentDefaultFormatting,
+    pub document_widow_control: bool,
     pub document_direction: Option<TextDirection>,
     pub gutter_on_right: bool,
     /// Embedded and linked objects

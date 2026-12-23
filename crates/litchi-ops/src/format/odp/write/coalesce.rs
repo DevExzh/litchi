@@ -31,10 +31,8 @@ enum Footprint {
     Graphic(ObjectRef),
     Table(StoryRef),
     PageName(usize),
-    /// Character formatting of a paragraph or run of the story: it reads
-    /// the story's runs, so it never shares a run with a text write of
-    /// the same story.
-    Format(StoryRef),
+    /// Paragraph and run formatting can affect a read of the same paragraph.
+    Format(StoryRef, usize),
 }
 
 impl Footprint {
@@ -56,7 +54,9 @@ impl Footprint {
             Change::SetGraphicProperties { object, .. } => Self::Graphic(object.clone()),
             Change::SetTableProperties { target, .. } => Self::Table(target.clone()),
             Change::SetPageName { page, .. } => Self::PageName(*page),
-            Change::SetTextProperties { story, .. } => Self::Format(story.clone()),
+            Change::SetTextProperties {
+                story, paragraph, ..
+            } => Self::Format(story.clone(), *paragraph),
             _ => return None,
         })
     }
@@ -69,7 +69,14 @@ struct StoryWrites {
     whole: bool,
     /// Paragraph sets, and the run sets per paragraph.
     paragraphs: HashSet<usize>,
-    runs: HashMap<usize, usize>,
+    runs: HashSet<usize>,
+}
+
+impl StoryWrites {
+    fn touches(&self, paragraph: Option<usize>) -> bool {
+        self.whole
+            || paragraph.is_none_or(|p| self.paragraphs.contains(&p) || self.runs.contains(&p))
+    }
 }
 
 /// The pending writes, indexed so a new set's overlap check and same-target
@@ -78,8 +85,8 @@ struct StoryWrites {
 struct Index {
     stories: HashMap<StoryRef, StoryWrites>,
     pages: HashSet<usize>,
-    /// Stories with pending character formatting.
-    formats: HashSet<StoryRef>,
+    /// Paragraphs with pending formatting, or a whole table cell.
+    formats: HashMap<StoryRef, StoryWrites>,
     /// Positions of replaceable text and derived graphic styles.
     positions: HashMap<Footprint, usize>,
 }
@@ -88,25 +95,32 @@ impl Index {
     /// Whether `footprint` must see the result of a pending write: it
     /// overlaps one at another granularity, or renames a page twice.
     fn overlaps(&self, footprint: &Footprint) -> bool {
-        if let Footprint::Story(story) | Footprint::Paragraph(story, _) | Footprint::Run(story, ..) =
-            footprint
-            && self.formats.contains(story)
-        {
-            return true;
-        }
+        let formatted = |story: &StoryRef, paragraph| {
+            self.formats
+                .get(story)
+                .is_some_and(|f| f.touches(paragraph))
+        };
         match footprint {
-            Footprint::Story(story) => self
-                .stories
-                .get(story)
-                .is_some_and(|writes| !writes.paragraphs.is_empty() || !writes.runs.is_empty()),
-            Footprint::Paragraph(story, paragraph) => self
-                .stories
-                .get(story)
-                .is_some_and(|writes| writes.whole || writes.runs.contains_key(paragraph)),
-            Footprint::Run(story, paragraph, _) => self
-                .stories
-                .get(story)
-                .is_some_and(|writes| writes.whole || writes.paragraphs.contains(paragraph)),
+            Footprint::Story(story) => {
+                formatted(story, None)
+                    || self.stories.get(story).is_some_and(|writes| {
+                        !writes.paragraphs.is_empty() || !writes.runs.is_empty()
+                    })
+            },
+            Footprint::Paragraph(story, paragraph) => {
+                formatted(story, Some(*paragraph))
+                    || self
+                        .stories
+                        .get(story)
+                        .is_some_and(|writes| writes.whole || writes.runs.contains(paragraph))
+            },
+            Footprint::Run(story, paragraph, _) => {
+                formatted(story, Some(*paragraph))
+                    || self
+                        .stories
+                        .get(story)
+                        .is_some_and(|writes| writes.whole || writes.paragraphs.contains(paragraph))
+            },
             Footprint::Attribute(..) => false,
             // A second edit of the same object reads its new graphic style.
             Footprint::Graphic(_) => self.positions.contains_key(footprint),
@@ -114,9 +128,10 @@ impl Index {
                 self.positions.contains_key(footprint) || self.stories.contains_key(target)
             },
             Footprint::PageName(page) => self.pages.contains(page),
-            Footprint::Format(story) => self.stories.get(story).is_some_and(|writes| {
-                writes.whole || !writes.paragraphs.is_empty() || !writes.runs.is_empty()
-            }),
+            Footprint::Format(story, paragraph) => self
+                .stories
+                .get(story)
+                .is_some_and(|writes| writes.touches(Some(*paragraph))),
         }
     }
 
@@ -131,20 +146,23 @@ impl Index {
                     .insert(*paragraph);
             },
             Footprint::Run(story, paragraph, _) => {
-                *self
-                    .stories
+                self.stories
                     .entry(story.clone())
                     .or_default()
                     .runs
-                    .entry(*paragraph)
-                    .or_default() += 1;
+                    .insert(*paragraph);
             },
             Footprint::Attribute(..) | Footprint::Graphic(_) => {},
             Footprint::PageName(page) => {
                 self.pages.insert(*page);
             },
-            Footprint::Table(story) | Footprint::Format(story) => {
-                self.formats.insert(story.clone());
+            Footprint::Table(story) => self.formats.entry(story.clone()).or_default().whole = true,
+            Footprint::Format(story, paragraph) => {
+                self.formats
+                    .entry(story.clone())
+                    .or_default()
+                    .paragraphs
+                    .insert(*paragraph);
             },
         }
     }
@@ -228,6 +246,24 @@ impl Run {
         {
             return !self.changes.is_empty();
         }
+        if let Some((story, paragraph)) = &plan.style_read
+            && (self
+                .index
+                .formats
+                .get(story)
+                .is_some_and(|w| w.touches(*paragraph))
+                || self
+                    .index
+                    .stories
+                    .get(story)
+                    .is_some_and(|w| w.touches(*paragraph))
+                || self
+                    .index
+                    .positions
+                    .contains_key(&Footprint::Graphic(story.object.clone())))
+        {
+            return true;
+        }
         plan.changes.iter().any(|change| {
             Footprint::of(change).is_none_or(|footprint| self.index.overlaps(&footprint))
         })
@@ -266,7 +302,19 @@ impl Run {
 
     /// Publish the run as one leaf commit.
     pub(crate) fn commit(self, limits: &SemanticLimits) -> Result<(Odp, WriteCommit)> {
-        let commit = commit_changes(&self.base, &self.changes, limits)?;
+        // Independent stories can all be replaced in one splice before
+        // formatting their new paragraphs. Overlaps already closed the run.
+        let commit = if !self.index.formats.is_empty() && !self.index.stories.is_empty() {
+            let (text, rest): (Vec<_>, Vec<_>) = self.changes.into_iter().partition(|change| {
+                matches!(
+                    change,
+                    Change::SetStoryText { .. } | Change::SetParagraphText { .. }
+                )
+            });
+            super::commit_scene(&self.base, &text, &rest, limits)?
+        } else {
+            commit_changes(&self.base, &self.changes, limits)?
+        };
         Ok((self.base, commit))
     }
 }

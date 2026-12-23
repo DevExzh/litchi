@@ -101,6 +101,7 @@ pub enum Kind {
 /// document order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Object {
+    pub(super) drawing_id: Option<u32>,
     /// Shape title from `wp:docPr@name`.
     name: String,
     /// Alternative text from `wp:docPr@descr`.
@@ -171,6 +172,7 @@ impl Object {
         text: String,
     ) -> Self {
         Self {
+            drawing_id: None,
             name,
             description,
             text,
@@ -191,6 +193,12 @@ impl Object {
     pub(crate) fn with_unknown_preset(mut self, token: Option<String>) -> Self {
         self.unknown_preset = token;
         self
+    }
+
+    /// The drawing identifier from `wp:docPr`, when present.
+    #[must_use]
+    pub fn drawing_id(&self) -> Option<u32> {
+        self.drawing_id
     }
 
     /// The floating frame's wrap and positioning properties.
@@ -368,4 +376,42 @@ impl Object {
             Anchor::Floating
         };
     }
+}
+
+/// Local edits to a Word drawing. Omitted fields retain their current values.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ShapeChange {
+    /// Replacement text of an existing text box, with paragraphs separated by LF.
+    pub text: Option<String>,
+    /// Frame and transform extents in EMUs, width then height.
+    pub extent: [Option<i64>; 2],
+    /// Alternative text.
+    pub alt: Option<String>,
+    /// Preset geometry.
+    pub geometry: Option<Preset>,
+    /// Clockwise rotation in 60,000ths of a degree.
+    pub rotation: Option<i32>,
+    /// Shape interior.
+    pub fill: Option<litchi_drawingml::chart::edit::formatting::Fill>,
+    /// Fill opacity in thousandths of one percent.
+    pub opacity: Option<u32>,
+    /// Outline paint.
+    pub line: Option<litchi_drawingml::chart::edit::formatting::Fill>,
+    /// Outline width in EMUs.
+    pub line_width: Option<u32>,
+    /// Outline dash preset.
+    pub dash: Option<litchi_drawingml::line::PresetDash>,
+    /// Left, top, right and bottom text insets in EMUs.
+    pub insets: [Option<i32>; 4],
+    /// Vertical text alignment.
+    pub anchor: Option<crate::textbox::TextVerticalAnchor>,
+    /// Text flow direction.
+    pub direction: Option<crate::textbox::TextDirection>,
+    /// Grow the shape to fit its text.
+    pub auto_fit: Option<bool>,
+    /// Add a lower-right drop shadow on insertion only.
+    pub shadow: bool,
+    /// Placement on a floating frame.
+    pub placement: Option<super::FloatingPosition>,
 }
