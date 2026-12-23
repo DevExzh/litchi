@@ -13,7 +13,7 @@
 
 mod presentation;
 use presentation::presentation;
-#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
 mod charts;
 #[cfg(feature = "xlsb")]
 mod xlsb;
@@ -81,7 +81,7 @@ impl Dump {
 
     /// Elements and properties omitted from the batch. Each sheet gets one
     /// warning for omitted XLSB or ODS row and column layout and one for
-    /// omitted XLSX or XLSB charts. XLSX also warns once per sheet whose
+    /// omitted XLSX, XLSB or ODS charts. XLSX also warns once per sheet whose
     /// drawing refers to images, including picture fills and fallbacks.
     #[must_use]
     pub fn warnings(&self) -> &[Error] {
@@ -1804,7 +1804,7 @@ fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
 }
 
 fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Result<()> {
-    #[cfg(any(feature = "xlsx", feature = "xlsb"))]
+    #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
     charts::warn_skipped(out, sheet, index);
     #[cfg(feature = "xlsx")]
     if sheet
