@@ -106,7 +106,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/keynote_movie_caption_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_movie_geometry_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_media_properties_codec.rs");
-    println!("cargo:rerun-if-changed=src/shape_properties_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_footnote_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_footnote_marker_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_footnote_graph_codec.rs");
@@ -2409,11 +2408,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_keynote_media_properties_generated {",
         ),
         (
-            "src/shape_properties_codec.rs",
-            "crate::buffa_keynote_media_creation_generated::",
-            "mod buffa_keynote_media_creation_generated {",
-        ),
-        (
             "src/keynote_chart_title_codec.rs",
             "crate::buffa_keynote_chart_title_generated::",
             "mod buffa_keynote_chart_title_generated {",
@@ -2783,7 +2777,7 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
         };
         if !view_decode_ok
             || !production.contains(generated_marker)
-            || !has_exact_private_module_declaration(&lib, private_module_marker)
+            || !has_expected_module_declaration(&lib, private_module_marker)
             || FORBIDDEN_MESSAGE_MARKERS
                 .iter()
                 .any(|fragment| production.contains(fragment))
@@ -2803,7 +2797,7 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
         let source = fs::read_to_string(path)?;
         let production = production_codec_source(&source);
         if !production.contains(generated_marker)
-            || !has_exact_private_module_declaration(&lib, private_module_marker)
+            || !has_expected_module_declaration(&lib, private_module_marker)
             || !production.contains("try_encoded_len")
             || !production.contains("try_encode_bounded")
             || FORBIDDEN_MESSAGE_MARKERS
@@ -2842,12 +2836,21 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Return whether `source` contains exactly one private declaration for the
-/// generated module and no published declaration for the same module.
+/// Check the visibility of each generated projection used by a schema codec.
 ///
 /// A plain substring search is insufficient here: `pub mod foo {` contains
 /// `mod foo {` and would otherwise satisfy the generated-boundary ratchet.
-fn has_exact_private_module_declaration(source: &str, declaration: &str) -> bool {
+fn has_expected_module_declaration(source: &str, declaration: &str) -> bool {
+    // Shape properties share these projections with the Keynote codecs.
+    if matches!(
+        declaration,
+        "mod buffa_keynote_media_creation_generated {"
+            | "mod buffa_keynote_media_properties_generated {"
+    ) {
+        return source.matches(declaration).count() == 1
+            && source.contains(&format!("#[doc(hidden)]\npub {declaration}"));
+    }
+
     let private_count = source
         .lines()
         .filter(|line| line.trim() == declaration)
@@ -4088,10 +4091,7 @@ required DrawableArchive super = 1;
         || normalize(&projection) != normalize(PROJECTION_SCHEMA)
         || projection.len() > 1024
         || !owned_routes.iter().all(|route| production.contains(route))
-        || !has_exact_private_module_declaration(
-            &lib,
-            "mod buffa_keynote_media_properties_generated {",
-        )
+        || !has_expected_module_declaration(&lib, "mod buffa_keynote_media_properties_generated {")
         || lib
             .matches(
                 "\"/buffa-keynote-media-properties/iwa_keynote_media_properties_buffa_protos.rs\"",
@@ -8299,7 +8299,7 @@ optional bool pivot_hidden = 4;\n\
         || projection_digest != EXPECTED_PROJECTION_DIGEST
         || projection.len() != EXPECTED_PROJECTION_BYTES
         || projection_schema.contains("repeated ")
-        || !has_exact_private_module_declaration(&lib, PRIVATE_MODULE_DECLARATION)
+        || !has_expected_module_declaration(&lib, PRIVATE_MODULE_DECLARATION)
         || rust_code_marker_count(&lib, PRIVATE_MODULE_DECLARATION) != 1
         || rust_string_literal_count(&lib, PRIVATE_INCLUDE_PATH) != 1
         || !ROUTER_DECLARATIONS

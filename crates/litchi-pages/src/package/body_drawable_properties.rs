@@ -14,10 +14,10 @@ use std::sync::Arc;
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::ExactArtifacts;
+use litchi_iwa_codecs::drawable::shape_properties as codec;
 use litchi_iwa_common::media::playback::MediaPlaybackSettings;
 use litchi_iwa_common::shape::geometry::{FlipAxis, Point, Size};
 use litchi_iwa_common::wire::{patch_fixed32_field, transform_length_delimited_field};
-use litchi_iwa_protos::shape_properties_codec as codec;
 use thiserror::Error as ThisError;
 
 use litchi_iwa_common::shape::line::Segment;

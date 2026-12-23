@@ -11,10 +11,10 @@ use std::collections::HashSet;
 use std::mem::size_of;
 
 use litchi_core::Position;
+use litchi_iwa_codecs::drawable::shape_properties as codec;
 use litchi_iwa_common::WireLimits;
 use litchi_iwa_common::wire::{WireFieldView, WireView};
 use litchi_iwa_core::ArchiveObject;
-use litchi_iwa_protos::shape_properties_codec as codec;
 
 use super::Package;
 use super::structure::{

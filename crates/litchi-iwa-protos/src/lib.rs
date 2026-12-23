@@ -367,11 +367,9 @@ mod buffa_keynote_movie_geometry_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for selected Keynote movie drawable
-/// properties. The complete movie graph and all unrelated drawable fields
-/// remain caller-owned source bytes.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_media_properties_generated {
+pub mod buffa_keynote_media_properties_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa generated views elide explicit lifetimes."
@@ -414,13 +412,9 @@ mod buffa_keynote_media_lifecycle_generated {
     ));
 }
 
-/// Private Buffa view projection for fresh Keynote audio/movie authoring.
-///
-/// This generated closure is write-only in production: the public codec
-/// constructs borrowed views for the small canonical media subset and never
-/// materializes the complete native MovieArchive graph.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_media_creation_generated {
+pub mod buffa_keynote_media_creation_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa generated views elide explicit lifetimes."
@@ -1473,11 +1467,6 @@ pub mod keynote_movie_caption_codec;
 /// preservation authority.
 #[doc(hidden)]
 pub mod keynote_movie_geometry_codec;
-
-/// Internal neutral geometry and shared drawable-property projection used by
-/// focused shape owners. Generated Buffa values remain private to this crate.
-#[doc(hidden)]
-pub mod shape_properties_codec;
 
 /// Internal strict source-preserving Keynote MovieArchive drawable-properties
 /// projection. Generated Buffa values remain private to this crate.

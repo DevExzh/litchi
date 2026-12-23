@@ -26476,16 +26476,6 @@
           "replacement": "ThemeReferenceSnapshot::encode returns Result; the panicking twin is deleted"
         },
         {
-          "name": "decode_shape_properties",
-          "scope": "litchi_iwa_protos::shape_properties_codec",
-          "replacement": "use decode_drawable_archive; one name per entry point"
-        },
-        {
-          "name": "rewrite_shape_properties",
-          "scope": "litchi_iwa_protos::shape_properties_codec",
-          "replacement": "use rewrite_drawable_archive; one name per entry point"
-        },
-        {
           "name": "PreparedDataStoreControlCellSpecTableReferenceRewrite",
           "scope": "litchi_iwa_protos::numbers_table_cell_storage_codec",
           "replacement": "use PreparedDataStoreControlCellSpecTableRewrite"
@@ -26597,6 +26587,25 @@
           "limits_type": "litchi_iwa_protos::chart_style_codec::Limits"
         }
       ]
+    },
+    {
+      "id": "iwa-wire-codecs",
+      "package": "litchi-iwa-codecs",
+      "default_features": true,
+      "features": [],
+      "banned_names": [
+        {
+          "name": "decode_shape_properties",
+          "scope": "litchi_iwa_codecs::drawable::shape_properties",
+          "replacement": "use decode_drawable_archive; one name per entry point"
+        },
+        {
+          "name": "rewrite_shape_properties",
+          "scope": "litchi_iwa_codecs::drawable::shape_properties",
+          "replacement": "use rewrite_drawable_archive; one name per entry point"
+        }
+      ],
+      "families": []
     },
     {
       "id": "equation-raw",

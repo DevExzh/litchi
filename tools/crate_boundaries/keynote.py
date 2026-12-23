@@ -8001,13 +8001,13 @@ def audit_keynote_media_creation_codec_source_topology(
             )
         if re.search(
             rf"(?ms)#\s*\[\s*doc\s*\(\s*hidden\s*\)\s*\].{{0,260}}?"
-            rf"^\s*mod\s+{re.escape(KEYNOTE_MEDIA_CREATION_GENERATED_MODULE)}"
+            rf"^\s*pub\s+mod\s+{re.escape(KEYNOTE_MEDIA_CREATION_GENERATED_MODULE)}"
             rf"\s*\{{",
             public_source,
         ) is None:
             violations.append(
                 "focused Keynote media-creation generated Buffa view must remain "
-                f"private: {KEYNOTE_MEDIA_CREATION_CODEC_PUBLIC_SOURCE}"
+                f"hidden: {KEYNOTE_MEDIA_CREATION_CODEC_PUBLIC_SOURCE}"
             )
         if KEYNOTE_MEDIA_CREATION_GENERATED_INCLUDE not in public_source:
             violations.append(
@@ -16231,11 +16231,11 @@ def audit_keynote_media_properties_codec_source_topology(
         )
     if re.search(
         rf"(?ms)#\s*\[\s*doc\s*\(\s*hidden\s*\)\s*\].{{0,260}}?"
-        rf"^\s*mod\s+{re.escape(KEYNOTE_MEDIA_PROPERTIES_CODEC_GENERATED_MODULE)}\s*\{{",
+        rf"^\s*pub\s+mod\s+{re.escape(KEYNOTE_MEDIA_PROPERTIES_CODEC_GENERATED_MODULE)}\s*\{{",
         public_source,
     ) is None:
         violations.append(
-            "focused Keynote media-properties generated Buffa view must remain private: "
+            "focused Keynote media-properties generated Buffa view must remain hidden: "
             f"{KEYNOTE_MEDIA_PROPERTIES_CODEC_PUBLIC_SOURCE}"
         )
     for marker in (

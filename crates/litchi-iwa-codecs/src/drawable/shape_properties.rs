@@ -16,8 +16,8 @@ use std::{fmt, mem::size_of, str};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_keynote_media_creation_generated::LitchiIwaProjection as geometry_projection;
-use crate::buffa_keynote_media_properties_generated::LitchiIwaKeynoteMoviePropertiesProjection as properties_projection;
+use litchi_iwa_protos::buffa_keynote_media_creation_generated::LitchiIwaProjection as geometry_projection;
+use litchi_iwa_protos::buffa_keynote_media_properties_generated::LitchiIwaKeynoteMoviePropertiesProjection as properties_projection;
 
 const GEOMETRY_FIELD: u32 = 1;
 const HYPERLINK_FIELD: u32 = 4;

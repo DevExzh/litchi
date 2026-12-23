@@ -7,6 +7,7 @@ src/drawable/image_adjustments/parity_tests.rs test
 src/drawable/mod.rs structural
 src/drawable/movie_playback.rs lazy buffa_movie_playback_generated
 src/drawable/parent.rs lazy buffa_drawable_parent_generated
+src/drawable/shape_properties.rs lazy buffa_keynote_media_creation_generated buffa_keynote_media_properties_generated
 src/lib.rs structural
 src/text/annotation_author.rs lazy+bounded buffa_annotation_author_generated
 src/text/comment_storage.rs lazy buffa_comment_storage_generated
