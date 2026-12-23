@@ -167,7 +167,7 @@ fn paragraph_font_reaches_each_run_and_an_empty_mark() {
         .add("/body", NewNode::wire("paragraph"))
         .unwrap()
         .file;
-    let changed = file.set("/body/p", props(&[("font", "Arial")])).unwrap();
+    let changed = file.set("/body > p", props(&[("font", "Arial")])).unwrap();
     for r in [RUN, "/body/p[1]/r[2]"] {
         for key in ["font.latin", "font.ea"] {
             assert_value(&changed, r, key, "Arial");
@@ -177,7 +177,7 @@ fn paragraph_font_reaches_each_run_and_an_empty_mark() {
     let before = changed.to_bytes().unwrap();
     assert_eq!(
         changed
-            .set("/body/p", props(&[("font", "Arial")]))
+            .set("/body > p", props(&[("font", "Arial")]))
             .unwrap()
             .to_bytes()
             .unwrap(),
@@ -190,4 +190,31 @@ fn paragraph_font_reaches_each_run_and_an_empty_mark() {
         let result = file.set("/body/p[2]", props(&input)).unwrap();
         assert_value(&result, "/body/p[2]/r[1]", "font.latin", "A");
     }
+}
+
+#[test]
+fn patterned_shading_replays_and_clears() {
+    let value = "pct25;FFFFFF;112233";
+    let file = sample().set(RUN, props(&[("shading", value)])).unwrap();
+    let dump = file.dump().unwrap();
+    let out = litchi_ops::create(FileFormat::Docx)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_value(out.file(), RUN, "shading", value);
+    let cleared = file
+        .set(
+            RUN,
+            Props::new().with(Key::wire("shading"), litchi_ops::PropValue::Null),
+        )
+        .unwrap();
+    assert!(
+        !cleared
+            .get(RUN)
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .any(|prop| matches!(prop.key(), "fill" | "shading"))
+    );
 }

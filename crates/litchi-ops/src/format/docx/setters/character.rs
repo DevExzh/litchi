@@ -82,7 +82,9 @@ impl Character {
             Self::Kern => run.kerning = value.map(int).transpose()?.map(direct::HalfPoints),
             Self::Fill => set_fill(&mut run.shading, value)?,
             Self::Shading => {
-                if let Some(raw) = text(value)?
+                if value.is_none() {
+                    run.shading = None;
+                } else if let Some(raw) = text(value)?
                     && raw.contains(';')
                 {
                     let mut paragraph = direct::Paragraph::default();
@@ -187,6 +189,15 @@ pub(crate) fn check(props: &Props<'_>, kind: crate::ElementKind) -> Result<()> {
                 || has("font.asciiTheme")
                 || has("font.hAnsiTheme")
                 || has("font.eaTheme")
+                || kind == crate::ElementKind::Paragraph
+                    && props.iter().any(|(key, _)| {
+                        key.as_str()
+                            .get(..13)
+                            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("markRPr.font."))
+                            && !key.eq_ignore_ascii_case("markRPr.font.cs")
+                            && !key.eq_ignore_ascii_case("markRPr.font.csTheme")
+                            && !key.eq_ignore_ascii_case("markRPr.font.hint")
+                    })
         },
         "fill" => has("shading"),
         _ => false,
