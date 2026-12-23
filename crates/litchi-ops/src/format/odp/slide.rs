@@ -95,48 +95,81 @@ pub(super) fn stage(
     Ok(())
 }
 
-// Valid OfficeCLI forms that a solid ODP fill cannot express.
+// Classify paint without loading a picture or editing any owner.
 #[cold]
 fn other_background(s: &str) -> bool {
-    let s = s.trim().to_ascii_lowercase();
+    let s = s.trim();
+    #[cfg(feature = "pptx")]
+    if crate::format::pptx::background::paint(s).is_some() {
+        return true;
+    }
+    let s = s.to_ascii_lowercase();
     if matches!(s.as_str(), "transparent" | "clear")
         || s.strip_prefix("image:")
             .is_some_and(|path| !path.is_empty())
+        || s.starts_with("data:")
+            && s.split_once(";base64,")
+                .is_some_and(|(_, bytes)| !bytes.is_empty())
     {
         return true;
     }
+    // OfficeCLI can specify positions on only some stops. The PowerPoint
+    // writer requires either all positions or none.
+    let s = s.strip_prefix("gradient:").unwrap_or(&s);
+    let s = s.strip_suffix(";scaled=0").unwrap_or(s);
     let mut parts = s
         .trim_start_matches("linear;")
         .trim_start_matches("radial:")
         .trim_start_matches("path:")
-        .split(['-', ';']);
-    let color = |v: &str| Color::parse(v, ColorContext::Drawing).is_ok();
-    parts.next().is_some_and(color)
-        && parts.next().is_some_and(color)
-        && parts.all(|v| {
-            matches!(v, "tl" | "tr" | "bl" | "br" | "center")
-                || color(v)
-                || v.parse::<f64>().is_ok_and(f64::is_finite)
-        })
+        .split(['-', ';', ','])
+        .map(str::trim);
+    if !parts.next().is_some_and(stop) || !parts.next().is_some_and(stop) {
+        return false;
+    }
+    while let Some(v) = parts.next() {
+        if !stop(v) {
+            return parts.next().is_none()
+                && (matches!(v, "tl" | "tr" | "bl" | "br" | "center")
+                    || v.strip_prefix("angle=")
+                        .unwrap_or(v)
+                        .trim_end_matches("deg")
+                        .parse::<u16>()
+                        .is_ok());
+        }
+    }
+    true
 }
 
+fn stop(s: &str) -> bool {
+    let color = if let Some((color, pos)) = s.split_once('@') {
+        if !pos
+            .strip_suffix('%')
+            .unwrap_or(pos)
+            .trim()
+            .parse::<f64>()
+            .is_ok_and(|p| (0.0..=100.0).contains(&p))
+        {
+            return false;
+        }
+        color.trim()
+    } else {
+        s
+    };
+    Color::parse(color, ColorContext::Drawing).is_ok()
+}
+
+#[cfg(feature = "pptx")]
 #[cold]
 fn other_transition(s: &str) -> bool {
-    let mut parts = s.trim().split('-');
-    let name = parts.next().unwrap_or("");
-    const OTHER: &str = "morph cube cut circle diamond plus newsflash random wedge uncover wheel clock zoom blinds venetian checker checkerboard bars randombar strips diagonal flash honeycomb vortex switch flip ripple glitter prism rotate orbit doors window shred ferris flythrough warp gallery conveyor pan reveal box fallover drape curtains wind prestige fracture crush peeloff pagecurldouble pagecurlsingle airplane origami";
-    if OTHER
-        .split_ascii_whitespace()
-        .any(|effect| name.eq_ignore_ascii_case(effect))
-    {
-        return true;
+    match crate::format::pptx::write::transition::parse(s) {
+        Ok(_) => true,
+        // The PowerPoint parser recognises cube but cannot write it.
+        Err(e) => e.code() == Code::UnsupportedCapability,
     }
-    let Some((base, speed)) = s.rsplit_once('-') else {
-        return false;
-    };
-    (matches!(speed, "fast" | "slow" | "medium") || speed.parse::<u32>().is_ok())
-        && PageSettings::default().set_transition(base).is_ok()
 }
+
+#[cfg(not(feature = "pptx"))]
+use crate::format::slide_transition::recognised as other_transition;
 
 fn append_text(out: &mut String, objects: &[Object]) {
     for obj in objects {

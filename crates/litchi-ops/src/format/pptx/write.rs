@@ -10,7 +10,7 @@ use request::{Owner, Request};
 pub(crate) mod refresh;
 mod slides;
 pub(super) mod text;
-mod transition;
+pub(in crate::format) mod transition;
 
 use super::node::Item;
 use super::spec::{Kind, SHAPE_WRITE_TABLE, ShapeSetter};
