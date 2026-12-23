@@ -19,7 +19,13 @@ src/drawable/movie_playback/scan.rs raw
 src/drawable/movie_playback/tests.rs test
 src/drawable/parent.rs lazy buffa_drawable_parent_generated
 src/drawable/parent/tests.rs test
-src/drawable/shape_properties.rs lazy buffa_keynote_media_creation_generated buffa_keynote_media_properties_generated
+src/drawable/shape_properties.rs wire
+src/drawable/shape_properties/limits.rs raw
+src/drawable/shape_properties/model.rs raw
+src/drawable/shape_properties/read.rs lazy buffa_keynote_media_creation_generated buffa_keynote_media_properties_generated
+src/drawable/shape_properties/rewrite.rs raw
+src/drawable/shape_properties/tests.rs test
+src/drawable/shape_properties/wire.rs raw
 src/drawable/shape_style.rs raw
 src/drawable/shape_style/native.rs raw
 src/drawable/shape_style/tests.rs test
