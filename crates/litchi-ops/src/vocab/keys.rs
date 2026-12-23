@@ -900,6 +900,9 @@ pub const INCREASE_COLOR: PropKey<Text> = PropKey::new("increaseColor");
 /// `index` (int, read only): comment in ppt, pptx.
 pub const INDEX: PropKey<i64> = PropKey::new("index");
 
+/// `inheritedFrom` (string, read only): placeholder in pptx.
+pub const INHERITED_FROM: PropKey<Text> = PropKey::new("inheritedFrom");
+
 /// `initials` (string): comment, modernComment, reply in doc, docx, odp, ppt, pptx, rtf.
 pub const INITIALS: PropKey<Text> = PropKey::new("initials");
 
@@ -1385,6 +1388,9 @@ pub const PERIOD: PropKey<Text> = PropKey::new("period");
 
 /// `persistId` (int, read only): chart, notesMaster, slideMaster in ppt.
 pub const PERSIST_ID: PropKey<i64> = PropKey::new("persistId");
+
+/// `phIndex` (int, read only): placeholder in pptx.
+pub const PH_INDEX: PropKey<i64> = PropKey::new("phIndex");
 
 /// `placeholder` (bool, read only): sdt in docx.
 pub const PLACEHOLDER: PropKey<bool> = PropKey::new("placeholder");
@@ -4748,33 +4754,169 @@ pub mod drop_down {
 pub mod effective {
     use super::*;
 
-    /// `effective.bold` (bool, read only): shape in ppt.
+    /// `effective.align` (string, read only): placeholder, run, shape in pptx.
+    pub const ALIGN: PropKey<Text> = PropKey::new("effective.align");
+
+    /// `effective.bold` (bool, read only): placeholder, run, shape in ppt, pptx.
     pub const BOLD: PropKey<bool> = PropKey::new("effective.bold");
 
-    /// `effective.color` (color, read only): shape in ppt.
+    /// `effective.color` (color, read only): placeholder, run, shape in ppt, pptx.
     pub const COLOR: PropKey<Color> = PropKey::new("effective.color");
 
-    /// `effective.font` (string, read only): shape in ppt.
+    /// `effective.direction` (string, read only): placeholder, run, shape in pptx.
+    pub const DIRECTION: PropKey<Text> = PropKey::new("effective.direction");
+
+    /// `effective.font` (string, read only): placeholder, run, shape in ppt, pptx.
     pub const FONT: PropKey<Text> = PropKey::new("effective.font");
 
-    /// `effective.italic` (bool, read only): shape in ppt.
+    /// `effective.italic` (bool, read only): placeholder, run, shape in ppt, pptx.
     pub const ITALIC: PropKey<bool> = PropKey::new("effective.italic");
 
-    /// `effective.size` (font-size, read only): shape in ppt.
+    /// `effective.lineSpacing` (string, read only): placeholder, run, shape in pptx.
+    pub const LINE_SPACING: PropKey<Text> = PropKey::new("effective.lineSpacing");
+
+    /// `effective.size` (font-size, read only): placeholder, run, shape in ppt, pptx.
     pub const SIZE: PropKey<Length> = PropKey::new("effective.size");
 
-    /// `effective.underline` (string, read only): shape in ppt.
+    /// `effective.spaceAfter` (length, read only): placeholder, run, shape in pptx.
+    pub const SPACE_AFTER: PropKey<Length> = PropKey::new("effective.spaceAfter");
+
+    /// `effective.spaceBefore` (length, read only): placeholder, run, shape in pptx.
+    pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("effective.spaceBefore");
+
+    /// `effective.strike` (string, read only): placeholder, run, shape in pptx.
+    pub const STRIKE: PropKey<Text> = PropKey::new("effective.strike");
+
+    /// `effective.underline` (string, read only): placeholder, run, shape in ppt, pptx.
     pub const UNDERLINE: PropKey<Text> = PropKey::new("effective.underline");
+
+    /// The `effective.align.*` properties.
+    pub mod align {
+        use super::*;
+
+        /// `effective.align.src` (string, read only): placeholder, run, shape in pptx.
+        pub const SRC: PropKey<Text> = PropKey::new("effective.align.src");
+    }
+
+    /// The `effective.bold.*` properties.
+    pub mod bold {
+        use super::*;
+
+        /// `effective.bold.src` (string, read only): placeholder, run, shape in pptx.
+        pub const SRC: PropKey<Text> = PropKey::new("effective.bold.src");
+    }
+
+    /// The `effective.color.*` properties.
+    pub mod color {
+        use super::*;
+
+        /// `effective.color.src` (string, read only): placeholder, run, shape in pptx.
+        pub const SRC: PropKey<Text> = PropKey::new("effective.color.src");
+    }
+
+    /// The `effective.direction.*` properties.
+    pub mod direction {
+        use super::*;
+
+        /// `effective.direction.src` (string, read only): placeholder, run, shape in pptx.
+        pub const SRC: PropKey<Text> = PropKey::new("effective.direction.src");
+    }
 
     /// The `effective.font.*` properties.
     pub mod font {
         use super::*;
 
-        /// `effective.font.ea` (string, read only): shape in ppt.
+        /// `effective.font.cs` (string, read only): placeholder, run, shape in pptx.
+        pub const CS: PropKey<Text> = PropKey::new("effective.font.cs");
+
+        /// `effective.font.ea` (string, read only): placeholder, run, shape in ppt, pptx.
         pub const EA: PropKey<Text> = PropKey::new("effective.font.ea");
 
-        /// `effective.font.latin` (string, read only): shape in ppt.
+        /// `effective.font.latin` (string, read only): placeholder, run, shape in ppt, pptx.
         pub const LATIN: PropKey<Text> = PropKey::new("effective.font.latin");
+
+        /// `effective.font.src` (string, read only): placeholder, run, shape in pptx.
+        pub const SRC: PropKey<Text> = PropKey::new("effective.font.src");
+
+        /// The `effective.font.cs.*` properties.
+        pub mod cs {
+            use super::*;
+
+            /// `effective.font.cs.src` (string, read only): placeholder, run, shape in pptx.
+            pub const SRC: PropKey<Text> = PropKey::new("effective.font.cs.src");
+        }
+
+        /// The `effective.font.ea.*` properties.
+        pub mod ea {
+            use super::*;
+
+            /// `effective.font.ea.src` (string, read only): placeholder, run, shape in pptx.
+            pub const SRC: PropKey<Text> = PropKey::new("effective.font.ea.src");
+        }
+
+        /// The `effective.font.latin.*` properties.
+        pub mod latin {
+            use super::*;
+
+            /// `effective.font.latin.src` (string, read only): placeholder, run, shape in pptx.
+            pub const SRC: PropKey<Text> = PropKey::new("effective.font.latin.src");
+        }
+    }
+
+    /// The `effective.italic.*` properties.
+    pub mod italic {
+        use super::*;
+
+        /// `effective.italic.src` (string, read only): placeholder, run, shape in pptx.
+        pub const SRC: PropKey<Text> = PropKey::new("effective.italic.src");
+    }
+
+    /// The `effective.lineSpacing.*` properties.
+    pub mod line_spacing {
+        use super::*;
+
+        /// `effective.lineSpacing.src` (string, read only): placeholder, run, shape in pptx.
+        pub const SRC: PropKey<Text> = PropKey::new("effective.lineSpacing.src");
+    }
+
+    /// The `effective.size.*` properties.
+    pub mod size {
+        use super::*;
+
+        /// `effective.size.src` (string, read only): placeholder, run, shape in pptx.
+        pub const SRC: PropKey<Text> = PropKey::new("effective.size.src");
+    }
+
+    /// The `effective.spaceAfter.*` properties.
+    pub mod space_after {
+        use super::*;
+
+        /// `effective.spaceAfter.src` (string, read only): placeholder, run, shape in pptx.
+        pub const SRC: PropKey<Text> = PropKey::new("effective.spaceAfter.src");
+    }
+
+    /// The `effective.spaceBefore.*` properties.
+    pub mod space_before {
+        use super::*;
+
+        /// `effective.spaceBefore.src` (string, read only): placeholder, run, shape in pptx.
+        pub const SRC: PropKey<Text> = PropKey::new("effective.spaceBefore.src");
+    }
+
+    /// The `effective.strike.*` properties.
+    pub mod strike {
+        use super::*;
+
+        /// `effective.strike.src` (string, read only): placeholder, run, shape in pptx.
+        pub const SRC: PropKey<Text> = PropKey::new("effective.strike.src");
+    }
+
+    /// The `effective.underline.*` properties.
+    pub mod underline {
+        use super::*;
+
+        /// `effective.underline.src` (string, read only): placeholder, run, shape in pptx.
+        pub const SRC: PropKey<Text> = PropKey::new("effective.underline.src");
     }
 }
 
@@ -4957,7 +5099,7 @@ pub mod extended {
     /// `extended.application` (string): document, presentation, workbook in docx, ppt, pptx, xlsb, xlsx.
     pub const APPLICATION: PropKey<Text> = PropKey::new("extended.application");
 
-    /// `extended.applicationVersion` (string, read only): document in docx.
+    /// `extended.applicationVersion` (string, read only): document, presentation in docx, pptx.
     pub const APPLICATION_VERSION: PropKey<Text> = PropKey::new("extended.applicationVersion");
 
     /// `extended.characters` (int): document, presentation, workbook in docx, pptx, xlsb, xlsx.
@@ -4966,7 +5108,7 @@ pub mod extended {
     /// `extended.company` (string): document, presentation, workbook in docx, ppt, pptx, xls, xlsb, xlsx.
     pub const COMPANY: PropKey<Text> = PropKey::new("extended.company");
 
-    /// `extended.lines` (int, read only): document in docx.
+    /// `extended.lines` (int, read only): document, presentation in docx, pptx.
     pub const LINES: PropKey<i64> = PropKey::new("extended.lines");
 
     /// `extended.manager` (string): document, presentation, workbook in docx, ppt, pptx, xls, xlsb, xlsx.
@@ -4975,7 +5117,7 @@ pub mod extended {
     /// `extended.pages` (int): document, presentation, workbook in docx, pptx, xlsb, xlsx.
     pub const PAGES: PropKey<i64> = PropKey::new("extended.pages");
 
-    /// `extended.paragraphs` (int, read only): document in docx.
+    /// `extended.paragraphs` (int, read only): document, presentation in docx, pptx.
     pub const PARAGRAPHS: PropKey<i64> = PropKey::new("extended.paragraphs");
 
     /// `extended.template` (string): document, presentation, workbook in docx, ppt, pptx, xlsb, xlsx.
@@ -7956,6 +8098,10 @@ pub mod placeholder {
     /// Declared by ppt, pptx.
     pub const INDENT: PropKey<Length> = PropKey::new("indent");
 
+    /// `inheritedFrom` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const INHERITED_FROM: PropKey<Text> = PropKey::new("inheritedFrom");
+
     /// `innerShadow` (string), scoped to the `placeholder` element.
     /// Declared by pptx.
     pub const INNER_SHADOW: PropKey<Text> = PropKey::new("innerShadow");
@@ -8056,6 +8202,10 @@ pub mod placeholder {
     /// Declared by pptx.
     pub const PATTERN: PropKey<Text> = PropKey::new("pattern");
 
+    /// `phIndex` (int, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const PH_INDEX: PropKey<i64> = PropKey::new("phIndex");
+
     /// `phType` (enum), scoped to the `placeholder` element.
     /// Declared by pptx.
     pub const PH_TYPE: PropKey<tokens::placeholder::PhType> = PropKey::new("phType");
@@ -8155,6 +8305,126 @@ pub mod placeholder {
     /// `zorder` (int), scoped to the `placeholder` element.
     /// Declared by keynote, odp, ppt, pptx.
     pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
+
+    /// `effective.align` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_ALIGN: PropKey<Text> = PropKey::new("effective.align");
+
+    /// `effective.align.src` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_ALIGN_SRC: PropKey<Text> = PropKey::new("effective.align.src");
+
+    /// `effective.bold` (bool, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_BOLD: PropKey<bool> = PropKey::new("effective.bold");
+
+    /// `effective.bold.src` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_BOLD_SRC: PropKey<Text> = PropKey::new("effective.bold.src");
+
+    /// `effective.color` (color, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_COLOR: PropKey<Color> = PropKey::new("effective.color");
+
+    /// `effective.color.src` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_COLOR_SRC: PropKey<Text> = PropKey::new("effective.color.src");
+
+    /// `effective.direction` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_DIRECTION: PropKey<Text> = PropKey::new("effective.direction");
+
+    /// `effective.direction.src` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_DIRECTION_SRC: PropKey<Text> = PropKey::new("effective.direction.src");
+
+    /// `effective.font` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_FONT: PropKey<Text> = PropKey::new("effective.font");
+
+    /// `effective.font.cs` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_CS: PropKey<Text> = PropKey::new("effective.font.cs");
+
+    /// `effective.font.cs.src` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_CS_SRC: PropKey<Text> = PropKey::new("effective.font.cs.src");
+
+    /// `effective.font.ea` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_EA: PropKey<Text> = PropKey::new("effective.font.ea");
+
+    /// `effective.font.ea.src` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_EA_SRC: PropKey<Text> = PropKey::new("effective.font.ea.src");
+
+    /// `effective.font.latin` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_LATIN: PropKey<Text> = PropKey::new("effective.font.latin");
+
+    /// `effective.font.latin.src` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_LATIN_SRC: PropKey<Text> = PropKey::new("effective.font.latin.src");
+
+    /// `effective.font.src` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_FONT_SRC: PropKey<Text> = PropKey::new("effective.font.src");
+
+    /// `effective.italic` (bool, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_ITALIC: PropKey<bool> = PropKey::new("effective.italic");
+
+    /// `effective.italic.src` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_ITALIC_SRC: PropKey<Text> = PropKey::new("effective.italic.src");
+
+    /// `effective.lineSpacing` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_LINE_SPACING: PropKey<Text> = PropKey::new("effective.lineSpacing");
+
+    /// `effective.lineSpacing.src` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_LINE_SPACING_SRC: PropKey<Text> = PropKey::new("effective.lineSpacing.src");
+
+    /// `effective.size` (font-size, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_SIZE: PropKey<Length> = PropKey::new("effective.size");
+
+    /// `effective.size.src` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_SIZE_SRC: PropKey<Text> = PropKey::new("effective.size.src");
+
+    /// `effective.spaceAfter` (length, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_SPACE_AFTER: PropKey<Length> = PropKey::new("effective.spaceAfter");
+
+    /// `effective.spaceAfter.src` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_SPACE_AFTER_SRC: PropKey<Text> = PropKey::new("effective.spaceAfter.src");
+
+    /// `effective.spaceBefore` (length, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_SPACE_BEFORE: PropKey<Length> = PropKey::new("effective.spaceBefore");
+
+    /// `effective.spaceBefore.src` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_SPACE_BEFORE_SRC: PropKey<Text> = PropKey::new("effective.spaceBefore.src");
+
+    /// `effective.strike` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_STRIKE: PropKey<Text> = PropKey::new("effective.strike");
+
+    /// `effective.strike.src` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_STRIKE_SRC: PropKey<Text> = PropKey::new("effective.strike.src");
+
+    /// `effective.underline` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_UNDERLINE: PropKey<Text> = PropKey::new("effective.underline");
+
+    /// `effective.underline.src` (string, read only), scoped to the `placeholder` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_UNDERLINE_SRC: PropKey<Text> = PropKey::new("effective.underline.src");
 
     /// `font.cs` (string), scoped to the `placeholder` element.
     /// Declared by odp, pptx.
@@ -8265,6 +8535,10 @@ pub mod presentation {
     /// Declared by ppt, pptx.
     pub const APPLICATION: PropKey<Text> = PropKey::new("extended.application");
 
+    /// `extended.applicationVersion` (string, read only), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const APPLICATION_VERSION: PropKey<Text> = PropKey::new("extended.applicationVersion");
+
     /// `extended.characters` (int, read only), scoped to the `presentation` element.
     /// Declared by pptx.
     pub const CHARACTERS: PropKey<i64> = PropKey::new("extended.characters");
@@ -8273,6 +8547,10 @@ pub mod presentation {
     /// Declared by ppt, pptx.
     pub const COMPANY: PropKey<Text> = PropKey::new("extended.company");
 
+    /// `extended.lines` (int, read only), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const LINES: PropKey<i64> = PropKey::new("extended.lines");
+
     /// `extended.manager` (string), scoped to the `presentation` element.
     /// Declared by ppt, pptx.
     pub const MANAGER: PropKey<Text> = PropKey::new("extended.manager");
@@ -8280,6 +8558,10 @@ pub mod presentation {
     /// `extended.pages` (int, read only), scoped to the `presentation` element.
     /// Declared by pptx.
     pub const PAGES: PropKey<i64> = PropKey::new("extended.pages");
+
+    /// `extended.paragraphs` (int, read only), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const PARAGRAPHS: PropKey<i64> = PropKey::new("extended.paragraphs");
 
     /// `extended.template` (string), scoped to the `presentation` element.
     /// Declared by ppt, pptx.
@@ -8409,6 +8691,10 @@ pub mod presentation {
     /// Declared by ppt, pptx.
     pub const LT2: PropKey<Color> = PropKey::new("theme.color.lt2");
 
+    /// `theme.colorScheme` (string, read only), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const COLOR_SCHEME: PropKey<Text> = PropKey::new("theme.colorScheme");
+
     /// `theme.font.major.eastAsia` (string), scoped to the `presentation` element.
     /// Declared by ppt, pptx.
     pub const EAST_ASIA: PropKey<Text> = PropKey::new("theme.font.major.eastAsia");
@@ -8416,6 +8702,18 @@ pub mod presentation {
     /// `theme.font.major.latin` (string), scoped to the `presentation` element.
     /// Declared by ppt, pptx.
     pub const LATIN: PropKey<Text> = PropKey::new("theme.font.major.latin");
+
+    /// `theme.fontScheme` (string, read only), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const FONT_SCHEME: PropKey<Text> = PropKey::new("theme.fontScheme");
+
+    /// `theme.formatScheme` (string, read only), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const FORMAT_SCHEME: PropKey<Text> = PropKey::new("theme.formatScheme");
+
+    /// `theme.name` (string, read only), scoped to the `presentation` element.
+    /// Declared by pptx.
+    pub const NAME: PropKey<Text> = PropKey::new("theme.name");
 }
 
 /// The `print.*` properties.
@@ -9086,6 +9384,126 @@ pub mod run {
     /// `bold.cs` (bool), scoped to the `run` element.
     /// Declared by doc, docx.
     pub const CS: PropKey<bool> = PropKey::new("bold.cs");
+
+    /// `effective.align` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_ALIGN: PropKey<Text> = PropKey::new("effective.align");
+
+    /// `effective.align.src` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_ALIGN_SRC: PropKey<Text> = PropKey::new("effective.align.src");
+
+    /// `effective.bold` (bool, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_BOLD: PropKey<bool> = PropKey::new("effective.bold");
+
+    /// `effective.bold.src` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_BOLD_SRC: PropKey<Text> = PropKey::new("effective.bold.src");
+
+    /// `effective.color` (color, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_COLOR: PropKey<Color> = PropKey::new("effective.color");
+
+    /// `effective.color.src` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_COLOR_SRC: PropKey<Text> = PropKey::new("effective.color.src");
+
+    /// `effective.direction` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_DIRECTION: PropKey<Text> = PropKey::new("effective.direction");
+
+    /// `effective.direction.src` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_DIRECTION_SRC: PropKey<Text> = PropKey::new("effective.direction.src");
+
+    /// `effective.font` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_FONT: PropKey<Text> = PropKey::new("effective.font");
+
+    /// `effective.font.cs` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_CS: PropKey<Text> = PropKey::new("effective.font.cs");
+
+    /// `effective.font.cs.src` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_CS_SRC: PropKey<Text> = PropKey::new("effective.font.cs.src");
+
+    /// `effective.font.ea` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_EA: PropKey<Text> = PropKey::new("effective.font.ea");
+
+    /// `effective.font.ea.src` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_EA_SRC: PropKey<Text> = PropKey::new("effective.font.ea.src");
+
+    /// `effective.font.latin` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_LATIN: PropKey<Text> = PropKey::new("effective.font.latin");
+
+    /// `effective.font.latin.src` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_LATIN_SRC: PropKey<Text> = PropKey::new("effective.font.latin.src");
+
+    /// `effective.font.src` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_FONT_SRC: PropKey<Text> = PropKey::new("effective.font.src");
+
+    /// `effective.italic` (bool, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_ITALIC: PropKey<bool> = PropKey::new("effective.italic");
+
+    /// `effective.italic.src` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_ITALIC_SRC: PropKey<Text> = PropKey::new("effective.italic.src");
+
+    /// `effective.lineSpacing` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_LINE_SPACING: PropKey<Text> = PropKey::new("effective.lineSpacing");
+
+    /// `effective.lineSpacing.src` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_LINE_SPACING_SRC: PropKey<Text> = PropKey::new("effective.lineSpacing.src");
+
+    /// `effective.size` (font-size, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_SIZE: PropKey<Length> = PropKey::new("effective.size");
+
+    /// `effective.size.src` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_SIZE_SRC: PropKey<Text> = PropKey::new("effective.size.src");
+
+    /// `effective.spaceAfter` (length, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_SPACE_AFTER: PropKey<Length> = PropKey::new("effective.spaceAfter");
+
+    /// `effective.spaceAfter.src` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_SPACE_AFTER_SRC: PropKey<Text> = PropKey::new("effective.spaceAfter.src");
+
+    /// `effective.spaceBefore` (length, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_SPACE_BEFORE: PropKey<Length> = PropKey::new("effective.spaceBefore");
+
+    /// `effective.spaceBefore.src` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_SPACE_BEFORE_SRC: PropKey<Text> = PropKey::new("effective.spaceBefore.src");
+
+    /// `effective.strike` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_STRIKE: PropKey<Text> = PropKey::new("effective.strike");
+
+    /// `effective.strike.src` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_STRIKE_SRC: PropKey<Text> = PropKey::new("effective.strike.src");
+
+    /// `effective.underline` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_UNDERLINE: PropKey<Text> = PropKey::new("effective.underline");
+
+    /// `effective.underline.src` (string, read only), scoped to the `run` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_UNDERLINE_SRC: PropKey<Text> = PropKey::new("effective.underline.src");
 
     /// `font.ascii` (string), scoped to the `run` element.
     /// Declared by docx.
@@ -10303,37 +10721,125 @@ pub mod shape {
     /// Declared by keynote, odp, ppt, pptx.
     pub const ZORDER: PropKey<i64> = PropKey::new("zorder");
 
+    /// `effective.align` (string, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_ALIGN: PropKey<Text> = PropKey::new("effective.align");
+
+    /// `effective.align.src` (string, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_ALIGN_SRC: PropKey<Text> = PropKey::new("effective.align.src");
+
     /// `effective.bold` (bool, read only), scoped to the `shape` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const EFFECTIVE_BOLD: PropKey<bool> = PropKey::new("effective.bold");
 
+    /// `effective.bold.src` (string, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_BOLD_SRC: PropKey<Text> = PropKey::new("effective.bold.src");
+
     /// `effective.color` (color, read only), scoped to the `shape` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const EFFECTIVE_COLOR: PropKey<Color> = PropKey::new("effective.color");
 
+    /// `effective.color.src` (string, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_COLOR_SRC: PropKey<Text> = PropKey::new("effective.color.src");
+
+    /// `effective.direction` (string, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_DIRECTION: PropKey<Text> = PropKey::new("effective.direction");
+
+    /// `effective.direction.src` (string, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_DIRECTION_SRC: PropKey<Text> = PropKey::new("effective.direction.src");
+
     /// `effective.font` (string, read only), scoped to the `shape` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const EFFECTIVE_FONT: PropKey<Text> = PropKey::new("effective.font");
 
+    /// `effective.font.cs` (string, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_CS: PropKey<Text> = PropKey::new("effective.font.cs");
+
+    /// `effective.font.cs.src` (string, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_CS_SRC: PropKey<Text> = PropKey::new("effective.font.cs.src");
+
     /// `effective.font.ea` (string, read only), scoped to the `shape` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const EFFECTIVE_EA: PropKey<Text> = PropKey::new("effective.font.ea");
 
+    /// `effective.font.ea.src` (string, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_EA_SRC: PropKey<Text> = PropKey::new("effective.font.ea.src");
+
     /// `effective.font.latin` (string, read only), scoped to the `shape` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const EFFECTIVE_LATIN: PropKey<Text> = PropKey::new("effective.font.latin");
 
+    /// `effective.font.latin.src` (string, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_LATIN_SRC: PropKey<Text> = PropKey::new("effective.font.latin.src");
+
+    /// `effective.font.src` (string, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_FONT_SRC: PropKey<Text> = PropKey::new("effective.font.src");
+
     /// `effective.italic` (bool, read only), scoped to the `shape` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const EFFECTIVE_ITALIC: PropKey<bool> = PropKey::new("effective.italic");
 
+    /// `effective.italic.src` (string, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_ITALIC_SRC: PropKey<Text> = PropKey::new("effective.italic.src");
+
+    /// `effective.lineSpacing` (string, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_LINE_SPACING: PropKey<Text> = PropKey::new("effective.lineSpacing");
+
+    /// `effective.lineSpacing.src` (string, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_LINE_SPACING_SRC: PropKey<Text> = PropKey::new("effective.lineSpacing.src");
+
     /// `effective.size` (font-size, read only), scoped to the `shape` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const EFFECTIVE_SIZE: PropKey<Length> = PropKey::new("effective.size");
 
+    /// `effective.size.src` (string, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_SIZE_SRC: PropKey<Text> = PropKey::new("effective.size.src");
+
+    /// `effective.spaceAfter` (length, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_SPACE_AFTER: PropKey<Length> = PropKey::new("effective.spaceAfter");
+
+    /// `effective.spaceAfter.src` (string, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_SPACE_AFTER_SRC: PropKey<Text> = PropKey::new("effective.spaceAfter.src");
+
+    /// `effective.spaceBefore` (length, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_SPACE_BEFORE: PropKey<Length> = PropKey::new("effective.spaceBefore");
+
+    /// `effective.spaceBefore.src` (string, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_SPACE_BEFORE_SRC: PropKey<Text> = PropKey::new("effective.spaceBefore.src");
+
+    /// `effective.strike` (string, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_STRIKE: PropKey<Text> = PropKey::new("effective.strike");
+
+    /// `effective.strike.src` (string, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_STRIKE_SRC: PropKey<Text> = PropKey::new("effective.strike.src");
+
     /// `effective.underline` (string, read only), scoped to the `shape` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const EFFECTIVE_UNDERLINE: PropKey<Text> = PropKey::new("effective.underline");
+
+    /// `effective.underline.src` (string, read only), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const EFFECTIVE_UNDERLINE_SRC: PropKey<Text> = PropKey::new("effective.underline.src");
 
     /// `font.cs` (string), scoped to the `shape` element.
     /// Declared by odp, pptx.
@@ -11839,16 +12345,16 @@ pub mod textbox {
 pub mod theme {
     use super::*;
 
-    /// `theme.colorScheme` (string, read only): document, workbook in docx, xlsx.
+    /// `theme.colorScheme` (string, read only): document, presentation, workbook in docx, pptx, xlsx.
     pub const COLOR_SCHEME: PropKey<Text> = PropKey::new("theme.colorScheme");
 
-    /// `theme.fontScheme` (string, read only): document, workbook in docx, xlsx.
+    /// `theme.fontScheme` (string, read only): document, presentation, workbook in docx, pptx, xlsx.
     pub const FONT_SCHEME: PropKey<Text> = PropKey::new("theme.fontScheme");
 
-    /// `theme.formatScheme` (string, read only): document, workbook in docx, xlsx.
+    /// `theme.formatScheme` (string, read only): document, presentation, workbook in docx, pptx, xlsx.
     pub const FORMAT_SCHEME: PropKey<Text> = PropKey::new("theme.formatScheme");
 
-    /// `theme.name` (string, read only): document, workbook in docx, xlsx.
+    /// `theme.name` (string, read only): document, presentation, workbook in docx, pptx, xlsx.
     pub const THEME_NAME: PropKey<Text> = PropKey::new("theme.name");
 
     /// `accent1` (color), scoped to the `theme` element.

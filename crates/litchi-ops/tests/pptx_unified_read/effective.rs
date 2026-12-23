@@ -282,7 +282,7 @@ fn unsupported_names_preserve_the_callers_spelling_and_allow_valid_edits() {
             assert_eq!(one.value().warnings[0].property_wire(), Some(key));
             check(one.file());
             for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
-                let batch = file.batch_with([&item], &warn.clone().mode(mode)).unwrap();
+                let batch = file.batch_with([&item], &warn.mode(mode)).unwrap();
                 let ItemResult::Applied(a) = &batch.value()[0] else {
                     panic!("valid key lost")
                 };
@@ -354,6 +354,31 @@ fn missing_and_circular_layout_relationships_have_a_finite_fallback() {
                 &[("effective.size", "30pt"), ("effective.font.cs", "Complex")],
             );
             assert!(property(&file.get(SHAPE).unwrap(), "inheritedFrom").is_none());
+        }
+    }
+}
+
+#[test]
+fn inherited_keys_do_not_replace_writable_keys_or_reach_dump() {
+    use litchi_ops::keys;
+    assert_eq!(keys::run::LATIN.name(), "font.latin");
+    assert_eq!(keys::placeholder::EA.name(), "font.ea");
+    for file in files(fixture("ooxml/pptx/shapes.pptx")) {
+        let run = file.get("/slide[1]/shape[1]/run[1]").unwrap();
+        assert_eq!(run.get(keys::run::LATIN).unwrap(), None);
+        assert_eq!(
+            run.get(keys::run::EFFECTIVE_LATIN).unwrap().as_deref(),
+            Some("Calibri")
+        );
+        let dump = serde_json::to_string(&file.dump().unwrap()).unwrap();
+        for name in [
+            "effective.",
+            "phIndex",
+            "inheritedFrom",
+            "theme.name",
+            "extended.lines",
+        ] {
+            assert!(!dump.contains(name), "{name}");
         }
     }
 }
