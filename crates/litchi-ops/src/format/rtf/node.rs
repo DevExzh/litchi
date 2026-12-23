@@ -431,7 +431,7 @@ impl<'f> Node<'f> {
         use super::spec;
         let (props, source) = match self.item {
             Item::Paragraph(paragraph) => (
-                spec::PARAGRAPH_PROPS,
+                super::paragraph::readable(paragraph.format()),
                 Props::Paragraph {
                     doc: self.doc,
                     paragraph,

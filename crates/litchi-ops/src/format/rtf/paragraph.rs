@@ -56,10 +56,13 @@ pub(crate) static ALIASES: &[PropAlias] = &[
 // it out of the loops so short static tables do not expand per spelling.
 #[inline(never)]
 pub(super) fn named(a: &str, b: &str) -> bool {
-    a.eq_ignore_ascii_case(b)
+    a.len() == b.len() && a.eq_ignore_ascii_case(b)
 }
 
 pub(super) fn canonical(key: &str) -> &str {
+    if !matches!(key.as_bytes().first(), Some(b'p' | b'P' | b's' | b'S')) {
+        return key;
+    }
     ALIASES
         .iter()
         .find(|a| named(key, a.alias))
@@ -104,6 +107,22 @@ pub(super) fn style(file: &Rtf, id: u16) -> Option<Cow<'_, str>> {
     } else {
         Some(Cow::Borrowed(styles.get(pos)?.name.as_ref()))
     }
+}
+
+// The remaining entries describe the initial run on add. Do not walk
+// those or ask for absent appearance properties during read projection.
+pub(super) fn readable(p: ParagraphFormat<'_>) -> &'static [crate::node::spec::PropSpec] {
+    let n = if p.spacing().line != 0
+        || p.direction().is_some()
+        || !p.tab_stops().is_empty()
+        || p.shading().is_present()
+        || p.borders().has_any_border()
+    {
+        31
+    } else {
+        19
+    };
+    super::spec::PARAGRAPH_PROPS.get(..n).unwrap_or_default()
 }
 
 impl node::Node<'_> {

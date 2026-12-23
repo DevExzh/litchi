@@ -9,50 +9,51 @@ const fn key<const N: usize>(word: &[u8]) -> [u8; N] {
     out
 }
 
-static CONTENT: [[u8; 9]; 39] = [
-    key(b"bin"),
-    key(b"bullet"),
-    key(b"cell"),
-    key(b"chatn"),
-    key(b"chdate"),
-    key(b"chdpa"),
-    key(b"chdpl"),
-    key(b"chftn"),
-    key(b"chftnsep"),
-    key(b"chftnsepc"),
-    key(b"chpgn"),
-    key(b"chtime"),
-    key(b"column"),
-    key(b"emdash"),
-    key(b"emspace"),
-    key(b"endash"),
-    key(b"enspace"),
-    key(b"lbr"),
-    key(b"ldblquote"),
-    key(b"line"),
-    key(b"lquote"),
-    key(b"ltrmark"),
-    key(b"nestcell"),
-    key(b"nestrow"),
-    key(b"page"),
-    key(b"par"),
-    key(b"qmspace"),
-    key(b"rdblquote"),
-    key(b"row"),
-    key(b"rquote"),
-    key(b"rtlmark"),
-    key(b"sect"),
-    key(b"sectnum"),
-    key(b"tab"),
-    key(b"u"),
-    key(b"zwbo"),
-    key(b"zwj"),
-    key(b"zwnbo"),
-    key(b"zwnj"),
-];
-
+// Tested on every control word in a paragraph scan. A direct match
+// avoids a padded copy and binary search in the inner loop.
 pub(super) fn produces_content(word: &[u8]) -> bool {
-    word.len() <= 9 && CONTENT.binary_search(&key(word)).is_ok()
+    matches!(
+        word,
+        b"par"
+            | b"line"
+            | b"lbr"
+            | b"tab"
+            | b"u"
+            | b"bin"
+            | b"page"
+            | b"column"
+            | b"sect"
+            | b"cell"
+            | b"row"
+            | b"nestcell"
+            | b"nestrow"
+            | b"emdash"
+            | b"endash"
+            | b"emspace"
+            | b"enspace"
+            | b"qmspace"
+            | b"bullet"
+            | b"lquote"
+            | b"rquote"
+            | b"ldblquote"
+            | b"rdblquote"
+            | b"zwj"
+            | b"zwnj"
+            | b"zwbo"
+            | b"zwnbo"
+            | b"ltrmark"
+            | b"rtlmark"
+            | b"chdate"
+            | b"chdpl"
+            | b"chdpa"
+            | b"chtime"
+            | b"chpgn"
+            | b"sectnum"
+            | b"chftn"
+            | b"chatn"
+            | b"chftnsep"
+            | b"chftnsepc"
+    )
 }
 
 static DESTINATIONS: [[u8; 18]; 47] = [
@@ -112,6 +113,5 @@ pub(super) fn destination(word: &[u8]) -> bool {
 #[cfg(test)]
 #[test]
 fn unique_sorted_control_words() {
-    assert!(CONTENT.is_sorted_by(|a, b| a < b));
     assert!(DESTINATIONS.is_sorted_by(|a, b| a < b));
 }

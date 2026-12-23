@@ -697,6 +697,10 @@ impl Out {
     ) -> Result<(Props<'static>, Props<'static>)> {
         let before = self.warnings.len();
         let add = self.props(node, element, Command::Add, exclude)?;
+        // Every writable RTF paragraph property is accepted on add.
+        if self.format == FileFormat::Rtf && element == ElementKind::Paragraph {
+            return Ok((add, Props::new()));
+        }
         let middle = self.warnings.len();
         let set = self.props(node, element, Command::Set, exclude)?;
         // A read form dropped by both filters is reported once.
