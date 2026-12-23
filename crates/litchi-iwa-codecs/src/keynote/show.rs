@@ -10,7 +10,7 @@ use std::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_keynote_show_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_keynote_show_generated::LitchiIwaProjection as projection;
 
 const SHOW_UI_STATE_FIELD: u32 = 1;
 const SHOW_THEME_FIELD: u32 = 2;
@@ -893,7 +893,7 @@ pub fn decode_show(source: &[u8], options: DecodeOptions) -> Result<ShowSnapshot
 /// Decode only the direct object-reference edges from one Keynote show.
 ///
 /// The strict preflight validates the complete known envelope and slide tree,
-/// while the private Buffa pass forces the selected scalar references. No
+/// while the hidden Buffa pass forces the selected scalar references. No
 /// repeated slide-reference vector is allocated, and the caller-owned source
 /// remains authoritative for unknown-field preservation.
 pub fn decode_references(
@@ -1688,7 +1688,7 @@ mod tests {
     use buffa::Message as _;
 
     use super::*;
-    use crate::{kn, tsp};
+    use litchi_iwa_protos::{kn, tsp};
 
     const NATIVE_SHOW: [u8; 80] = [
         0x12, 0x05, 0x08, 0xce, 0xe7, 0xa1, 0x01, 0x1a, 0x07, 0x12, 0x05, 0x08, 0xf5, 0xef, 0xa1,

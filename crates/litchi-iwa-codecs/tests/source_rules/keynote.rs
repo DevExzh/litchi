@@ -1,0 +1,74 @@
+//! Check field routing and encoding restrictions for Keynote records.
+
+use super::projections::check_codec;
+
+#[test]
+fn show_routing_and_encoding() {
+    check_codec(
+        "keynote/show",
+        &[
+            "const SHOW_UI_STATE_FIELD: u32 = 1;",
+            "const SHOW_THEME_FIELD: u32 = 2;",
+            "const SHOW_SLIDE_TREE_FIELD: u32 = 3;",
+            "const SHOW_SIZE_FIELD: u32 = 4;",
+            "const SHOW_STYLESHEET_FIELD: u32 = 5;",
+            "const SHOW_SLIDE_NUMBERS_VISIBLE_FIELD: u32 = 6;",
+            "const SHOW_RECORDING_FIELD: u32 = 7;",
+            "const SHOW_LOOP_PRESENTATION_FIELD: u32 = 8;",
+            "const SHOW_MODE_FIELD: u32 = 9;",
+            "const SHOW_AUTOPLAY_TRANSITION_DELAY_FIELD: u32 = 10;",
+            "const SHOW_AUTOPLAY_BUILD_DELAY_FIELD: u32 = 11;",
+            "const SHOW_IDLE_TIMER_ACTIVE_FIELD: u32 = 15;",
+            "const SHOW_IDLE_TIMER_DELAY_FIELD: u32 = 16;",
+            "const SHOW_SOUNDTRACK_FIELD: u32 = 17;",
+            "const SHOW_AUTOMATICALLY_PLAYS_UPON_OPEN_FIELD: u32 = 18;",
+            "const SHOW_SLIDE_LIST_FIELD: u32 = 19;",
+            "const SLIDE_TREE_ROOT_FIELD: u32 = 1;",
+            "const SLIDE_TREE_SLIDES_FIELD: u32 = 2;",
+            "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
+            "const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;",
+            "const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;",
+            "const SIZE_WIDTH_FIELD: u32 = 1;",
+            "const SIZE_HEIGHT_FIELD: u32 = 2;",
+        ],
+        &["try_encode", ".encode("],
+    );
+}
+
+#[test]
+fn theme_routing_and_encoding() {
+    assert!(include_str!("../../src/keynote/mod.rs").contains("pub mod theme;"));
+    check_codec(
+        "keynote/theme",
+        &[
+            "const THEME_SUPER_FIELD: u32 = 1;",
+            "const THEME_TEMPLATES_FIELD: u32 = 2;",
+            "const THEME_UUID_FIELD: u32 = 3;",
+            "const THEME_DEFAULT_TEMPLATE_FIELD: u32 = 5;",
+            "const THEME_DEFAULT_TEMPLATE_REFERENCE_FIELD: u32 = 6;",
+            "const THEME_DEFAULT_TEMPLATE_GUESS_FIELD: u32 = 7;",
+            "const THEME_LIVE_VIDEO_FIELD: u32 = 9;",
+            "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
+            "const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;",
+            "const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;",
+            "const MAX_RECURSION_LIMIT: u32 = 64;",
+        ],
+        &["prost::", "try_encode", "RepeatedView", "LazyRepeatedView"],
+    );
+}
+
+#[test]
+fn soundtrack_settings_routing_and_encoding() {
+    check_codec(
+        "keynote/soundtrack_settings",
+        &["projection::SoundtrackArchiveLazyView"],
+        &["RepeatedView", "LazyRepeatedView", "try_encode", ".encode("],
+    );
+}
+
+#[test]
+fn read_only_projections() {
+    for codec in ["keynote/document"] {
+        check_codec(codec, &[], &["try_encode", ".encode("]);
+    }
+}

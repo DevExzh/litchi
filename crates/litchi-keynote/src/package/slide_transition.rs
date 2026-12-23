@@ -10,6 +10,8 @@ use std::sync::Arc;
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::{EntryEdit, ExactArtifacts};
+use litchi_iwa_codecs::keynote::document as keynote_document_codec;
+use litchi_iwa_codecs::keynote::show as keynote_show_codec;
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes,
     wire::{
@@ -18,14 +20,11 @@ use litchi_iwa_common::{
     },
 };
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
-use litchi_iwa_protos::{
-    keynote_document_codec, keynote_show_codec,
-    keynote_slide_transition_codec::{
-        DecodeOptions as TransitionDecodeOptions, TransitionSettingsSnapshot,
-        decode_slide_node_has_transition, decode_slide_transition,
-        validate_opaque_color as validate_codec_opaque_color,
-        validate_opaque_path as validate_codec_opaque_path,
-    },
+use litchi_iwa_protos::keynote_slide_transition_codec::{
+    DecodeOptions as TransitionDecodeOptions, TransitionSettingsSnapshot,
+    decode_slide_node_has_transition, decode_slide_transition,
+    validate_opaque_color as validate_codec_opaque_color,
+    validate_opaque_path as validate_codec_opaque_path,
 };
 use thiserror::Error;
 

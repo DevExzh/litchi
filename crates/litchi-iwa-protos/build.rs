@@ -40,14 +40,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed={BUFFA_PROJECTION_DIRECTORY}");
     println!("cargo:rerun-if-changed=src/archive_codec.rs");
     println!("cargo:rerun-if-changed=src/group_node_category_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_document_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_show_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_theme_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_placeholder_text_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_speaker_notes_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_slide_drawables_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_slide_number_codec.rs");
-    println!("cargo:rerun-if-changed=src/keynote_soundtrack_settings_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_media_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_media_creation_codec.rs");
     println!("cargo:rerun-if-changed=src/keynote_shape_creation_codec.rs");
@@ -1995,8 +1991,8 @@ fn enforce_projection_schema_ratchets(projection_directory: &Path) -> Result<(),
         ),
         (
             "KNThemeArchiveProjection.proto",
-            1105,
-            "f15cba59ce6e040c3ec50d483ecf634fd2d0444360aa294d07f5fd4be663b220",
+            1116,
+            "98d2406a28981181d657554b11e366b48ca733b92731e52c3acb5f0298e2ccce",
         ),
         (
             "KNSlideNumberArchive.proto",
@@ -2362,11 +2358,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_group_node_category_generated {",
         ),
         (
-            "src/keynote_document_codec.rs",
-            "crate::buffa_keynote_document_generated::",
-            "mod buffa_keynote_document_generated {",
-        ),
-        (
             "src/keynote_movie_caption_codec.rs",
             "crate::buffa_keynote_movie_caption_generated::",
             "mod buffa_keynote_movie_caption_generated {",
@@ -2402,11 +2393,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_keynote_slide_number_generated {",
         ),
         (
-            "src/keynote_soundtrack_settings_codec.rs",
-            "crate::buffa_keynote_soundtrack_settings_generated::",
-            "mod buffa_keynote_soundtrack_settings_generated {",
-        ),
-        (
             "src/keynote_media_codec.rs",
             "crate::buffa_data_reference_generated::LitchiIwaDataReferenceProjection::",
             "mod buffa_data_reference_generated {",
@@ -2425,16 +2411,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "src/keynote_slide_background_codec.rs",
             "crate::buffa_keynote_slide_background_generated::",
             "mod buffa_keynote_slide_background_generated {",
-        ),
-        (
-            "src/keynote_show_codec.rs",
-            "crate::buffa_keynote_show_generated::",
-            "mod buffa_keynote_show_generated {",
-        ),
-        (
-            "src/keynote_theme_codec.rs",
-            "crate::buffa_keynote_theme_generated::",
-            "mod buffa_keynote_theme_generated {",
         ),
         (
             "src/numbers_names_codec.rs",
@@ -3551,8 +3527,8 @@ fn enforce_keynote_document_projection_provenance(
     const PROJECTION_REFERENCE: &str = "message Reference {\n  required uint64 identifier = 1;\n  optional int32 deprecated_type = 2;\n  optional bool deprecated_is_external = 3;\n}";
     const PROJECTION_DOCUMENT: &str =
         "message KeynoteDocumentArchive {\n  required .LitchiIwaProjection.Reference show = 2;\n}";
-    const PRIVATE_MODULE_DECLARATIONS: [&str; 2] = [
-        "#[doc(hidden)]\nmod buffa_keynote_document_generated {",
+    const SHARED_MODULE_DECLARATIONS: [&str; 2] = [
+        "#[doc(hidden)]\npub mod buffa_keynote_document_generated {",
         "\"/buffa-keynote-document/iwa_keynote_document_buffa_protos.rs\"",
     ];
 
@@ -3576,8 +3552,6 @@ fn enforce_keynote_document_projection_provenance(
     .map(str::trim)
     .collect::<Vec<_>>()
     .join("\n");
-    let codec = fs::read_to_string("src/keynote_document_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if tsp.matches(TSP_REFERENCE).count() != 1
         || keynote.matches(KN_DOCUMENT).count() != 1
@@ -3586,16 +3560,12 @@ fn enforce_keynote_document_projection_provenance(
         || projection_schema != expected_projection_schema
         || projection.len() > 1024
         || projection.contains("repeated ")
-        || !PRIVATE_MODULE_DECLARATIONS
+        || !SHARED_MODULE_DECLARATIONS
             .iter()
             .all(|declaration| lib.matches(declaration).count() == 1)
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err(
-            "derived Keynote document/root codec drifted from KN.DocumentArchive.show or TSP.Reference.identifier, exceeded its 1 KiB source budget, exposed generated code, introduced generated repeated storage, or added production encoding"
+            "derived Keynote document/root projection drifted from KN.DocumentArchive.show or TSP.Reference.identifier, exceeded its 1 KiB source budget, lost its hidden module, or introduced generated repeated storage"
                 .into(),
         );
     }
@@ -6967,34 +6937,9 @@ fn enforce_keynote_show_projection_provenance(
     const PROJECTION_SIZE: &str =
         "message Size {\n  required float width = 1;\n  required float height = 2;\n}";
     const PROJECTION_SHOW: &str = "message KeynoteShowArchive {\n  optional .LitchiIwaProjection.Reference ui_state = 1;\n  required .LitchiIwaProjection.Reference theme = 2;\n  required .LitchiIwaProjection.Size size = 4;\n  required .LitchiIwaProjection.Reference stylesheet = 5;\n  optional bool slide_numbers_visible = 6;\n  optional .LitchiIwaProjection.Reference recording = 7;\n  optional bool loop_presentation = 8;\n  optional int32 mode = 9 [default = 0];\n  optional double autoplay_transition_delay = 10 [default = 5];\n  optional double autoplay_build_delay = 11 [default = 2];\n  optional bool idle_timer_active = 15;\n  optional double idle_timer_delay = 16 [default = 900];\n  optional .LitchiIwaProjection.Reference soundtrack = 17;\n  optional bool automatically_plays_upon_open = 18;\n  optional .LitchiIwaProjection.Reference slide_list = 19;\n}";
-    const PRIVATE_MODULE_DECLARATIONS: [&str; 2] = [
-        "#[doc(hidden)]\nmod buffa_keynote_show_generated {",
+    const SHARED_MODULE_DECLARATIONS: [&str; 2] = [
+        "#[doc(hidden)]\npub mod buffa_keynote_show_generated {",
         "\"/buffa-keynote-show/iwa_keynote_show_buffa_protos.rs\"",
-    ];
-    const ROUTER_DECLARATIONS: [&str; 23] = [
-        "const SHOW_UI_STATE_FIELD: u32 = 1;",
-        "const SHOW_THEME_FIELD: u32 = 2;",
-        "const SHOW_SLIDE_TREE_FIELD: u32 = 3;",
-        "const SHOW_SIZE_FIELD: u32 = 4;",
-        "const SHOW_STYLESHEET_FIELD: u32 = 5;",
-        "const SHOW_SLIDE_NUMBERS_VISIBLE_FIELD: u32 = 6;",
-        "const SHOW_RECORDING_FIELD: u32 = 7;",
-        "const SHOW_LOOP_PRESENTATION_FIELD: u32 = 8;",
-        "const SHOW_MODE_FIELD: u32 = 9;",
-        "const SHOW_AUTOPLAY_TRANSITION_DELAY_FIELD: u32 = 10;",
-        "const SHOW_AUTOPLAY_BUILD_DELAY_FIELD: u32 = 11;",
-        "const SHOW_IDLE_TIMER_ACTIVE_FIELD: u32 = 15;",
-        "const SHOW_IDLE_TIMER_DELAY_FIELD: u32 = 16;",
-        "const SHOW_SOUNDTRACK_FIELD: u32 = 17;",
-        "const SHOW_AUTOMATICALLY_PLAYS_UPON_OPEN_FIELD: u32 = 18;",
-        "const SHOW_SLIDE_LIST_FIELD: u32 = 19;",
-        "const SLIDE_TREE_ROOT_FIELD: u32 = 1;",
-        "const SLIDE_TREE_SLIDES_FIELD: u32 = 2;",
-        "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
-        "const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;",
-        "const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;",
-        "const SIZE_WIDTH_FIELD: u32 = 1;",
-        "const SIZE_HEIGHT_FIELD: u32 = 2;",
     ];
 
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
@@ -7018,8 +6963,6 @@ fn enforce_keynote_show_projection_provenance(
     .map(str::trim)
     .collect::<Vec<_>>()
     .join("\n");
-    let router = fs::read_to_string("src/keynote_show_codec.rs")?;
-    let production_router = production_codec_source(&router);
     let lib = fs::read_to_string("src/lib.rs")?;
     if tsp.matches(TSP_REFERENCE).count() != 1
         || tsp.matches(TSP_SIZE).count() != 1
@@ -7029,21 +6972,14 @@ fn enforce_keynote_show_projection_provenance(
         || projection.matches(PROJECTION_SIZE).count() != 1
         || projection.matches(PROJECTION_SHOW).count() != 1
         || projection_schema != expected_projection_schema
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| router.matches(declaration).count() == 1)
-        || !PRIVATE_MODULE_DECLARATIONS
+        || !SHARED_MODULE_DECLARATIONS
             .iter()
             .all(|declaration| lib.matches(declaration).count() == 1)
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
-        || production_router.contains("to_owned_message")
-        || production_router.contains("encode_to_vec")
-        || production_router.contains("try_encode")
-        || production_router.contains(".encode(")
     {
         return Err(
-            "derived Keynote show projection/router drifted from canonical fields, exceeded its 2 KiB source budget, introduced generated repeated storage, or added production encoding"
+            "derived Keynote show projection drifted from canonical fields, exceeded its 2 KiB source budget, or introduced generated repeated storage"
                 .into(),
         );
     }
@@ -7066,48 +7002,23 @@ fn enforce_keynote_theme_projection_provenance(
     ];
     const REFERENCE: &str = "message Reference {\n  required uint64 identifier = 1;\n  optional int32 deprecated_type = 2;\n  optional bool deprecated_is_external = 3;\n}";
     const PROJECTION: &str = "message KeynoteThemeArchive {\n  required bytes super = 1;\n  optional string uuid = 3;\n  optional Reference default_template_slide_node = 5;\n  optional Reference default_template_slide_node_reference = 6;\n  optional bool default_template_slide_node_is_our_best_guess = 7;\n  optional Reference live_video_source_collection = 9;\n}";
-    const ROUTER_DECLARATIONS: [&str; 11] = [
-        "const THEME_SUPER_FIELD: u32 = 1;",
-        "const THEME_TEMPLATES_FIELD: u32 = 2;",
-        "const THEME_UUID_FIELD: u32 = 3;",
-        "const THEME_DEFAULT_TEMPLATE_FIELD: u32 = 5;",
-        "const THEME_DEFAULT_TEMPLATE_REFERENCE_FIELD: u32 = 6;",
-        "const THEME_DEFAULT_TEMPLATE_GUESS_FIELD: u32 = 7;",
-        "const THEME_LIVE_VIDEO_FIELD: u32 = 9;",
-        "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
-        "const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;",
-        "const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;",
-        "const MAX_RECURSION_LIMIT: u32 = 64;",
-    ];
 
     let keynote = fs::read_to_string(proto_directory.join("KNArchives.proto"))?;
     let projection =
         fs::read_to_string(projection_directory.join("KNThemeArchiveProjection.proto"))?;
-    let codec = fs::read_to_string("src/keynote_theme_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if !CANONICAL_FIELDS
         .iter()
         .all(|declaration| keynote.matches(declaration).count() == 1)
         || projection.matches(REFERENCE).count() != 1
         || projection.matches(PROJECTION).count() != 1
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| codec.matches(declaration).count() == 1)
-        || !lib.contains("mod buffa_keynote_theme_generated {")
+        || !lib.contains("#[doc(hidden)]\npub mod buffa_keynote_theme_generated {")
         || !lib.contains("/buffa-keynote-theme/iwa_keynote_theme_buffa_protos.rs")
-        || !lib.contains("pub mod keynote_theme_codec;")
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
-        || production_codec.contains("prost::")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains("RepeatedView")
-        || production_codec.contains("LazyRepeatedView")
     {
         return Err(
-            "derived Keynote theme projection/codec drifted from KN.ThemeArchive, introduced generated repeated storage, or added generated production encoding"
+            "derived Keynote theme projection drifted from KN.ThemeArchive or introduced generated repeated storage"
                 .into(),
         );
     }
@@ -9278,23 +9189,16 @@ fn enforce_keynote_soundtrack_settings_projection_provenance(
     let keynote = fs::read_to_string(proto_directory.join("KNArchives.proto"))?;
     let projection =
         fs::read_to_string(projection_directory.join("KNSoundtrackSettingsArchive.proto"))?;
-    let codec = fs::read_to_string("src/keynote_soundtrack_settings_codec.rs")?;
-    let production = production_codec_source(&codec);
     if keynote.matches(SHOW).count() != 1
         || !SOUNDTRACK
             .iter()
             .all(|field| keynote.matches(field).count() == 1)
         || projection.contains("repeated ")
         || projection.len() > 2 * 1024
-        || production.contains("RepeatedView")
-        || production.contains("LazyRepeatedView")
-        || production.contains("encode_to_vec")
-        || production.contains("try_encode")
-        || production.contains(".encode(")
         || !fs::read_to_string("src/lib.rs")?
-            .contains("mod buffa_keynote_soundtrack_settings_generated")
+            .contains("#[doc(hidden)]\npub mod buffa_keynote_soundtrack_settings_generated")
     {
-        return Err("derived Keynote soundtrack-settings projection drifted from Show/Soundtrack scalar routes, introduced generated repeated storage or production encoding, or lost its private boundary".into());
+        return Err("derived Keynote soundtrack-settings projection drifted from Show/Soundtrack scalar routes, introduced generated repeated storage, or lost its hidden boundary".into());
     }
     Ok(())
 }

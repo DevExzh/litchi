@@ -15,10 +15,6 @@ mod tests {
             include_str!("group_node_category_codec.rs"),
         ),
         (
-            "keynote_document",
-            include_str!("keynote_document_codec.rs"),
-        ),
-        (
             "keynote_movie_caption",
             include_str!("keynote_movie_caption_codec.rs"),
         ),
@@ -38,10 +34,6 @@ mod tests {
             "keynote_slide_number",
             include_str!("keynote_slide_number_codec.rs"),
         ),
-        (
-            "keynote_soundtrack_settings",
-            include_str!("keynote_soundtrack_settings_codec.rs"),
-        ),
         ("keynote_media", include_str!("keynote_media_codec.rs")),
         (
             "keynote_media_lifecycle",
@@ -59,7 +51,6 @@ mod tests {
             "keynote_slide_background",
             include_str!("keynote_slide_background_codec.rs"),
         ),
-        ("keynote_show", include_str!("keynote_show_codec.rs")),
         ("numbers_names", include_str!("numbers_names_codec.rs")),
         (
             "numbers_sheet_order",
@@ -666,7 +657,6 @@ mod oracle {
         let build_script = include_str!("../build.rs");
         let canonical = include_str!("protos/KNArchives.proto");
         let projection = include_str!("buffa-projections/KNSoundtrackSettingsArchive.proto");
-        let codec = include_str!("keynote_soundtrack_settings_codec.rs");
         let library = include_str!("lib.rs");
 
         assert_eq!(
@@ -690,7 +680,6 @@ mod oracle {
         assert!(projection.contains("optional double volume = 1;"));
         assert!(projection.contains("optional int32 mode = 2 [default = 0];"));
         assert!(!projection.contains("repeated "));
-        assert!(codec.contains("projection::SoundtrackArchiveLazyView"));
         assert!(library.contains("mod buffa_keynote_soundtrack_settings_generated"));
 
         for marker in [

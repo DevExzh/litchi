@@ -225,19 +225,16 @@ mod buffa_group_node_category_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the Keynote root show reference.
-///
-/// The required root base archive remains opaque. Only the nested show
-/// identifier is decoded, while caller-owned IWA bytes remain authoritative.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_document_generated {
+pub mod buffa_keynote_document_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
@@ -723,13 +720,13 @@ pub mod buffa_number_attachment_generated {
     ));
 }
 
-/// Private Buffa lazy views for focused Keynote soundtrack settings.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_soundtrack_settings_generated {
+pub mod buffa_keynote_soundtrack_settings_generated {
     #![allow(
         unreachable_pub,
         non_snake_case,
-        reason = "Buffa generated projection is private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     include!(concat!(
         env!("OUT_DIR"),
@@ -1016,21 +1013,16 @@ mod buffa_table_info_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for Keynote show settings.
-///
-/// The repeated slide tree is deliberately absent from generated code. A
-/// bounded handwritten router streams its references directly from the
-/// caller-owned payload, while this projection validates direct references,
-/// size, and scalar show settings.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_show_generated {
+pub mod buffa_keynote_show_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
@@ -1043,22 +1035,20 @@ mod buffa_keynote_show_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the outer Keynote theme envelope.
-/// The shared TSS theme payload and repeated template references remain
-/// source-owned by `keynote_theme_codec`.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_keynote_theme_generated {
+pub mod buffa_keynote_theme_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Keynote theme sidecar is intentionally private."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa generated Keynote theme views are private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -1416,11 +1406,6 @@ pub mod text_storage_codec;
 #[doc(hidden)]
 pub mod group_node_category_codec;
 
-/// Internal Keynote root-document projection implemented by the private
-/// Buffa sidecar. Generated types remain inaccessible to downstream crates.
-#[doc(hidden)]
-pub mod keynote_document_codec;
-
 /// Internal strict Keynote MovieArchive title/caption edge projection.
 /// Generated types remain private and caller-owned source bytes remain the
 /// preservation authority.
@@ -1474,10 +1459,6 @@ pub mod keynote_slide_drawables_codec;
 #[doc(hidden)]
 pub mod keynote_slide_number_codec;
 
-/// Internal strict Keynote soundtrack-settings projection.
-#[doc(hidden)]
-pub mod keynote_soundtrack_settings_codec;
-
 /// Internal strict Keynote movie-media data-reference projection. Generated
 /// values remain private and caller-owned source bytes remain authoritative.
 #[doc(hidden)]
@@ -1493,16 +1474,6 @@ pub mod keynote_media_lifecycle_codec;
 /// to downstream crates.
 #[doc(hidden)]
 pub mod table_info_codec;
-
-/// Internal Keynote show projection and bounded streaming slide-tree codec.
-/// Generated types remain inaccessible to downstream crates.
-#[doc(hidden)]
-pub mod keynote_show_codec;
-
-/// Internal source-preserving Keynote outer-theme projection. Generated
-/// values remain private and the shared TSS theme payload stays opaque.
-#[doc(hidden)]
-pub mod keynote_theme_codec;
 
 /// Internal Pages section-pagination projection implemented by a private
 /// Buffa lazy-view sidecar. Generated types remain inaccessible downstream.

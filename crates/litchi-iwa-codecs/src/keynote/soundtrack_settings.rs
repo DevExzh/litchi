@@ -1,7 +1,7 @@
 //! Focused read-only Keynote soundtrack settings projection.
 
-use crate::buffa_keynote_soundtrack_settings_generated::LitchiIwaProjection as projection;
 use buffa::DecodeOptions as BuffaDecodeOptions;
+use litchi_iwa_protos::buffa_keynote_soundtrack_settings_generated::LitchiIwaProjection as projection;
 
 /// Finite decode policy for the soundtrack sidecar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

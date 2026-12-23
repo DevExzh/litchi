@@ -2,7 +2,7 @@
 //!
 //! The `TSS.ThemeArchive` value in field one is deliberately opaque. This
 //! module owns the Keynote envelope, projects the selected references and
-//! scalars through a private Buffa lazy view, and keeps every unselected field
+//! scalars through a hidden Buffa lazy view, and keeps every unselected field
 //! as an exact source span. Classic-theme, timing-curve, and
 //! motion-background fields are framed but not decoded here.
 
@@ -10,7 +10,7 @@ use std::{fmt, str};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_keynote_theme_generated::LitchiIwaKeynoteThemeProjection as projection;
+use litchi_iwa_protos::buffa_keynote_theme_generated::LitchiIwaKeynoteThemeProjection as projection;
 
 const THEME_SUPER_FIELD: u32 = 1;
 const THEME_TEMPLATES_FIELD: u32 = 2;
@@ -86,7 +86,7 @@ pub enum DecodeErrorKind {
     DuplicateSingular(String),
     /// A selected varint, key, or scalar used a non-canonical form.
     NonCanonical(String),
-    /// The private Buffa projection disagreed with the strict source pass.
+    /// The hidden Buffa projection disagreed with the strict source pass.
     Projection,
     /// A destination buffer could not be reserved.
     Allocation { amount: usize },
@@ -3646,8 +3646,8 @@ mod tests {
     #[test]
     fn native_schema_oracle_matches_selected_outer_fields() -> Result<(), Box<dyn std::error::Error>>
     {
-        use crate::{kn, tsp, tss};
         use buffa::Message as _;
+        use litchi_iwa_protos::{kn, tsp, tss};
 
         let native = kn::ThemeArchive {
             super_: tss::ThemeArchive::default(),

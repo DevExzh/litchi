@@ -17,6 +17,7 @@
 
 pub mod chart;
 pub mod drawable;
+pub mod keynote;
 pub mod text;
 pub mod theme;
 

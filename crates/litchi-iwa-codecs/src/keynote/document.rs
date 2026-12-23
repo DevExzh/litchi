@@ -10,7 +10,7 @@ use std::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_keynote_document_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_keynote_document_generated::LitchiIwaProjection as projection;
 
 const DOCUMENT_SHOW_FIELD: u32 = 2;
 const DOCUMENT_SUPER_FIELD: u32 = 3;
@@ -110,7 +110,7 @@ impl DecodeOptions {
     }
 }
 
-/// Failure from the private Keynote document projection decoder.
+/// Failure from the Keynote document projection decoder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeError {
     kind: DecodeErrorKind,
@@ -876,9 +876,9 @@ mod tests {
     #[test]
     fn canonical_native_document_matches_the_projection() -> Result<(), Box<dyn std::error::Error>>
     {
-        let source = crate::kn::DocumentArchive {
-            super_: crate::tsa::DocumentArchive::default(),
-            show: crate::tsp::Reference {
+        let source = litchi_iwa_protos::kn::DocumentArchive {
+            super_: litchi_iwa_protos::tsa::DocumentArchive::default(),
+            show: litchi_iwa_protos::tsp::Reference {
                 identifier: 42,
                 deprecated_type: Some(7),
                 deprecated_is_external: Some(false),

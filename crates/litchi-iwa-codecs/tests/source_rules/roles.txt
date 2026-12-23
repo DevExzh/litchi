@@ -93,6 +93,11 @@ src/drawable/shape_properties/wire.rs raw
 src/drawable/shape_style.rs raw
 src/drawable/shape_style/native.rs raw
 src/drawable/shape_style/tests.rs test
+src/keynote/document.rs lazy buffa_keynote_document_generated
+src/keynote/mod.rs structural
+src/keynote/show.rs lazy buffa_keynote_show_generated
+src/keynote/soundtrack_settings.rs lazy buffa_keynote_soundtrack_settings_generated
+src/keynote/theme.rs lazy buffa_keynote_theme_generated
 src/lib.rs structural
 src/text/annotation_author.rs wire
 src/text/annotation_author/encode.rs bounded buffa_annotation_author_generated
@@ -130,4 +135,5 @@ src/theme/presets/tests.rs test
 src/theme/presets/wire.rs raw
 tests/source_rules.rs test
 tests/source_rules/chart.rs test
+tests/source_rules/keynote.rs test
 tests/source_rules/projections.rs test
