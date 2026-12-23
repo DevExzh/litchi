@@ -1432,7 +1432,7 @@ fn width_text<'a>(width: Width) -> NodeValue<'a> {
     }))
 }
 
-pub(crate) fn replay_width(width: Width) -> Option<String> {
+fn replay_width(width: Width) -> Option<String> {
     let value = width_text(width).to_string();
     (super::nested::cell_width(&value).ok() == Some(width)).then_some(value)
 }
@@ -1820,6 +1820,61 @@ fn plain_cell(xml: &[u8], expected: Option<u32>) -> bool {
 }
 
 impl Node<'_> {
+    pub(crate) fn dump_grid(&self) -> Result<Vec<Option<u32>>> {
+        match &self.value {
+            Value::Table(block) => super::column::grid(block),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    pub(crate) fn dump_row(
+        &self,
+        cells: usize,
+        columns: usize,
+    ) -> Result<(crate::Props<'static>, bool)> {
+        let mut props = crate::Props::new();
+        let Value::Row(source) = &self.value else {
+            return Ok((props, false));
+        };
+        let direct = source.properties()?;
+        let fits = cells as u64
+            + u64::from(direct.grid_before.unwrap_or(0))
+            + u64::from(direct.grid_after.unwrap_or(0))
+            == columns as u64;
+        let mut omitted = direct.invalid_properties().next().is_some();
+        for (i, spec) in ROW_PROPS.iter().enumerate() {
+            let Some(value) = row(&direct, i) else {
+                continue;
+            };
+            let name = match i {
+                W_HEIGHT_RULE | W_ALIGN => continue,
+                W_HEIGHT => match direct.height.and_then(|h| h.rule) {
+                    Some(direct::HeightRule::Exact) => "height.exact",
+                    Some(direct::HeightRule::AtLeast) => "height.atLeast",
+                    _ => spec.name,
+                },
+                W_GRID_BEFORE | W_GRID_AFTER if !fits => {
+                    omitted = true;
+                    continue;
+                },
+                _ => spec.name,
+            };
+            let key = crate::Key::wire(name);
+            match value {
+                NodeValue::Bool(b) => props.push(key, b),
+                NodeValue::Int(n) if n >= 0 => props.push(key, n),
+                NodeValue::Text(t)
+                    if !matches!(i, W_WIDTH_BEFORE | W_WIDTH_AFTER)
+                        || super::nested::cell_width(&t).is_ok() =>
+                {
+                    props.push(key, t.into_owned())
+                },
+                _ => omitted = true,
+            }
+        }
+        Ok((props, omitted))
+    }
+
     /// Only the direct cell layout keys can follow a table add. Use
     /// the same projection and key order as the public cell view.
     pub(crate) fn dump_cell_layout(

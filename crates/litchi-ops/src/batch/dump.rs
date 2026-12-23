@@ -1592,7 +1592,7 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
             out.remove(&format!("{path}/tr[{}]/tc[{}]", r + 1, c + 1));
         }
         #[cfg(feature = "docx")]
-        if out.format == FileFormat::Docx {
+        if out.format == FileFormat::Docx && out.docx_tables.rows {
             docx::Tables::row(
                 out,
                 &rows[r],
