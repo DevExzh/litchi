@@ -458,3 +458,22 @@ fn written_groups_and_numbers_replay_to_identical_tokens() {
         }
     }
 }
+
+#[test]
+fn setting_the_displayed_formula_keeps_the_cache_and_original_record() {
+    let bytes = fixture();
+    for eager in [false, true] {
+        let owner = open_owner(&bytes, eager);
+        let formula = property(&owner, "/Data/A3", "formula").unwrap();
+        let props = || props! {litchi_ops::Key::wire("formula") => formula.as_str()};
+        let once = owner.set("/Data/A3", props()).unwrap();
+        let twice = once.set("/Data/A3", props()).unwrap();
+        assert_eq!(twice.to_bytes().unwrap(), bytes);
+        let range = twice.set("/Data/A3:A4", props()).unwrap();
+        assert_eq!(
+            property(&range, "/Data/A3", "cachedValue").as_deref(),
+            Some("6")
+        );
+        assert_eq!(property(&range, "/Data/A4", "formula"), Some(formula));
+    }
+}

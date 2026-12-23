@@ -42,7 +42,7 @@ pub(super) fn set_cells_with_limits(
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
     if spec::has_link(props) {
-        let targets = resolve_cell_targets(file, &target, limits)?;
+        let targets = resolve_cell_targets(file, &target, limits, None)?;
         let [cell] = targets.as_slice() else {
             return Err(
                 Error::new(Code::InvalidArgument, "a hyperlink edit needs one cell")
@@ -52,7 +52,11 @@ pub(super) fn set_cells_with_limits(
         return file.set_cell_link(cell.sheet, cell.reference, props, limits);
     }
     let plan = admit_cell_property(props, limits)?;
-    let targets = resolve_cell_targets(file, &target, limits)?;
+    let expression = match &plan.assignment {
+        CellAssignment::Formula(text) => Some(text.as_str()),
+        _ => None,
+    };
+    let targets = resolve_cell_targets(file, &target, limits, expression)?;
     let staged = targets
         .len()
         .checked_mul(plan.staged_bytes)

@@ -579,7 +579,7 @@ pub(super) enum CellState<'a> {
 pub(super) struct CellFields<'a> {
     pub(super) value: &'a CellValue,
     pub(super) formula: bool,
-    formula_text: Option<&'a str>,
+    pub(super) formula_text: Option<&'a str>,
     pub(super) xf: u16,
     pub(super) sst: u32,
 }
