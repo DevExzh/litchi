@@ -1,7 +1,13 @@
-//! Replay presentations slide by slide, restoring placeholders, shapes and notes.
+//! Replay presentations slide by slide, restoring placeholders and shapes.
 use super::{
     Code, Command, ElementKind, Error, FileFormat, Node, Out, Props, Result, children, text,
 };
+
+#[derive(Default)]
+struct Omissions {
+    paint: bool,
+    paragraphs: bool,
+}
 
 pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     // The replay target's layouts and the placeholders each instantiates.
@@ -79,7 +85,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             slide_props.push(crate::Key::wire("name"), "");
         }
         out.set(&path, slide_props);
-        let mut omitted_paint = false;
+        let mut omitted = Omissions::default();
         let mut added = Vec::new();
         for shape in children(&child) {
             let shape = shape?;
@@ -98,7 +104,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                     // Keep only properties supported alongside that text.
                     let mut props = shape_props(
                         out,
-                        &mut omitted_paint,
+                        &mut omitted,
                         &shape,
                         ElementKind::Placeholder,
                         Command::Set,
@@ -173,15 +179,6 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                     out.set(&format!("{path}/shape[{}]", slot + 1), props);
                 },
                 ElementKind::Shape => added.push(shape),
-                ElementKind::Notes => {
-                    let text = text(&shape)?;
-                    if !text.is_empty() {
-                        out.set(
-                            &format!("{path}/notes"),
-                            Props::new().with(crate::Key::wire("text"), text),
-                        );
-                    }
-                },
                 _ => out.skip(&shape),
             }
         }
@@ -195,7 +192,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         for shape in added {
             let props = shape_props(
                 out,
-                &mut omitted_paint,
+                &mut omitted,
                 &shape,
                 ElementKind::Shape,
                 Command::Add,
@@ -212,12 +209,24 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 );
             }
         }
-        if omitted_paint {
+        if omitted.paint {
             out.warnings.push(
                 Error::new(
                     Code::UnsupportedProperty,
                     format!(
                         "dump omitted shape paint or effects on {} that cannot be replayed",
+                        child.positional_path()
+                    ),
+                )
+                .with_format(FileFormat::Pptx),
+            );
+        }
+        if omitted.paragraphs {
+            out.warnings.push(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    format!(
+                        "dump cannot preserve individual paragraph formatting on {}",
                         child.positional_path()
                     ),
                 )
@@ -237,11 +246,10 @@ fn placeholder_type(node: &Node<'_>) -> Result<Option<String>> {
         .map(|prop| prop.to_string()))
 }
 
-// A slide reports omitted paint once, even if several of its shapes
-// have colors or effects the batch vocabulary cannot express.
+// Each kind of omission is reported at most once per slide.
 fn shape_props(
     out: &mut Out,
-    _omitted: &mut bool,
+    _omitted: &mut Omissions,
     node: &Node<'_>,
     kind: ElementKind,
     command: Command,
@@ -249,6 +257,63 @@ fn shape_props(
 ) -> Result<Props<'static>> {
     let format = node.view().format()?;
     #[cfg(feature = "pptx")]
-    let format = format.for_pptx_dump(kind, _omitted);
-    out.props_from(node, kind, command, exclude, Some(format))
+    let format = format.for_pptx_dump(kind, &mut _omitted.paint);
+    let props = out.props_from(node, kind, command, exclude, Some(format))?;
+    #[cfg(feature = "pptx")]
+    if !_omitted.paragraphs
+        && let Some(paragraphs) = node
+            .as_pptx()
+            .and_then(|shape| shape.cached_shape_paragraphs())
+    {
+        _omitted.paragraphs = loses_paragraph_formatting(paragraphs, &props);
+    }
+    Ok(props)
 }
+
+// Replay broadcasts the first paragraph's shape properties to the whole
+// body. A placeholder text replacement carries fewer of those properties.
+#[cfg(feature = "pptx")]
+fn loses_paragraph_formatting(
+    paragraphs: &[litchi_drawingml::text::body::Paragraph],
+    emitted: &Props<'_>,
+) -> bool {
+    use litchi_drawingml::text::body::{Bullet, ParagraphProperties};
+    let Some((first, rest)) = paragraphs.split_first() else {
+        return false;
+    };
+    let first = &first.properties;
+    let local = |p: &ParagraphProperties| {
+        p.level.is_some()
+            || p.tab_stops.is_some()
+            || p.default_run.as_ref().is_some_and(|r| r.language.is_some())
+    };
+    let missing = |name| emitted.get(crate::Key::wire(name)).is_none();
+    local(first)
+        || (first.bullet.is_some() && missing("list"))
+        // A shape can carry the numbering scheme, but not a custom start.
+        || matches!(first.bullet, Some(Bullet::AutoNumber { start_at: Some(2..), .. }))
+        || (first.margin_left.is_some() && missing("marginLeft"))
+        || (first.margin_right.is_some() && missing("marginRight"))
+        || (first.indent.is_some() && missing("indent"))
+        || (first.line_spacing.is_some() && missing("lineSpacing"))
+        || (first.alignment.is_some() && missing("align"))
+        || (first.space_before.is_some() && missing("spaceBefore"))
+        || (first.space_after.is_some() && missing("spaceAfter"))
+        || (first.right_to_left.is_some() && missing("direction"))
+        || rest.iter().any(|paragraph| {
+            let p = &paragraph.properties;
+            local(p)
+                || p.bullet != first.bullet
+                || p.margin_left != first.margin_left
+                || p.margin_right != first.margin_right
+                || p.indent != first.indent
+                || p.line_spacing != first.line_spacing
+                || p.alignment != first.alignment
+                || p.space_before != first.space_before
+                || p.space_after != first.space_after
+                || p.right_to_left != first.right_to_left
+        })
+}
+
+#[cfg(all(test, feature = "pptx"))]
+mod tests;

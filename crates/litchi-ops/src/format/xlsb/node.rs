@@ -5,6 +5,8 @@
 //! coordinate; missing cells are represented by a small state variant, so a
 //! dense range does not allocate a boxed leaf value for every coordinate.
 
+mod autofit;
+
 use std::borrow::Cow;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
