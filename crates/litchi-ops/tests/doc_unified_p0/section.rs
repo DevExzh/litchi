@@ -96,7 +96,7 @@ fn section_edges_and_line_number_enabling_replay_without_duplicates() {
         "pgBorders.left",
         "pgBorders.right",
     ] {
-        assert_eq!(prop(&back, FIRST, key).as_deref(), Some("single;4;;0"));
+        assert_eq!(prop(&back, FIRST, key).as_deref(), Some("single;32;;0"));
     }
     let cleared = back
         .set(
@@ -113,7 +113,7 @@ fn overlapping_and_invalid_section_settings_refuse_the_whole_call() {
     let file = create(litchi_core::FileFormat::Doc).unwrap();
     let before = file.to_bytes().unwrap();
     for (a, x, b, y) in [
-        ("pgBorders", "box", "pgBorders.left", "single"),
+        ("pgBorders", "none", "pgBorders.left", "single"),
         ("lineNumbers", "section", "lineNumberCountBy", "0"),
         ("lineNumberCountBy", "101", "paperSrc.first", "5"),
         ("lineNumberDistance", "31681", "formProt", "true"),
@@ -454,4 +454,93 @@ fn producer_dop_extension_survives_field_edits() {
     expected[10..12].copy_from_slice(&501u16.to_le_bytes());
     expected[492..494].copy_from_slice(&1u16.to_le_bytes());
     assert_eq!(dop(&changed.to_bytes().unwrap()), expected);
+}
+
+#[test]
+fn a_box_supplies_only_unspecified_edges() {
+    let doc = create(litchi_core::FileFormat::Doc).unwrap();
+    let mut settings = [
+        ("pgBorders", "box"),
+        ("pgBorders.left", "double;8;aa8800;10"),
+    ];
+    for _ in 0..2 {
+        settings.reverse();
+        let changed = doc.set(FIRST, Props::from_wire(settings)).unwrap();
+        assert_eq!(
+            prop(&changed, FIRST, "pgBorders.top").as_deref(),
+            Some("single;32;;0")
+        );
+        assert_eq!(
+            prop(&changed, FIRST, "pgBorders.left").as_deref(),
+            Some("double;8;AA8800;10")
+        );
+        assert_eq!(
+            changed
+                .set(FIRST, Props::from_wire(settings))
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            changed.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn unsupported_word_settings_report_the_input_key_and_keep_siblings() {
+    use litchi_ops::{
+        BatchItem, Code,
+        batch::{Options, Unsupported},
+    };
+    let doc = create(litchi_core::FileFormat::Doc).unwrap();
+    for (name, value) in [
+        ("FootnotePr.NumFmt", "bahtText"),
+        ("endnotePr.numFmt", "custom"),
+        ("FOOTNOTEPR.pos", "sectEnd"),
+        ("ENDnotePr.numRestart", "eachPage"),
+        ("textDirection", "tbLrV"),
+        ("pgBorders.left", "apples;8"),
+        ("lineNumberCountBY", "101"),
+        ("lineNumberDistance", "31681"),
+        ("endnotePr.NumStart", "20000"),
+        ("footnotePr.numStart", "16384"),
+    ] {
+        let mut item = BatchItem::new("set");
+        item.path = Some(FIRST.into());
+        item.props = Some(Props::from_wire([(name, value), ("titlePage", "true")]));
+        let error = doc.apply(&item).unwrap_err();
+        assert_eq!(
+            (error.code(), error.property_wire()),
+            (Code::UnsupportedProperty, Some(name))
+        );
+        let result = doc
+            .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+            .unwrap();
+        assert_eq!(result.value().warnings[0].property_wire(), Some(name));
+        assert_eq!(
+            prop(result.file(), FIRST, "titlePage").as_deref(),
+            Some("true")
+        );
+    }
+
+    for (path, key, value) in [
+        (FIRST, "pgBorders.top", "wave;200;FF0000;5"),
+        (FIRST, "pgBorders.left", "single;1"),
+        (FIRST, "lineNumberCountBY", "-1"),
+        (FIRST, "paperSrc.first", "65536"),
+        (FIRST, "endnotePr.pos", "garbage"),
+        ("/", "DEFAULTTabStop", "40000"),
+        ("/", "DOCGRID.linePitch", "0"),
+        ("/", "docGrid.charSpace", "9999999"),
+    ] {
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(Props::from_wire([(key, value)]));
+        let error = doc
+            .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+            .unwrap_err();
+        assert_eq!(
+            (error.code(), error.property_wire()),
+            (Code::InvalidValue, Some(key))
+        );
+    }
 }
