@@ -5,7 +5,7 @@
 //!
 //! Uses soapberry-zip for high-performance zero-copy ZIP parsing.
 
-use crate::error::PASSWORD_REQUIRED;
+use crate::error::password_required;
 use crate::leniency::ToleranceReport;
 use crate::limits::SourceLimits;
 pub use crate::package::ArchiveLimits;
@@ -1023,7 +1023,7 @@ impl SourceBackedPackage {
             let password = self
                 .password
                 .as_ref()
-                .ok_or(Error::Refused(PASSWORD_REQUIRED))?;
+                .ok_or_else(|| Error::Refused(password_required(path)))?;
             let size = entry.size.ok_or_else(|| {
                 Error::InvalidFormat(format!(
                     "Encrypted ODF entry '{path}' has no plaintext size"
@@ -2327,7 +2327,9 @@ impl<'data> Package<'data> {
                 "Encrypted ODF entry '{path}' must use ZIP Store"
             )));
         }
-        let password = self.password.ok_or(Error::Refused(PASSWORD_REQUIRED))?;
+        let password = self
+            .password
+            .ok_or_else(|| Error::Refused(password_required(path)))?;
         let size = entry.size.ok_or_else(|| {
             Error::InvalidFormat(format!(
                 "Encrypted ODF entry '{path}' has no plaintext size"
@@ -2756,7 +2758,7 @@ mod tests {
         let after_open = source.read_count();
         assert!(matches!(
             package.get_file("content.xml"),
-            Err(Error::Refused(PASSWORD_REQUIRED))
+            Err(Error::Refused(reason)) if reason == password_required("content.xml")
         ));
         assert_eq!(source.read_count(), after_open);
     }
@@ -2932,7 +2934,7 @@ mod tests {
         let package = SourceBackedPackage::from_read_at(source.clone()).unwrap();
         assert!(matches!(
             package.get_file("content.xml"),
-            Err(Error::Refused(PASSWORD_REQUIRED))
+            Err(Error::Refused(reason)) if reason == password_required("content.xml")
         ));
         source.bump_version();
         assert!(matches!(

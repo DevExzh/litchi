@@ -15,11 +15,24 @@ use litchi_core::{Resource, ResourceLimit};
 
 use crate::limits::{LimitKind, RawXmlLimitKind, SourceLimitKind};
 
-pub(crate) const PASSWORD_REQUIRED: litchi_core::edit::Refusal = litchi_core::edit::Refusal::new(
-    litchi_core::edit::RefusalKind::Protected,
-    "ODF open",
-    "a password is required for this encrypted ODF package",
-);
+pub(crate) const ENCRYPTED_PACKAGE: &str = "encrypted-package";
+
+pub(crate) fn password_required(entry: &str) -> litchi_core::edit::Refusal {
+    // Name standard members only. A refusal must not contain an authored path.
+    let reason = match entry {
+        ENCRYPTED_PACKAGE => "a password is required for encrypted-package",
+        crate::constants::ODF_CONTENT => "a password is required for encrypted content.xml",
+        crate::constants::ODF_STYLES => "a password is required for encrypted styles.xml",
+        crate::constants::ODF_META => "a password is required for encrypted meta.xml",
+        crate::constants::ODF_SETTINGS => "a password is required for encrypted settings.xml",
+        _ => "a password is required for this encrypted ODF entry",
+    };
+    litchi_core::edit::Refusal::new(
+        litchi_core::edit::RefusalKind::Protected,
+        "ODF open",
+        reason,
+    )
+}
 
 pub(crate) const ENCRYPTED_OPEN: litchi_core::edit::Refusal = litchi_core::edit::Refusal::new(
     litchi_core::edit::RefusalKind::UnsupportedOperation,
