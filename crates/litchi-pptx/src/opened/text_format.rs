@@ -45,10 +45,14 @@ pub use shape_style::{LinearGradient, ShapeStyle};
 #[path = "body_format.rs"]
 mod body_format;
 pub use body_format::TextFrameFormat;
+pub(super) mod advance;
+pub(super) mod background;
+mod background_attributes;
 #[path = "character_format.rs"]
 mod character_format;
 #[path = "paragraph_format.rs"]
 mod paragraph_format;
+mod table_edges;
 pub use character_format::CharacterFormat;
 pub use paragraph_format::{ListStyle, ParagraphFormat};
 
@@ -510,6 +514,7 @@ impl<'a> TextProperties<'a> {
 /// One formatting assignment for [`super::Edit::set_text_properties`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextAssignment<'a> {
+    table_edges: table_edges::Edges<'a>,
     target: TextTarget,
     properties: TextProperties<'a>,
 }
@@ -518,7 +523,11 @@ impl<'a> TextAssignment<'a> {
     /// Assign `properties` to `target`.
     #[must_use]
     pub const fn new(target: TextTarget, properties: TextProperties<'a>) -> Self {
-        Self { target, properties }
+        Self {
+            target,
+            properties,
+            table_edges: table_edges::Edges::Cell,
+        }
     }
     /// The addressed element.
     #[must_use]
@@ -872,7 +881,20 @@ fn stage_admitted_text_edits(
                 let selected = cells.cell(element, row, column)?;
                 let current = selected.xml;
                 let inherited = selected.scope.as_ref();
-                check_cell_target(current, !edit.properties.borders.is_empty())?;
+                let exposed;
+                let mut grid_edit;
+                let edit = if edit.table_edges != table_edges::Edges::Cell {
+                    exposed = cells.exposed_edges(element, row, column, edit)?;
+                    if exposed.is_empty() && edit.properties.fill.is_none() {
+                        continue;
+                    }
+                    grid_edit = *edit;
+                    grid_edit.properties.borders = &exposed;
+                    &grid_edit
+                } else {
+                    check_cell_target(current, !edit.properties.borders.is_empty())?;
+                    edit
+                };
                 let rewritten = match edit.target {
                     TextTarget::CellParagraph { paragraph, .. } => rewrite_cell_paragraph(
                         current,
@@ -1214,7 +1236,10 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
             "paragraph properties cannot be assigned to an individual run",
         ));
     }
-    if properties.is_empty() && !matches!(edit.target, TextTarget::CellMerge { .. }) {
+    if properties.is_empty()
+        && !matches!(edit.table_edges, table_edges::Edges::Grid(_))
+        && !matches!(edit.target, TextTarget::CellMerge { .. })
+    {
         return Err(Error::Invalid(
             "a text property edit assigns nothing".into(),
         ));
