@@ -20,7 +20,7 @@ pub(super) const fn supported(kind: Kind) -> bool {
     )
 }
 
-pub(super) fn key(name: &str) -> bool {
+pub(crate) fn key(name: &str) -> bool {
     ["zorder", "z-order", "order"]
         .iter()
         .any(|s| name.eq_ignore_ascii_case(s))

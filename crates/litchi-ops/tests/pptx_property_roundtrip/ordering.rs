@@ -123,7 +123,18 @@ fn adding_at_the_back_returns_the_new_path_and_the_dump_uses_final_order() {
         ("text", "new"),
         ("zorder", "back"),
     ]));
-    let batch = file.batch(&[add], BatchMode::Atomic).unwrap();
+    let mut append = add.clone();
+    append.props = Some(Props::from_wire([
+        ("width", "1cm"),
+        ("height", "1cm"),
+        ("text", "appended"),
+    ]));
+    let batch = file
+        .batch(
+            &[append.clone(), append.clone(), add, append.clone(), append],
+            BatchMode::Atomic,
+        )
+        .unwrap();
     assert_eq!(
         batch
             .file()
