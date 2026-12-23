@@ -220,8 +220,10 @@ one assignment. For example, setting `bold` to `false` alongside `style`
 keeps the paragraph nonbold even when the new style supplies bold.
 Setting `underline` to `single` replaces an inherited double underline.
 
-In a binary DOC, setting `bold`, `italic`, `underline`, `size`, `color` or
-`font` on a paragraph formats its existing text runs. The paragraph mark
+In a binary DOC, setting `bold`, `italic`, `underline`, `underline.color`,
+`strike`, `highlight`, `size`, `color` or `font` on a paragraph formats its
+existing text runs. You can also set `font.latin`, `font.ea`, `font.cs`,
+`bold.cs`, `italic.cs` and `size.cs` on the paragraph. The paragraph mark
 keeps its own formatting, so later insertions can inherit different values.
 OfficeCLI also formats the paragraph mark on a DOCX paragraph assignment.
 When adding a DOC paragraph, supply non-empty `text` for character formatting.
@@ -233,6 +235,25 @@ Use `rStyle` to select an existing character style and supply direct
 formatting such as `bold`, `size` or `highlight` on the same node.
 Adjacent runs with identical formatting can merge. The returned path
 identifies the saved run containing the inserted text.
+
+On a DOC run, `font.ascii` and `font.hAnsi` select the two Latin faces
+separately. Use a name in the document’s font table. Set `font.hint` to
+`default`, `eastAsia` or `cs` for characters shared by multiple scripts.
+The language keys `lang.latin`, `lang.ea` and `lang.cs` take Windows language
+tags such as `en-US`, `ja-JP` and `ar-SA`. Horizontal `scale` takes an integer
+percentage from 1 to 600. Set `em` to `dot`, `comma`, `circle`, `underDot`
+or `none` for East Asian emphasis marks.
+
+For a coloured wavy underline, set `underline` to `wave` and `underline.color`
+to `#0055CC`. The run border `bdr` takes values such as `single;8;336699;0`.
+For patterned shading, use `shading` with a pattern, background and foreground
+such as `pct25;FFFFFF;112233`. Changing `fill` preserves the pattern.
+
+On `/footnote[1]` or `/endnote[1]`, set `font`, `size`, `bold`, `italic`,
+`color`, `underline` or the script font and complex-script formatting keys.
+The note reference keeps its own formatting. On a table cell, set `font`,
+`size`, `bold`, `italic`, `color`, `underline`, `strike` or `highlight` to
+format the cell text.
 
 For a binary DOC, use `/body/tbl[1]/tr[1]/tc[2]` to format the second
 cell of the first row. For example, set `fill` to `#FFEEDD`, `valign` to
