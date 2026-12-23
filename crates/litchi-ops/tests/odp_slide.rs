@@ -1,0 +1,161 @@
+//! Slide settings on shared and private drawing-page styles.
+#![cfg(feature = "odp")]
+
+use litchi_odf_common::flat::{Limits, Parts};
+use litchi_ops::{File, Key, NewNode, props};
+
+const FIRST: &str = "/slide[1]";
+const SECOND: &str = "/slide[2]";
+const FLAT: &str = r##"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+ xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+ xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+ xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+ xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
+ xmlns:xlink="http://www.w3.org/1999/xlink"
+ xmlns:script="urn:oasis:names:tc:opendocument:xmlns:script:1.0"
+ xmlns:m="urn:oasis:names:tc:opendocument:xmlns:smil-compatible:1.0"
+ xmlns:p="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"
+ office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.presentation">
+ <office:automatic-styles>
+ <style:style style:name="dp" style:family="drawing-page"><style:drawing-page-properties d:fill="solid" d:fill-color="#abcdef" p:visibility="visible"/></style:style>
+ </office:automatic-styles>
+ <office:body><office:presentation>
+ <d:page d:name="One" d:style-name="dp" d:master-page-name="Default" p:presentation-page-layout-name="Layout">
+ <d:frame p:class="title"><d:text-box><text:p>Title</text:p></d:text-box></d:frame>
+ <d:g><d:rect><text:p>Body</text:p></d:rect></d:g>
+ <p:notes><d:frame p:class="notes"><d:text-box><text:p>Speak</text:p></d:text-box></d:frame></p:notes>
+ </d:page>
+ <d:page d:name="Two" d:style-name="dp" d:master-page-name="Default"/>
+ </office:presentation></office:body></office:document>"##;
+
+fn presentations(xml: &str) -> [File; 2] {
+    let limits = Limits::default();
+    let zip = Parts::split(xml.as_bytes(), &limits)
+        .unwrap()
+        .to_bytes(&limits)
+        .unwrap();
+    [zip, xml.as_bytes().to_vec()].map(|bytes| litchi_ops::open_bytes(bytes).unwrap())
+}
+
+fn check(file: &File, path: &str, key: &str, expected: &str) {
+    let value = file
+        .get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .map(|p| p.to_string());
+    assert_eq!(value.as_deref(), Some(expected), "{path} {key}");
+}
+
+fn xml(file: &File) -> String {
+    let bytes = file.to_bytes().unwrap();
+    if bytes.starts_with(b"PK") {
+        litchi_odp::Package::from_bytes(&bytes)
+            .unwrap()
+            .presentation()
+            .unwrap()
+            .content_xml()
+            .to_owned()
+    } else {
+        String::from_utf8(bytes).unwrap()
+    }
+}
+
+#[test]
+fn slide_edits_preserve_the_other_owner_and_reuse_the_copy() {
+    for file in presentations(FLAT) {
+        for (key, want) in [
+            ("title", "Title"),
+            ("text", "Title\nBody"),
+            ("layout", "Layout"),
+            ("notes", "Speak"),
+        ] {
+            check(&file, FIRST, key, want);
+        }
+        let edit = file.edit(|tx| {
+            tx.set(FIRST, props!{ Key::wire("hidden") => true, Key::wire("advanceTime") => 3250, Key::wire("advanceClick") => false, Key::wire("transition") => "fade", Key::wire("background") => "ff7733" })?;
+            Ok(())
+        }).unwrap();
+        assert!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == file.to_bytes().unwrap()
+        );
+        let edited = litchi_ops::open_bytes(edit.file().to_bytes().unwrap()).unwrap();
+        check(&edited, SECOND, "hidden", "false");
+        check(&edited, SECOND, "background", "#ABCDEF");
+        for (key, want) in [
+            ("hidden", "true"),
+            ("advanceClick", "false"),
+            ("advanceTime", "3250"),
+            ("transition", "fade"),
+            ("background", "#FF7733"),
+        ] {
+            check(&edited, FIRST, key, want);
+            let same = edited.set(FIRST, props! {Key::wire(key) => want}).unwrap();
+            assert!(
+                same.to_bytes().unwrap() == edited.to_bytes().unwrap(),
+                "{key}"
+            );
+        }
+        assert!(xml(&edited).contains(r#"m:type="fade""#));
+        let cleared = edited.set(FIRST, props!{Key::wire("background")=>"none",Key::wire("transition")=>"none",Key::wire("advanceClick")=>true}).unwrap();
+        check(&cleared, FIRST, "advanceTime", "0");
+        check(&cleared, FIRST, "background", "none");
+        check(&cleared, FIRST, "transition", "none");
+        assert_eq!(
+            xml(&cleared)
+                .matches("style:drawing-page-properties")
+                .count(),
+            2
+        );
+        let added = cleared
+            .add("/", NewNode::wire("slide").prop(Key::wire("hidden"), false))
+            .unwrap();
+        assert_eq!(added.file.query("slide").unwrap().count(), 3);
+    }
+}
+
+#[test]
+fn slide_timing_uses_both_keys_and_independent_slides_commit_together() {
+    for file in presentations(FLAT) {
+        for props in [
+            props! {Key::wire("advanceClick")=>true, Key::wire("advanceTime")=>300},
+            props! {Key::wire("advanceTime")=>300, Key::wire("advanceClick")=>true},
+            props! {Key::wire("hidden")=>true, Key::wire("HIDDEN")=>false},
+        ] {
+            assert!(file.set(FIRST, props).is_err());
+        }
+        let batch = file
+            .edit(|tx| {
+                tx.set(
+                    FIRST,
+                    props! {Key::wire("advanceClick")=>false,Key::wire("advanceTime")=>1234},
+                )?;
+                tx.set(
+                    SECOND,
+                    props! {Key::wire("advanceTime")=>4321,Key::wire("advanceClick")=>false},
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(batch.diagnostics().commits(), 1);
+        check(batch.file(), FIRST, "advanceTime", "1234");
+        check(batch.file(), SECOND, "advanceTime", "4321");
+        let changed = batch
+            .file()
+            .edit(|tx| {
+                tx.set(SECOND, props! {Key::wire("advanceClick")=>true})?;
+                tx.set(SECOND, props! {Key::wire("advanceTime")=>4321})?;
+                Ok(())
+            })
+            .unwrap();
+        check(changed.file(), SECOND, "advanceTime", "4321");
+    }
+}

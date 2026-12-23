@@ -17,6 +17,7 @@ mod nav;
 mod node;
 mod parts;
 mod registry;
+mod slide;
 mod spec;
 mod table;
 mod text;

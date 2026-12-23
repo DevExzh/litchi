@@ -1,7 +1,5 @@
 //! Admit and coerce properties against the target's original styles.
-use super::super::registry::{
-    FRAME_WRITE_TABLE, GROUP_WRITE_TABLE, NOTES_WRITE_TABLE, SLIDE_WRITE_TABLE, Setter,
-};
+use super::super::registry::{FRAME_WRITE_TABLE, GROUP_WRITE_TABLE, NOTES_WRITE_TABLE, Setter};
 use super::{Kind, Node, Values, bound, rgb, unsupported_target};
 use crate::{
     Code, Error, Result,
@@ -42,9 +40,9 @@ pub(super) fn admit(
         let key = key.as_str();
         let property_entry;
         let (index, entry) = match kind {
-            Kind::Slide => SLIDE_WRITE_TABLE.resolve(key),
             Kind::Picture | Kind::Chart | Kind::Ole | Kind::Media => FRAME_WRITE_TABLE.resolve(key),
-            Kind::Shape
+            Kind::Slide
+            | Kind::Shape
             | Kind::Placeholder
             | Kind::Paragraph
             | Kind::Run
@@ -201,6 +199,11 @@ pub(super) fn admit(
                         )?;
                         values.text = Some(text.to_owned());
                     },
+                    Setter::Page(setting) => super::super::slide::stage(
+                        &mut values.page,
+                        setting,
+                        value.expect("page value"),
+                    )?,
                     Setter::Name => {
                         let Some(Scalar::Text(name)) = value else {
                             unreachable!("ODP name coercion returned a non-text scalar");
@@ -254,7 +257,7 @@ pub(super) fn admit(
             })
             .map_err(|error| error.with_format(FileFormat::Odp))?;
     }
-    if seen == 0 && (target.is_some() || kind != Kind::Paragraph) {
+    if seen == 0 && (target.is_some() || !matches!(kind, Kind::Paragraph | Kind::Slide)) {
         return Err(Error::new(
             Code::InvalidArgument,
             "the ODP write has no writable property",

@@ -374,6 +374,8 @@ pub(super) fn root_prefixes(element: &BytesStart<'_>) -> Result<Prefixes> {
             &mut prefixes.svg
         } else if value == PRESENTATION_NS {
             &mut prefixes.presentation
+        } else if value == b"urn:oasis:names:tc:opendocument:xmlns:smil-compatible:1.0" {
+            &mut prefixes.smil
         } else if value == STYLE_NS {
             &mut prefixes.style
         } else if value == b"urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" {

@@ -1,6 +1,8 @@
 //! Scene changes and their checked byte-splice plans.
 
 mod formatting;
+mod page;
+pub use page::PageSettings;
 mod table;
 use formatting::{Formats, fresh_style_name};
 
@@ -256,6 +258,13 @@ pub enum Change {
     SetShow {
         /// Presentation attributes and their XML lexical values.
         properties: Vec<(super::ShowAttribute, String)>,
+    },
+    /// Override the direct drawing-page settings of a slide.
+    SetPageSettings {
+        /// Zero-based page position.
+        page: usize,
+        /// Requested settings.
+        settings: PageSettings,
     },
     /// Rename a page.
     SetPageName {
@@ -721,7 +730,9 @@ impl<'a> Planner<'a> {
             Change::InsertTextBox { page, text_box } => {
                 self.insert_text_box(*page, text_box, None, None, None)
             },
-            Change::InsertStyledTextBox { .. } | Change::SetGraphicProperties { .. } => {
+            Change::SetPageSettings { .. }
+            | Change::InsertStyledTextBox { .. }
+            | Change::SetGraphicProperties { .. } => {
                 self.drawings.push(change);
                 Ok(())
             },

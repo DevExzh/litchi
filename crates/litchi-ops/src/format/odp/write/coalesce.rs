@@ -53,7 +53,9 @@ impl Footprint {
             } => Self::Attribute(object.clone(), *attribute),
             Change::SetGraphicProperties { object, .. } => Self::Graphic(object.clone()),
             Change::SetTableProperties { target, .. } => Self::Table(target.clone()),
-            Change::SetPageName { page, .. } => Self::PageName(*page),
+            Change::SetPageSettings { page, .. } | Change::SetPageName { page, .. } => {
+                Self::PageName(*page)
+            },
             Change::SetTextProperties {
                 story, paragraph, ..
             } => Self::Format(story.clone(), *paragraph),

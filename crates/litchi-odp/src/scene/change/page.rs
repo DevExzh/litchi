@@ -1,0 +1,247 @@
+//! Direct drawing-page overrides. A shared style is copied before editing it.
+use super::{Change, Planner, Result, invalid};
+use crate::scene::{AutomaticStyle, AutomaticStyles, Page, Scene, parts::property_value};
+use litchi_core::RGBColor;
+use litchi_odf_common::{datatype::Duration, value::parse_color};
+
+const FAMILY: &str = "drawing-page";
+const PROPS: &str = "drawing-page-properties";
+
+/// Direct settings on a slide. Omitted fields leave the corresponding property untouched.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PageSettings {
+    /// Whether the slide is hidden during a show.
+    pub hidden: Option<bool>,
+    /// A solid fill, or an explicit request to inherit the master background.
+    pub background: Option<Option<RGBColor>>,
+    /// Transition preset, including `none` for no effect.
+    pub transition: Option<String>,
+    /// Delay in milliseconds before automatic advance.
+    pub advance_time: Option<u32>,
+    /// Advance manually instead of after a delay.
+    pub advance_click: Option<bool>,
+}
+
+// PresentationML preset, SMIL type, SMIL subtype.
+static EFFECTS: &[(&str, &str, &str)] = &[
+    ("none", "", ""),
+    ("fade", "fade", "crossfade"),
+    ("wipe", "barWipe", "leftToRight"),
+    ("push", "pushWipe", "fromLeft"),
+    ("cover", "slideWipe", "fromLeft"),
+    ("dissolve", "dissolve", "default"),
+];
+
+impl Scene {
+    /// The direct settings of a page, without resolving its master.
+    #[must_use]
+    pub fn page_settings(&self, xml: &str, styles: &AutomaticStyles, page: &Page) -> PageSettings {
+        let tag = page
+            .style_name()
+            .and_then(|name| styles.get(FAMILY, name))
+            .and_then(|style| self.properties_tag(xml, style.start_tag.end..style.range.end, PROPS))
+            .and_then(|range| xml.get(range))
+            .unwrap_or_default();
+        let p = &self.prefixes;
+        let get = |prefix: &Option<String>, local| property_value(tag, prefix.as_deref()?, local);
+        let presentation = |key| get(&p.presentation, key);
+        let auto = presentation("transition-type").as_deref() == Some("automatic");
+        let effect = get(&p.smil, "type");
+        let subtype = get(&p.smil, "subtype");
+        let transition = match effect.as_deref() {
+            None => match presentation("transition-style").as_deref() {
+                None | Some("none") => Some("none"),
+                Some("dissolve") => Some("dissolve"),
+                _ => None,
+            },
+            Some(kind) => EFFECTS
+                .iter()
+                .find(|(_, t, sub)| kind == *t && subtype.as_deref().is_none_or(|s| s == *sub))
+                .map(|e| e.0),
+        };
+        PageSettings {
+            hidden: Some(presentation("visibility").as_deref() == Some("hidden")),
+            background: match get(&p.draw, "fill").as_deref() {
+                None | Some("none") => Some(None),
+                Some("solid") => get(&p.draw, "fill-color")
+                    .and_then(|v| parse_color(&v).ok())
+                    .map(Some),
+                _ => None,
+            },
+            transition: transition.map(str::to_owned),
+            advance_click: Some(!auto),
+            advance_time: if auto {
+                presentation("duration").map_or(Some(0), |v| {
+                    u32::try_from(Duration::decode(&v).ok()?.as_millis()).ok()
+                })
+            } else {
+                Some(0)
+            },
+        }
+    }
+}
+
+impl Planner<'_> {
+    fn page_overrides(
+        &self,
+        new: &PageSettings,
+        old: PageSettings,
+    ) -> Result<Vec<(String, Option<String>)>> {
+        let prefixes = &self.scene.prefixes;
+        let draw = self.prefix(prefixes.draw.as_ref(), "drawing")?;
+        let mut out = Vec::new();
+        if let Some(fill) = new.background.filter(|_| new.background != old.background) {
+            out.push((format!("{draw}:fill"), fill.map(|_| "solid".into())));
+            out.push((
+                format!("{draw}:fill-color"),
+                fill.map(|rgb| rgb.to_hex_string()),
+            ));
+        }
+        let mut set = |key: &str, value| -> Result<()> {
+            let p = self.prefix(prefixes.presentation.as_ref(), "presentation")?;
+            out.push((format!("{p}:{key}"), value));
+            Ok(())
+        };
+        if let Some(hidden) = new.hidden.filter(|_| new.hidden != old.hidden) {
+            set(
+                "visibility",
+                Some(if hidden { "hidden" } else { "visible" }.into()),
+            )?;
+        }
+        // ODF has one advance mode. Compare both inputs to the same snapshot
+        // before deciding whether a change of mode needs a new duration.
+        let time = new.advance_time;
+        if new.advance_click == Some(true) && time.is_some_and(|ms| ms > 0) {
+            return Err(invalid("a timed ODP slide cannot also use manual advance"));
+        }
+        if time.is_some() && time != old.advance_time
+            || new.advance_click.is_some() && new.advance_click != old.advance_click
+        {
+            let manual = new.advance_click.unwrap_or(time == Some(0));
+            set(
+                "transition-type",
+                Some(if manual { "manual" } else { "automatic" }.into()),
+            )?;
+            let ms = time.unwrap_or_default();
+            set(
+                "duration",
+                (!manual).then(|| format!("PT{}.{:03}S", ms / 1000, ms % 1000)),
+            )?;
+        }
+        if let Some(name) = &new.transition
+            && new.transition != old.transition
+        {
+            let &(_, kind, subtype) = EFFECTS
+                .iter()
+                .find(|e| name.eq_ignore_ascii_case(e.0))
+                .ok_or_else(|| invalid("unsupported ODP transition"))?;
+            set("transition-style", None)?;
+            if !kind.is_empty() || prefixes.smil.is_some() {
+                let smil = self.prefix(prefixes.smil.as_ref(), "smil")?;
+                for (key, value) in [
+                    ("type", kind),
+                    ("subtype", subtype),
+                    ("direction", ""),
+                    ("fadeColor", ""),
+                ] {
+                    out.push((
+                        format!("{smil}:{key}"),
+                        (!value.is_empty()).then(|| value.to_owned()),
+                    ));
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+type Edit<'a> = (
+    &'a Page,
+    Option<&'a AutomaticStyle>,
+    Vec<(String, Option<String>)>,
+);
+
+#[derive(Default)]
+pub(super) struct Pages<'a> {
+    edits: Vec<Edit<'a>>,
+    owners: std::collections::BTreeMap<&'a str, usize>,
+}
+
+impl<'a> Pages<'a> {
+    pub(super) fn plan(planner: &Planner<'a>, styles: &'a AutomaticStyles) -> Result<Self> {
+        let mut pages = Self::default();
+        for change in &planner.drawings {
+            if let Change::SetPageSettings { page, settings } = change {
+                let page = planner.page(*page)?;
+                let old = planner.scene.page_settings(planner.xml, styles, page);
+                let changes = planner.page_overrides(settings, old)?;
+                if changes.is_empty() {
+                    continue;
+                }
+                let base = page.style_name().and_then(|n| styles.get(FAMILY, n));
+                if let Some(base) = base {
+                    pages.owners.entry(base.name()).or_default();
+                }
+                pages.edits.push((page, base, changes));
+            }
+        }
+        Ok(pages)
+    }
+
+    pub(super) fn reference(&mut self, name: &str) {
+        if let Some(count) = self.owners.get_mut(name) {
+            *count += 1;
+        }
+    }
+
+    pub(super) fn apply(
+        self,
+        planner: &mut Planner<'_>,
+        styles: &AutomaticStyles,
+        definitions: &mut String,
+        used: &[usize],
+    ) -> Result<()> {
+        if self.edits.is_empty() {
+            return Ok(());
+        }
+        let mut owners = self.owners;
+        let style = planner.prefix(planner.scene.prefixes.style.as_ref(), "style")?;
+        let draw = planner.prefix(planner.scene.prefixes.draw.as_ref(), "drawing")?;
+        // Reserve identifiers once, even for a batch of distinct slide colours.
+        let mut taken = used.to_vec();
+        taken.extend(
+            styles
+                .as_slice()
+                .iter()
+                .filter_map(|s| s.name().strip_prefix('G')?.parse::<usize>().ok()),
+        );
+        taken.sort_unstable();
+        let mut next = styles.as_slice().len() + 1;
+        for (page, base, changes) in self.edits {
+            if let Some(base) = base
+                && let Some(count) = owners.get_mut(base.name())
+            {
+                if *count == 1 {
+                    planner.edit_properties(base, style, PROPS, changes)?;
+                    continue;
+                }
+                *count = count.saturating_sub(1);
+            }
+            while taken.binary_search(&next).is_ok() {
+                next += 1;
+            }
+            let name = format!("G{next}");
+            next += 1;
+            definitions.push_str(&planner.derive_style(
+                base,
+                FAMILY,
+                page.style_name(),
+                &name,
+                &changes,
+                style,
+            )?);
+            planner.tag(&page.start_tag, format!("{draw}:style-name"), Some(name));
+        }
+        Ok(())
+    }
+}

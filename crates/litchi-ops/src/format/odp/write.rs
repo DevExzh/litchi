@@ -83,6 +83,7 @@ pub(crate) struct Plan {
 struct Values {
     text: Option<String>,
     name: Option<String>,
+    page: litchi_odp::scene::PageSettings,
     geometry: [Option<String>; 4],
     /// Character formatting (paragraphs and runs).
     format: TextPropertyUpdate,
@@ -460,6 +461,12 @@ fn plan_node(
     }
     match node.item() {
         Item::Slide(page) => {
+            if values.page != Default::default() {
+                plan.changes.push(Change::SetPageSettings {
+                    page: *page,
+                    settings: values.page,
+                });
+            }
             if let Some(name) = values.name {
                 plan.changes.push(Change::SetPageName { page: *page, name });
             }
@@ -702,6 +709,7 @@ fn commit_scene(
                 matches!(
                     c,
                     Change::InsertStyledTextBox { .. }
+                        | Change::SetPageSettings { .. }
                         | Change::SetGraphicProperties { .. }
                         | Change::SetTableProperties { .. }
                 )
@@ -786,26 +794,19 @@ pub(crate) fn add_with_limits(
     let scene = file.scene()?;
     match (parent.item(), kind.as_str()) {
         (Item::Presentation, "slide") => {
-            let mut new_page = NewPage::default();
-            for (key, value) in node.props().iter() {
-                match key.as_str().to_ascii_lowercase().as_str() {
-                    "name" => new_page.name = Some(text_value(value, "name")?),
-                    _ => return Err(add_property(key.as_str(), "a new ODP slide accepts `name` only")),
-                }
-            }
+            let values = admit(None, Kind::Slide, node.props(), limits)?;
+            let mut new_page = NewPage { name: values.name, ..Default::default() };
             if scene.pages().is_empty() {
                 new_page.master = file.masters()?.first().map(|master| master.name.clone());
             }
             let count = scene.pages().len();
             let index = insertion_index(file, count, node.placement(), Kind::Slide)?;
-            let commit = commit_changes(
-                file,
-                &[Change::InsertPage {
-                    index,
-                    page: new_page,
-                }],
-                limits,
-            )?;
+            let insert = [Change::InsertPage { index, page: new_page }];
+            let commit = if values.page == Default::default() {
+                commit_changes(file, &insert, limits)?
+            } else {
+                commit_scene(file, &insert, &[Change::SetPageSettings {page:index, settings:values.page}], limits)?
+            };
             let path = crate::path::Path::from_steps([crate::path::Step::new("slide")
                 .with(crate::path::Predicate::Index(Position::new(index)))]);
             Ok((commit, path))

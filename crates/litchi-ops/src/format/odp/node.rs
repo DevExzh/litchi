@@ -276,6 +276,10 @@ impl<'f> Node<'f> {
     /// The node's text member.
     pub(crate) fn text_member(&self) -> Result<Option<Cow<'f, str>>> {
         Ok(match &self.item {
+            Item::Slide(page) => self
+                .scene
+                .page(*page)
+                .map(|p| Cow::Owned(super::slide::text(p))),
             Item::Object(_, Kind::Shape) => self.object().map(|object| Cow::Owned(object.text())),
             Item::Object(_, Kind::Table) => self.object().and_then(Object::table).map(|table| {
                 let mut text = String::new();
@@ -556,6 +560,7 @@ enum PropValues<'a> {
     },
     Slide {
         page: &'a litchi_odp::scene::Page,
+        file: &'a Odp,
         number: usize,
     },
     /// An object, with its text story for the shared character
@@ -616,6 +621,7 @@ impl<'a> Props<'a> {
             Item::Slide(page) => match scene.page(*page) {
                 Some(slide) => PropValues::Slide {
                     page: slide,
+                    file: node.file,
                     number: page + 1,
                 },
                 None => PropValues::None,
@@ -783,13 +789,15 @@ impl<'a> Props<'a> {
                     }
                 },
             },
-            PropValues::Slide { page, number } => match key {
+            PropValues::Slide { page, number, file } => match key {
                 "name" => text(page.name()),
                 "slideNumber" => Some(count(*number)),
                 "title" => owned(page.title()),
                 "layout" => text(page.layout()),
                 "master" => text(page.master_page()),
-                _ => None,
+                "text" => owned(Some(super::slide::text(page))),
+                "notes" => owned(page.notes()?.text()),
+                _ => super::slide::read(file, page, index),
             },
             PropValues::Object(object, _, file, graphic)
                 if matches!(self.kind, Kind::Shape | Kind::Placeholder)
