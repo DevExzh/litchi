@@ -20,6 +20,8 @@
 //! Tokens: [Ref(A1), Ref(B1), Int(2), Mul, Add]
 //! ```
 
+mod numbers;
+
 use super::super::Error;
 use super::string_limits::{FORMULA_STRING_UNITS, checked_utf16_len, u8_len};
 
@@ -476,6 +478,7 @@ impl FormulaTokenizer {
         }
 
         let mut operators = Vec::new();
+        let mut numbers = numbers::Numbers::default();
         let mut i = 0;
         let mut expect_operand = true;
         let chars: Vec<char> = formula.chars().collect();
@@ -515,19 +518,7 @@ impl FormulaTokenizer {
                     i += 1;
                 }
                 let num_str: String = chars[start..i].iter().collect();
-                // Only small whole numbers fit PtgInt. Larger ones use
-                // the same PtgNum encoding as decimal literals.
-                if let Ok(num) = num_str.parse::<u16>() {
-                    output.push(Ptg::Int(num));
-                } else {
-                    let num = num_str.parse::<f64>().map_err(|_error| {
-                        Error::InvalidData(format!("Invalid number: {num_str}"))
-                    })?;
-                    if !num.is_finite() && !num_str.contains('.') {
-                        return Err(Error::InvalidFormula("Number is out of range".into()));
-                    }
-                    output.push(Ptg::Num(num));
-                }
+                output.push(numbers.token(&num_str)?);
                 expect_operand = false;
                 continue;
             }
@@ -622,6 +613,7 @@ impl FormulaTokenizer {
 
             match op_str.as_str() {
                 "(" => {
+                    numbers.open_group();
                     operators.push(("(", 0, 0));
                     expect_operand = true;
                 },
@@ -647,6 +639,8 @@ impl FormulaTokenizer {
                         output.push(Ptg::Func(func_idx, argc));
                     } else if expect_operand {
                         return Err(Error::InvalidFormula("Empty parentheses".into()));
+                    } else if numbers.close_group() {
+                        output.push(Ptg::Paren);
                     }
                     expect_operand = false;
                 },
