@@ -1,7 +1,7 @@
 //! How much audited XML an appended node or formatting change authors.
 
 use super::xml::{Ns, Prefixes};
-use super::{Body, ParagraphPropertyUpdate, TextPropertyUpdate};
+use super::{Body, NewNode, ParagraphPropertyUpdate, TextPropertyUpdate};
 
 /// The charge for one element or attribute besides its value, with prefixes
 /// of ordinary length. No generated name is longer. The charge exceeds the
@@ -29,6 +29,41 @@ pub fn authored_size(
     paragraph: &ParagraphPropertyUpdate,
 ) -> usize {
     size(body.prefixes(), text, character, paragraph)
+}
+
+impl NewNode {
+    /// Audited markup for a paragraph or run that can share an append transaction.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn append_size(&self, body: Body<'_>) -> Option<usize> {
+        let p = body.prefixes();
+        let (text, style, properties) = match self {
+            Self::Span { text, properties } => {
+                return Some(size(p, text, properties, &Default::default()));
+            },
+            Self::Paragraph { text, style } => (text, style, None),
+            Self::FormattedParagraph {
+                text,
+                style,
+                properties,
+            } => (text, style, Some(properties)),
+            _ => return None,
+        };
+        let mut bytes = match properties {
+            Some(pair) => size(p, text, &pair.0, &pair.1),
+            None => size(p, text, &Default::default(), &Default::default()),
+        };
+        if let Some(name) = style {
+            bytes = bytes.saturating_add(size(p, name, &Default::default(), &Default::default()));
+            // Deriving from an automatic style also copies its markup.
+            if properties.is_some()
+                && let Some(base) = body.automatic_style(name)
+            {
+                bytes = bytes.saturating_add(base.xml().len());
+            }
+        }
+        Some(bytes)
+    }
 }
 
 fn size(

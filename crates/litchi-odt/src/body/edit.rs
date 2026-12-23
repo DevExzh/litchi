@@ -13,6 +13,7 @@
 
 mod cell;
 pub(super) mod named;
+mod paragraph;
 pub(super) mod ruby;
 pub(super) mod table;
 
@@ -78,6 +79,15 @@ pub enum NewNode {
         text: String,
         /// An existing paragraph style.
         style: Option<String>,
+    },
+    /// A paragraph with direct formatting layered over an optional style.
+    FormattedParagraph {
+        /// The paragraph text.
+        text: String,
+        /// An existing paragraph style.
+        style: Option<String>,
+        /// Character and paragraph formatting.
+        properties: Box<(TextPropertyUpdate, ParagraphPropertyUpdate)>,
     },
     /// A heading (`text:h`) of outline level 1–10.
     Heading {
@@ -169,7 +179,7 @@ impl NewNode {
     #[must_use]
     pub const fn kind(&self) -> Kind {
         match self {
-            Self::Paragraph { .. } => Kind::Paragraph,
+            Self::Paragraph { .. } | Self::FormattedParagraph { .. } => Kind::Paragraph,
             Self::Heading { .. } => Kind::Heading,
             Self::Span { .. } | Self::StyledSpan { .. } => Kind::Span,
             Self::Hyperlink { .. } => Kind::Hyperlink,
@@ -915,6 +925,13 @@ impl BodyEdits {
         let t = prefixes.prefix(Ns::Text);
         let mut out = String::new();
         match new {
+            NewNode::FormattedParagraph {
+                text,
+                style,
+                properties,
+            } => {
+                self.formatted_paragraph(body, &mut out, text, style.as_deref(), properties)?;
+            },
             NewNode::Paragraph { text, style } | NewNode::Heading { text, style, .. } => {
                 xml::check_text(text, "paragraph text")?;
                 let (local, level) = match new {

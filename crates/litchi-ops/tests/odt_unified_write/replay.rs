@@ -92,3 +92,67 @@ fn local_values_take_precedence_in_both_attribute_orders() {
         }
     }
 }
+
+#[test]
+fn formatted_appends_share_a_commit_and_match_single_edits() {
+    for blank in documents() {
+        let file = blank
+            .add(
+                "/styles",
+                NewNode::wire("style")
+                    .prop(Key::wire("name"), "Named")
+                    .prop(Key::wire("bold"), true),
+            )
+            .unwrap()
+            .file;
+        let mut items = vec![
+            add("paragraph", &[("text", "first"), ("style", "Named")]),
+            add(
+                "paragraph",
+                &[
+                    ("text", "second"),
+                    ("style", "Named"),
+                    ("italic", "true"),
+                    ("align", "center"),
+                ],
+            ),
+            add("paragraph", &[("text", "third"), ("color", "#112233")]),
+            add("paragraph", &[("color", "#112233")]),
+        ];
+        let mut single = file.clone();
+        for item in &items {
+            single = single
+                .batch(std::slice::from_ref(item), BatchMode::BestEffort)
+                .unwrap()
+                .file()
+                .clone();
+        }
+        let batch = file.batch(&items, BatchMode::Atomic).unwrap();
+        assert_eq!(batch.diagnostics().commits(), 1);
+        assert_eq!(
+            prop(batch.file(), "/body/p[2]", "bold").as_deref(),
+            Some("true")
+        );
+        assert_eq!(batch.file().to_bytes().unwrap(), single.to_bytes().unwrap());
+        let original = file.to_bytes().unwrap();
+        assert_eq!(
+            batch
+                .patch()
+                .inverse()
+                .apply(batch.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            original
+        );
+        let bad = add("paragraph", &[("color", "wrong")]);
+        let error = file
+            .batch(std::slice::from_ref(&bad), BatchMode::Atomic)
+            .unwrap_err();
+        items.push(bad);
+        let grouped = file.batch(&items, BatchMode::Atomic).unwrap_err();
+        assert_eq!(grouped.code(), error.code());
+        assert_eq!(grouped.item(), Some(4));
+        assert_eq!(file.to_bytes().unwrap(), original);
+    }
+}
