@@ -8,6 +8,7 @@ use super::{
     Assignment, Format, Nav, Node, PathArg, Props, Result, SemanticLimits, WriteCommit,
     run::unsupported,
 };
+use crate::{Code, Error};
 use litchi_doc::body_text::{CharacterValue as V, ScriptFont, Story};
 
 fn runs<'a>(node: &'a Node<'_>, key: &str) -> Result<impl Iterator<Item = &'a litchi_doc::Run>> {
@@ -124,8 +125,15 @@ pub(in crate::format::doc) fn set(
             if !f.matches_saved(doc.reader()?, r)? {
                 let v = native(f)
                     .ok_or_else(|| unsupported(key, "unsupported DOC character property"))?;
-                edit.stage_story_character(story, r, v)
-                    .map_err(|e| unsupported(key, &e.to_string()))?;
+                edit.stage_story_character(story, r, v).map_err(|e| {
+                    let error = Error::from(e);
+                    match error.code() {
+                        Code::UnsupportedCapability | Code::NotFound | Code::DocumentProtected => {
+                            unsupported(key, error.message())
+                        },
+                        _ => error.with_property_wire(*key),
+                    }
+                })?;
             }
         }
     }

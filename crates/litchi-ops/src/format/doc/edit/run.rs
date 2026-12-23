@@ -453,6 +453,18 @@ fn unsupported_color() -> Error {
     .with_format(FileFormat::Doc)
 }
 
+#[cold]
+pub(super) fn refused(props: &crate::Props<'_>, key: &str, message: &str) -> Error {
+    let name = props
+        .iter()
+        .find(|(k, _)| {
+            k.eq_ignore_ascii_case(key) || key == "vanish" && k.eq_ignore_ascii_case("hidden")
+        })
+        .map_or(key, |(k, _)| k.as_str());
+    unsupported(name, message)
+}
+
+#[cold]
 pub(super) fn unsupported(name: &str, message: &str) -> Error {
     Error::new(Code::UnsupportedProperty, message.to_owned())
         .with_property_wire(name)
@@ -648,13 +660,9 @@ impl Format {
             Self::Character(_) | Self::HighAnsi(_) | Self::Ascii(_) | Self::ScriptFont(..)
         ) && matches!(
             error.code(),
-            Code::UnsupportedCapability | Code::NotFound | Code::InvalidValue
+            Code::UnsupportedCapability | Code::NotFound | Code::DocumentProtected
         ) {
-            let name = props
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case(key))
-                .map_or(key, |(k, _)| k.as_str());
-            return unsupported(name, error.message());
+            return refused(props, key, error.message());
         }
         error
     }

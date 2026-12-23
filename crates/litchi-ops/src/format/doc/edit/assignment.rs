@@ -187,12 +187,9 @@ impl Assignment {
             if let Some((key, _)) = seen[i]
                 && (seen[7].is_some() || props.get(crate::Key::wire("font")).is_some())
             {
-                let name = props
-                    .iter()
-                    .find(|(k, _)| k.eq_ignore_ascii_case(key))
-                    .map_or(key, |(k, _)| k.as_str());
-                return Err(run::unsupported(
-                    name,
+                return Err(run::refused(
+                    props,
+                    key,
                     "a specific font slot overlaps the Latin font assignment",
                 ));
             }

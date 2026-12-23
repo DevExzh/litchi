@@ -972,20 +972,18 @@ impl Doc {
                                 .any(|p| p.name == name && p.access.set)
                         })
                 {
-                    return Err(Error::new(
-                        Code::UnsupportedCapability,
-                        format!("DOC `{key}` requires a run target"),
-                    )
-                    .with_property_wire(key)
-                    .with_format(FileFormat::Doc));
+                    return Err(run::refused(
+                        &props,
+                        key,
+                        &format!("DOC `{key}` requires a run target"),
+                    ));
                 }
                 if assignment.text.is_some() {
-                    return Err(Error::new(
-                        Code::UnsupportedCapability,
-                        format!("set DOC `text` and `{key}` separately"),
-                    )
-                    .with_property_wire(key)
-                    .with_format(FileFormat::Doc));
+                    return Err(run::refused(
+                        &props,
+                        key,
+                        &format!("set DOC `text` and `{key}` separately"),
+                    ));
                 }
             }
             let effects = run_key.is_some();
