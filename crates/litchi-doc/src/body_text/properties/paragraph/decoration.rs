@@ -194,8 +194,8 @@ pub(super) fn encode(
 }
 
 // [MS-DOC] 2.6.2. A later full-colour record can hide a stale Word 97
-// operand. Keep both when they agree, and keep the full record's effects
-// when only the fallback needs repair.
+// operand. Word can choose a different palette entry (including auto)
+// for the same RGB. Repair only the pattern or line geometry.
 pub(super) fn reconcile(
     direct: &mut [u8],
     records: &[crate::sprm::Sprm],
@@ -224,18 +224,26 @@ pub(super) fn reconcile(
         let dest = &mut direct[legacy.offset + 2..legacy.offset + legacy.size];
         if old == op::SPRM_P_SHD80 {
             if let Some(shade) = p.shading {
-                let expected = shading80(shade);
-                if dest != expected {
-                    dest.copy_from_slice(&expected);
+                let pattern = (shade.pattern as u8) << 2;
+                if dest[1] & !3 != pattern {
+                    dest[1] = dest[1] & 3 | pattern;
                     changed = true;
                 }
             }
-        } else if full.operand.len() == 8
-            && let Ok(expected) = border80(&full.operand)
-            && dest != expected
-        {
-            dest.copy_from_slice(&expected);
-            changed = true;
+        } else if let [_, _, _, _, width, style, flags, _] = *full.operand.as_slice() {
+            // Word uses simpler lines for outset and inset in Brc80.
+            let fallback = match style {
+                0x1a => 0x12,
+                0x1b => 0x11,
+                _ => style,
+            };
+            let spacing = dest[3] & !31 | flags & 31;
+            if dest[0] != width || ![style, fallback].contains(&dest[1]) || dest[3] != spacing {
+                dest[0] = width;
+                dest[1] = fallback;
+                dest[3] = spacing;
+                changed = true;
+            }
         }
     }
     changed
