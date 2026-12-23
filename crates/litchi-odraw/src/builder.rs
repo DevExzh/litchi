@@ -225,16 +225,16 @@ mod tests {
         builder.add_complex(Id::SegmentInfo, &borrowed[..]);
 
         match &builder.properties[1].1 {
-            BuiltValue::Complex(Cow::Owned(data)) => assert_eq!(data.as_ptr(), moved_pointer),
-            value @ (BuiltValue::Simple(_) | BuiltValue::Blip(_) | BuiltValue::Complex(_)) => {
+            BuiltValue::Complex(Cow::Owned(data), None) => assert_eq!(data.as_ptr(), moved_pointer),
+            value @ (BuiltValue::Simple(_) | BuiltValue::Blip(_) | BuiltValue::Complex(..)) => {
                 panic!("expected moved complex bytes, got {value:?}");
             },
         }
         match &builder.properties[2].1 {
-            BuiltValue::Complex(Cow::Borrowed(data)) => {
+            BuiltValue::Complex(Cow::Borrowed(data), None) => {
                 assert!(core::ptr::eq(data.as_ptr(), borrowed.as_ptr()));
             },
-            value @ (BuiltValue::Simple(_) | BuiltValue::Blip(_) | BuiltValue::Complex(_)) => {
+            value @ (BuiltValue::Simple(_) | BuiltValue::Blip(_) | BuiltValue::Complex(..)) => {
                 panic!("expected borrowed complex bytes, got {value:?}");
             },
         }
