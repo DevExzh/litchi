@@ -364,3 +364,86 @@ fn only_chart_content_warns_in_a_batch() {
         Some("Updated")
     );
 }
+
+#[test]
+fn a_shared_frame_precedes_the_later_slides_own_chart() {
+    use litchi_ppt::builder::{Chart, ChartKind};
+    let mut deck = litchi_ppt::Builder::new();
+    for names in [&["Shared"][..], &["Replace", "Local"][..]] {
+        let slide = deck.add_slide().unwrap();
+        for &name in names {
+            let mut chart = Chart::new(ChartKind::Bar);
+            chart.set_title(name);
+            chart.set_categories(["A"]);
+            chart.add_series(Some("One"), vec![1.0]).unwrap();
+            deck.add_chart(slide, 10, 20, 100, 100, chart).unwrap();
+        }
+    }
+    let mut bytes = deck.build().unwrap().to_bytes().unwrap();
+    let before = eager(&bytes);
+    let id = |slide| {
+        prop(&before, &format!("/slide[{slide}]/chart[1]"), "objectId")
+            .unwrap()
+            .parse::<u32>()
+            .unwrap()
+            .to_le_bytes()
+    };
+    let mut atom = [0, 0, 0xc1, 0x0b, 4, 0, 0, 0, 0, 0, 0, 0];
+    atom[8..].copy_from_slice(&id(2));
+    let pos = bytes.windows(atom.len()).position(|b| b == atom).unwrap();
+    bytes[pos + 8..pos + 12].copy_from_slice(&id(1));
+    let shared = eager(&bytes);
+    let inventory = litchi_ppt::Package::from_bytes(&bytes)
+        .unwrap()
+        .presentation()
+        .unwrap()
+        .charts()
+        .unwrap();
+    assert_eq!(inventory.on_slide(2).count(), 1);
+    assert_eq!(
+        prop(&shared, "/slide[2]/chart[1]", "title").as_deref(),
+        Some("Shared")
+    );
+    assert_eq!(
+        prop(&shared, "/slide[2]/chart[2]", "title").as_deref(),
+        Some("Local")
+    );
+    assert!(
+        shared
+            .set(
+                "/slide[2]/chart[1]",
+                props! { litchi_ops::Key::wire("title")=>"Other" }
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn changed_literal_title_clears_automatic_text() {
+    let file = eager(&fixture("ole/ppt/graph-freeform.ppt"));
+    let flag = |deck: &File| {
+        let package = litchi_ppt::Package::from_bytes(&deck.to_bytes().unwrap()).unwrap();
+        let book = litchi_ppt::chart::graph_book(&package.presentation().unwrap(), 4).unwrap();
+        let chart = book.charts().unwrap().next().unwrap().unwrap();
+        let text = chart
+            .records()
+            .unwrap()
+            .map(Result::unwrap)
+            .find(|r| r.kind().get() == 0x1025)
+            .unwrap();
+        text.payload()[24] & 0x10
+    };
+    let set = |title: &str| {
+        file.set(
+            "/slide[1]/chart[1]",
+            props! {litchi_ops::Key::wire("title")=>title},
+        )
+        .unwrap()
+    };
+    assert_eq!(flag(&file), 0x10);
+    assert_eq!(
+        set("Territory sales").to_bytes().unwrap(),
+        file.to_bytes().unwrap()
+    );
+    assert_eq!(flag(&set("Revised")), 0);
+}

@@ -591,11 +591,7 @@ impl Info {
         {
             return Err(refused());
         }
-        let mut references = 0;
-        for slide in presentation.slides()? {
-            references += reference_count(slide.shapes()?, self.object_id);
-        }
-        if references != 1 {
+        if !edit.has_single_frame(self.object_id)? {
             return Err(refused());
         }
         let storage = presentation
@@ -642,16 +638,4 @@ impl Info {
             encode_storage(bytes.to_vec(), compression)?,
         )
     }
-}
-
-fn reference_count(shapes: &[crate::shapes::ShapeEnum<'_>], id: u32) -> usize {
-    use crate::shapes::ShapeEnum;
-    shapes
-        .iter()
-        .map(|shape| match shape {
-            ShapeEnum::Picture(p) => usize::from(p.external_object_id() == Some(id)),
-            ShapeEnum::Group(g) => reference_count(g.children(), id),
-            _ => 0,
-        })
-        .sum()
 }
