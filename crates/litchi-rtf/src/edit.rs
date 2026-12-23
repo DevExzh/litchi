@@ -570,7 +570,10 @@ pub enum Error {
     /// A well-formed request cannot be carried through this edit route.
     Refused(Refusal),
     /// The crop or drawn extent cannot be represented on the indicated axis.
-    PictureCrop { vertical: bool, reason: &'static str },
+    PictureCrop {
+        vertical: bool,
+        reason: &'static str,
+    },
     /// The edit engine violated a checked internal invariant.
     Internal(&'static str),
     /// The finite operation bound was exceeded.
