@@ -16,7 +16,7 @@ fn invalid(message: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
 }
 
-fn payload(src: &str, maximum: usize) -> Result<(Vec<u8>, Format)> {
+fn payload(src: &str, maximum: usize) -> Result<(Vec<u8>, Format, [u32; 2])> {
     let (bytes, media) =
         crate::format::picture_source::read(src, maximum, litchi_core::FileFormat::Odp)?;
     let format =
@@ -29,17 +29,20 @@ fn payload(src: &str, maximum: usize) -> Result<(Vec<u8>, Format)> {
             "the data URI media type does not match the picture",
         ));
     }
-    let end: &[u8] = match format {
-        Format::Png => b"\0\0\0\0IEND\xaeB`\x82",
-        Format::Gif => b";",
-        Format::Jpeg => b"\xff\xd9",
-    };
-    if !bytes.ends_with(end) {
-        return Err(invalid("truncated picture"));
+    let size = litchi_imgconv::frame::dimensions(&bytes)
+        .ok_or_else(|| invalid("invalid or incomplete picture header"))?;
+    // This path retains compressed images, including large cameras and
+    // panoramas. Rendering limits belong to the bitmap decoder.
+    if u64::from(size[0]) * u64::from(size[1]) > 256 * 1024 * 1024 {
+        return Err(Error::new(
+            Code::LimitExceeded,
+            "the picture exceeds the ODP limit of 268435456 pixels",
+        ));
     }
-    litchi_imgconv::validate_bitmap(&bytes, Default::default())
-        .map_err(|_| invalid("invalid or incomplete picture"))?;
-    Ok((bytes, format))
+    if !litchi_imgconv::frame::complete(&bytes) {
+        return Err(invalid("invalid or incomplete picture"));
+    }
+    Ok((bytes, format, size))
 }
 
 // Compare payloads only for matching manifest types and uncompressed sizes.
@@ -97,7 +100,7 @@ pub(super) fn add(
     {
         return Err(super::admission::style_refusal().with_property_wire(key.as_str()));
     }
-    let (bytes, format) = payload(&src, limits.max_staged_bytes()).map_err(|error| {
+    let (bytes, format, _size) = payload(&src, limits.max_staged_bytes()).map_err(|error| {
         let key = node
             .props()
             .iter()

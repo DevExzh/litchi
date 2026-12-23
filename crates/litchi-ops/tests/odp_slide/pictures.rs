@@ -220,3 +220,42 @@ fn new_frame_binds_its_geometry_in_minimal_slides() {
         check(&moved, PATH, "x", "2cm");
     }
 }
+
+#[test]
+fn complete_images_may_have_trailers_and_large_dimensions() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let jpeg = include_bytes!("../../../../test-data/images/jpg/abstract1.jpg");
+    let png = STANDARD.decode(PNG.split_once(',').unwrap().1).unwrap();
+    let mut gif = STANDARD.decode(GIF.split_once(',').unwrap().1).unwrap();
+    // A small image on a wide logical screen.
+    gif[6..8].copy_from_slice(&9000_u16.to_le_bytes());
+    for (mime, bytes) in [("jpg", jpeg.as_slice()), ("png", &png), ("gif", &gif)] {
+        let mut with_trailer = bytes.to_vec();
+        with_trailer.extend_from_slice(b"\0metadata\n");
+        let src = format!(
+            "data:image/{mime};base64,{}",
+            STANDARD.encode(&with_trailer)
+        );
+        for file in presentations(FLAT) {
+            let result = file.add(FIRST, picture(&src)).unwrap().file;
+            let content = xml(&result);
+            if content.contains("binary-data") {
+                assert!(content.contains(&STANDARD.encode(&with_trailer)));
+            } else {
+                let output = result.to_bytes().unwrap();
+                let zip = litchi_odf_common::core::package::Package::new(&output).unwrap();
+                assert_eq!(
+                    zip.get_file(&format!("Pictures/image1.{mime}")).unwrap(),
+                    with_trailer
+                );
+            }
+        }
+    }
+    gif[6..10].fill(255);
+    let source = format!("data:image/gif;base64,{}", STANDARD.encode(gif));
+    for file in presentations(FLAT) {
+        let error = file.add(FIRST, picture(&source)).unwrap_err();
+        assert_eq!(error.code(), litchi_ops::Code::LimitExceeded);
+        assert_eq!(error.property_wire(), Some("src"));
+    }
+}
