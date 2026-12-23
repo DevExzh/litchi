@@ -99,3 +99,36 @@ fn edited_workbook_survives_source_changes() {
         verify(fs::read(&path).unwrap(), &book);
     }
 }
+
+#[test]
+fn a_mid_stream_change_fails_without_restarting_and_the_handle_can_retry() {
+    struct Truncate<'a> {
+        path: &'a std::path::Path,
+        written: usize,
+    }
+
+    impl Write for Truncate<'_> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if self.written == 0 && !bytes.is_empty() {
+                fs::write(self.path, [])?;
+            }
+            self.written += bytes.len();
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("source.xlsb");
+    let book = edited(&path);
+    let mut sink = Truncate {
+        path: &path,
+        written: 0,
+    };
+    book.write_to(&mut sink).unwrap_err();
+    assert!(sink.written > 0);
+    verify(book.to_bytes().unwrap(), &book);
+}

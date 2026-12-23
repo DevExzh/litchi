@@ -528,10 +528,10 @@ fn write_preserved<'w>(
             return Ok(PreservationWrite::Fallback(writer));
         };
         index
-    } else if let Some(source) = &provenance.positional
+    } else if let Some((source, checksums)) = provenance.positional.as_deref()
         && let Ok(Some(index)) = source.member_index()
     {
-        index::Index::Positional(source, index)
+        index::Index::Positional(source, index, checksums)
     } else {
         return Ok(PreservationWrite::Fallback(writer));
     };
@@ -1053,15 +1053,14 @@ fn write_preserved<'w>(
 
     // A positional archive only accelerates publication. Until the first
     // write, we can still use the captured parts if its version changed.
-    if !index.is_current() {
-        return Ok(PreservationWrite::Fallback(writer));
-    }
-    index.write(
+    if !index.try_write(
         &plan,
         &mut Chunked {
             inner: &mut *writer,
         },
-    )?;
+    )? {
+        return Ok(PreservationWrite::Fallback(writer));
+    }
     Ok(PreservationWrite::Written(writer))
 }
 

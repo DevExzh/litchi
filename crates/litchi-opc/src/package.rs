@@ -437,7 +437,7 @@ pub enum FontEmbedding {
 }
 
 pub(crate) struct PreservationProvenance {
-    pub(crate) positional: Option<Box<crate::SourceArtifact>>,
+    pub(crate) positional: Option<Box<(crate::SourceArtifact, soapberry_zip::CopyChecksums)>>,
     pub(crate) members: Vec<SourceMember>,
     pub(crate) parts: HashMap<PackURI, SourcePart>,
     pub(crate) content_types_xml: Arc<Vec<u8>>,

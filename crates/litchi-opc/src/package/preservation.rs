@@ -194,8 +194,9 @@ impl OpcPackage {
             if let Some(mut proof) =
                 PreservationProvenance::from_members(self, &[], entries.len(), &mut names)
             {
+                let checksums = index.copy_checksums()?;
                 self.bind_relationship_captures(&proof);
-                proof.positional = Some(Box::new(source));
+                proof.positional = Some(Box::new((source, checksums)));
                 self.preservation = Some(Arc::new(proof));
             }
         }

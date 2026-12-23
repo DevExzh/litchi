@@ -7,7 +7,11 @@ use std::io::{Cursor, Write};
 
 pub(super) enum Index<'a> {
     Owned(PreservationIndex<'a, Cursor<&'a [u8]>>),
-    Positional(&'a SourceArtifact, PreservationIndex<'a, SourceReader>),
+    Positional(
+        &'a SourceArtifact,
+        PreservationIndex<'a, SourceReader>,
+        &'a soapberry_zip::CopyChecksums,
+    ),
 }
 
 impl<'a> Index<'a> {
@@ -38,35 +42,36 @@ impl<'a> Index<'a> {
     pub(super) fn entries(&self) -> &[PreservedEntry] {
         match self {
             Self::Owned(index) => index.entries(),
-            Self::Positional(_, index) => index.entries(),
+            Self::Positional(_, index, _) => index.entries(),
         }
     }
 
     pub(super) fn archive_end_offset(&self) -> u64 {
         match self {
             Self::Owned(index) => index.archive_end_offset(),
-            Self::Positional(_, index) => index.archive_end_offset(),
+            Self::Positional(_, index, _) => index.archive_end_offset(),
         }
     }
 
-    pub(super) fn is_current(&self) -> bool {
-        match self {
-            Self::Owned(_) => true,
-            Self::Positional(source, _) => source.check_publication_source().is_ok(),
-        }
-    }
-
-    pub(super) fn write(&self, plan: &PreservationPlan, writer: &mut dyn Write) -> Result<()> {
+    /// Return false only when the source was unusable before any output.
+    pub(super) fn try_write(
+        &self,
+        plan: &PreservationPlan,
+        writer: &mut dyn Write,
+    ) -> Result<bool> {
         let result = match self {
-            Self::Owned(index) => index.write_to(plan, writer),
-            Self::Positional(source, index) => {
-                let result = index.write_to(plan, writer);
-                source.check_publication_source()?;
+            Self::Owned(index) => index.write_to(plan, writer).map(|_| true),
+            Self::Positional(source, index, checksums) => {
+                if source.check_publication_source().is_err() {
+                    return Ok(false);
+                }
+                let result = index.write_checked_to(plan, checksums, writer);
+                if !matches!(result, Ok(false)) {
+                    source.check_publication_source()?;
+                }
                 result
             },
         };
-        result
-            .map(|_| ())
-            .map_err(|error| OpcError::ZipError(error.to_string()))
+        result.map_err(|error| OpcError::ZipError(error.to_string()))
     }
 }

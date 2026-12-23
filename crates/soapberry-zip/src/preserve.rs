@@ -24,10 +24,12 @@ use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
+mod checksums;
 mod replay;
 #[cfg(test)]
 mod replay_tests;
 
+pub use checksums::CopyChecksums;
 pub use replay::{
     ReplayLimits, ReplayMeasurement, ReplayPass, ReplayProgress, ReplayPublicationError,
     ReplayResource, replay_memory_upper_bound,
@@ -1301,7 +1303,7 @@ where
     {
         // The writer is compiled once per source type rather than once per
         // source and sink pair; the sink receives the same calls in order.
-        self.write_prepared_dyn(plan, &mut sink, accounting, scheduled)?;
+        self.write_prepared_dyn(plan, &mut sink, accounting, scheduled, None)?;
         Ok(sink)
     }
 
@@ -1311,11 +1313,12 @@ where
         sink: &mut dyn Write,
         accounting: &mut ZipOperationAccounting,
         scheduled: Option<ScheduledWave<'_>>,
+        checksums: Option<&CopyChecksums>,
     ) -> Result<(), Error> {
         let mut prepared = self.prepare_with(plan, scheduled)?;
         let layout = self.validate_output_layout(&mut prepared)?;
 
-        self.emit_prepared(prepared, layout, sink, accounting)
+        self.emit_prepared(prepared, layout, sink, accounting, checksums)
             .map(|_sink| ())
     }
 
@@ -1340,7 +1343,7 @@ where
         let profile = build_output_profile(&prepared, &layout, &self.entries)
             .map_err(PreservationAdmissionError::Archive)?;
         admission(&profile.view()).map_err(PreservationAdmissionError::Admission)?;
-        self.emit_prepared(prepared, layout, sink, accounting)
+        self.emit_prepared(prepared, layout, sink, accounting, None)
             .map_err(PreservationAdmissionError::Archive)
     }
 
@@ -1350,6 +1353,7 @@ where
         layout: OutputLayout,
         mut sink: W,
         accounting: &mut ZipOperationAccounting,
+        checksums: Option<&CopyChecksums>,
     ) -> Result<W, Error>
     where
         W: Write,
@@ -1357,6 +1361,23 @@ where
         let mut copy_buffer = [0u8; COPY_CHUNK_SIZE];
         for &index in &self.local_order {
             if prepared[index].omitted {
+                continue;
+            }
+            if let (Some(checksums), PreparedLocal::Copy(range)) =
+                (checksums, &prepared[index].local)
+            {
+                let expected = checksums.local_crc(index);
+                let actual = copy_range(
+                    self.source,
+                    range,
+                    &mut sink,
+                    &mut copy_buffer,
+                    accounting,
+                    true,
+                )?;
+                if actual != expected {
+                    return Err(ErrorKind::InvalidChecksum { expected, actual }.into());
+                }
                 continue;
             }
             write_prepared_local(
@@ -3190,7 +3211,7 @@ where
 {
     match (local, generated_payload) {
         (PreparedLocal::Copy(range), None) => {
-            copy_range(source, range, sink, buffer, accounting)?;
+            copy_range(source, range, sink, buffer, accounting, false)?;
             Ok(())
         },
         (PreparedLocal::Generated(bytes), None) => {
@@ -3258,11 +3279,13 @@ fn copy_range<R, W>(
     sink: &mut W,
     buffer: &mut [u8],
     accounting: &mut ZipOperationAccounting,
-) -> Result<(), Error>
+    checksum: bool,
+) -> Result<u32, Error>
 where
     R: ReaderAt,
     W: Write,
 {
+    let mut crc = 0;
     let mut offset = range.start;
     while offset < range.end {
         let remaining = range
@@ -3273,6 +3296,9 @@ where
         let len =
             usize::try_from(remaining.min(buffer_len)).expect("copy chunk length fits in usize");
         source.read_exact_at(&mut buffer[..len], offset)?;
+        if checksum {
+            crc = crate::crc::crc32_chunk(&buffer[..len], crc);
+        }
         write_all_counted(
             sink,
             &buffer[..len],
@@ -3283,7 +3309,7 @@ where
             .checked_add(u64::try_from(len).expect("copy chunk length fits in u64"))
             .expect("preflighted copy range offset fits in u64");
     }
-    Ok(())
+    Ok(crc)
 }
 
 fn read_vec<R: ReaderAt>(source: &R, offset: u64, len: usize) -> Result<Vec<u8>, Error> {
