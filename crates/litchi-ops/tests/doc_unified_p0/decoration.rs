@@ -1,3 +1,6 @@
+#[path = "decoration/warnings.rs"]
+mod warnings;
+
 use super::{
     ParagraphFormatting,
     layout::{built, replay},

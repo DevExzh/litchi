@@ -1,9 +1,7 @@
 //! Binary Word paragraph properties in the DOCX wire vocabulary.
 
-use super::super::{marks, marks_write};
-use super::{
-    Code, Error, ParagraphValue as V, PropValue, Props, Result, boolean, color, conflict, invalid,
-};
+use super::super::{marks, marks_write, spec::PARAGRAPH_PROPS};
+use super::{Code, Error, ParagraphValue as V, PropValue, Props, Result, boolean, color, invalid};
 use crate::format::word_shading::SHADING_PATTERNS;
 use crate::node::Value;
 use litchi_doc::parts::pap::{
@@ -127,18 +125,34 @@ fn channel(s: &str, key: &'static str) -> Result<Option<(u8, u8, u8)>> {
     }
 }
 
-fn paragraph_color(value: &PropValue<'_>, key: &'static str) -> Result<Option<(u8, u8, u8)>> {
-    color(value).map(|c| c.map(Into::into)).map_err(|err| {
-        Error::new(
-            err.code(),
-            "DOC paragraph colors require opaque RGB or auto",
-        )
+#[cold]
+fn unsupported(key: &str, message: &'static str) -> Error {
+    Error::new(Code::UnsupportedProperty, message)
         .with_format(litchi_core::FileFormat::Doc)
         .with_property_wire(key)
+}
+
+fn paragraph_color(value: &PropValue<'_>, key: &'static str) -> Result<Option<(u8, u8, u8)>> {
+    shading_color(value, key).map(|c| c.map(Into::into))
+}
+
+pub(super) fn shading_color(value: &PropValue<'_>, key: &str) -> Result<Option<[u8; 3]>> {
+    color(value).map_err(|err| {
+        let reason = "DOC colors require opaque RGB or auto";
+        if err.code() == Code::UnsupportedCapability {
+            unsupported(key, reason)
+        } else {
+            Error::new(Code::InvalidValue, reason)
+                .with_format(litchi_core::FileFormat::Doc)
+                .with_property_wire(key)
+        }
     })
 }
 
 fn pattern(token: &str, key: &'static str) -> Result<ShadingPattern> {
+    if token == "nil" {
+        return Err(unsupported(key, "DOC has no distinct nil shading pattern"));
+    }
     SHADING_PATTERNS
         .iter()
         .find(|(_, s)| *s == token)
@@ -165,15 +179,17 @@ fn shade(wire: &str) -> Result<Shading> {
     })
 }
 
-pub(super) fn parse(name: &str, value: &PropValue<'_>) -> Result<Option<V>> {
-    let Some((index, spec)) = super::super::spec::PARAGRAPH_PROPS
+fn property_index(name: &str) -> Option<usize> {
+    PARAGRAPH_PROPS
         .iter()
-        .enumerate()
-        .find(|(_, p)| name.eq_ignore_ascii_case(p.name))
-    else {
+        .position(|p| name.eq_ignore_ascii_case(p.name))
+}
+
+pub(super) fn parse(name: &str, value: &PropValue<'_>) -> Result<Option<V>> {
+    let Some(index) = property_index(name) else {
         return Ok(None);
     };
-    let key = spec.name;
+    let key = PARAGRAPH_PROPS[index].name;
     let text = || value.as_text().ok_or_else(|| invalid("expected text", key));
     Ok(Some(match index {
         25..=30 | 53..=58 => V::Border(
@@ -196,7 +212,11 @@ pub(super) fn parse(name: &str, value: &PropValue<'_>) -> Result<Option<V>> {
     }))
 }
 
-pub(in crate::format::doc) fn tabs(value: &PropValue<'_>, layout: &mut Vec<V>) -> Result<()> {
+pub(in crate::format::doc) fn tabs(
+    name: &str,
+    value: &PropValue<'_>,
+    layout: &mut Vec<V>,
+) -> Result<()> {
     let bad = || {
         invalid(
             "expected up to 64 DOC tab stops in twips[:kind[:leader]]",
@@ -204,7 +224,7 @@ pub(in crate::format::doc) fn tabs(value: &PropValue<'_>, layout: &mut Vec<V>) -
         )
     };
     if layout.iter().any(|v| matches!(v, V::Tab(_))) {
-        return Err(bad());
+        return Err(unsupported(name, "conflicting DOC tab assignments"));
     }
     let start = layout.len();
     let mut add = |s: &str| {
@@ -233,7 +253,7 @@ pub(in crate::format::doc) fn tabs(value: &PropValue<'_>, layout: &mut Vec<V>) -
             ));
         }
         if kind == "bar" && leader != L::None {
-            return Err(invalid("a bar tab cannot have a leader", "tabs"));
+            return Err(unsupported(name, "a bar tab cannot have a leader"));
         }
         if layout[start..]
             .iter()
@@ -313,11 +333,7 @@ pub(in crate::format::doc) fn check_keys(props: &Props<'_>) -> Result<()> {
     }
     let mut seen = [None; 11];
     for (key, _) in props.iter() {
-        let Some((index, spec)) = super::super::spec::PARAGRAPH_PROPS
-            .iter()
-            .enumerate()
-            .find(|(_, p)| key.eq_ignore_ascii_case(p.name))
-        else {
+        let Some(index) = property_index(key.as_str()) else {
             continue;
         };
         let slots = match index {
@@ -331,8 +347,14 @@ pub(in crate::format::doc) fn check_keys(props: &Props<'_>) -> Result<()> {
             _ => continue,
         };
         for slot in slots {
-            if let Some(first) = slot.replace(spec.name) {
-                return Err(conflict(first, spec.name));
+            let name = key.as_str();
+            if let Some(first) = slot.replace(name) {
+                return Err(Error::new(
+                    Code::UnsupportedProperty,
+                    format!("conflicting DOC assignments to `{first}` and `{name}`"),
+                )
+                .with_property_wire(name)
+                .with_format(litchi_core::FileFormat::Doc));
             }
         }
     }
@@ -341,28 +363,53 @@ pub(in crate::format::doc) fn check_keys(props: &Props<'_>) -> Result<()> {
 
 // A source can already have these borders. Let the native editor test
 // equality before rejecting a change that cannot be written as Brc80.
-pub(in crate::format::doc) fn border_issue(setting: V) -> Option<&'static str> {
+pub(in crate::format::doc) fn border_issue(setting: V) -> Option<(Code, &'static str)> {
     let V::Border(_, line) = setting else {
         return None;
     };
-    if matches!(line.style, B::Inset | B::Outset) {
-        Some("inset and outset have no Word 97 border encoding")
-    } else if line.style != B::None && !(2..=96).contains(&line.width) {
-        Some("DOC border width must be 2 to 96 eighths of a point")
+    if line.style != B::None && !(2..=96).contains(&line.width) {
+        Some((
+            Code::InvalidValue,
+            "DOC border width must be 2 to 96 eighths of a point",
+        ))
+    } else if matches!(line.style, B::Inset | B::Outset) {
+        Some((
+            Code::UnsupportedProperty,
+            "inset and outset have no Word 97 border encoding",
+        ))
     } else {
         None
     }
 }
 
 #[cold]
-pub(super) fn layout_error(err: litchi_doc::package::edit::Error, props: &Props<'_>) -> Error {
+pub(in crate::format::doc) fn layout_error(
+    err: litchi_doc::package::edit::Error,
+    props: &Props<'_>,
+) -> Error {
+    use litchi_doc::body_text::{Error::Refused, Refusal};
+    if let litchi_doc::package::edit::Error::Body(Refused(
+        reason @ (Refusal::TrackedText | Refusal::ParagraphLayoutDependency),
+    )) = &err
+    {
+        for (key, _) in props.iter() {
+            if matches!(
+                property_index(key.as_str()),
+                Some(25..=30 | 32..=33 | 53..=65)
+            ) {
+                return Error::new(Code::UnsupportedProperty, reason.to_string())
+                    .with_format(litchi_core::FileFormat::Doc)
+                    .with_property_wire(key.as_str());
+            }
+        }
+    }
     let err = Error::from(err);
     if err.code() == Code::InvalidValue {
         for (key, value) in props.iter() {
             if let Ok(Some(setting)) = parse(key.as_str(), value)
-                && let Some(message) = border_issue(setting)
+                && let Some((code, message)) = border_issue(setting)
             {
-                return Error::new(Code::InvalidValue, message)
+                return Error::new(code, message)
                     .with_format(litchi_core::FileFormat::Doc)
                     .with_property_wire(key.as_str());
             }

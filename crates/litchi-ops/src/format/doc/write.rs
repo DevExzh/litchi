@@ -106,7 +106,7 @@ impl Doc {
             let mut layout = Vec::with_capacity(props.len());
             for (key, value) in props.iter() {
                 if key.eq_ignore_ascii_case("tabs") {
-                    super::edit::decoration::tabs(value, &mut layout)?;
+                    super::edit::decoration::tabs(key.as_str(), value, &mut layout)?;
                     continue;
                 }
                 let Some(setting) = super::edit::paragraph_value(key.as_str(), value)? else {
@@ -305,6 +305,7 @@ impl Run {
         plan: Plan,
         index: usize,
         spelling: Option<&str>,
+        props: &Props<'_>,
     ) -> Result<bool> {
         self.base.check_source_for_write()?;
         let prospective = self.snapshot_bytes_for(&plan)?.ok_or_else(|| {
@@ -323,7 +324,9 @@ impl Run {
             Change::Layout(values) => {
                 limit(LimitKind::Operations, values.len(), self.max_operations)?;
                 let slot = self.base.edit_position(plan.position)?;
-                self.edit.set(slot, values)?
+                self.edit
+                    .set(slot, values)
+                    .map_err(|err| super::edit::decoration::layout_error(err, props))?
             },
             Change::Text(text) => {
                 let prior = self
