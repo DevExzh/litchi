@@ -119,15 +119,30 @@ impl Xlsx {
         props: &Props<'a>,
         limits: &SemanticLimits,
     ) -> Result<Option<Props<'a>>> {
-        let Some(counts) = props.get(crate::Key::wire("fitToPage")).and_then(|value| {
-            let (w, h) = value.as_text()?.split_once('x')?;
-            Some((w.parse().ok()?, h.parse().ok()?))
-        }) else {
+        let mut fit = props
+            .iter()
+            .filter(|(key, _)| key.eq_ignore_ascii_case("fitToPage"));
+        let Some((key, value)) = fit.next() else {
             return Ok(None);
         };
         let Some(positions) = resolve_sheet_targets(self, target, limits)? else {
             return Ok(None);
         };
+        let refused = || {
+            Error::new(Code::UnsupportedProperty, "the property is read-only")
+                .with_property(key.clone().into_owned())
+                .with_format(FileFormat::Xlsx)
+        };
+        if fit.next().is_some() {
+            return Err(refused());
+        }
+        let counts = value
+            .as_text()
+            .and_then(|v| {
+                let (w, h) = v.split_once('x')?;
+                Some((w.parse().ok()?, h.parse().ok()?))
+            })
+            .ok_or_else(refused)?;
         for pos in positions {
             let handle =
                 SheetHandle::at(self, pos)?.ok_or_else(|| super::sheet_index_out_of_bounds(pos))?;
@@ -135,7 +150,7 @@ impl Xlsx {
                 .settings(self, pos, Some("fitToPage"))
                 .is_ok_and(|current| current.active_fit() == Some(counts))
             {
-                return Ok(None);
+                return Err(refused());
             }
         }
         let mut remaining = Props::new();
@@ -144,8 +159,7 @@ impl Xlsx {
                 remaining.push(key.clone(), value.clone());
             }
         }
-        // Leave repeated keys to normal read-only property admission.
-        Ok((remaining.len() + 1 == props.len()).then_some(remaining))
+        Ok(Some(remaining))
     }
 
     pub(crate) fn try_set_sheet(
@@ -158,7 +172,16 @@ impl Xlsx {
             return try_set_sheet(self, target, props, limits);
         }
         let remaining = self.without_unchanged_fit(target, props, limits)?;
-        let props = remaining.as_ref().unwrap_or(props);
+        self.set_sheet_properties(target, remaining.as_ref().unwrap_or(props), limits)
+            .map_err(|e| super::write::classify_property_error(e, super::SHEET_CAPABILITY_PROPS))
+    }
+
+    fn set_sheet_properties(
+        &self,
+        target: &TargetArg<'_>,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<Option<Commit>> {
         if props
             .iter()
             .any(|(k, _)| super::layout::TABLE.lookup(k.as_str()).is_some())
