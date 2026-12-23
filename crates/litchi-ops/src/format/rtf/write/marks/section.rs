@@ -6,11 +6,10 @@ use litchi_rtf::{
 };
 
 use super::super::update::unsupported;
-use super::{
-    Code, Commit, Error, Path, Props, Result, Rtf, SemanticLimits, boolean, integer, invalid, spec,
-    token, twips,
-};
+use super::{Code, Commit, Error, Path, Props, Result, Rtf, SemanticLimits, invalid, spec};
 use crate::format::rtf::parts::page_number_format;
+use crate::props::{CoerceScratch, safe_coerce_error};
+use crate::value::{Scalar, ValueType};
 
 static ALIASES: [(&str, usize); 6] = [
     ("dir", 17),
@@ -50,18 +49,35 @@ pub(super) fn section_values(
                 "the requested RTF section property is not writable",
             )
         })?;
-        let key = specs[i].name;
         let bad = || invalid(name.as_str(), "invalid or repeated RTF section setting");
         let repeated = seen & (1 << i) != 0;
         if repeated && !matches!(i, 15..=17 | 19..=23) {
             return Err(bad());
         }
         seen |= 1 << i;
-        let n = || integer(specs, key, value).map_err(|_| bad());
-        let count = || u16::try_from(n()?).map_err(|_| bad());
-        let setting = match i {
-            15 => {
-                let s = value.as_text().ok_or_else(bad)?;
+        // The lookup above already selected the property's wire type.
+        // Only the boolean spelling of the direction alias needs a different one.
+        let ty = if i == 17
+            && name.eq_ignore_ascii_case("bidi")
+            && !value
+                .as_text()
+                .is_some_and(|s| s.eq_ignore_ascii_case("rtl") || s.eq_ignore_ascii_case("ltr"))
+        {
+            ValueType::Bool
+        } else {
+            specs[i].ty
+        };
+        let mut scratch = CoerceScratch::new();
+        let scalar = value
+            .coerce(ty, &mut scratch)
+            .map_err(|e| {
+                safe_coerce_error(e)
+                    .with_property_wire(name.as_str().to_owned())
+                    .with_format(litchi_core::FileFormat::Rtf)
+            })?
+            .ok_or_else(bad)?;
+        let setting = match (i, scalar) {
+            (15, Scalar::Text(s)) => {
                 if !repeated && page_number_format(old.page_number_format).eq_ignore_ascii_case(s) {
                     continue;
                 }
@@ -80,8 +96,8 @@ pub(super) fn section_values(
                         .ok_or_else(bad)?,
                 )
             },
-            16 => {
-                let v = i32::try_from(n()?).map_err(|_| bad())?;
+            (16, Scalar::Int(n)) => {
+                let v = i32::try_from(n).map_err(|_| bad())?;
                 if !repeated
                     && v == old.page_number_start
                     && old.page_number_restart == Some(litchi_rtf::PageNumberRestart::Restart)
@@ -93,17 +109,11 @@ pub(super) fn section_values(
                 }
                 SectionValue::PageStart(v)
             },
-            17 => {
-                let rtl = if name.eq_ignore_ascii_case("bidi")
-                    && !value.as_text().is_some_and(|s| {
-                        s.eq_ignore_ascii_case("rtl") || s.eq_ignore_ascii_case("ltr")
-                    }) {
-                    value.with_coerced(crate::value::ValueType::Bool, |v| match v {
-                        Some(crate::value::Scalar::Bool(v)) => Ok(v),
-                        _ => Err(bad()),
-                    })?
-                } else {
-                    token(specs, key, value).map_err(|_| bad())? == "rtl"
+            (17, scalar) => {
+                let rtl = match scalar {
+                    Scalar::Bool(v) => v,
+                    Scalar::Token(token) => token == "rtl",
+                    _ => return Err(bad()),
                 };
                 let d = if rtl {
                     TextDirection::RightToLeft
@@ -115,8 +125,8 @@ pub(super) fn section_values(
                 }
                 SectionValue::Direction(d)
             },
-            19 => {
-                let r = match token(specs, key, value).map_err(|_| bad())? {
+            (19, Scalar::Token(token)) => {
+                let r = match token {
                     "restartSection" => Restart::Section,
                     "restartPage" => Restart::Page,
                     _ => Restart::Continuous,
@@ -127,8 +137,8 @@ pub(super) fn section_values(
                 }
                 SectionValue::LineRestart(r)
             },
-            20 => {
-                let v = count()?;
+            (20, Scalar::Int(n)) => {
+                let v = u16::try_from(n).map_err(|_| bad())?;
                 if v == 0 {
                     return Err(bad());
                 }
@@ -137,8 +147,8 @@ pub(super) fn section_values(
                 }
                 SectionValue::LineCount(v)
             },
-            21 => {
-                let v = i32::try_from(n()?).map_err(|_| bad())?;
+            (21, Scalar::Int(n)) => {
+                let v = i32::try_from(n).map_err(|_| bad())?;
                 if !(0..=31_680).contains(&v) {
                     return Err(bad());
                 }
@@ -147,55 +157,59 @@ pub(super) fn section_values(
                 }
                 SectionValue::LineDistance(v)
             },
-            22 => {
-                let v = count()?;
+            (22, Scalar::Int(n)) => {
+                let v = u16::try_from(n).map_err(|_| bad())?;
                 if !repeated && old.paper_source.first == Some(v) {
                     continue;
                 }
                 SectionValue::FirstTray(v)
             },
-            23 => {
-                let v = count()?;
+            (23, Scalar::Int(n)) => {
+                let v = u16::try_from(n).map_err(|_| bad())?;
                 if !repeated && old.paper_source.other == Some(v) {
                     continue;
                 }
                 SectionValue::OtherTray(v)
             },
-            0 => SectionValue::BreakType(match token(specs, key, value)? {
+            (0, Scalar::Token(token)) => SectionValue::BreakType(match token {
                 "continuous" => SectionBreakType::Continuous,
                 "nextColumn" => SectionBreakType::Column,
                 "evenPage" => SectionBreakType::EvenPage,
                 "oddPage" => SectionBreakType::OddPage,
                 _ => SectionBreakType::Page,
             }),
-            1 => SectionValue::PageWidth(twips(specs, key, value)?),
-            2 => SectionValue::PageHeight(twips(specs, key, value)?),
-            3 => SectionValue::Orientation(match token(specs, key, value)? {
+            (_, Scalar::Length(length)) => {
+                let n = length.checked_twips().ok_or_else(bad)?;
+                match i {
+                    1 => SectionValue::PageWidth(n),
+                    2 => SectionValue::PageHeight(n),
+                    4 => SectionValue::MarginTop(n),
+                    5 => SectionValue::MarginBottom(n),
+                    6 => SectionValue::MarginLeft(n),
+                    7 => SectionValue::MarginRight(n),
+                    8 => SectionValue::HeaderDistance(n),
+                    9 => SectionValue::FooterDistance(n),
+                    10 => SectionValue::MarginGutter(n),
+                    12 => SectionValue::ColumnSpacing(n),
+                    _ => return Err(bad()),
+                }
+            },
+            (3, Scalar::Token(token)) => SectionValue::Orientation(match token {
                 "landscape" => PageOrientation::Landscape,
                 _ => PageOrientation::Portrait,
             }),
-            4 => SectionValue::MarginTop(twips(specs, key, value)?),
-            5 => SectionValue::MarginBottom(twips(specs, key, value)?),
-            6 => SectionValue::MarginLeft(twips(specs, key, value)?),
-            7 => SectionValue::MarginRight(twips(specs, key, value)?),
-            8 => SectionValue::HeaderDistance(twips(specs, key, value)?),
-            9 => SectionValue::FooterDistance(twips(specs, key, value)?),
-            10 => SectionValue::MarginGutter(twips(specs, key, value)?),
-            11 => SectionValue::Columns(
-                u16::try_from(integer(specs, key, value)?)
-                    .map_err(|_error| invalid(key, "RTF section columns run from 1 to 64"))?,
+            (11, Scalar::Int(n)) => SectionValue::Columns(
+                u16::try_from(n)
+                    .map_err(|_| invalid("columns", "RTF section columns run from 1 to 64"))?,
             ),
-            12 => SectionValue::ColumnSpacing(twips(specs, key, value)?),
-            14 => SectionValue::TitlePage(boolean(specs, key, value)?),
-            18 => SectionValue::VerticalAlignment(match token(specs, key, value)? {
+            (14, Scalar::Bool(on)) => SectionValue::TitlePage(on),
+            (18, Scalar::Token(token)) => SectionValue::VerticalAlignment(match token {
                 "center" => VerticalAlignment::Center,
                 "both" => VerticalAlignment::Justify,
                 "bottom" => VerticalAlignment::Bottom,
                 _ => VerticalAlignment::Top,
             }),
-            _ => {
-                return Err(invalid(key, "the RTF section property is not writable"));
-            },
+            _ => return Err(bad()),
         };
         if repeated {
             return Err(unsupported(

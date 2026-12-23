@@ -2,6 +2,8 @@
 
 use crate::error::{Code, Error};
 
+#[cold]
+#[inline(never)]
 pub(super) fn unsupported(key: &str, message: &'static str) -> Error {
     Error::new(Code::UnsupportedProperty, message)
         .with_property_wire(key.to_owned())
