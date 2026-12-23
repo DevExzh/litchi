@@ -614,7 +614,8 @@ enum PropKind<'a> {
         layout: Option<litchi_ppt::slide_order::SlideLayout>,
         timing: Option<litchi_ppt::ParsedSlideTiming>,
         name: Option<String>,
-        background: Option<String>,
+        reader: &'a litchi_ppt::Presentation,
+        background: std::sync::OnceLock<Option<litchi_ppt::slide_order::BackgroundEdit>>,
         title: Option<String>,
         transition: Option<&'static str>,
         speed: Option<&'static str>,
@@ -672,7 +673,8 @@ impl<'a> Props<'a> {
                         .and_then(|(_, shape)| shape.text().ok()),
                     timing: selected.timing(),
                     name: selected.name(),
-                    background: visual::background(&selected, node.file.reader()?)?,
+                    reader: node.file.reader()?,
+                    background: Default::default(),
                     transition: effect.as_ref().map(|t| transition(t.transition_type)),
                     speed: effect.map(|t| match t.speed {
                         litchi_ppt::TransitionSpeed::Slow => "slow",
@@ -794,6 +796,7 @@ impl<'a> Props<'a> {
                 layout,
                 timing,
                 name,
+                reader,
                 background,
                 title,
                 transition,
@@ -803,9 +806,14 @@ impl<'a> Props<'a> {
                 match Kind::Slide.spec().props.get(index)?.name {
                     "name" => name.clone().map(|s| Value::Text(Cow::Owned(s))),
                     "title" => title.as_ref().map(|s| Value::Text(Cow::Owned(s.clone()))),
-                    "background" => background
-                        .as_deref()
-                        .map(|s| Value::Text(Cow::Owned(s.to_owned()))),
+                    key @ ("background" | "background.mode" | "background.alpha") => {
+                        super::styles::background::value(
+                            background
+                                .get_or_init(|| reader.local_background(*persist_id))
+                                .as_ref()?,
+                            key,
+                        )
+                    },
                     "transitionSpeed" => speed.map(Value::Token),
                     "notes" => notes
                         .as_ref()

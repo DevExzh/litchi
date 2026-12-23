@@ -274,7 +274,7 @@ fn background_refuses_a_shared_shape_id_or_a_second_background_owner() {
             file.set(PATH, wire_entries(&["background=#123456"][..]))
                 .unwrap_err()
                 .code(),
-            Code::UnsupportedCapability
+            Code::UnsupportedProperty
         );
         assert!(file.to_bytes().unwrap() == bytes);
     }
@@ -542,7 +542,7 @@ fn reject_background(source: &[u8], position: usize) {
             file.set(path.as_str(), wire_entries(&[prop][..]))
                 .unwrap_err()
                 .code(),
-            Code::UnsupportedCapability
+            Code::UnsupportedProperty
         );
         assert!(file.to_bytes().unwrap() == source);
     }

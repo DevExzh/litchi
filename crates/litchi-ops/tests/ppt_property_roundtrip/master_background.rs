@@ -15,3 +15,137 @@ fn solid_background_changes_only_the_selected_main_or_title_master() {
         same(&deck, path, &[&edit[0]]);
     }
 }
+
+const DECK: &str = "poi/test-data/slideshow/slide_master.ppt";
+
+#[test]
+fn page_fills_reopen_repeat_and_undo() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use litchi_ops::props::wire_entries;
+    let source = open(DECK);
+    let image = format!(
+        "image:data:image/png;base64,{}",
+        STANDARD.encode(include_bytes!(
+            "../../../../test-data/equations/x-squared.png"
+        ))
+    );
+    for path in ["/slide[1]", "/slideMaster[1]", "/slideMaster[3]"] {
+        let mut file = open(DECK);
+        for paint in [
+            "linear;123456;AACCDD;135",
+            "pattern:diagCross:#1144CC:#BBBBBB",
+            &image,
+            "FF0000@0,00FF00@25,0000FF@100,angle=45deg",
+            "#654321",
+        ] {
+            let name = format!("background={paint}");
+            let args = [name.as_str(), "background.alpha=37"];
+            let edit = file
+                .edit(|tx| tx.set(path, wire_entries(&args[..])))
+                .unwrap();
+            let after = litchi_ops::open_bytes(edit.file().to_bytes().unwrap()).unwrap();
+            let values = props(&after, path);
+            assert_eq!(
+                values["background"],
+                if paint == image { "image" } else { paint }
+            );
+            same(
+                &after,
+                path,
+                &[&format!("background={}", values["background"])],
+            );
+            assert_eq!(values["background.alpha"], "37");
+            assert_eq!(
+                props(&after, "/slideMaster[2]"),
+                props(&source, "/slideMaster[2]")
+            );
+            same(&after, path, &args);
+            same(&after, path, &[args[1], args[0]]);
+            same(&after, path, &[args[0]]);
+            assert!(
+                edit.patch()
+                    .inverse()
+                    .apply(&after)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == file.to_bytes().unwrap()
+            );
+            file = after;
+        }
+        let cleared = set(&file, path, &["background=none"]);
+        assert_eq!(props(&cleared, path)["background"], "none");
+        same(&cleared, path, &["background=clear"]);
+        if path == "/slide[1]" {
+            let bytes = cleared.to_bytes().unwrap();
+            let package = litchi_ppt::Package::from_bytes(&bytes).unwrap();
+            assert!(
+                package
+                    .presentation()
+                    .unwrap()
+                    .slide_at(0)
+                    .unwrap()
+                    .unwrap()
+                    .layout()
+                    .unwrap()
+                    .master_background
+            );
+        }
+    }
+}
+
+#[test]
+fn master_name_and_picture_placement_do_not_depend_on_key_order() {
+    let file = open(DECK);
+    let image = format!(
+        "background=image:{}/../../test-data/equations/x-squared.png",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    for path in ["/slideMaster[1]", "/slideMaster[3]"] {
+        let mut args = ["name=海 🌊", image.as_str(), "background.mode=tile"];
+        let a = set(&file, path, &args);
+        args.reverse();
+        let b = set(&file, path, &args);
+        assert!(a.to_bytes().unwrap() == b.to_bytes().unwrap());
+        let values = props(&a, path);
+        assert_eq!(values["name"], "海 🌊");
+        assert_eq!(values["background.mode"], "tile");
+        same(&a, path, &args);
+        let stretched = set(&a, path, &["background.mode=stretch"]);
+        assert_eq!(props(&stretched, path)["background.mode"], "stretch");
+    }
+}
+
+#[test]
+fn invalid_and_unsupported_background_keys_are_distinct() {
+    use litchi_ops::{Code, props::wire_entries};
+    let file = open(DECK);
+    for (field, code) in [
+        ("BackGround=garbage", Code::InvalidValue),
+        ("BackGround.alpha=101", Code::InvalidValue),
+        ("BackGround.mode=center", Code::UnsupportedProperty),
+        ("BackGround.mode=tile", Code::UnsupportedProperty),
+        ("BackGround.scale=120", Code::UnsupportedProperty),
+        ("BackGround.scale=999", Code::InvalidValue),
+    ] {
+        let err = file
+            .set("/slide[1]", wire_entries(&["name=new", field][..]))
+            .unwrap_err();
+        assert_eq!(err.code(), code, "{field}");
+        assert_eq!(err.property_wire(), Some(field.split_once('=').unwrap().0));
+    }
+    for mut pair in [
+        ["background=11223380", "background.alpha=33"],
+        ["background=#234567", "background.mode=tile"],
+        ["background=none", "background.alpha=1"],
+        ["background=123456", "BACKGROUND=999999"],
+    ] {
+        for _ in 0..2 {
+            assert!(
+                file.set("/slide[1]", wire_entries(&pair[..])).is_err(),
+                "{pair:?}"
+            );
+            pair.reverse();
+        }
+    }
+}

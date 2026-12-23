@@ -4,6 +4,9 @@
 #[path = "ppt_property_roundtrip/master_background.rs"]
 mod master_background;
 
+#[path = "ppt_property_roundtrip/tabs.rs"]
+mod tabs;
+
 #[path = "ppt_property_roundtrip/connectors.rs"]
 mod connectors;
 

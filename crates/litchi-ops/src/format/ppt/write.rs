@@ -28,7 +28,9 @@ use std::mem::size_of;
 
 use litchi_core::{FileFormat, Position};
 use litchi_ppt::Anchor;
-use litchi_ppt::slide_order::{ShapeTextReplacement, SlideAdvance, SlideTransitionVisual};
+use litchi_ppt::slide_order::{
+    BackgroundEdit, BackgroundTarget, ShapeTextReplacement, SlideAdvance, SlideTransitionVisual,
+};
 use litchi_ppt::text_edit::Target as NativeTarget;
 
 use super::node::Node;
@@ -36,6 +38,7 @@ use super::spec::{
     Kind, NOTES_WRITE_TABLE, PARAGRAPH_WRITE_TABLE, PLACEHOLDER_WRITE_TABLE, SHAPE_WRITE_TABLE,
     SLIDE_WRITE_TABLE, ShapeSetter, SlideSetter, TextSetter,
 };
+use super::styles::background;
 use super::{Nav, Ppt};
 use crate::error::{Code, Error, Result};
 use crate::path::PathArg;
@@ -143,7 +146,7 @@ impl ShapeValues {
 struct SlideValues {
     name: Option<String>,
     title: Option<String>,
-    background: Option<[u8; 3]>,
+    background: Option<Box<BackgroundEdit>>,
     layout: Option<litchi_ppt::writer::spec::SlideLayoutType>,
     master_id: Option<u32>,
     speed: Option<litchi_ppt::TransitionSpeed>,
@@ -163,9 +166,9 @@ struct ShapePlan {
     flips: [Option<bool>; 2],
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct SlidePlan {
-    background: Option<[u8; 3]>,
+    background: Option<Box<BackgroundEdit>>,
     insert_timing: bool,
     layout: Option<litchi_ppt::writer::spec::SlideLayoutType>,
     master_id: Option<u32>,
@@ -189,6 +192,7 @@ enum Plan {
         replacement: ShapeTextReplacement,
         count: usize,
     },
+    Tabs(NativeTarget, Position, Box<[litchi_ppt::TextTabStop]>),
     Ruler {
         target: NativeTarget,
         paragraph: Option<Position>,
@@ -197,7 +201,8 @@ enum Plan {
     },
     Preferences(litchi_ppt::slide_order::Preferences),
     PhotoAlbum(Option<litchi_ppt::PhotoAlbumChange>),
-    MasterBackground(u32, [u8; 3]),
+    MasterBackground(u32, Box<BackgroundEdit>),
+    MasterName(u32, String),
     Scheme([Option<[u8; 3]>; 8]),
     Dimensions(
         litchi_ppt::DocumentDimensions,
@@ -473,6 +478,14 @@ fn admit_plans(
     for plan in plans {
         let drawing = match plan {
             Plan::Shape(shape) => shape.drawing.as_slice(),
+            Plan::Slide(SlidePlan {
+                background: Some(change),
+                ..
+            })
+            | Plan::MasterBackground(_, change) => {
+                actions = actions.saturating_add(size_of::<BackgroundEdit>());
+                change.paint.as_slice()
+            },
             Plan::Element(Action::CellDrawing(_, _, _, drawing)) => drawing.as_slice(),
             _ => &[],
         };
@@ -498,6 +511,11 @@ fn admit_plans(
                 payload = payload.saturating_add(replacement.text().len());
                 None
             },
+            Plan::Tabs(_, _, tabs) => {
+                actions = actions.saturating_add(size_of_val(tabs.as_ref()));
+                None
+            },
+            Plan::MasterName(_, name) => Some(name),
             Plan::Shape(shape) => shape.text.as_ref(),
             Plan::SlideName(plan) | Plan::Title(plan) | Plan::Notes(plan) => Some(&plan.text),
             Plan::Element(Action::Comment(_, _, change)) => change.text.as_ref(),
@@ -988,7 +1006,10 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
         // The projected fill can be dormant under a master. The title
         // projection does not prove exclusive text ownership. The native
         // editors check both cases before deciding whether a set is a no-op.
-        if kind == Kind::Slide && matches!(spec.name, "title" | "background") {
+        if kind == Kind::Slide && spec.name == "title"
+            || matches!(kind, Kind::Slide | Kind::SlideMaster)
+                && spec.name.starts_with("background")
+        {
             mask |= 1 << i;
             continue;
         }
@@ -1680,7 +1701,7 @@ fn build_plans(
                 insert_timing,
                 position,
                 layout: values.layout,
-                background: values.background,
+                background: values.background.clone(),
                 master_id: values.master_id,
                 hidden: values.hidden,
                 advance,
@@ -2013,6 +2034,17 @@ fn admit_slide_props(
     let mut values = SlideValues::default();
     let mut seen_properties = 0_u128;
     for (key, value) in props.iter() {
+        if key.eq_ignore_ascii_case("background.scale") {
+            value
+                .with_coerced(crate::value::ValueType::Int, |v| match v {
+                    Some(Scalar::Int(1..=500)) => Err::<(), _>(Error::new(
+                        Code::UnsupportedProperty,
+                        "PPT has no relative tile scale",
+                    )),
+                    _ => Err(invalid_geometry("use a background scale from 1 to 500")),
+                })
+                .map_err(|e| e.with_property_wire(key.as_str()))?;
+        }
         // Inline titles retain the unknown-property contract. The command
         // channel can then skip just this assignment in warning mode, even
         // when the title matches the projection or other properties follow.
@@ -2073,17 +2105,12 @@ fn admit_slide_props(
                     values.title = Some(text.to_owned());
                     Ok(())
                 },
-                SlideSetter::Background => {
-                    let Some(Scalar::Text(name)) = value else {
-                        return Err(invalid_geometry(
-                            "expected an opaque slide background color",
-                        ));
-                    };
-                    values.background = Some(super::styles::paint(name)?.ok_or_else(|| {
-                        invalid_geometry("expected an opaque slide background color")
-                    })?);
-                    Ok(())
-                },
+                SlideSetter::Background => background::assign(
+                    values.background.get_or_insert_default(),
+                    entry.spec.name,
+                    value,
+                    limits.max_staged_bytes(),
+                ),
                 SlideSetter::DuplicateFrom => {
                     return Err(invalid_geometry("duplicateFrom requires slide insertion"));
                 },
@@ -2167,7 +2194,11 @@ fn admit_slide_props(
                     Ok(())
                 },
             })
-            .map_err(|error| error.with_format(FileFormat::Ppt))?;
+            .map_err(|error| {
+                error
+                    .with_format(FileFormat::Ppt)
+                    .with_property_wire(key.as_str())
+            })?;
     }
     Ok(values)
 }
@@ -2369,11 +2400,13 @@ fn stage_plans(
             Plan::SlideName(_)
             | Plan::Title(_)
             | Plan::Notes(_)
+            | Plan::MasterName(..)
             | Plan::MasterBackground(..)
             | Plan::Scheme(_)
             | Plan::Dimensions(..)
             | Plan::PhotoAlbum(_)
             | Plan::Preferences(_)
+            | Plan::Tabs(..)
             | Plan::Ruler { .. }
             | Plan::Element(_) => 1,
         })
@@ -2482,6 +2515,9 @@ fn stage_plans(
                         .map_err(native_edit_error)?;
                 }
             },
+            Plan::Tabs(target, index, tabs) => edit
+                .set_paragraph_tabs(target, index, &tabs)
+                .map_err(|e| presentation::named_error(native_edit_error(e), "tabs"))?,
             Plan::Ruler {
                 target,
                 paragraph,
@@ -2490,9 +2526,14 @@ fn stage_plans(
             } => edit
                 .set_text_indentation(target, paragraph, margin, indent)
                 .map_err(native_edit_error)?,
-            Plan::MasterBackground(id, rgb) => edit
-                .set_master_background(id, rgb)
-                .map_err(native_edit_error)?,
+            Plan::MasterName(id, name) => edit
+                .set_master_name(id, &name)
+                .map_err(|e| presentation::named_error(native_edit_error(e), "name"))?,
+            Plan::MasterBackground(id, change) => edit
+                .set_background(BackgroundTarget::Master(id), &change)
+                .map_err(|e| {
+                    presentation::named_error(native_edit_error(e), background::failed_key(&change))
+                })?,
             Plan::Scheme(colors) => edit.set_scheme_colors(colors).map_err(native_edit_error)?,
             Plan::PhotoAlbum(Some(change)) => {
                 edit.set_photo_album(change).map_err(native_edit_error)?
@@ -2507,9 +2548,14 @@ fn stage_plans(
                     edit.set_slide_layout(plan.position, plan.layout, plan.master_id)
                         .map_err(native_edit_error)?;
                 }
-                if let Some(rgb) = plan.background {
-                    edit.set_slide_background(plan.position, rgb)
-                        .map_err(native_edit_error)?;
+                if let Some(change) = plan.background {
+                    edit.set_background(BackgroundTarget::Slide(plan.position), &change)
+                        .map_err(|e| {
+                            presentation::named_error(
+                                native_edit_error(e),
+                                background::failed_key(&change),
+                            )
+                        })?;
                 }
                 if plan.insert_timing {
                     let advance = plan.advance.unwrap_or_else(SlideAdvance::on_click);

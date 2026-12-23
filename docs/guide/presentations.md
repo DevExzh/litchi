@@ -239,6 +239,22 @@ Set one fill at a time on a shape such as `/slide[1]/shape[3]`.
 Use `pattern=none`, `image=none` or `gradient=none` to clear that kind of fill.
 Earlier image data can remain recoverable after replacement or removal.
 
+## Backgrounds and text in binary PowerPoint files
+
+Set `background` on `/slide[1]` or `/slideMaster[1]` to an RGB color,
+`FF0000-0000FF-45`, `pattern:diagCross:336699:FFEECC`, or
+`image:photo.png`. Use `background.alpha` for opacity from 0 to 100 and
+`background.mode` for `stretch` or `tile`. Reading a picture returns
+`image`. Reapplying it keeps the picture. Reads show the local fill,
+which can be hidden by the master. Use `none` to follow the master
+again or to clear a main master. The page needs a background rectangle.
+Earlier content remains recoverable in the incremental save.
+
+Use `name` to rename main or title masters. Without an embedded theme,
+`/theme` reports the heading and body fonts shared by the main masters.
+For a paragraph alone in its text box, set `tabs=720:center,1in:right`.
+Bare numbers are twips. Tab stops share one ruler across the text box.
+
 ## Photo albums in binary PowerPoint files
 
 Set photo album preferences on `/` in a PowerPoint 97–2003 file. This

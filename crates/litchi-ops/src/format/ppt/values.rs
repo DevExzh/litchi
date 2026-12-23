@@ -34,3 +34,48 @@ pub(crate) fn decimal(value: f64, places: usize) -> String {
     }
     text
 }
+
+/// Presentation tab stops use twips for bare numbers. Alignment follows
+/// the [MS-PPT] TextTabTypeEnum order (left, center, right, decimal).
+pub(crate) fn tab_stops(value: Option<crate::value::Scalar<'_>>) -> crate::Result<Vec<(i32, u16)>> {
+    use crate::value::Length;
+    use crate::value::Scalar;
+    let invalid = || {
+        crate::Error::new(
+            crate::Code::InvalidValue,
+            "expected up to 32 distinct tab stops such as 720:center,1in:r",
+        )
+    };
+    let mut stops = Vec::new();
+    let mut push = |s: &str| -> crate::Result<()> {
+        if stops.len() == 32 {
+            return Err(invalid());
+        }
+        let (pos, align) = s.trim().split_once(':').unwrap_or((s.trim(), "start"));
+        let length = match pos.parse::<i32>() {
+            Ok(twips @ -31_680..=31_680) => Length::from_twips(twips),
+            Ok(_) => return Err(invalid()),
+            Err(_) => Length::parse(pos).map_err(|_| invalid())?,
+        };
+        let align = match align {
+            "start" | "left" | "l" => 0,
+            "center" | "ctr" => 1,
+            "right" | "end" | "r" => 2,
+            "decimal" | "dec" => 3,
+            _ => return Err(invalid()),
+        };
+        stops.push((i32::try_from(length.emu()).map_err(|_| invalid())?, align));
+        Ok(())
+    };
+    match value {
+        None => {},
+        Some(Scalar::Text(text)) => text.split(',').try_for_each(push)?,
+        Some(Scalar::List(items)) => items.iter().try_for_each(|s| push(s))?,
+        _ => return Err(invalid()),
+    }
+    stops.sort_unstable_by_key(|t| t.0);
+    if stops.windows(2).any(|w| w[0].0 == w[1].0) {
+        return Err(invalid());
+    }
+    Ok(stops)
+}
