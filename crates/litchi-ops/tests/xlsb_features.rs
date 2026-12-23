@@ -8,6 +8,8 @@ use litchi_core::FileFormat;
 use litchi_ops::transaction::SemanticLimits;
 use litchi_ops::{Code, EditOptions, File, NewNode, OpenOptions, SourceMode, props};
 
+mod sparklines;
+
 fn prop(file: &File, path: &str, key: &str) -> Option<String> {
     file.get(path)
         .unwrap()

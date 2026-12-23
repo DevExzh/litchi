@@ -216,7 +216,7 @@ one character at a time. A sheet rename rewrites print titles like any
 other defined name. Layout edits refuse shared parts and conditional or
 duplicate targets.
 
-## XLSX sparklines
+## XLSX and XLSB sparklines
 
 Add a `sparkline` under a worksheet with a destination `location` such as
 `F2` and a `dataRange` such as `B2:E2` or `'Sales Data'!B2:E2`. The source
@@ -228,8 +228,9 @@ worksheet order. Setting `location` or `dataRange` changes only that member.
 All other settings, including `type` (`line`, `column` or `winloss`), markers,
 axis options and colours, apply to its whole group. Colours accept RGB or
 a theme with an optional tint, for example `#4472C4` or `accent2+tint-25`.
-Use null to clear an individual group setting. Removing a member leaves
-the rest of its group in place.
+Use null to reset an individual group setting. XLSB stores a colour for
+every marker, so resetting a colour restores its default. Removing a
+member leaves the rest of its group in place.
 
 `dateAxis` toggles use of an existing date range. Setting it to true has
 no visible effect until the group has a date range. Litchi preserves that

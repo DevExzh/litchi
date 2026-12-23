@@ -1716,11 +1716,14 @@ fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
 fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Result<()> {
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     charts::warn_skipped(out, sheet, index);
-    #[cfg(feature = "xlsx")]
-    if sheet
-        .as_xlsx()
-        .is_some_and(|node| node.dump_omits_sparklines())
-    {
+    #[cfg(any(feature = "xlsx", feature = "xlsb"))]
+    if match sheet {
+        #[cfg(feature = "xlsx")]
+        Node::Xlsx(node) => node.dump_omits_sparklines(),
+        #[cfg(feature = "xlsb")]
+        Node::Xlsb(node) => node.dump_omits_sparklines(),
+        _ => false,
+    } {
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
             format!("dump skipped sparklines on /sheet[{index}]"),
