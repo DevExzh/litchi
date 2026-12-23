@@ -1,5 +1,5 @@
 //! Project a linked data bar once, from its classic rule. The extension
-//! shadow has no independently replayable priority.
+//! rule has no independently replayable priority.
 use super::{CfData, Data, Item, Kind, Node, SheetHandle, list, ranges};
 use crate::{Key, Props, Result};
 use litchi_xlsx::conditional_formatting::{
@@ -13,12 +13,17 @@ impl Node<'_> {
         let Item::Sheet(sheet) = self.item() else {
             return Ok((bars, false));
         };
-        if sheet.handle.is_grid()
-            && match &sheet.handle {
-                SheetHandle::Eager { sheet, .. } => sheet.has_data_bar_markup()?,
-                SheetHandle::Source { sheet } => sheet.has_data_bar_markup()?,
+        if sheet.handle.is_grid() {
+            use litchi_xlsx::workbook::worksheet::DataBarMarkup;
+            let markup = match &sheet.handle {
+                SheetHandle::Eager { sheet, .. } => sheet.data_bar_markup()?,
+                SheetHandle::Source { sheet } => sheet.data_bar_markup()?,
+            };
+            match markup {
+                DataBarMarkup::Absent => return Ok((bars, false)),
+                DataBarMarkup::Other => return Ok((bars, true)),
+                DataBarMarkup::Candidate => {},
             }
-        {
             for feature in list(self.file(), sheet, Kind::Cf)? {
                 let Data::Cf(cf) = feature.data else { continue };
                 for (index, rule) in cf.formatting.rules.iter().enumerate() {

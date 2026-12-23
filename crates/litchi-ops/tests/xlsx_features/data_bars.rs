@@ -124,3 +124,39 @@ fn batch_preserves_each_change_and_replays() {
         Some("rightToLeft")
     );
 }
+
+#[test]
+fn dump_warns_once_and_keeps_replayable_bars_on_the_same_sheet() {
+    let file = litchi_ops::open_bytes(
+        include_bytes!(
+            "../../../../test-data/microsoft-office/excel/excel-conditional-drawings.xlsx"
+        )
+        .to_vec(),
+    )
+    .unwrap();
+    let mixed = file
+        .add(
+            "/sheet[1]",
+            NewNode::wire("databar").prop(Key::wire("axisColor"), "#123456"),
+        )
+        .unwrap()
+        .file;
+    for eager in [false, true] {
+        for source in [&file, &mixed] {
+            let dump = reopen(source, eager).dump().unwrap();
+            assert_eq!(
+                dump.warnings()
+                    .iter()
+                    .filter(|w| w.message().contains("data bars"))
+                    .count(),
+                1
+            );
+        }
+        let dump = reopen(&mixed, eager).dump().unwrap();
+        let replay = workbook().batch(dump.items(), BatchMode::Atomic).unwrap();
+        assert_eq!(
+            prop(replay.file(), "/sheet[1]/cf[1]", "axisColor").as_deref(),
+            Some("#123456")
+        );
+    }
+}

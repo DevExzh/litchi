@@ -15,6 +15,8 @@ mod presentation;
 use presentation::presentation;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 mod charts;
+#[cfg(feature = "xlsx")]
+mod data_bars;
 
 use crate::vocab::ElementKind;
 use std::borrow::Cow;
@@ -1480,6 +1482,8 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
 fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> Result<()> {
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     let workbook_start = out.items.len();
+    #[cfg(feature = "xlsx")]
+    let mut bars = data_bars::Bars::default();
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
     let mut sheets = 0_usize;
@@ -1513,6 +1517,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             hidden.push((sheets, Props::new().with(crate::Key::wire("hidden"), true)));
         }
         sheet(out, &child, sheets, separate)?;
+        #[cfg(feature = "xlsx")]
+        bars.collect(&child, sheets);
         #[cfg(feature = "xls")]
         if separate {
             let path = format!("/sheet[{sheets}]");
@@ -1668,6 +1674,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             out.warnings.push(warning);
         }
         out.set("/", settings);
+        bars.emit(out);
     }
     Ok(())
 }
@@ -1742,24 +1749,6 @@ fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
 fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Result<()> {
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     charts::warn_skipped(out, sheet, index);
-    #[cfg(feature = "xlsx")]
-    if let Some(node) = sheet.as_xlsx() {
-        let (bars, mut skipped) = node.dump_data_bars().unwrap_or_else(|_| (Vec::new(), true));
-        let path = format!("/sheet[{index}]");
-        for props in bars {
-            if out.items.len() >= crate::transaction::SemanticLimits::default().max_operations() {
-                skipped = true;
-                break;
-            }
-            out.add(&path, ElementKind::ConditionalFormatting, props);
-        }
-        if skipped {
-            out.warnings.push(Error::new(
-                Code::UnsupportedElement,
-                format!("dump skipped data bars on {path}"),
-            ));
-        }
-    }
     #[cfg(feature = "xlsx")]
     if sheet
         .as_xlsx()

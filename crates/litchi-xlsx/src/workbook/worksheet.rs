@@ -75,10 +75,61 @@ fn part(sheet: &Worksheet) -> Result<&dyn Part> {
         .map_err(Into::into)
 }
 
+/// A worksheet hint for readers interested in borderless gradient data bars.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataBarMarkup {
+    /// No data-bar marker.
+    Absent,
+    /// Only classic bars or extensions with a border or solid fill.
+    Other,
+    /// A linked gradient bar may be present.
+    Candidate,
+}
+
+impl DataBarMarkup {
+    pub(crate) fn probe(xml: &[u8]) -> Self {
+        use memchr::memmem::find;
+        use quick_xml::events::Event;
+        if find(xml, b"dataBar").is_none() || find(xml, b"conditionalFormatting").is_none() {
+            return Self::Absent;
+        }
+        // Only the extension can supply the negative and axis settings.
+        // Check its opening tags without loading styles or decoding rules.
+        let Some(at) =
+            find(xml, b"conditionalFormattings").and_then(|i| memchr::memrchr(b'<', &xml[..i]))
+        else {
+            return Self::Other;
+        };
+        let mut reader = quick_xml::Reader::from_reader(&xml[at..]);
+        loop {
+            match reader.read_event() {
+                Ok(Event::Start(tag)) if tag.local_name().as_ref() == b"dataBar" => {
+                    let opaque = litchi_ooxml_common::xml::attributes::first_wins(&tag)
+                        .flatten()
+                        .any(|a| {
+                            matches!(
+                                (a.key.as_ref(), a.value.as_ref()),
+                                (b"gradient", b"0" | b"false") | (b"border", b"1" | b"true")
+                            )
+                        });
+                    if !opaque {
+                        return Self::Candidate;
+                    }
+                },
+                Ok(Event::End(tag)) if tag.local_name().as_ref() == b"conditionalFormattings" => {
+                    return Self::Other;
+                },
+                Err(_) | Ok(Event::Eof) => return Self::Candidate,
+                _ => {},
+            }
+        }
+    }
+}
+
 impl Worksheet {
-    /// Whether the worksheet might contain data bars.
-    pub fn has_data_bar_markup(&self) -> Result<bool> {
-        Ok(memchr::memmem::find(xml(self)?, b"dataBar").is_some())
+    /// Check for classic and extended data bars without loading styles.
+    pub fn data_bar_markup(&self) -> Result<DataBarMarkup> {
+        Ok(DataBarMarkup::probe(xml(self)?))
     }
 
     /// Check the drawing relationships without reading the drawing itself.

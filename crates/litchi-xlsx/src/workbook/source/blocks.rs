@@ -256,11 +256,11 @@ impl crate::workbook::source::SourceBackedWorkbook {
 }
 
 impl SourceWorksheet {
-    /// Whether the non-cell blocks might contain data bars.
-    pub fn has_data_bar_markup(&self) -> Result<bool> {
+    /// Check for classic and extended data bars without loading styles.
+    pub fn data_bar_markup(&self) -> Result<crate::workbook::worksheet::DataBarMarkup> {
         self.finish_result(
             self.blocks()
-                .map(|b| memchr::memmem::find(b.xml(), b"dataBar").is_some()),
+                .map(|b| crate::workbook::worksheet::DataBarMarkup::probe(b.xml())),
         )
     }
 
