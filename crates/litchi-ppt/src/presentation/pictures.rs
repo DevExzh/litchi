@@ -98,8 +98,25 @@ impl<'a> FillPictures<'a> {
         });
         let slot = slots.get_mut(index)?;
         if let FillSlot::Unread(block) = slot {
+            // A pattern is an 80-byte DIB with one or two 16-byte UIDs,
+            // a one-byte tag and the OfficeArt record header.
+            let mut tile = [0; 121];
             let blip = match block {
                 Block::Blip(b) => b.clone(),
+                Block::Entry(entry)
+                    if entry.win() == litchi_odraw::image::Kind::Dib
+                        && matches!(entry.size(), 105 | 121)
+                        && let Some(source) = &self.reader.inner.pictures_source
+                        && let Storage::Delay(offset) = entry.storage().ok()? =>
+                {
+                    let bytes = tile.get_mut(..entry.size() as usize)?;
+                    source.read_tile(offset.get(), bytes)?;
+                    let blip = litchi_odraw::image::Blip::parse(bytes, Default::default()).ok()?;
+                    if blip.kind() != entry.kind().ok()? {
+                        return None;
+                    }
+                    blip
+                },
                 Block::Entry(entry) => {
                     let mut context = Context::new();
                     if let Some(stream) = self.reader.pictures_bytes().ok()? {
