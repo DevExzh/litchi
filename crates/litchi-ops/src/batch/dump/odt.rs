@@ -146,11 +146,11 @@ fn layout_only(item: &BatchItem<'_>) -> bool {
         })
 }
 
-/// A cell starts with a blank paragraph. A single plain run can share
-/// the assignment which already formats that paragraph.
-pub(super) fn cell(out: &mut Out, first: usize) {
+/// A single plain run can share the paragraph add or the assignment
+/// which already formats a cell's first paragraph.
+pub(super) fn pack_text(out: &mut Out, first: usize, existing: bool) {
     if let [set, run] = &mut out.items[first..]
-        && layout_only(set)
+        && (!existing || layout_only(set))
         && run.kind.as_deref() == Some(ElementKind::Run.as_str())
         && let Some(props) = &run.props
         && props.len() == 1

@@ -140,3 +140,21 @@ fn adjacent_lists_restart_only_at_the_new_list() {
         );
     }
 }
+
+#[test]
+fn list_level_seed_applies_to_just_the_first_item() {
+    let styles = NUMBERS.replace("text:level=", r#"text:start-value="5" text:level="#);
+    let src = document(
+        &styles,
+        r#"<text:list text:style-name="N"><text:list-item><text:p>A</text:p></text:list-item><text:list-item><text:p>B</text:p></text:list-item></text:list>"#,
+    );
+    let dump = src.dump().unwrap();
+    assert_eq!(dump.items().len(), 3);
+    let blank = litchi_ops::create(FileFormat::Odt).unwrap();
+    let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(
+        prop(replay.file(), "/body/p[1]", "start").as_deref(),
+        Some("5")
+    );
+    assert_eq!(prop(replay.file(), "/body/p[2]", "start"), None);
+}

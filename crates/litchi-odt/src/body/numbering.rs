@@ -126,7 +126,26 @@ impl<'a> Node<'a> {
             ListLevelKind::Number if entry.num_format().as_deref() == Some("1") => {
                 let restart = match start {
                     Some(s) => Some(s.parse::<u16>().ok().filter(|v| *v <= 32767)?),
-                    None => None,
+                    None => {
+                        // A native level can declare its own initial value.
+                        // Only its first item starts at that value.
+                        let first = self
+                            .parent()
+                            .filter(|p| p.kind() == Kind::ListItem)
+                            .and_then(|item| {
+                                item.parent().filter(|list| {
+                                    list.children().next().is_some_and(|c| c.id() == item.id())
+                                })
+                            });
+                        match first {
+                            Some(list) if !list.continues() => match entry.start_value() {
+                                None | Some(1) => None,
+                                Some(n) if n <= 32767 => Some(n as u16),
+                                _ => return None,
+                            },
+                            _ => None,
+                        }
+                    },
                 };
                 Some(Numbering::Ordered(depth, restart))
             },
@@ -145,6 +164,15 @@ impl<'a> Node<'a> {
             n = n.parent()?;
         }
         None
+    }
+
+    fn continues(self) -> bool {
+        self.raw_attribute(Ns::Text, "continue-list").is_some()
+            || matches!(
+                self.raw_attribute(Ns::Text, "continue-numbering")
+                    .as_deref(),
+                Some("true" | "1")
+            )
     }
 
     /// An independent list following another numbered paragraph needs
@@ -178,13 +206,7 @@ impl<'a> Node<'a> {
             return None;
         }
         let prev = root.previous_block()?;
-        if root.raw_attribute(Ns::Text, "continue-list").is_some()
-            || matches!(
-                root.raw_attribute(Ns::Text, "continue-numbering")
-                    .as_deref(),
-                Some("true" | "1")
-            )
-        {
+        if root.continues() {
             return (prev.kind() != Kind::List).then_some(false);
         }
         (prev.kind() == Kind::List || prev.wrapper().is_some()).then_some(true)

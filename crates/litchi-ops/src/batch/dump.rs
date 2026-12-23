@@ -1113,9 +1113,13 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
                 table(out, &child, path, tables, doc)?;
             },
             #[cfg(feature = "odt")]
-            ElementKind::List if _lists => {
+            ElementKind::List if out.format == FileFormat::Odt => {
+                if _lists {
+                    odt::list(out, &child, doc, &mut paragraphs, 0)?;
+                } else if !native {
+                    out.skip(&child);
+                }
                 native = true;
-                odt::list(out, &child, doc, &mut paragraphs, 0)?;
             },
             // Avoid loading the section inventory or adding a replay
             // operation when the template already supplies this layout.
@@ -1157,9 +1161,13 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
     #[cfg(feature = "odt")]
     odt::group(out, first_item);
     #[cfg(feature = "odt")]
-    if native && out.items.len() > crate::transaction::SemanticLimits::default().max_operations() {
+    if _lists
+        && native
+        && out.items.len() > crate::transaction::SemanticLimits::default().max_operations()
+    {
         out.items.truncate(first_item);
         out.warnings.truncate(warnings);
+        out.omitted_odt = 0;
         return self::body(out, body, path, doc, false);
     }
     Ok(())
@@ -1434,8 +1442,14 @@ fn paragraph(
     if doc.runs {
         inlines(out, node, path, doc)?;
         #[cfg(feature = "odt")]
-        if existing && out.format == FileFormat::Odt {
-            odt::cell(out, first);
+        if out.format == FileFormat::Odt
+            && (existing
+                || node
+                    .as_odt()
+                    .and_then(|n| n.leaf())
+                    .is_some_and(|n| n.is_numbered()))
+        {
+            odt::pack_text(out, first, existing);
         }
         Ok(false)
     } else {
