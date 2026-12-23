@@ -31,4 +31,20 @@ impl Edit {
         )?;
         Ok(index)
     }
+
+    /// Remove the text and cell style of a rich string at a zero-based position.
+    ///
+    /// # Errors
+    /// Refuses non-text cells and invalid XML splices.
+    pub fn remove_rich_cell(&mut self, sheet: &str, at: (u32, u32)) -> FamilyResult<()> {
+        self.edit_cell_run(
+            sheet,
+            at,
+            &Change {
+                clear_cell: true,
+                ..Change::default()
+            },
+        )
+        .map(drop)
+    }
 }

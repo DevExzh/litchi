@@ -1,5 +1,7 @@
 //! Rich text editing through the workbook vocabulary.
 
+#[path = "runs/producer.rs"]
+mod producer;
 use super::{
     BatchMode, FileFormat, Must, NewNode, Placement, content_xml, json, props, reopen,
     styled_inputs, text,

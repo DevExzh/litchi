@@ -69,16 +69,39 @@ pub(super) fn value(run: &Run, index: usize) -> Option<Value<'_>> {
             n => n.parse::<u16>().ok()? >= 600,
         }),
         K::Italic => Value::Bool(matches!(get(P::Slant)?, "italic" | "oblique")),
-        K::Strike => Value::Bool(get(P::Strike)? != "none"),
-        K::Underline => Value::Token(
-            if get(P::Underline)? == "none" || get(P::UnderlineType) == Some("none") {
-                "none"
-            } else if get(P::UnderlineType) == Some("double") {
-                "double"
+        K::Strike | K::Underline => {
+            // Calc can draw the line from its type or width alone, even if
+            // the adjacent style says "none".
+            let strike = key == K::Strike;
+            let (style, kind, width) = if strike {
+                (get(P::Strike), get(P::StrikeType), get(P::StrikeWidth))
             } else {
-                "single"
-            },
-        ),
+                (
+                    get(P::Underline),
+                    get(P::UnderlineType),
+                    get(P::UnderlineWidth),
+                )
+            };
+            let on = matches!(kind, Some("single" | "double"))
+                || style.is_some_and(|v| v != "none")
+                || width == Some("bold")
+                || (!strike && width == Some("thick"))
+                || (strike && get(P::StrikeText).is_some_and(|s| !s.is_empty()));
+            if !on && style.is_none() && kind.is_none() {
+                return None;
+            }
+            if strike {
+                Value::Bool(on)
+            } else {
+                Value::Token(if !on {
+                    "none"
+                } else if kind == Some("double") {
+                    "double"
+                } else {
+                    "single"
+                })
+            }
+        },
         K::Superscript | K::Subscript => {
             let position = formatting::position(get(P::Position)?)?;
             return (position == if key == K::Subscript { -1 } else { 1 })
@@ -101,6 +124,13 @@ fn admit(props: &Props<'_>, current: Option<&Run>) -> Result<Change> {
     } else {
         Operation::Set
     };
+    // A new string may select a different script. In that case even a
+    // value matching the old script has to reach the new one.
+    let replaces_text = current.is_some_and(|run| {
+        props
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("text") && v.as_text() != Some(run.text.as_ref()))
+    });
     for (name, input) in props.iter() {
         let (i, entry) = RUN_WRITE_TABLE
             .resolve(name.as_str())
@@ -119,8 +149,16 @@ fn admit(props: &Props<'_>, current: Option<&Run>) -> Result<Change> {
                 K::Text => Some(Value::Text(run.text.as_ref().into())),
                 _ => value(run, i),
             });
-            if scalar.is_some() && previous.as_ref().map(Value::as_scalar) == scalar {
-                return Ok(());
+            if !(replaces_text && matches!(key, K::Bold | K::Italic | K::Size | K::Font)) {
+                if scalar.is_some() && previous.as_ref().map(Value::as_scalar) == scalar {
+                    return Ok(());
+                }
+                // Font size is displayed to hundredths of a point (127 EMU).
+                if let (Some(Value::Length(old)), Some(Scalar::Length(new))) = (&previous, &scalar)
+                    && (old.emu().saturating_add(63) / 127) * 127 == new.emu()
+                {
+                    return Ok(());
+                }
             }
             assign(&mut change, key, scalar)
         })?;
@@ -143,7 +181,11 @@ fn assign(change: &mut Change, key: K, scalar: Option<Scalar<'_>>) -> Result<()>
         },
         K::Bold => (P::Weight, flag("bold", "normal")),
         K::Italic => (P::Slant, flag("italic", "normal")),
-        K::Strike => (P::Strike, flag("solid", "none")),
+        K::Strike => {
+            attrs.push((P::Strike, flag("solid", "none")));
+            attrs.push((P::StrikeType, flag("single", "none")));
+            (P::StrikeWidth, scalar.map(|_| "auto".to_owned()))
+        },
         K::Superscript | K::Subscript => {
             let shift = if key == K::Subscript {
                 "sub 58%"
@@ -163,11 +205,12 @@ fn assign(change: &mut Change, key: K, scalar: Option<Scalar<'_>>) -> Result<()>
                     ));
                 },
             };
-            attrs.push((P::UnderlineType, token.map(str::to_owned)));
-            (
+            attrs.push((
                 P::Underline,
                 token.map(|s| if s == "none" { "none" } else { "solid" }.to_owned()),
-            )
+            ));
+            attrs.push((P::UnderlineType, token.map(str::to_owned)));
+            (P::UnderlineWidth, token.map(|_| "auto".to_owned()))
         },
         K::Size => (
             P::Size,

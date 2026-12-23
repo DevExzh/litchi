@@ -1015,6 +1015,16 @@ fn remove_cells(file: &Ods, targets: &[Target], limits: &SemanticLimits) -> Resu
             let Some(existing) = data.cell(row as usize, column as usize) else {
                 continue;
             };
+            if matches!(targets, [Target::Cell { .. }])
+                && file
+                    .runs(sheet, (row, column))
+                    .is_ok_and(|runs| !runs.is_empty())
+            {
+                let mut edit = file.leaf_edit()?;
+                edit.remove_rich_cell(&data.name, (row, column))
+                    .map_err(|e| odf_leaf(e, Code::UnsupportedCapability))?;
+                return finish(file, edit, 1, limits);
+            }
             let mut cell = existing.clone();
             cell.repeat = NonZeroUsize::MIN;
             clear_content(&mut cell);

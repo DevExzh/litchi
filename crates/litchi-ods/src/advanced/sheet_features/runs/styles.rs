@@ -3,7 +3,7 @@
 use super::super::{
     OFFICE, STYLE, SVG, Splice, append_automatic_styles, escape_xml, render_tag, tag_parts,
 };
-use super::{Arc, Result, Span, attribute, descendants, invalid_error, is_element};
+use super::{Result, Span, attribute, descendants, invalid_error, is_element};
 use crate::advanced::{invalid, scan_part, validate_token, write_style_open};
 use std::collections::BTreeMap;
 
@@ -21,26 +21,103 @@ pub enum Property {
     Color,
     Family,
     FontName,
+    StrikeType,
+    StrikeWidth,
+    StrikeText,
+    UnderlineWidth,
 }
 
-static NAMES: &[&str] = &[
-    "fo:font-weight",
-    "fo:font-style",
-    "style:text-line-through-style",
-    "style:text-underline-style",
-    "style:text-underline-type",
-    "style:text-position",
-    "fo:font-size",
-    "fo:color",
-    "fo:font-family",
-    "style:font-name",
+// The three script columns are Western, Asian and complex. All other
+// character properties apply to the entire span.
+static NAMES: &[&[&str]] = &[
+    &[
+        "fo:font-weight",
+        "style:font-weight-asian",
+        "style:font-weight-complex",
+    ],
+    &[
+        "fo:font-style",
+        "style:font-style-asian",
+        "style:font-style-complex",
+    ],
+    &["style:text-line-through-style"],
+    &["style:text-underline-style"],
+    &["style:text-underline-type"],
+    &["style:text-position"],
+    &[
+        "fo:font-size",
+        "style:font-size-asian",
+        "style:font-size-complex",
+    ],
+    &["fo:color"],
+    &[
+        "fo:font-family",
+        "style:font-family-asian",
+        "style:font-family-complex",
+    ],
+    &[
+        "style:font-name",
+        "style:font-name-asian",
+        "style:font-name-complex",
+    ],
+    &["style:text-line-through-type"],
+    &["style:text-line-through-width"],
+    &["style:text-line-through-text"],
+    &["style:text-underline-width"],
 ];
+
+fn script(text: &str) -> usize {
+    for ch in text.chars() {
+        match ch as u32 {
+            0x2e80..=0xa4cf
+            | 0xac00..=0xd7ff
+            | 0xf900..=0xfaff
+            | 0xff01..=0xffef
+            | 0x1100..=0x11ff
+            | 0x1b000..=0x1b2ff
+            | 0x20000..=0x323af => return 1,
+            0x0590..=0x109f
+            | 0x1780..=0x18af
+            | 0xfb1d..=0xfdff
+            | 0xfe70..=0xfefc
+            | 0x11000..=0x11fff
+            | 0x1e900..=0x1eeff => return 2,
+            _ if ch.is_alphabetic() => break,
+            _ => {},
+        }
+    }
+    0
+}
+
+impl Property {
+    fn names(self) -> &'static [&'static str] {
+        NAMES[self as usize]
+    }
+
+    fn replaces(self, name: &str) -> bool {
+        match self {
+            Self::Strike => name.starts_with("style:text-line-through-"),
+            Self::Underline => name.starts_with("style:text-underline-"),
+            Self::Color => matches!(name, "style:use-window-font-color" | "fo:color"),
+            Self::Size if name.starts_with("style:font-size-rel") => true,
+            Self::FontName if name.starts_with("style:font-") => {
+                let tail = &name["style:font-".len()..];
+                tail.starts_with("name")
+                    || tail.starts_with("family-generic")
+                    || tail.starts_with("charset")
+                    || tail.starts_with("pitch")
+                    || tail.starts_with("style-name")
+            },
+            _ => self.names().contains(&name),
+        }
+    }
+}
 
 // Keep producer extensions in source order and put the editable fields in
 // registry order. The same assignments in any order share an automatic style.
 fn canonicalize(attrs: &mut [(String, String)]) {
     let mut end = attrs.len();
-    for &key in NAMES.iter().rev() {
+    for &key in NAMES.iter().flat_map(|group| group.iter()).rev() {
         if let Some(i) = attrs[..end].iter().position(|(k, _)| k == key) {
             attrs[i..end].rotate_left(1);
             end -= 1;
@@ -53,27 +130,46 @@ pub(super) struct Style {
     automatic: bool,
     parent: Option<String>,
     attributes: Vec<(String, String)>,
-    base: Option<Arc<Style>>,
     opaque: bool,
 }
 
-impl Style {
-    pub(super) fn get(&self, key: Property) -> Option<&str> {
-        self.attributes
-            .iter()
-            .find(|(k, _)| k == NAMES[key as usize])
-            .map(|(_, v)| v.as_str())
-            .or_else(|| self.base.as_ref()?.get(key))
-    }
-}
-
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct Styles {
     names: BTreeMap<String, usize>,
-    entries: Vec<Arc<Style>>,
+    entries: Vec<Style>,
 }
 
 impl Styles {
+    pub(super) fn property(&self, mut i: usize, key: Property, text: &str) -> Option<&str> {
+        let names = key.names();
+        let col = if names.len() == 1 { 0 } else { script(text) };
+        // Resolve after collecting both parts. Parents may follow children,
+        // and a cycle cannot extend the walk beyond the style inventory.
+        for _ in 0..self.entries.len() {
+            let style = self.entries.get(i)?;
+            let get = |name: &str| {
+                style
+                    .attributes
+                    .iter()
+                    .find(|(k, _)| k == name)
+                    .map(|(_, v)| v.as_str())
+            };
+            if key == Property::Color
+                && matches!(get("style:use-window-font-color"), Some("true" | "1"))
+            {
+                return None;
+            }
+            if let Some(value) = get(names[col]) {
+                return Some(value);
+            }
+            if key == Property::Family && get(Property::FontName.names()[col]).is_some() {
+                return None;
+            }
+            i = self.index(style.parent.as_ref()?)?;
+        }
+        None
+    }
+
     pub(super) fn read(xml: &str, spans: &[Span], common: Option<&str>) -> Result<Self> {
         let mut styles = Self::default();
         if let Some(part) = common {
@@ -101,13 +197,8 @@ impl Styles {
                 continue;
             };
             let parent = attribute(xml, s, b"style:parent-style-name")?;
-            let base = parent
-                .as_deref()
-                .and_then(|n| self.get(n))
-                .filter(|s| !s.automatic && s.base.is_none());
             let mut style = Style {
                 parent,
-                base,
                 automatic,
                 ..Style::default()
             };
@@ -120,13 +211,13 @@ impl Styles {
                 }
             }
             self.names.insert(name, self.entries.len());
-            self.entries.push(Arc::new(style));
+            self.entries.push(style);
         }
         Ok(())
     }
 
-    pub(super) fn get(&self, name: &str) -> Option<Arc<Style>> {
-        self.entries.get(*self.names.get(name)?).cloned()
+    pub(super) fn index(&self, name: &str) -> Option<usize> {
+        self.names.get(name).copied()
     }
 
     #[inline(never)]
@@ -143,7 +234,8 @@ impl Styles {
         }
         let (parent, mut attrs) = if let Some(n) = name {
             let old = self
-                .get(n)
+                .index(n)
+                .and_then(|i| self.entries.get(i))
                 .ok_or_else(|| invalid_error("missing ODS run style"))?;
             if old.automatic {
                 if old.opaque {
@@ -162,12 +254,12 @@ impl Styles {
             {
                 ensure_face(xml, spans, family, edits)?;
             }
-            let key = NAMES[*key as usize];
-            attrs.retain(|(k, _)| k != key);
-
+            attrs.retain(|(name, _)| !key.replaces(name));
             if let Some(v) = value {
                 validate_token(v, "run property")?;
-                attrs.push((key.to_owned(), v.clone()));
+                for &name in key.names() {
+                    attrs.push((name.to_owned(), v.clone()));
+                }
             }
         }
         if attrs.is_empty() {

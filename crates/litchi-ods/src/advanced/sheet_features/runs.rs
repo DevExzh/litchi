@@ -21,7 +21,7 @@ pub(crate) use write::edit;
 pub struct Run {
     /// The run's displayed text.
     pub text: Arc<str>,
-    style: Option<Arc<styles::Style>>,
+    style: Option<(Arc<Styles>, usize)>,
     range: Range<usize>,
     span: Option<usize>,
 }
@@ -29,7 +29,8 @@ pub struct Run {
 impl Run {
     /// A text property in its native ODF spelling.
     pub fn property(&self, key: Property) -> Option<&str> {
-        self.style.as_ref()?.get(key)
+        let (styles, i) = self.style.as_ref()?;
+        styles.property(*i, key, &self.text)
     }
 }
 
@@ -51,7 +52,7 @@ impl Index {
     /// Returns an error for malformed XML or invalid repetition counts.
     pub fn read(xml: &str, common: Option<&str>) -> Result<Self> {
         let spans = scan(xml)?;
-        let styles = Styles::read(xml, &spans, common)?;
+        let styles = Arc::new(Styles::read(xml, &spans, common)?);
         let mut sheets = Vec::new();
         let mut expansion = MAX_CONTENT_XML_BYTES;
         for table in children(&spans, spreadsheet(&spans)?, TABLE, "table") {
@@ -108,7 +109,7 @@ fn parse(
     xml: &str,
     spans: &[Span],
     cell: usize,
-    styles: &Styles,
+    styles: &Arc<Styles>,
     expansion: &mut usize,
 ) -> Result<Vec<Run>> {
     let mut runs = Vec::new();
@@ -138,7 +139,9 @@ fn parse(
             let name = attribute(xml, s, b"text:style-name")?;
             runs.push(Run {
                 text: characters(&xml[s.tag_end..s.close_start], &mut budget)?,
-                style: name.and_then(|n| styles.get(&n)),
+                style: name
+                    .and_then(|n| styles.index(&n))
+                    .map(|i| (styles.clone(), i)),
                 range: s.start..s.end,
                 span: Some(i),
             });
@@ -206,6 +209,7 @@ fn characters(raw: &str, budget: &mut usize) -> Result<Arc<str>> {
 #[derive(Debug, Default)]
 #[non_exhaustive]
 pub struct Change {
+    pub(crate) clear_cell: bool,
     /// Insert before the given position instead of updating that run.
     pub insert: bool,
     /// Zero-based position in the cell.
@@ -228,6 +232,7 @@ impl Change {
             return Ok(None);
         }
         let spans = scan(xml)?;
+        check_prefix(xml, &spans)?;
         let at = |local: &str| {
             spans
                 .iter()
@@ -256,4 +261,24 @@ impl Change {
         }
         Ok(Some(prepared.into_bytes()))
     }
+}
+
+fn unsupported(reason: &'static str) -> litchi_core::Error {
+    use litchi_core::edit::{Refusal, RefusalKind};
+    litchi_core::Error::Refused(Refusal::new(
+        RefusalKind::UnsupportedOperation,
+        "ods.runs",
+        reason,
+    ))
+}
+
+fn check_prefix(xml: &str, spans: &[Span]) -> Result<()> {
+    if let Some(root) = spans.first()
+        && !xml[root.start..].starts_with("<office:")
+    {
+        return Err(unsupported(
+            "editing ODS runs requires the office namespace prefix",
+        ));
+    }
+    Ok(())
 }

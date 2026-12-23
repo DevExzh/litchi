@@ -4,7 +4,7 @@ use super::super::{
     Group, MAX_COLUMNS, MAX_ROWS, Splice, after_rows, bind, cell_runs, escape_xml, row_markup,
     row_runs, run_markup, select_sheet, set_attr, splice_sheet, tag_parts,
 };
-use super::{Change, Result, Styles, TEXT, attribute, paragraphs, parse, scan};
+use super::{Change, Result, Run, Span, Styles, TEXT, attribute, paragraphs, parse, scan};
 use crate::advanced::{invalid, start_qname};
 use crate::worksheet::validation::{MAX_TEXT_BYTES, validate_text};
 
@@ -23,8 +23,14 @@ pub(crate) fn edit(
     }
     if let Some(text) = &change.text {
         validate_text(text, "run text")?;
+        if text.contains(['\n', '\r', '\t']) || text.contains("  ") {
+            return Err(super::unsupported(
+                "ODS run text cannot preserve line breaks, tabs or repeated spaces",
+            ));
+        }
     }
     let spans = scan(xml)?;
+    super::check_prefix(xml, &spans)?;
     let table = select_sheet(xml, &spans, sheet)?;
     let rows = row_runs(xml, &spans, table)?;
     let r = rows
@@ -41,47 +47,27 @@ pub(crate) fn edit(
         .rev()
         .find(|c| c.first <= col)
         .filter(|c| col - c.first < c.repeat);
-    let styles = Styles::read(xml, &spans, common)?;
-    let mut expansion = MAX_TEXT_BYTES;
-    let runs = match c {
-        Some(c) => parse(xml, &spans, c.span, &styles, &mut expansion)?,
-        None => Vec::new(),
+    let mut edits = Vec::new();
+    let (index, markup, range) = if change.clear_cell {
+        if c.is_none() {
+            return invalid("missing ODS rich cell");
+        }
+        (0, String::new(), None)
+    } else {
+        let styles = std::sync::Arc::new(Styles::read(xml, &spans, common)?);
+        let mut expansion = MAX_TEXT_BYTES;
+        let runs = match c {
+            Some(c) => parse(xml, &spans, c.span, &styles, &mut expansion)?,
+            None => Vec::new(),
+        };
+        let index = change.index.unwrap_or(runs.len());
+        let target = runs.get(index);
+        if index > runs.len() || (!change.insert && target.is_none()) {
+            return invalid("ODS run position is out of range");
+        }
+        let markup = inline(xml, &spans, &styles, target, change, &mut edits)?;
+        (index, markup, target.map(|r| r.range.clone()))
     };
-    let index = change.index.unwrap_or(runs.len());
-    let target = runs.get(index);
-    if index > runs.len() || (!change.insert && target.is_none()) {
-        return invalid("ODS run position is out of range");
-    }
-    let mut edits = Vec::<Splice>::new();
-    let old = target.filter(|_| !change.insert);
-    let span = old.and_then(|r| r.span).map(|i| &spans[i]);
-    let name = span
-        .map(|s| attribute(xml, s, b"text:style-name"))
-        .transpose()?
-        .flatten();
-    let style = styles.derive(xml, &spans, name.as_deref(), &change.properties, &mut edits)?;
-    let mut tag = span.map_or("<text:span>", |s| &xml[s.start..s.tag_end]);
-    let (qname, _, _) = tag_parts(tag)?;
-    let opened;
-    if let Some(t) = tag.strip_suffix("/>") {
-        opened = format!("{t}>");
-        tag = &opened;
-    }
-    let mut tag = set_attr(tag, "text:style-name", style.as_deref())?;
-    if span.is_none() {
-        tag = bind(tag, xml, "text", TEXT)
-    }
-    let raw = old
-        .map(|r| span.map_or(&xml[r.range.clone()], |s| &xml[s.tag_end..s.close_start]))
-        .unwrap_or_default();
-    if raw.contains('<') && (span.is_none() || change.text.is_some() || raw.contains(":span")) {
-        return invalid("cannot overwrite nested ODS run markup");
-    }
-    let text = change.text.as_deref().map(escape_xml);
-    if change.insert && text.as_deref().is_none_or(str::is_empty) {
-        return invalid("a new ODS run needs text");
-    }
-    let markup = format!("{tag}{}</{qname}>", text.as_deref().unwrap_or(raw));
     let (range, cell) = if let Some(c) = c {
         let s = &spans[c.span];
         if s.local != "table-cell"
@@ -91,40 +77,40 @@ pub(crate) fn edit(
         {
             return invalid("ODS runs require an ordinary text cell");
         }
-        let mut tag = set_attr(
-            &xml[s.start..s.tag_end],
-            "office:value-type",
-            Some("string"),
-        )?;
-        let mut body = xml[s.tag_end..s.end].to_owned();
-        let p = paragraphs(&spans, c.span).last().map(|i| &spans[i]);
-        let mut replacement = markup;
-        let range = if let Some(run) = target {
-            if change.insert {
-                run.range.start..run.range.start
-            } else {
-                run.range.clone()
-            }
-        } else if let Some(p) = p {
-            if p.end == p.tag_end {
-                replacement = format!(
-                    "{}>{replacement}</{}>",
-                    &xml[p.start..p.tag_end - 2],
-                    tag_parts(&xml[p.start..p.tag_end])?.0
-                );
-                p.start..p.end
-            } else {
-                p.close_start..p.close_start
-            }
+        let (tag, body) = if change.clear_cell {
+            clear(xml, &spans, c.span)?
         } else {
-            if let Some(start) = tag.strip_suffix("/>") {
-                body = format!("</{}>", tag_parts(&tag)?.0);
-                tag = format!("{start}>");
-            }
-            replacement = bind(format!("<text:p>{replacement}</text:p>"), xml, "text", TEXT);
-            s.close_start..s.close_start
+            let tag = set_attr(
+                &xml[s.start..s.tag_end],
+                "office:value-type",
+                Some("string"),
+            )?;
+            let (tag, mut body) = expand(xml, s, tag)?;
+            let mut replacement = markup;
+            let range = if let Some(range) = range {
+                if change.insert {
+                    range.start..range.start
+                } else {
+                    range
+                }
+            } else if let Some(p) = paragraphs(&spans, c.span).last().map(|i| &spans[i]) {
+                if p.end == p.tag_end {
+                    replacement = format!(
+                        "{}>{replacement}</{}>",
+                        &xml[p.start..p.tag_end - 2],
+                        start_qname(xml, p)?
+                    );
+                    p.start..p.end
+                } else {
+                    p.close_start..p.close_start
+                }
+            } else {
+                replacement = bind(format!("<text:p>{replacement}</text:p>"), xml, "text", TEXT);
+                s.close_start..s.close_start
+            };
+            body.replace_range(range.start - s.tag_end..range.end - s.tag_end, &replacement);
+            (tag, body)
         };
-        body.replace_range(range.start - s.tag_end..range.end - s.tag_end, &replacement);
         let cell = run_markup(
             xml,
             s,
@@ -161,12 +147,7 @@ pub(crate) fn edit(
         if r.repeat == 1 && s.tag_end != s.end {
             edits.push((range, cell.into_bytes()));
         } else {
-            let mut tag = xml[s.start..s.tag_end].to_owned();
-            let mut body = xml[s.tag_end..s.end].to_owned();
-            if let Some(open) = tag.strip_suffix("/>") {
-                tag = format!("{open}>");
-                body = format!("</{}>", start_qname(xml, s)?);
-            }
+            let (tag, mut body) = expand(xml, s, xml[s.start..s.tag_end].to_owned())?;
             body.replace_range(range.start - s.tag_end..range.end - s.tag_end, &cell);
             let part = Group {
                 first: row,
@@ -206,4 +187,78 @@ pub(crate) fn edit(
         }
     }
     Ok((splice_sheet(source, edits, limit)?, index))
+}
+
+fn expand(xml: &str, s: &Span, mut tag: String) -> Result<(String, String)> {
+    let body = if let Some(open) = tag.strip_suffix("/>") {
+        tag = format!("{open}>");
+        format!("</{}>", start_qname(xml, s)?)
+    } else {
+        xml[s.tag_end..s.end].to_owned()
+    };
+    Ok((tag, body))
+}
+
+// Remove only the addressed paragraphs. Notes and other direct cell
+// children are independent of the string and retain their original bytes.
+fn clear(xml: &str, spans: &[Span], cell: usize) -> Result<(String, String)> {
+    let s = &spans[cell];
+    let (name, mut attrs, empty) = tag_parts(&xml[s.start..s.tag_end])?;
+    attrs.retain(|(key, _)| {
+        !matches!(
+            key.as_str(),
+            "office:value-type" | "calcext:value-type" | "table:style-name"
+        )
+    });
+    let mut body = String::new();
+    let mut start = s.tag_end;
+    for p in paragraphs(spans, cell) {
+        body.push_str(&xml[start..spans[p].start]);
+        start = spans[p].end;
+    }
+    body.push_str(&xml[start..s.end]);
+    Ok((super::super::render_tag(&name, &attrs, empty), body))
+}
+
+fn inline(
+    xml: &str,
+    spans: &[Span],
+    styles: &Styles,
+    target: Option<&Run>,
+    change: &Change,
+    edits: &mut Vec<Splice>,
+) -> Result<String> {
+    let old = target.filter(|_| !change.insert);
+    let span = old.and_then(|r| r.span).map(|i| &spans[i]);
+    let name = span
+        .map(|s| attribute(xml, s, b"text:style-name"))
+        .transpose()?
+        .flatten();
+    let style = styles.derive(xml, spans, name.as_deref(), &change.properties, edits)?;
+    let mut tag = span.map_or("<text:span>", |s| &xml[s.start..s.tag_end]);
+    let qname = if let Some(span) = span {
+        start_qname(xml, span)?
+    } else {
+        "text:span"
+    };
+    let opened;
+    if let Some(t) = tag.strip_suffix("/>") {
+        opened = format!("{t}>");
+        tag = &opened;
+    }
+    let mut tag = set_attr(tag, "text:style-name", style.as_deref())?;
+    if span.is_none() {
+        tag = bind(tag, xml, "text", TEXT)
+    }
+    let raw = old
+        .map(|r| span.map_or(&xml[r.range.clone()], |s| &xml[s.tag_end..s.close_start]))
+        .unwrap_or_default();
+    if raw.contains('<') && (span.is_none() || change.text.is_some() || raw.contains(":span")) {
+        return invalid("cannot overwrite nested ODS run markup");
+    }
+    let text = change.text.as_deref().map(escape_xml);
+    if change.insert && text.as_deref().is_none_or(str::is_empty) {
+        return invalid("a new ODS run needs text");
+    }
+    Ok(format!("{tag}{}</{qname}>", text.as_deref().unwrap_or(raw)))
 }
