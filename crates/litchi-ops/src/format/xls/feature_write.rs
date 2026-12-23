@@ -304,22 +304,13 @@ fn set_chart(
     axis: Option<litchi_xls::chart::AxisKind>,
     admitted: Vec<(features::ChartKey, &'static str, Arg)>,
 ) -> Result<()> {
+    use crate::format::biff_chart::{LINES, ORDER};
     use crate::value::Tokens;
     use features::ChartKey::*;
     use litchi_xls::chart::{
         AxisKind::{CategoryOrHorizontal, ValueOrVertical},
         Property, ValueAxisChange,
     };
-    static ORDER: Tokens = Tokens::new(
-        "axisOrientation",
-        &["minMax", "maxMin"],
-        &[("false", 0), ("true", 1)],
-    );
-    static LINES: Tokens = Tokens::new(
-        "gridlines",
-        &["none", "true"],
-        &[("false", 0), ("hide", 0), ("show", 1)],
-    );
     let mut scale = ValueAxisChange::default();
     let role = axis.unwrap_or(ValueOrVertical);
     for (key, name, arg) in admitted {
