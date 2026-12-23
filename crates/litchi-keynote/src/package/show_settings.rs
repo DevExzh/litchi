@@ -4,11 +4,11 @@ use std::fmt;
 use std::sync::Arc;
 
 use litchi_iwa_archive::{SourceCatalog, package::EntryEdit};
+use litchi_iwa_codecs::keynote::document as keynote_document_codec;
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes, encode_varint_into, varint::encoded_len, wire::WireView,
 };
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
-use litchi_iwa_protos::keynote_document_codec;
 use thiserror::Error;
 
 use super::{

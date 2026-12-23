@@ -2,6 +2,8 @@
 
 #[cfg(feature = "pptx")]
 mod pptx;
+#[cfg(feature = "rtf")]
+mod rtf;
 mod warnings;
 #[cfg(feature = "xlsx")]
 mod xlsx;
@@ -414,6 +416,22 @@ impl File {
                     edit.flush_pending()?;
                     return Err(invalid("DOC font records must be in the first batch item")
                         .with_item(index));
+                }
+                #[cfg(feature = "rtf")]
+                if coalesce
+                    && unsupported == Unsupported::Warn
+                    && matches!(self, File::Rtf(_))
+                    && rtf::candidate(&item)
+                {
+                    edit.flush_pending()?;
+                    let mut group = vec![item];
+                    while let Some((_, next)) = items
+                        .next_if(|(n, next)| *n < limits.max_operations() && rtf::candidate(next))
+                    {
+                        group.push(next);
+                    }
+                    rtf::apply(edit, &group, &mut results)?;
+                    continue;
                 }
                 #[cfg(feature = "pptx")]
                 if coalesce

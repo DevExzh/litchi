@@ -182,6 +182,15 @@ impl File {
         };
         let mut out = Out::new(format);
         out.items.push(meta());
+        #[cfg(feature = "rtf")]
+        if let File::Rtf(rtf) = self
+            && rtf.has_section_settings()
+        {
+            out.warnings.push(Error::new(
+                Code::UnsupportedElement,
+                "dump skipped RTF section settings because replay cannot create sections",
+            ));
+        }
         let root = self.root()?;
         match (plan, self) {
             // A dump is one synchronous read. As in a query step, check
@@ -329,10 +338,13 @@ fn meta() -> BatchItem<'static> {
 }
 
 struct Out {
+    omitted_rtf_pictures: bool,
     #[cfg(feature = "xlsb")]
     xlsb_styles: xlsb::Styles,
     #[cfg(any(feature = "ods", feature = "xls"))]
     omitted_cell_styles: bool,
+    #[cfg(feature = "rtf")]
+    omitted_paragraph_properties: bool,
     #[cfg(feature = "xls")]
     prefixes: sheet::Prefixes,
     format: FileFormat,
@@ -374,10 +386,13 @@ impl Out {
     fn new(format: FileFormat) -> Self {
         Self {
             format,
+            omitted_rtf_pictures: false,
             #[cfg(feature = "xlsb")]
             xlsb_styles: xlsb::Styles::default(),
             #[cfg(any(feature = "ods", feature = "xls"))]
             omitted_cell_styles: false,
+            #[cfg(feature = "rtf")]
+            omitted_paragraph_properties: false,
             #[cfg(feature = "xls")]
             prefixes: sheet::Prefixes::default(),
             capabilities: Capabilities::of(format),
@@ -394,6 +409,16 @@ impl Out {
     }
 
     fn skip(&mut self, node: &Node<'_>) {
+        if self.format == FileFormat::Rtf && node.kind() == ElementKind::Picture {
+            if !self.omitted_rtf_pictures {
+                self.omitted_rtf_pictures = true;
+                self.warnings.push(Error::new(
+                    Code::UnsupportedElement,
+                    "dump skipped inline pictures because RTF replay cannot insert them",
+                ));
+            }
+            return;
+        }
         self.warnings.push(Error::new(
             Code::UnsupportedElement,
             format!(
@@ -505,6 +530,12 @@ impl Out {
             Some(format) => format,
             None => node.view().format()?,
         };
+        #[cfg(feature = "rtf")]
+        let format = if self.format == FileFormat::Rtf && element == ElementKind::Paragraph {
+            format.without(&["text", "style"])
+        } else {
+            format
+        };
         #[cfg(feature = "xlsx")]
         if element == ElementKind::Sheet && format.implicit_xlsx_fit() {
             self.warnings.push(Error::new(
@@ -514,6 +545,14 @@ impl Out {
         }
         for prop in format {
             let key = prop.key();
+            // The compound shading value already includes the background.
+            if self.format == FileFormat::Rtf
+                && element == ElementKind::Paragraph
+                && key == "fill"
+                && props.get(crate::Key::wire("shd")).is_some()
+            {
+                continue;
+            }
             #[cfg(feature = "xlsb")]
             if element == ElementKind::Cell
                 && let Node::Xlsb(cell) = node
@@ -746,6 +785,10 @@ impl Out {
     ) -> Result<(Props<'static>, Props<'static>)> {
         let before = self.warnings.len();
         let add = self.props(node, element, Command::Add, exclude)?;
+        // Every writable RTF paragraph property is accepted on add.
+        if self.format == FileFormat::Rtf && element == ElementKind::Paragraph {
+            return Ok((add, Props::new()));
+        }
         let middle = self.warnings.len();
         let set = self.props(node, element, Command::Set, exclude)?;
         // A read form dropped by both filters is reported once.
@@ -1312,6 +1355,16 @@ fn paragraph(
     // and set. The numbering check already visits every property in it.
     let mut plain_docx = out.format == FileFormat::Docx;
     let numbered = match node {
+        #[cfg(feature = "rtf")]
+        Node::Rtf(native) => {
+            if !out.omitted_paragraph_properties && native.dump_loses_paragraph_properties() {
+                out.omitted_paragraph_properties = true;
+                out.warnings.push(Error::new(Code::UnsupportedProperty,"dump omits RTF paragraph style references or formatting outside the replayable values").with_format(FileFormat::Rtf));
+            }
+            native
+                .body_paragraph()
+                .is_some_and(|p| p.format().list_override().is_some())
+        },
         #[cfg(feature = "doc")]
         Node::Doc(p) => p.has_list_binding()?,
         _ => node.view().format()?.any(|prop| {
@@ -1429,6 +1482,8 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                     out.set(&format!("{path}/r[{runs}]"), rest);
                 }
             },
+            // RTF tab children are stops already carried by the paragraph's tabs.
+            ElementKind::Tab if out.format == FileFormat::Rtf => {},
             kind @ (ElementKind::Break | ElementKind::Tab) => {
                 rebuilt.push_str(&text(&child)?);
                 let props = out.props(&child, kind, Command::Add, &[])?;

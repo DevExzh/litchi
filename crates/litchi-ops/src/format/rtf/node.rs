@@ -321,7 +321,7 @@ impl<'f> Node<'f> {
     }
 
     /// The borrowed native paragraph of a main-story paragraph node.
-    pub(super) const fn body_paragraph(&self) -> Option<litchi_rtf::text::Paragraph<'f>> {
+    pub(crate) const fn body_paragraph(&self) -> Option<litchi_rtf::text::Paragraph<'f>> {
         match self.item {
             Item::Paragraph(paragraph) => Some(paragraph),
             _ => None,
@@ -431,7 +431,7 @@ impl<'f> Node<'f> {
         use super::spec;
         let (props, source) = match self.item {
             Item::Paragraph(paragraph) => (
-                spec::PARAGRAPH_PROPS,
+                super::paragraph::readable(paragraph.format()),
                 Props::Paragraph {
                     doc: self.doc,
                     paragraph,
@@ -609,10 +609,10 @@ impl<'a> Props<'a> {
                     7 => Some(Value::Bool(layout.keep_with_next())),
                     8 => Some(Value::Bool(layout.keep_together())),
                     9 => Some(Value::Bool(layout.page_break_before())),
-                    10 => format.style().and_then(|id| {
-                        super::stories::style_name(doc, litchi_rtf::style::Kind::Paragraph, id)
-                            .map(|name| Value::Text(Cow::Borrowed(name)))
-                    }),
+                    10 => format
+                        .style()
+                        .and_then(|id| super::paragraph::style(doc, id))
+                        .map(Value::Text),
                     11 => format.list_override().map(|id| Value::Int(i64::from(id))),
                     12 => format
                         .list_level()
@@ -629,6 +629,7 @@ impl<'a> Props<'a> {
                     16 => Some(Value::Bool(layout.automatic_before())),
                     17 => Some(Value::Bool(layout.automatic_after())),
                     18 => Some(Value::Bool(layout.contextual_spacing())),
+                    19..=30 => super::paragraph::get(doc, format, index),
                     _ => None,
                 }
             },
@@ -810,12 +811,19 @@ impl<'a> Props<'a> {
                 }
             },
             Self::Picture(picture) => match index {
-                0 => picture_extent(picture.goal_width, picture.scale_x)
-                    .or_else(|| picture_extent(picture.width, None))
+                0 | 1 => picture.display_twips()[index]
+                    .map(Length::from_twips)
                     .map(Value::Length),
-                1 => picture_extent(picture.goal_height, picture.scale_y)
-                    .or_else(|| picture_extent(picture.height, None))
-                    .map(Value::Length),
+                3 => picture
+                    .alt_text()
+                    .filter(|s| !s.is_empty())
+                    .map(|s| Value::Text(Cow::Borrowed(s))),
+                4 => Some(Value::Text(Cow::Owned(
+                    picture
+                        .crop_percentages()?
+                        .map(|n| (f64::from(n) / 1000.0).to_string())
+                        .join(","),
+                ))),
                 2 => Some(Value::Token(match picture.image_type {
                     litchi_rtf::ImageType::Png => "png",
                     litchi_rtf::ImageType::Jpeg => "jpeg",
@@ -1003,18 +1011,6 @@ const fn merge_name(role: litchi_rtf::table::TableCellMergeRole) -> crate::node:
     })
 }
 
-/// A picture extent from twips and an optional percentage scale.
-fn picture_extent(twips: Option<i32>, scale: Option<i32>) -> Option<crate::value::Length> {
-    let twips = i64::from(twips?);
-    let scaled = match scale {
-        Some(percent) => twips.checked_mul(i64::from(percent))?.checked_div(100)?,
-        None => twips,
-    };
-    i32::try_from(scaled)
-        .ok()
-        .map(crate::value::Length::from_twips)
-}
-
 const fn number_format(kind: litchi_rtf::list::ListLevelType) -> &'static str {
     use litchi_rtf::list::ListLevelType as T;
     match kind {
@@ -1070,10 +1066,7 @@ impl<'f> Project<'f> for Node<'f> {
         Ok(self
             .body_paragraph()
             .and_then(|paragraph| paragraph.format().style())
-            .and_then(|id| {
-                super::stories::style_name(self.doc, litchi_rtf::style::Kind::Paragraph, id)
-            })
-            .map(Cow::Borrowed))
+            .and_then(|id| super::paragraph::style(self.doc, id)))
     }
 
     fn child_count(&self, _: &ViewOptions) -> Result<Option<u32>> {
