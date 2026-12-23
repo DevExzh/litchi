@@ -14,18 +14,20 @@ use std::sync::Arc;
 use litchi_core::Position;
 use litchi_iwa_archive::SourceCatalog;
 use litchi_iwa_archive::package::{Entry, EntryEdit, OwnedExactArtifacts};
+use litchi_iwa_codecs::chart::arrangement::{
+    self as codec, ChartArrangementWrite, DecodeLimit, DecodeOptions, DecodeReport,
+    RewriteExecutionRequirements,
+};
+use litchi_iwa_codecs::chart::data as chart_data_codec;
+use litchi_iwa_codecs::chart::metadata as chart_metadata_codec;
+use litchi_iwa_codecs::chart::style as chart_style_codec;
 use litchi_iwa_common::chart::arrangement::ChartArrangement;
 use litchi_iwa_common::wire::{WireDescent, WirePreflight, WireView, preflight_wire_tree};
 use litchi_iwa_common::{
     Error as CommonError, LimitKind as CommonLimitKind, WireLimits, decode_varint_from_bytes,
 };
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
-use litchi_iwa_protos::chart_arrangement_codec::{
-    self as codec, ChartArrangementWrite, DecodeLimit, DecodeOptions, DecodeReport,
-    RewriteExecutionRequirements,
-};
 use litchi_iwa_protos::numbers_sheet_order_codec;
-use litchi_iwa_protos::{chart_data_codec, chart_metadata_codec, chart_style_codec};
 use thiserror::Error as ThisError;
 
 use super::{Error as PackageError, Package};
@@ -1212,7 +1214,7 @@ impl ChartBudget {
     pub(super) fn title_codec_options(
         &self,
         source: &[u8],
-    ) -> Result<litchi_iwa_protos::keynote_chart_title_codec::DecodeOptions, Error> {
+    ) -> Result<litchi_iwa_codecs::chart::title::DecodeOptions, Error> {
         let limits = self.residual_wire_limits()?;
         Self::remaining_axis(
             self.max_allocations,
@@ -1231,19 +1233,17 @@ impl ChartBudget {
         let max_text =
             Self::remaining_axis(self.max_retained, self.retained, LimitKind::RetainedBytes)?
                 .min(MAX_CODEC_LIMIT);
-        Ok(
-            litchi_iwa_protos::keynote_chart_title_codec::DecodeOptions::new(
-                max_input, max_fields, max_work, depth,
-            )
-            .with_max_output_bytes(max_text)
-            .with_max_title_bytes(max_text),
+        Ok(litchi_iwa_codecs::chart::title::DecodeOptions::new(
+            max_input, max_fields, max_work, depth,
         )
+        .with_max_output_bytes(max_text)
+        .with_max_title_bytes(max_text))
     }
 
     /// Charge a successful title projection against the shared wire ledger.
     pub(super) fn title_codec_report(
         &mut self,
-        report: litchi_iwa_protos::keynote_chart_title_codec::DecodeReport,
+        report: litchi_iwa_codecs::chart::title::DecodeReport,
     ) -> Result<(), Error> {
         self.source(report.source_bytes())?;
         self.fields(report.fields())?;

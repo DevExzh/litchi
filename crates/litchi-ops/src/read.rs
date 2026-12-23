@@ -4,7 +4,7 @@ use std::fmt;
 
 use crate::node::Node;
 use crate::path::IntoPath;
-use crate::query::{IntoQuery, Matches};
+use crate::query::{IntoQuery, Matches, QueryArg};
 use crate::view::{Mode, Options};
 use crate::{Code, Error, Family, File, Result};
 use litchi_core::FileFormat;
@@ -475,56 +475,62 @@ impl File {
     /// # Ok::<(), litchi_ops::Error>(())
     /// ```
     pub fn query<'q>(&self, selector: impl IntoQuery<'q>) -> Result<Matches<'_, 'q>> {
+        self.query_arg(selector.into_query())
+    }
+
+    /// The walk over any format, compiled once for all selector types. A file
+    /// that cannot be read reports that before a malformed selector.
+    #[inline(never)]
+    fn query_arg<'q>(&self, selector: Result<QueryArg<'q>>) -> Result<Matches<'_, 'q>> {
         match self {
             #[cfg(feature = "docx")]
             Self::Docx(handle) => {
-                crate::query::run(crate::format::docx::Nav::new(handle), selector)
+                crate::query::run(crate::format::docx::Nav::new(handle), selector?)
                     .map(Matches::docx)
             },
             #[cfg(feature = "doc")]
             Self::Doc(handle) => {
-                crate::query::run(crate::format::doc::Nav::new(handle), selector).map(Matches::doc)
+                crate::query::run(crate::format::doc::Nav::new(handle), selector?).map(Matches::doc)
             },
             #[cfg(feature = "xlsx")]
             Self::Xlsx(handle) => {
-                crate::query::run(crate::format::xlsx::Nav::new(handle), selector)
+                crate::query::run(crate::format::xlsx::Nav::new(handle), selector?)
                     .map(Matches::xlsx)
             },
             #[cfg(feature = "pptx")]
             Self::Pptx(handle) => {
-                crate::query::run(crate::format::pptx::Nav::new(handle), selector)
+                crate::query::run(crate::format::pptx::Nav::new(handle), selector?)
                     .map(Matches::pptx)
             },
             #[cfg(feature = "ppt")]
             Self::Ppt(handle) => crate::format::ppt::Nav::new(handle)
-                .query(selector)
+                .query(selector?)
                 .map(Matches::ppt),
             #[cfg(feature = "xlsb")]
             Self::Xlsb(handle) => {
-                crate::query::run(crate::format::xlsb::Nav::new(handle), selector)
+                crate::query::run(crate::format::xlsb::Nav::new(handle), selector?)
                     .map(Matches::xlsb)
             },
             #[cfg(feature = "xls")]
             Self::Xls(handle) => {
-                crate::query::run(crate::format::xls::Nav::new(handle), selector).map(Matches::xls)
+                crate::query::run(crate::format::xls::Nav::new(handle), selector?).map(Matches::xls)
             },
             #[cfg(feature = "rtf")]
             Self::Rtf(handle) => {
-                crate::query::run(crate::format::rtf::Nav::new(handle), selector).map(Matches::rtf)
+                crate::query::run(crate::format::rtf::Nav::new(handle), selector?).map(Matches::rtf)
             },
             #[cfg(feature = "ods")]
             Self::Ods(handle) => {
-                crate::query::run(crate::format::ods::Nav::new(handle), selector).map(Matches::ods)
+                crate::query::run(crate::format::ods::Nav::new(handle), selector?).map(Matches::ods)
             },
             #[cfg(feature = "odt")]
-            Self::Odt(handle) | Self::Oth(handle) | Self::Odm(handle) => {
-                crate::query::run(crate::format::odt::Nav::new(handle), selector)
-                    .map(Matches::odt)
-                    .map_err(|error| handle.retag(error))
-            },
+            Self::Odt(handle) | Self::Oth(handle) | Self::Odm(handle) => selector
+                .and_then(|query| crate::query::run(crate::format::odt::Nav::new(handle), query))
+                .map(Matches::odt)
+                .map_err(|error| handle.retag(error)),
             #[cfg(feature = "odp")]
             Self::Odp(handle) => {
-                crate::query::run(crate::format::odp::Nav::new(handle), selector).map(Matches::odp)
+                crate::query::run(crate::format::odp::Nav::new(handle), selector?).map(Matches::odp)
             },
             #[cfg(odf_objects)]
             Self::Odg(handle)
@@ -532,13 +538,13 @@ impl File {
             | Self::Odi(handle)
             | Self::Odb(handle)
             | Self::Odf(handle) => {
-                crate::format::odf_tree::query(handle, selector).map(Matches::object)
+                crate::format::odf_tree::query(handle, selector?).map(Matches::object)
             },
             #[cfg(iwork_adapter)]
             Self::Pages(handle) | Self::Keynote(handle) | Self::Numbers(handle) => {
-                crate::format::iwork::query(handle, selector).map(Matches::iwork)
+                crate::format::iwork::query(handle, selector?).map(Matches::iwork)
             },
-            Self::Signed(signed) => signed.file().query(selector),
+            Self::Signed(signed) => signed.file().query_arg(selector),
             Self::Locked(locked) => Err(locked.read_error()),
             #[allow(unreachable_patterns)]
             other => Err(pending(other)),

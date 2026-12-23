@@ -384,7 +384,7 @@ fn from_line_end(error: litchi_iwa_style::line_end::EndpointsError) -> Error {
 /// Whether shape `drawable` is a native straight line (its endpoints are
 /// only stored on lines, as the host's `set_sheet_line_endpoints` requires).
 fn ensure_line(package: &Package, drawable: u64) -> Result<(), Error> {
-    use litchi_iwa_protos::shape_style_codec as line_codec;
+    use litchi_iwa_codecs::drawable::shape_style as line_codec;
     let object = graph::object(package, drawable).map_err(Error::from)?;
     let payload = object
         .messages

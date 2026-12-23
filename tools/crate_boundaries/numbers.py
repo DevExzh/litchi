@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .iwa_codecs import WIRE_CRATE
+from .codec_source import iwa_codec_source
 from .common import (
     CAMEL_CASE_WORD,
     CARGO_SECTION_HEADER,
@@ -4007,7 +4008,7 @@ NUMBERS_CHART_ARRANGEMENT_OWNER_MARKERS = (
     "verify_locality",
 )
 NUMBERS_CHART_ARRANGEMENT_LAZY_CODEC_MARKERS = (
-    "chart_arrangement_codec",
+    "litchi_iwa_codecs::chart::arrangement",
     "decode_chart_arrangement_with_report",
     "prepare_chart_arrangement_rewrite",
     "execution_requirements",
@@ -4102,7 +4103,7 @@ NUMBERS_COMMENT_SOURCE = Path("crates/litchi-numbers/src/package/comments.rs")
 # Draft reply mutation/identity APIs remain compatibility surfaces.
 NUMBERS_TABLE_CELL_COMMENT_REPLY_SOURCE = NUMBERS_COMMENT_SOURCE
 NUMBERS_TABLE_CELL_COMMENT_REPLY_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/comment_storage_codec.rs"
+    "crates/litchi-iwa-codecs/src/text/comment_storage.rs"
 )
 NUMBERS_TABLE_CELL_COMMENT_REPLY_CODEC_REWRITE_ACTIVATION = re.compile(
     r"(?<![A-Za-z0-9_])(?:r#)?CommentStorageReplyRewrite(?![A-Za-z0-9_])"
@@ -4135,7 +4136,7 @@ NUMBERS_TABLE_CELL_COMMENT_REPLY_CODEC_REWRITE_REQUIRED_MARKERS = {
 NUMBERS_TABLE_CELL_COMMENT_REPLY_CODEC_REWRITE_TEST_MARKERS = {
     "direct cfg(test) coverage": re.compile(r"#[ \t\r\n]*\[[ \t]*test\b"),
     "prepared replay calls": re.compile(
-        r"(?=[\s\S]*\bprepare_comment_storage_reply_rewrite\b)"
+        r"\A(?=[\s\S]*\bprepare_comment_storage_reply_rewrite\b)"
         r"(?=[\s\S]*\bprepare_report\b)"
         r"(?=[\s\S]*\bexecution_requirements\b)"
         r"(?=[\s\S]*\bexecute\b)"
@@ -4316,10 +4317,10 @@ NUMBERS_TABLE_CELL_COMMENT_REPLY_MUTATION_CODEC_SOURCE = (
     NUMBERS_TABLE_CELL_COMMENT_REPLY_CODEC_SOURCE
 )
 NUMBERS_TABLE_CELL_COMMENT_REPLY_MUTATION_CODEC_FUZZ_SOURCE = Path(
-    "crates/litchi-iwa-protos/fuzz/fuzz_targets/comment_storage_reply_codec.rs"
+    "crates/litchi-iwa-codecs/fuzz/fuzz_targets/comment_storage_reply_codec.rs"
 )
 NUMBERS_TABLE_CELL_COMMENT_REPLY_MUTATION_CODEC_FUZZ_CORPUS = Path(
-    "crates/litchi-iwa-protos/fuzz/corpus/comment_storage_reply_codec"
+    "crates/litchi-iwa-codecs/fuzz/corpus/comment_storage_reply_codec"
 )
 NUMBERS_TABLE_CELL_COMMENT_REPLY_MUTATION_FUZZ_SOURCE = Path(
     "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_cell_comment_reply.rs"
@@ -17460,7 +17461,7 @@ def audit_numbers_table_cell_comment_reply_facade_source_topology(
         codec_code = ""
     else:
         codec_code = _mask_rust_non_code(
-            _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+            _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
         )
     for label, marker in NUMBERS_TABLE_CELL_COMMENT_REPLY_CODEC_REQUIRED_MARKERS.items():
         if marker.search(codec_code) is None:
@@ -17506,7 +17507,7 @@ def audit_numbers_table_cell_comment_reply_codec_rewrite_source_topology(
     if not codec_path.is_file():
         return []
 
-    raw_source = codec_path.read_text(encoding="utf-8")
+    raw_source = iwa_codec_source(codec_path)
     production_source = _mask_rust_cfg_test_items(raw_source)
     production_code = _mask_rust_non_code(production_source)
     if (
@@ -17542,7 +17543,7 @@ def audit_numbers_table_cell_comment_reply_codec_rewrite_source_topology(
     # lets the direct-coverage ratchet inspect unit tests without allowing a
     # test-only symbol or decoy to activate the production contract above.
     gated_source = "".join(
-        character if character != masked else " "
+        character if character != masked or character == "\n" else " "
         for character, masked in zip(raw_source, production_source)
     )
     test_code = _mask_rust_non_code(gated_source)
@@ -18041,7 +18042,9 @@ def audit_numbers_table_cell_comment_reply_mutation_facade_source_topology(
             )
 
     codec_path = root / NUMBERS_TABLE_CELL_COMMENT_REPLY_MUTATION_CODEC_SOURCE
-    codec_source = production(codec_path)
+    codec_source = (
+        _mask_rust_cfg_test_items(iwa_codec_source(codec_path)) if codec_path.is_file() else ""
+    )
     codec_code = _mask_rust_non_code(codec_source)
     if not codec_path.is_file():
         violations.append(

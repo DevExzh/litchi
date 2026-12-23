@@ -142,69 +142,6 @@ bench = false
 
 
 [[bin]]
-name = "comment_storage_codec"
-path = "fuzz_targets/comment_storage_codec.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "comment_storage_reply_codec"
-path = "fuzz_targets/comment_storage_reply_codec.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "keynote_chart_title_codec"
-path = "fuzz_targets/keynote_chart_title_codec.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "chart_data_codec"
-path = "fuzz_targets/chart_data_codec.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "chart_grid_creation_codec"
-path = "fuzz_targets/chart_grid_creation_codec.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "keynote_chart_legend_codec"
-path = "fuzz_targets/keynote_chart_legend_codec.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "keynote_chart_axis_title_codec"
-path = "fuzz_targets/keynote_chart_axis_title_codec.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "keynote_chart_axis_value_settings_codec"
-path = "fuzz_targets/keynote_chart_axis_value_settings_codec.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "keynote_chart_caption"
-path = "fuzz_targets/keynote_chart_caption.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "keynote_movie_caption"
 path = "fuzz_targets/keynote_movie_caption.rs"
 test = false
@@ -289,13 +226,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "movie_playback_codec"
-path = "fuzz_targets/movie_playback_codec.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "keynote_movie_geometry_codec"
 path = "fuzz_targets/keynote_movie_geometry_codec.rs"
 test = false
@@ -319,13 +249,6 @@ bench = false
 [[bin]]
 name = "pages_drawable_order_codec"
 path = "fuzz_targets/pages_drawable_order_codec.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "chart_metadata_codec"
-path = "fuzz_targets/chart_metadata_codec.rs"
 test = false
 doc = false
 bench = false

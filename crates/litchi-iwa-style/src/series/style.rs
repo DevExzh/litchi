@@ -9,13 +9,17 @@
 //! the package metadata does not change. These are the host editors'
 //! `set_*_chart_series_{strokes, fills, symbol_fills, symbol_outlines}` and
 //! `reset_*` routes on the shared series-style write rules
-//! (`chart_style_codec::property`).
+//! (`litchi_iwa_codecs::chart::style::property`).
 //!
 //! Two layers: [`effective`] and [`rewrite`] work on payloads for an owner
 //! that publishes its own in-place rewrites; [`read()`] and [`write()`] run the
 //! same rules over a [`Workspace`] under a residual [`Limits`] profile and
 //! return the source-derived mutation scope.
 
+use litchi_iwa_codecs::chart::style::{
+    self as codec, Archive, Limits as CodecLimits, Properties, property as rules,
+};
+use litchi_iwa_codecs::drawable::shape_style::native as stored;
 use litchi_iwa_common::chart::kind::Kind as ChartKind;
 use litchi_iwa_common::chart::series::{
     FillFamily, Stroke, StrokeFamily, SymbolFill, SymbolFillFamily, SymbolOutlineFamily,
@@ -24,10 +28,6 @@ use litchi_iwa_common::shape::fill::Fill;
 use litchi_iwa_common::shape::shadow::{
     Angle as ShadowAngle, Appearance, BlurRadius, Drop, Offset, Opacity, Shadow,
 };
-use litchi_iwa_protos::chart_style_codec::{
-    self as codec, Archive, Limits as CodecLimits, Properties, property as rules,
-};
-use litchi_iwa_protos::shape_style_codec::native as stored;
 
 use super::{
     Limits, Refusal, Report, SERIES_STYLE_MESSAGE_TYPE, SymbolBudget, SymbolError, SymbolResult,

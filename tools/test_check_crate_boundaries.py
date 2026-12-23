@@ -6759,7 +6759,7 @@ fn rewrite_movie_title_operation(
     validate_canonical_object_framing();
     patch_movie_title_edge(expected_identifier, replacement_identifier);
     keynote_movie_caption_codec::rewrite_movie_caption_with_report(bytes);
-    keynote_chart_caption_graph_codec::encode_caption_graph_with_kind_with_report(bytes);
+    litchi_iwa_codecs::chart::caption_graph::encode_caption_graph_with_kind_with_report(bytes);
     let _ = (MOVIE_TITLE_FIELD, CAPTION_INFO_MESSAGE_TYPE, CaptionInfoArchive);
     let _ = DrawableCaptionKind::Title;
     prepare_package_metadata_additions_and_save_tokens();
@@ -6782,7 +6782,7 @@ fn rewrite_movie_title_operation(
             )
             graph_codec.write_text(
                 graph_codec.read_text(encoding="utf-8")
-                + "fn graph_route() { keynote_chart_caption_graph_codec; }\n",
+                + "fn graph_route() { litchi_iwa_codecs::chart::caption_graph; }\n",
                 encoding="utf-8",
             )
             # The codec and owner now contain the complete marker profile, so
@@ -8094,6 +8094,7 @@ fn rewrite_movie_title_operation(
                 encoding="utf-8",
             )
             tests = root / boundaries.KEYNOTE_SLIDE_MEDIA_LIFECYCLE_COMMENT_CODEC_TEST_SOURCE
+            tests.parent.mkdir(parents=True, exist_ok=True)
             tests.write_text(
                 "#[test]\nfn lifecycle_rewrite_round_trip() { prepare_comment_storage_lifecycle_rewrite(); execution_requirements; execute; replacing_storage_uuid; unknown; }\n",
                 encoding="utf-8",
@@ -17006,7 +17007,7 @@ fn rewrite_movie_title_operation(
         )
         self.assertEqual(
             boundaries.NUMBERS_TABLE_CELL_COMMENT_REPLY_MUTATION_CODEC_FUZZ_SOURCE,
-            Path("crates/litchi-iwa-protos/fuzz/fuzz_targets/comment_storage_reply_codec.rs"),
+            Path("crates/litchi-iwa-codecs/fuzz/fuzz_targets/comment_storage_reply_codec.rs"),
         )
 
     def test_numbers_table_cell_comment_reply_mutation_is_dormant_until_production_marker(

@@ -42,6 +42,22 @@ pub(super) fn rows_and_cells(
 #[derive(Default)]
 pub(super) struct XlsLayout {
     extras: Vec<Extra>,
+    /// Formats and geometry of all sheets, which replay as one edit.
+    late: Vec<(usize, String, crate::Props<'static>)>,
+    /// Where those items are in the dump. The last extras are theirs.
+    late_slots: std::ops::Range<usize>,
+    /// The layout of formatted columns, to write if their formats are dropped.
+    unformatted: Vec<Unformatted>,
+}
+
+/// A column item without its number format.
+#[cfg(feature = "xls")]
+struct Unformatted {
+    /// Where the sheet's layout belongs in the dump.
+    slot: usize,
+    sheet: usize,
+    path: String,
+    props: crate::Props<'static>,
 }
 
 #[cfg(feature = "xls")]
@@ -61,6 +77,24 @@ impl XlsLayout {
     ) -> Result<()> {
         let (skipped_heights, skipped_columns) =
             node.dump_layout(sheet, &mut |path, props, extra| {
+                if props.get(crate::Key::wire("numberformat")).is_some() {
+                    let mut rest = crate::Props::new();
+                    for (key, value) in props.iter() {
+                        if !key.eq_ignore_ascii_case("numberformat") {
+                            rest.push(key.clone(), value.clone());
+                        }
+                    }
+                    if !rest.is_empty() {
+                        self.unformatted.push(Unformatted {
+                            slot: out.items.len(),
+                            sheet,
+                            path: path.to_owned(),
+                            props: rest,
+                        });
+                    }
+                    self.late.push((sheet, path.to_owned(), props));
+                    return;
+                }
                 if extra {
                     self.extras.push(Extra {
                         slot: out.items.len(),
@@ -80,7 +114,150 @@ impl XlsLayout {
         Ok(())
     }
 
-    pub(super) fn finish(self, out: &mut Out) {
+    /// Collect what needs the cells of the sheet to exist.
+    pub(super) fn after_cells(
+        &mut self,
+        out: &mut Out,
+        node: &crate::format::xls::Node<'_>,
+        sheet: usize,
+    ) {
+        // Keep scalar values adjacent so replay can insert them all at once.
+        let mut skipped = false;
+        for (column, (first, last, count)) in
+            std::mem::take(&mut out.prefixes.0).into_iter().enumerate()
+        {
+            if count == 0 {
+                continue;
+            }
+            if last + 1 - first != count {
+                skipped = true;
+                continue;
+            }
+            let at = crate::format::workbook::Label::range(
+                (column as u32, first),
+                (column as u32, last),
+            );
+            self.late.push((
+                sheet,
+                format!("/sheet[{sheet}]/{}", at.as_str()),
+                crate::Props::new().with(crate::Key::wire("quotePrefix"), true),
+            ));
+        }
+        if skipped {
+            out.skip_sheet_format(sheet, "noncontiguous XLS quote prefixes");
+        }
+        match node.dump_merges() {
+            Ok(Some(list)) => self.late.push((
+                sheet,
+                format!("/sheet[{sheet}]"),
+                crate::Props::new().with(crate::Key::wire("merge"), list),
+            )),
+            Ok(None) => {},
+            Err(_) => out.skip_sheet_format(sheet, "XLS merged ranges"),
+        }
+    }
+
+    /// Write the collected items after every sheet and before the sheet
+    /// settings, which may protect a sheet.
+    pub(super) fn after_sheets(&mut self, out: &mut Out) {
+        self.late_slots.start = out.items.len();
+        for (sheet, path, props) in std::mem::take(&mut self.late) {
+            self.extras.push(Extra {
+                slot: out.items.len(),
+                sheet,
+                height_only: false,
+            });
+            out.set(&path, props);
+        }
+        self.late_slots.end = out.items.len();
+    }
+
+    /// Drop the late items when they take the replay beyond its item or history
+    /// limit. What the dump writes without them has priority.
+    fn fit_late(&mut self, out: &mut Out, source: usize) {
+        if self.late_slots.is_empty() {
+            return;
+        }
+        let Some(limit) = super::replay_cost::exceeded(&out.items, source, 0) else {
+            return;
+        };
+        let kept = self.extras.len() - self.late_slots.len();
+        for group in self.extras[kept..].chunk_by(|a, b| a.sheet == b.sheet) {
+            let dropped: Vec<_> = [
+                ("numberformat", "column number formats"),
+                ("quotePrefix", "quote prefixes"),
+                ("merge", "merged ranges"),
+            ]
+            .into_iter()
+            .filter(|(key, _)| {
+                group
+                    .iter()
+                    .any(|extra| super::replay_cost::assigns(&out.items[extra.slot], key))
+            })
+            .map(|(_, name)| name)
+            .collect();
+            out.skip_sheet_format(
+                group[0].sheet,
+                &format!("XLS {} at the {limit}", dropped.join(", ")),
+            );
+        }
+        self.extras.truncate(kept);
+        out.items.drain(self.late_slots.clone());
+        self.write_unformatted(out, limit);
+    }
+
+    /// Put the layout of columns that lost their format where it would stand
+    /// without one. As for other columns, only outlined ones are written.
+    fn write_unformatted(&mut self, out: &mut Out, limit: &str) {
+        let mut columns = std::mem::take(&mut self.unformatted);
+        let mut skipped = 0;
+        columns.retain(|column| {
+            let outlined = ["outlineLevel", "collapsed"]
+                .iter()
+                .any(|key| column.props.get(crate::Key::wire(*key)).is_some());
+            if !outlined && skipped != column.sheet {
+                skipped = column.sheet;
+                out.skip_sheet_format(
+                    column.sheet,
+                    &format!("XLS width or visibility of formatted columns at the {limit}"),
+                );
+            }
+            outlined
+        });
+        if columns.is_empty() {
+            return;
+        }
+        let mut columns = columns.into_iter().peekable();
+        let mut extras = std::mem::take(&mut self.extras).into_iter().peekable();
+        for (slot, item) in std::mem::take(&mut out.items).into_iter().enumerate() {
+            while let Some(column) = columns.next_if(|column| column.slot == slot) {
+                self.write_column(out, column);
+            }
+            if let Some(extra) = extras.next_if(|extra| extra.slot == slot) {
+                self.extras.push(Extra {
+                    slot: out.items.len(),
+                    ..extra
+                });
+            }
+            out.items.push(item);
+        }
+        for column in columns {
+            self.write_column(out, column);
+        }
+    }
+
+    fn write_column(&mut self, out: &mut Out, column: Unformatted) {
+        self.extras.push(Extra {
+            slot: out.items.len(),
+            sheet: column.sheet,
+            height_only: false,
+        });
+        out.set(&column.path, column.props);
+    }
+
+    /// `source` is the size of the dumped file.
+    pub(super) fn finish(mut self, out: &mut Out, source: usize) {
+        self.fit_late(out, source);
         let limit = crate::transaction::SemanticLimits::default().max_operations();
         if out.items.len() <= limit || self.extras.is_empty() {
             return;
@@ -120,5 +297,26 @@ impl XlsLayout {
             slot += 1;
             keep
         });
+    }
+}
+
+/// A column of prefixed text needs only one formatting item on replay.
+#[cfg(feature = "xls")]
+#[derive(Default)]
+pub(super) struct Prefixes(Vec<(u32, u32, u32)>);
+
+#[cfg(feature = "xls")]
+impl Prefixes {
+    pub(super) fn record(&mut self, column: u32, row: u32) {
+        let i = column as usize;
+        if self.0.len() <= i {
+            self.0.resize(i + 1, (0, 0, 0));
+        }
+        let (first, last, n) = &mut self.0[i];
+        if *n == 0 || row < *first {
+            *first = row;
+        }
+        *last = (*last).max(row);
+        *n += 1;
     }
 }

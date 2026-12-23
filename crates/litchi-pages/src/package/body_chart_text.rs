@@ -11,9 +11,9 @@ use std::sync::Arc;
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::SharedBytes;
+use litchi_iwa_codecs::chart::data as chart_data_codec;
+use litchi_iwa_codecs::chart::style::{self as chart_codec, Archive as ChartArchive};
 use litchi_iwa_common::chart::axis::Axis;
-use litchi_iwa_protos::chart_data_codec;
-use litchi_iwa_protos::chart_style_codec::{self as chart_codec, Archive as ChartArchive};
 use litchi_iwa_style::chart_text::{self, ChartTextKind};
 use thiserror::Error as ThisError;
 

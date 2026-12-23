@@ -85,6 +85,32 @@ class IwaCodecBoundaryTests(unittest.TestCase):
                             if prefix + "protos" in rule:
                                 self.assertIn(prefix + "codecs", rule)
 
+    def test_all_views_from_each_role_are_reviewed(self):
+        roles = (
+            "src/lib.rs structural\n"
+            "src/one.rs lazy buffa_a_generated buffa_b_generated\n"
+            "src/two.rs bounded buffa_b_generated\n"
+        )
+        self.assertEqual(common.iwa_codec_views(roles), {"buffa_a_generated", "buffa_b_generated"})
+
+    def test_split_codec_checks_include_children_and_keep_oracles_gated(self):
+        codec = self.root / "codec.rs"
+        codec.write_text("mod read;\n#[cfg(test)]\nmod tests;\n", encoding="utf-8")
+        children = self.root / "codec"
+        children.mkdir()
+        (children / "read.rs").write_text("fn read_payload() {}", encoding="utf-8")
+        (children / "tests.rs").write_text("fn oracle() {}", encoding="utf-8")
+        source = common.iwa_codec_source(codec)
+        self.assertIn("fn oracle()", source)
+        production = common._mask_rust_cfg_test_items(source)
+        self.assertIn("fn read_payload()", production)
+        self.assertNotIn("fn oracle()", production)
+
+    def test_comment_reply_coverage_survives_line_comments_in_sibling_tests(self):
+        self.assertEqual(
+            numbers.audit_numbers_table_cell_comment_reply_codec_rewrite_source_topology(), []
+        )
+
     def test_only_schema_and_codec_crates_can_import_generated_views(self):
         view = min(common.IWA_CODEC_EXPOSED_VIEWS)
         statement = f"use litchi_iwa_protos::{view} as projection;\n"
@@ -105,3 +131,26 @@ class IwaCodecBoundaryTests(unittest.TestCase):
         self.assertEqual(len(violations), len(forbidden), violations)
         for path in forbidden:
             self.assertTrue(any(str(Path(path)) in message for message in violations), path)
+
+    def test_chart_view_is_hidden_in_schema_and_never_reexported(self):
+        self.copy_sources(common.IWA_PROTOS_FACADE_SOURCE)
+        schema = self.root / common.IWA_PROTOS_FACADE_SOURCE
+        view = common.IWA_CHART_DATA_CODEC_GENERATED_MODULE
+        self.assertEqual(common._chart_generated_view(self.root, "", view), [])
+        export = f"pub use litchi_iwa_protos::{view} as projection;"
+        violations = common._chart_generated_view(self.root, export, view)
+        self.assertTrue(any("re-export" in message for message in violations), violations)
+        source = schema.read_text(encoding="utf-8")
+        schema.write_text(
+            source.replace(f"#[doc(hidden)]\npub mod {view}", f"pub mod {view}"),
+            encoding="utf-8",
+        )
+        violations = common._chart_generated_view(self.root, "", view)
+        self.assertTrue(any("hidden" in message for message in violations), violations)
+
+    def test_chart_data_rewrite_checks_nested_production_sources(self):
+        codec = common.IWA_CHART_DATA_CODEC_SOURCE
+        rewrite = codec.with_suffix("") / "rewrite"
+        self.copy_sources(codec, rewrite / "emit.rs", codec.with_suffix("") / "rewrite_tests.rs")
+        sources = dict(common._chart_data_codec_production_sources(self.root))
+        self.assertEqual(set(sources), {self.root / codec, self.root / rewrite / "emit.rs"})

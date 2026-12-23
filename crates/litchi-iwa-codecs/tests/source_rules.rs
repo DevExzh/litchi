@@ -3,15 +3,19 @@
 use std::{collections::BTreeMap, fs, path::Path};
 
 // The schema crate still applies the same scanner to its remaining codecs.
+#[path = "source_rules/chart.rs"]
+mod chart;
 #[path = "../../litchi-iwa-protos/src/production_codec_guard/source.rs"]
 mod guard;
+#[path = "source_rules/projections.rs"]
+mod projections;
 
 use guard::{
     FORBIDDEN_BUFFA_OWNERSHIP_MARKERS, FORBIDDEN_MESSAGE_MARKERS, has_forbidden_codec_marker,
     production_codec_source, uses_retired_runtime,
 };
 
-// One row per source, with the view module only for codecs that use one.
+// Each row names a source, its role and all the generated views it uses.
 // The workspace boundary checker gets the exposed modules from the same rows.
 const ROLES: &str = include_str!("source_rules/roles.txt");
 
@@ -38,10 +42,20 @@ fn generated_view(word: &str) -> bool {
     word.starts_with("buffa_") && word.ends_with("_generated")
 }
 
+fn test_module(parent: &str, name: &str) -> bool {
+    let declaration = format!("mod {name};");
+    parent.contains(&format!("#[cfg(test)]\n{declaration}"))
+        && !production_codec_source(parent).contains(&declaration)
+}
+
 fn check_source(path: &str, role: &[&str], source: &str) -> Result<(), &'static str> {
     // Standalone oracles can use owned schema messages just like inline tests.
-    if role == ["test"] {
-        if !path.starts_with("tests/")
+    if role == ["test"] || role == ["fuzz"] {
+        if role == ["fuzz"] {
+            if !path.starts_with("fuzz/fuzz_targets/") {
+                return Err("expected a fuzz target");
+            }
+        } else if !path.starts_with("tests/")
             && !path.ends_with("/tests.rs")
             && !path.ends_with("_tests.rs")
         {
@@ -75,27 +89,41 @@ fn check_source(path: &str, role: &[&str], source: &str) -> Result<(), &'static 
     let lazy = production.contains("decode_lazy_view");
     let eager = production.contains("decode_view(");
     match role {
+        // Wire helpers can use Buffa errors and limits without a generated projection.
+        ["wire"] => {
+            if lazy || eager || words.any(generated_view) || production.contains("try_encode") {
+                return Err("unexpected view operation");
+            }
+        },
         ["structural" | "raw"] => {
             if lazy || eager || words.any(|word| word == "buffa" || generated_view(word)) {
                 return Err("unexpected Buffa use");
             }
         },
         [
-            mode @ ("lazy" | "eager" | "bounded" | "lazy+bounded"),
-            module,
+            mode @ ("lazy" | "eager" | "bounded" | "lazy+bounded" | "leaf"),
+            modules @ ..,
         ] => {
-            if !generated_view(module)
-                || !production.contains(&format!("litchi_iwa_protos::{module}::"))
-                || words.any(|word| generated_view(word) && word != *module)
+            if modules.is_empty()
+                || modules.iter().enumerate().any(|(index, module)| {
+                    !generated_view(module)
+                        || modules[..index].contains(module)
+                        || !production.contains(&format!("litchi_iwa_protos::{module}::"))
+                })
+                || words.any(|word| generated_view(word) && !modules.contains(&word))
             {
                 return Err("unexpected or missing projection");
             }
             if lazy != matches!(*mode, "lazy" | "lazy+bounded") || eager != (*mode == "eager") {
                 return Err("unexpected or missing view decode");
             }
-            if matches!(*mode, "bounded" | "lazy+bounded")
-                && !(production.contains("try_encoded_len")
-                    && production.contains("try_encode_bounded"))
+            // The comment leaf writer computes its length on the wire before encoding.
+            if (*mode == "leaf"
+                && (path != "src/text/comment_storage/leaf.rs"
+                    || !production.contains("try_encode_bounded")))
+                || (matches!(*mode, "bounded" | "lazy+bounded")
+                    && !(production.contains("try_encoded_len")
+                        && production.contains("try_encode_bounded")))
             {
                 return Err("missing bounded encoding");
             }
@@ -113,7 +141,7 @@ fn every_source_has_a_reviewed_role() {
         let mut fields = row.split_ascii_whitespace();
         let path = fields.next().unwrap();
         let role = fields.collect::<Vec<_>>();
-        if let [_, module] = role.as_slice() {
+        for module in role.iter().skip(1) {
             let declaration = format!("mod {module} {{");
             assert_eq!(schema.matches(&declaration).count(), 1, "{module}");
             assert!(
@@ -137,7 +165,17 @@ fn every_source_has_a_reviewed_role() {
     );
     for path in actual {
         let source = fs::read_to_string(&path).unwrap();
-        if let Err(reason) = check_source(&path, &roles[path.as_str()], &source) {
+        let role = &roles[path.as_str()];
+        if role.as_slice() == ["test"] && path.starts_with("src/") {
+            let file = Path::new(&path);
+            let parent = file.parent().unwrap().with_extension("rs");
+            let name = file.file_stem().unwrap().to_str().unwrap();
+            assert!(
+                test_module(&fs::read_to_string(parent).unwrap(), name),
+                "{path} must be declared with #[cfg(test)]"
+            );
+        }
+        if let Err(reason) = check_source(&path, role, &source) {
             panic!("{path}: {reason}");
         }
     }
@@ -185,6 +223,16 @@ fn view_roles_require_their_projection_and_operations() {
     let lazy = format!("{import} decode_lazy_view(input)");
     let bounded = format!("{import} try_encoded_len() try_encode_bounded(limit, output)");
     assert!(check("eager", &eager).is_ok());
+    assert!(check("leaf", &bounded).is_err());
+    let leaf =
+        |source: &str| check_source("src/text/comment_storage/leaf.rs", &["leaf", view], source);
+    assert!(leaf(&format!("{import} try_encode_bounded(limit, output)")).is_ok());
+    assert!(leaf(import).is_err());
+    let wire = |source| check_source("wire.rs", &["wire"], source);
+    assert!(wire("use buffa::DecodeError;").is_ok());
+    for violation in [import, &eager, &lazy, "try_encode_bounded(output)"] {
+        assert!(wire(violation).is_err());
+    }
     assert!(check("lazy", &lazy).is_ok());
     assert!(check("bounded", &bounded).is_ok());
     assert!(check("lazy+bounded", &format!("{lazy} {bounded}")).is_ok());
@@ -199,9 +247,40 @@ fn view_roles_require_their_projection_and_operations() {
 }
 
 #[test]
+fn multiple_views_must_match_the_reviewed_set() {
+    let first = "buffa_first_generated";
+    let second = "buffa_second_generated";
+    let source = format!(
+        "use litchi_iwa_protos::{first}::A; use litchi_iwa_protos::{second}::B; decode_lazy_view(x)"
+    );
+    let check = |role: &[&str]| check_source("codec.rs", role, &source);
+    assert!(check(&["lazy", second, first]).is_ok());
+    assert!(check(&["lazy"]).is_err());
+    assert!(check(&["lazy", first]).is_err());
+    assert!(check(&["lazy", first, second, second]).is_err());
+    assert!(check(&["lazy", first, second, "buffa_unused_generated"]).is_err());
+    assert!(check(&["eager", first, second]).is_err());
+}
+
+#[test]
 fn test_files_can_use_owned_oracles_but_not_the_retired_runtime() {
     let test = |source| check_source("src/text/tests.rs", &["test"], source);
     assert!(test("Message::decode(input)").is_ok());
     assert!(test("use prost::Message;").is_err());
     assert!(check_source("src/lib.rs", &["test"], "").is_err());
+    assert!(check_source("src/lib.rs", &["fuzz"], "").is_err());
+    assert!(
+        check_source(
+            "fuzz/fuzz_targets/target.rs",
+            &["fuzz"],
+            "use prost::Message;"
+        )
+        .is_err()
+    );
+    assert!(test_module("#[cfg(test)]\nmod tests;", "tests"));
+    assert!(!test_module("pub mod tests;", "tests"));
+    assert!(!test_module(
+        "#[cfg(test)]\nmod other;\nmod tests;",
+        "tests"
+    ));
 }

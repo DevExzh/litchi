@@ -11,6 +11,7 @@ use litchi_xls::worksheet::StoredCellView;
 
 use super::Xls;
 use super::children::Children;
+use super::feature_write::workbook;
 use super::owner::{CellData, ColumnLayout, Grid, LayoutLookup as _, RowLayout, SheetHandle};
 use super::spec::{
     CELL_PROPS, COLUMN_PROPS, CellKey, ColumnKey, Kind, NAMED_RANGE_PROPS, NamedRangeKey,
@@ -455,18 +456,45 @@ impl<'f> Node<'f> {
         self.file.finish(|| self.props_unfenced())
     }
 
+    // Reuse the same projection for the dump's loss warning. In particular,
+    // looking for mixed calculation fields must not scan the sheets twice.
+    pub(crate) fn dump_workbook(&self) -> Result<(Format<'_>, Option<&'static str>)> {
+        self.file.finish(|| self.workbook_format(true))
+    }
+
+    fn workbook_format(&self, compare_sheets: bool) -> Result<(Format<'_>, Option<&'static str>)> {
+        let metadata = Box::new(self.file.owner().metadata()?);
+        let date_1904 = self.file.date_1904()?;
+        let settings = if compare_sheets {
+            self.file.owner().common_workbook_settings()
+        } else {
+            self.file.owner().workbook_settings()
+        };
+        let (settings, omitted) = match settings {
+            Ok(settings) => {
+                let reason = match (settings.has_password(), settings.inconsistent_calculation()) {
+                    (true, true) => Some(
+                        "the workbook password and calculation settings that differ between worksheets",
+                    ),
+                    (true, false) => Some("the workbook password"),
+                    (false, true) => Some("calculation settings that differ between worksheets"),
+                    _ => None,
+                };
+                (settings, reason)
+            },
+            Err(_) => (Default::default(), Some("unreadable workbook settings")),
+        };
+        let props = Props::Workbook {
+            metadata,
+            date_1904,
+            settings,
+        };
+        Ok((Format::new(WORKBOOK_PROPS, Source::Xls(props)), omitted))
+    }
+
     pub(super) fn props_unfenced(&self) -> Result<Format<'_>> {
         let (table, props) = match &self.item {
-            Item::Workbook => {
-                let metadata = self.file.owner().metadata()?;
-                (
-                    WORKBOOK_PROPS,
-                    Props::Workbook {
-                        metadata: Box::new(metadata),
-                        date_1904: self.file.date_1904()?,
-                    },
-                )
-            },
+            Item::Workbook => return self.workbook_format(false).map(|(format, _)| format),
             Item::Sheet(sheet) => {
                 let view = sheet
                     .handle
@@ -485,15 +513,26 @@ impl<'f> Node<'f> {
                 )
             },
             Item::Cell(item) => (CELL_PROPS, Props::Cell(self.cell_props(item.at())?)),
-            Item::Range(_) => return Ok(Format::empty()),
+            Item::Range(range) => {
+                let (r, c, end, last) = range.rect;
+                let exact = self.file.cell_merge(self.sheet, (r, c))
+                    == Some(litchi_xls::sheet_features::Area::new(
+                        r as u16,
+                        c as u16,
+                        end as u16,
+                        last as u16,
+                    ));
+                (super::spec::RANGE_PROPS, Props::Range(exact))
+            },
             Item::Row(row) => (
                 ROW_PROPS,
                 Props::Row(self.sheet_handle()?.and_then_row(row.index)?),
             ),
-            Item::Column(column) => (
-                COLUMN_PROPS,
-                Props::Column(self.sheet_handle()?.and_then_column(column.index)?),
-            ),
+            Item::Column(column) => {
+                let layout = self.sheet_handle()?.and_then_column(column.index)?;
+                let format = layout.and_then(|l| super::layout::number_format(self.file, l.xf));
+                (COLUMN_PROPS, Props::Column(layout, format))
+            },
             Item::NamedRange(index) => {
                 let names = defined_names(self.file)?;
                 let Some(name) = names.get(*index) else {
@@ -561,6 +600,7 @@ pub(crate) enum Props<'a> {
     Workbook {
         metadata: Box<litchi_core::Metadata>,
         date_1904: bool,
+        settings: litchi_xls::sheet_features::edit::WorkbookSettings,
     },
     Sheet {
         name: String,
@@ -569,8 +609,9 @@ pub(crate) enum Props<'a> {
         print: litchi_xls::sheet_features::edit::PrintSettings,
     },
     Cell(CellProps<'a>),
+    Range(bool),
     Row(Option<RowLayout>),
-    Column(Option<ColumnLayout>),
+    Column(Option<ColumnLayout>, Option<Value<'static>>),
     NamedRange {
         name: &'a litchi_xls::DefinedName,
         scope: Option<Cow<'a, str>>,
@@ -608,8 +649,9 @@ impl fmt::Debug for Props<'_> {
             Self::Workbook { .. } => "Workbook",
             Self::Sheet { .. } => "Sheet",
             Self::Cell(_) => "Cell",
+            Self::Range(_) => "Range",
             Self::Row(_) => "Row",
-            Self::Column(_) => "Column",
+            Self::Column(..) => "Column",
             Self::NamedRange { .. } => "NamedRange",
             Self::Feature(..) => "Feature",
         };
@@ -623,7 +665,17 @@ impl<'a> Props<'a> {
             Self::Workbook {
                 metadata,
                 date_1904,
-            } => workbook_value(metadata, *date_1904, WorkbookKey::at(index)?),
+                settings,
+            } => match workbook::TABLE.access(index)? {
+                crate::registry::Access::Set(workbook::Key::Metadata(key)) => {
+                    workbook_value(metadata, *date_1904, key)
+                },
+                crate::registry::Access::Set(workbook::Key::Date) => {
+                    workbook_value(metadata, *date_1904, WorkbookKey::Date1904)
+                },
+                crate::registry::Access::Set(key) => workbook::value(key, settings),
+                _ => workbook_value(metadata, *date_1904, WorkbookKey::at(index)?),
+            },
             Self::Sheet {
                 settings, print, ..
             } if index >= 3 => match index {
@@ -681,9 +733,11 @@ impl<'a> Props<'a> {
                 },
             },
             Self::Cell(cell) => cell.get(CellKey::at(index)?),
+            Self::Range(exact) => Some(Value::Bool(*exact)),
             Self::Feature(feature, sheet) => feature.value(index, sheet),
             Self::Row(row) => row.and_then(|layout| row_value(layout, RowKey::at(index)?)),
-            Self::Column(column) => {
+            Self::Column(_, code) if index == 5 => code.clone(),
+            Self::Column(column, _) => {
                 column.and_then(|layout| column_value(layout, ColumnKey::at(index)?))
             },
             Self::NamedRange { name, scope } => match NamedRangeKey::at(index)? {
@@ -732,10 +786,10 @@ fn workbook_value(
             .modified
             .and_then(crate::format::workbook::utc_text),
         WorkbookKey::Date1904 => date_1904.then_some(Value::Bool(true)),
+        WorkbookKey::ExtendedManager => metadata.manager.as_deref().map(text),
+        WorkbookKey::ExtendedCompany => metadata.company.as_deref().map(text),
         WorkbookKey::ActiveTab
         | WorkbookKey::ExtendedTemplate
-        | WorkbookKey::ExtendedManager
-        | WorkbookKey::ExtendedCompany
         | WorkbookKey::ExtendedApplication
         | WorkbookKey::ExtendedPages
         | WorkbookKey::ExtendedWords

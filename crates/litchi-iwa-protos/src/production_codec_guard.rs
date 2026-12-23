@@ -10,11 +10,6 @@ mod tests {
     const FOCUSED_CODECS: &[(&str, &str)] = &[
         ("archive", include_str!("archive_codec.rs")),
         ("text_storage", include_str!("text_storage_codec.rs")),
-        ("comment_storage", include_str!("comment_storage_codec.rs")),
-        (
-            "comment_storage_lifecycle",
-            include_str!("comment_storage_codec/lifecycle.rs"),
-        ),
         (
             "group_node_category",
             include_str!("group_node_category_codec.rs"),
@@ -24,57 +19,12 @@ mod tests {
             include_str!("keynote_document_codec.rs"),
         ),
         (
-            "keynote_chart_caption",
-            include_str!("keynote_chart_caption_codec.rs"),
-        ),
-        (
             "keynote_movie_caption",
             include_str!("keynote_movie_caption_codec.rs"),
         ),
-        ("movie_playback", include_str!("movie_playback_codec.rs")),
         (
             "keynote_movie_geometry",
             include_str!("keynote_movie_geometry_codec.rs"),
-        ),
-        (
-            "keynote_chart_legend",
-            include_str!("keynote_chart_legend_codec.rs"),
-        ),
-        (
-            "chart_arrangement",
-            include_str!("chart_arrangement_codec.rs"),
-        ),
-        ("chart_metadata", include_str!("chart_metadata_codec.rs")),
-        ("chart_data", include_str!("chart_data_codec.rs")),
-        ("chart_style", include_str!("chart_style_codec.rs")),
-        (
-            "chart_style_merge",
-            include_str!("chart_style_codec/merge.rs"),
-        ),
-        ("shape_style", include_str!("shape_style_codec.rs")),
-        (
-            "shape_style_native",
-            include_str!("shape_style_codec/native.rs"),
-        ),
-        (
-            "chart_data_rewrite",
-            include_str!("chart_data_codec/rewrite.rs"),
-        ),
-        (
-            "chart_grid_creation",
-            include_str!("chart_grid_creation_codec.rs"),
-        ),
-        (
-            "keynote_chart_title",
-            include_str!("keynote_chart_title_codec.rs"),
-        ),
-        (
-            "keynote_chart_axis_title",
-            include_str!("keynote_chart_axis_title_codec.rs"),
-        ),
-        (
-            "keynote_chart_axis_value_settings",
-            include_str!("keynote_chart_axis_value_settings_codec.rs"),
         ),
         (
             "keynote_placeholder_text",
@@ -164,7 +114,6 @@ mod tests {
             include_str!("pages_hidden_state_codec.rs"),
         ),
         ("pages_media", include_str!("pages_media_codec.rs")),
-        ("drawable_parent", include_str!("drawable_parent_codec.rs")),
         (
             "pages_movie_caption",
             include_str!("pages_movie_caption_codec.rs"),
@@ -601,11 +550,6 @@ mod oracle {
         let build_script = include_str!("../build.rs");
         for (name, _) in FOCUSED_CODECS {
             let source_path = match *name {
-                "chart_data_rewrite" => "chart_data_codec/rewrite.rs".to_owned(),
-                "shape_style_native" => "shape_style_codec/native.rs".to_owned(),
-                "chart_style_merge" => "chart_style_codec/merge.rs".to_owned(),
-                "chart_grid_creation" => "chart_grid_creation_codec.rs".to_owned(),
-                "comment_storage_lifecycle" => "comment_storage_codec/lifecycle.rs".to_owned(),
                 "keynote_media_lifecycle_node_cache" => {
                     "keynote_media_lifecycle_codec/node_cache.rs".to_owned()
                 },

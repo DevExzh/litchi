@@ -1,11 +1,11 @@
 //! Staging row and column layout changes against a workbook snapshot.
 
+use super::default_width::first_values;
 use crate::cell_values::{
-    EOF, Edit, MAX_STAGED_CHANGES, Selector, SourceProtectionPolicy, layout, tabs,
+    Edit, MAX_STAGED_CHANGES, Selector, SourceProtectionPolicy, layout, tabs,
 };
 use crate::{Error, Result};
-use litchi_biff::Records;
-use litchi_core::{binary, edit::RefusalKind};
+use litchi_core::edit::RefusalKind;
 
 impl Edit {
     /// Sets one row's height in twips (1/20 point) and marks it custom.
@@ -216,23 +216,20 @@ impl Edit {
             .ok_or_else(|| Error::InvalidData("worksheet substream is outside Workbook".into()))
     }
 
-    /// The `DefColWidth` width in 1/256 character, for a newly covered column.
+    /// The width a column without `ColInfo` has, for a newly covered column.
     fn default_column_width(&self, selector: Selector<'_>) -> Result<u16> {
+        const DEF_COL_WIDTH: u16 = 0x0055;
+        const FONT: u16 = 0x0031;
         let sheet = self.require_sheet(selector, "column layout")?;
-        let stream = self.sheet_stream(sheet)?;
-        let mut width = 8_u16;
-        for item in Records::new(stream, litchi_biff::Limits::default())? {
-            let record = item?;
-            match record.kind().get() {
-                0x0055 if record.payload().len() >= 2 => {
-                    width = binary::read_u16_le_at(record.payload(), 0)?;
-                    break;
-                },
-                EOF => break,
-                _ => {},
-            }
-        }
-        Ok(width.saturating_mul(256))
+        // The standard width follows the cell table.
+        let kinds = [DEF_COL_WIDTH, layout::STANDARD_WIDTH];
+        let [characters, standard] = first_values(self.sheet_stream(sheet)?, kinds)?;
+        let [font, _] = first_values(&self.source.inner.workbook_stream, [FONT, FONT])?;
+        Ok(layout::default_column_width(
+            characters.unwrap_or(8),
+            standard,
+            font.unwrap_or(200),
+        ))
     }
 
     fn require_layout_sheet(&self, selector: Selector<'_>, context: &str) -> Result<usize> {

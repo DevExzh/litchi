@@ -31,6 +31,8 @@ pub struct FormatChange {
     pub locked: Option<bool>,
     /// Whether the cell's formula is hidden when its worksheet is protected.
     pub formula_hidden: Option<bool>,
+    /// Whether the cell XF uses a text prefix (f123Prefix).
+    pub quote_prefix: Option<bool>,
     /// Horizontal alignment (`alc`).
     pub horizontal: Option<HorizontalAlignment>,
     /// Vertical alignment (`alcV`).
@@ -212,6 +214,9 @@ pub(crate) fn apply(
             attributes |= ATTRIBUTE_PROTECTION;
         }
     }
+    if let Some(prefix) = change.quote_prefix {
+        output[4] = (output[4] & !8) | (u8::from(prefix) << 3);
+    }
     let mut alignment = output[6];
     if let Some(horizontal) = change.horizontal {
         alignment = (alignment & !0x07) | horizontal.code();
@@ -302,7 +307,9 @@ pub(crate) fn apply(
     let mut applied = *change;
     applied.border_color = None;
     for (index, (style, shift, color_shift)) in edges.into_iter().enumerate() {
-        let color = change.edge_color(index);
+        let color = change
+            .edge_color(index)
+            .or_else(|| (index == 4 && style == Some(BorderStyle::None)).then_some(None));
         if style.is_none() && color.is_none() {
             continue;
         }

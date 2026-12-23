@@ -45,10 +45,14 @@ pub use shape_style::{LinearGradient, ShapeStyle};
 #[path = "body_format.rs"]
 mod body_format;
 pub use body_format::TextFrameFormat;
+pub(super) mod advance;
+pub(super) mod background;
+mod background_attributes;
 #[path = "character_format.rs"]
 mod character_format;
 #[path = "paragraph_format.rs"]
 mod paragraph_format;
+mod table_edges;
 pub use character_format::CharacterFormat;
 pub use paragraph_format::{ListStyle, ParagraphFormat};
 
@@ -510,6 +514,7 @@ impl<'a> TextProperties<'a> {
 /// One formatting assignment for [`super::Edit::set_text_properties`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextAssignment<'a> {
+    table_edges: table_edges::Edges<'a>,
     target: TextTarget,
     properties: TextProperties<'a>,
 }
@@ -518,7 +523,11 @@ impl<'a> TextAssignment<'a> {
     /// Assign `properties` to `target`.
     #[must_use]
     pub const fn new(target: TextTarget, properties: TextProperties<'a>) -> Self {
-        Self { target, properties }
+        Self {
+            target,
+            properties,
+            table_edges: table_edges::Edges::Cell,
+        }
     }
     /// The addressed element.
     #[must_use]
@@ -725,6 +734,9 @@ fn stage_admitted_text_edits(
     // run, however its binding reads. A shape's children are still read by
     // name, and a cell's row and column are still positions.
     let mut checked = std::collections::HashSet::new();
+    let scope_at = |shape: crate::shape::Shape<'_>| {
+        crate::table::shape::navigation_scope(xml, shape.common().namespace_offset())
+    };
     let may_have_references = memchr::memchr(b'&', xml).is_some();
     for edit in edits {
         let shape = original.at(shape_position(edit.target).get())?;
@@ -759,7 +771,7 @@ fn stage_admitted_text_edits(
         let range = shape.common().span()?.range(xml.len())?;
         match selection {
             None => {
-                let scope = crate::table::shape::navigation_scope(xml, range.start)?;
+                let scope = scope_at(shape)?;
                 let fragment = &xml[range];
                 shape_children(fragment, &root(fragment)?, &scope)?;
             },
@@ -869,7 +881,20 @@ fn stage_admitted_text_edits(
                 let selected = cells.cell(element, row, column)?;
                 let current = selected.xml;
                 let inherited = selected.scope.as_ref();
-                check_cell_target(current, !edit.properties.borders.is_empty())?;
+                let exposed;
+                let mut grid_edit;
+                let edit = if edit.table_edges != table_edges::Edges::Cell {
+                    exposed = cells.exposed_edges(element, row, column, edit)?;
+                    if exposed.is_empty() && edit.properties.fill.is_none() {
+                        continue;
+                    }
+                    grid_edit = *edit;
+                    grid_edit.properties.borders = &exposed;
+                    &grid_edit
+                } else {
+                    check_cell_target(current, !edit.properties.borders.is_empty())?;
+                    edit
+                };
                 let rewritten = match edit.target {
                     TextTarget::CellParagraph { paragraph, .. } => rewrite_cell_paragraph(
                         current,
@@ -940,8 +965,7 @@ fn stage_admitted_text_edits(
                 match local {
                     Some((paragraph, run, span)) => {
                         if !bodies.contains_key(&slot) {
-                            let inherited =
-                                crate::table::shape::navigation_scope(xml, elements[slot].1.start)?;
+                            let inherited = scope_at(shape)?;
                             let located = ShapeParagraphs::locate(element, &inherited)?;
                             bodies.try_reserve(1).map_err(|source| Error::Allocation {
                                 resource: "opened-presentation text property bodies",
@@ -987,8 +1011,7 @@ fn stage_admitted_text_edits(
                         {
                             elements[slot].2 = located.splice(&elements[slot].2)?;
                         }
-                        let scope =
-                            crate::table::shape::navigation_scope(xml, elements[slot].1.start)?;
+                        let scope = scope_at(shape)?;
                         rewrite_shape(&elements[slot].2, edit.target, &edit.properties, &scope)?
                     },
                 }
@@ -997,7 +1020,7 @@ fn stage_admitted_text_edits(
         let element = &elements[slot].2;
         if replacement != *element {
             if edit.properties.text.is_none() {
-                let scope = crate::table::shape::navigation_scope(xml, elements[slot].1.start)?;
+                let scope = scope_at(shape)?;
                 if same_property_element(element, &replacement, Some(&scope))? {
                     continue;
                 }
@@ -1213,7 +1236,10 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
             "paragraph properties cannot be assigned to an individual run",
         ));
     }
-    if properties.is_empty() && !matches!(edit.target, TextTarget::CellMerge { .. }) {
+    if properties.is_empty()
+        && !matches!(edit.table_edges, table_edges::Edges::Grid(_))
+        && !matches!(edit.target, TextTarget::CellMerge { .. })
+    {
         return Err(Error::Invalid(
             "a text property edit assigns nothing".into(),
         ));

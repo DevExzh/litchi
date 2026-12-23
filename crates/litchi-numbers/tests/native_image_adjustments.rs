@@ -12,10 +12,11 @@ use litchi_iwa_archive::{
     Limits,
     package::{Catalog, EntryEdit},
 };
+use litchi_iwa_codecs::drawable::image_adjustments as codec;
 use litchi_iwa_common::{WireLimits, wire::WireView};
 use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
 use litchi_iwa_protos::Message as _;
-use litchi_iwa_protos::{image_adjustments_codec as codec, tsd};
+use litchi_iwa_protos::tsd;
 use litchi_numbers::cell::Value;
 use litchi_numbers::shape::image::adjustments::Error as SheetImageAdjustmentsError;
 use litchi_numbers::{

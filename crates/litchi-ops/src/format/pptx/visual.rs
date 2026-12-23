@@ -74,6 +74,7 @@ pub(super) struct Visual {
     pub(super) geometry: Option<String>,
     crop: Option<[Option<f64>; 4]>,
     attributes: Vec<Attribute>,
+    background: super::super::background::Background,
     style: Option<Box<litchi_pptx::opened::ShapeStyle>>,
     omitted_paint: bool,
 }
@@ -84,17 +85,24 @@ enum Part {
     SlideData,
     Background,
     BackgroundProps,
+    Image,
+    Blip,
     ShapeProps,
     Line,
     Fill,
     LineFill,
     PictureFill,
     Effects,
+    Gradient,
     Other,
 }
 
-pub(super) fn background(scene: &litchi_pptx::shape::owned::Scene) -> Result<Option<String>> {
-    Ok(Visual::read(litchi_pptx::shape::owned::raw::xml(scene))?.fill)
+pub(super) fn background(
+    scene: &litchi_pptx::shape::owned::Scene,
+) -> Result<super::super::background::Background> {
+    let mut visual = Visual::read(litchi_pptx::shape::owned::raw::xml(scene))?;
+    visual.background.paint = visual.fill;
+    Ok(visual.background)
 }
 
 impl Visual {
@@ -149,8 +157,24 @@ impl Visual {
                         &tag,
                         &reader,
                         open,
+                        None,
                     )
                     .is_none();
+                    // The wire keys describe colors, stops and angle. A new
+                    // shape has no explicit rotation or shadow alignment.
+                    if local.as_ref() == b"gradFill" {
+                        result.omitted_paint |= attr(&tag, b"rotWithShape")?.is_some();
+                        Part::Gradient
+                    } else {
+                        if local.as_ref() == b"outerShdw" {
+                            result.omitted_paint |= attr(&tag, b"algn")?.is_some();
+                        }
+                        Part::Other
+                    }
+                },
+                (Some(Part::Gradient), b"lin") if dml => {
+                    result.omitted_paint |=
+                        attr(&tag, b"scaled")?.as_deref().and_then(lexical::boolean) != Some(true);
                     Part::Other
                 },
                 (Some(Part::ShapeProps), b"effectDag" | b"grpFill" | b"blipFill") if dml => {
@@ -159,11 +183,64 @@ impl Visual {
                 },
                 (Some(Part::Root), b"blipFill") if pml => Part::PictureFill,
                 (Some(Part::Root), b"cSld") if pml => Part::SlideData,
-                (Some(Part::SlideData), b"bg") if pml => Part::Background,
+                (Some(Part::SlideData), b"bg") if pml => {
+                    result.background.direct = true;
+                    Part::Background
+                },
                 (Some(Part::Background), b"bgPr") if pml => Part::BackgroundProps,
+                (Some(Part::BackgroundProps), b"blipFill") if dml => {
+                    result.fill = Some("image".into());
+                    Part::Image
+                },
+                (Some(Part::Image), b"blip") if dml => Part::Blip,
+                (Some(Part::Image), b"stretch") if dml => {
+                    result.background.mode = Some("stretch");
+                    Part::Other
+                },
+                (Some(Part::Image), b"tile") if dml => {
+                    let scale = |key: &[u8]| {
+                        attr(&tag, key)
+                            .ok()
+                            .flatten()
+                            .map_or(Some(100.), |s| lexical::percent_value_in(&s, 1000, 500_000))
+                    };
+                    result.background.mode = Some("tile");
+                    if let Some(x) = scale(b"sx")
+                        && Some(x) == scale(b"sy")
+                    {
+                        result.background.scale = Some(x.round() as i64);
+                    }
+                    Part::Other
+                },
+                (Some(Part::Blip), b"alphaModFix") if dml => {
+                    result.background.alpha = attr(&tag, b"amt")?
+                        .and_then(|s| lexical::percent_value_in(&s, 0, 100_000))
+                        .map(|n| n.round() as i64);
+                    Part::Other
+                },
+                (Some(Part::BackgroundProps), b"gradFill") if dml => {
+                    let mut style = litchi_pptx::opened::ShapeStyle::default();
+                    let mut scaled = true;
+                    result.fill =
+                        read_style(&mut style, false, &tag, &reader, open, Some(&mut scaled))
+                            .filter(|()| style.opacity.is_none())
+                            .and_then(|()| super::super::style::value(&style, ShapeKey::Gradient))
+                            .map(|v| {
+                                if scaled {
+                                    v.to_string()
+                                } else {
+                                    format!("{v};scaled=0")
+                                }
+                            });
+                    Part::Other
+                },
                 (Some(Part::ShapeProps | Part::BackgroundProps), b"solidFill") if dml => Part::Fill,
                 (Some(Part::Line), b"solidFill") if dml => Part::LineFill,
-                (Some(Part::ShapeProps | Part::BackgroundProps), b"noFill") if dml => {
+                (Some(Part::BackgroundProps), b"noFill") if dml => {
+                    result.fill = Some("noFill".into());
+                    Part::Other
+                },
+                (Some(Part::ShapeProps), b"noFill") if dml => {
                     result.fill = Some("none".into());
                     Part::Other
                 },
@@ -216,6 +293,9 @@ impl Visual {
                             if text.is_some()
                                 && let Some(alpha) = alpha(&color)
                             {
+                                if stack.contains(&Part::BackgroundProps) {
+                                    result.background.alpha = Some((i64::from(alpha) + 500) / 1000);
+                                }
                                 let style = result.style.get_or_insert_default();
                                 if owner == Part::LineFill {
                                     style.line_opacity = Some(Some(alpha));
@@ -474,6 +554,7 @@ fn read_style(
     tag: &BytesStart<'_>,
     reader: &NsReader<&[u8]>,
     open: bool,
+    scaling: Option<&mut bool>,
 ) -> Option<()> {
     let mut r = reader.clone();
     r.config_mut().expand_empty_elements = true;
@@ -481,12 +562,19 @@ fn read_style(
     let num = |k: &[u8]| get(k).as_deref().unwrap_or("0").parse::<u32>().ok();
     match tag.local_name().as_ref() {
         b"gradFill" if open => {
-            fill::only_attributes(tag, &[])?;
+            fill::only_attributes(tag, &[b"rotWithShape"])?;
+            if let Some(rotation) = get(b"rotWithShape") {
+                lexical::boolean(&rotation)?;
+            }
             let mut stops = Vec::new();
-            let Fill::Linear(colors, angle) = Fill::read_linear(&mut r, Some((&mut stops, paint)))?
+            let (Fill::Linear(colors, angle), scaled) =
+                Fill::read_linear_with_scale(&mut r, Some((&mut stops, paint)))?
             else {
                 return None;
             };
+            if let Some(flag) = scaling {
+                *flag = scaled;
+            }
             let a = stops.first()?.1;
             if stops.iter().any(|(_, n)| *n != a) {
                 return None;
@@ -571,7 +659,46 @@ fn read_style(
                 fill::only_attributes(tag, &[b"rad"])?;
                 style.glow = Some(Some((c, num(b"rad")?, a)));
             } else {
-                fill::only_attributes(tag, &[b"blurRad", b"dist", b"dir", b"rotWithShape"])?;
+                if kind == b"outerShdw" {
+                    fill::only_attributes(
+                        tag,
+                        &[
+                            b"blurRad",
+                            b"dist",
+                            b"dir",
+                            b"rotWithShape",
+                            b"algn",
+                            b"sx",
+                            b"sy",
+                            b"kx",
+                            b"ky",
+                        ],
+                    )?;
+                    if let Some(a) = get(b"algn")
+                        && !matches!(
+                            a.as_str(),
+                            "tl" | "t" | "tr" | "l" | "ctr" | "r" | "bl" | "b" | "br"
+                        )
+                    {
+                        return None;
+                    }
+                    for key in [b"sx", b"sy"] {
+                        if let Some(value) = get(key)
+                            && lexical::percentage(&value).ok()? != 100_000
+                        {
+                            return None;
+                        }
+                    }
+                    for key in [b"kx", b"ky"] {
+                        if let Some(value) = get(key)
+                            && value.parse::<i32>().ok()? != 0
+                        {
+                            return None;
+                        }
+                    }
+                } else {
+                    fill::only_attributes(tag, &[b"blurRad", b"dist", b"dir", b"rotWithShape"])?;
+                }
                 let angle = num(b"dir")?;
                 if angle >= 21_600_000 {
                     return None;

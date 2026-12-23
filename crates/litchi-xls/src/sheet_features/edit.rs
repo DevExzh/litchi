@@ -35,14 +35,19 @@ pub use objects::{
 };
 
 mod appearance;
-pub use appearance::{CellAppearance, FontChange, RunEdit};
+pub use appearance::{CellAppearance, ColumnFormat, FontChange, RunEdit};
 mod choices;
 mod links;
+mod merges;
+pub use merges::{MergeChange, MergeIndex};
 mod names;
 mod page;
 pub use page::{PageChange, PrintSettings};
 mod priority;
 mod settings;
+mod workbook;
+pub use workbook::WorkbookSettings;
+pub(crate) use workbook::inherit_calculation;
 
 #[path = "objects.rs"]
 mod objects;

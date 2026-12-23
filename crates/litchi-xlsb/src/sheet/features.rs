@@ -34,6 +34,8 @@ bitflags::bitflags! {
         const TAB_COLOR = 1 << 7;
         /// Sheet protection.
         const PROTECTION = 1 << 8;
+        /// Report the presence of page settings and protection without decoding them.
+        const SETUP_PRESENCE = 1 << 9;
     }
 }
 
@@ -55,6 +57,8 @@ pub struct Features {
     pub tab_color: Option<crate::package::chartsheet::Color>,
     /// Legacy sheet protection, including its permission flags.
     pub protection: Option<crate::sheet::SheetProtection>,
+    /// ISO verifier metadata when the companion legacy protection flags agree.
+    pub strong_protection: Option<crate::sheet::StrongProtection>,
     /// Hyperlinks (`BrtHLink`).
     pub hyperlinks: Vec<Hyperlink>,
     /// The auto-filter range (`BrtBeginAFilter`).
@@ -65,6 +69,8 @@ pub struct Features {
     pub formats: Vec<Formatting>,
     /// Office 2013 data bars linked to the priority of a classic rule.
     pub linked_bars: Vec<(u32, crate::conditional_formatting::Bar14)>,
+    /// Page settings or protection, when requested with [`FeatureSet::SETUP_PRESENCE`].
+    pub has_setup: bool,
     /// Manual page breaks.
     pub page_breaks: PageBreaks,
     /// Typed page and print settings.
@@ -117,12 +123,20 @@ pub(crate) fn read(
     let mut tolerance = crate::ToleranceReport::default();
     let mut view = None;
     let mut tab_color = None;
+    let mut fit = None;
     let mut protection = None;
-    if select.intersects(FeatureSet::VIEW | FeatureSet::TAB_COLOR | FeatureSet::PROTECTION) {
+    let mut strong_protection = None;
+    let presence = select.contains(FeatureSet::SETUP_PRESENCE);
+    if presence
+        || select.intersects(FeatureSet::VIEW | FeatureSet::TAB_COLOR | FeatureSet::PROTECTION)
+    {
         use crate::raw::kind;
+        type Reader<'a> = crate::package::cells_reader::CellsReader<'a, std::io::Cursor<&'a [u8]>>;
         let mut primary = false;
+        let mut iso = None;
         for record in crate::raw::Records::new(bytes, raw_limits) {
             let record = record?;
+            let previous = iso.take();
             match record.kind() {
                 kind::BEGIN_SHEET_DATA if !select.contains(FeatureSet::PROTECTION) => break,
                 kind::BEGIN_WS_VIEW if select.contains(FeatureSet::VIEW) => {
@@ -145,33 +159,71 @@ pub(crate) fn read(
                         )?);
                     }
                 },
-                kind::WS_PROP if select.contains(FeatureSet::TAB_COLOR) => {
-                    let color = record.payload().get(3..11).ok_or(
-                        crate::package::PackageError::InvalidFormat("missing worksheet tab colour"),
-                    )?;
-                    tab_color = Some(crate::package::chartsheet::parse_brt_color(color)?);
+                kind::WS_PROP => {
+                    if let Some(flags) = record.payload().get(1) {
+                        fit.get_or_insert(flags & 1 != 0);
+                    }
+                    if select.contains(FeatureSet::TAB_COLOR) {
+                        let color = record.payload().get(3..11).ok_or(
+                            crate::package::PackageError::InvalidFormat(
+                                "missing worksheet tab colour",
+                            ),
+                        )?;
+                        tab_color = Some(crate::package::chartsheet::parse_brt_color(color)?);
+                    }
+                },
+                kind::SHEET_PROTECTION_ISO if select.contains(FeatureSet::PROTECTION) => {
+                    iso = Some(record.payload());
                 },
                 kind::SHEET_PROTECTION if select.contains(FeatureSet::PROTECTION) => {
-                    protection = Some(crate::package::cells_reader::CellsReader::<
-                        std::io::Cursor<&[u8]>,
-                    >::parse_sheet_protection(
-                        record.payload()
-                    )?);
+                    let base = Reader::parse_sheet_protection(record.payload())?;
+                    // [MS-XLSB] 2.4.795 requires an adjacent matching pair.
+                    // Ignore damaged optional metadata on a sheet listing.
+                    strong_protection = previous
+                        .filter(|_| base.password_hash.is_none())
+                        .and_then(|b| Reader::parse_strong_sheet_protection(b).ok())
+                        .filter(|(_, flags)| *flags == Reader::sheet_protection_flags(&base))
+                        .map(|(strong, _)| strong);
+                    protection = Some(base);
                 },
                 _ => {},
             }
         }
     }
     let page = if select.contains(FeatureSet::PAGE_SETUP) {
-        crate::page_setup::read_layout(bytes, layout()?, raw_limits, true)?
+        // A full sheet listing already visited every BrtWsProp, including on
+        // sheets with no such record. Avoid another pass over the cell table.
+        if select.contains(FeatureSet::TAB_COLOR | FeatureSet::PROTECTION) {
+            crate::page_setup::read_with_fit(bytes, layout()?, raw_limits, fit)?
+        } else {
+            crate::page_setup::read_layout(bytes, layout()?, raw_limits, true)?
+        }
     } else {
         None
     };
+    let has_setup = presence
+        && (fit == Some(true)
+            || layout()?.units.iter().any(|unit| {
+                use crate::raw::kind;
+                matches!(
+                    unit.kind,
+                    kind::BEGIN_RW_BRK
+                        | kind::BEGIN_COL_BRK
+                        | kind::MARGINS
+                        | kind::PAGE_SETUP
+                        | kind::SHEET_PROTECTION
+                        | kind::SHEET_PROTECTION_ISO
+                        | kind::PRINT_OPTIONS
+                        | kind::BEGIN_HEADER_FOOTER
+                )
+            }));
     Ok(Features {
+        has_setup,
         tolerance,
         view,
         tab_color,
         protection,
+        strong_protection,
         hyperlinks: if select.contains(FeatureSet::HYPERLINKS) {
             crate::hyperlinks::edit::read_layout(bytes, layout()?, relationships, raw_limits)?
         } else {

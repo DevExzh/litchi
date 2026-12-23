@@ -97,16 +97,117 @@
         },
         "workbook.date1904": {
           "type": "bool",
+          "aliases": [
+            "date1904"
+          ],
           "add": false,
           "set": true,
           "get": true
-        }
-      },
-      "propertyGaps": {
+        },
         "activeTab": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the legacy XLS Package read bridge does not project the workbook window selection"
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 65535
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "extended.manager": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "extended.company": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "calc.mode": {
+          "type": "enum",
+          "aliases": [
+            "calcmode"
+          ],
+          "values": [
+            "auto",
+            "manual",
+            "autoExceptTables"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "calc.iterate": {
+          "type": "bool",
+          "aliases": [
+            "iterate"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "calc.iterateCount": {
+          "type": "int",
+          "constraint": {
+            "min": 1,
+            "max": 32767
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "calc.iterateDelta": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 1.7976931348623157e+308
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "calc.fullPrecision": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "workbook.showObjects": {
+          "type": "enum",
+          "aliases": [
+            "showobjects"
+          ],
+          "values": [
+            "all",
+            "placeholders",
+            "none"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "workbook.lockStructure": {
+          "type": "bool",
+          "aliases": [
+            "lockstructure"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "workbook.lockWindows": {
+          "type": "bool",
+          "aliases": [
+            "lockwindows"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
         }
       }
     },
@@ -331,6 +432,13 @@
         },
         "password": {
           "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "merge": {
+          "type": "scalar",
           "clearable": true,
           "add": false,
           "set": true,
@@ -820,6 +928,26 @@
           "set": true,
           "get": true
         },
+        "merge": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "mergeAnchor": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "quotePrefix": {
+          "type": "bool",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "value": {
           "type": "scalar",
           "aliases": [
@@ -953,7 +1081,7 @@
       "parent": "sheet",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": false,
         "remove": false
@@ -969,7 +1097,15 @@
           "pathSegment": "<A1>"
         }
       ],
-      "properties": {}
+      "properties": {
+        "merge": {
+          "type": "bool",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        }
+      }
     },
     {
       "format": "xls",
@@ -1132,6 +1268,19 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "numberformat": {
+          "type": "string",
+          "aliases": [
+            "numfmt",
+            "format"
+          ],
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -2524,8 +2673,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "XLS drawing effects, crops and gradient fills",
-            "reason": "the XLS drawing editor authors solid fills, outlines, text, names and transforms; effects, crops, transparency and gradient fills are not authored"
+            "followUp": "wontfix (format)",
+            "reason": "BIFF8 drawings cannot store glow, reflection or soft edges"
           }
         },
         "reflection": {
@@ -2535,8 +2684,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "XLS drawing effects, crops and gradient fills",
-            "reason": "the XLS drawing editor authors solid fills, outlines, text, names and transforms; effects, crops, transparency and gradient fills are not authored"
+            "followUp": "wontfix (format)",
+            "reason": "BIFF8 drawings cannot store glow, reflection or soft edges"
           }
         },
         "softEdge": {
@@ -2546,8 +2695,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "XLS drawing effects, crops and gradient fills",
-            "reason": "the XLS drawing editor authors solid fills, outlines, text, names and transforms; effects, crops, transparency and gradient fills are not authored"
+            "followUp": "wontfix (format)",
+            "reason": "BIFF8 drawings cannot store glow, reflection or soft edges"
           }
         }
       },
@@ -2809,8 +2958,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "XLS drawing effects, crops and gradient fills",
-            "reason": "the XLS drawing editor authors solid fills, outlines, text, names and transforms; effects, crops, transparency and gradient fills are not authored"
+            "followUp": "wontfix (format)",
+            "reason": "BIFF8 drawings cannot store glow, reflection or soft edges"
           }
         },
         "reflection": {
@@ -2820,8 +2969,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "XLS drawing effects, crops and gradient fills",
-            "reason": "the XLS drawing editor authors solid fills, outlines, text, names and transforms; effects, crops, transparency and gradient fills are not authored"
+            "followUp": "wontfix (format)",
+            "reason": "BIFF8 drawings cannot store glow, reflection or soft edges"
           }
         },
         "softEdge": {
@@ -2831,8 +2980,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "XLS drawing effects, crops and gradient fills",
-            "reason": "the XLS drawing editor authors solid fills, outlines, text, names and transforms; effects, crops, transparency and gradient fills are not authored"
+            "followUp": "wontfix (format)",
+            "reason": "BIFF8 drawings cannot store glow, reflection or soft edges"
           }
         }
       },
