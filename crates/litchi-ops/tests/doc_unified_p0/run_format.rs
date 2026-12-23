@@ -451,3 +451,75 @@ fn unavailable_paragraph_shortcuts_leave_other_assignments_in_warn_mode() {
         }
     }
 }
+
+#[test]
+fn note_defaults_cover_both_scripts_and_explicit_slots_win() {
+    let bytes = include_bytes!("../../../../test-data/ole/doc/footnote.doc");
+    let file = open_bytes(bytes.to_vec()).unwrap();
+    let plain = [("bold", "true"), ("italic", "true"), ("size", "20pt")];
+    let slots = [
+        ("bold.cs", "false"),
+        ("italic.cs", "false"),
+        ("size.cs", "14pt"),
+    ];
+    for path in ["/footnote[1]", "/endnote[1]"] {
+        let text = format!("{path}/p[1]/r[2]");
+        let mark = format!("{path}/p[1]/r[1]");
+        for reverse in [false, true] {
+            let mut values = plain.to_vec();
+            values.extend(slots);
+            if reverse {
+                values.reverse();
+            }
+            let explicit = Props::from_wire(values);
+            let overridden = reopen(&file.set(path, explicit.clone()).unwrap());
+            for (key, value) in plain.into_iter().chain(slots) {
+                assert_eq!(
+                    prop(&overridden, &text, key).as_deref(),
+                    Some(value),
+                    "{key}"
+                );
+                assert_eq!(prop(&overridden, &mark, key), prop(&file, &mark, key));
+            }
+            let defaults = Props::from_wire(plain);
+            // The plain values still match, but each complex slot needs an edit.
+            let both = reopen(&overridden.set(path, defaults.clone()).unwrap());
+            for ((key, _), (_, expected)) in slots.into_iter().zip(plain) {
+                assert_eq!(prop(&both, &text, key).as_deref(), Some(expected));
+            }
+            assert!(
+                both.set(path, defaults.clone())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == both.to_bytes().unwrap()
+            );
+            let result = overridden
+                .batch(
+                    [set(path, defaults), set(path, explicit)],
+                    BatchMode::Atomic,
+                )
+                .unwrap();
+            for (key, value) in slots {
+                assert_eq!(prop(result.file(), &text, key).as_deref(), Some(value));
+            }
+            assert!(
+                result
+                    .patch()
+                    .inverse()
+                    .apply(result.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == overridden.to_bytes().unwrap()
+            );
+        }
+    }
+    let cell = "/body/tbl[1]/tr[1]/tc[1]";
+    let run = format!("{cell}/p[1]/r[1]");
+    let file = open_bytes(rich_doc()).unwrap();
+    let saved = file.set(cell, Props::from_wire(plain)).unwrap();
+    for (key, _) in slots {
+        assert_eq!(prop(&saved, &run, key), prop(&file, &run, key));
+    }
+}

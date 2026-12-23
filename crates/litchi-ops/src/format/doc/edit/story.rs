@@ -92,26 +92,8 @@ pub(in crate::format::doc) fn set(
             .ok_or_else(|| unsupported(name, "unsupported DOC text property"))?;
         requested.push((name, f));
     }
-    if story != Story::Main
-        && let Some(i) = requested
-            .iter()
-            .position(|(_, f)| matches!(f, Format::Font(_)))
-    {
-        let (key, Format::Font(name)) = requested.remove(i) else {
-            unreachable!()
-        };
-        for slot in [
-            ScriptFont::Latin,
-            ScriptFont::EastAsian,
-            ScriptFont::Complex,
-        ] {
-            if !requested
-                .iter()
-                .any(|(_, f)| matches!(f,Format::ScriptFont(s,_) if *s==slot))
-            {
-                requested.push((key, Format::ScriptFont(slot, name.clone())));
-            }
-        }
+    if story != Story::Main {
+        note_defaults(&mut requested);
     }
     let Some(&(first, _)) = requested.first() else {
         return Ok(None);
@@ -166,4 +148,44 @@ pub(in crate::format::doc) fn set(
         return Err(unsupported(first, "DOC could not verify the saved text"));
     }
     Ok(Some(saved))
+}
+
+// As in DOCX, a note's general settings also apply to complex scripts.
+// Resolve explicit overrides before comparing any run with its old values.
+fn note_defaults(requested: &mut Vec<(&str, Format)>) {
+    for index in 0..requested.len() {
+        let (key, format) = &requested[index];
+        let fallback = match format {
+            Format::Bold(value) => Format::ComplexBold(*value),
+            Format::Italic(value) => Format::ComplexItalic(*value),
+            Format::Size(value) => Format::ComplexSize(*value),
+            _ => continue,
+        };
+        if !requested
+            .iter()
+            .any(|(_, f)| std::mem::discriminant(f) == std::mem::discriminant(&fallback))
+        {
+            requested.push((*key, fallback));
+        }
+    }
+    if let Some(i) = requested
+        .iter()
+        .position(|(_, f)| matches!(f, Format::Font(_)))
+    {
+        let (key, Format::Font(name)) = requested.remove(i) else {
+            unreachable!()
+        };
+        for slot in [
+            ScriptFont::Latin,
+            ScriptFont::EastAsian,
+            ScriptFont::Complex,
+        ] {
+            if !requested
+                .iter()
+                .any(|(_, f)| matches!(f,Format::ScriptFont(s,_) if *s==slot))
+            {
+                requested.push((key, Format::ScriptFont(slot, name.clone())));
+            }
+        }
+    }
 }
