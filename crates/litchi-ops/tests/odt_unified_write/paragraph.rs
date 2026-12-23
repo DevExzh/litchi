@@ -188,3 +188,30 @@ fn a_style_and_its_paragraph_see_sequential_layout_changes() {
         Some("2pt")
     );
 }
+
+#[test]
+fn an_equal_side_overrides_an_inconsistent_shorthand() {
+    for attrs in [
+        r##"f:border="1pt solid #112233" f:border-left="2pt dashed #AABBCC""##,
+        r##"f:border-left="2pt dashed #AABBCC" f:border="1pt solid #112233""##,
+    ] {
+        let raw = String::from_utf8(flat().to_bytes().unwrap())
+            .unwrap()
+            .replace(r##"f:border="1pt solid #112233""##, attrs);
+        let source = open_bytes(raw.into_bytes()).unwrap();
+        let value = prop(&source, STYLE, "border.left").unwrap();
+        let changed = source
+            .set(STYLE, props! {Key::wire("border.left")=>value.clone()})
+            .unwrap();
+        let bytes = changed.to_bytes().unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("f:border="));
+        assert_eq!(
+            changed
+                .set(STYLE, props! {Key::wire("border.left")=>value})
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}

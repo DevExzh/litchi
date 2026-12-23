@@ -3,6 +3,8 @@
 
 #![cfg(feature = "odt")]
 
+#[path = "odt_unified_write/numbering.rs"]
+mod numbering;
 #[path = "odt_unified_write/paragraph.rs"]
 mod paragraph;
 #[path = "odt_unified_write/regressions.rs"]
