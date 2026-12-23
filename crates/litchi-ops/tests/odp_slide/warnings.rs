@@ -126,3 +126,20 @@ fn default_settings_do_not_require_a_style_binding() {
     check(commit.file(), FIRST, "name", "N");
     assert_eq!(commit.value().warnings[0].property_wire(), Some("Hidden"));
 }
+
+#[test]
+fn skip_unavailable_crop_without_losing_the_picture_name() {
+    let bytes = include_bytes!(
+        "../../../../test-data/libreoffice-core/sd/qa/unit/data/draw-image-link.fodp"
+    );
+    let file = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    let change = item(PICTURE, &[("name", "New"), ("crop.left", "1cm")]);
+    let commit = file
+        .apply_with(&change, &Options::new().unsupported(Unsupported::Warn))
+        .unwrap();
+    check(commit.file(), PICTURE, "name", "New");
+    assert_eq!(
+        commit.value().warnings[0].property_wire(),
+        Some("crop.left")
+    );
+}

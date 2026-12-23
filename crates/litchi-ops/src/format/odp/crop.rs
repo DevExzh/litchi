@@ -71,9 +71,6 @@ impl Crop {
         target: Option<&Node<'_>>,
         graphic: &mut Vec<(Attr, String)>,
     ) -> Result<()> {
-        if self.edges.iter().all(Option::is_none) {
-            return Ok(());
-        }
         let raw = if let Some(node) = target
             && let Some(object) = node.object()
         {

@@ -63,6 +63,12 @@ impl GraphicProperties<'_> {
 }
 
 impl Scene {
+    /// Whether the content root binds the style and XSL-FO names for picture cropping.
+    #[must_use]
+    pub fn can_write_clip(&self) -> bool {
+        self.prefixes.style.is_some() && self.prefixes.fo.is_some()
+    }
+
     // Resolve the paragraph style's own bindings and any declarations on
     // its properties child. Extension prefixes need not be on the root.
     pub(crate) fn paragraph_paint<'a>(

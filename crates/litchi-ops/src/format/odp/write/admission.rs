@@ -36,6 +36,7 @@ pub(super) fn admit(
     let mut position = false;
     let mut all_scripts = false;
     let mut crop = super::super::crop::Crop::default();
+    let mut crop_key = None;
     let mut seen = 0_u128;
     for (key, value) in props.iter() {
         let key = key.as_str();
@@ -190,6 +191,7 @@ pub(super) fn admit(
                         };
                         values.reads_style = true;
                         crop.set(usize::from(index), value)?;
+                        crop_key = Some(key);
                     },
                     Setter::Source => {
                         let Some(Scalar::Text(src)) = value else {
@@ -407,7 +409,25 @@ pub(super) fn admit(
             values.format.attributes = requested.attributes;
         }
     }
-    crop.apply(target, &mut values.graphic)?;
+    if let Some(key) = crop_key {
+        let before = values.graphic.len();
+        crop.apply(target, &mut values.graphic)
+            .map_err(|e| e.with_format(FileFormat::Odp).with_property_wire(key))?;
+        if values.graphic.len() != before
+            && let Some(node) = target
+            && let Some(object) = node.object()
+            && (!node.scene().can_write_clip()
+                || !node.scene().can_edit_graphic_style(
+                    node.file().content_xml()?,
+                    node.file().automatic_styles()?,
+                    object,
+                ))
+        {
+            return Err(style_refusal()
+                .with_format(FileFormat::Odp)
+                .with_property_wire(key));
+        }
+    }
     Ok(values)
 }
 
@@ -429,7 +449,7 @@ fn percentage(value: &crate::PropValue<'_>) -> bool {
     }
 }
 
-fn style_refusal() -> Error {
+pub(super) fn style_refusal() -> Error {
     Error::new(
         Code::UnsupportedProperty,
         "the target style has missing or alternate namespace prefixes",

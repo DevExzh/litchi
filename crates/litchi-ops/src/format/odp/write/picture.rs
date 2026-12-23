@@ -1,4 +1,5 @@
 //! Add image frames to the current slide without replacing other slide content.
+use super::super::registry::{Setter, property_entry};
 use super::{
     Kind, Node, Odp, Placement, Position, SemanticLimits, WriteCommit, admit, bound,
     check_snapshot, finish, leaf_error, object_kind, owned_path,
@@ -85,6 +86,19 @@ pub(super) fn add(
     let src = values.src.ok_or_else(|| {
         Error::new(Code::MissingProperty, "a picture needs a src").with_property_wire("src")
     })?;
+    if !values.graphic.is_empty()
+        && !file.scene()?.can_write_clip()
+        && let Some((key, _)) = node.props().iter().find(|(key, _)| {
+            property_entry(Kind::Picture, key.as_str()).is_ok_and(|(_, entry)| {
+                matches!(
+                    entry.access,
+                    crate::registry::Access::SetAndAdd(Setter::Crop(_))
+                )
+            })
+        })
+    {
+        return Err(super::admission::style_refusal().with_property_wire(key.as_str()));
+    }
     let bytes = read(&src, limits.max_staged_bytes())?;
     let format =
         validate_payload(&bytes).map_err(|_| invalid("expected a PNG, JPEG or GIF picture"))?;
