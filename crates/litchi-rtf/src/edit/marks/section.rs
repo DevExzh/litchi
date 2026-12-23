@@ -277,7 +277,12 @@ pub(super) fn section_splices(
             control_name(raw)
         };
         if name == b"sectd" {
-            anchor.get_or_insert(span.end);
+            // Word can repeat the section defaults after a field without
+            // starting a new section. Each reset needs its own controls.
+            if let Some(at) = anchor.replace(span.end) {
+                write_controls(bytes, &controls, at, values, out);
+            }
+            controls.clear();
         } else if name == b"pard" {
             first_pard.get_or_insert(span.start);
         }
@@ -291,11 +296,22 @@ pub(super) fn section_splices(
     let anchor = anchor.or(first_pard).ok_or(Error::unsupported_source(
         "the RTF section has no \\sectd or paragraph to place page setup at",
     ))?;
+    write_controls(bytes, &controls, anchor, values, out);
+    Ok(())
+}
+
+fn write_controls(
+    bytes: &[u8],
+    controls: &[(&[u8], Range<usize>)],
+    anchor: usize,
+    values: &[SectionValue],
+    out: &mut Vec<Splice>,
+) {
     let mut inserts = String::new();
     for value in values {
         let (control, family) = section_control(*value);
         let mut placed = false;
-        for (name, range) in &controls {
+        for (name, range) in controls {
             if family.contains(name) {
                 let spaced = bytes.get(range.end.wrapping_sub(1)) == Some(&b' ');
                 // A page start also removes a following restart or continue
@@ -329,7 +345,6 @@ pub(super) fn section_splices(
             bytes: format!("{inserts}{delimiter}"),
         });
     }
-    Ok(())
 }
 
 /// Group root control tokens by retained section once per transaction.

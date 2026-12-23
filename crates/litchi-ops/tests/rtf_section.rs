@@ -132,3 +132,31 @@ fn distinct_sections_share_a_commit() {
     assert_eq!(get(result.file(), FIRST, "pageStart"), "6");
     assert_eq!(get(result.file(), SECOND, "lineNumberCountBy"), "1");
 }
+
+#[test]
+fn word_repeats_the_same_section_setup_after_fields() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/word/word-layout-extensions.rtf"
+    );
+    let bytes = std::fs::read(path).unwrap();
+    let file = open_bytes(bytes.clone()).unwrap();
+    let edited = file
+        .set(
+            FIRST,
+            wire_props! {"pageStart"=>8,"pageNumFmt"=>"lowerRoman"},
+        )
+        .unwrap();
+    let out = edited.to_bytes().unwrap();
+    let reset = br"\sectd ";
+    let count = bytes.windows(reset.len()).filter(|w| *w == reset).count();
+    assert!(count > 1);
+    assert_eq!(
+        out.windows(br"\pgnstarts8".len())
+            .filter(|w| *w == br"\pgnstarts8")
+            .count(),
+        count
+    );
+    assert_eq!(get(&edited, FIRST, "pageNumFmt"), "lowerRoman");
+    assert_eq!(get(&edited, FIRST, "pageStart"), "8");
+}
