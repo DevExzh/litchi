@@ -178,7 +178,10 @@ src/keynote/theme/rewrite.rs raw
 src/keynote/theme/tests.rs test
 src/keynote/theme/wire.rs raw
 src/lib.rs structural
-src/pages/body.rs lazy buffa_pages_body_generated
+src/pages/body.rs wire
+src/pages/body/read.rs lazy buffa_pages_body_generated
+src/pages/body/tests.rs test
+src/pages/body/wire.rs wire
 src/pages/document_settings.rs lazy buffa_pages_body_generated
 src/pages/document_settings/tests.rs test
 src/pages/drawable_order.rs wire
