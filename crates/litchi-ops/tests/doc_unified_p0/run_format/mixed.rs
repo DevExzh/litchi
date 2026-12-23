@@ -85,8 +85,9 @@ fn sequence(source: &File, path: &str, values: &[(&str, &str)]) {
     let mut items = Vec::new();
     for &(key, value) in values {
         let props = Props::from_wire([(key, value)]);
+        let item = set(path, props.clone());
         let commit = single
-            .apply(&set(path, props.clone()))
+            .apply(&item)
             .unwrap_or_else(|e| panic!("{path} {key} {e}"));
         assert!(
             commit
@@ -100,8 +101,8 @@ fn sequence(source: &File, path: &str, values: &[(&str, &str)]) {
         );
         single = reopen(commit.file());
         let bytes = single.to_bytes().unwrap();
-        assert!(single.set(path, props.clone()).unwrap().to_bytes().unwrap() == bytes);
-        items.push(set(path, props));
+        assert!(single.set(path, props).unwrap().to_bytes().unwrap() == bytes);
+        items.push(item);
         let batch = source.batch(&items, BatchMode::Atomic).unwrap();
         let runs = text_runs(&single, path);
         assert_eq!(runs, text_runs(&reopen(batch.file()), path), "{path} {key}");
