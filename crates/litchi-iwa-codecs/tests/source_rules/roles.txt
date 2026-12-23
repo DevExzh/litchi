@@ -64,5 +64,9 @@ src/theme/archive/tests.rs test
 src/theme/archive/wire.rs wire
 src/theme/mod.rs structural
 src/theme/presets.rs raw
+src/theme/presets/emit.rs raw
+src/theme/presets/measure.rs raw
+src/theme/presets/tests.rs test
+src/theme/presets/wire.rs raw
 tests/source_rules.rs test
 tests/source_rules/projections.rs test
