@@ -156,13 +156,17 @@ const XML: &str = include_str!("../../../../test-data/odf/charts/formatted-title
 const PART: &str = "Sales/content.xml";
 
 fn with_part(xml: &str, signed: bool) -> File {
+    with_member(PART, xml, signed)
+}
+
+fn with_member(name: &str, xml: &str, signed: bool) -> File {
     let mut input = zip::ZipArchive::new(Cursor::new(chart_book().to_bytes().must())).unwrap();
     let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for i in 0..input.len() {
         let entry = input.by_index(i).unwrap();
-        if entry.name().unwrap() == PART {
+        if entry.name().unwrap() == name {
             output
-                .start_file(PART, zip::write::SimpleFileOptions::default())
+                .start_file(name, zip::write::SimpleFileOptions::default())
                 .unwrap();
             output.write_all(xml.as_bytes()).unwrap();
         } else {
@@ -685,4 +689,98 @@ fn title_replacement_keeps_equal_font_keys_in_the_same_script_a_noop() {
         )
         .must();
     assert!(mixed.to_bytes().must() == text_only.to_bytes().must());
+}
+
+#[test]
+fn damaged_object_links_do_not_hide_the_charts_of_their_sheet() {
+    let content = part(&chart_book(), "content.xml");
+    let objects = [
+        "../../outside",
+        "https://example.invalid/a",
+        "Missing",
+        "%zz",
+    ]
+    .map(|href| format!(r#"<draw:frame><draw:object xlink:href="{href}"/></draw:frame>"#))
+    .concat();
+    let content = content
+        .replacen("<table:shapes>", &format!("<table:shapes>{objects}"), 1)
+        .replacen(
+            "</office:spreadsheet>",
+            &format!(
+                r#"<table:table table:name="Other"><table:shapes>{objects}</table:shapes><table:table-row><table:table-cell/></table:table-row></table:table></office:spreadsheet>"#
+            ),
+            1,
+        );
+    let file = with_member("content.xml", &content, false);
+    assert_eq!(file.query("chart").must().count(), 1);
+    assert_eq!(
+        prop(&file, ROOT, "catTitle"),
+        prop(&chart_book(), ROOT, "catTitle")
+    );
+    let dump = file.dump().must();
+    let charts: Vec<_> = dump
+        .warnings()
+        .iter()
+        .filter(|w| w.message().contains("skipped charts"))
+        .map(|w| w.message())
+        .collect();
+    assert_eq!(charts, ["dump skipped charts on /sheet[1]"]);
+}
+
+#[test]
+fn deleting_an_axis_title_keeps_a_conditional_style_target() {
+    let xml = XML
+        .replacen(
+            "</style:style>",
+            r#"<style:map style:condition="value()&gt;0" style:apply-style-name="axisTitle"/></style:style><style:style style:name="axisTitle" style:family="chart"/>"#,
+            1,
+        )
+        .replace(
+            r#"<chart:title chart:style-name="ch1"><text:p><text:span text:style-name="T2">"#,
+            r#"<chart:title chart:style-name="axisTitle"><text:p><text:span text:style-name="T2">"#,
+        );
+    let file = with_part(&xml, false);
+    let xml = part(&file.set(Y, props! {Key::wire("title")=>""}).must(), PART);
+    assert!(!xml.contains("Amount"));
+    assert!(xml.contains(r#"style:name="axisTitle""#));
+    assert!(!xml.contains(r#"style:name="T2""#));
+}
+
+#[test]
+fn the_reported_value_still_applies_to_the_other_scripts_of_a_title() {
+    for title in ["Sales 日本", "Sales العربية", "日本 Sales", "العربية 日本"] {
+        let file = scripted_title(title);
+        let size = title_size(&file);
+        let bold = prop(&file, ROOT, "title.bold").unwrap();
+        let next = file
+            .set(
+                ROOT,
+                props! {Key::wire("title.size")=>size.clone(), Key::wire("title.bold")=>bold.clone()},
+            )
+            .must();
+        let xml = part(&next, PART);
+        let style = xml.rsplit("<style:style ").next().unwrap();
+        for attr in [
+            "fo:font-size",
+            "style:font-size-asian",
+            "style:font-size-complex",
+        ] {
+            assert!(style.contains(&format!(r#"{attr}="{size}""#)), "{title}");
+        }
+        let same = next
+            .set(
+                ROOT,
+                props! {Key::wire("title.size")=>size, Key::wire("title.bold")=>bold},
+            )
+            .must();
+        assert!(next.to_bytes().must() == same.to_bytes().must());
+    }
+    // Replacement text decides which scripts count.
+    let edited = scripted_title("Sales")
+        .set(
+            ROOT,
+            props! {Key::wire("title.size")=>"14pt", Key::wire("title")=>"Sales 日本"},
+        )
+        .must();
+    assert!(part(&edited, PART).contains(r#"style:font-size-asian="14pt""#));
 }
