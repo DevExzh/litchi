@@ -19,6 +19,18 @@ pub use text::{Strike, TextAttribute, TextProperties, TextPropertyUpdate};
 use litchi_core::{Error, Result};
 use litchi_odf_common::value::{LengthOrPercent, RGBColor, TextAlign, parse_color};
 
+// Keep construction of a qualified override shared across text,
+// drawing and page styles.
+#[inline(never)]
+pub(super) fn push_property(
+    out: &mut Vec<(String, Option<String>)>,
+    prefix: &str,
+    local: &str,
+    value: Option<&str>,
+) {
+    out.push((format!("{prefix}:{local}"), value.map(str::to_owned)));
+}
+
 /// One `style:style` of `office:automatic-styles` in `content.xml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AutomaticStyle {

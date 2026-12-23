@@ -235,20 +235,36 @@ pub(super) fn page_named(file: &Odp, name: &str) -> Option<usize> {
 }
 
 // Preferred spellings precede aliases for the same jump.
-static JUMPS: &[(&str, &str, ShapeAction)] = &[
-    ("firstslide", "first-page", ShapeAction::FirstPage),
-    ("lastslide", "last-page", ShapeAction::LastPage),
-    ("nextslide", "next-page", ShapeAction::NextPage),
-    ("previousslide", "previous-page", ShapeAction::PreviousPage),
-    ("prevslide", "previous-page", ShapeAction::PreviousPage),
-    ("endshow", "stop", ShapeAction::Stop),
+static ACTIONS: &[(&str, &str, Option<ShapeAction>)] = &[
+    ("firstslide", "first-page", Some(ShapeAction::FirstPage)),
+    ("lastslide", "last-page", Some(ShapeAction::LastPage)),
+    ("nextslide", "next-page", Some(ShapeAction::NextPage)),
+    (
+        "previousslide",
+        "previous-page",
+        Some(ShapeAction::PreviousPage),
+    ),
+    (
+        "prevslide",
+        "previous-page",
+        Some(ShapeAction::PreviousPage),
+    ),
+    ("endshow", "stop", Some(ShapeAction::Stop)),
+    ("none", "", None),
+    ("hide", "", None),
+    ("execute", "", None),
+    ("verb", "", None),
+    ("fade-out", "", None),
+    ("sound", "", None),
+    ("last-visited-page", "", None),
 ];
 
-fn jump(link: &str) -> Option<ShapeAction> {
-    JUMPS
+#[inline(never)]
+fn action(link: &str) -> Option<&'static Option<ShapeAction>> {
+    ACTIONS
         .iter()
         .find(|entry| entry.0.eq_ignore_ascii_case(link))
-        .map(|entry| entry.2.clone())
+        .map(|entry| &entry.2)
 }
 
 /// The DOCX/PPTX `link` value of a shape's click action: a URL,
@@ -265,17 +281,7 @@ pub(crate) fn click_link(file: &Odp, click: &litchi_odp::scene::parts::Click) ->
             }
             // A file named after a native action or a jump needs the
             // explicit relative spelling to round-trip through `link`.
-            static RESERVED: &[&str] = &[
-                "none",
-                "hide",
-                "execute",
-                "verb",
-                "fade-out",
-                "sound",
-                "last-visited-page",
-            ];
-            if jump(href).is_some()
-                || RESERVED.iter().any(|key| href.eq_ignore_ascii_case(key))
+            if action(href).is_some()
                 || href
                     .get(..6)
                     .is_some_and(|s| s.eq_ignore_ascii_case("slide["))
@@ -287,9 +293,9 @@ pub(crate) fn click_link(file: &Odp, click: &litchi_odp::scene::parts::Click) ->
         },
         Some("none") => None,
         Some(other) => Some(
-            JUMPS
+            ACTIONS
                 .iter()
-                .find(|entry| entry.1 == other)
+                .find(|entry| entry.2.is_some() && entry.1 == other)
                 .map_or(other, |entry| entry.0)
                 .to_owned(),
         ),
@@ -299,8 +305,8 @@ pub(crate) fn click_link(file: &Odp, click: &litchi_odp::scene::parts::Click) ->
 /// A unified `link` value as an ODP click action.
 pub(crate) fn shape_action(scene: &Scene, link: &str) -> Result<ShapeAction> {
     use crate::{Code, Error};
-    if let Some(action) = jump(link) {
-        return Ok(action);
+    if let Some(Some(jump)) = action(link) {
+        return Ok(jump.clone());
     }
     let lower = link.to_ascii_lowercase();
     Ok(
