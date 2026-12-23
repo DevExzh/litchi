@@ -409,6 +409,7 @@ impl Docx {
                 change.check(kind).map_err(named)?;
                 match change.index {
                     TYPE => {},
+                    TEXT if kind == Kind::Picture => {},
                     TEXT => display = &change.token,
                     _ => {
                         markup::apply(&mut fragment, &scope, kind, change, inline).map_err(named)?

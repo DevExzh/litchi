@@ -268,3 +268,25 @@ fn a_noop_set_does_not_swallow_the_added_control() {
         file.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn picture_control_cannot_display_plain_text() {
+    let file = open(false, fixture());
+    let mut item = BatchItem::new("add");
+    item.parent = Some("/body".into());
+    item.kind = Some("sdt".into());
+    item.props = Some(Props::from_wire([
+        ("type", "picture"),
+        ("TeXt", "label"),
+        ("tag", "photo"),
+    ]));
+    let edit = file
+        .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+        .unwrap();
+    assert_eq!(edit.value().warnings[0].property_wire(), Some("TeXt"));
+    assert_eq!(
+        property(edit.file(), "/body/sdt[2]", "tag").unwrap(),
+        "photo"
+    );
+    assert_eq!(text(edit.file(), "/body/sdt[2]"), "");
+}
