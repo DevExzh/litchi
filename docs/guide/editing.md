@@ -14,7 +14,7 @@ content recoverable, even after you remove the slide or delete the replacement
 picture from the workbook. **Do not use these edits to redact confidential
 content.** Converting to PPTX or XLSX with `litchi convert` writes the current
 slides or sheets to a new file, but it is not a redaction either. It carries
-over other data that can still show the old content: the preview image of the
+over other data that can still show the old content, for example the preview image of the
 first slide (`docProps/thumbnail.*`), the document properties such as the title
 (`docProps/core.xml` and `docProps/app.xml`), and the cached source data of
 pivot tables (`xl/pivotCache/`). These do not appear on the slides or in the
