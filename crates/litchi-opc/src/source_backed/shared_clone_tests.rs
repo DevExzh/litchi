@@ -467,3 +467,25 @@ fn a_publication_from_any_clone_fences_the_shared_read_ahead_window() {
         .unwrap();
     assert_eq!(uncached.as_bytes(), payload(3, 2 * 1024).as_slice());
 }
+
+#[cfg(any(unix, windows))]
+#[test]
+fn only_original_handles_pin_the_external_file_after_an_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("source.docx");
+    let bytes = package_bytes(4, 128 * 1024);
+    assert!(bytes.len() > SOURCE_PUBLICATION_CHUNK_BYTES);
+    std::fs::write(&path, &bytes).unwrap();
+    let original = SourceBackedPackage::from_path(&path, SourceLimits::default()).unwrap();
+    let source = Arc::downgrade(&original.source.source);
+    let mut edited = original.clone();
+    edited.retain_edit_source().unwrap();
+    std::fs::write(&path, []).unwrap();
+    assert!(original.source_version().is_err());
+    drop(original);
+    assert!(source.upgrade().is_none());
+    let mut copy = Vec::new();
+    edited.source_artifact().write_to(&mut copy).unwrap();
+    assert_eq!(copy, bytes);
+    assert!(edited.main_document_part().unwrap().data().is_ok());
+}
