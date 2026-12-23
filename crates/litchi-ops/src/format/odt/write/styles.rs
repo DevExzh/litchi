@@ -139,6 +139,9 @@ fn update(
             })
             .ok_or_else(|| super::paragraph::unsupported(name.as_str()))?;
         if index >= 33 {
+            if family != "paragraph" {
+                return Err(super::paragraph::unavailable(name.as_str()));
+            }
             super::paragraph::check(&mut paragraph_seen, index - 7, value, name.as_str())?;
         }
         let key = property.name;

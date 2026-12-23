@@ -142,10 +142,16 @@ fn border(raw: &str, key: &'static str) -> Result<String> {
     if !(1.0..=65535.0).contains(&size) {
         return Err(bad());
     }
-    if style.is_empty() || color.is_empty() || color.eq_ignore_ascii_case("auto") {
+    let hex = color.strip_prefix('#').unwrap_or(color);
+    if color.is_empty() || color.eq_ignore_ascii_case("auto") {
         return Err(super::paragraph::unavailable(key));
     }
-    let hex = color.strip_prefix('#').unwrap_or(color);
+    if hex.len() != 6 || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err(bad());
+    }
+    if style.is_empty() {
+        return Err(super::paragraph::unavailable(key));
+    }
     Ok(format!(
         "{}pt {} #{hex}",
         size / 8.0,

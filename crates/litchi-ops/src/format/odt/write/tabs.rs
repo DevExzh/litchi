@@ -33,41 +33,45 @@ pub(in crate::format::odt) fn value(stops: Vec<TabStop<'_>>) -> Option<Value<'st
 
 #[inline(never)]
 pub(super) fn parse(value: &PropValue<'_>, name: &str) -> Result<Vec<TabStopSpec>> {
-    let bad = || wrong("tabs");
+    let bad = || wrong("tabs").with_property_wire(name);
     let mut stops = Vec::new();
     let mut push = |raw: &str| {
         let mut parts = raw.trim().split(':');
         let pos = parts.next().ok_or_else(bad)?;
-        if pos.starts_with('-') && matches!(pos.parse::<i32>(), Ok(-31680..=-1)) {
-            return Err(super::paragraph::unavailable(name));
-        }
-        let mut props = Props::new().with(Key::wire("pos"), pos);
-        if let Some(kind) = parts.next() {
-            props.push(
-                Key::wire("val"),
-                match kind {
-                    "start" => "left",
-                    "end" => "right",
-                    "left" | "center" | "right" | "decimal" => kind,
-                    "bar" | "num" | "clear" => return Err(super::paragraph::unavailable(name)),
-                    _ => return Err(bad()),
-                },
-            );
-        }
-        if let Some(leader) = parts.next() {
-            if leader == "heavy" {
-                return Err(super::paragraph::unavailable(name));
-            }
-            props.push(Key::wire("leader"), leader);
-        }
-        if parts.next().is_some() || stops.len() == 256 {
+        let kind = parts.next().unwrap_or("left");
+        let leader = parts.next().unwrap_or("none");
+        if parts.next().is_some() {
             return Err(bad());
         }
+        let pos = pos
+            .parse::<i32>()
+            .ok()
+            .filter(|v| (-31680..=31680).contains(v))
+            .ok_or_else(bad)?;
+        let mut unsupported = pos < 0 || leader == "heavy";
+        let kind = match kind {
+            "start" => "left",
+            "end" => "right",
+            "bar" | "num" | "clear" => {
+                unsupported = true;
+                "left"
+            },
+            _ => kind,
+        };
+        let props = Props::from_wire([
+            ("val", kind),
+            ("leader", if leader == "heavy" { "none" } else { leader }),
+        ])
+        .with(Key::wire("pos"), pos.abs());
+
         let mut stop = (
             None,
             TabStopSpec::new(OdfLength::new(0.0, LengthUnit::Point)),
         );
         tab_props(&props, &mut stop, true).map_err(|_| bad())?;
+        if unsupported || stops.len() == 256 {
+            return Err(super::paragraph::unavailable(name));
+        }
         stops.push(stop);
         Ok(())
     };
