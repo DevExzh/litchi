@@ -769,8 +769,10 @@ pub(super) static DIRECTION: Entry<()> = Entry {
     clear: false,
 };
 
-const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len() + 1] {
-    let mut props = [PropSpec::new("", ValueType::Text); print::SHEET.len() + 1];
+const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len() + super::setup::PROPS.len() + 1]
+{
+    let mut props =
+        [PropSpec::new("", ValueType::Text); print::SHEET.len() + super::setup::PROPS.len() + 1];
     let mut index = 0;
     while index < print::SHEET.len() {
         let mut prop = print::SHEET[index];
@@ -792,6 +794,12 @@ const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len() + 1] {
     while i < settings.len() {
         props[3 + i] = settings[i];
         i += 1;
+    }
+    let mut j = 0;
+    while j < super::setup::PROPS.len() {
+        props[index] = super::setup::PROPS[j];
+        index += 1;
+        j += 1;
     }
     props[index] = DIRECTION.readable();
     props

@@ -1176,6 +1176,13 @@ fn set_sheet_with_limits(
         check_limits(positions.len(), &SheetAssignments::default(), limits)?;
         return file.set_direction(&positions, direction, limits.max_snapshot_bytes());
     }
+    if props
+        .iter()
+        .any(|(k, _)| super::setup::TABLE.lookup(k.as_str()).is_some())
+    {
+        check_target_limits(positions.len(), size_of::<litchi_xlsb::PageSetup>(), limits)?;
+        return file.set_layout(&positions, props, limits.max_snapshot_bytes());
+    }
     let assignments = admit_sheet_properties(Operation::Set, props, limits)?;
     check_limits(positions.len(), &assignments, limits)?;
 
