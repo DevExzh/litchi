@@ -48,6 +48,18 @@ impl<'a, 'i> Input<'a, 'i> {
         self.cells.front().or_else(|| self.source.peek())
     }
 
+    #[cfg(feature = "pptx")]
+    pub(super) fn next_if(
+        &mut self,
+        predicate: impl FnOnce(&Indexed<'i>) -> bool,
+    ) -> Option<Indexed<'i>> {
+        if self.peek().is_some_and(predicate) {
+            self.next()
+        } else {
+            None
+        }
+    }
+
     #[inline(never)]
     pub(super) fn try_group(
         &mut self,
