@@ -1167,7 +1167,7 @@ pub(super) fn paragraph_path(position: Position) -> Path<'static> {
     ])
 }
 
-fn run_path(paragraph: Position, run: Position) -> Path<'static> {
+pub(super) fn run_path(paragraph: Position, run: Position) -> Path<'static> {
     Path::from_steps([
         Step::new("body"),
         Step::new("p").with(Predicate::Index(paragraph)),

@@ -79,6 +79,18 @@ impl<P: Clone> ParagraphAppends<P> {
         Ok(position)
     }
 
+    /// Append one run to the last paragraph of this session and return its
+    /// position among that paragraph's direct runs.
+    ///
+    /// # Errors
+    /// Returns a typed text, property or resource error without staging the
+    /// run, or a precondition error before the first paragraph.
+    pub fn push_run(&mut self, run: &super::NewRun) -> Result<Position> {
+        let position = self.tail.push_run(self.edit.inner_mut()?, run)?;
+        self.published = None;
+        Ok(position)
+    }
+
     /// Complete the XML splice and return the edit with its reversible native operations.
     ///
     /// # Errors

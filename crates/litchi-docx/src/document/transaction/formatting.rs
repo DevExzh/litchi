@@ -43,6 +43,7 @@ use crate::properties;
 type Result<T, E = Error> = std::result::Result<T, E>;
 
 mod element;
+mod tail_runs;
 pub(crate) use element::{
     ChartMarkup, FontHint, PictureMarkup, PictureRewrite, SmartArtMarkup, object_numbers,
 };
@@ -503,6 +504,8 @@ pub(crate) struct ParagraphTail {
     prefix: Option<Vec<u8>>,
     bytes: usize,
     nodes: usize,
+    /// Direct runs of the last pushed paragraph.
+    runs: usize,
 }
 
 impl ParagraphTail {
@@ -521,6 +524,7 @@ impl ParagraphTail {
             prefix: body.prefix,
             bytes: 0,
             nodes: 0,
+            runs: 0,
         })
     }
 
@@ -576,6 +580,7 @@ impl ParagraphTail {
         edit.replacement_text_bytes = text_bytes;
         self.bytes = bytes;
         self.nodes = nodes;
+        self.runs = paragraph.runs().len();
         Ok(position)
     }
 

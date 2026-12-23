@@ -1,9 +1,11 @@
-//! Consecutive direct-body appends share one native splice and patch.
+//! Consecutive appends to the end of the body share one native splice and
+//! patch: paragraphs, and runs added to the paragraph appended last.
 
-use litchi_core::selector::Path;
-use litchi_docx::document::ParagraphAppends;
+use litchi_core::Position;
+use litchi_core::selector::{Path, Predicate};
+use litchi_docx::document::{NewParagraph, NewRun, ParagraphAppends};
 
-use super::structure::{new_paragraph, paragraph_path};
+use super::structure::{new_paragraph, new_run, paragraph_path, run_path};
 use super::write::{Commit, WorkEdit};
 use super::{Docx, DocxOwner};
 use crate::{NewNode, PathArg, Placement, Result};
@@ -12,6 +14,83 @@ pub(crate) struct Run {
     pub(crate) first: usize,
     base: Docx,
     edit: Native,
+    /// The paragraph appended last, which takes further runs.
+    last: Option<Position>,
+    /// Formatted content was staged without publishing each item, so later
+    /// items of a source-backed run follow the same route.
+    direct: bool,
+}
+
+/// An addition that can join an append run, converted to native content.
+pub(crate) enum Item {
+    Plain(NewParagraph),
+    Formatted(NewParagraph),
+    Run(NewRun),
+}
+
+/// Leave a value near the size the block reader checks to an edit of its
+/// own, so that a refusal names its item.
+const MAX_VALUE: usize = 32 * 1024;
+
+impl Item {
+    /// `None` leaves the addition, and any error in it, to the ordinary
+    /// writer. `last` is the paragraph the pending run appended last.
+    pub(crate) fn parse(
+        parent: &PathArg<'_>,
+        node: &NewNode<'_>,
+        command: bool,
+        last: Option<Position>,
+    ) -> Option<Self> {
+        if Run::accepts(parent, node, command) {
+            return new_paragraph(node.props()).ok().map(Self::Plain);
+        }
+        let named = |a: &str, b: &str| {
+            node.kind_name().eq_ignore_ascii_case(a) || node.kind_name().eq_ignore_ascii_case(b)
+        };
+        if !parent.path().is_absolute() || !matches!(node.placement(), None | Some(Placement::End))
+        {
+            return None;
+        }
+        let run = match parent.path().steps() {
+            [body] if body.name() == "body" && body.predicates().is_empty() => false,
+            [body, paragraph]
+                if body.name() == "body"
+                    && body.predicates().is_empty()
+                    && paragraph.name() == "p"
+                    && matches!(paragraph.predicates(), [Predicate::Index(at)] if Some(*at) == last) =>
+            {
+                true
+            },
+            _ => return None,
+        };
+        let admitted = node.props().iter().all(|(key, value)| {
+            value.as_text().is_none_or(|text| {
+                text.len() <= MAX_VALUE
+                    && !litchi_ooxml_common::mce::mentions_namespace(text.as_bytes())
+                    && !(command
+                        && !run
+                        && key.eq_ignore_ascii_case("text")
+                        && text.contains(['\r', '\n', '\u{b}']))
+            })
+        });
+        if !admitted {
+            None
+        } else if run {
+            named("r", "run")
+                .then(|| new_run(node.props()).ok())
+                .flatten()
+                .map(Self::Run)
+        } else {
+            named("p", "paragraph")
+                .then(|| new_paragraph(node.props()).ok())
+                .flatten()
+                .map(Self::Formatted)
+        }
+    }
+
+    pub(crate) const fn starts_run(&self) -> bool {
+        !matches!(self, Self::Run(_))
+    }
 }
 
 enum Native {
@@ -37,7 +116,7 @@ impl Run {
 
     pub(crate) fn new(base: &Docx, budget: usize, first: usize) -> Result<Option<Self>> {
         base.owner().finish((|| {
-            let Some(work) = direct_body_edit(base, budget)? else {
+            let Some(work) = body_edit(base, budget, true)? else {
                 return Ok(None);
             };
             let edit = match work {
@@ -48,27 +127,58 @@ impl Run {
                 base: base.clone(),
                 edit,
                 first,
+                last: None,
+                direct: false,
             }))
         })())
     }
 
-    pub(crate) fn push(
-        &mut self,
-        node: &NewNode<'_>,
-        index: usize,
-    ) -> Result<Option<Path<'static>>> {
+    pub(crate) fn last(&self) -> Option<Position> {
+        self.last
+    }
+
+    pub(crate) fn push(&mut self, item: &Item, index: usize) -> Result<Option<Path<'static>>> {
         self.base.owner().finish((|| {
-            let paragraph = new_paragraph(node.props())?;
-            let result = match &mut self.edit {
-                Native::Eager(edit) => edit.push(&paragraph).map(Some),
-                Native::Source(edit) => edit.try_push_indexed(self.base.cached_body(), &paragraph),
+            let eager = matches!(self.edit, Native::Eager(_));
+            let mut direct = self.direct || !matches!(item, Item::Plain(_));
+            let checked = eager || self.direct;
+            let mut indexed = None;
+            if let (Item::Plain(paragraph), Native::Source(edit)) = (item, &mut self.edit)
+                && !direct
+            {
+                indexed = edit
+                    .try_push_indexed(self.base.cached_body(), paragraph)
+                    .transpose();
+                if indexed.is_none() && self.last.is_some() {
+                    return Ok(None);
+                }
+                direct = indexed.is_none();
+            }
+            let result = match (item, &mut self.edit) {
+                _ if indexed.is_some() => indexed.transpose(),
+                (Item::Plain(paragraph) | Item::Formatted(paragraph), Native::Eager(edit)) => {
+                    edit.push(paragraph).map(Some)
+                },
+                (Item::Plain(paragraph) | Item::Formatted(paragraph), Native::Source(edit)) => {
+                    edit.push(paragraph).map(Some)
+                },
+                (Item::Run(run), Native::Eager(edit)) => edit.push_run(run).map(Some),
+                (Item::Run(run), Native::Source(edit)) => edit.push_run(run).map(Some),
             };
             match result {
                 Ok(Some(position)) => {
-                    if index == self.first && matches!(self.edit, Native::Eager(_)) {
+                    // The indexed route checks the policy of every item.
+                    if (eager && index == self.first) || (direct && !checked) {
                         check_changed_policy(&self.base)?;
                     }
-                    Ok(Some(paragraph_path(position)))
+                    self.direct = direct;
+                    Ok(Some(match (item, self.last) {
+                        (Item::Run(_), Some(paragraph)) => run_path(paragraph, position),
+                        _ => {
+                            self.last = Some(position);
+                            paragraph_path(position)
+                        },
+                    }))
                 },
                 Ok(None) => Ok(None),
                 Err(litchi_docx::document::Error::Limit {
@@ -96,6 +206,12 @@ impl Run {
 }
 
 pub(super) fn direct_body_edit(base: &Docx, budget: usize) -> Result<Option<WorkEdit>> {
+    body_edit(base, budget, false)
+}
+
+/// An edit of a body whose visible paragraph ordinals are native paragraph
+/// positions, with `tables` also between tables.
+fn body_edit(base: &Docx, budget: usize, tables: bool) -> Result<Option<WorkEdit>> {
     if base.signature() != crate::format::signature::Signature::Unsigned {
         return Ok(None);
     }
@@ -106,7 +222,12 @@ pub(super) fn direct_body_edit(base: &Docx, budget: usize) -> Result<Option<Work
         WorkEdit::Eager(edit) => edit.source()?,
         WorkEdit::Source(edit) => edit.source()?,
     };
-    Ok(blocks.has_direct_paragraph_layout(&source).then_some(edit))
+    let direct = if tables {
+        blocks.has_native_paragraph_positions(&source)
+    } else {
+        blocks.has_direct_paragraph_layout(&source)
+    };
+    Ok(direct.then_some(edit))
 }
 
 pub(super) fn check_changed_policy(base: &Docx) -> Result<()> {
