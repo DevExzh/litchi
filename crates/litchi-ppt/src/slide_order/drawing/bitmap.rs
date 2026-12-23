@@ -116,8 +116,8 @@ impl Fields<'_> {
         self.drop_bitmap();
         let mode = match change {
             DrawingChange::Pattern(mask, colors) => {
-                if let Some((_, name, _)) = super::pattern::preset(*mask) {
-                    self.label(Id::FillBlipName, name)?;
+                if let Some(preset) = super::pattern::preset(*mask) {
+                    self.label(Id::FillBlipName, preset.label())?;
                 }
                 for (id, [r, g, b]) in [Id::FillColor, Id::FillBackColor].into_iter().zip(*colors) {
                     self.set(id, i32::from_le_bytes([r, g, b, 0]))?;

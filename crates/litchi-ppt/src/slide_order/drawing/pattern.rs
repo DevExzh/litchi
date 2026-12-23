@@ -3,7 +3,51 @@
 
 use super::DrawingChange;
 
-static PRESETS: &[(&str, &str, u64)] = &[
+// Store the short strings together. Offsets avoid two pointer relocations
+// per tile in every application linking the presentation reader.
+pub(super) struct Preset {
+    mask: [u8; 8],
+    start: u16,
+    token_len: u8,
+    label_len: u8,
+}
+
+impl Preset {
+    fn token(&self) -> &'static str {
+        let start = usize::from(self.start);
+        &NAMES[start..start + usize::from(self.token_len)]
+    }
+
+    pub(super) fn label(&self) -> &'static str {
+        let start = usize::from(self.start) + usize::from(self.token_len);
+        &NAMES[start..start + usize::from(self.label_len)]
+    }
+}
+
+macro_rules! patterns {
+    ($(($token:literal, $label:literal, $mask:literal $(,)?)),+ $(,)?) => {
+        static NAMES: &str = concat!($($token, $label),+);
+        static PRESETS: &[Preset] = &{
+            let mut rows = [$(Preset {
+                mask: u64::to_be_bytes($mask),
+                start: 0,
+                token_len: $token.len() as u8,
+                label_len: $label.len() as u8,
+            }),+];
+            let mut i = 0;
+            let mut offset = 0;
+            while i < rows.len() {
+                rows[i].start = offset;
+                offset += rows[i].token_len as u16 + rows[i].label_len as u16;
+                i += 1;
+            }
+            assert!(offset as usize == NAMES.len());
+            rows
+        };
+    };
+}
+
+patterns![
     ("pct5", "5%", 0x8000_0000_0800_0000),
     ("pct10", "10%", 0x8000_0800_8000_0800),
     ("pct20", "20%", 0x8800_2200_8800_2200),
@@ -70,23 +114,23 @@ impl DrawingChange {
     pub fn pattern_mask(token: &str) -> Option<[u8; 8]> {
         PRESETS
             .iter()
-            .find(|(name, _, _)| {
+            .find(|row| {
+                let name = row.token();
                 name.eq_ignore_ascii_case(token)
                     || name
                         .strip_prefix("lt")
                         .is_some_and(|n| n.eq_ignore_ascii_case(token))
             })
-            .map(|p| p.2.to_be_bytes())
+            .map(|p| p.mask)
     }
 
     /// Canonical DrawingML spelling of a known tile.
     #[must_use]
     pub fn pattern_name(mask: [u8; 8]) -> Option<&'static str> {
-        preset(mask).map(|p| p.0)
+        preset(mask).map(Preset::token)
     }
 }
 
-pub(super) fn preset(mask: [u8; 8]) -> Option<&'static (&'static str, &'static str, u64)> {
-    let bits = u64::from_be_bytes(mask);
-    PRESETS.iter().find(|p| p.2 == bits)
+pub(super) fn preset(mask: [u8; 8]) -> Option<&'static Preset> {
+    PRESETS.iter().find(|p| p.mask == mask)
 }
