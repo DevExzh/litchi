@@ -20,6 +20,11 @@
 //!   watermark) and checks that no other object references a style it
 //!   deletes.
 
+use litchi_iwa_codecs::theme::archive::{
+    DecodeError, DecodeErrorKind, DecodeLimit, DecodeOptions, ThemeArchiveSnapshot,
+    ThemeArchiveWrite, ThemeExtension, ThemeReferenceSnapshot, decode_theme_archive,
+    rewrite_theme_archive,
+};
 use litchi_iwa_common::wire::{
     append_repeated_length_delimited_field, overlay_singular_wire_fields, parse_wire_fields,
     patch_length_delimited_field, patch_nested_length_delimited_field, patch_nested_varint_field,
@@ -27,11 +32,6 @@ use litchi_iwa_common::wire::{
     rewrite_repeated_length_delimited_fields,
 };
 use litchi_iwa_common::{LimitKind, WireLimits};
-use litchi_iwa_protos::theme_codec::{
-    DecodeError, DecodeErrorKind, DecodeLimit, DecodeOptions, ThemeArchiveSnapshot,
-    ThemeArchiveWrite, ThemeExtension, ThemeReferenceSnapshot, decode_theme_archive,
-    rewrite_theme_archive,
-};
 use litchi_iwa_text::paragraph::style::raw::{from_native_id, native_id};
 use litchi_iwa_text::paragraph::style::{
     NamedParagraphStyle, ParagraphStyleId, ParagraphStyleName,

@@ -1937,7 +1937,7 @@ fn duplicate(
         .geometry()
         .and_then(|geometry| geometry.position)
         .ok_or(Error::InvalidSource)?;
-    let moved = litchi_iwa_protos::shape_properties_codec::Point::new(
+    let moved = litchi_iwa_codecs::drawable::shape_properties::Point::new(
         position.x + offset,
         position.y + offset,
     );
@@ -1965,16 +1965,16 @@ fn duplicate(
                     DrawableSelector::Shape(_) | DrawableSelector::TextBox(_)
                 );
                 let rewrite = |drawable: &[u8]| {
-                    litchi_iwa_protos::shape_properties_codec::rewrite_drawable_archive(
+                    litchi_iwa_codecs::drawable::shape_properties::rewrite_drawable_archive(
                             drawable,
-                            litchi_iwa_protos::shape_properties_codec::GeometryWrite::preserve()
+                            litchi_iwa_codecs::drawable::shape_properties::GeometryWrite::preserve()
                                 .with_position(Some(moved)),
-                            litchi_iwa_protos::shape_properties_codec::DrawablePropertiesWrite::preserve(),
-                            litchi_iwa_protos::shape_properties_codec::DecodeOptions::for_source(
+                            litchi_iwa_codecs::drawable::shape_properties::DrawablePropertiesWrite::preserve(),
+                            litchi_iwa_codecs::drawable::shape_properties::DecodeOptions::for_source(
                                 drawable,
                             ),
                         )
-                        .map(litchi_iwa_protos::shape_properties_codec::RewriteOutput::into_bytes)
+                        .map(litchi_iwa_codecs::drawable::shape_properties::RewriteOutput::into_bytes)
                         .map_err(|_| {
                             litchi_iwa_common::Error::InvalidFormat("drawable geometry".to_owned())
                         })

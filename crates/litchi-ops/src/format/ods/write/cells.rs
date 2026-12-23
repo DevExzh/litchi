@@ -12,6 +12,7 @@ use super::{
     Commit, Target, finish, formatting, leaf, limit, no_op, odf_leaf, refusal, stage_cells,
 };
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::merge::{MergeWord, merge_word};
 use crate::node::Value;
 use crate::props::{PropValue, Props};
 use crate::registry::Operation;
@@ -518,13 +519,9 @@ fn cell_changes(
         // Unmerge instead addresses the current span of each selected anchor.
         if let Some(value) = assignments.extras.as_ref().and_then(|e| e.merge.as_ref()) {
             let value = value.as_deref().unwrap_or_default().trim();
-            let unmerge = ["", "0", "no", "false", "none", "empty", "unmerge"]
-                .iter()
-                .any(|v| value.eq_ignore_ascii_case(v));
-            if ["true", "yes", "1", "sweep"]
-                .iter()
-                .any(|v| value.eq_ignore_ascii_case(v))
-            {
+            let word = merge_word(value);
+            let unmerge = word == Some(MergeWord::Unmerge);
+            if word.is_some() && !unmerge {
                 return Err(refusal(
                     Code::UnsupportedElement,
                     "specify an A1 range to merge from a cell",

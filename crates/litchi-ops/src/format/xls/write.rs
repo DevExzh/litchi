@@ -26,8 +26,11 @@ use crate::value::Scalar;
 mod cell_add;
 pub(super) use cell_add::add_cell;
 mod cell_format;
-use cell_format::format_error;
+mod cells;
+mod merges;
+mod prefix;
 pub(super) use cell_format::{border_palette_error, fill_palette_error, stage_format};
+use cells::{admit_cell_property, set_cells_with_limits};
 
 /// The patch an XLS write step retains: a primary edit, a metadata edit or
 /// a worksheet-feature edit. Each exposes the exact package
@@ -45,8 +48,8 @@ pub(crate) enum StepPatch {
     Metadata(litchi_xls::package::metadata::Patch),
     /// A worksheet-feature edit.
     Features(litchi_xls::sheet_features::edit::Patch),
-    /// The inserted tab and its color are one authored operation.
-    ColoredSheet(Box<StepPatch>, litchi_xls::sheet_features::edit::Patch),
+    /// One operation followed by its worksheet features, such as tab color or merged cells.
+    WithFeatures(Box<StepPatch>, litchi_xls::sheet_features::edit::Patch),
 }
 
 impl StepPatch {
@@ -56,7 +59,7 @@ impl StepPatch {
             Self::Primary(patch) => patch.before(),
             Self::Metadata(patch) => patch.before_bytes(),
             Self::Features(patch) => patch.before(),
-            Self::ColoredSheet(insert, _) => insert.before(),
+            Self::WithFeatures(insert, _) => insert.before(),
         }
     }
 
@@ -65,7 +68,7 @@ impl StepPatch {
             Self::Visibility(patch) => patch.after(),
             Self::Primary(patch) => patch.after(),
             Self::Metadata(patch) => patch.after_bytes(),
-            Self::Features(patch) | Self::ColoredSheet(_, patch) => patch.after(),
+            Self::Features(patch) | Self::WithFeatures(_, patch) => patch.after(),
         }
     }
 }
@@ -250,6 +253,8 @@ pub(crate) fn set_with_limits<'p, 'v>(
         })
     {
         file.set_workbook(&props, limits)
+    } else if merges::has_merge(&props) {
+        merges::set(file, target, &props, limits)
     } else if let Some(commit) = file.try_set_name(&target, &props, limits)? {
         Ok(commit)
     } else if let Some(commit) = file.try_set_feature(&target, &props, limits)? {
@@ -427,113 +432,6 @@ fn set_sheet_with_limits(
         .map_err(native_edit_error)?;
     edit.rename_sheet(Selector::Position(Position::new(position)), &name)
         .map_err(native_edit_error)?;
-    let native = edit.commit().map_err(native_edit_error)?;
-    finish_commit(file, native, 1, limits)
-}
-
-fn set_cells_with_limits(
-    file: &Xls,
-    target: TargetArg<'_>,
-    props: &Props<'_>,
-    limits: &SemanticLimits,
-) -> Result<WriteCommit> {
-    if super::spec::has_link(props) {
-        let targets = resolve_cell_targets(file, &target, limits)?;
-        let [cell] = targets.as_slice() else {
-            return Err(
-                Error::new(Code::InvalidArgument, "a hyperlink edit needs one cell")
-                    .with_format(FileFormat::Xls),
-            );
-        };
-        return file.set_cell_link(cell.sheet, cell.reference, props, limits);
-    }
-    let plan = admit_cell_property(props, limits)?;
-    let targets = resolve_cell_targets(file, &target, limits)?;
-    let staged = targets
-        .len()
-        .checked_mul(plan.staged_bytes)
-        .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
-    if staged > limits.max_staged_bytes() {
-        return Err(staged_limit(staged, limits.max_staged_bytes()));
-    }
-    if targets.is_empty() {
-        return no_op(file, limits);
-    }
-    if matches!(&plan.assignment, CellAssignment::Noop) {
-        return no_op(file, limits);
-    }
-    if limits.max_operations() < 1 {
-        return Err(operation_limit(1, limits.max_operations()));
-    }
-    if let CellAssignment::Format(change) = &plan.assignment {
-        file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
-        if change.number_format.is_some() || change.font != Default::default() {
-            let cells: Vec<_> = targets.iter().map(|t| (t.sheet, t.reference)).collect();
-            return file.set_appearance(&cells, change, limits);
-        }
-        // Formatting rewrites only the cell's XF reference, so formula cells
-        // and absent coordinates are admitted alike.
-        let mut edit = file
-            .editable_package_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?
-            .edit()
-            .map_err(native_edit_error)?;
-        for target in targets {
-            edit.set_cell_format(
-                Selector::Position(Position::new(target.sheet)),
-                target.reference,
-                &change.format,
-            )
-            .map_err(|error| format_error(error, change))?;
-        }
-        let native = edit.commit().map_err(native_edit_error)?;
-        return finish_commit(file, native, 1, limits);
-    }
-    file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
-    let mut edit = file
-        .editable_package_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?
-        .edit()
-        .map_err(native_edit_error)?;
-    if let CellAssignment::Formula(expression) = &plan.assignment {
-        // Each coordinate is written once: an absent cell gains a Formula,
-        // and a scalar cell is replaced with one keeping its XF.
-        for target in targets {
-            edit.set_formula(
-                Selector::Position(Position::new(target.sheet)),
-                target.reference,
-                expression,
-            )
-            .map_err(formula_error)?;
-        }
-        let native = edit.commit().map_err(native_edit_error)?;
-        return finish_commit(file, native, 1, limits);
-    }
-    for target in targets {
-        let selector = Selector::Position(Position::new(target.sheet));
-        if matches!(&plan.assignment, CellAssignment::Clear) {
-            // Keep an explicit BIFF8 blank record so the existing cell's
-            // style survives and the read projection retains its `empty`
-            // fact. A virtual coordinate is already clear and stays a no-op.
-            if target.present {
-                edit.set_value(selector, target.reference, NativeValue::Blank)
-                    .map_err(native_edit_error)?;
-            }
-            continue;
-        }
-        let value = match &plan.assignment {
-            CellAssignment::Value(value) => value.clone(),
-            CellAssignment::Clear => unreachable!("clear handled above"),
-            CellAssignment::Formula(_) => unreachable!("formula handled above"),
-            CellAssignment::Format(_) => unreachable!("format handled above"),
-            CellAssignment::Noop => unreachable!("no-op handled above"),
-        };
-        if target.present {
-            edit.set_value(selector, target.reference, value)
-                .map_err(native_edit_error)?;
-        } else {
-            edit.insert_cell(selector, target.reference, value)
-                .map_err(native_edit_error)?;
-        }
-    }
     let native = edit.commit().map_err(native_edit_error)?;
     finish_commit(file, native, 1, limits)
 }
@@ -806,217 +704,6 @@ pub(super) fn exact_font_size(value: &PropValue<'_>) -> bool {
         _ => return true,
     };
     (1.0..=409.55).contains(&points) && (points * 20.0).round() / 20.0 == points
-}
-
-fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<CellPlan> {
-    let mut assignment = CellAssignment::Noop;
-    let mut staged_bytes = WRITE_ENTRY_OVERHEAD;
-    for (key, value) in props.iter() {
-        let (_, entry) = CELL_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
-            error
-                .with_format(FileFormat::Xls)
-                .with_property_wire(key.as_str().to_owned())
-        })?;
-        let entry = *entry;
-        if matches!(entry.access, Access::SetAndAdd(CellSetter::FontSize))
-            && !exact_font_size(value)
-        {
-            return Err(Error::new(
-                Code::InvalidValue,
-                "XLS font size must be 1 through 409.55 points in steps of 0.05",
-            )
-            .with_property_wire("font.size")
-            .with_format(FileFormat::Xls));
-        }
-        // The shared Scalar registry preserves an exact integer only through
-        // i64. BIFF8 also has an exact IEEE number domain, so retain the
-        // unsigned values that round-trip through f64 (including 2^63) while
-        // refusing values that would be rounded. This exception is scoped to
-        // the XLS value setter; other formats keep their scalar policy.
-        if matches!(entry.access, Access::SetAndAdd(CellSetter::Value))
-            && let PropValue::Unsigned(value) = value
-        {
-            let number = *value as f64;
-            if !number.is_finite() || number as u128 != u128::from(*value) {
-                return Err(invalid_scalar());
-            }
-            stage_cell_value(
-                &mut assignment,
-                &mut staged_bytes,
-                NativeValue::Number(number),
-                limits,
-            )?;
-            continue;
-        }
-        entry
-            .prepare(Operation::Set, value, |setter, value| match setter {
-                CellSetter::Reference => unreachable!("ref is add-only"),
-                CellSetter::Value => {
-                    let native = match value {
-                        Some(value) => native_scalar(value)?,
-                        None => NativeValue::Blank,
-                    };
-                    stage_cell_value(&mut assignment, &mut staged_bytes, native, limits)
-                },
-                CellSetter::Clear => {
-                    if !matches!(assignment, CellAssignment::Noop) {
-                        return Err(Error::new(
-                            Code::InvalidArgument,
-                            "cell properties value and clear cannot be supplied together",
-                        )
-                        .with_format(FileFormat::Xls)
-                        .with_property_wire("clear"));
-                    }
-                    let Some(Scalar::Bool(true)) = value else {
-                        return Err(Error::new(Code::InvalidValue, "clear must be true")
-                            .with_format(FileFormat::Xls)
-                            .with_property_wire("clear"));
-                    };
-                    staged_bytes = staged_bytes
-                        .checked_add(1)
-                        .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
-                    assignment = CellAssignment::Clear;
-                    Ok(())
-                },
-                CellSetter::Bold
-                | CellSetter::Italic
-                | CellSetter::Strike
-                | CellSetter::Subscript
-                | CellSetter::Superscript
-                | CellSetter::Underline
-                | CellSetter::FontName
-                | CellSetter::FontSize
-                | CellSetter::FontColor
-                | CellSetter::NumberFormat
-                | CellSetter::Horizontal
-                | CellSetter::Vertical
-                | CellSetter::WrapText
-                | CellSetter::Indent
-                | CellSetter::Locked
-                | CellSetter::FormulaHidden
-                | CellSetter::ShrinkToFit
-                | CellSetter::BorderLeft
-                | CellSetter::BorderRight
-                | CellSetter::BorderTop
-                | CellSetter::BorderBottom
-                | CellSetter::BorderAll
-                | CellSetter::BorderAllColor
-                | CellSetter::BorderColor(_)
-                | CellSetter::BorderDiagonal
-                | CellSetter::DiagonalUp
-                | CellSetter::DiagonalDown
-                | CellSetter::TextRotation
-                | CellSetter::ReadingOrder
-                | CellSetter::FillPattern
-                | CellSetter::Fill
-                | CellSetter::FillBg => {
-                    let change = match &mut assignment {
-                        CellAssignment::Noop => {
-                            assignment = CellAssignment::Format(Default::default());
-                            let CellAssignment::Format(change) = &mut assignment else {
-                                unreachable!("the format assignment was just installed")
-                            };
-                            change
-                        },
-                        CellAssignment::Format(change) => change,
-                        CellAssignment::Value(_)
-                        | CellAssignment::Clear
-                        | CellAssignment::Formula(_) => {
-                            return Err(Error::new(
-                                Code::InvalidArgument,
-                                "XLS cell formatting is set separately from value, clear and formula",
-                            )
-                            .with_format(FileFormat::Xls)
-                            .with_suggestion("apply the formatting in its own set call"));
-                        },
-                    };
-                    if let Some(Scalar::Text(text)) = &value {
-                        staged_bytes = staged_bytes.checked_add(text.len())
-                            .filter(|&n| n <= limits.max_staged_bytes())
-                            .ok_or_else(|| staged_limit(staged_bytes.saturating_add(text.len()), limits.max_staged_bytes()))?;
-                    }
-                    stage_format(change, setter, value)?;
-                    staged_bytes = staged_bytes
-                        .checked_add(8)
-                        .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
-                    Ok(())
-                },
-                CellSetter::Formula => {
-                    if !matches!(assignment, CellAssignment::Noop) {
-                        return Err(Error::new(
-                            Code::InvalidArgument,
-                            "cell properties value, clear and formula are mutually exclusive",
-                        )
-                        .with_format(FileFormat::Xls)
-                        .with_property_wire("formula"));
-                    }
-                    let Some(Scalar::Text(expression)) = value else {
-                        return Err(invalid_formula());
-                    };
-                    // OfficeCLI and the XLSX adapter spell formulas without
-                    // the leading `=`; the readback omits it as well.
-                    if expression.is_empty()
-                        || expression.starts_with('=')
-                        || expression.encode_utf16().count() > MAX_FORMULA_UNITS
-                    {
-                        return Err(invalid_formula());
-                    }
-                    staged_bytes = staged_bytes
-                        .checked_add(expression.len())
-                        .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
-                    assignment = CellAssignment::Formula(expression.to_owned());
-                    Ok(())
-                },
-            })
-            .map_err(|error| error.with_format(FileFormat::Xls))?;
-    }
-    Ok(CellPlan {
-        assignment,
-        staged_bytes,
-    })
-}
-
-fn native_scalar(value: Scalar<'_>) -> Result<NativeValue> {
-    match value {
-        Scalar::Bool(value) => Ok(NativeValue::Boolean(value)),
-        Scalar::Text(value) => {
-            validate_cell_text(value)?;
-            Ok(NativeValue::Text(value.to_string()))
-        },
-        Scalar::Int(value) => {
-            let number = value as f64;
-            if number.is_finite() && number as i128 == i128::from(value) {
-                Ok(NativeValue::Number(number))
-            } else {
-                Err(invalid_scalar())
-            }
-        },
-        Scalar::Number(value) if valid_number(value) => Ok(NativeValue::Number(value)),
-        Scalar::Number(_) => Err(invalid_scalar()),
-        Scalar::Token(_) | Scalar::Length(_) | Scalar::Color(_) | Scalar::List(_) => {
-            Err(invalid_scalar())
-        },
-    }
-}
-
-fn stage_cell_value(
-    assignment: &mut CellAssignment,
-    staged_bytes: &mut usize,
-    value: NativeValue,
-    limits: &SemanticLimits,
-) -> Result<()> {
-    if !matches!(assignment, CellAssignment::Noop) {
-        return Err(duplicate_cell_property("value"));
-    }
-    *staged_bytes = staged_bytes
-        .checked_add(native_value_bytes(&value))
-        .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
-    *assignment = CellAssignment::Value(value);
-    Ok(())
-}
-
-fn valid_number(value: f64) -> bool {
-    value.is_normal() || value.to_bits() == 0
 }
 
 pub(super) fn validate_cell_text(value: &str) -> Result<()> {

@@ -22,14 +22,14 @@
 //! Image fills move data references and media and are refused
 //! ([`Refusal::ImageFill`]).
 
+use litchi_iwa_codecs::chart::style::{
+    self as codec, Archive, Limits as CodecLimits, Write, merge,
+};
+use litchi_iwa_codecs::drawable::shape_style::native as stored;
 use litchi_iwa_common::shape::fill::Fill;
 use litchi_iwa_common::shape::shadow::{Drop, Shadow};
 use litchi_iwa_common::shape::stroke::Stroke;
 use litchi_iwa_common::wire;
-use litchi_iwa_protos::chart_style_codec::{
-    self as codec, Archive, Limits as CodecLimits, Write, merge,
-};
-use litchi_iwa_protos::shape_style_codec::native as stored;
 
 use crate::drawing;
 use crate::graph::{Error, Workspace};

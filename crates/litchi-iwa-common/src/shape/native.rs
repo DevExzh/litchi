@@ -1,5 +1,5 @@
 //! The semantic reading of stored native drawing values: colors, strokes,
-//! gradients and image fills as `litchi_iwa_protos::shape_style_codec::native`
+//! gradients and image fills as `litchi_iwa_codecs::drawable::shape_style::native`
 //! decodes them (plain native fields), converted to the shared values with
 //! the native rules — defaults, enum values, unsupported forms.
 

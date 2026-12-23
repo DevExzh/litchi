@@ -13,6 +13,9 @@ use std::sync::Arc;
 use litchi_core::Position;
 use litchi_iwa_archive::SourceCatalog;
 use litchi_iwa_archive::package::{EntryEdit, OwnedExactArtifacts};
+use litchi_iwa_codecs::drawable::image_adjustments::{
+    self as codec, ImageAdjustmentsSnapshot, ImageAdjustmentsWrite,
+};
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes,
     shape::image::{ImageAdjustment, ImageAdjustments, ImageEnhancement},
@@ -20,9 +23,6 @@ use litchi_iwa_common::{
     wire::{WireDescent, WirePreflight, WireView, preflight_wire_tree},
 };
 use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
-use litchi_iwa_protos::image_adjustments_codec::{
-    self as codec, ImageAdjustmentsSnapshot, ImageAdjustmentsWrite,
-};
 use thiserror::Error as ThisError;
 
 use super::{Error as PackageError, Package, SemanticLimitKind};
