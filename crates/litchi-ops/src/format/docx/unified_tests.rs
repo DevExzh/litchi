@@ -1311,6 +1311,8 @@ fn capabilities_match_live_paths_queries_and_views() {
     }
 }
 
+mod settings;
+
 #[path = "breadth_tests.rs"]
 mod breadth;
 
@@ -1382,7 +1384,6 @@ fn mixed_body_batches_keep_the_native_snapshot_charge_at_each_boundary() {
     );
     for commands in [
         r#"[{"command":"remove","path":"/body/p[1]"},{"command":"remove","path":"/body/p[1]"}]"#,
-        r#"[{"command":"add","parent":"/body","type":"p","props":{"text":"a"}},{"command":"add","parent":"/body","type":"p","props":{"text":"b"}}]"#,
         r#"[{"command":"set","path":"/body/tbl[1]/tr[1]/tc[1]","props":{"text":"x"}},{"command":"set","path":"/body/tbl[2]/tr[1]/tc[1]","props":{"text":"y"}}]"#,
         r#"[{"command":"set","path":"/metadata","props":{"title":"one"}},{"command":"set","path":"/metadata","props":{"title":"two"}}]"#,
     ] {

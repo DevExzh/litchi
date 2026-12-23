@@ -10,6 +10,7 @@ use litchi_core::Position;
 use litchi_core::patch::CompositionLimits;
 use std::sync::{Mutex, TryLockError};
 
+mod cell;
 mod chart;
 mod comments;
 mod equation;
@@ -65,6 +66,8 @@ pub struct ParagraphAppends<P = Package> {
     edit: Edit<P>,
     tail: transaction::ParagraphTail,
     published: Option<P>,
+    /// Counted at the first checked push.
+    bound: Option<transaction::AppendBound>,
 }
 
 impl<P: Clone> ParagraphAppends<P> {
@@ -73,8 +76,49 @@ impl<P: Clone> ParagraphAppends<P> {
     /// # Errors
     /// Returns a typed text, property or resource error without staging the paragraph.
     pub fn push(&mut self, paragraph: &super::NewParagraph) -> Result<Position> {
-        let position = self.tail.push(self.edit.inner_mut()?, paragraph)?;
+        let position = self
+            .tail
+            .push(self.edit.inner_mut()?, paragraph, None)?
+            .ok_or(transaction::Error::SemanticPrecondition)?;
         self.published = None;
+        self.bound = None;
+        Ok(position)
+    }
+
+    /// Append one paragraph if the document is certain to stay within the
+    /// default limits of the publication audit. `Ok(None)` stages nothing:
+    /// publish the paragraph on its own, so that a refusal names it.
+    ///
+    /// # Errors
+    /// Returns the errors of [`Self::push`].
+    pub fn try_push(&mut self, paragraph: &super::NewParagraph) -> Result<Option<Position>> {
+        let edit = self.edit.inner_mut()?;
+        let bound = self
+            .bound
+            .get_or_insert_with(|| transaction::AppendBound::new(edit, &self.tail));
+        let position = self.tail.push(edit, paragraph, Some(bound))?;
+        if position.is_some() {
+            self.published = None;
+        }
+        Ok(position)
+    }
+
+    /// Append one run to the last paragraph of this session and return its
+    /// position among that paragraph's direct runs. `Ok(None)` stages nothing,
+    /// as in [`Self::try_push`].
+    ///
+    /// # Errors
+    /// Returns a typed text, property or resource error without staging the
+    /// run, or a precondition error before the first paragraph.
+    pub fn try_push_run(&mut self, run: &super::NewRun) -> Result<Option<Position>> {
+        let edit = self.edit.inner_mut()?;
+        let bound = self
+            .bound
+            .get_or_insert_with(|| transaction::AppendBound::new(edit, &self.tail));
+        let position = self.tail.push_run(edit, run, Some(bound))?;
+        if position.is_some() {
+            self.published = None;
+        }
         Ok(position)
     }
 
@@ -117,7 +161,11 @@ impl ParagraphAppends<crate::source_backed::Package> {
         else {
             return Ok(None);
         };
-        let staged = self.tail.push(self.edit.inner_mut()?, paragraph)?;
+        let staged = self
+            .tail
+            .push(self.edit.inner_mut()?, paragraph, None)?
+            .ok_or(transaction::Error::SemanticPrecondition)?;
+        self.bound = None;
         debug_assert_eq!(staged, position);
         self.published = Some(next);
         Ok(Some(staged))
@@ -301,6 +349,7 @@ impl<P: Clone> Edit<P> {
             edit: self,
             tail,
             published: None,
+            bound: None,
         })
     }
 
@@ -559,39 +608,6 @@ impl<P: Clone> Edit<P> {
         update: &crate::properties::TablePropertyUpdate,
     ) -> Result<&mut Self> {
         self.inner_mut()?.set_table_properties_at(path, update)?;
-        Ok(self)
-    }
-
-    /// Edit the direct shading, borders, wrapping, fitting, end mark or grid
-    /// span of a main-body table cell. A span may use free trailing columns.
-    ///
-    /// # Errors
-    /// Refuses ambiguous positions, unsafe spans and unsupported properties.
-    pub fn format_cell_at(
-        &mut self,
-        path: &super::ElementPath,
-        change: &mut dyn FnMut(&mut crate::properties::Cell),
-    ) -> Result<&mut Self> {
-        self.inner_mut()?.format_cell_at(path, change)?;
-        Ok(self)
-    }
-
-    /// Format the cell's own paragraphs and runs. In a cell without runs the
-    /// first paragraph mark supplies formatting for future text. Set `fit` to squeeze each run to the preferred width, clear it
-    /// with `Some(false)`, or keep run fitting unchanged with `None`.
-    ///
-    /// # Errors
-    /// Refuses ambiguous cells or unsupported formatting. Enabling run fitting
-    /// requires a positive preferred width in twips.
-    pub fn format_cell_text_at(
-        &mut self,
-        path: &super::ElementPath,
-        paragraph: &mut dyn FnMut(&mut crate::properties::Paragraph),
-        run: &mut dyn FnMut(&mut crate::properties::Run),
-        fit: Option<bool>,
-    ) -> Result<&mut Self> {
-        self.inner_mut()?
-            .format_cell_text_at(path, paragraph, run, fit)?;
         Ok(self)
     }
 

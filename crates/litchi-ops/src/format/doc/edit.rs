@@ -15,12 +15,13 @@
 //! unchanged. Signed handles refuse before staging, and the native editor
 //! refuses encrypted sources.
 
+mod run;
+pub(super) use run::color;
+use run::{Format, fill, run_effect, run_script, size, underline};
+
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position, VerticalPosition};
-use litchi_doc::body_text::{
-    CharacterEffect, CharacterProperty, CharacterValue, ParagraphValue, TextTarget,
-};
-use litchi_doc::parts::chp::{HighlightColor, UnderlineStyle};
+use litchi_doc::body_text::{CharacterProperty, ParagraphValue, ScriptFont, TextTarget};
 
 use super::metadata::Change;
 use super::{Doc, Nav, Node, StepPatch, WriteCommit};
@@ -31,165 +32,7 @@ use crate::placement::Placement;
 use crate::props::{IntoProps, PropValue, Props};
 use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
-use crate::value::{Base, ColorContext, LengthSpec, Scalar, ValueType};
-
-/// One formatting assignment of a `set` call.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Format {
-    Effect(CharacterEffect, bool),
-    Highlight(HighlightColor),
-    Bold(bool),
-    Italic(bool),
-    Underline(UnderlineStyle),
-    Script(VerticalPosition, bool),
-    Spacing(i16),
-    Size(u16),
-    Color(Option<[u8; 3]>),
-    Font(String),
-    FontSlots(Box<[String; 5]>),
-    /// A character style, by stylesheet index.
-    Style(u16),
-}
-
-impl Format {
-    const fn is_effect(&self) -> bool {
-        matches!(self, Self::Effect(..) | Self::Highlight(_))
-    }
-
-    fn font_names(&self) -> impl Iterator<Item = &str> {
-        let names: &[String] = match self {
-            Self::Font(name) => std::slice::from_ref(name),
-            Self::FontSlots(names) => names.as_slice(),
-            _ => &[],
-        };
-        names
-            .iter()
-            .map(String::as_str)
-            .filter(|name| !name.is_empty())
-    }
-
-    /// Whether `run` already reads as this value.
-    fn holds(&self, run: &litchi_doc::Run, font: Option<&str>, replay: bool) -> bool {
-        match self {
-            // Dumps distinguish explicit false from an absent toggle.
-            // Ordinary setters compare the effective boolean instead.
-            Self::Effect(effect, value) if replay => effect.value(run.properties()) == Some(*value),
-            Self::Highlight(value) if replay => run.properties().highlight == Some(*value),
-            Self::Effect(effect, value) => {
-                effect.value(run.properties()).unwrap_or(false) == *value
-            },
-            Self::Highlight(value) => {
-                run.properties().highlight.unwrap_or(HighlightColor::None) == *value
-            },
-            Self::Bold(value) if replay => run.bold() == Some(*value),
-            Self::Italic(value) if replay => run.italic() == Some(*value),
-            Self::Bold(value) => run.bold().unwrap_or(false) == *value,
-            Self::Italic(value) => run.italic().unwrap_or(false) == *value,
-            Self::Underline(value) => run.underline_style() == *value,
-            Self::Script(position, enabled) => {
-                (run.properties().vertical_position == *position) == *enabled
-            },
-            Self::Spacing(value) => run.properties().char_spacing == Some(*value),
-            Self::Size(value) => run.font_size() == Some(*value),
-            Self::Color(value) => {
-                run.color().map(|(red, green, blue)| [red, green, blue]) == *value
-            },
-            Self::Font(value) => font == Some(value.as_str()),
-            // A resolved name cannot prove that the same direct modifiers
-            // exist. The native edit compares the complete stored fragment.
-            Self::FontSlots(_) => false,
-            Self::Style(istd) => {
-                run.properties()
-                    .style_index
-                    .unwrap_or(super::parts::DEFAULT_CHARACTER_STYLE)
-                    == *istd
-            },
-        }
-    }
-
-    /// An effective font alone cannot prove that the replay preserved the
-    /// stored modifiers. Check every slot, including those left inherited.
-    fn matches_saved(&self, doc: &litchi_doc::Document, run: &litchi_doc::Run) -> Result<bool> {
-        if let Self::FontSlots(expected) = self {
-            let Some(slots) = litchi_doc::writer::font_table::direct_font_slots(doc, run) else {
-                return Ok(false);
-            };
-            return Ok(font_slot_names(doc, slots)? == **expected);
-        }
-        let font = match (self, run.font_index()) {
-            (Self::Font(_), Some(index)) => doc.font_name(index)?,
-            _ => None,
-        };
-        Ok(self.holds(run, font, false))
-    }
-
-    fn stage(
-        &self,
-        edit: &mut litchi_doc::Edit<'static>,
-        target: TextTarget,
-        replay: bool,
-    ) -> Result<()> {
-        let mut set_value = |value| {
-            if self.is_effect() && replay {
-                edit.stage_explicit_run_effect(target, value)
-            } else if replay || self.is_effect() {
-                edit.stage_character_value(target, value)
-            } else {
-                edit.set_character_value(target, value)
-            }
-        };
-        match self {
-            Self::Bold(value) => {
-                edit.set_character_property(target, CharacterProperty::Bold, *value)
-            },
-            Self::Italic(value) => {
-                edit.set_character_property(target, CharacterProperty::Italic, *value)
-            },
-            Self::Spacing(value) => set_value(CharacterValue::Spacing(*value)),
-            Self::Underline(value) => {
-                // Retain the Boolean path for existing assignments. A non-Boolean
-                // KUL operand needs a reversible fragment instead.
-                if matches!(value, UnderlineStyle::None | UnderlineStyle::Single) {
-                    use litchi_doc::body_text::{Error as BodyError, Refusal};
-                    let result = edit.set_character_property(
-                        target,
-                        CharacterProperty::Underline,
-                        *value == UnderlineStyle::Single,
-                    );
-                    if !matches!(
-                        result,
-                        Err(litchi_doc::package::edit::Error::Body(BodyError::Refused(
-                            Refusal::FormattingDependency
-                        )))
-                    ) {
-                        return result.map_err(Error::from);
-                    }
-                }
-                edit.stage_character_value(target, CharacterValue::Underline(*value))
-            },
-            Self::Script(position, enabled) => set_value(match (position, enabled) {
-                (VerticalPosition::Superscript, true) => CharacterValue::Superscript,
-                (VerticalPosition::Subscript, true) => CharacterValue::Subscript,
-                _ => CharacterValue::Baseline,
-            }),
-            Self::Effect(effect, enabled) => set_value(CharacterValue::Effect(*effect, *enabled)),
-            Self::Highlight(color) => set_value(CharacterValue::Highlight(*color)),
-            Self::Size(value) => set_value(CharacterValue::Size(*value)),
-            Self::Color(value) => set_value(CharacterValue::Color(*value)),
-            // Older v2 batches use the builder's three modifiers. A slot
-            // list specifies the complete direct assignment instead.
-            Self::FontSlots(names) => set_value(CharacterValue::FontSlots(
-                names
-                    .each_ref()
-                    .map(|name| (!name.is_empty()).then_some(name.as_str())),
-            )),
-            Self::Font(value) if replay => set_value(CharacterValue::DefaultFont(value)),
-            Self::Font(value) => set_value(CharacterValue::Font(value)),
-            Self::Style(istd) => set_value(CharacterValue::Style(*istd)),
-        }
-        .map_err(Error::from)
-    }
-}
+use crate::value::{Scalar, ValueType};
 
 /// The parsed properties of one `set` call.
 #[derive(Debug, Default)]
@@ -205,7 +48,9 @@ struct Assignment {
 
 impl Assignment {
     fn parse(props: &Props<'_>, replay: bool) -> Result<Self> {
+        use super::spec::{RUN_PROPS, RUN_SCRIPT};
         let mut assignment = Self::default();
+        let mut seen = [None; RUN_PROPS.len() - RUN_SCRIPT];
         for (key, value) in props.iter() {
             let name = key.as_str();
             if name.eq_ignore_ascii_case("text") {
@@ -267,6 +112,22 @@ impl Assignment {
                 assignment.formats.push(Format::Size(size(value)?));
             } else if name.eq_ignore_ascii_case("color") {
                 assignment.formats.push(Format::Color(color(value)?));
+            } else if let Some((index, format)) = run_script(name, value)? {
+                // Compare parsed values so equivalent spellings share one edit.
+                let slot = match index {
+                    10 => 0,  // direction and rtl
+                    12 => 11, // shading and fill
+                    _ => index,
+                };
+                let key = RUN_PROPS[RUN_SCRIPT + index].name;
+                if let Some((previous, position)) = seen[slot] {
+                    if assignment.formats[position] != format {
+                        return Err(conflict(previous, key));
+                    }
+                    continue;
+                }
+                seen[slot] = Some((key, assignment.formats.len()));
+                assignment.formats.push(format);
             } else if let Some(layout) = paragraph_value(name, value)? {
                 assignment.layout.push(layout);
             } else if ["style", "styleId", "styleName"]
@@ -308,6 +169,15 @@ impl Assignment {
                 .with_format(FileFormat::Doc));
             }
         }
+        if let Some((_, index)) = seen[7]
+            && let Format::ScriptFont(ScriptFont::Latin, latin) = &assignment.formats[index]
+            && assignment
+                .formats
+                .iter()
+                .any(|f| matches!(f,Format::Font(name) if name!=latin))
+        {
+            return Err(conflict("font", "font.latin"));
+        }
         if assignment.formats.iter().any(Format::is_effect) {
             // Turn off an incompatible effect before enabling another.
             assignment
@@ -315,6 +185,25 @@ impl Assignment {
                 .sort_by_key(|format| !matches!(format, Format::Effect(_, false)));
         }
         Ok(assignment)
+    }
+
+    // Paragraph direction and background belong to the PAPX. The same
+    // keys on runs change only their character properties.
+    fn paragraph_overrides(&mut self) {
+        self.formats.retain(|format| {
+            if let Format::Fill(rgb) = format {
+                self.layout.push(ParagraphValue::Fill(*rgb));
+                false
+            } else if let Format::RightToLeft(rtl) = format {
+                self.layout.push(ParagraphValue::Flag(
+                    litchi_doc::parts::pap::ParagraphFlag::RightToLeft,
+                    *rtl,
+                ));
+                false
+            } else {
+                true
+            }
+        });
     }
 
     const fn len(&self) -> usize {
@@ -330,7 +219,8 @@ impl Assignment {
     fn resolve_styles(&mut self, doc: &Doc) -> Result<Option<u16>> {
         if let Some(name) = self.run_style.take() {
             let istd = resolve_style(doc, &name, litchi_doc::parts::styles::StyleKind::Character)?;
-            self.formats.push(Format::Style(istd));
+            // sprmCIstd resets character formatting. Direct overrides must follow it.
+            self.formats.insert(0, Format::Style(istd));
         }
         let Some((last, others)) = self.styles.split_last() else {
             return Ok(None);
@@ -418,6 +308,30 @@ pub(super) fn paragraph_value(name: &str, value: &PropValue<'_>) -> Result<Optio
             .find(|&j| super::spec::alignment_name(j) == token)
             .ok_or_else(|| invalid("unknown DOC paragraph alignment", "align"))?;
         ParagraphValue::Alignment(alignment)
+    } else if name.eq_ignore_ascii_case("direction") {
+        ParagraphValue::Flag(
+            litchi_doc::parts::pap::ParagraphFlag::RightToLeft,
+            super::marks_write::token(
+                value,
+                ValueType::Token(&super::spec::DIRECTION),
+                "direction",
+            )? == "rtl",
+        )
+    } else if name.eq_ignore_ascii_case("fill") {
+        ParagraphValue::Fill(fill(value)?)
+    } else if name.eq_ignore_ascii_case("lineRule") {
+        use litchi_doc::parts::pap::LineSpacingType;
+        ParagraphValue::LineRule(match value.as_text() {
+            Some("auto") => LineSpacingType::Multiple,
+            Some("exact") => LineSpacingType::Exactly,
+            Some("atLeast") => LineSpacingType::AtLeast,
+            _ => {
+                return Err(invalid(
+                    "DOC line rule must be auto, exact or atLeast",
+                    "lineRule",
+                ));
+            },
+        })
     } else if name.eq_ignore_ascii_case("keepNext") {
         ParagraphValue::KeepNext(boolean(value, "keepNext")?)
     } else if name.eq_ignore_ascii_case("keepLines") {
@@ -593,6 +507,15 @@ fn resolve_style(doc: &Doc, name: &str, kind: litchi_doc::parts::styles::StyleKi
     Ok(istd)
 }
 
+fn conflict(first: &'static str, second: &'static str) -> Error {
+    Error::new(
+        Code::InvalidValue,
+        format!("conflicting DOC assignments to `{first}` and `{second}`"),
+    )
+    .with_property_wire(second)
+    .with_format(FileFormat::Doc)
+}
+
 fn invalid(message: &'static str, key: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
         .with_property_wire(key)
@@ -706,20 +629,26 @@ impl AppendedRun {
         self.formats.iter().flat_map(Format::font_names)
     }
 
-    pub(super) fn verify_underline(&self, doc: &Doc) -> Result<()> {
-        if let Some(Format::Underline(style)) = self
+    pub(super) fn verify_overrides(&self, doc: &Doc) -> Result<()> {
+        let mut selected = self
             .formats
             .iter()
-            .find(|f| matches!(f, Format::Underline(_)))
-        {
+            .filter(|format| {
+                matches!(format, Format::Underline(_))
+                    || format.run_only_key().is_some() && !format.is_effect()
+            })
+            .peekable();
+        if selected.peek().is_some() {
             let node = Node::paragraph(doc, Position::new(self.position));
             let paragraph = node.native_paragraph()?.ok_or_else(effect_target_error)?;
-            if paragraph
+            let run = paragraph
                 .iter_runs()
                 .next()
-                .is_none_or(|run| run.underline_style() != *style)
-            {
-                return Err(effect_target_error());
+                .ok_or_else(effect_target_error)?;
+            for format in selected {
+                if !format.matches_saved(doc.reader()?, run)? {
+                    return Err(effect_target_error());
+                }
             }
         }
         Ok(())
@@ -784,152 +713,6 @@ fn boolean(value: &PropValue<'_>, key: &'static str) -> Result<bool> {
             _ => Err(invalid("DOC formatting requires a boolean", key)),
         })
         .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Doc))
-}
-
-fn run_effect(name: &str, value: &PropValue<'_>) -> Result<Option<Format>> {
-    use CharacterEffect as E;
-    use HighlightColor as H;
-    if name.eq_ignore_ascii_case("highlight") {
-        return value
-            .with_coerced(ValueType::Token(&super::spec::HIGHLIGHT), |value| {
-                let Some(Scalar::Token(token)) = value else {
-                    return Err(invalid(
-                        "DOC highlight requires a palette color",
-                        "highlight",
-                    ));
-                };
-                [
-                    H::None,
-                    H::Black,
-                    H::Blue,
-                    H::Cyan,
-                    H::Green,
-                    H::Magenta,
-                    H::Red,
-                    H::Yellow,
-                    H::White,
-                    H::DarkBlue,
-                    H::DarkCyan,
-                    H::DarkGreen,
-                    H::DarkMagenta,
-                    H::DarkRed,
-                    H::DarkYellow,
-                    H::DarkGray,
-                    H::LightGray,
-                ]
-                .into_iter()
-                .find(|&color| super::parts::highlight(color) == token)
-                .map(|color| Some(Format::Highlight(color)))
-                .ok_or_else(|| invalid("unknown DOC highlight color", "highlight"))
-            })
-            .map_err(|error| {
-                error
-                    .with_property_wire("highlight")
-                    .with_format(FileFormat::Doc)
-            });
-    }
-    [
-        E::Strike,
-        E::DoubleStrike,
-        E::Caps,
-        E::SmallCaps,
-        E::Vanish,
-        E::Outline,
-        E::Shadow,
-        E::Emboss,
-        E::Imprint,
-    ]
-    .into_iter()
-    .find(|effect| name.eq_ignore_ascii_case(effect.wire_name()))
-    .map(|effect| boolean(value, effect.wire_name()).map(|enabled| Format::Effect(effect, enabled)))
-    .transpose()
-}
-
-fn underline(value: &PropValue<'_>) -> Result<UnderlineStyle> {
-    value
-        .with_coerced(
-            ValueType::Token(&super::spec::UNDERLINE),
-            |value| match value {
-                Some(Scalar::Token("none")) => Ok(UnderlineStyle::None),
-                Some(Scalar::Token("single")) => Ok(UnderlineStyle::Single),
-                Some(Scalar::Token("double")) => Ok(UnderlineStyle::Double),
-                Some(Scalar::Token("dotted")) => Ok(UnderlineStyle::Dotted),
-                Some(Scalar::Token("words")) => Ok(UnderlineStyle::WordsOnly),
-                Some(Scalar::Token(_)) => Err(Error::new(
-                    Code::UnsupportedCapability,
-                    "DOC supports writing none, single, words, double and dotted underlines",
-                )
-                .with_property_wire("underline")
-                .with_format(FileFormat::Doc)),
-                _ => Err(invalid(
-                    "DOC underline requires an underline token",
-                    "underline",
-                )),
-            },
-        )
-        .map_err(|error| {
-            error
-                .with_property_wire("underline")
-                .with_format(FileFormat::Doc)
-        })
-}
-
-fn size(value: &PropValue<'_>) -> Result<u16> {
-    value
-        .with_coerced(ValueType::Length(LengthSpec::FONT_SIZE), |value| {
-            let Some(Scalar::Length(value)) = value else {
-                return Err(invalid("DOC size requires a font-size length", "size"));
-            };
-            let emu = value.emu();
-            if emu <= 0 || emu % 6_350 != 0 {
-                return Err(invalid(
-                    "DOC size must be a positive whole half-point",
-                    "size",
-                ));
-            }
-            u16::try_from(emu / 6_350)
-                .ok()
-                .filter(|half_points| (2..=3276).contains(half_points))
-                .ok_or_else(|| invalid("DOC size must be 1 through 1638 points", "size"))
-        })
-        .map_err(|error| {
-            error
-                .with_property_wire("size")
-                .with_format(FileFormat::Doc)
-        })
-}
-
-pub(super) fn color(value: &PropValue<'_>) -> Result<Option<[u8; 3]>> {
-    value
-        .with_coerced(ValueType::Color(ColorContext::Word), |value| {
-            let Some(Scalar::Color(color)) = value else {
-                return Err(invalid("DOC color requires a color value", "color"));
-            };
-            if !color.transforms().is_empty() {
-                return Err(unsupported_color());
-            }
-            match color.base() {
-                Base::Auto => Ok(None),
-                Base::Rgb(rgba) if rgba.alpha() == 255 => {
-                    Ok(Some([rgba.red(), rgba.green(), rgba.blue()]))
-                },
-                _ => Err(unsupported_color()),
-            }
-        })
-        .map_err(|error| {
-            error
-                .with_property_wire("color")
-                .with_format(FileFormat::Doc)
-        })
-}
-
-fn unsupported_color() -> Error {
-    Error::new(
-        Code::UnsupportedCapability,
-        "DOC run colors are opaque RGB values or `auto`",
-    )
-    .with_property_wire("color")
-    .with_format(FileFormat::Doc)
 }
 
 /// One resolved write target.
@@ -1320,14 +1103,42 @@ impl Doc {
                 )
                 .with_format(FileFormat::Doc));
             }
-            let effects = assignment
-                .formats
-                .iter()
-                .any(|f| f.is_effect() || matches!(f, Format::Script(..) | Format::Spacing(_)));
-            if effects && assignment.text.is_some() {
-                return Err(effect_target_error());
-            }
             let paragraph_style = assignment.resolve_styles(self)?;
+            let mut targets = resolve_targets(
+                self,
+                &target,
+                limits.max_expanded_targets(),
+                !assignment.formats.is_empty() && paragraph_style.is_none(),
+            )?;
+            if matches!(targets.first(), Some(Target::Paragraph { .. })) {
+                if props
+                    .iter()
+                    .any(|(key, _)| key.eq_ignore_ascii_case("shading"))
+                {
+                    return Err(effect_target_error());
+                }
+                assignment.paragraph_overrides();
+            }
+            let run_key = assignment.formats.iter().find_map(Format::run_only_key);
+            if let Some(key) = run_key {
+                if matches!(targets.first(), Some(Target::Paragraph { .. })) {
+                    return Err(Error::new(
+                        Code::UnsupportedCapability,
+                        format!("DOC `{key}` requires a run target"),
+                    )
+                    .with_property_wire(key)
+                    .with_format(FileFormat::Doc));
+                }
+                if assignment.text.is_some() {
+                    return Err(Error::new(
+                        Code::UnsupportedCapability,
+                        format!("set DOC `text` and `{key}` separately"),
+                    )
+                    .with_property_wire(key)
+                    .with_format(FileFormat::Doc));
+                }
+            }
+            let effects = run_key.is_some();
             // Identical direct sprmCKul bytes can be masked by a later
             // sprmCIstd or reset. Check effective formatting even on a no-op.
             let underline = assignment
@@ -1335,13 +1146,12 @@ impl Doc {
                 .iter()
                 .find(|f| matches!(f, Format::Underline(_)))
                 .map(std::slice::from_ref);
+            let run_style = assignment.formats.first().filter(|f| {
+                matches!(f, Format::Style(_))
+                    && assignment.formats.len() > 1
+                    && matches!(targets.first(), Some(Target::Run { .. }))
+            });
             let mixed_style = paragraph_style.filter(|_| !assignment.formats.is_empty());
-            let mut targets = resolve_targets(
-                self,
-                &target,
-                limits.max_expanded_targets(),
-                !assignment.formats.is_empty() && mixed_style.is_none(),
-            )?;
             // Keep the original view positions even when the editor omits
             // section marks from its paragraph numbering.
             let mut view_positions = Vec::new();
@@ -1423,6 +1233,8 @@ impl Doc {
                 operations += usize::from(edit.register_fonts(&names)?);
             }
             for target in &targets {
+                // A matching value might be inherited from the outgoing style.
+                let switching_style = run_style.is_some_and(|style| !target.holds(style, replay));
                 let leaf = if effects {
                     target.effect_target(self)?
                 } else {
@@ -1437,7 +1249,25 @@ impl Doc {
                         operations += usize::from(edit.changes()?.len() != before);
                         continue;
                     }
-                    if target.holds(format, replay)
+                    if let (Format::Fill(_), Target::Run { run, .. }) = (format, target)
+                        && run.properties().shading.is_some()
+                        && super::node::run_fill(run).is_none()
+                    {
+                        return Err(Error::new(
+                            Code::UnsupportedCapability,
+                            "DOC plain fills cannot replace patterned shading",
+                        )
+                        .with_property_wire("fill")
+                        .with_format(FileFormat::Doc));
+                    }
+                    if !switching_style
+                        && let (Format::ScriptFont(..), Target::Run { run, .. }) = (format, target)
+                        && format.matches_saved(self.reader()?, run)?
+                    {
+                        continue;
+                    }
+                    if !switching_style
+                        && target.holds(format, replay)
                         && !(mixed_style.is_some() && matches!(format, Format::Style(_)))
                     {
                         continue;
@@ -1470,7 +1300,7 @@ impl Doc {
                 }
             }
             let candidate = self.publish(edit, operations, limits)?;
-            if effects || mixed_style.is_some() || underline.is_some() {
+            if effects || run_style.is_some() || mixed_style.is_some() || underline.is_some() {
                 let mut shift = 0;
                 let replacement = assignment
                     .text
@@ -1487,7 +1317,7 @@ impl Doc {
                             mixed_style,
                         )?,
                         Target::Run { .. } => {
-                            let formats = if effects {
+                            let formats = if effects || run_style.is_some() {
                                 &assignment.formats
                             } else {
                                 underline.unwrap_or_default()
@@ -1725,6 +1555,7 @@ impl Doc {
             }
         }
         let mut assignment = Assignment::parse(props, false)?;
+        assignment.paragraph_overrides();
         let style = assignment.resolve_styles(self)?;
         let text = assignment.text.as_deref().unwrap_or_default();
         if text.is_empty() && !assignment.formats.is_empty() {

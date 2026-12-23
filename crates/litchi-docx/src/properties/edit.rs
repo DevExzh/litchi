@@ -34,7 +34,7 @@
 mod cell;
 mod layout;
 
-pub(crate) use cell::{CellText, cell_refusal, cell_text, splice_cell};
+pub(crate) use cell::{CellText, cell_refusal, cell_text, paragraph_runs, splice_cell};
 pub(crate) use layout::cell_scope;
 
 pub use layout::{TableLayoutUpdate, TablePropertyUpdate};
@@ -1391,6 +1391,7 @@ struct Node {
     opaque_content: bool,
     /// A run with phonetic guides owns inner runs with independent formatting.
     has_ruby: bool,
+    equation: bool,
 }
 
 impl Node {
@@ -1500,6 +1501,7 @@ fn scan(
         let parent_records = stack.last().is_some_and(|(_, record)| *record);
         let record = match level {
             1 => true,
+            2 if container.is_empty() => word && nested.contains(&local),
             2 => word && local == container,
             3 => parent_records && word && nested.contains(&local),
             // Clearing a cell border must see any extension inside the edge.
@@ -1517,6 +1519,13 @@ fn scan(
             children: Vec::new(),
             opaque_content: false,
             has_ruby: false,
+            equation: matches!(local, b"oMath" | b"oMathPara")
+                && matches!(resolution, Resolution::Bound(_))
+                && litchi_ooxml_common::xml::is_omml_name(
+                    &reader.resolver().resolve_element(element.name()).0,
+                    element.name(),
+                    local,
+                ),
         };
         if empty {
             match stack.last_mut() {

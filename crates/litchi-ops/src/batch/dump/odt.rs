@@ -1,4 +1,4 @@
-//! Keep ODT paragraph layout in one batch of adds so paragraphs share derived styles.
+//! Publish formatted ODT paragraphs together before adding their inline children.
 use super::{ElementKind, Out};
 use litchi_core::FileFormat;
 
@@ -8,14 +8,7 @@ pub(super) fn group(out: &mut Out, first: usize) {
         || !out.items[first..].iter().any(|item| {
             item.kind.as_deref() == Some(paragraph)
                 && item.parent.as_deref() == Some("/body")
-                && item.props.as_ref().is_some_and(|props| {
-                    props.iter().any(|(key, _)| {
-                        let key = key.as_str();
-                        matches!(key, "contextualSpacing" | "tabs")
-                            || key.starts_with("border.")
-                            || key.starts_with("padding.")
-                    })
-                })
+                && item.props.as_ref().is_some_and(|props| !props.is_empty())
         })
     {
         return;

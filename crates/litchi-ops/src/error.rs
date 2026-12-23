@@ -2,7 +2,7 @@
 //!
 //! Every failure of the unified operations layer is one [`Error`]. An error
 //! carries exactly one [`Code`] from a closed list (OfficeCLI's full taxonomy
-//! plus the Litchi extensions `unsupported_capability`, `limit_exceeded` and `cancelled`), a
+//! plus Litchi-specific codes), a
 //! human-readable message, an optional suggestion, the format involved where
 //! one is known, and the typed leaf error it came from.
 //!
@@ -150,6 +150,8 @@ pub enum Code {
     LimitExceeded,
     /// Litchi extension: the operation was cooperatively cancelled.
     Cancelled,
+    /// A successful edit left a cached preview out of date.
+    StalePreview,
 }
 
 impl Code {
@@ -194,6 +196,7 @@ impl Code {
         Self::UnsupportedCapability,
         Self::LimitExceeded,
         Self::Cancelled,
+        Self::StalePreview,
     ];
 
     /// The stable `snake_case` wire spelling of the code.
@@ -239,6 +242,7 @@ impl Code {
             Self::UnsupportedCapability => "unsupported_capability",
             Self::LimitExceeded => "limit_exceeded",
             Self::Cancelled => "cancelled",
+            Self::StalePreview => "stale_preview",
         }
     }
 }
@@ -287,6 +291,7 @@ impl Code {
             Self::UnsupportedCapability => "the format cannot perform the requested operation",
             Self::LimitExceeded => "a resource limit was exceeded",
             Self::Cancelled => "the operation was cancelled",
+            Self::StalePreview => "the cached preview is out of date",
         }
     }
 }
@@ -2096,7 +2101,11 @@ impl Classify for litchi_xlsb::package::PackageError {
             Self::Common(error) if common_limit(error) => Class::of(Code::LimitExceeded),
             Self::Wire(error) => error.classify(),
             Self::Execution(error) => error.classify(),
-            Self::ExternalLinkLimitExceeded { .. } | Self::Limit { .. } | Self::TextOutput(_) => {
+            Self::Sparkline(litchi_xlsb::sparkline::Error::UnsupportedPlacement) => {
+                Class::of(Code::UnsupportedCapability)
+            },
+            Self::Sparkline(litchi_xlsb::sparkline::Error::Limit { .. })
+            | Self::ExternalLinkLimitExceeded { .. } | Self::Limit { .. } | Self::TextOutput(_) => {
                 Class::of(Code::LimitExceeded)
             },
             Self::UnsupportedOpenPolicy { .. } => Class::of(Code::InvalidArgument),
@@ -3329,7 +3338,11 @@ impl From<litchi_xlsb::package::PackageError> for Error {
     fn from(error: litchi_xlsb::package::PackageError) -> Self {
         let class = error.classify();
         let message = match &error {
-            litchi_xlsb::package::PackageError::ReferencedName { .. }
+            litchi_xlsb::package::PackageError::Sparkline(
+                litchi_xlsb::sparkline::Error::Limit { .. }
+                | litchi_xlsb::sparkline::Error::UnsupportedPlacement,
+            )
+            | litchi_xlsb::package::PackageError::ReferencedName { .. }
             | litchi_xlsb::package::PackageError::OpaqueNameReference { .. } => {
                 Cow::Owned(error.to_string())
             },

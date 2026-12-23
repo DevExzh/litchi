@@ -67,6 +67,8 @@ impl<'a> TextProperties<'a> {
     fn overlay<'t>(&mut self, tag: &'t str, prefixes: &Prefixes, store: fn(&'t str) -> Field<'a>) {
         let fields = self.fields.to_mut();
         let mut local_font = false;
+        let mut size = None;
+        let mut color = None;
         for (name, raw) in xml::attributes(tag) {
             let Some((ns, local)) = prefixes.resolve(name.as_bytes()) else {
                 continue;
@@ -76,8 +78,14 @@ impl<'a> TextProperties<'a> {
                 (Ns::Fo, b"font-style") => 1,
                 (Ns::Style, b"text-underline-style") => 2,
                 (Ns::Style, b"text-line-through-style") => 3,
-                (Ns::Fo, b"font-size") => 4,
-                (Ns::Fo, b"color") => 5,
+                (Ns::Fo, b"font-size") => {
+                    size = Some(raw);
+                    continue;
+                },
+                (Ns::Fo, b"color") => {
+                    color = Some(raw);
+                    continue;
+                },
                 (Ns::Style, b"font-name") => 6,
                 (Ns::Fo, b"font-family") => 7,
                 (Ns::Fo, b"background-color") => 8,
@@ -103,6 +111,14 @@ impl<'a> TextProperties<'a> {
                 local_font = true;
             }
             fields[slot] = Some(store(raw));
+        }
+        // Alternate declarations mask inherited values. Explicit values
+        // on the same tag take precedence independent of attribute order.
+        if let Some(raw) = size {
+            fields[4] = Some(store(raw));
+        }
+        if let Some(raw) = color {
+            fields[5] = Some(store(raw));
         }
     }
 
@@ -241,6 +257,7 @@ impl<'a> ParagraphProperties<'a> {
         let mut sides = 0u8;
         let mut explicit = 0u8;
         let mut margin = None;
+        let mut height = None;
         for (name, raw) in xml::attributes(tag) {
             let Some((ns, local)) = prefixes.resolve(name.as_bytes()) else {
                 continue;
@@ -252,7 +269,10 @@ impl<'a> ParagraphProperties<'a> {
                 (Ns::Fo, b"margin-left") => 3,
                 (Ns::Fo, b"margin-right") => 4,
                 (Ns::Fo, b"text-indent") => 5,
-                (Ns::Fo, b"line-height") => 6,
+                (Ns::Fo, b"line-height") => {
+                    height = Some(raw);
+                    continue;
+                },
                 (Ns::Fo, b"keep-with-next") => 7,
                 (Ns::Fo, b"break-before") => 8,
                 (Ns::Fo, b"background-color") => 9,
@@ -297,6 +317,9 @@ impl<'a> ParagraphProperties<'a> {
                 sides |= 1 << slot;
             }
             fields[slot] = Some(store(raw));
+        }
+        if let Some(raw) = height {
+            fields[6] = Some(store(raw));
         }
         if let Some(value) = margin {
             for (side, slot) in fields[1..=4].iter_mut().enumerate() {

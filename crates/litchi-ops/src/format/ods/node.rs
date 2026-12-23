@@ -323,11 +323,21 @@ impl<'f> Node<'f> {
             .iter()
             .flat_map(|row| &row.cells)
             .any(|cell| cell.has_hyperlinks() || matches!(cell.merge, Merge::Span { .. }));
-        Ok(match (self.dump_omits_layout()?, features) {
-            (true, true) => Some("ODS row and column layout, links and merged spans"),
-            (true, false) => Some("ODS row and column layout"),
-            (false, true) => Some("ODS links and merged spans"),
-            (false, false) => None,
+        let drawings = self
+            .file
+            .layout_index()
+            .is_some_and(|idx| idx.has_drawings(self.sheet_position() as usize));
+        Ok(match (self.dump_omits_layout()?, features, drawings) {
+            (true, true, true) => {
+                Some("ODS row and column layout, links, merged spans and drawings")
+            },
+            (true, false, true) => Some("ODS row and column layout and drawings"),
+            (false, true, true) => Some("ODS links, merged spans and drawings"),
+            (false, false, true) => Some("ODS drawings"),
+            (true, true, false) => Some("ODS row and column layout, links and merged spans"),
+            (true, false, false) => Some("ODS row and column layout"),
+            (false, true, false) => Some("ODS links and merged spans"),
+            (false, false, false) => None,
         })
     }
 
@@ -832,6 +842,16 @@ impl<'f> Project<'f> for Node<'f> {
         match (&self.item, self.last_step()) {
             (_, None) => NodePath::ROOT,
             (Item::Sheet(_) | Item::NamedRange(_), Some(step)) => NodePath::short(step, None),
+            (Item::Feature(f), Some(step))
+                if let super::features::Data::Chart(_, Some(parent)) = f.data =>
+            {
+                NodePath::inline(&[
+                    PathStep::at("sheet", Position::new(self.sheet as usize)),
+                    PathStep::at("chart", Position::new(parent as usize)),
+                    step,
+                ])
+                .expect("three chart steps fit inline")
+            },
             (_, Some(step)) => NodePath::short(
                 PathStep::at("sheet", Position::new(self.sheet as usize)),
                 Some(step),
@@ -897,6 +917,9 @@ impl<'f> Project<'f> for Node<'f> {
         self.file.finish(|| {
             let count = match &self.item {
                 Item::Workbook => self.file.worksheet_count()?,
+                Item::Feature(f) if let super::features::Data::Chart(chart, None) = &f.data => {
+                    chart.axis_count()
+                },
                 Item::Sheet(_) | Item::Row(_) | Item::Range(_) => Children::count(self, options)?,
                 _ => 0,
             };

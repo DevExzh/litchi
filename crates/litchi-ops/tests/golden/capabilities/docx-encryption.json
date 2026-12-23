@@ -1572,6 +1572,29 @@
           "set": true,
           "get": false
         },
+        "font": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "rtl": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "vertAlign": {
+          "type": "enum",
+          "values": [
+            "baseline",
+            "superscript",
+            "subscript"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
         "font.latin": {
           "type": "string",
           "add": true,
@@ -2231,6 +2254,78 @@
         },
         "rStyle": {
           "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "rtl": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "vertAlign": {
+          "type": "enum",
+          "values": [
+            "baseline",
+            "superscript",
+            "subscript"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "kern": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "fill": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "em": {
+          "type": "enum",
+          "values": [
+            "none",
+            "dot",
+            "comma",
+            "circle",
+            "underDot"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bdr": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "specVanish": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "snapToGrid": {
+          "type": "bool",
           "add": true,
           "set": true,
           "get": true
@@ -5111,6 +5206,137 @@
         },
         "lang.cs": {
           "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "rtl": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "vertAlign": {
+          "type": "enum",
+          "values": [
+            "baseline",
+            "superscript",
+            "subscript"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bidi": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "pbdr.all": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "pbdr.top": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.left": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.bottom": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.right": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.between": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.bar": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "kinsoku": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "snapToGrid": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "wordWrap": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "autoSpaceDE": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "autoSpaceDN": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "overflowPunct": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "topLinePunct": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "suppressAutoHyphens": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "suppressLineNumbers": {
+          "type": "bool",
           "add": true,
           "set": true,
           "get": true
@@ -9312,7 +9538,7 @@
         "text": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "shadow": {

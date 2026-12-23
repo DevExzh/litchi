@@ -303,6 +303,7 @@ const SPECS: &[Spec] = &[
         fixtures: &[
             "odf/corpus/calc-formulas.ods",
             "odf/corpus/calc-two-sheets.ods",
+            "odf/charts/shared-axis.ods",
             "odfdo/tests/samples/simple_table_named_range.ods",
             "odf/ods/grid-padding-package.ods",
         ],
@@ -917,6 +918,14 @@ const RECIPES: &[Recipe] = &[
         start: false,
     },
     // The XLSB worksheet features take the XLSX recipes.
+    Recipe {
+        format: "xlsb",
+        element: "sparkline",
+        fixture: "create()",
+        parent: "/Sheet1",
+        props: &[("dataRange", "A1:A4"), ("location", "B1")],
+        start: false,
+    },
     Recipe {
         format: "xlsb",
         element: "comment",

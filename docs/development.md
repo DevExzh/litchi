@@ -107,3 +107,7 @@ The build script also checks that the handwritten Pages and Numbers code that
 uses these sources still matches the schemas. Cargo does not run it again after
 an edit in those crates; `cargo test -p litchi-iwa-protos --test source_rules`
 runs the same checks.
+
+After editing a handwritten codec in `litchi-iwa-codecs`, run
+`cargo test -p litchi-iwa-codecs --test source_rules`. These checks run
+independently of the schema build.

@@ -24,6 +24,8 @@
 //! keys by cell: they are numbered in row-major order of their cells. The
 //! write verbs live in `feature_write`.
 
+mod data_bars;
+
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -203,7 +205,7 @@ impl Feature {
             },
             Data::Hyperlink(link) => hyperlink_value(link, *HYPERLINK_KEYS.get(index)?),
             Data::Drawing(element) => match self.kind {
-                Kind::Picture => picture_value(element, *PICTURE_KEYS.get(index)?),
+                Kind::Picture => picture::picture_value(element, index),
                 _ => shape_value(element, *SHAPE_KEYS.get(index)?),
             },
             Data::Cf(cf) => cf_value(cf, *CF_KEYS.get(index)?),
@@ -897,19 +899,6 @@ const SHEET_COLOR: ValueType = ValueType::Color(ColorContext::Spreadsheet);
 const DRAWING_COLOR: ValueType = ValueType::Color(ColorContext::Drawing);
 const FONT_SIZE: ValueType = ValueType::Length(LengthSpec::FONT_SIZE);
 
-// Pending setters refuse with `unsupported_property`, so `--unsupported
-// warn` skips them as OfficeCLI skips what it cannot apply.
-const fn x14_gap(element: &'static str, key: &'static str) -> GapSpec {
-    GapSpec {
-        subject: Subject::PropertyWire { element, key },
-        code: Code::UnsupportedProperty,
-        follow_up: "Office 2010 conditional-format extensions",
-        reason: "changing the display direction of a data-bar extension is not supported",
-    }
-}
-
-static DIRECTION_GAP: GapSpec = x14_gap("conditionalFormatting", "direction");
-
 const fn effect_gap(element: &'static str, key: &'static str) -> GapSpec {
     GapSpec {
         subject: Subject::PropertyWire { element, key },
@@ -919,12 +908,6 @@ const fn effect_gap(element: &'static str, key: &'static str) -> GapSpec {
     }
 }
 
-static PICTURE_CROP_GAP: GapSpec = effect_gap("picture", "crop");
-static PICTURE_OPACITY_GAP: GapSpec = effect_gap("picture", "opacity");
-static PICTURE_SHADOW_GAP: GapSpec = effect_gap("picture", "shadow");
-static PICTURE_GLOW_GAP: GapSpec = effect_gap("picture", "glow");
-static PICTURE_REFLECTION_GAP: GapSpec = effect_gap("picture", "reflection");
-static PICTURE_SOFT_EDGE_GAP: GapSpec = effect_gap("picture", "softEdge");
 static SHAPE_GRADIENT_GAP: GapSpec = effect_gap("shape", "gradientFill");
 static SHAPE_SHADOW_GAP: GapSpec = effect_gap("shape", "shadow");
 static SHAPE_GLOW_GAP: GapSpec = effect_gap("shape", "glow");
@@ -932,17 +915,22 @@ static SHAPE_REFLECTION_GAP: GapSpec = effect_gap("shape", "reflection");
 static SHAPE_SOFT_EDGE_GAP: GapSpec = effect_gap("shape", "softEdge");
 
 macro_rules! keyed {
-    ($key:ident, $setter:ty, $table:ident, $props:ident, $keys:ident, [$($entry:expr => $variant:ident),+ $(,)?], [$($alias:expr),* $(,)?]) => {
-        pub(crate) const $table: Table<
+    (static $key:ident, $($fields:tt)*) => { keyed!(@table static $key, $($fields)*); };
+    ($key:ident, $($fields:tt)*) => { keyed!(@table const $key, $($fields)*); };
+    (@table $storage:ident $key:ident, $setter:ty, $table:ident, $props:ident, $keys:ident, [$($entry:expr => $variant:ident),+ $(,)?], [$($alias:expr),* $(,)?]) => {
+        pub(crate) $storage $table: Table<
             $setter,
             { <[&str]>::len(&[$(stringify!($variant)),+]) },
             { <[&str]>::len(&[$(stringify!($alias)),*]) },
         > =
             Table::new([$($entry),+], [$($alias),*]);
-        pub(crate) const $props: &[PropSpec] = &$table.readable();
-        const $keys: &[$key] = &[$($key::$variant),+];
+        pub(crate) $storage $props: &[PropSpec] = &$table.readable();
+        $storage $keys: &[$key] = &[$($key::$variant),+];
     };
 }
+
+mod picture;
+pub(crate) use picture::{PICTURE_PROPS, PICTURE_TABLE, PictureKey};
 
 /// Note keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1107,65 +1095,6 @@ fn hyperlink_value(link: &xlsx::hyperlinks::Hyperlink, key: HyperlinkKey) -> Opt
     }
 }
 
-/// Picture keys.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PictureKey {
-    Name,
-    Alt,
-    Title,
-    Decorative,
-    Hyperlink,
-    X,
-    Y,
-    Width,
-    Height,
-    AnchorMode,
-    Rotation,
-    Flip,
-    ContentType,
-    FileSize,
-    Src,
-    Anchor,
-    FlipH,
-    FlipV,
-    FlipBoth,
-    Pending,
-}
-
-keyed!(PictureKey, PictureKey, PICTURE_TABLE, PICTURE_PROPS, PICTURE_KEYS, [
-    entry(read("name", TEXT), Access::SetAndAdd(PictureKey::Name)) => Name,
-    clearable(read("alt", TEXT), Access::SetAndAdd(PictureKey::Alt)) => Alt,
-    entry(read("title", TEXT), Access::SetAndAdd(PictureKey::Title)) => Title,
-    entry(read("decorative", BOOL), Access::ReadOnly) => Decorative,
-    entry(read("hyperlink", TEXT), Access::ReadOnly) => Hyperlink,
-    entry(read("x", SCALAR), Access::SetAndAdd(PictureKey::X)) => X,
-    entry(read("y", SCALAR), Access::SetAndAdd(PictureKey::Y)) => Y,
-    entry(read("width", SCALAR), Access::SetAndAdd(PictureKey::Width)) => Width,
-    entry(read("height", SCALAR), Access::SetAndAdd(PictureKey::Height)) => Height,
-    entry(read("anchorMode", TEXT), Access::Add(PictureKey::AnchorMode)) => AnchorMode,
-    entry(read("rotation", NUMBER), Access::SetAndAdd(PictureKey::Rotation)) => Rotation,
-    entry(read("flip", TEXT), Access::SetAndAdd(PictureKey::Flip)) => Flip,
-    entry(read("contentType", TEXT), Access::ReadOnly) => ContentType,
-    entry(read("fileSize", INT), Access::ReadOnly) => FileSize,
-    // `set src` replaces the image.
-    entry(write_only("src", TEXT), Access::SetAndAdd(PictureKey::Src)) => Src,
-    entry(write_only("anchor", TEXT), Access::Add(PictureKey::Anchor)) => Anchor,
-    entry(write_only("flipH", BOOL), Access::SetAndAdd(PictureKey::FlipH)) => FlipH,
-    entry(write_only("flipV", BOOL), Access::SetAndAdd(PictureKey::FlipV)) => FlipV,
-    entry(write_only("flipBoth", BOOL), Access::SetAndAdd(PictureKey::FlipBoth)) => FlipBoth,
-    entry(write_only("crop", TEXT), Access::Gap(&PICTURE_CROP_GAP)) => Pending,
-    entry(write_only("opacity", TEXT), Access::Gap(&PICTURE_OPACITY_GAP)) => Pending,
-    entry(write_only("shadow", TEXT), Access::Gap(&PICTURE_SHADOW_GAP)) => Pending,
-    entry(write_only("glow", TEXT), Access::Gap(&PICTURE_GLOW_GAP)) => Pending,
-    entry(write_only("reflection", TEXT), Access::Gap(&PICTURE_REFLECTION_GAP)) => Pending,
-    entry(write_only("softEdge", TEXT), Access::Gap(&PICTURE_SOFT_EDGE_GAP)) => Pending,
-], [
-    alias("alttext", 1),
-    alias("description", 1),
-    alias("image", 14),
-    alias("path", 14),
-]);
-
 /// Shape keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ShapeKey {
@@ -1281,41 +1210,6 @@ fn geometry(element: &Element, axis: usize) -> Option<Value<'static>> {
             Some(owned(format!("{}emu", [x, y, cx, cy][axis.min(3)])))
         },
         _ => None,
-    }
-}
-
-fn picture_value(element: &Element, key: PictureKey) -> Option<Value<'_>> {
-    match key {
-        PictureKey::Name => element.name.as_deref().map(text),
-        PictureKey::Alt => element.description.as_deref().map(text),
-        PictureKey::Title => element.title.as_deref().map(text),
-        PictureKey::Decorative => element.decorative.then_some(Value::Bool(true)),
-        PictureKey::Hyperlink => element.hyperlink.as_deref().map(text),
-        PictureKey::X => geometry(element, 0),
-        PictureKey::Y => geometry(element, 1),
-        PictureKey::Width => geometry(element, 2),
-        PictureKey::Height => geometry(element, 3),
-        PictureKey::AnchorMode => match element.placement? {
-            Placement::OneCell { .. } => Some(Value::Token("oneCell")),
-            Placement::Absolute { .. } => Some(Value::Token("absolute")),
-            _ => None,
-        },
-        PictureKey::Rotation => rotation(element),
-        PictureKey::Flip => flip(element.flip_h, element.flip_v),
-        PictureKey::ContentType => element
-            .image
-            .as_ref()
-            .map(|image| text(&image.content_type)),
-        PictureKey::FileSize => element
-            .image
-            .as_ref()
-            .map(|image| int(i64::try_from(image.size).unwrap_or(i64::MAX))),
-        PictureKey::Src
-        | PictureKey::Anchor
-        | PictureKey::FlipH
-        | PictureKey::FlipV
-        | PictureKey::FlipBoth
-        | PictureKey::Pending => None,
     }
 }
 
@@ -1496,10 +1390,10 @@ keyed!(CfKey, CfKey, CF_TABLE, CF_PROPS, CF_KEYS, [
     entry(read("font.underline", TEXT), Access::SetAndAdd(CfKey::FontUnderline)) => FontUnderline,
     entry(read("font.size", FONT_SIZE), Access::SetAndAdd(CfKey::FontSize)) => FontSize,
     entry(read("font.name", TEXT), Access::SetAndAdd(CfKey::FontName)) => FontName,
-    entry(read("negativeColor", SHEET_COLOR), Access::Set(CfKey::NegativeColor)) => NegativeColor,
-    entry(read("axisColor", SHEET_COLOR), Access::Set(CfKey::AxisColor)) => AxisColor,
-    entry(read("axisPosition", TEXT), Access::Set(CfKey::AxisPosition)) => AxisPosition,
-    entry(read("direction", TEXT), Access::Gap(&DIRECTION_GAP)) => Direction,
+    entry(read("negativeColor", SHEET_COLOR), Access::SetAndAdd(CfKey::NegativeColor)) => NegativeColor,
+    entry(read("axisColor", SHEET_COLOR), Access::SetAndAdd(CfKey::AxisColor)) => AxisColor,
+    entry(read("axisPosition", TEXT), Access::SetAndAdd(CfKey::AxisPosition)) => AxisPosition,
+    entry(read("direction", TEXT), Access::SetAndAdd(CfKey::Direction)) => Direction,
 ], [
     alias("above", 13),
     alias("formula1", 8),
@@ -1606,11 +1500,14 @@ fn cf_value(cf: &CfData, key: CfKey) -> Option<Value<'_>> {
             _ => None,
         },
         CfKey::MinLength | CfKey::MaxLength => match payload? {
-            Payload::DataBar(bar) => Some(int(if key == CfKey::MinLength {
-                bar.min_length
-            } else {
-                bar.max_length
-            })),
+            Payload::DataBar(bar) => {
+                let effective = cf.bar.as_ref().unwrap_or(bar);
+                Some(int(if key == CfKey::MinLength {
+                    effective.min_length
+                } else {
+                    effective.max_length
+                }))
+            },
             _ => None,
         },
         CfKey::ShowValue => match payload? {

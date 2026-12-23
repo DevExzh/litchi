@@ -29,7 +29,9 @@ use litchi_ods::{Package, Sheet};
 
 use crate::{Code, Error, OpenOptions, Result};
 
+mod charts;
 mod children;
+mod drawing;
 mod feature_write;
 mod features;
 pub(crate) mod index;

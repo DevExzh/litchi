@@ -1039,6 +1039,20 @@ fn native_body_table_targets_from_components_with_budget_mode<'a, T>(
             budget,
         )?
         else {
+            // A page number anchors a text field directly, without
+            // a drawable or a table model.
+            if let [message] = attachment_location.object.messages.as_slice()
+                && message.type_ == super::body_number_attachments::NUMBER_ATTACHMENT_MESSAGE_TYPE
+            {
+                validate_selected_metadata(attachment_location.object, 0)?;
+                budget.charge_payload_work(message.data.len())?;
+                litchi_iwa_text_wire::number_attachment::settings(
+                    &message.data,
+                    budget.wire_limits(),
+                )
+                .map_err(|_| Error::InvalidSource)?;
+                continue;
+            }
             return Err(Error::InvalidSource);
         };
         validate_selected_metadata(attachment_location.object, attachment_message_index)?;

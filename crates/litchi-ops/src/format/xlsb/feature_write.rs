@@ -19,6 +19,8 @@
 //! handler; where this adapter is stricter (an unknown CF `type`, a list
 //! literal with quotes) it refuses rather than guesses.
 
+pub(super) mod sparkline;
+
 use super::appearance;
 use std::sync::OnceLock;
 
@@ -28,13 +30,13 @@ use litchi_xlsb as xlsb;
 use xlsb::conditional_formatting::edit::{DifferentialStyle, Underline};
 use xlsb::conditional_formatting::{Formatting, Rule, RuleType};
 use xlsb::drawing::edit::{
-    Align, COLUMN_EMU, Change, ElementKind, Fill, Font, Line, Marker, PictureSpec, Placement,
-    ROW_EMU, Rgb, ShapeSpec, VerticalAlign,
+    Align, COLUMN_EMU, ElementKind, Fill, Font, Line, Marker, Placement, ROW_EMU, Rgb, ShapeSpec,
+    VerticalAlign,
 };
 
 use super::features::{
-    self, AutofilterKey, BreakKey, CfKey, CommentKey, Data, Feature, HyperlinkKey, PictureKey,
-    ShapeKey, ValidationKey,
+    self, AutofilterKey, BreakKey, CfKey, CommentKey, Data, Feature, HyperlinkKey, ShapeKey,
+    ValidationKey,
 };
 use super::node::{Item, Node};
 use super::spec::Kind;
@@ -168,6 +170,7 @@ impl Images {
 /// of an inferred empty marker.
 #[derive(Debug, Clone)]
 enum NativeFeatureProof {
+    Sparklines(xlsb::sparkline::edit::Patch),
     Settings(xlsb::sheet::settings::Patch),
     Comments(xlsb::comments::edit::Patch),
     Hyperlinks(xlsb::hyperlinks::edit::Patch),
@@ -181,6 +184,7 @@ enum NativeFeatureProof {
 impl NativeFeatureProof {
     fn is_noop(&self) -> bool {
         match self {
+            Self::Sparklines(patch) => patch.is_noop(),
             Self::Comments(patch) => patch.is_noop(),
             Self::Hyperlinks(patch) => patch.is_noop(),
             Self::Drawings(patch) => patch.is_noop(),
@@ -240,6 +244,13 @@ macro_rules! feature_commit {
 }
 
 feature_commit!(
+    xlsb::sparkline::edit::Commit,
+    edit_sparklines,
+    edit_sparklines_with_options,
+    sparkline,
+    Sparklines
+);
+feature_commit!(
     xlsb::sheet::settings::Commit,
     edit_worksheet_settings,
     edit_worksheet_settings_with_options,
@@ -296,103 +307,11 @@ feature_commit!(
     PageBreaks
 );
 
-impl Xlsb {
-    pub(super) fn try_set_cell_link(
-        &self,
-        target: &TargetArg<'_>,
-        props: &Props<'_>,
-        limits: &SemanticLimits,
-    ) -> Result<Option<Commit>> {
-        if !props
-            .iter()
-            .any(|(k, _)| cell_link_key(k.as_str()).is_some())
-        {
-            return Ok(None);
-        }
-        let Some(path) = target.path() else {
-            return Ok(None);
-        };
-        let Some(last) = path.path().steps().last() else {
-            return Ok(None);
-        };
-        if litchi_sheet::Cell::from_a1(last.name()).is_err() {
-            return Ok(None);
-        }
-        let node = crate::path::resolve::get(&Nav::new(self), path)?;
-        let Some((col, row)) = node.cell() else {
-            return Ok(None);
-        };
-        let sheet = node.sheet_position();
-        let mut rest = Props::new();
-        let mut target_value = None;
-        let mut tooltip = None;
-        for (key, v) in props.iter() {
-            let Some(kind) = cell_link_key(key.as_str()) else {
-                rest.push(key.reborrow(), v.reborrow());
-                continue;
-            };
-            let value = match v {
-                crate::props::PropValue::Null => None,
-                v => Some(
-                    v.as_text()
-                        .ok_or_else(|| invalid(kind, "expected text or null"))?
-                        .to_owned(),
-                ),
-            };
-            let slot = if kind == "link" {
-                &mut target_value
-            } else {
-                &mut tooltip
-            };
-            if slot.replace(value).is_some() {
-                return Err(invalid(kind, "duplicate hyperlink property"));
-            }
-        }
-        let (middle, prior) = self.apply_other_properties(target, &rest, limits)?;
-        let base = middle.editor_for_write()?;
-        let mut edit = base.edit_hyperlinks_with_options(feature_edit_options!(
-            hyperlinks,
-            limits.max_snapshot_bytes()
-        ))?;
-        let links = edit.hyperlinks(sheet)?;
-        let current = links.iter().enumerate().find(|(_, l)| {
-            l.row_first <= row && row <= l.row_last && l.col_first <= col && col <= l.col_last
-        });
-        let clear = target_value.as_ref().is_some_and(|value| {
-            value
-                .as_ref()
-                .is_none_or(|s| s.is_empty() || s.eq_ignore_ascii_case("none"))
-        });
-        if clear {
-            if let Some((i, _)) = current {
-                edit.remove(sheet, i)?;
-            }
-        } else {
-            let mut link = current.map(|(_, l)| l.clone()).unwrap_or_else(|| {
-                xlsb::hyperlinks::Hyperlink::new(row, row, col, col, String::new())
-            });
-            if let Some(Some(target)) = target_value {
-                (link.location, link.target) = link_target("link", &target)?;
-            }
-            if let Some(tooltip) = tooltip {
-                link.tooltip = tooltip;
-            }
-            if link.location.is_none() && link.target.is_none() {
-                return Err(invalid("tooltip", "a tooltip requires a hyperlink target"));
-            }
-            match current {
-                Some((i, _)) => {
-                    edit.set(sheet, i, link).map_err(authored)?;
-                },
-                None => {
-                    edit.add(sheet, link).map_err(authored)?;
-                },
-            }
-        }
-        let last = middle.publish(edit.commit()?, 1, limits.max_snapshot_bytes())?;
-        self.combine(prior, last, limits).map(Some)
-    }
+mod cell_link;
+mod titles;
+pub(super) use cell_link::cell_link_key;
 
+impl Xlsb {
     fn apply_other_properties(
         &self,
         target: &TargetArg<'_>,
@@ -744,15 +663,7 @@ impl Xlsb {
                         "choose either width or autofit",
                     ));
                 }
-                let mut width = 0;
-                for (_, cell) in col.grid.cells(super::children::column_rect(index)?)? {
-                    for line in super::node::display_text(cell).lines() {
-                        width = width.max(super::autofit::line_width(line));
-                    }
-                    if width == 253 {
-                        break;
-                    }
-                }
+                let width = col.grid.fitted_width(self, index)?;
                 if width > 0 {
                     change.size = Some(Some(((width + 2) * 256) as u16));
                 }
@@ -1232,6 +1143,9 @@ impl Xlsb {
             ));
         }
         match kind {
+            Kind::Sparkline if parent.reference.is_none() => {
+                self.sparkline(parent.sheet, None, Some(node.props()), max_snapshot_bytes)
+            },
             Kind::Comment => self.add_comment(&parent, node.props(), max_snapshot_bytes),
             Kind::Hyperlink => self.add_hyperlink(&parent, node.props(), max_snapshot_bytes),
             Kind::Picture => self.add_picture(&parent, node.props(), max_snapshot_bytes),
@@ -1285,6 +1199,15 @@ impl Xlsb {
         };
         let sheet = node.sheet_position();
         Ok(Some(match feature.kind {
+            Kind::Sparkline => {
+                self.sparkline(
+                    sheet,
+                    Some(feature),
+                    Some(props),
+                    limits.max_snapshot_bytes(),
+                )?
+                .0
+            },
             Kind::Comment => self.set_comment(sheet, feature, props, limits)?,
             Kind::Hyperlink => self.set_hyperlink(sheet, feature, props, limits)?,
             Kind::Picture | Kind::Shape => self.set_drawing(sheet, feature, props, limits)?,
@@ -1309,6 +1232,12 @@ impl Xlsb {
             return Ok(None);
         };
         let sheet = node.sheet_position();
+        if feature.kind == Kind::Sparkline {
+            return Ok(Some(
+                self.sparkline(sheet, Some(feature), None, limits.max_snapshot_bytes())?
+                    .0,
+            ));
+        }
         let editor = self.editor_for_write()?;
         let commit = match &feature.data {
             Data::Comment(note) => {
@@ -1377,7 +1306,9 @@ impl Xlsb {
                 edit.set_auto_filter(sheet, None).map_err(native)?;
                 publish!(self, edit, limits)
             },
-            Data::Run(_) | Data::Object(_) | Data::Detected(_) => return Ok(None),
+            Data::Sparkline { .. } | Data::Run(_) | Data::Object(_) | Data::Detected(_) => {
+                return Ok(None);
+            },
             Data::Break(_) => {
                 let mut breaks = self.breaks(sheet, feature.kind)?;
                 remove_at(&mut breaks, feature.index)?;
@@ -1689,54 +1620,9 @@ impl Xlsb {
 }
 
 // ---------------------------------------------------------------------------
-// Pictures and shapes
+// Picture and shape geometry
 
-/// A picture source: a base64 `data:` URI or a local file path.
-fn read_source(src: &str) -> Result<Vec<u8>> {
-    const MAXIMUM: usize = xlsb::drawing::edit::MAX_IMAGE_BYTES;
-    if let Some(rest) = src.strip_prefix("data:") {
-        let (header, payload) = rest
-            .split_once(',')
-            .ok_or_else(|| invalid("src", "a data URI needs a comma before its payload"))?;
-        if !header.ends_with(";base64") {
-            return Err(error(
-                Code::UnsupportedCapability,
-                "only base64 data URIs are accepted",
-            )
-            .with_property_wire("src"));
-        }
-        if payload.len() / 4 * 3 > MAXIMUM {
-            return Err(invalid("src", "the image is too large"));
-        }
-        use base64::Engine as _;
-        return base64::engine::general_purpose::STANDARD
-            .decode(payload.trim())
-            .map_err(|_| invalid("src", "the data URI payload is not base64"));
-    }
-    crate::format::picture_bytes(src, MAXIMUM, |size| {
-        if size > MAXIMUM {
-            return Err(invalid("src", "the image is too large"));
-        }
-        Ok(())
-    })
-}
-
-/// The image content type and file extension of `data`, by signature.
-fn classify(data: &[u8]) -> Option<(&'static str, &'static str)> {
-    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some(("image/png", "png"))
-    } else if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some(("image/jpeg", "jpeg"))
-    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
-        Some(("image/gif", "gif"))
-    } else if data.starts_with(b"BM") {
-        Some(("image/bmp", "bmp"))
-    } else if data.starts_with(b"II*\0") || data.starts_with(b"MM\0*") {
-        Some(("image/tiff", "tiff"))
-    } else {
-        None
-    }
-}
+mod drawing;
 
 /// A geometry value: a count of cells, or a length.
 #[derive(Clone, Copy)]
@@ -1988,100 +1874,6 @@ impl Xlsb {
         Ok(self.features_of(sheet, kind)?.len())
     }
 
-    fn add_picture(
-        &self,
-        parent: &Parent,
-        props: &Props<'_>,
-        max_snapshot_bytes: usize,
-    ) -> Result<(Commit, Path<'static>)> {
-        let mut src = None;
-        let mut name = None;
-        let mut description = None;
-        let mut title = None;
-        let mut rotation = None;
-        let (mut flip_h, mut flip_v) = (false, false);
-        let mut geometry = Geometry::default();
-        for (key, name_key, arg) in admit(&features::PICTURE_TABLE, Operation::Add, props)? {
-            match key {
-                PictureKey::Src => src = arg.text(),
-                PictureKey::Name => name = arg.text(),
-                PictureKey::Alt => description = arg.text(),
-                PictureKey::Title => title = arg.text(),
-                PictureKey::Rotation => rotation = Some(arg.number(name_key)?),
-                PictureKey::Flip => {
-                    (flip_h, flip_v) = flip_value(name_key, &arg.text().unwrap_or_default())?
-                },
-                PictureKey::FlipH => flip_h = arg.flag(),
-                PictureKey::FlipV => flip_v = arg.flag(),
-                PictureKey::FlipBoth => (flip_h, flip_v) = (arg.flag(), arg.flag()),
-                PictureKey::X => geometry.x = Some(measure(name_key, &arg)?),
-                PictureKey::Y => geometry.y = Some(measure(name_key, &arg)?),
-                PictureKey::Width => geometry.width = Some(measure(name_key, &arg)?),
-                PictureKey::Height => geometry.height = Some(measure(name_key, &arg)?),
-                PictureKey::Anchor => {
-                    let value = arg.text().unwrap_or_default();
-                    if matches!(
-                        value.to_ascii_lowercase().as_str(),
-                        "onecell" | "twocell" | "absolute"
-                    ) {
-                        geometry.mode = Some(value);
-                    } else {
-                        geometry.anchor = Some(value);
-                    }
-                },
-                PictureKey::AnchorMode => geometry.mode = arg.text(),
-                PictureKey::Decorative
-                | PictureKey::Hyperlink
-                | PictureKey::ContentType
-                | PictureKey::FileSize
-                | PictureKey::Pending => {},
-            }
-        }
-        let src = src.ok_or_else(|| {
-            error(Code::MissingProperty, "a picture needs a src").with_property_wire("src")
-        })?;
-        let image = read_source(&src)?;
-        let (content_type, extension) = classify(&image).ok_or_else(|| {
-            error(
-                Code::UnsupportedCapability,
-                "the picture is not a PNG, JPEG, GIF, BMP or TIFF image",
-            )
-            .with_property_wire("src")
-        })?;
-        let placement = if geometry.mode.is_none() && geometry.anchor.is_none() {
-            geometry.mode = Some("twocell".to_owned());
-            geometry.placement(None, [0, 0, 5, 5])?
-        } else {
-            geometry.placement(None, [0, 0, 5, 5])?
-        };
-        let name = match name {
-            Some(name) => name,
-            None => format!(
-                "Picture {}",
-                self.drawing_count(parent.sheet, Kind::Picture)? + 1
-            ),
-        };
-        let spec = PictureSpec {
-            placement,
-            name,
-            description,
-            title,
-            image,
-            content_type: content_type.to_owned(),
-            extension: extension.to_owned(),
-            rotation,
-            flip_h,
-            flip_v,
-        };
-        let editor = self.editor_for_write()?;
-        let mut edit = editor
-            .edit_drawings_with_options(feature_edit_options!(drawing, max_snapshot_bytes))
-            .map_err(native)?;
-        let index = edit.add_picture(parent.sheet, &spec).map_err(authored)?;
-        let commit = self.publish(edit.commit().map_err(native)?, 1, max_snapshot_bytes)?;
-        Ok((commit, feature_path(parent.sheet, "picture", Some(index))))
-    }
-
     fn add_shape(
         &self,
         parent: &Parent,
@@ -2238,128 +2030,6 @@ impl Xlsb {
         let index = edit.add_shape(parent.sheet, &spec).map_err(authored)?;
         let commit = self.publish(edit.commit().map_err(native)?, 1, max_snapshot_bytes)?;
         Ok((commit, feature_path(parent.sheet, "shape", Some(index))))
-    }
-
-    fn set_drawing(
-        &self,
-        sheet: usize,
-        feature: &Feature,
-        props: &Props<'_>,
-        limits: &SemanticLimits,
-    ) -> Result<Commit> {
-        let Data::Drawing(element) = &feature.data else {
-            return Err(error(
-                Code::InternalError,
-                "a drawing node holds no element",
-            ));
-        };
-        let mut change = Change::default();
-        let mut geometry = Geometry::default();
-        let (mut flip_h, mut flip_v) = (None, None);
-        let picture = feature.kind == Kind::Picture;
-        let style = if picture {
-            appearance::take(
-                props,
-                &features::PICTURE_TABLE,
-                true,
-                FileFormat::Xlsb,
-                limits,
-            )?
-        } else {
-            appearance::take(
-                props,
-                &features::SHAPE_TABLE,
-                false,
-                FileFormat::Xlsb,
-                limits,
-            )?
-        };
-        if let Some(style) = style {
-            let id = element.id.ok_or_else(|| {
-                error(
-                    Code::UnsupportedCapability,
-                    "the drawing object has no unique ID",
-                )
-            })?;
-            let source = self.editor_for_write()?;
-            let mut edit = source
-                .edit_drawings_with_options(feature_edit_options!(
-                    drawing,
-                    limits.max_snapshot_bytes()
-                ))
-                .map_err(native)?;
-            edit.set_appearance(sheet, id, &style).map_err(authored)?;
-            return publish!(self, edit, limits);
-        }
-        let admitted: Vec<(Option<PictureKey>, Option<ShapeKey>, &'static str, Arg)> = if picture {
-            admit(&features::PICTURE_TABLE, Operation::Set, props)?
-                .into_iter()
-                .map(|(key, name, arg)| (Some(key), None, name, arg))
-                .collect()
-        } else {
-            admit(&features::SHAPE_TABLE, Operation::Set, props)?
-                .into_iter()
-                .map(|(key, name, arg)| (None, Some(key), name, arg))
-                .collect()
-        };
-        for (picture_key, shape_key, name, arg) in admitted {
-            let field = match (picture_key, shape_key) {
-                (Some(PictureKey::Name), _) | (_, Some(ShapeKey::Name)) => "name",
-                (Some(PictureKey::Alt), _) | (_, Some(ShapeKey::Alt)) => "alt",
-                (Some(PictureKey::X), _) | (_, Some(ShapeKey::X)) => "x",
-                (Some(PictureKey::Y), _) | (_, Some(ShapeKey::Y)) => "y",
-                (Some(PictureKey::Width), _) | (_, Some(ShapeKey::Width)) => "width",
-                (Some(PictureKey::Height), _) | (_, Some(ShapeKey::Height)) => "height",
-                (Some(PictureKey::Rotation), _) | (_, Some(ShapeKey::Rotation)) => "rotation",
-                (Some(PictureKey::Flip), _) | (_, Some(ShapeKey::Flip)) => "flip",
-                (Some(PictureKey::FlipH), _) | (_, Some(ShapeKey::FlipH)) => "flipH",
-                (Some(PictureKey::FlipV), _) | (_, Some(ShapeKey::FlipV)) => "flipV",
-                (Some(PictureKey::FlipBoth), _) | (_, Some(ShapeKey::FlipBoth)) => "flipBoth",
-                _ => {
-                    return Err(
-                        error(Code::UnsupportedProperty, "the property is not settable")
-                            .with_property_wire(name),
-                    );
-                },
-            };
-            match field {
-                "name" => change.name = arg.text(),
-                "alt" => change.description = Some(arg.text()),
-                "x" => geometry.x = Some(measure(name, &arg)?),
-                "y" => geometry.y = Some(measure(name, &arg)?),
-                "width" => geometry.width = Some(measure(name, &arg)?),
-                "height" => geometry.height = Some(measure(name, &arg)?),
-                "rotation" => change.rotation = Some(arg.number(name)?),
-                "flip" => {
-                    let (h, v) = flip_value(name, &arg.text().unwrap_or_default())?;
-                    flip_h = Some(h);
-                    flip_v = Some(v);
-                },
-                "flipH" => flip_h = Some(arg.flag()),
-                "flipBoth" => {
-                    flip_h = Some(arg.flag());
-                    flip_v = Some(arg.flag());
-                },
-                _ => flip_v = Some(arg.flag()),
-            }
-        }
-        change.flip_h = flip_h;
-        change.flip_v = flip_v;
-        if !geometry.is_empty() {
-            change.placement = Some(geometry.placement(element.placement, [0, 0, 5, 5])?);
-        }
-        let kind = if picture {
-            ElementKind::Picture
-        } else {
-            ElementKind::Shape
-        };
-        let editor = self.editor_for_write()?;
-        let mut edit = editor
-            .edit_drawings_with_options(feature_edit_options!(drawing, limits.max_snapshot_bytes()))
-            .map_err(native)?;
-        edit.set(sheet, kind, feature.index as usize, &change)
-            .map_err(authored)?;
-        publish!(self, edit, limits)
     }
 }
 
@@ -3814,17 +3484,4 @@ pub(super) fn feature_kind(name: &str, props: &Props<'_>) -> Option<(Kind, Optio
     };
     let kind = <Kind as crate::path::navigate::ElementKind>::from_name(canonical)?;
     features::is_feature(kind).then_some((kind, None))
-}
-
-pub(super) fn cell_link_key(key: &str) -> Option<&'static str> {
-    if ["link", "url"].iter().any(|v| key.eq_ignore_ascii_case(v)) {
-        Some("link")
-    } else if ["tooltip", "screentip"]
-        .iter()
-        .any(|v| key.eq_ignore_ascii_case(v))
-    {
-        Some("tooltip")
-    } else {
-        None
-    }
 }

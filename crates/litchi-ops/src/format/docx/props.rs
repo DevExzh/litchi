@@ -26,6 +26,7 @@ use litchi_docx::{InlineHyperlink, RunUnderlineColor};
 
 use super::nav::Nav;
 use super::node::{Node, Value};
+use super::setters::character::Character;
 use super::spec::{
     CELL_PROPS, DOCUMENT_PROPS, HYPERLINK_PROPS, Kind, PARAGRAPH_PROPS, ROW_PROPS, RUN_PROPS,
     SDT_PROPS, TABLE_PROPS, index_of,
@@ -184,7 +185,7 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
             app: node.docx.app_props()?,
             defaults: OnceLock::new(),
             theme: super::theme::Read::default(),
-            settings: super::settings::preferences(node.docx)?,
+            settings: super::settings::cache(node.docx)?,
         })),
         Value::Paragraph { paragraph, .. } => Props::Paragraph {
             docx: node.docx,
@@ -621,7 +622,7 @@ pub(crate) struct DocumentProps<'a> {
     app: Option<litchi_ooxml_common::properties::app::Props>,
     defaults: OnceLock<Option<Box<Defaults>>>,
     theme: super::theme::Read,
-    settings: Option<Box<litchi_docx::document::Preferences>>,
+    settings: super::settings::Cache,
 }
 
 impl<'a> DocumentProps<'a> {
@@ -630,7 +631,7 @@ impl<'a> DocumentProps<'a> {
             .or_else(|| extended(self.app.as_ref()?, index))
             .or_else(|| default_value(self, index))
             .or_else(|| self.theme.value(self.docx, index))
-            .or_else(|| super::settings::value(self.settings.as_deref()?, index))
+            .or_else(|| super::settings::value(self.docx, &self.settings, index))
     }
 }
 
@@ -748,7 +749,21 @@ const D_EXTENDED_TOTAL_TIME: usize = index_of(DOCUMENT_PROPS, "extended.totalTim
 // Paragraph
 // ---------------------------------------------------------------------------
 
-fn border_value(border: direct::Border) -> NodeValue<'static> {
+pub(super) fn shading_pattern(s: direct::Shading) -> NodeValue<'static> {
+    let channel = |c: HexColor| match c {
+        HexColor::Rgb([r, g, b]) => format!("{r:02X}{g:02X}{b:02X}"),
+        HexColor::Auto => "auto".to_owned(),
+    };
+    let fill = s.fill.map(channel).unwrap_or_default();
+    let mut result = format!("{};{fill}", s.pattern.as_str());
+    if let Some(color) = s.color {
+        result.push(';');
+        result.push_str(&channel(color));
+    }
+    NodeValue::Text(Cow::Owned(result))
+}
+
+pub(super) fn border_value(border: direct::Border) -> NodeValue<'static> {
     let color = match border.color {
         Some(HexColor::Rgb([r, g, b])) => format!("{r:02X}{g:02X}{b:02X}"),
         Some(HexColor::Auto) => "auto".to_owned(),
@@ -963,20 +978,7 @@ pub(super) fn paragraph_value<'a>(
                     .find(|(_, word)| *word == pattern)
                     .map(|(n, _)| NodeValue::Int(*n))
             },
-            "shd" => {
-                let s = props.shading?;
-                let channel = |c: HexColor| match c {
-                    HexColor::Rgb([r, g, b]) => format!("{r:02X}{g:02X}{b:02X}"),
-                    HexColor::Auto => "auto".to_owned(),
-                };
-                let fill = s.fill.map(channel).unwrap_or_default();
-                let mut result = format!("{};{fill}", s.pattern.as_str());
-                if let Some(color) = s.color {
-                    result.push(';');
-                    result.push_str(&channel(color));
-                }
-                Some(NodeValue::Text(Cow::Owned(result)))
-            },
+            "shd" => Some(shading_pattern(props.shading?)),
             "shading.val" => Some(owned(props.shading?.pattern.as_str())),
             _ => None,
         },
@@ -1026,6 +1028,15 @@ const R_SUBSCRIPT: usize = index_of(RUN_PROPS, "subscript");
 const R_POSITION: usize = index_of(RUN_PROPS, "position");
 const R_CHAR_SPACING: usize = index_of(RUN_PROPS, "charSpacing");
 const R_STYLE: usize = index_of(RUN_PROPS, "rStyle");
+const R_RTL: usize = index_of(RUN_PROPS, "rtl");
+const R_VERT_ALIGN: usize = index_of(RUN_PROPS, "vertAlign");
+const R_KERN: usize = index_of(RUN_PROPS, "kern");
+const R_FILL: usize = index_of(RUN_PROPS, "fill");
+const R_SHADING: usize = index_of(RUN_PROPS, "shading");
+const R_EMPHASIS: usize = index_of(RUN_PROPS, "em");
+const R_BORDER: usize = index_of(RUN_PROPS, "bdr");
+const R_SPEC_VANISH: usize = index_of(RUN_PROPS, "specVanish");
+const R_SNAP_TO_GRID: usize = index_of(RUN_PROPS, "snapToGrid");
 
 pub(super) fn run<'a>(props: &direct::Run, index: usize) -> Option<NodeValue<'a>> {
     let fonts = props.fonts.as_ref();
@@ -1109,6 +1120,15 @@ pub(super) fn run<'a>(props: &direct::Run, index: usize) -> Option<NodeValue<'a>
         R_POSITION => props.position.and_then(|position| half_points(position.0)),
         R_CHAR_SPACING => props.character_spacing.and_then(|spacing| twips(spacing.0)),
         R_STYLE => props.style.as_deref().map(owned),
+        R_RTL => Character::Rtl.read(props),
+        R_VERT_ALIGN => Character::Vertical.read(props),
+        R_KERN => Character::Kern.read(props),
+        R_FILL => Character::Fill.read(props),
+        R_SHADING => Character::Shading.read(props),
+        R_EMPHASIS => Character::Emphasis.read(props),
+        R_BORDER => Character::Border.read(props),
+        R_SPEC_VANISH => Character::SpecialVanish.read(props),
+        R_SNAP_TO_GRID => Character::Grid.read(props),
         _ => None,
     }
 }
@@ -1579,7 +1599,7 @@ fn row<'a>(props: &direct::Row, index: usize) -> Option<NodeValue<'a>> {
     }
 }
 
-fn shading_fill(s: direct::Shading) -> Option<NodeValue<'static>> {
+pub(super) fn shading_fill(s: direct::Shading) -> Option<NodeValue<'static>> {
     (s.fill.is_some() || s.theme_fill.is_some()).then(|| {
         word_color(&direct::Color {
             value: s.fill.unwrap_or(HexColor::Auto),

@@ -534,7 +534,7 @@ mod tests {
         ArchiveInfo, DecodeOptions, FieldInfo, FieldPath, MessageInfo, decode_archive_info,
         decode_message_info, encode_archive_info,
     };
-    use crate::{production_codec_guard::production_codec_source, tsp};
+    use crate::{production_codec_guard::source::production_codec_source, tsp};
 
     fn options(length: usize) -> DecodeOptions {
         DecodeOptions::new(length, length.max(1), 4 * 1024 * 1024, 16)

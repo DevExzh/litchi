@@ -75,6 +75,7 @@ pub(crate) enum Command {
     Markdown(Markdown),
     /// Set properties on the node at a path, or on every match of a scoped
     /// selector.
+    #[command(visible_alias = "replace")]
     Set(Set),
     /// Add a new element under a parent.
     Add(Add),

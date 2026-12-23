@@ -12,6 +12,9 @@ const WORD_MAIN: &str =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
 
 const INITIAL_RUN_KEYS: &[&str] = &[
+    "font",
+    "rtl",
+    "vertAlign",
     "font.latin",
     "font.ascii",
     "font.hAnsi",
@@ -183,7 +186,13 @@ fn sample_props(kind: &str, key: &'static str) -> Props<'static> {
 fn sample_run_props(key: &'static str) -> Props<'static> {
     match key.strip_prefix("markRPr.").unwrap_or(key) {
         "text" => Props::new().with(litchi_ops::Key::wire(key), "added run"),
-        "font.latin" | "font.ascii" | "font.hAnsi" | "font.ea" | "font.cs" => {
+        "kern" => Props::new().with(litchi_ops::Key::wire(key), 28),
+        "em" => Props::new().with(litchi_ops::Key::wire(key), "dot"),
+        "vertAlign" => Props::new().with(litchi_ops::Key::wire(key), "sub"),
+        "bdr" => Props::new().with(litchi_ops::Key::wire(key), "single;8;667788"),
+        "fill" | "shading" => Props::new().with(litchi_ops::Key::wire(key), "#112233"),
+        "rtl" | "snapToGrid" | "specVanish" => Props::new().with(litchi_ops::Key::wire(key), true),
+        "font" | "font.latin" | "font.ascii" | "font.hAnsi" | "font.ea" | "font.cs" => {
             Props::new().with(litchi_ops::Key::wire(key), "Arial")
         },
         "font.asciiTheme" | "font.hAnsiTheme" | "font.eaTheme" | "font.csTheme" => {
@@ -226,7 +235,18 @@ fn assert_added(file: &File, path: &str, kind: &str, key: &str) {
     let node = file
         .get(path)
         .unwrap_or_else(|error| panic!("{path} after adding {key}: {error}"));
-    if key == "text" {
+    if key == "font" {
+        let path = if kind == "paragraph" {
+            format!("{path}/r[1]")
+        } else {
+            path.to_owned()
+        };
+        for slot in ["font.latin", "font.ea"] {
+            assert!(format_contains(file, &path, slot));
+        }
+    } else if key == "shading" && kind == "run" {
+        assert!(format_contains(file, path, "fill"));
+    } else if key == "text" {
         let actual = node
             .view()
             .text()
@@ -275,7 +295,7 @@ fn every_advertised_docx_add_property_is_live_for_source_and_eager_owners() {
             .unwrap_or_else(|| panic!("missing paragraph add-only property {key}"));
         assert!(property.add(), "paragraph {key} is not add-capable");
         assert!(!property.get(), "paragraph {key} leaked into get");
-        assert!(!property.set(), "paragraph {key} leaked into set");
+        assert_eq!(property.set(), *key == "font", "paragraph {key}");
     }
 
     let openers: [(&str, fn() -> File, bool); 2] =

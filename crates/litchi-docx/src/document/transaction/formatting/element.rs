@@ -40,13 +40,17 @@ use super::{
 };
 use crate::properties;
 
+mod cell_text;
 mod equation;
 mod equation_object;
 mod grid;
 mod inline;
 pub mod marks;
+mod paragraph_runs;
 mod picture;
 mod shape;
+
+use cell_text::is_plain_text_block;
 pub use equation::ParagraphEquation;
 pub(crate) use equation_object::{FontHint, object_numbers};
 #[cfg(feature = "equation")]
@@ -479,57 +483,6 @@ fn not_found() -> Error {
     Error::Refused {
         position: 0,
         reason: Refusal::BlockNotFound,
-    }
-}
-
-/// Whether `xml` is a paragraph whose removal loses only text: its
-/// properties and runs of text, tabs and breaks.
-fn is_plain_text_block(xml: &[u8]) -> bool {
-    let mut reader = quick_xml::Reader::from_reader(xml);
-    // Depth inside a `w:pPr` or `w:rPr` subtree, whose content is formatting.
-    let mut properties = 0usize;
-    let mut depth = 0usize;
-    loop {
-        let (local, empty) = match reader.read_event() {
-            Ok(Event::Start(element)) => (element.local_name().as_ref().to_vec(), false),
-            Ok(Event::Empty(element)) => (element.local_name().as_ref().to_vec(), true),
-            Ok(Event::End(_)) => {
-                depth = depth.saturating_sub(1);
-                if properties > depth {
-                    properties = 0;
-                }
-                continue;
-            },
-            Ok(Event::Eof) => return true,
-            Ok(_) => continue,
-            Err(_) => return false,
-        };
-        if properties == 0 {
-            let allowed = match depth {
-                0 => local == b"p",
-                1 => matches!(local.as_slice(), b"pPr" | b"r" | b"proofErr"),
-                _ => matches!(
-                    local.as_slice(),
-                    b"rPr"
-                        | b"t"
-                        | b"tab"
-                        | b"br"
-                        | b"cr"
-                        | b"noBreakHyphen"
-                        | b"softHyphen"
-                        | b"lastRenderedPageBreak"
-                ),
-            };
-            if !allowed {
-                return false;
-            }
-            if !empty && matches!(local.as_slice(), b"pPr" | b"rPr") {
-                properties = depth + 1;
-            }
-        }
-        if !empty {
-            depth += 1;
-        }
     }
 }
 
@@ -1276,6 +1229,7 @@ impl Edit {
         paragraph: &mut dyn FnMut(&mut properties::Paragraph),
         run: &mut dyn FnMut(&mut properties::Run),
         fit: Option<bool>,
+        allow_equations: bool,
     ) -> Result<&mut Self> {
         self.ensure_unmanaged("format_cell_text")?;
         let scope = properties::cell_scope(&self.projected, path)?;
@@ -1315,6 +1269,7 @@ impl Edit {
             paragraph,
             run: &mut apply,
             strict,
+            allow_equations,
         };
         let Some(after) =
             properties::cell_text(&before, &scope, mode).map_err(spliced(Position::new(0)))?
@@ -1552,7 +1507,18 @@ impl Edit {
             Some(index) => {
                 let (start, end, _) = &layout.children[index];
                 let paragraph = &before[*start..*end];
-                match scan_text_owner(paragraph, b"p") {
+                let owner = scan_text_owner(paragraph, b"p");
+                let single = layout.children.len() == first_block + 1;
+                if cell_text::unchanged(
+                    &before,
+                    paragraph,
+                    &inherited,
+                    owner.as_ref().ok().filter(|_| single),
+                    &text,
+                ) {
+                    return Ok(self);
+                }
+                match owner {
                     Ok(owner) => rewrite_text_owner(paragraph, &owner, &text)?,
                     Err(Refusal::ComplexRun)
                         if !paragraph.ends_with(b"/>") && is_plain_text_block(paragraph) =>
@@ -1601,11 +1567,16 @@ impl Edit {
                         }
                     },
                     Err(_) if is_plain_text_block(paragraph) => {
-                        self.plain_paragraph(&layout, &text)?
+                        if let Some(owner) = cell_text::proofed_break(paragraph, &inherited) {
+                            rewrite_text_owner(paragraph, &owner, &text)?
+                        } else {
+                            self.plain_paragraph(&layout, &text)?
+                        }
                     },
                     Err(reason) => return Err(refusal(reason)),
                 }
             },
+            None if text.is_empty() && first_block == layout.children.len() => return Ok(self),
             None => self.plain_paragraph(&layout, &text)?,
         };
         let removed_start = layout

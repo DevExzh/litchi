@@ -101,9 +101,11 @@ ROWS=()   # "name<TAB>command" (command is run with bash -c)
 row() { ROWS+=("$1"$'\t'"$2"); }
 row fmt "cargo fmt --all --check && cargo sort --workspace --check"
 row clippy-all-features "cargo clippy -q ${GATE_EXTRA:-} -p litchi-cli -p litchi-ops -p litchi -p litchi-py --all-targets --all-features -- -D warnings"
-row clippy-ops-no-encryption "cargo clippy -q -p litchi-ops --features '$FEATURES' --all-targets -- -D warnings"
+# The narrow feature sets lint the library only; the all-features rows lint the
+# tests, benches and examples.
+row clippy-ops-no-encryption "cargo clippy -q -p litchi-ops --features '$FEATURES' --lib -- -D warnings"
 for f in "${SUBS[@]}"; do
-    row "clippy-ops-${f:-none}" "cargo clippy -q -p litchi-ops --no-default-features ${f:+--features $f} --all-targets -- -D warnings"
+    row "clippy-ops-${f:-none}" "cargo clippy -q -p litchi-ops --no-default-features ${f:+--features $f} --lib -- -D warnings"
 done
 row tests-ops "$CHUNKED -p litchi-ops --all-features"
 row tests-facade "$CHUNKED -p litchi --all-features && cargo test -q -p litchi --doc"
@@ -126,7 +128,7 @@ row goldens "bash $S/check_goldens.sh"
 row golden-clean 'test -z "$(git status --short | grep -v "^[AMDR] ")"'
 row native-resave-check "cd tools/native-resave && cargo check --locked --all-targets"
 row api-glossary 'RUSTC_BOOTSTRAP=1 python3 tools/check_api_glossary.py --target-dir "$CARGO_TARGET_DIR"'
-row iwork-leaf-api "python3 -m unittest tools.test_check_iwork_leaf_public_api"
+row iwork-leaf-api "python3 tools/check_iwork_leaf_public_api.py"
 row tooling-unit "python3 -m unittest $TOOL_MODULES && python3 tools/check_docs_policy.py"
 row crate-boundaries "python3 tools/check_crate_boundaries.py"
 row non-iwork-gate "python3 tools/non_iwork_gate.py verify"

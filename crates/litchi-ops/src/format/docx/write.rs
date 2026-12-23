@@ -38,7 +38,9 @@ macro_rules! both {
     };
 }
 
+mod cell;
 mod find;
+mod paragraph_runs;
 mod wrapped;
 
 /// Complete result of one DOCX leaf transaction.
@@ -888,6 +890,11 @@ impl WorkEdit {
         assignment: &Assignment<'_>,
         command_text: bool,
     ) -> Result<()> {
+        if target.kind == TargetKind::Paragraph
+            && matches!(assignment.setter(), Setter::Character(_))
+        {
+            return self.paragraph_runs(target, assignment);
+        }
         let selection = match &target.selection {
             Selection::Wrapped(..) => {
                 return Err(element::refusal(
@@ -932,116 +939,6 @@ impl WorkEdit {
             },
         };
         result.map_err(|error| property_error(error, &assignment.key))
-    }
-
-    pub(super) fn seed_cell(
-        &mut self,
-        path: &litchi_docx::document::ElementPath,
-        props: &Props<'_>,
-    ) -> Result<()> {
-        if !props.is_empty() {
-            self.format_cell(path, &admit_assignments(TargetKind::Cell, props)?)?;
-        }
-        Ok(())
-    }
-
-    fn format_cell(
-        &mut self,
-        path: &litchi_docx::document::ElementPath,
-        assignments: &[Assignment<'_>],
-    ) -> Result<()> {
-        use litchi_docx::properties::{Cell, Paragraph, Run};
-        let mut direct = false;
-        let mut text = false;
-        let mut fit = None;
-        for a in assignments {
-            match a.setter() {
-                Setter::TableLayout(_) => {},
-                Setter::CellText => self
-                    .apply_element(path, TargetKind::Cell, a)
-                    .map_err(|error| property_error(error, &a.key))?,
-                Setter::CellFitRuns => {
-                    fit = Some(a.entry.prepare(Operation::Set, &a.value, |_, value| {
-                        Ok(super::setters::bool_value(value)?.unwrap_or(false))
-                    })?)
-                },
-                s if s.cell_text() => text = true,
-                _ => direct = true,
-            }
-        }
-        if direct {
-            let mut result = Ok(());
-            let mut apply = |cell: &mut Cell| {
-                for a in assignments {
-                    let s = a.setter();
-                    if !s.cell_text()
-                        && !matches!(
-                            s,
-                            Setter::CellText | Setter::CellFitRuns | Setter::TableLayout(_)
-                        )
-                    {
-                        result = a
-                            .entry
-                            .prepare(Operation::Set, &a.value, |s, v| s.apply_cell(cell, v))
-                            .map_err(|error| property_error(error, &a.key));
-                        if result.is_err() {
-                            break;
-                        }
-                    }
-                }
-            };
-            let staged = both!(self, |edit| edit
-                .format_cell_at(path, &mut apply)
-                .map(|_| ())
-                .map_err(Error::from));
-            result.and(staged)?;
-        }
-        if text || fit.is_some() {
-            let mut paragraph_error = None;
-            let mut run_error = None;
-            let mut paragraph = |p: &mut Paragraph| {
-                for a in assignments {
-                    if matches!(
-                        a.setter(),
-                        Setter::ParagraphAlign | Setter::ParagraphDirection
-                    ) && let Err(error) = a.entry.prepare(Operation::Set, &a.value, |s, v| {
-                        s.apply_paragraph(p, v)?;
-                        if s == Setter::ParagraphDirection && (v.is_some() || p.mark.is_some()) {
-                            Setter::RunDirection.apply_run(p.mark.get_or_insert_default(), v)?;
-                        }
-                        Ok(())
-                    }) {
-                        paragraph_error = Some(error);
-                        break;
-                    }
-                }
-            };
-            let mut run = |r: &mut Run| {
-                for a in assignments {
-                    let s = a.setter();
-                    if s.cell_text()
-                        && s != Setter::ParagraphAlign
-                        && let Err(error) = a.entry.prepare(Operation::Set, &a.value, |s, v| {
-                            let s = if s == Setter::ParagraphDirection {
-                                Setter::RunDirection
-                            } else {
-                                s
-                            };
-                            s.apply_run(r, v)
-                        })
-                    {
-                        run_error = Some(error);
-                        break;
-                    }
-                }
-            };
-            let staged = both!(self, |edit| edit
-                .format_cell_text_at(path, &mut paragraph, &mut run, fit)
-                .map(|_| ())
-                .map_err(Error::from));
-            paragraph_error.or(run_error).map_or(staged, Err)?;
-        }
-        Ok(())
     }
 
     /// Apply every admitted assignment of a table or row target in one
@@ -1753,6 +1650,13 @@ fn apply_story(
             }
             let mut failure = None;
             match kind {
+                TargetKind::Paragraph if matches!(setter, Setter::Character(_)) => {
+                    story.format_paragraph_runs_at(path, &mut |run| {
+                        if let Err(error) = setter.apply_run(run, value) {
+                            failure = Some(error);
+                        }
+                    })?;
+                },
                 TargetKind::Paragraph => {
                     story
                         .format_paragraph_at(path, |paragraph| {
@@ -1833,9 +1737,21 @@ fn admit_assignments<'a>(kind: TargetKind, props: &'a Props<'_>) -> Result<Few<A
     match kind {
         TargetKind::Paragraph => {
             check_tab_aliases(props)?;
-            admit_table(&PARAGRAPH_REGISTRY, kind, props)
+            super::setters::character::check(props, crate::ElementKind::Paragraph)?;
+            let mut assignments = admit_table(&PARAGRAPH_REGISTRY, kind, props)?;
+            // A combined text replacement can create a run. Format it too.
+            if let Some(i) = assignments
+                .iter()
+                .position(|a| matches!(a.setter(), Setter::Character(_)))
+            {
+                assignments[i..].rotate_left(1);
+            }
+            Ok(assignments)
         },
-        TargetKind::Run => admit_table(&RUN_REGISTRY, kind, props),
+        TargetKind::Run => {
+            super::setters::character::check(props, crate::ElementKind::Run)?;
+            admit_table(&RUN_REGISTRY, kind, props)
+        },
         TargetKind::Hyperlink => admit_table(&HYPERLINK_REGISTRY, kind, props),
         TargetKind::Cell => admit_table(&CELL_REGISTRY, kind, props),
         TargetKind::Table => admit_table(&TABLE_REGISTRY, kind, props),
@@ -1859,7 +1775,10 @@ fn admit_table<'a, const N: usize, const A: usize>(
                 // Run the format conversion on a disposable typed property
                 // now.  This keeps leaf-domain failures before any editor
                 // operation, preserving all-or-nothing assignment admission.
-                if setter.is_text() || matches!(setter, Setter::TableLayout(_)) {
+                if matches!(setter, Setter::Character(_)) && kind == TargetKind::Paragraph {
+                    setter.apply_run(&mut litchi_docx::properties::Run::default(), value)?;
+                    Ok(setter)
+                } else if setter.is_text() || matches!(setter, Setter::TableLayout(_)) {
                     Ok(setter)
                 } else {
                     match kind {

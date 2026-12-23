@@ -7,6 +7,8 @@
 mod paragraph;
 #[path = "odt_unified_write/regressions.rs"]
 mod regressions;
+#[path = "odt_unified_write/replay.rs"]
+mod replay;
 #[path = "odt_unified_write/styles.rs"]
 mod styles;
 

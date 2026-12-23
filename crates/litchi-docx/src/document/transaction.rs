@@ -48,7 +48,7 @@ use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 
 pub(crate) use durable::durable_transfer_operations;
 pub use durable::{Composition, History, JoinError, Prepared, ThreeWayError, ThreeWayPlan};
-pub(crate) use formatting::{AppendLayout, ParagraphTail};
+pub(crate) use formatting::{AppendBound, AppendLayout, ParagraphTail};
 pub use formatting::{
     BodyAnchor, BodyBlock, ElementAnchor, ElementPath, ElementStep, MAX_NEW_TABLE_DIMENSION,
     NewCell, NewParagraph, NewRun, NewTable, ParagraphEquation, RunAnchor, marks,
@@ -196,7 +196,7 @@ pub enum Refusal {
     /// so replacing the content's text would either keep that text or drop
     /// the object.
     AlternateContentText,
-    /// A drawing is wrapped in markup compatibility content.
+    /// The alternatives do not identify one editable Word shape.
     DrawingAlternateContent,
     /// A drawing belongs to a hyperlink.
     DrawingHyperlink,
@@ -206,6 +206,8 @@ pub enum Refusal {
     DrawingInTextBox,
     /// The selected frame contains a drawing group.
     DrawingGroup,
+    /// The stored drawing position is relative to a percentage of its reference.
+    DrawingPercentagePosition,
     /// The change names a property the operation does not write (a table
     /// edit writes its style and borders, a row edit its
     /// height and flags).
@@ -279,6 +281,7 @@ impl Refusal {
             | Self::DrawingRevision
             | Self::DrawingInTextBox
             | Self::DrawingGroup
+            | Self::DrawingPercentagePosition
             | Self::AlternateContentText => RefusalKind::UnsupportedContent,
         }
     }
@@ -328,10 +331,11 @@ impl std::fmt::Display for Refusal {
             },
             Self::FieldInterior => "insertion point lies inside a complex field",
             Self::BlockNotFound => "anchor block was not found",
-            Self::DrawingAlternateContent => "cannot edit a drawing in alternate content",
+            Self::DrawingAlternateContent => "drawing edits require one Word shape choice without nested alternatives, groups, charts or ink",
             Self::DrawingHyperlink => "cannot edit a drawing inside a hyperlink",
             Self::DrawingRevision => "cannot edit a drawing inside a tracked change",
             Self::DrawingInTextBox => "cannot edit a drawing nested inside a text box",
+            Self::DrawingPercentagePosition => "cannot replace a percentage position with an offset or alignment",
             Self::DrawingGroup => "cannot edit a grouped drawing",
             Self::AlternateContentText => {
                 "content holds markup-compatibility alternate content (a text box) with its own text"
@@ -11080,8 +11084,16 @@ fn revision_tag_name_replacement_at(
     Ok((local_start, name_end, b"t".to_vec()))
 }
 
+enum ParagraphMarkers {
+    None,
+    Bookmarks,
+    Proofing,
+    /// Both kinds, for the paragraphs of a text box story.
+    BookmarksAndProofing,
+}
+
 fn scan_text_owner(xml: &[u8], root_name: &[u8]) -> std::result::Result<TextOwner, Refusal> {
-    scan_text_owner_with_policy(xml, root_name, false)
+    scan_text_owner_with_policy(xml, root_name, ParagraphMarkers::None)
 }
 
 /// Scan a paragraph for a text edit that retains its paragraph-level range
@@ -11089,13 +11101,20 @@ fn scan_text_owner(xml: &[u8], root_name: &[u8]) -> std::result::Result<TextOwne
 /// use the strict scanner above because they may discard the surrounding
 /// owner and cannot silently broaden their preservation policy.
 fn scan_paragraph_text_owner(xml: &[u8]) -> std::result::Result<TextOwner, Refusal> {
-    scan_text_owner_with_policy(xml, b"p", true)
+    scan_text_owner_with_policy(xml, b"p", ParagraphMarkers::Bookmarks)
+}
+
+/// Scan a paragraph of a text box story, where proofing marks stay in place
+/// too. Body paragraphs with such marks take the edit that keeps their text
+/// element unchanged.
+fn scan_story_text_owner(xml: &[u8]) -> std::result::Result<TextOwner, Refusal> {
+    scan_text_owner_with_policy(xml, b"p", ParagraphMarkers::BookmarksAndProofing)
 }
 
 fn scan_text_owner_with_policy(
     xml: &[u8],
     root_name: &[u8],
-    preserve_paragraph_markers: bool,
+    markers: ParagraphMarkers,
 ) -> std::result::Result<TextOwner, Refusal> {
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
@@ -11261,13 +11280,19 @@ fn scan_text_owner_with_policy(
                         continue;
                     }
                     if is_fragment_word_element(&namespace, &fragment_prefix)
-                        && !(preserve_paragraph_markers
-                            && is_preserved_paragraph_marker(
-                                root_name,
-                                &namespace,
-                                element.name(),
-                                &fragment_prefix,
-                            ))
+                        && !(matches!(
+                            markers,
+                            ParagraphMarkers::Bookmarks | ParagraphMarkers::BookmarksAndProofing
+                        ) && is_preserved_paragraph_marker(
+                            root_name,
+                            &namespace,
+                            element.name(),
+                            &fragment_prefix,
+                        ))
+                        && !(matches!(
+                            markers,
+                            ParagraphMarkers::Proofing | ParagraphMarkers::BookmarksAndProofing
+                        ) && element.local_name().as_ref() == b"proofErr")
                         && !(root_name == b"p"
                             && is_transaction_fragment_word_name(
                                 &namespace,

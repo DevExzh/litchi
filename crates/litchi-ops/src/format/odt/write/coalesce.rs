@@ -112,7 +112,7 @@ impl Run {
         if super::add_kind(node.kind_name()) == Some(Kind::Style) {
             return self.append_style(parent, node, index);
         }
-        if !self.added_styles.is_empty() || self.base.is_flat() {
+        if !self.added_styles.is_empty() {
             return Ok(None);
         }
         let Some(kind @ (Kind::Paragraph | Kind::Run)) = super::add_kind(node.kind_name()) else {
@@ -126,40 +126,18 @@ impl Run {
         if self.formatting.is_some_and(|pending| pending != id) {
             return Ok(None);
         }
-        let Ok(new) = super::new_node(kind, node.props(), self.base.body()?) else {
+        let body = self.base.body()?;
+        let Ok(new) = append_node(kind, node, body) else {
             return Ok(None);
         };
-        let new = match new {
-            LeafNew::Paragraph { text, style: None } => {
-                let props = super::paragraph_formatting(kind, node.props());
-                if props.is_empty() {
-                    LeafNew::Paragraph { text, style: None }
-                } else {
-                    // A replay adds paragraphs before their runs. Share the
-                    // paragraph styles without publishing after each add.
-                    let format = super::translate(kind, &props, self.base.body()?, None)?;
-                    LeafNew::FormattedParagraph {
-                        text,
-                        properties: Box::new((format.text_properties, format.paragraph_properties)),
-                    }
-                }
-            },
-            other => other,
-        };
-        let authored = match &new {
-            LeafNew::FormattedParagraph { text, properties } => {
-                authored_size(self.base.body()?, text, &properties.0, &properties.1)
-            },
-            LeafNew::Span { text, properties } => {
-                authored_size(self.base.body()?, text, properties, &Default::default())
-            },
-            LeafNew::Paragraph { text, .. } => authored_size(
-                self.base.body()?,
-                text,
-                &Default::default(),
-                &Default::default(),
-            ),
-            _ => return Ok(None),
+        if self.base.is_flat()
+            && !body.has_automatic_styles()
+            && matches!(new, LeafNew::FormattedParagraph { .. })
+        {
+            return Ok(None);
+        }
+        let Some(authored) = new.append_size(body) else {
+            return Ok(None);
         };
         let total = self.authored.saturating_add(authored);
         if authored > MAX_APPEND_AUTHORED || total > MAX_RUN_AUTHORED {
@@ -167,14 +145,15 @@ impl Run {
         }
         match &new {
             LeafNew::Span { .. }
-                if target.kind() == LeafKind::Paragraph
+                if !self.base.is_flat()
+                    && target.kind() == LeafKind::Paragraph
                     && !self.appended.contains_key(&NodeId::BODY) =>
             {
                 self.edit
                     .append_body_run(id, &new)
                     .map_err(super::staging_error)?;
             },
-            LeafNew::Paragraph { style: None, .. } | LeafNew::FormattedParagraph { .. }
+            LeafNew::Paragraph { .. } | LeafNew::FormattedParagraph { .. }
                 if id == NodeId::BODY && self.appended.keys().all(|id| *id == NodeId::BODY) =>
             {
                 self.edit
@@ -227,7 +206,15 @@ impl Run {
         if self.added_styles.contains(&key) || self.added_styles.contains(&label) {
             return Ok(None);
         }
-        // Newly added parents must resolve on the next published tree.
+        // A staged ID shadows any matching display name in the source.
+        // Publish before resolving the reference with normal ID precedence.
+        for property in ["basedOn", "next"] {
+            if let Some(target) = super::add_text(node.props(), property)?
+                && self.added_styles.contains(&format!("{family}:{target}"))
+            {
+                return Ok(None);
+            }
+        }
         let shared = body.common_style(&id).is_some()
             || self.added_styles.contains(&format!(
                 "{}:{id}",
@@ -420,4 +407,27 @@ impl Run {
         let commit = finish(&self.base, self.edit, self.operations, &self.limits)?;
         Ok((self.base, commit))
     }
+}
+
+/// Single adds can format the inserted node in a second edit. An append run
+/// instead supplies those same properties when rendering the paragraph.
+fn append_node(
+    kind: Kind,
+    node: &NewNode<'_>,
+    body: litchi_odt::body::Body<'_>,
+) -> Result<LeafNew> {
+    let new = super::new_node(kind, node.props(), body)?;
+    let LeafNew::Paragraph { text, style } = new else {
+        return Ok(new);
+    };
+    let props = super::paragraph_formatting(kind, node.props());
+    if props.is_empty() {
+        return Ok(LeafNew::Paragraph { text, style });
+    }
+    let format = super::translate(kind, &props, body, None)?;
+    Ok(LeafNew::FormattedParagraph {
+        text,
+        style,
+        properties: Box::new((format.text_properties, format.paragraph_properties)),
+    })
 }

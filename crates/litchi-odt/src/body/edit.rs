@@ -15,6 +15,7 @@ mod cell;
 pub(super) mod edges;
 mod layout;
 pub(super) mod named;
+mod paragraph;
 pub(super) mod ruby;
 pub(super) mod table;
 mod tabs;
@@ -82,10 +83,12 @@ pub enum NewNode {
         /// An existing paragraph style.
         style: Option<String>,
     },
-    /// A paragraph with direct formatting from a derived automatic style.
+    /// A paragraph with direct formatting layered over an optional style.
     FormattedParagraph {
         /// The paragraph text.
         text: String,
+        /// An existing paragraph style.
+        style: Option<String>,
         /// Character and paragraph formatting.
         properties: Box<(TextPropertyUpdate, ParagraphPropertyUpdate)>,
     },
@@ -925,9 +928,14 @@ impl BodyEdits {
         let t = prefixes.prefix(Ns::Text);
         let mut out = String::new();
         match new {
-            NewNode::Paragraph { text, .. }
-            | NewNode::Heading { text, .. }
-            | NewNode::FormattedParagraph { text, .. } => {
+            NewNode::FormattedParagraph {
+                text,
+                style,
+                properties,
+            } => {
+                self.formatted_paragraph(body, &mut out, text, style.as_deref(), properties)?;
+            },
+            NewNode::Paragraph { text, style } | NewNode::Heading { text, style, .. } => {
                 xml::check_text(text, "paragraph text")?;
                 let (local, level) = match new {
                     NewNode::Heading { level, .. } => {
@@ -951,29 +959,9 @@ impl BodyEdits {
                         &level.to_string(),
                     );
                 }
-                match new {
-                    NewNode::FormattedParagraph { properties, .. } => {
-                        properties.0.validate()?;
-                        properties.1.validate()?;
-                        let name = self.styles.derive(
-                            body,
-                            StyleFamily::Paragraph,
-                            None,
-                            Some(&properties.0),
-                            Some(&properties.1),
-                        )?;
-                        push_attribute(&mut out, prefixes, Ns::Text, "style-name", &name);
-                    },
-                    NewNode::Paragraph {
-                        style: Some(style), ..
-                    }
-                    | NewNode::Heading {
-                        style: Some(style), ..
-                    } => {
-                        check_style(body, style)?;
-                        push_attribute(&mut out, prefixes, Ns::Text, "style-name", style);
-                    },
-                    _ => {},
+                if let Some(style) = style {
+                    check_style(body, style)?;
+                    push_attribute(&mut out, prefixes, Ns::Text, "style-name", style);
                 }
                 close_element(&mut out, prefixes, Ns::Text, local, |out| {
                     xml::encode_text(out, prefixes, text);
@@ -1689,6 +1677,7 @@ fn direct_children(content: &str) -> Result<Vec<(String, Range<usize>)>> {
 enum StyleFamily {
     Text,
     Paragraph,
+    AppendedParagraph,
 }
 
 /// Derived automatic styles, deduplicated by base and edit.
@@ -1761,7 +1750,7 @@ impl StyleAllocator {
         let tabs = paragraph.and_then(|paragraph| paragraph.tab_stops_xml(prefixes));
         let (family_name, prefix) = match family {
             StyleFamily::Text => ("text", "T"),
-            StyleFamily::Paragraph => ("paragraph", "P"),
+            StyleFamily::Paragraph | StyleFamily::AppendedParagraph => ("paragraph", "P"),
         };
         // Key the edit by the exact property markup, also used verbatim
         // below when the base is a common style or absent.
@@ -1810,6 +1799,9 @@ impl StyleAllocator {
         let mut definition = definition;
         if paragraph.is_some() {
             layout::declare(&mut definition, prefixes);
+        }
+        if self.shared && family == StyleFamily::AppendedParagraph {
+            return self.register_flat_paragraph(body, definition);
         }
         self.register(body, key, prefix, definition)
     }

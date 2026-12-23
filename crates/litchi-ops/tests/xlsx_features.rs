@@ -8,6 +8,12 @@ use litchi_core::FileFormat;
 use litchi_ops::transaction::SemanticLimits;
 use litchi_ops::{Code, EditOptions, File, NewNode, OpenOptions, SourceMode, props};
 
+#[path = "xlsx_features/data_bars.rs"]
+mod data_bars;
+
+#[path = "xlsx_features/picture.rs"]
+mod picture;
+
 #[path = "xlsx_features/sparklines.rs"]
 mod sparklines;
 
@@ -529,15 +535,18 @@ fn conditional_formats_of_every_kind() {
     );
     let file = file.remove("/Sheet1/cf[1]").unwrap();
     assert_eq!(file.query("cf").unwrap().count(), rules.len());
-    let error = workbook()
+    let added = workbook()
         .add(
             "/Sheet1",
             NewNode::wire("cf")
                 .prop(litchi_ops::Key::wire("type"), "dataBar")
                 .prop(litchi_ops::Key::wire("negativeColor"), "FF0000"),
         )
-        .unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedProperty);
+        .unwrap();
+    assert_eq!(
+        prop(&added.file, "/Sheet1/cf[1]", "negativeColor").as_deref(),
+        Some("#FF0000")
+    );
 }
 
 #[test]

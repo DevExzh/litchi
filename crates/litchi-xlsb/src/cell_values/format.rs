@@ -29,6 +29,7 @@
 use crate::package::error::{Error, Result};
 use crate::raw::{Encoder, kind};
 use crate::styles::{BorderStyle, HorizontalAlignment, VerticalAlignment};
+use litchi_core::edit::RefusalKind;
 
 /// One border side as a format sets it: a line style and an optional direct
 /// ARGB color (`None` is the automatic color).
@@ -44,7 +45,7 @@ pub struct BorderLine {
 ///
 /// `None` leaves an attribute unchanged. Colors are direct ARGB values
 /// (`0xAARRGGBB`); `Some(None)` on a color, fill or border side resets it to
-/// the automatic color, no fill or no line.
+/// the automatic color, no solid fill or no line.
 ///
 /// ```
 /// use litchi_xlsb::cell_values::Format;
@@ -72,8 +73,19 @@ pub struct Format {
     pub font_name: Option<String>,
     /// Font color: direct ARGB, or `Some(None)` for automatic.
     pub font_color: Option<Option<u32>>,
-    /// Solid fill color, or `Some(None)` for no fill.
+    /// Baseline (0), superscript (1) or subscript (2).
+    pub script: Option<u16>,
+    /// Whether sheet protection locks the cell.
+    pub locked: Option<bool>,
+    /// Foreground color. A color alone creates a solid fill unless a pattern exists.
+    /// On a patterned cell, `Some(None)` resets the foreground to automatic
+    /// and preserves the pattern and background.
     pub fill: Option<Option<u32>>,
+    /// BIFF12 pattern (0–18), or `Some(None)` to remove the pattern.
+    /// Repeating the current pattern preserves unspecified colors.
+    pub fill_pattern: Option<Option<u32>>,
+    /// Pattern background color, or `Some(None)` for automatic.
+    pub fill_bg: Option<Option<u32>>,
     /// Top border line, or `Some(None)` for no line.
     pub border_top: Option<Option<BorderLine>>,
     /// Bottom border line, or `Some(None)` for no line.
@@ -82,6 +94,14 @@ pub struct Format {
     pub border_left: Option<Option<BorderLine>>,
     /// Right border line, or `Some(None)` for no line.
     pub border_right: Option<Option<BorderLine>>,
+    /// Diagonal line style. Removing the line clears both directions.
+    pub diagonal: Option<BorderStyle>,
+    /// Diagonal line color, or `Some(None)` for automatic.
+    pub diagonal_color: Option<Option<u32>>,
+    /// Diagonal from lower left to upper right.
+    pub diagonal_up: Option<bool>,
+    /// Diagonal from upper left to lower right.
+    pub diagonal_down: Option<bool>,
     /// Number-format code (1–255 UTF-16 units). Built-in codes such as
     /// `General` or `0.00` select their built-in identifier.
     pub number_format: Option<String>,
@@ -116,6 +136,24 @@ impl Format {
             || self.font_size.is_some()
             || self.font_name.is_some()
             || self.font_color.is_some()
+            || self.script.is_some()
+    }
+
+    pub(super) fn validate_run(&self) -> Result<()> {
+        self.validate()?;
+        if self.changes_border()
+            || self.changes_alignment()
+            || self.fill.is_some()
+            || self.fill_bg.is_some()
+            || self.fill_pattern.is_some()
+            || self.locked.is_some()
+            || self.number_format.is_some()
+        {
+            return Err(Error::InvalidFormat(
+                "a rich-text run accepts only font attributes",
+            ));
+        }
+        Ok(())
     }
 
     fn changes_border(&self) -> bool {
@@ -123,6 +161,14 @@ impl Format {
             || self.border_bottom.is_some()
             || self.border_left.is_some()
             || self.border_right.is_some()
+            || self.changes_diagonal()
+    }
+
+    fn changes_diagonal(&self) -> bool {
+        self.diagonal.is_some()
+            || self.diagonal_color.is_some()
+            || self.diagonal_up.is_some()
+            || self.diagonal_down.is_some()
     }
 
     fn changes_alignment(&self) -> bool {
@@ -142,6 +188,23 @@ impl Format {
     /// Returns [`Error::InvalidFormat`] naming the first value outside its
     /// field.
     pub fn validate(&self) -> Result<()> {
+        if self.script.is_some_and(|script| script > 2) {
+            return Err(Error::InvalidFormat("font script must be 0, 1 or 2"));
+        }
+        if self
+            .fill_pattern
+            .flatten()
+            .is_some_and(|pattern| pattern > 18)
+        {
+            return Err(Error::InvalidFormat("fill pattern must be 0..=18"));
+        }
+        if self.fill_pattern == Some(None)
+            && (self.fill.flatten().is_some() || self.fill_bg.flatten().is_some())
+        {
+            return Err(Error::InvalidFormat(
+                "fill colors cannot accompany a null fill pattern",
+            ));
+        }
         if let Some(size) = self.font_size {
             font_height(size)?;
         }
@@ -195,6 +258,7 @@ const APPLY_FONT: u8 = 0x02;
 const APPLY_ALIGNMENT: u8 = 0x04;
 const APPLY_BORDER: u8 = 0x08;
 const APPLY_FILL: u8 = 0x10;
+const APPLY_PROTECTION: u8 = 0x20;
 
 /// `BrtFont` field offsets (MS-XLSB 2.4.661).
 const FONT_NAME: usize = 21;
@@ -245,6 +309,62 @@ fn read_index(payload: &[u8], offset: usize) -> Result<usize> {
     Ok(usize::from(u16::from_le_bytes([bytes[0], bytes[1]])))
 }
 
+fn cell_xfs(styles: &[u8], old: u32, limits: crate::raw::Limits) -> Result<(Vec<Vec<u8>>, usize)> {
+    let xfs = super::resources::collection(
+        styles,
+        kind::BEGIN_CELL_XFS,
+        kind::END_CELL_XFS,
+        kind::XF,
+        limits,
+    )?;
+    let old_index = usize::try_from(old)
+        .map_err(|_error| Error::InvalidFormat("cell XF index exceeds this platform"))?;
+    let xf = xfs
+        .get(old_index)
+        .ok_or(Error::InvalidFormat("cell XF is not in the styles part"))?;
+    if xf.len() < XF_LEN {
+        return Err(Error::InvalidFormat("BrtXF record is truncated"));
+    }
+    Ok((xfs, old_index))
+}
+
+pub(super) fn cell_font(styles: &[u8], style: u32, limits: crate::raw::Limits) -> Result<usize> {
+    let (xfs, index) = cell_xfs(styles, style, limits)?;
+    read_index(&xfs[index], XF_FONT)
+}
+
+pub(super) fn restyle_font(
+    styles: &mut Vec<u8>,
+    old_font: usize,
+    format: &Format,
+    limits: crate::raw::Limits,
+) -> Result<u16> {
+    let fonts = super::resources::collection(
+        styles,
+        kind::BEGIN_FONTS,
+        kind::END_FONTS,
+        kind::FONT,
+        limits,
+    )?;
+    let old = fonts
+        .get(old_font)
+        .ok_or(Error::InvalidFormat("missing font record"))?;
+    let mut font = old.clone();
+    patch_font(&mut font, format, limits)?;
+    if font == *old {
+        return u16::try_from(old_font)
+            .map_err(|_error| Error::InvalidFormat("font index exceeds u16"));
+    }
+    super::resources::intern_payload(
+        styles,
+        kind::BEGIN_FONTS,
+        kind::END_FONTS,
+        kind::FONT,
+        &font,
+        limits,
+    )
+}
+
 fn patch_font(font: &mut Vec<u8>, format: &Format, limits: crate::raw::Limits) -> Result<()> {
     if font.len() < FONT_NAME {
         return Err(Error::InvalidFormat("BrtFont record is truncated"));
@@ -268,15 +388,20 @@ fn patch_font(font: &mut Vec<u8>, format: &Format, limits: crate::raw::Limits) -
         };
     }
     field(font, 2..4, "BrtFont")?.copy_from_slice(&flags.to_le_bytes());
-    if let Some(bold) = format.bold {
+    if let Some(bold) = format.bold
+        && (u16::from_le_bytes([font[4], font[5]]) >= 0x02BC) != bold
+    {
         let weight: u16 = if bold { 0x02BC } else { 0x0190 };
         field(font, 4..6, "BrtFont")?.copy_from_slice(&weight.to_le_bytes());
     }
     if let Some(underline) = format.underline {
         field(font, 8..9, "BrtFont")?[0] = u8::from(underline);
     }
+    if let Some(script) = format.script {
+        font[6..8].copy_from_slice(&script.to_le_bytes());
+    }
     if let Some(color) = format.font_color {
-        field(font, FONT_COLOR..FONT_COLOR + 8, "BrtFont")?.copy_from_slice(&color_bytes(color));
+        patch_color(&mut font[FONT_COLOR..FONT_COLOR + 8], color);
     }
     if let Some(name) = &format.font_name {
         font.truncate(FONT_NAME);
@@ -285,9 +410,79 @@ fn patch_font(font: &mut Vec<u8>, format: &Format, limits: crate::raw::Limits) -
     Ok(())
 }
 
+// Direct colors can carry an ignored index byte. Preserve it on equal writes.
+fn patch_color(bytes: &mut [u8], color: Option<u32>) {
+    let encoded = color_bytes(color);
+    if bytes[0] != encoded[0] || bytes[2..] != encoded[2..] {
+        bytes.copy_from_slice(&encoded);
+    }
+}
+
+fn patch_fill(fill: &mut Vec<u8>, format: &Format) -> Result<()> {
+    let pattern = litchi_core::binary::read_u32_le_at(fill, 0)?;
+    let patterned = (2..=18).contains(&pattern);
+    if !patterned && format.fill_pattern.is_none() && format.fill_bg.flatten().is_some() {
+        return Err(Error::refused(
+            RefusalKind::UnsupportedProperty,
+            "set_format",
+            "fillBg requires a non-solid pattern or an explicit fillPattern",
+        ));
+    }
+    let replacement = format.fill_pattern.flatten().or_else(|| {
+        format
+            .fill
+            .filter(|_| !patterned)
+            .map(|fg| u32::from(fg.is_some()))
+    });
+    if let Some(new) = replacement
+        && new != pattern
+    {
+        *fill = crate::writer::StylesWriter::encode_fill_payload(&crate::styles::Fill {
+            pattern_type: new,
+            fg_color: format.fill.flatten(),
+            bg_color: format.fill_bg.flatten(),
+        })?;
+    } else if pattern != 0x28 {
+        if format.fill_pattern == Some(None) {
+            fill[..4].fill(0);
+        }
+        if let Some(fg) = format.fill {
+            patch_color(field(fill, 4..12, "BrtFill")?, fg);
+        }
+        if let Some(bg) = format.fill_bg {
+            patch_color(field(fill, 12..20, "BrtFill")?, bg);
+        }
+    }
+    Ok(())
+}
+
 fn patch_border(border: &mut [u8], format: &Format) -> Result<()> {
     if border.len() < BORDER_LEN {
         return Err(Error::InvalidFormat("BrtBorder record is truncated"));
+    }
+    if format.changes_diagonal() {
+        if let Some(style) = format.diagonal {
+            border[41] = super::resources::border_style_bits(style);
+            if style == BorderStyle::None {
+                border[0] &= !3;
+                border[41..51].fill(0);
+            }
+        }
+        for (flag, set) in [(1, format.diagonal_down), (2, format.diagonal_up)] {
+            if let Some(set) = set {
+                border[0] = (border[0] & !flag) | (u8::from(set) * flag);
+            }
+        }
+        if border[41] == 0 && (border[0] & 3 != 0 || format.diagonal_color.flatten().is_some()) {
+            return Err(Error::refused(
+                RefusalKind::InvalidValue,
+                "set_format",
+                "a diagonal color or direction requires a diagonal line",
+            ));
+        }
+        if let Some(color) = format.diagonal_color {
+            patch_color(&mut border[43..51], color);
+        }
     }
     for (offset, change) in [
         (1, format.border_top),
@@ -447,64 +642,40 @@ pub(super) fn restyle(
     format: &Format,
     limits: crate::raw::Limits,
 ) -> Result<u32> {
-    let xfs = super::resources::collection(
-        styles,
-        kind::BEGIN_CELL_XFS,
-        kind::END_CELL_XFS,
-        kind::XF,
-        limits,
-    )?;
-    let old_index = usize::try_from(old)
-        .map_err(|_error| Error::InvalidFormat("cell XF index exceeds this platform"))?;
-    let mut xf = xfs
-        .get(old_index)
-        .cloned()
-        .ok_or(Error::InvalidFormat("cell XF is not in the styles part"))?;
-    if xf.len() < XF_LEN {
-        return Err(Error::InvalidFormat("BrtXF record is truncated"));
-    }
+    let (xfs, old_index) = cell_xfs(styles, old, limits)?;
+    let mut xf = xfs[old_index].clone();
     let mut applied = 0_u8;
     if format.changes_font() {
-        let fonts = super::resources::collection(
-            styles,
-            kind::BEGIN_FONTS,
-            kind::END_FONTS,
-            kind::FONT,
-            limits,
-        )?;
-        let mut font = fonts
-            .get(read_index(&xf, XF_FONT)?)
-            .cloned()
-            .ok_or(Error::InvalidFormat("the cell XF names a missing font"))?;
-        patch_font(&mut font, format, limits)?;
-        let index = super::resources::intern_payload(
-            styles,
-            kind::BEGIN_FONTS,
-            kind::END_FONTS,
-            kind::FONT,
-            &font,
-            limits,
-        )?;
-        if usize::from(index) != read_index(&xf, XF_FONT)? {
+        let old_font = read_index(&xf, XF_FONT)?;
+        let index = restyle_font(styles, old_font, format, limits)?;
+        if usize::from(index) != old_font {
             xf[XF_FONT..XF_FONT + 2].copy_from_slice(&index.to_le_bytes());
             applied |= APPLY_FONT;
         }
     }
-    if let Some(fill) = format.fill {
-        let payload = crate::writer::StylesWriter::encode_fill_payload(&crate::styles::Fill {
-            pattern_type: u32::from(fill.is_some()),
-            fg_color: fill,
-            bg_color: None,
-        })?;
-        let index = super::resources::intern_payload(
+    if format.fill.is_some() || format.fill_pattern.is_some() || format.fill_bg.is_some() {
+        let fills = super::resources::collection(
             styles,
             kind::BEGIN_FILLS,
             kind::END_FILLS,
             kind::FILL,
-            &payload,
             limits,
         )?;
-        if usize::from(index) != read_index(&xf, XF_FILL)? {
+        let old_fill = read_index(&xf, XF_FILL)?;
+        let mut payload = fills
+            .get(old_fill)
+            .cloned()
+            .ok_or(Error::InvalidFormat("the cell XF names a missing fill"))?;
+        patch_fill(&mut payload, format)?;
+        if payload != fills[old_fill] {
+            let index = super::resources::intern_payload(
+                styles,
+                kind::BEGIN_FILLS,
+                kind::END_FILLS,
+                kind::FILL,
+                &payload,
+                limits,
+            )?;
             xf[XF_FILL..XF_FILL + 2].copy_from_slice(&index.to_le_bytes());
             applied |= APPLY_FILL;
         }
@@ -517,20 +688,21 @@ pub(super) fn restyle(
             kind::BORDER,
             limits,
         )?;
+        let old_border = read_index(&xf, XF_BORDER)?;
         let mut border = borders
-            .get(read_index(&xf, XF_BORDER)?)
+            .get(old_border)
             .cloned()
             .ok_or(Error::InvalidFormat("the cell XF names a missing border"))?;
         patch_border(&mut border, format)?;
-        let index = super::resources::intern_payload(
-            styles,
-            kind::BEGIN_BORDERS,
-            kind::END_BORDERS,
-            kind::BORDER,
-            &border,
-            limits,
-        )?;
-        if usize::from(index) != read_index(&xf, XF_BORDER)? {
+        if border != borders[old_border] {
+            let index = super::resources::intern_payload(
+                styles,
+                kind::BEGIN_BORDERS,
+                kind::END_BORDERS,
+                kind::BORDER,
+                &border,
+                limits,
+            )?;
             xf[XF_BORDER..XF_BORDER + 2].copy_from_slice(&index.to_le_bytes());
             applied |= APPLY_BORDER;
         }
@@ -551,6 +723,12 @@ pub(super) fn restyle(
         if xf[XF_ROTATION..=XF_PROPERTIES] != before[..] {
             applied |= APPLY_ALIGNMENT;
         }
+    }
+    if let Some(locked) = format.locked
+        && (xf[XF_PROPERTIES] & 0x10 != 0) != locked
+    {
+        xf[XF_PROPERTIES] ^= 0x10;
+        applied |= APPLY_PROTECTION;
     }
     xf[XF_APPLIED] |= applied;
     if xf == xfs[old_index] {

@@ -7,6 +7,9 @@ use litchi_ops::{
 };
 use std::io::{Cursor, Write as _};
 
+#[path = "docx_batches/cell_format.rs"]
+mod cell_format;
+
 const XML: &str = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>FIRST_PRIVATE</w:t></w:r><w:r><w:t>tail</w:t></w:r></w:p><!--between--><w:p><w:r><w:t>second</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#;
 
 fn bytes() -> Vec<u8> {
@@ -2279,7 +2282,7 @@ fn paragraph_layout_and_mark_round_trip_independently_of_runs() {
         ("tabs", "90:invalid"),
         ("tabs", "720:end:bad"),
         ("markRPr.kern", "-1"),
-        ("markRPr.kern", "1639"),
+        ("markRPr.kern", "3277"),
         ("textAlignment", "left"),
     ] {
         let error = saved
@@ -2353,7 +2356,7 @@ fn paragraph_tabs_are_unique_sorted_and_clearable() {
                 path,
                 props! {
                     Key::wire("tabs") => "3000:decimal:dot,720,-180:clear",
-                    Key::wire("markRPr.kern") => 1638,
+                    Key::wire("markRPr.kern") => 3276,
                 },
             )
             .unwrap();
@@ -2388,7 +2391,7 @@ fn paragraph_tabs_are_unique_sorted_and_clearable() {
         assert!(!main_document_xml(&cleared).contains("<w:tabs"));
         assert_eq!(
             layout_value(&cleared, path, "markRPr.kern").as_deref(),
-            Some("1638")
+            Some("3276")
         );
     }
 }
@@ -4246,24 +4249,6 @@ fn cell_shortcuts_require_complete_inline_coverage() {
             refused_cell_content(&format!("{START}{direct}{wrapper}</w:p>"), reason);
         }
     }
-}
-
-#[test]
-fn cell_equations_are_opaque_to_shortcuts_but_allow_layout_edits() {
-    use litchi_ops::Key;
-    let equation = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x</m:t></m:r></m:oMath>"#;
-    let body = format!("<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>A</w:t></w:r>{equation}</w:p>");
-    refused_cell_content(&body, "equation");
-    let edited = cell_with_content(&body)
-        .set(
-            CELL_PATH,
-            props! {
-                Key::wire("valign") => "center", Key::wire("textDirection") => "tbRl",
-                Key::wire("padding.top") => 80
-            },
-        )
-        .unwrap();
-    assert!(main_document_xml(&edited).contains(&body));
 }
 
 #[test]

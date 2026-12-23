@@ -5,6 +5,8 @@
 //! coordinate; missing cells are represented by a small state variant, so a
 //! dense range does not allocate a boxed leaf value for every coordinate.
 
+mod autofit;
+
 use std::borrow::Cow;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
@@ -801,16 +803,25 @@ impl<'f> Node<'f> {
         Ok(info)
     }
 
-    pub(crate) fn dump_omits_layout(&self) -> Result<bool> {
+    pub(crate) fn dump_omissions(&self) -> Result<(bool, bool)> {
         let Item::Sheet(sheet) = &self.item else {
-            return Ok(false);
+            return Ok((false, false));
         };
         if !sheet.handle.is_grid() {
-            return Ok(false);
+            return Ok((false, false));
         }
         let grid = sheet.grid()?;
         let worksheet = grid.leaf.worksheet();
-        Ok(!worksheet.column_infos().is_empty()
+        // Reuse the layout grid. Reading an uncached large part again would
+        // inflate the whole worksheet just to look for a sparkline header.
+        // Only the scalar fallback lacks the worksheet's feature metadata.
+        let sparklines = match &sheet.handle {
+            SheetHandle::Source { sheet, .. } if grid.cached_only() => {
+                sheet.has_sparklines().unwrap_or(false)
+            },
+            _ => worksheet.sparkline_groups().is_some(),
+        };
+        let layout = !worksheet.column_infos().is_empty()
             || worksheet.row_infos().iter().any(|row| {
                 row.height.is_some()
                     || row.hidden
@@ -820,7 +831,8 @@ impl<'f> Node<'f> {
                     || row.show_phonetic
                     || row.extra_ascender
                     || row.extra_descender
-            }))
+            });
+        Ok((sparklines, layout))
     }
 
     pub(super) fn props(&self) -> Result<Format<'_>> {
@@ -1737,13 +1749,7 @@ fn format_value(format: &StyleFormat, key: CellKey) -> Option<Value<'_>> {
         CellKey::NumFmtId => Some(Value::Int(style.xf.num_fmt_id.into())),
         CellKey::FontSize => font.map(|font| points(font.size)),
         CellKey::FontName => font.map(|font| Value::Text(Cow::Owned(font.name.clone()))),
-        CellKey::Fill => {
-            let fill = style.fill.as_ref()?;
-            (fill.pattern_type == 1)
-                .then_some(fill.fg_color)
-                .flatten()
-                .map(argb_color)
-        },
+        CellKey::Fill => style.fill.as_ref()?.fg_color.map(argb_color),
         CellKey::BorderLeft => side_line(border?.left.as_ref()),
         CellKey::BorderLeftColor => side_color(border?.left.as_ref()),
         CellKey::BorderRight => side_line(border?.right.as_ref()),

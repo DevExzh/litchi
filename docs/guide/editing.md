@@ -129,7 +129,8 @@ store `none` as literal text.
 
 ## Find and replace
 
-Find and replace is a `set` whose properties include `find`. Without
+Use `file.replace("/", "draft", "final")` for a literal replacement.
+For additional options, use `set` with a `find` property. Without
 `replace` the other properties format the matched text; with it, the
 replacement.
 
@@ -156,6 +157,17 @@ fn main() -> litchi::Result<()> {
     Ok(())
 }
 ```
+
+Pages searches the body, inline shapes and text boxes, tables, headers and
+footers. Keynote searches titles, bodies, speaker notes and slide tables.
+It also searches shapes and text boxes, including those inside groups.
+Numbers searches text cells, shapes and text boxes on the selected sheets.
+All three skip formula cells and require a replacement. A match spanning
+styles takes the style of its first run.
+
+A match that crosses the edge of a comment or bookmark, touches a smart
+field or falls in a read-only drawing such as a floating Pages text box
+stops the entire edit. The original document stays unchanged.
 
 ## Transactions and patches
 

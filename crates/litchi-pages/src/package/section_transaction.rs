@@ -1022,6 +1022,24 @@ pub(super) fn rewrite_package(
     invalidate_layout: bool,
     budget: &mut TransactionBudget,
 ) -> Result<(Package, RewriteStats), Error> {
+    rewrite_pruning_styles(
+        source,
+        target,
+        rewritten_payload,
+        invalidate_layout,
+        budget,
+        &[],
+    )
+}
+
+pub(super) fn rewrite_pruning_styles(
+    source: &Package,
+    target: Target,
+    rewritten_payload: Vec<u8>,
+    invalidate_layout: bool,
+    budget: &mut TransactionBudget,
+    removed: &[u64],
+) -> Result<(Package, RewriteStats), Error> {
     let path = Path::section(target.position);
     let catalog = &source.state.source;
     let component = catalog
@@ -1095,12 +1113,13 @@ pub(super) fn rewrite_package(
             return Err(Error::Verification { path });
         }
         object
-            .replace_message_preserving_header(
+            .replace_message_pruning_object_references_preserving_header(
                 target.message_index,
                 RawMessage {
                     type_: target.message_type,
                     data: rewritten_payload,
                 },
+                removed,
                 archive_limits,
             )
             .map_err(map_core_error)?;

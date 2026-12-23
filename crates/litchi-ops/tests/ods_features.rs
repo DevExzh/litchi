@@ -4,6 +4,9 @@
 //! set, queried and removed, with the XLSX vocabulary.
 #![cfg(feature = "ods")]
 
+#[path = "ods_features/drawing.rs"]
+mod drawing;
+
 use std::io::Read as _;
 
 use litchi_core::FileFormat;
@@ -940,3 +943,6 @@ fn clear_layout_and_edit_group_boundaries_without_expanding_padding() {
         .must();
     assert_eq!(prop(&cleared, "/Data", "tabColor"), None);
 }
+
+#[path = "ods_features/charts.rs"]
+mod charts;
