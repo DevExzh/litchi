@@ -8,7 +8,7 @@ pub fn write_stretch_rect(xml: &mut String) {
 
 use crate::chart::edit::{
     codec::{element, qname},
-    formatting::Color,
+    formatting::{Color, Fill},
 };
 use crate::{Error, Result};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
@@ -47,6 +47,52 @@ pub fn color_xml(a: &[u8], color: Color, paired: bool) -> String {
     }
 }
 
+fn paint_color(
+    a: &[u8],
+    color: Color,
+    opacity: Option<u32>,
+    strict: bool,
+    paired: bool,
+) -> Result<String> {
+    match opacity {
+        Some(value) => effect_color(a, color, value, strict),
+        None => Ok(color_xml(a, color, paired)),
+    }
+}
+
+impl Fill {
+    /// Render a self-contained DrawingML fill. Opacity is in thousandths of a percent.
+    ///
+    /// # Errors
+    /// Rejects unknown drawing namespaces, invalid gradients and invalid opacity.
+    pub fn drawing_xml(&self, namespace: &str, opacity: Option<u32>) -> Result<String> {
+        use litchi_ooxml_common::xml::{DRAWINGML_NAMESPACE, STRICT_DRAWINGML_NAMESPACE};
+        let strict = namespace.as_bytes() == STRICT_DRAWINGML_NAMESPACE;
+        if (!strict && namespace.as_bytes() != DRAWINGML_NAMESPACE)
+            || (opacity.is_some() && matches!(self, Self::None))
+        {
+            return Err(Error::Invalid("invalid drawing fill".into()));
+        }
+        let mut xml = match self {
+            Self::None => element(b"a", "noFill", "", ""),
+            Self::Solid(c) => element(
+                b"a",
+                "solidFill",
+                "",
+                &paint_color(b"a", *c, opacity, strict, false)?,
+            ),
+            Self::Linear(colors, degrees) => {
+                linear(b"a", colors, &[], *degrees, strict, false, opacity)?
+            },
+        };
+        let at = xml
+            .find(['/', '>'])
+            .ok_or_else(|| Error::Invalid("missing fill tag".into()))?;
+        xml.insert_str(at, &format!(r#" xmlns:a="{namespace}""#));
+        Ok(xml)
+    }
+}
+
 /// Serialize a linear gradient. Empty positions distribute stops uniformly.
 ///
 /// # Errors
@@ -58,6 +104,18 @@ pub fn linear_xml(
     degrees: u16,
     strict: bool,
     paired: bool,
+) -> Result<String> {
+    linear(a, colors, positions, degrees, strict, paired, None)
+}
+
+fn linear(
+    a: &[u8],
+    colors: &[Color],
+    positions: &[u32],
+    degrees: u16,
+    strict: bool,
+    paired: bool,
+    opacity: Option<u32>,
 ) -> Result<String> {
     if !(2..=256).contains(&colors.len())
         || degrees >= 360
@@ -79,7 +137,7 @@ pub fn linear_xml(
             a,
             "gs",
             &format!(r#" pos="{pos}""#),
-            &color_xml(a, *c, paired),
+            &paint_color(a, *c, opacity, strict, paired)?,
         ));
     }
     let mut body = element(a, "gsLst", "", &stops);

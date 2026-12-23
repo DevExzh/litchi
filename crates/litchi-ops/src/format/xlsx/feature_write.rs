@@ -36,7 +36,7 @@ use xlsx::conditional_formatting::{
     Rule, Value as Threshold, ValueKind,
 };
 use xlsx::drawing::edit::{
-    Align, COLUMN_EMU, Change, ElementKind, Fill, Font, Line, Marker, PictureSpec, Placement,
+    Align, COLUMN_EMU, Change, ElementKind, Fill, Font, Line, Marker, PictureFormat, Placement,
     ROW_EMU, ShapeSpec, VerticalAlign,
 };
 use xlsx::workbook::comments::{RunColor, RunFont, TextRun};
@@ -87,6 +87,7 @@ native_feature_commit!(xlsx::page_breaks::edit::Commit);
 mod chart_anchor;
 pub(super) use chart_anchor::{chart_anchor, chart_bounds};
 mod equations;
+mod picture;
 pub(super) mod pivot;
 pub(super) mod sparkline;
 
@@ -1561,108 +1562,6 @@ impl Xlsx {
         Ok(self.features_of(sheet, kind)?.len())
     }
 
-    fn add_picture(
-        &self,
-        parent: &Parent,
-        props: &Props<'_>,
-        limits: &SemanticLimits,
-    ) -> Result<(Commit, Path<'static>)> {
-        let mut src = None;
-        let mut name = None;
-        let mut description = None;
-        let mut title = None;
-        let mut rotation = None;
-        let (mut flip_h, mut flip_v) = (false, false);
-        let mut geometry = Geometry::default();
-        for (key, name_key, arg) in admit(&features::PICTURE_TABLE, Operation::Add, props)? {
-            match key {
-                PictureKey::Src => src = arg.text(),
-                PictureKey::Name => name = arg.text(),
-                PictureKey::Alt => description = arg.text(),
-                PictureKey::Title => title = arg.text(),
-                PictureKey::Rotation => rotation = Some(arg.number(name_key)?),
-                PictureKey::Flip => {
-                    (flip_h, flip_v) = flip_value(name_key, &arg.text().unwrap_or_default())?
-                },
-                PictureKey::FlipH => flip_h = arg.flag(),
-                PictureKey::FlipV => flip_v = arg.flag(),
-                PictureKey::FlipBoth => (flip_h, flip_v) = (arg.flag(), arg.flag()),
-                PictureKey::X => geometry.x = Some(measure(name_key, &arg)?),
-                PictureKey::Y => geometry.y = Some(measure(name_key, &arg)?),
-                PictureKey::Width => geometry.width = Some(measure(name_key, &arg)?),
-                PictureKey::Height => geometry.height = Some(measure(name_key, &arg)?),
-                PictureKey::Anchor => {
-                    let value = arg.text().unwrap_or_default();
-                    if matches!(
-                        value.to_ascii_lowercase().as_str(),
-                        "onecell" | "twocell" | "absolute"
-                    ) {
-                        geometry.mode = Some(value);
-                    } else {
-                        geometry.anchor = Some(value);
-                    }
-                },
-                PictureKey::AnchorMode => geometry.mode = arg.text(),
-                PictureKey::Decorative
-                | PictureKey::Hyperlink
-                | PictureKey::ContentType
-                | PictureKey::FileSize
-                | PictureKey::Pending => {},
-            }
-        }
-        let src = src.ok_or_else(|| {
-            error(Code::MissingProperty, "a picture needs a src").with_property_wire("src")
-        })?;
-        let image = read_source(&src, limits.max_staged_bytes())?;
-        let (content_type, extension) = classify(&image).ok_or_else(|| {
-            error(
-                Code::UnsupportedCapability,
-                "the picture is not a PNG, JPEG, GIF, BMP or TIFF image",
-            )
-            .with_property_wire("src")
-        })?;
-        let placement = if geometry.mode.is_none() && geometry.anchor.is_none() {
-            geometry.mode = Some("twocell".to_owned());
-            geometry.placement(None, [0, 0, 5, 5])?
-        } else {
-            geometry.placement(None, [0, 0, 5, 5])?
-        };
-        let name = match name {
-            Some(name) => name,
-            None => format!(
-                "Picture {}",
-                self.drawing_count(parent.sheet, Kind::Picture)? + 1
-            ),
-        };
-        let spec = PictureSpec {
-            placement,
-            name,
-            description,
-            title,
-            image,
-            content_type: content_type.to_owned(),
-            extension: extension.to_owned(),
-            rotation,
-            flip_h,
-            flip_v,
-        };
-        let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
-        let mut edit = source
-            .edit_drawings_with_options(part_edit_options(&source, limits.max_snapshot_bytes()))?;
-        let index = edit.add_picture(parent.sheet, &spec).map_err(authored)?;
-        let commit = edit.commit()?;
-        let changed = commit.diagnostics().changed();
-        let native_patch_bytes = commit.patch().retained_bytes();
-        let commit = self.publish_with_limit(
-            source,
-            commit.into_package(),
-            changed,
-            native_patch_bytes,
-            limits.max_snapshot_bytes(),
-        )?;
-        Ok((commit, feature_path(parent.sheet, "picture", Some(index))))
-    }
-
     fn add_shape(
         &self,
         parent: &Parent,
@@ -1846,6 +1745,13 @@ impl Xlsx {
         let mut geometry = Geometry::default();
         let (mut flip_h, mut flip_v) = (None, None);
         let picture = feature.kind == Kind::Picture;
+        let remaining = element
+            .hyperlink
+            .as_deref()
+            .filter(|_| picture)
+            .and_then(|link| picture::without_unchanged_link(props, link));
+        let props = remaining.as_ref().unwrap_or(props);
+        let mut format = PictureFormat::default();
         // A new image for the picture.
         let mut image = None;
         let style = if picture {
@@ -1890,7 +1796,7 @@ impl Xlsx {
             );
         }
         let admitted: Vec<(Option<PictureKey>, Option<ShapeKey>, &'static str, Arg)> = if picture {
-            admit(&features::PICTURE_TABLE, Operation::Set, props)?
+            picture::admit(Operation::Set, props)?
                 .into_iter()
                 .map(|(key, name, arg)| (Some(key), None, name, arg))
                 .collect()
@@ -1914,6 +1820,10 @@ impl Xlsx {
                 (Some(PictureKey::FlipV), _) | (_, Some(ShapeKey::FlipV)) => "flipV",
                 (Some(PictureKey::FlipBoth), _) | (_, Some(ShapeKey::FlipBoth)) => "flipBoth",
                 (Some(PictureKey::Src), _) => "src",
+                (Some(key), _) => {
+                    picture::picture_property(&mut format, key, name, &arg)?;
+                    continue;
+                },
                 _ => {
                     return Err(
                         error(Code::UnsupportedProperty, "the property is not settable")
@@ -1971,7 +1881,11 @@ impl Xlsx {
         let mut edit = source
             .edit_drawings_with_options(part_edit_options(&source, limits.max_snapshot_bytes()))?;
         // A `src`-only set leaves the anchor alone: no anchor rewrite.
-        if image.is_none() || change != Change::default() {
+        if format != PictureFormat::default() {
+            edit.format_picture(sheet, feature.index as usize, &format)
+                .map_err(authored)?;
+        }
+        if (image.is_none() && format == PictureFormat::default()) || change != Change::default() {
             edit.set(sheet, kind, feature.index as usize, &change)
                 .map_err(authored)?;
         }

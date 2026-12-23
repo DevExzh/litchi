@@ -649,47 +649,8 @@ impl OpaqueInline {
     }
 }
 
-/// A direct run child whose semantics are not modeled by [`RunContent`].
-#[derive(Debug, Clone)]
-pub struct OpaqueRunContent {
-    source: XmlRef,
-}
-
-impl OpaqueRunContent {
-    pub(super) const fn from_xml_ref(source: XmlRef) -> Self {
-        Self { source }
-    }
-
-    /// Borrow the retained run child exactly as it appeared in source XML.
-    ///
-    /// The bytes are an XML fragment whose namespace declarations are those in
-    /// scope where it appears in the document, which are not repeated on the
-    /// fragment's own root element. Use
-    /// [`self_contained_xml`](Self::self_contained_xml) to parse it on its own.
-    #[must_use]
-    pub fn xml_bytes(&self) -> &[u8] {
-        self.source.bytes()
-    }
-
-    /// The retained run child with every namespace declaration it inherits
-    /// re-declared on its own root element, so that it parses standalone.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the retained range or the document around it
-    /// cannot be read, or when a bound on the namespace scan is reached.
-    pub fn self_contained_xml(&self) -> Result<Cow<'_, [u8]>> {
-        self.source.self_contained_bytes()
-    }
-    /// The legacy VML picture this child is, when it is a `w:pict`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the child's XML is malformed.
-    pub fn legacy_picture(&self) -> Result<Option<crate::object::LegacyPicture>> {
-        crate::object::parse_legacy_picture(self.xml_bytes())
-    }
-}
+mod opaque_run;
+pub use opaque_run::OpaqueRunContent;
 
 impl Paragraph {
     /// Create a new Paragraph from XML bytes (owned).

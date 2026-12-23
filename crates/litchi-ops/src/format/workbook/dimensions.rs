@@ -1,4 +1,4 @@
-//! Excel row and column setters. Both formats read `outlineLevel` and accept
+//! Excel row and column setters. All formats read `outlineLevel` and accept
 //! `outline`, `outlineLevel` and `group` for the same field.
 
 use super::spec::{COLUMN_PROPS, ROW_PROPS};
