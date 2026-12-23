@@ -31,6 +31,30 @@ fn slide(op: &BatchOp<'_>) -> Option<usize> {
 }
 
 impl Pptx {
+    /// Decline an invalid first item before buffering the rest of a group.
+    /// The ordinary command supplies its precise refusal or warning.
+    pub(crate) fn starts_shape_group(&self, item: &BatchItem<'_>, limits: &SemanticLimits) -> bool {
+        match BatchOp::try_from(item) {
+            Ok(BatchOp::Add { node, .. }) => Addition::parse(&node, limits).is_ok(),
+            Ok(BatchOp::Remove { target }) => {
+                let Some((slide, DirectKind::Shape, ordinal, None)) =
+                    target.path().and_then(|p| direct_path(p.path()))
+                else {
+                    return false;
+                };
+                if self.0.revision.is_none()
+                    && let crate::format::pptx::PptxOwner::Source(owner) = &self.0.owner
+                {
+                    return owner.slide(slide).is_some_and(|s| {
+                        s.may_have_shape(Position::new(ordinal)).unwrap_or(false)
+                    });
+                }
+                true
+            },
+            _ => false,
+        }
+    }
+
     pub(crate) fn direct_shapes(
         &self,
         items: &[BatchItem<'_>],

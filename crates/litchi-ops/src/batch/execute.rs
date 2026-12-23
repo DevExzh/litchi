@@ -397,6 +397,7 @@ impl File {
                     && items
                         .peek()
                         .is_some_and(|(_, next)| pptx::candidate(next, verb))
+                    && edit.starts_pptx_shapes(&item)
                 {
                     let mut group = vec![item];
                     while let Some((_, next)) = items.next_if(|(n, next)| {

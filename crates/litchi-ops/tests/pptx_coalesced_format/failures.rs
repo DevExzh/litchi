@@ -216,3 +216,45 @@ fn a_shorter_replacement_does_not_mask_an_earlier_snapshot_limit() {
     assert_eq!(failure.code(), Code::LimitExceeded);
     assert_eq!(failure.item(), expected.item());
 }
+
+#[test]
+fn early_refusals_do_not_collect_the_rest_of_the_stream() {
+    use std::cell::Cell;
+    let file = open(&deck(), false);
+    let mut invalid_add = BatchItem::new("add");
+    invalid_add.parent = Some("/slide[2]".into());
+    invalid_add.kind = Some("shape".into());
+    invalid_add.props = Some(
+        Props::new()
+            .with(Key::wire("width"), "0pt")
+            .with(Key::wire("height"), "1pt"),
+    );
+    for command in [invalid_add, remove("/slide[2]/shape[5]")] {
+        let seen = Cell::new(0);
+        let commands = std::iter::repeat_n(command, 4000).inspect(|_| seen.set(seen.get() + 1));
+        let error = file.batch(commands, BatchMode::Atomic).unwrap_err();
+        assert_eq!(error.item(), Some(0));
+        // The iterator peeks at the next verb to recognize a group.
+        assert!(
+            seen.get() <= 2,
+            "consumed {} commands for {error}",
+            seen.get()
+        );
+    }
+    let seen = Cell::new(0);
+    let commands = std::iter::once(remove("/slide[1]"))
+        .chain((1..=4000).map(|n| {
+            item(
+                format!("/slide[1]/shape[{n}]"),
+                Props::new().with(Key::wire("fill"), "#112233"),
+            )
+        }))
+        .inspect(|_| seen.set(seen.get() + 1));
+    let error = file.batch(commands, BatchMode::Atomic).unwrap_err();
+    assert_eq!(error.item(), Some(1));
+    assert!(
+        seen.get() <= 3,
+        "consumed {} commands for {error}",
+        seen.get()
+    );
+}

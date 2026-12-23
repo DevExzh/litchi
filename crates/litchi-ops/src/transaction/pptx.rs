@@ -3,6 +3,10 @@ use super::{Edit, File, Path, Result, SemanticLimits, wrap_pptx};
 use crate::batch::BatchItem;
 
 impl Edit {
+    pub(crate) fn starts_pptx_shapes(&self, item: &BatchItem<'_>) -> bool {
+        matches!(&self.current, File::Pptx(base) if base.starts_shape_group(item, &self.limits))
+    }
+
     pub(crate) fn pptx_shapes(
         &mut self,
         ops: &[BatchItem<'_>],
