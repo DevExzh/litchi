@@ -187,3 +187,81 @@ fn unequal_to(bytes: &[u8]) -> Arc<Vec<u8>> {
     different.push(0);
     Arc::new(different)
 }
+
+impl SourceBackedPackage {
+    /// Transfer source archive provenance into an already materialized graph.
+    ///
+    /// The source bytes supplied by the conversion are shared with the owning
+    /// package. The source manifest and relationship members are captured
+    /// before the archive is attached, so a later eager edit can use targeted
+    /// preservation for every untouched member. The OPC catalog is reused;
+    /// only the bounded physical ZIP member scan needed by the publication
+    /// provenance is performed. The preserving conversion supplies a bounded
+    /// source copy for positional inputs; ordinary materialization supplies a
+    /// source allocation only when one already exists in memory.
+    pub(crate) fn attach_owned_source_preservation(
+        &self,
+        package: &mut OpcPackage,
+        exact: bool,
+        source: Arc<Vec<u8>>,
+        removed: &[PackURI],
+        mut accounting: Option<&mut OpcOperationAccounting>,
+    ) -> Result<()> {
+        let content_types = self
+            .content_types_data_with_limit_and_accounting(
+                self.limits.max_content_types_bytes(),
+                accounting.as_deref_mut(),
+            )?
+            .into_arc()?;
+
+        let package_uri = PackURI::new(PACKAGE_URI).map_err(OpcError::InvalidPackUri)?;
+        let package_relationships = package.rels().clone();
+        let source_package_rels_match =
+            package_relationships.semantically_eq(&self.catalog.package_relationships);
+        if source_package_rels_match
+            && let Some(data) = self.relationships_data_for_with_limit_and_accounting(
+                &package_uri,
+                self.limits.max_relationship_xml_bytes(),
+                accounting.as_deref_mut(),
+            )?
+        {
+            package.retain_relationships_xml(
+                package_uri.clone(),
+                data.into_arc()?,
+                &package_relationships,
+            )?;
+        }
+
+        for source_part in &self.catalog.parts {
+            // Metadata only: a deferred payload stays in the archive.
+            let Some(current) = package.part_metadata(&source_part.partname) else {
+                continue;
+            };
+            if !current.rels().semantically_eq(&source_part.relationships) {
+                continue;
+            }
+            if let Some(data) = self.relationships_data_for_with_limit_and_accounting(
+                &source_part.partname,
+                self.limits.max_relationship_xml_bytes(),
+                accounting.as_deref_mut(),
+            )? {
+                let relationships = current.rels().clone();
+                package.retain_relationships_xml(
+                    source_part.partname.clone(),
+                    data.into_arc()?,
+                    &relationships,
+                )?;
+            }
+        }
+
+        package.attach_owned_source_preservation(
+            source,
+            Some(content_types),
+            Some(Arc::clone(&self.catalog.content_types)),
+            self.limits,
+            exact,
+            removed,
+        )?;
+        Ok(())
+    }
+}
