@@ -572,6 +572,7 @@ enum PropValues<'a> {
         &'a Odp,
         std::cell::OnceCell<Option<litchi_odp::scene::parts::GraphicProperties<'a>>>,
     ),
+    Picture(&'a Object, &'a Odp, super::picture::Properties<'a>),
     /// A paragraph or run with the character properties its style chain
     /// resolves to.
     Paragraph(
@@ -636,6 +637,9 @@ impl<'a> Props<'a> {
                     kind: *kind,
                     file: node.file,
                 }),
+            Item::Object(_, Kind::Picture) => node.object().map_or(PropValues::None, |object| {
+                PropValues::Picture(object, node.file, Default::default())
+            }),
             Item::Object(..) => node.object().map_or(PropValues::None, |object| {
                 let story = node.own_story().and_then(|story| scene.story(&story));
                 PropValues::Object(object, story, node.file, std::cell::OnceCell::new())
@@ -806,20 +810,21 @@ impl<'a> Props<'a> {
                 "notes" => owned(page.notes()?.text()),
                 _ => super::slide::read(file, page, settings, index),
             },
+            PropValues::Picture(object, file, props) => {
+                if index >= super::spec::FRAME_PROPS.len() {
+                    props.get(file, object, key, index)
+                } else {
+                    object_value(object, key)
+                }
+            },
             PropValues::Object(object, _, file, _) if key == "link" => {
                 owned(super::picture::link(file, object))
             },
             PropValues::Object(object, _, file, graphic)
                 if matches!(self.kind, Kind::Shape | Kind::Placeholder)
-                    && index >= super::spec::SHAPE_BASE.len()
-                    || self.kind == Kind::Picture
-                        && (key == "opacity" || index >= super::registry::CROP_START) =>
+                    && index >= super::spec::SHAPE_BASE.len() =>
             {
-                let attr = if self.kind == Kind::Picture {
-                    litchi_odf_common::drawing::GraphicAttribute::ImageOpacity
-                } else {
-                    super::graphic::SHAPE[index - super::spec::SHAPE_BASE.len()].0
-                };
+                let attr = super::graphic::SHAPE[index - super::spec::SHAPE_BASE.len()].0;
                 if attr == litchi_odf_common::drawing::GraphicAttribute::WritingMode {
                     let vertical = file.scene().ok()?.vertical_text(
                         file.content_xml().ok()?,
@@ -837,12 +842,6 @@ impl<'a> Props<'a> {
                         object,
                     )
                 });
-                if self.kind == Kind::Picture && index >= super::registry::CROP_START {
-                    let raw = style
-                        .as_ref()?
-                        .get(litchi_odf_common::drawing::GraphicAttribute::Clip)?;
-                    return super::crop::read(&raw, index - super::registry::CROP_START);
-                }
                 super::graphic::read(style.as_ref()?, attr)
             },
             PropValues::Object(object, _, file, _)

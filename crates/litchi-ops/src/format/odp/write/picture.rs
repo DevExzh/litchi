@@ -13,7 +13,7 @@ use litchi_odf_common::{
 use litchi_odp::scene::{Change, PictureSource};
 
 fn invalid(message: &'static str) -> Error {
-    Error::new(Code::InvalidValue, message).with_property_wire("src")
+    Error::new(Code::InvalidValue, message)
 }
 
 fn read(src: &str, maximum: usize) -> Result<Vec<u8>> {
@@ -42,6 +42,23 @@ fn read(src: &str, maximum: usize) -> Result<Vec<u8>> {
     } else {
         crate::format::picture_bytes(src, maximum, check)
     }
+}
+
+fn payload(src: &str, maximum: usize) -> Result<(Vec<u8>, Format)> {
+    let bytes = read(src, maximum)?;
+    let format =
+        validate_payload(&bytes).map_err(|_| invalid("expected a PNG, JPEG or GIF picture"))?;
+    let end: &[u8] = match format {
+        Format::Png => b"\0\0\0\0IEND\xaeB`\x82",
+        Format::Gif => b";",
+        Format::Jpeg => b"\xff\xd9",
+    };
+    if !bytes.ends_with(end) {
+        return Err(invalid("truncated picture"));
+    }
+    litchi_imgconv::validate_bitmap(&bytes, Default::default())
+        .map_err(|_| invalid("invalid or incomplete picture"))?;
+    Ok((bytes, format))
 }
 
 // Compare payloads only for matching manifest types and uncompressed sizes.
@@ -99,19 +116,14 @@ pub(super) fn add(
     {
         return Err(super::admission::style_refusal().with_property_wire(key.as_str()));
     }
-    let bytes = read(&src, limits.max_staged_bytes())?;
-    let format =
-        validate_payload(&bytes).map_err(|_| invalid("expected a PNG, JPEG or GIF picture"))?;
-    let end: &[u8] = match format {
-        Format::Png => b"\0\0\0\0IEND\xaeB`\x82",
-        Format::Gif => b";",
-        Format::Jpeg => b"\xff\xd9",
-    };
-    if !bytes.ends_with(end) {
-        return Err(invalid("truncated picture"));
-    }
-    litchi_imgconv::validate_bitmap(&bytes, Default::default())
-        .map_err(|_| invalid("invalid or incomplete picture"))?;
+    let (bytes, format) = payload(&src, limits.max_staged_bytes()).map_err(|error| {
+        let key = node
+            .props()
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("src"))
+            .map_or("src", |(key, _)| key.as_str());
+        error.with_property_wire(key)
+    })?;
     let package = file.package()?;
     check_snapshot(package, limits)?;
     let mut edit = package.edit().map_err(leaf_error)?;
