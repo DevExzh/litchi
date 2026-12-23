@@ -72,7 +72,9 @@ fn refusal(code: Code, message: &'static str) -> Error {
 /// A leaf staging refusal: the caller's request, not the file, is at fault.
 pub(crate) fn staging_error(error: litchi_odf_common::Error) -> Error {
     match error {
-        litchi_odf_common::Error::Refused(ref r) if r.operation() == "odf.style" => odf_error(error),
+        litchi_odf_common::Error::Refused(ref r) if r.operation() == "odf.style" => {
+            odf_error(error)
+        },
         litchi_odf_common::Error::Core(error) => {
             core_error(error).caused_by_argument(Code::InvalidValue)
         },
