@@ -120,13 +120,7 @@ pub(super) fn admit(
                     // A whole-story shortcut decides which runs to update
                     // from the current paragraph and run styles.
                     values.reads_style |= kind != Kind::Run;
-                    if current.is_none() {
-                        current = Some(super::super::node::Props::new(node)?);
-                    }
-                    let equal = current
-                        .as_ref()
-                        .and_then(|p| p.get(index))
-                        .is_some_and(|v| Some(v.as_scalar()) == value);
+                    let equal = agrees(&mut current, node, index, value)?;
                     same_style &= equal;
                     // Preserve an existing RFC language tag verbatim, including
                     // variants outside the language/script/country writer.
@@ -226,10 +220,7 @@ pub(super) fn admit(
                                 || key == litchi_odf_common::drawing::GraphicAttribute::ImageOpacity
                             {
                                 values.reads_style = true;
-                                if super::super::node::Props::new(node)?
-                                    .get(index)
-                                    .is_some_and(|v| Some(v.as_scalar()) == value)
-                                {
+                                if agrees(&mut current, node, index, value)? {
                                     values.graphic.truncate(before);
                                 } else if !writable {
                                     return Err(style_refusal());
@@ -272,9 +263,7 @@ pub(super) fn admit(
                                 page,
                                 &values.page,
                             )
-                            && !super::super::node::Props::new(node)?
-                                .get(index)
-                                .is_some_and(|v| Some(v.as_scalar()) == value)
+                            && !agrees(&mut current, node, index, value)?
                         {
                             return Err(style_refusal());
                         }
@@ -409,4 +398,21 @@ fn style_refusal() -> Error {
         Code::UnsupportedProperty,
         "the target style has missing or alternate namespace prefixes",
     )
+}
+
+/// Compare against the same original node for every key in one assignment.
+#[inline(never)]
+fn agrees<'a>(
+    current: &mut Option<super::super::node::Props<'a>>,
+    node: &'a Node<'_>,
+    index: usize,
+    value: Option<Scalar<'_>>,
+) -> Result<bool> {
+    if current.is_none() {
+        *current = Some(super::super::node::Props::new(node)?);
+    }
+    Ok(current
+        .as_ref()
+        .and_then(|p| p.get(index))
+        .is_some_and(|v| Some(v.as_scalar()) == value))
 }

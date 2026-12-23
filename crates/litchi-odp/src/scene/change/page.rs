@@ -242,7 +242,7 @@ impl<'a> Pages<'a> {
         planner: &mut Planner<'_>,
         styles: &AutomaticStyles,
         definitions: &mut String,
-        mut taken: Vec<usize>,
+        used: Vec<usize>,
         owners: &mut HashMap<&str, GraphicEdit<'_>>,
     ) -> Result<()> {
         if self.edits.is_empty() {
@@ -250,15 +250,23 @@ impl<'a> Pages<'a> {
         }
         let style = planner.prefix(planner.scene.prefixes.style.as_ref(), "style")?;
         let draw = planner.prefix(planner.scene.prefixes.draw.as_ref(), "drawing")?;
-        // Reserve identifiers once, even for a batch of distinct slide colours.
-        taken.extend(
+        // At most one reservation per style, prior reference or new
+        // page. Larger suffixes cannot be reached by this batch.
+        let count = styles.as_slice().len();
+        let mut reserved = vec![false; count + used.len() + self.edits.len()];
+        for number in used.into_iter().chain(
             styles
                 .as_slice()
                 .iter()
-                .filter_map(|s| s.name().strip_prefix('G')?.parse::<usize>().ok()),
-        );
-        taken.sort_unstable();
-        let mut next = styles.as_slice().len() + 1;
+                .filter_map(|s| s.name().strip_prefix('G')?.parse().ok()),
+        ) {
+            if number > count
+                && let Some(slot) = reserved.get_mut(number - count - 1)
+            {
+                *slot = true;
+            }
+        }
+        let mut next = 0;
         for (page, base, changes) in self.edits {
             if let Some(base) = base
                 && let Some(owner) = owners.get_mut(base.name())
@@ -269,11 +277,11 @@ impl<'a> Pages<'a> {
                 }
                 owner.references = owner.references.saturating_sub(1);
             }
-            while taken.binary_search(&next).is_ok() {
+            while reserved[next] {
                 next += 1;
             }
-            let name = format!("G{next}");
             next += 1;
+            let name = format!("G{}", count + next);
             definitions.push_str(&planner.derive_style(
                 base,
                 FAMILY,

@@ -46,7 +46,7 @@ impl StyleTags {
                             URIS.iter().zip(names).any(|(uri, name)| {
                                 (value == uri.as_bytes()) != (key == name.as_bytes())
                             })
-                        }) && memchr::memmem::find(reader.get_ref(), b"xmlns:").is_none()
+                        }) && !xml[xml.len() - reader.get_ref().len()..].contains("xmlns:")
                         {
                             break;
                         }
