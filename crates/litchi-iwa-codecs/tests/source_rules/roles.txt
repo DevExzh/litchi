@@ -25,6 +25,7 @@ src/text/comment_storage.rs wire
 src/text/comment_storage/leaf.rs leaf buffa_comment_storage_generated
 src/text/comment_storage/lifecycle.rs raw
 src/text/comment_storage/lifecycle/lifecycle_tests.rs test
+src/text/comment_storage/lifecycle/remap.rs raw
 src/text/comment_storage/read.rs lazy buffa_comment_storage_generated
 src/text/comment_storage/replies.rs wire
 src/text/comment_storage/rewrite.rs raw
