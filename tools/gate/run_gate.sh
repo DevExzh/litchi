@@ -126,7 +126,7 @@ row goldens "bash $S/check_goldens.sh"
 row golden-clean 'test -z "$(git status --short | grep -v "^[AMDR] ")"'
 row native-resave-check "cd tools/native-resave && cargo check --locked --all-targets"
 row api-glossary 'RUSTC_BOOTSTRAP=1 python3 tools/check_api_glossary.py --target-dir "$CARGO_TARGET_DIR"'
-row iwork-leaf-api "python3 -m unittest tools.test_check_iwork_leaf_public_api"
+row iwork-leaf-api "python3 tools/check_iwork_leaf_public_api.py"
 row tooling-unit "python3 -m unittest $TOOL_MODULES && python3 tools/check_docs_policy.py"
 row crate-boundaries "python3 tools/check_crate_boundaries.py"
 row non-iwork-gate "python3 tools/non_iwork_gate.py verify"

@@ -184,11 +184,13 @@ pub(crate) const SHEET_WRITE_PROPS: &[PropSpec] = &SHEET_WRITE_TABLE.readable();
 /// same blank-cell meaning) and `formula` text, compiled by the leaf for
 /// references within the sheet and stored for recalculation on open.
 ///
-/// Formatting: font flags, size, name and RGB color; a solid RGB `fill`
-/// (null removes the fill); the four outer border sides with RGB colors
-/// (`border.all` sets all four); the number-format code; and the alignment
-/// fields. Each change is a partial edit of the cell's current format, so
-/// unnamed attributes keep their exact records.
+/// Formatting includes font attributes, protection, borders, number formats
+/// and alignment. `border.all` sets the four outer sides.
+///
+/// On a patterned cell, `fill` reads and sets the foreground color.
+/// `fill=null` resets that color to automatic and keeps the pattern and
+/// background. Repeating the current `fillPattern` keeps both colors unless
+/// replacements are supplied. Use `fillPattern=none` to remove the pattern.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CellSetter {
     Value,
@@ -220,6 +222,15 @@ pub(crate) enum CellSetter {
     Indent,
     ShrinkToFit,
     ReadingOrder,
+    Superscript,
+    Subscript,
+    Locked,
+    FillPattern,
+    FillBg,
+    Diagonal,
+    DiagonalColor,
+    DiagonalUp,
+    DiagonalDown,
 }
 
 /// XLSB underline values: the binary font record keeps a single underline.
@@ -295,7 +306,7 @@ const fn write_only_entry(
     }
 }
 
-pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 29, 25> = Table::new(
+pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 38, 29> = Table::new(
     [
         write_only_entry("value", ValueType::Scalar, CellSetter::Value, true),
         constrained(
@@ -429,6 +440,50 @@ pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 29, 25> = Table::new(
             CellSetter::ReadingOrder,
             false,
         ),
+        set(
+            "superscript",
+            ValueType::Bool,
+            CellSetter::Superscript,
+            true,
+        ),
+        set("subscript", ValueType::Bool, CellSetter::Subscript, true),
+        set(
+            "protection.locked",
+            ValueType::Bool,
+            CellSetter::Locked,
+            true,
+        ),
+        set(
+            "fillPattern",
+            ValueType::Token(&workbook::FILL_PATTERN),
+            CellSetter::FillPattern,
+            true,
+        ),
+        set("fillBg", COLOR, CellSetter::FillBg, true),
+        set(
+            "border.diagonal",
+            ValueType::Token(&XLSB_BORDER_LINE),
+            CellSetter::Diagonal,
+            true,
+        ),
+        set(
+            "border.diagonal.color",
+            COLOR,
+            CellSetter::DiagonalColor,
+            true,
+        ),
+        set(
+            "border.diagonalUp",
+            ValueType::Bool,
+            CellSetter::DiagonalUp,
+            true,
+        ),
+        set(
+            "border.diagonalDown",
+            ValueType::Bool,
+            CellSetter::DiagonalDown,
+            true,
+        ),
     ],
     [
         // `text` names `value`, as in the XLSX cell registry.
@@ -532,6 +587,22 @@ pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 29, 25> = Table::new(
             name: "readingorder",
             entry: 28,
         },
+        Alias {
+            name: "font.superscript",
+            entry: 29,
+        },
+        Alias {
+            name: "font.subscript",
+            entry: 30,
+        },
+        Alias {
+            name: "locked",
+            entry: 31,
+        },
+        Alias {
+            name: "border.diagonal.style",
+            entry: 34,
+        },
     ],
 );
 
@@ -576,7 +647,10 @@ const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + WRITE_ONLY_COU
     let mut index = 0;
     while index < CELL_PROPS.len() {
         let mut prop = CELL_PROPS[index];
-        if same_name(prop.name, "link") || same_name(prop.name, "tooltip") {
+        if same_name(prop.name, "link")
+            || same_name(prop.name, "tooltip")
+            || same_name(prop.name, "display")
+        {
             prop.access.set = true;
             prop.access.add = true;
             prop.admission.clear = true;

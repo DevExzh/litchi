@@ -13,6 +13,15 @@ use crate::package::error::{Error, Result};
 use crate::sheet::{FeatureSet, Features, Kind};
 
 impl SourceBackedWorksheet {
+    /// Extended properties of a rich-text run's font.
+    ///
+    /// # Errors
+    ///
+    /// Returns source or stylesheet errors while resolving the font.
+    pub fn run_font_details(&self, id: u16) -> Result<Option<crate::styles::FontDetails>> {
+        Ok(self.inner.styles_with_details()?.1.font(usize::from(id)))
+    }
+
     /// Render a sparkline's data reference against the source workbook's name and sheet tables.
     pub fn sparkline_source(&self, formula: &crate::sparkline::Formula) -> Result<String> {
         self.fenced(|| {

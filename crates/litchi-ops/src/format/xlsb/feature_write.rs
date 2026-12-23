@@ -307,103 +307,10 @@ feature_commit!(
     PageBreaks
 );
 
-impl Xlsb {
-    pub(super) fn try_set_cell_link(
-        &self,
-        target: &TargetArg<'_>,
-        props: &Props<'_>,
-        limits: &SemanticLimits,
-    ) -> Result<Option<Commit>> {
-        if !props
-            .iter()
-            .any(|(k, _)| cell_link_key(k.as_str()).is_some())
-        {
-            return Ok(None);
-        }
-        let Some(path) = target.path() else {
-            return Ok(None);
-        };
-        let Some(last) = path.path().steps().last() else {
-            return Ok(None);
-        };
-        if litchi_sheet::Cell::from_a1(last.name()).is_err() {
-            return Ok(None);
-        }
-        let node = crate::path::resolve::get(&Nav::new(self), path)?;
-        let Some((col, row)) = node.cell() else {
-            return Ok(None);
-        };
-        let sheet = node.sheet_position();
-        let mut rest = Props::new();
-        let mut target_value = None;
-        let mut tooltip = None;
-        for (key, v) in props.iter() {
-            let Some(kind) = cell_link_key(key.as_str()) else {
-                rest.push(key.reborrow(), v.reborrow());
-                continue;
-            };
-            let value = match v {
-                crate::props::PropValue::Null => None,
-                v => Some(
-                    v.as_text()
-                        .ok_or_else(|| invalid(kind, "expected text or null"))?
-                        .to_owned(),
-                ),
-            };
-            let slot = if kind == "link" {
-                &mut target_value
-            } else {
-                &mut tooltip
-            };
-            if slot.replace(value).is_some() {
-                return Err(invalid(kind, "duplicate hyperlink property"));
-            }
-        }
-        let (middle, prior) = self.apply_other_properties(target, &rest, limits)?;
-        let base = middle.editor_for_write()?;
-        let mut edit = base.edit_hyperlinks_with_options(feature_edit_options!(
-            hyperlinks,
-            limits.max_snapshot_bytes()
-        ))?;
-        let links = edit.hyperlinks(sheet)?;
-        let current = links.iter().enumerate().find(|(_, l)| {
-            l.row_first <= row && row <= l.row_last && l.col_first <= col && col <= l.col_last
-        });
-        let clear = target_value.as_ref().is_some_and(|value| {
-            value
-                .as_ref()
-                .is_none_or(|s| s.is_empty() || s.eq_ignore_ascii_case("none"))
-        });
-        if clear {
-            if let Some((i, _)) = current {
-                edit.remove(sheet, i)?;
-            }
-        } else {
-            let mut link = current.map(|(_, l)| l.clone()).unwrap_or_else(|| {
-                xlsb::hyperlinks::Hyperlink::new(row, row, col, col, String::new())
-            });
-            if let Some(Some(target)) = target_value {
-                (link.location, link.target) = link_target("link", &target)?;
-            }
-            if let Some(tooltip) = tooltip {
-                link.tooltip = tooltip;
-            }
-            if link.location.is_none() && link.target.is_none() {
-                return Err(invalid("tooltip", "a tooltip requires a hyperlink target"));
-            }
-            match current {
-                Some((i, _)) => {
-                    edit.set(sheet, i, link).map_err(authored)?;
-                },
-                None => {
-                    edit.add(sheet, link).map_err(authored)?;
-                },
-            }
-        }
-        let last = middle.publish(edit.commit()?, 1, limits.max_snapshot_bytes())?;
-        self.combine(prior, last, limits).map(Some)
-    }
+mod cell_link;
+pub(super) use cell_link::cell_link_key;
 
+impl Xlsb {
     fn apply_other_properties(
         &self,
         target: &TargetArg<'_>,
@@ -3837,17 +3744,4 @@ pub(super) fn feature_kind(name: &str, props: &Props<'_>) -> Option<(Kind, Optio
     };
     let kind = <Kind as crate::path::navigate::ElementKind>::from_name(canonical)?;
     features::is_feature(kind).then_some((kind, None))
-}
-
-pub(super) fn cell_link_key(key: &str) -> Option<&'static str> {
-    if ["link", "url"].iter().any(|v| key.eq_ignore_ascii_case(v)) {
-        Some("link")
-    } else if ["tooltip", "screentip"]
-        .iter()
-        .any(|v| key.eq_ignore_ascii_case(v))
-    {
-        Some("tooltip")
-    } else {
-        None
-    }
 }

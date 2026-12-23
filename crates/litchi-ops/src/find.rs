@@ -406,6 +406,12 @@ pub(crate) fn set(
             crate::format::ppt::write::find::find_replace(handle, &target, &spec, &limits)
                 .map(|(commit, _)| crate::File::Ppt(commit.after))
         },
+        #[cfg(iwork_adapter)]
+        crate::File::Pages(handle)
+        | crate::File::Keynote(handle)
+        | crate::File::Numbers(handle) => handle
+            .find_replace(&target, &spec, &limits)
+            .map(|(commit, _)| commit.after.into_file()),
         _ => Err(unsupported(file)),
     }
 }

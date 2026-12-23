@@ -2095,6 +2095,9 @@ fn missing_drawable_fails_even_if_no_table_info_survives() -> TestResult {
     Ok(())
 }
 
+#[path = "slide_table_appearance/replacements.rs"]
+mod replacements;
+
 fn nested_table_fixture() -> TestResult<Vec<u8>> {
     let slide_member = "Index/Slide-2652150.iwa";
     let slide = 2_652_150;

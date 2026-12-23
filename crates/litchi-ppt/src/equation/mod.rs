@@ -261,3 +261,11 @@ impl Presentation {
         })
     }
 }
+
+/// Count frames referencing one external object, including inside groups.
+pub(crate) fn object_references(drawing: &[u8], id: u32) -> crate::package::Result<usize> {
+    Ok(read::object_shapes(drawing)?
+        .iter()
+        .filter(|shape| shape.object_id == id)
+        .count())
+}

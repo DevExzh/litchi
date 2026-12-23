@@ -12,6 +12,7 @@ use crate::paths::Path;
 /// Registers the result classes.
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ItemResult>()?;
+    m.add_class::<ItemWarning>()?;
     m.add_class::<PartInfo>()?;
     m.add_class::<AddedPart>()?;
     m.add_class::<RawSetResult>()?;
@@ -23,6 +24,36 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RefreshField>()?;
     m.add_class::<RefreshSummary>()?;
     Ok(())
+}
+
+/// A warning attached to a command result.
+#[pyclass(frozen, eq, get_all, module = "litchi_py")]
+#[derive(Clone, Debug, PartialEq)]
+pub struct ItemWarning {
+    code: Code,
+    message: String,
+    property: Option<String>,
+    suggestion: Option<String>,
+    item: Option<usize>,
+}
+
+impl From<&litchi::Error> for ItemWarning {
+    fn from(warning: &litchi::Error) -> Self {
+        Self {
+            code: Code(warning.code()),
+            message: warning.message().into(),
+            property: warning.property_wire().map(str::to_owned),
+            suggestion: warning.suggestion().map(str::to_owned),
+            item: warning.item(),
+        }
+    }
+}
+
+#[pymethods]
+impl ItemWarning {
+    fn __str__(&self) -> &str {
+        &self.message
+    }
 }
 
 /// One batch item's result in ``Commit.results``: OfficeCLI's
@@ -45,6 +76,8 @@ pub struct ItemResult {
     path: Option<Path>,
     /// A successful set with ``find``: the number of matches.
     matched: Option<usize>,
+    /// Warnings in command order, including skipped properties and stale previews.
+    warnings: Vec<ItemWarning>,
     /// A failed item: the error code.
     code: Option<Code>,
     /// A failed item: the error message.
@@ -76,6 +109,7 @@ impl ItemResult {
             changed: None,
             path: None,
             matched: None,
+            warnings: Vec::new(),
             code: None,
             error: None,
             suggestion: None,
@@ -83,6 +117,7 @@ impl ItemResult {
         match result {
             litchi::ItemResult::Applied(applied) => {
                 out.success = true;
+                out.warnings = applied.warnings.iter().map(ItemWarning::from).collect();
                 out.changed = Some(applied.changed);
                 out.path = applied
                     .path
@@ -92,6 +127,7 @@ impl ItemResult {
                 out.matched = applied.matched();
             },
             litchi::ItemResult::Failed(error) => {
+                out.warnings = error.warnings().iter().map(ItemWarning::from).collect();
                 let failure = Failure::read(error);
                 out.code = Some(Code(failure.code()));
                 out.error = Some(failure.message().to_owned());

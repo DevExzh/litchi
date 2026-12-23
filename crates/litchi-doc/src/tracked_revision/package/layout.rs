@@ -127,7 +127,8 @@ impl RevisionEditor {
         Ok((first, last))
     }
 
-    /// The row mark must be a single cell delimiter with both table flags.
+    /// A single cell delimiter. For a huge PAPX the caller checks the two
+    /// table flags in the referenced list before editing it.
     pub(crate) fn row_mark_properties(&self, mark: u32) -> Result<Option<&[u8]>> {
         if mark >= self.main_ccp {
             return Ok(None);
@@ -135,11 +136,20 @@ impl RevisionEditor {
         let (first, last) = self.character_interval(mark)?;
         let bytes = self.word.get(first as usize..last as usize);
         Ok(super::containing_papx(&self.papx, first)
-            .filter(|r| r.in_table() && r.row_end() && matches!(bytes, Some([7] | [7, 0])))
+            .filter(|r| {
+                matches!(bytes, Some([7] | [7, 0]))
+                    && ((r.in_table() && r.row_end())
+                        || r.grpprl.get(2..4)
+                            == Some(&crate::sprm_operations::SPRM_P_HUGE_PAPX.to_le_bytes()))
+            })
             .map(|r| r.grpprl.as_slice()))
     }
 
-    pub(crate) fn replace_row_layouts(&mut self, rows: &[(u32, Vec<u8>)]) -> Result<bool> {
+    pub(crate) fn replace_row_layouts(
+        &mut self,
+        rows: &[(u32, Vec<u8>)],
+        appended: &[u8],
+    ) -> Result<bool> {
         self.check_layout_bounds()?;
         let Some(&(first, _)) = rows.first() else {
             return Ok(true);
@@ -157,7 +167,7 @@ impl RevisionEditor {
             }
             changes.push((*mark, begin, limit, after.as_slice()));
         }
-        self.write_layouts(&changes)
+        self.write_layouts(&changes, appended)
     }
 
     /// Append only the pages intersecting the selected paragraph and a
@@ -177,7 +187,7 @@ impl RevisionEditor {
         if before == after {
             return Ok(true);
         }
-        self.write_layouts(&[(start, begin, limit, after)])
+        self.write_layouts(&[(start, begin, limit, after)], &[])
     }
 
     fn check_layout_bounds(&self) -> Result<()> {
@@ -194,7 +204,11 @@ impl RevisionEditor {
 
     /// Build one set of physical boundaries, then repack each affected
     /// page once, including when several row marks share the page.
-    fn write_layouts(&mut self, changes: &[(u32, u32, u32, &[u8])]) -> Result<bool> {
+    fn write_layouts(
+        &mut self,
+        changes: &[(u32, u32, u32, &[u8])],
+        appended: &[u8],
+    ) -> Result<bool> {
         let (bounds, pages) = parse_bte(&self.word, &self.table, PLCFBTE_PAPX)?;
         let (offset, size) = fib_pair(&self.word, PLCFBTE_PAPX)?;
         let plc = slice(&self.table, offset, size, "PlcfBtePapx")?;
@@ -295,6 +309,9 @@ impl RevisionEditor {
         // Include any pending character pages in cbMac and validate the
         // serialized piece and formatting tables before publishing.
         candidate.section_bounds = SectionBounds::Rewritten;
+        if !appended.is_empty() {
+            candidate.data_mut().extend_from_slice(appended);
+        }
         candidate.commit()?;
         *self = candidate;
         Ok(true)
