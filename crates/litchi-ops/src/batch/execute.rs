@@ -1,5 +1,7 @@
 //! Strict command admission over the shared immutable coordinator.
 
+#[cfg(feature = "pptx")]
+mod pptx;
 mod warnings;
 #[cfg(feature = "xlsx")]
 mod xlsx;
@@ -420,6 +422,24 @@ impl File {
                     edit.flush_pending()?;
                     return Err(invalid("DOC font records must be in the first batch item")
                         .with_item(index));
+                }
+                #[cfg(feature = "pptx")]
+                if coalesce
+                    && matches!(self, File::Pptx(_))
+                    && pptx::candidate(&item, verb)
+                    && items
+                        .peek()
+                        .is_some_and(|(_, next)| pptx::candidate(next, verb))
+                    && edit.starts_pptx_shapes(&item)
+                {
+                    let mut group = vec![item];
+                    while let Some((_, next)) = items.next_if(|(n, next)| {
+                        *n < limits.max_operations() && pptx::candidate(next, verb)
+                    }) {
+                        group.push(next);
+                    }
+                    pptx::apply(edit, verb, &group, unsupported, index, &mut results)?;
+                    continue;
                 }
                 if coalesce && verb == Verb::Add && edit.supports_coalesced_add() {
                     let command = match admit(verb, &item) {

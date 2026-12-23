@@ -2586,21 +2586,42 @@ pub(crate) fn stage_shape_removal_from(
             "the selected shape has no direct span in the source XML",
         ));
     }
-    let (span, removed_identities, shape_count) = shape_removal_plan_in(&original, xml, key)?;
+    let (span, removed_identities, _) = shape_removal_plan_in(&original, xml, key)?;
     super::removal_proof::validate_removal_source(xml, &original)?;
-    let candidate = super::group_bounds::remove_from(
+    let candidate = remove_selected(
         xml,
         &original,
         &[span],
         &removed_identities,
         max_output_bytes,
+        shape_limits,
+        reference,
+    )?;
+    Ok((Some(candidate), 1))
+}
+
+pub(super) fn remove_selected(
+    xml: &[u8],
+    original: &crate::shape::Scene<'_>,
+    spans: &[Range<usize>],
+    removed_identities: &BTreeSet<u32>,
+    max_output_bytes: usize,
+    shape_limits: crate::shape::Limits,
+    reference: Option<&[u8]>,
+) -> Result<Vec<u8>> {
+    let candidate = super::group_bounds::remove_from(
+        xml,
+        original,
+        spans,
+        removed_identities,
+        max_output_bytes,
         reference.map(|bytes| (bytes, shape_limits)),
     )?;
-    validate_shape_removal_dependencies(&candidate, &removed_identities)?;
+    validate_shape_removal_dependencies(&candidate, removed_identities)?;
 
     let published = crate::shape::Scene::read(&candidate, shape_limits)?;
     if published.is_rewritten()
-        || published.len().checked_add(removed_identities.len()) != Some(shape_count)
+        || published.len().checked_add(removed_identities.len()) != Some(original.len())
     {
         return Err(invalid(
             "opened-presentation shape removal changed the semantic shape graph",
@@ -2628,7 +2649,7 @@ pub(crate) fn stage_shape_removal_from(
             "opened-presentation shape removal lost a retained shape",
         ));
     }
-    Ok((Some(candidate), 1))
+    Ok(candidate)
 }
 
 /// Validate that no connector or animation target in the retained XML points
