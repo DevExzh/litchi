@@ -222,7 +222,28 @@ src/pages/section_background/read.rs lazy buffa_pages_section_background_generat
 src/pages/section_background/rewrite.rs raw
 src/pages/section_background/tests.rs test
 src/pages/section_background/wire.rs raw
-src/table/hidden_state.rs lazy buffa_pages_hidden_state_generated
+src/table/hidden_state.rs wire
+src/table/hidden_state/accounting.rs wire
+src/table/hidden_state/canonical.rs raw
+src/table/hidden_state/collect.rs raw
+src/table/hidden_state/dependencies.rs lazy buffa_pages_hidden_state_generated
+src/table/hidden_state/emit.rs raw
+src/table/hidden_state/encode.rs raw
+src/table/hidden_state/identifiers.rs lazy buffa_pages_hidden_state_generated
+src/table/hidden_state/index.rs raw
+src/table/hidden_state/limits.rs raw
+src/table/hidden_state/measure.rs raw
+src/table/hidden_state/measure_state.rs raw
+src/table/hidden_state/model.rs lazy buffa_pages_hidden_state_generated
+src/table/hidden_state/preserve.rs raw
+src/table/hidden_state/read.rs raw
+src/table/hidden_state/rewrite.rs raw
+src/table/hidden_state/source.rs wire
+src/table/hidden_state/state.rs lazy buffa_pages_hidden_state_generated
+src/table/hidden_state/tests.rs test
+src/table/hidden_state/tests/requirements_tests.rs test
+src/table/hidden_state/validate.rs raw
+src/table/hidden_state/wire.rs wire
 src/table/mod.rs structural
 src/text/annotation_author.rs wire
 src/text/annotation_author/encode.rs bounded buffa_annotation_author_generated
