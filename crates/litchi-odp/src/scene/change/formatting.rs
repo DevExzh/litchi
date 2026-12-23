@@ -435,7 +435,8 @@ impl Planner<'_> {
         else {
             return Ok(());
         };
-        let Some((kind, tag)) = self.scene.paragraph_paint(self.xml, base) else {
+        let raw = &self.xml[base.range()];
+        let Some((range, prefix)) = self.scene.paragraph_paint(raw) else {
             return Ok(());
         };
         let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
@@ -443,16 +444,22 @@ impl Planner<'_> {
         for (key, value) in properties {
             if paint::area(*key)
                 && let Some((_, local)) = self.scene.prefixes.graphic_name(*key)
-                && let Some(old) = property_value(tag, draw, local)
+                && let Some(old) = property_value(&raw[range.clone()], prefix, local)
                 && !paint::equal(*key, &old, value)
             {
-                changes.push((format!("{draw}:{local}"), Some(value.clone())));
+                changes.push((format!("{prefix}:{local}"), Some(value.clone())));
             }
         }
         if !changes.is_empty() {
             let mut definition =
                 self.derive_style(Some(base), "paragraph", None, "", &[], style)?;
-            self.update_properties(&mut definition, kind, &changes, None)?;
+            let (tag, _) = self
+                .scene
+                .paragraph_paint(&definition)
+                .ok_or_else(|| missing("paragraph graphic properties"))?;
+            let source = &definition[tag.clone()];
+            let updated = StartTag::parse(source)?.write(&changes, source.ends_with("/>"), false);
+            definition.replace_range(tag, &updated);
             let name = derived.intern(style, "paragraph", definition, targets)?;
             self.tag(
                 &shape.start_tag,

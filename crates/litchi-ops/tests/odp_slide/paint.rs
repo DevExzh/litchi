@@ -64,3 +64,28 @@ fn repair_each_copy_and_keep_the_other_shape_and_paragraph_intact() {
         }
     }
 }
+
+#[test]
+fn paragraph_paint_respects_local_extension_bindings() {
+    let source = FLAT
+        .replace("office:version", r#"xmlns:ext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" office:version"#)
+        .replace("</office:automatic-styles>", r##"
+          <style:style style:name="g" style:family="graphic"><style:graphic-properties d:fill="none"/></style:style>
+          <style:style style:name="a" style:family="paragraph"><local:graphic-properties xmlns:local="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" d:fill="solid" d:fill-color="#aabbcc"/></style:style>
+          <style:style style:name="b" style:family="paragraph"><ext:graphic-properties xmlns:ext="urn:foreign" d:fill="solid" d:fill-color="#ff0000"/></style:style>
+          </office:automatic-styles>"##)
+        .replace(r#"<d:frame p:class="title">"#, r#"<d:rect d:text-style-name="a"/><d:frame d:style-name="g" d:text-style-name="b">"#);
+    for file in presentations(&source) {
+        check(&file, A, "fill", "#AABBCC");
+        check(&file, B, "fill", "none");
+        let same = file.set(A, props! {Key::wire("fill")=>"#AABBCC"}).unwrap();
+        assert_eq!(file.to_bytes().unwrap(), same.to_bytes().unwrap());
+        let changed = file.set(A, props! {Key::wire("fill")=>"334455"}).unwrap();
+        check(&changed, A, "fill", "#334455");
+        check(&changed, B, "fill", "none");
+        assert!(
+            xml(&changed)
+                .contains(r##"xmlns:ext="urn:foreign" d:fill="solid" d:fill-color="#ff0000""##)
+        );
+    }
+}
