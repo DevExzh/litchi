@@ -127,6 +127,7 @@ pub(crate) fn parse(xml: &str, limits: &XmlStreamLimits) -> Result<Parsed> {
     let mut stack = Vec::<Open>::new();
     let mut namespaces = BTreeMap::<String, String>::new();
     let mut sheet_names = Vec::<String>::new();
+    let mut rows = crate::worksheet::lines::Lines::default();
     let mut current_table = None;
     let mut current_row = None;
     let mut current_cell = None;
@@ -190,8 +191,7 @@ pub(crate) fn parse(xml: &str, limits: &XmlStreamLimits) -> Result<Parsed> {
                     continue;
                 }
 
-                let parent = stack.last().map(|open| open.kind);
-                let kind = classify(namespace, local, parent)?;
+                let kind = classify(namespace, local, stack.last(), span.start, &mut rows)?;
                 match kind {
                     Kind::Table => {
                         begin_table(&element, &reader, &mut sheet_names, &mut current_table)?;
@@ -250,8 +250,7 @@ pub(crate) fn parse(xml: &str, limits: &XmlStreamLimits) -> Result<Parsed> {
                     continue;
                 }
 
-                let parent = stack.last().map(|open| open.kind);
-                let kind = classify(namespace, local, parent)?;
+                let kind = classify(namespace, local, stack.last(), span.start, &mut rows)?;
                 match kind {
                     Kind::Table => {
                         begin_table(&element, &reader, &mut sheet_names, &mut current_table)?;
@@ -407,7 +406,14 @@ fn validate_event_attributes(
     Ok(())
 }
 
-fn classify(namespace: NamespaceKind, local: &[u8], parent: Option<Kind>) -> Result<Kind> {
+fn classify(
+    namespace: NamespaceKind,
+    local: &[u8],
+    open: Option<&Open>,
+    at: usize,
+    rows: &mut crate::worksheet::lines::Lines,
+) -> Result<Kind> {
+    let parent = open.map(|p| p.kind);
     if namespace == NamespaceKind::Office && local == b"document-content" {
         return Ok(Kind::Root);
     }
@@ -418,10 +424,18 @@ fn classify(namespace: NamespaceKind, local: &[u8], parent: Option<Kind>) -> Res
         return Ok(Kind::Workbook);
     }
     if namespace == NamespaceKind::Table && local == b"table" {
+        *rows = crate::worksheet::lines::Lines::new(at, true);
         return direct(Kind::Table, parent, Kind::Workbook, "table:table");
     }
-    if namespace == NamespaceKind::Table && local == b"table-row" {
-        return direct(Kind::Row, parent, Kind::Table, "table:table-row");
+    if namespace == NamespaceKind::Table {
+        if rows.visit(open.map(|p| p.span.start), at, local) {
+            return Ok(Kind::Row);
+        }
+        if local == b"table-row" {
+            return Err(invalid(
+                "ODS table:table-row is outside its worksheet context",
+            ));
+        }
     }
     if namespace == NamespaceKind::Table
         && (local == b"table-cell" || local == b"covered-table-cell")

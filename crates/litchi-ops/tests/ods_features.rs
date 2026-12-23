@@ -6,6 +6,8 @@
 
 #[path = "ods_features/drawing.rs"]
 mod drawing;
+#[path = "ods_features/wrapped_comments.rs"]
+mod wrapped_comments;
 
 use std::io::Read as _;
 

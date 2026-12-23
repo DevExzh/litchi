@@ -17,7 +17,7 @@
 mod content;
 pub mod drawing;
 pub mod layout;
-pub(super) use content::splice_sheet;
+pub(crate) use content::splice_sheet;
 pub mod runs;
 pub(crate) mod view;
 pub use view::ViewChange;
@@ -550,8 +550,8 @@ fn odff_reference(inner: &str) -> String {
 
 /// One row run: its span, first logical row and repeat count.
 #[derive(Debug, Clone, Copy)]
-struct RowRun {
-    span: usize,
+pub(super) struct RowRun {
+    pub(super) span: usize,
     first: u32,
     repeat: u32,
 }
@@ -577,44 +577,76 @@ fn repeat_of(xml: &str, span: &Span, name: &[u8]) -> Result<u32> {
 }
 
 /// The row runs of a table, through row groups and header rows.
-fn row_runs(xml: &str, spans: &[Span], table: usize) -> Result<Vec<RowRun>> {
+pub(super) fn row_runs(xml: &str, spans: &[Span], table: usize) -> Result<Vec<RowRun>> {
+    line_runs(xml, spans, table, true)
+}
+
+fn column_runs(xml: &str, spans: &[Span], table: usize) -> Result<Vec<RowRun>> {
+    line_runs(xml, spans, table, false)
+}
+
+fn line_runs(xml: &str, spans: &[Span], table: usize, rows: bool) -> Result<Vec<RowRun>> {
     let mut out = Vec::new();
-    let mut next = 0u32;
-    collect_rows(xml, spans, table, &mut next, &mut out)?;
+    let mut first = 0u32;
+    let mut walk = crate::worksheet::lines::Lines::new(table, rows);
+    let key: &[u8] = if rows {
+        b"table:number-rows-repeated"
+    } else {
+        b"table:number-columns-repeated"
+    };
+    for (index, span) in spans.iter().enumerate().skip(table + 1) {
+        if span.start >= spans[table].end {
+            break;
+        }
+        if span.namespace.as_deref() == Some(TABLE)
+            && walk.visit(span.parent, index, span.local.as_bytes())
+        {
+            let repeat = repeat_of(xml, span, key)?;
+            out.push(RowRun {
+                span: index,
+                first,
+                repeat,
+            });
+            first = first.saturating_add(repeat);
+        }
+    }
     Ok(out)
 }
 
-fn collect_rows(
+/// Remove empty containers along with their last line, keeping sibling
+/// markup and enclosing groups that still have other children.
+pub(super) fn physical_line(
     xml: &str,
     spans: &[Span],
-    parent: usize,
-    next: &mut u32,
-    out: &mut Vec<RowRun>,
-) -> Result<()> {
-    for (index, span) in spans.iter().enumerate().skip(parent + 1) {
-        if span.start >= spans[parent].end {
+    table: usize,
+    position: usize,
+    rows: bool,
+) -> Result<Range<usize>> {
+    let (axis, count) = if rows {
+        ("row", "number-rows-repeated")
+    } else {
+        ("column", "number-columns-repeated")
+    };
+    let runs = line_runs(xml, spans, table, rows)?;
+    let index = runs
+        .get(position)
+        .ok_or_else(|| invalid_error(format!("ODS physical {axis} position is out of bounds")))?
+        .span;
+    if super::resolved_attribute(xml, spans, index, TABLE, count)?.is_some_and(|value| value != "1")
+    {
+        return invalid(format!("ODS {axis} removal refuses repeated physical runs"));
+    }
+    let mut outer = &spans[index];
+    while let Some(p) = outer.parent.filter(|p| *p != table) {
+        let wrap = &spans[p];
+        if !xml[wrap.tag_end..outer.start].trim().is_empty()
+            || !xml[outer.end..wrap.close_start].trim().is_empty()
+        {
             break;
         }
-        if span.parent != Some(parent) || span.namespace.as_deref() != Some(TABLE) {
-            continue;
-        }
-        match span.local.as_str() {
-            "table-row" => {
-                let repeat = repeat_of(xml, span, b"table:number-rows-repeated")?;
-                out.push(RowRun {
-                    span: index,
-                    first: *next,
-                    repeat,
-                });
-                *next = next.saturating_add(repeat);
-            },
-            "table-row-group" | "table-header-rows" | "table-rows" => {
-                collect_rows(xml, spans, index, next, out)?;
-            },
-            _ => {},
-        }
+        outer = wrap;
     }
-    Ok(())
+    Ok(outer.start..outer.end)
 }
 
 /// The cell runs of a row (covered cells included).
@@ -640,47 +672,6 @@ fn cell_runs(xml: &str, spans: &[Span], row: usize) -> Result<Vec<CellRun>> {
         next = next.saturating_add(repeat);
     }
     Ok(out)
-}
-
-/// The column runs of a table, through column groups and header columns.
-fn column_runs(xml: &str, spans: &[Span], table: usize) -> Result<Vec<RowRun>> {
-    let mut out = Vec::new();
-    let mut next = 0u32;
-    collect_columns(xml, spans, table, &mut next, &mut out)?;
-    Ok(out)
-}
-
-fn collect_columns(
-    xml: &str,
-    spans: &[Span],
-    parent: usize,
-    next: &mut u32,
-    out: &mut Vec<RowRun>,
-) -> Result<()> {
-    for (index, span) in spans.iter().enumerate().skip(parent + 1) {
-        if span.start >= spans[parent].end {
-            break;
-        }
-        if span.parent != Some(parent) || span.namespace.as_deref() != Some(TABLE) {
-            continue;
-        }
-        match span.local.as_str() {
-            "table-column" => {
-                let repeat = repeat_of(xml, span, b"table:number-columns-repeated")?;
-                out.push(RowRun {
-                    span: index,
-                    first: *next,
-                    repeat,
-                });
-                *next = next.saturating_add(repeat);
-            },
-            "table-column-group" | "table-header-columns" | "table-columns" => {
-                collect_columns(xml, spans, index, next, out)?;
-            },
-            _ => {},
-        }
-    }
-    Ok(())
 }
 
 /// The logical cell of every table-cell span of a table.
@@ -1607,7 +1598,7 @@ pub(crate) fn add_format(
 
 /// Where a sheet extension element goes: after the last column, row or
 /// shapes child (LibreOffice writes `calcext` elements after the rows).
-fn after_rows(spans: &[Span], table: usize) -> usize {
+pub(super) fn after_rows(spans: &[Span], table: usize) -> usize {
     spans
         .iter()
         .filter(|span| span.parent == Some(table))

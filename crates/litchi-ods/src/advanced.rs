@@ -639,11 +639,7 @@ pub(crate) fn append_row(
 ) -> Result<Vec<u8>> {
     let (xml, spans) = content_spans(source)?;
     let table = select_sheet(&xml, &spans, sheet)?;
-    let rows = children(&spans, table, TABLE, "table-row");
-    let insertion = rows.last().map_or_else(
-        || first_sheet_extension(&spans, table).unwrap_or(spans[table].close_start),
-        |index| spans[*index].end,
-    );
+    let insertion = sheet_features::after_rows(&spans, table);
     let markup =
         crate::worksheet::codec::write_rows_bounded(std::slice::from_ref(row), max_output)?;
     splice_content(
@@ -662,21 +658,8 @@ pub(crate) fn remove_row(
 ) -> Result<Vec<u8>> {
     let (xml, spans) = content_spans(source)?;
     let table = select_sheet(&xml, &spans, sheet)?;
-    let rows = children(&spans, table, TABLE, "table-row");
-    let index = *rows
-        .get(physical_position)
-        .ok_or_else(|| invalid_error("ODS physical row position is out of bounds"))?;
-    if resolved_attribute(&xml, &spans, index, TABLE, "number-rows-repeated")?
-        .is_some_and(|value| value != "1")
-    {
-        return invalid("ODS row removal refuses repeated physical runs");
-    }
-    splice_content(
-        source,
-        spans[index].start..spans[index].end,
-        Vec::new(),
-        max_output,
-    )
+    let range = sheet_features::physical_line(&xml, &spans, table, physical_position, true)?;
+    splice_content(source, range, Vec::new(), max_output)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1876,10 +1859,22 @@ pub(crate) fn append_column(
 ) -> Result<Vec<u8>> {
     let (xml, spans) = content_spans(source)?;
     let table = select_sheet(&xml, &spans, sheet)?;
-    let columns = children(&spans, table, TABLE, "table-column");
-    let insertion = columns
-        .last()
-        .map_or(spans[table].tag_end, |index| spans[*index].end);
+    let insertion = spans
+        .iter()
+        .filter(|s| {
+            s.parent == Some(table)
+                && s.namespace.as_deref() == Some(TABLE)
+                && matches!(
+                    s.local.as_str(),
+                    "table-column"
+                        | "table-column-group"
+                        | "table-columns"
+                        | "table-header-columns"
+                )
+        })
+        .map(|s| s.end)
+        .next_back()
+        .unwrap_or(spans[table].tag_end);
     let mut markup = String::new();
     crate::model::structure::write_columns(&mut markup, std::slice::from_ref(column));
     markup = markup.replacen(
@@ -1903,21 +1898,8 @@ pub(crate) fn remove_column(
 ) -> Result<Vec<u8>> {
     let (xml, spans) = content_spans(source)?;
     let table = select_sheet(&xml, &spans, sheet)?;
-    let columns = children(&spans, table, TABLE, "table-column");
-    let index = *columns
-        .get(physical_position)
-        .ok_or_else(|| invalid_error("ODS physical column position is out of bounds"))?;
-    if attribute(&xml, &spans[index], b"table:number-columns-repeated")?
-        .is_some_and(|value| value != "1")
-    {
-        return invalid("ODS column removal refuses repeated physical runs");
-    }
-    splice_content(
-        source,
-        spans[index].start..spans[index].end,
-        Vec::new(),
-        max_output,
-    )
+    let range = sheet_features::physical_line(&xml, &spans, table, physical_position, false)?;
+    splice_content(source, range, Vec::new(), max_output)
 }
 
 pub(crate) fn append_sheet(source: &[u8], sheet: &Sheet, max_output: usize) -> Result<Vec<u8>> {
@@ -6637,9 +6619,10 @@ fn selected_cell<'a>(
     }
     let (xml, spans) = content_spans(source)?;
     let table = select_sheet(&xml, &spans, &sheet.name)?;
-    let rows = children(&spans, table, TABLE, "table-row");
-    let row_span = *rows
+    let rows = sheet_features::row_runs(&xml, &spans, table)?;
+    let row_span = rows
         .get(physical_row)
+        .map(|run| run.span)
         .ok_or_else(|| invalid_error("ODS row span inventory differs from the typed graph"))?;
     let cells = children_any_local(
         &spans,
@@ -6676,8 +6659,7 @@ fn set_sheet_container(
     }
     let range = existing.first().copied().map_or_else(
         || {
-            let insertion =
-                first_sheet_extension(&spans, table).unwrap_or(spans[table].close_start);
+            let insertion = sheet_features::after_rows(&spans, table);
             insertion..insertion
         },
         |index| spans[index].start..spans[index].end,
@@ -7329,19 +7311,6 @@ fn is_descendant(spans: &[Span], mut index: usize, parent: usize) -> bool {
         index = candidate;
     }
     false
-}
-
-fn first_sheet_extension(spans: &[Span], table: usize) -> Option<usize> {
-    spans
-        .iter()
-        .enumerate()
-        .filter(|(_, span)| span.parent == Some(table))
-        .filter(|(_, span)| {
-            !(span.namespace.as_deref() == Some(TABLE)
-                && matches!(span.local.as_str(), "table-column" | "table-row"))
-        })
-        .map(|(_, span)| span.start)
-        .min()
 }
 
 fn is_element(span: &Span, namespace: &str, local: &str) -> bool {

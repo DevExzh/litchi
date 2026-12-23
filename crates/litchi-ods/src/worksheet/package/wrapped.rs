@@ -8,20 +8,15 @@ use super::{
 
 pub(super) fn rows(spans: &[Span], table: usize) -> Vec<usize> {
     let mut rows = Vec::new();
-    let mut parent = table;
+    let mut walk = crate::worksheet::lines::Lines::new(table, true);
     for (i, span) in spans.iter().enumerate().skip(table + 1) {
         if span.start >= spans[table].end {
             break;
         }
-        while parent != table && span.start >= spans[parent].end {
-            parent = spans[parent].parent.unwrap_or(table);
-        }
-        if span.parent == Some(parent) && span.namespace.as_deref() == Some(TABLE_NAMESPACE) {
-            match span.local.as_str() {
-                "table-row" => rows.push(i),
-                "table-row-group" | "table-header-rows" | "table-rows" => parent = i,
-                _ => {},
-            }
+        if span.namespace.as_deref() == Some(TABLE_NAMESPACE)
+            && walk.visit(span.parent, i, span.local.as_bytes())
+        {
+            rows.push(i);
         }
     }
     rows

@@ -859,6 +859,9 @@ fn apply_comment(
                     CommentSetter::Author => annotation.set_creator(text),
                     CommentSetter::Date => annotation.set_date(text),
                     CommentSetter::Text => {
+                        if text == Some(annotation.text().as_str()) {
+                            return Ok(());
+                        }
                         annotation.clear_body();
                         for line in text.unwrap_or_default().split('\n') {
                             annotation.push_paragraph(line);
@@ -1078,18 +1081,7 @@ fn occupied(file: &Ods, sheet: u32, row: usize, column: usize) -> Result<bool> {
     if !file.format_xml()?.contains("annotation") {
         return Ok(false);
     }
-    let flat;
-    let notes = if file.flat_bytes().is_some() {
-        flat = file
-            .materialized()?
-            .workbook()
-            .map_err(odf_error)?
-            .annotations()
-            .map_err(odf_error)?;
-        &flat
-    } else {
-        super::node::annotations(file)?
-    };
+    let notes = super::node::annotations(file)?;
     Ok(notes.entries().iter().any(|entry| {
         let at = entry.cell();
         at.sheet() == data.name && at.row() == row && at.column() == column
