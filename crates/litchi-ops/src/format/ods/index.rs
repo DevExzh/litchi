@@ -55,6 +55,8 @@ pub(crate) struct Span {
 /// The content cells of one worksheet in row-major order.
 #[derive(Debug, Default)]
 pub(crate) struct SheetIndex {
+    /// The source-backed layout check runs once, even for row-by-row views.
+    pub(super) has_runs: bool,
     cells: Vec<Entry>,
     /// Each content row with the offset of its first cell in `cells`.
     rows: Vec<(u32, u32)>,
@@ -319,7 +321,12 @@ impl Cache {
     }
 
     /// The content index of the worksheet at `position` of `sheets`.
-    pub(crate) fn sheet<'c>(&'c self, sheets: &[Sheet], position: usize) -> Result<&'c SheetIndex> {
+    pub(crate) fn sheet<'c>(
+        &'c self,
+        file: &super::Ods,
+        sheets: &[Sheet],
+        position: usize,
+    ) -> Result<&'c SheetIndex> {
         let slots = self.sheets.get_or_init(|| {
             (0..sheets.len())
                 .map(|_| OnceLock::new())
@@ -333,9 +340,13 @@ impl Cache {
             )
             .with_format(FileFormat::Ods));
         };
-        slot.get_or_init(|| SheetIndex::build(sheet))
-            .as_ref()
-            .map_err(Clone::clone)
+        slot.get_or_init(|| {
+            let mut index = SheetIndex::build(sheet)?;
+            index.has_runs = file.has_runs(position as u32);
+            Ok(index)
+        })
+        .as_ref()
+        .map_err(Clone::clone)
     }
 
     /// The worksheet features of the sheet at `position` of `count`

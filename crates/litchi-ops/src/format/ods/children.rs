@@ -85,7 +85,6 @@ enum Phase {
 /// The walk over one worksheet's kinds.
 struct SheetItems<'f> {
     sheet: u32,
-    has_runs: bool,
     data: &'f Sheet,
     index: &'f SheetIndex,
     kinds: KindSet<Kind>,
@@ -141,7 +140,7 @@ impl<'f> SheetItems<'f> {
                             self.sheet,
                             (entry.row, entry.column),
                             entry.cell(self.data),
-                            self.has_runs,
+                            self.index.has_runs,
                         )));
                     }
                     self.advance();
@@ -238,6 +237,7 @@ impl<'f> Children<'f> {
                     return Ok(Self::done(file));
                 }
                 let position = parent.sheet_position();
+                let index = sheet_index(file, position)?;
                 if [Kind::Column, Kind::Row, Kind::Comment, Kind::MergeCell]
                     .into_iter()
                     .chain(super::features::KINDS)
@@ -250,9 +250,9 @@ impl<'f> Children<'f> {
                         file,
                         state: State::Cells {
                             sheet: position,
-                            has_runs: file.has_runs(position),
+                            has_runs: index.has_runs,
                             rows: sheet,
-                            cells: CellIter::Slice(sheet_index(file, position)?.cells().iter()),
+                            cells: CellIter::Slice(index.cells().iter()),
                         },
                     });
                 }
@@ -260,9 +260,8 @@ impl<'f> Children<'f> {
                     file,
                     state: State::Sheet(Box::new(SheetItems {
                         sheet: position,
-                        has_runs: file.has_runs(position),
                         data: sheet,
-                        index: sheet_index(file, position)?,
+                        index,
                         kinds,
                         phase: Phase::Columns,
                         next: 0,
@@ -317,7 +316,7 @@ impl<'f> Children<'f> {
         Ok(Self {
             file,
             state: State::Cells {
-                has_runs: file.has_runs(parent.sheet_position()),
+                has_runs: index.has_runs,
                 sheet: parent.sheet_position(),
                 rows: parent.sheet()?,
                 cells: CellIter::Rect(index.cells_in(rect)),
@@ -344,14 +343,17 @@ impl<'f> Children<'f> {
                     rows: parent.index()?.row_entries().iter(),
                 },
             },
-            Item::Row(row) => Self {
-                file,
-                state: State::Cells {
-                    has_runs: file.has_runs(parent.sheet_position()),
-                    sheet: parent.sheet_position(),
-                    rows: parent.sheet()?,
-                    cells: CellIter::Slice(parent.index()?.row_cells(row.index).iter()),
-                },
+            Item::Row(row) => {
+                let index = parent.index()?;
+                Self {
+                    file,
+                    state: State::Cells {
+                        has_runs: index.has_runs,
+                        sheet: parent.sheet_position(),
+                        rows: parent.sheet()?,
+                        cells: CellIter::Slice(index.row_cells(row.index).iter()),
+                    },
+                }
             },
             Item::Cell(cell) if cell.has_runs => Self::runs(parent, cell.at)?,
             Item::Feature(f) if f.kind == Kind::Chart => Self::walk(parent, KindSet::ALL, file)?,
