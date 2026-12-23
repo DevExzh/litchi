@@ -150,3 +150,65 @@ fn paragraphs_after_a_table_join_one_edit() {
         second.file().to_bytes().unwrap()
     );
 }
+#[test]
+fn cell_run_appends_preserve_paths_bytes_and_undo_across_barriers() {
+    let batch = items(
+        r#"[
+        {"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":2}},
+        {"command":"add","parent":"/body/tbl[1]/tr[1]/tc[1]/p[1]","type":"run","props":{"text":"a & b","bold":true}},
+        {"command":"add","parent":"/body/tbl[1]/tr[1]/tc[1]/p[1]","type":"run","props":{"text":"two","italic":true}},
+        {"command":"set","path":"/body/tbl[1]/tr[1]/tc[1]/p[1]/r[2]","props":{"italic":true}},
+        {"command":"add","parent":"/body/tbl[1]/tr[1]/tc[1]/p[1]","type":"run","props":{"text":"third"}},
+        {"command":"add","parent":"/body/tbl[1]/tr[1]/tc[2]/p[1]","type":"run","props":{"text":"another"}},
+        {"command":"add","parent":"/body/tbl[1]/tr[1]/tc[2]/p[1]","type":"run","props":{"text":"!"}}
+    ]"#,
+    );
+    let (expected, paths) = one_by_one(&batch);
+    let source = blank();
+    let commit = source
+        .batch(batch.iter().cloned(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(added(commit.value()), paths);
+    assert_eq!(
+        commit.file().to_bytes().unwrap(),
+        expected.to_bytes().unwrap()
+    );
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        source.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn cell_run_group_is_one_edit_and_reports_the_failing_item() {
+    let source = blank()
+        .batch(
+            items(r#"[{"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":1}}]"#),
+            BatchMode::Atomic,
+        )
+        .unwrap();
+    let commands = items(
+        r#"[
+        {"command":"add","parent":"/body/tbl[1]/tr[1]/tc[1]/p[1]","type":"run","props":{"text":"First"}},
+        {"command":"add","parent":"/body/tbl[1]/tr[1]/tc[1]/p[1]","type":"run","props":{"text":"Second"}},
+        {"command":"add","parent":"/body/tbl[1]/tr[1]/tc[1]/p[1]","type":"run","props":{"text":"\u0001"}},
+        {"command":"add","parent":"/body/tbl[1]/tr[1]/tc[1]/p[1]","type":"run","props":{"text":"Last"}}
+    ]"#,
+    );
+    let valid = source
+        .file()
+        .batch(&commands[..2], BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(valid.diagnostics().commits(), 1);
+    let error = source
+        .file()
+        .batch(&commands, BatchMode::Atomic)
+        .unwrap_err();
+    assert_eq!(error.item(), Some(2), "{error}");
+}

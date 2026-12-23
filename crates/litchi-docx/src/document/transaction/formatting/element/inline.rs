@@ -109,3 +109,41 @@ impl Edit {
         Ok((Position::new(position), preceding))
     }
 }
+impl<P: Clone> crate::document::Edit<P> {
+    /// Append consecutive runs to one paragraph in a table cell with one
+    /// native paragraph replacement.
+    ///
+    /// # Errors
+    /// Returns a selection, field, markup or resource error without staging
+    /// any run if the group cannot be inserted.
+    pub fn append_cell_runs(
+        &mut self,
+        owner: &ElementPath,
+        runs: &[super::NewRun],
+    ) -> Result<Position> {
+        use super::ElementStep::{Cell, Paragraph};
+        if runs.is_empty() || !matches!(owner.steps(), [.., Cell(_), Paragraph(_)]) {
+            return Err(not_found());
+        }
+        let edit = self.inner_mut()?;
+        edit.ensure_unmanaged("insert_run_at")?;
+        let conformance = edit.projected.conformance;
+        let max = super::super::super::MAX_REPLACEMENT_TEXT_BYTES;
+        edit.insert_inline(owner, None, b"r", |prefix| {
+            let mut xml = Vec::new();
+            for run in runs {
+                let bytes = super::run_markup(prefix, conformance, run)
+                    .map_err(super::spliced(Position::new(0)))?;
+                if xml.len().saturating_add(bytes.len()) > max {
+                    return Err(Error::Limit {
+                        kind: crate::document::LimitKind::ReplacementTextBytes,
+                        maximum: max,
+                        observed: xml.len() + bytes.len(),
+                    });
+                }
+                xml.extend_from_slice(&bytes);
+            }
+            Ok(xml)
+        })
+    }
+}
