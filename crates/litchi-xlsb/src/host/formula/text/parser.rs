@@ -7,9 +7,9 @@
 //! Formula-text parser and context resolver.
 
 use super::super::{
-    ArrayValue, BinaryOperator, Definition, Error, ExternalTableReference, Result, SupportingLink,
-    TableColumns, TableDataType, TableNamedColumns, TableReference, TableRowType, UnaryOperator,
-    validate_named_table_columns, validate_table_name,
+    ArrayValue, Definition, Error, ExternalTableReference, Result, SupportingLink, TableColumns,
+    TableDataType, TableNamedColumns, TableReference, TableRowType, validate_named_table_columns,
+    validate_table_name,
 };
 use super::FORMULA_ERRORS;
 use super::ast::{CompileExpr, ParsedStructuredReference, StructuredReferenceItem};
@@ -19,121 +19,7 @@ use super::references::parse_a1_reference;
 use super::validation::{excel_name_eq, formula_error_code};
 
 impl<'a> Compiler<'a> {
-    pub(super) fn parse_comparison(&mut self) -> Result<CompileExpr> {
-        let mut expression = self.parse_concat()?;
-        loop {
-            let operator = if self.consume("<>") {
-                Some(BinaryOperator::NotEqual)
-            } else if self.consume("<=") {
-                Some(BinaryOperator::LessEqual)
-            } else if self.consume(">=") {
-                Some(BinaryOperator::GreaterEqual)
-            } else if self.consume("=") {
-                Some(BinaryOperator::Equal)
-            } else if self.consume("<") {
-                Some(BinaryOperator::LessThan)
-            } else if self.consume(">") {
-                Some(BinaryOperator::GreaterThan)
-            } else {
-                None
-            };
-            let Some(operator) = operator else { break };
-            let right = self.parse_concat()?;
-            expression = CompileExpr::Binary(operator, Box::new(expression), Box::new(right));
-        }
-        Ok(expression)
-    }
-
-    fn parse_concat(&mut self) -> Result<CompileExpr> {
-        let mut expression = self.parse_additive()?;
-        while self.consume("&") {
-            let right = self.parse_additive()?;
-            expression = CompileExpr::Binary(
-                BinaryOperator::Concat,
-                Box::new(expression),
-                Box::new(right),
-            );
-        }
-        Ok(expression)
-    }
-
-    fn parse_additive(&mut self) -> Result<CompileExpr> {
-        let mut expression = self.parse_multiplicative()?;
-        loop {
-            let operator = if self.consume("+") {
-                Some(BinaryOperator::Add)
-            } else if self.consume("-") {
-                Some(BinaryOperator::Subtract)
-            } else {
-                None
-            };
-            let Some(operator) = operator else { break };
-            let right = self.parse_multiplicative()?;
-            expression = CompileExpr::Binary(operator, Box::new(expression), Box::new(right));
-        }
-        Ok(expression)
-    }
-
-    fn parse_multiplicative(&mut self) -> Result<CompileExpr> {
-        let mut expression = self.parse_power()?;
-        loop {
-            let operator = if self.consume("*") {
-                Some(BinaryOperator::Multiply)
-            } else if self.consume("/") {
-                Some(BinaryOperator::Divide)
-            } else {
-                None
-            };
-            let Some(operator) = operator else { break };
-            let right = self.parse_power()?;
-            expression = CompileExpr::Binary(operator, Box::new(expression), Box::new(right));
-        }
-        Ok(expression)
-    }
-
-    fn parse_power(&mut self) -> Result<CompileExpr> {
-        // Excel evaluates a chain of powers from left to right.
-        let mut left = self.parse_percent()?;
-        while self.consume("^") {
-            let right = self.parse_percent()?;
-            left = CompileExpr::Binary(BinaryOperator::Power, Box::new(left), Box::new(right));
-        }
-        Ok(left)
-    }
-
-    fn parse_percent(&mut self) -> Result<CompileExpr> {
-        let mut expression = self.parse_unary()?;
-        while self.consume("%") {
-            expression = CompileExpr::Unary(UnaryOperator::Percent, Box::new(expression));
-        }
-        Ok(expression)
-    }
-
-    fn parse_unary(&mut self) -> Result<CompileExpr> {
-        if self.consume("+") {
-            return Ok(CompileExpr::Unary(
-                UnaryOperator::Plus,
-                Box::new(self.parse_unary()?),
-            ));
-        }
-        if self.consume("-") {
-            return Ok(CompileExpr::Unary(
-                UnaryOperator::Minus,
-                Box::new(self.parse_unary()?),
-            ));
-        }
-        self.parse_primary()
-    }
-
-    fn parse_primary(&mut self) -> Result<CompileExpr> {
-        self.skip_spaces();
-        if self.consume("(") {
-            let expression = self.parse_comparison()?;
-            if !self.consume(")") {
-                return Err(self.error("expected ')'"));
-            }
-            return Ok(CompileExpr::Parenthesized(Box::new(expression)));
-        }
+    pub(super) fn parse_primary(&mut self) -> Result<CompileExpr> {
         if self.consume("{") {
             return self.parse_array_constant();
         }
@@ -202,32 +88,7 @@ impl<'a> Compiler<'a> {
             let function = builtin_function_by_name(&identifier).ok_or(
                 Error::UnsupportedFeature("XLSB formula function is not in the supported Ftab set"),
             )?;
-            let mut arguments = Vec::new();
-            if !self.consume(")") {
-                loop {
-                    if self.consume(")") {
-                        arguments.push(CompileExpr::MissingArg);
-                        break;
-                    }
-                    if self.consume(",") {
-                        arguments.push(CompileExpr::MissingArg);
-                        continue;
-                    }
-                    arguments.push(self.parse_comparison()?);
-                    if self.consume(")") {
-                        break;
-                    }
-                    if !self.consume(",") {
-                        return Err(self.error("expected ',' or ')' in function call"));
-                    }
-                }
-            }
-            let argument_count = u8::try_from(arguments.len())
-                .map_err(|_| Error::InvalidFormula("has more than 255 arguments"))?;
-            if !function.accepts_arg_count(argument_count) {
-                return Err(Error::InvalidFormula("does not accept arguments (range)"));
-            }
-            return Ok(CompileExpr::Function(function, arguments));
+            return Ok(CompileExpr::Function(function));
         }
         if identifier.eq_ignore_ascii_case("TRUE") {
             return Ok(CompileExpr::Bool(true));

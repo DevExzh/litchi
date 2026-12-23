@@ -1,6 +1,6 @@
 //! Public formula-text compiler facade implementation.
 
-use super::super::{Error, MAX_CELL_FORMULA_BYTES, ParsedFormula, Result};
+use super::super::{Error, ParsedFormula, Result};
 use super::model::{CompilationContext, FormulaEncoding};
 
 /// Compiles standards-defined Excel formula text to XLSB RPN tokens.
@@ -96,19 +96,7 @@ impl<'a> Compiler<'a> {
             offset: 0,
             context,
         };
-        let expression = compiler.parse_comparison()?;
-        compiler.skip_spaces();
-        if compiler.offset != compiler.input.len() {
-            return Err(compiler.error("unexpected trailing input"));
-        }
-
-        let mut rgce = Vec::new();
-        let mut rgcb = Vec::new();
-        Self::emit(&expression, &mut rgce, &mut rgcb, encoding)?;
-        if rgce.len() > MAX_CELL_FORMULA_BYTES {
-            return Err(Error::InvalidFormula("compiled formula is bytes; maximum"));
-        }
-        Ok(ParsedFormula { rgce, rgcb })
+        compiler.compile_rpn(encoding)
     }
 }
 
@@ -136,5 +124,26 @@ fn powers_associate_left_and_signs_bind_before_percent() {
             expected,
             "{text}"
         );
+    }
+}
+
+#[test]
+fn deep_formulas_are_limited_by_the_encoded_length() {
+    for (prefix, suffix, token_bytes) in [
+        ("(", ")", 1),
+        ("SUM(", ")", 4),
+        ("-", "", 1),
+        ("", "%", 1),
+        ("1+", "", 4),
+    ] {
+        let formula = |n| format!("{}1{}", prefix.repeat(n), suffix.repeat(n));
+        assert_eq!(
+            Compiler::compile(&formula(4000)).unwrap().rgce.len(),
+            3 + token_bytes * 4000
+        );
+        assert!(matches!(
+            Compiler::compile(&formula(100_000)),
+            Err(Error::InvalidFormula(_))
+        ));
     }
 }
