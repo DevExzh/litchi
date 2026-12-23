@@ -4,7 +4,7 @@ use crate::node::{Value, spec::PropSpec};
 use crate::value::ValueType;
 use std::borrow::Cow;
 
-#[cfg(feature = "xlsx")]
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod sparkline;
 
 pub(crate) fn sparkline_type(kind: litchi_sheet::sparkline::SparklineType) -> &'static str {
@@ -50,12 +50,6 @@ pub(crate) enum Object {
         caption: Option<String>,
         columns: u32,
     },
-    #[cfg(feature = "xlsb")]
-    Sparkline {
-        location: String,
-        kind: litchi_sheet::sparkline::SparklineType,
-        data: Option<String>,
-    },
 }
 
 impl Object {
@@ -65,8 +59,6 @@ impl Object {
             #[cfg(feature = "xlsb")]
             Self::Pivot { name, .. } => name,
             Self::Slicer { name, .. } => name,
-            #[cfg(feature = "xlsb")]
-            Self::Sparkline { location, .. } => location,
         }
     }
 
@@ -82,10 +74,6 @@ impl Object {
             (Self::Slicer { cache, .. }, 1) => Value::Text(Cow::Borrowed(cache)),
             (Self::Slicer { caption, .. }, 2) => Value::Text(Cow::Borrowed(caption.as_deref()?)),
             (Self::Slicer { columns, .. }, 3) => Value::Int((*columns).into()),
-            #[cfg(feature = "xlsb")]
-            (Self::Sparkline { kind, .. }, 1) => Value::Text(Cow::Borrowed(sparkline_type(*kind))),
-            #[cfg(feature = "xlsb")]
-            (Self::Sparkline { data, .. }, 2) => Value::Text(Cow::Borrowed(data.as_deref()?)),
             _ => return None,
         })
     }
