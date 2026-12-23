@@ -270,3 +270,46 @@ fn a_batch_can_restore_the_source_url() {
         }
     }
 }
+
+#[test]
+fn a_foreign_href_is_never_the_destination_of_an_edit() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let path = "/body/p[1]/hyperlink[1]";
+    let foreign =
+        r#"<text:p xmlns:xlink="urn:other"><text:a xlink:href="foreign">label</text:a></text:p>"#;
+    let file = document("", foreign);
+    assert_eq!(prop(&file, path, "url"), None);
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.into());
+    item.props = Some(Props::from_wire([
+        ("URL", "http://new/"),
+        ("tooltip", "kept"),
+    ]));
+    let err = file
+        .batch(std::slice::from_ref(&item), BatchMode::Atomic)
+        .unwrap_err();
+    assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
+    assert_eq!(err.property_wire(), Some("URL"));
+    let kept = file
+        .batch_with(&[item], &Options::new().unsupported(Unsupported::Warn))
+        .unwrap();
+    assert_eq!(prop(kept.file(), path, "tooltip").as_deref(), Some("kept"));
+    assert!(
+        String::from_utf8(kept.file().to_bytes().unwrap())
+            .unwrap()
+            .contains(r#"xlink:href="foreign""#)
+    );
+    let file = document(
+        "",
+        &foreign.replace(
+            "<text:a ",
+            r#"<text:a xmlns:x="http://www.w3.org/1999/xlink" "#,
+        ),
+    );
+    let edited = file
+        .set(path, Props::from_wire([("url", "http://new/")]))
+        .unwrap();
+    assert_eq!(prop(&edited, path, "url").as_deref(), Some("http://new/"));
+    let xml = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
+    assert!(xml.contains(r#"xlink:href="foreign""#) && xml.contains(r#"x:href="http://new/""#));
+}

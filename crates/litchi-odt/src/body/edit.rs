@@ -604,6 +604,12 @@ impl BodyEdits {
             return Ok(());
         }
         validate_attribute(body, attribute, value.as_deref())?;
+        if kind == Kind::Hyperlink && attribute == Attribute::Href && target.href_prefix().is_none()
+        {
+            return Err(Error::Unsupported(
+                "the hyperlink has no XLink namespace binding".into(),
+            ));
+        }
         if kind == Kind::Table
             && attribute == Attribute::StyleName
             && target.style_name().as_deref() == value.as_deref()

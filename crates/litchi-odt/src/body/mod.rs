@@ -38,6 +38,7 @@ mod index;
 #[cfg(test)]
 mod inheritance_tests;
 mod kept;
+mod links;
 mod names;
 pub mod parts;
 mod properties;
@@ -198,7 +199,7 @@ pub struct Tree {
     prefixes: Prefixes,
     style_prefixes: Prefixes,
     nodes: Vec<NodeData>,
-    hrefs: Vec<(u32, Range<u32>)>,
+    links: std::sync::OnceLock<links::Bindings>,
     styles: Vec<StyleData>,
     /// Automatic style indexes sorted by name.
     automatic_names: Vec<(Box<str>, u32)>,
@@ -608,28 +609,10 @@ impl<'a> Node<'a> {
     #[must_use]
     pub fn attribute(self, attribute: Attribute) -> Option<Cow<'a, str>> {
         if attribute == Attribute::Href && self.kind() == Kind::Hyperlink {
-            return self.href_raw().map(xml::unescape);
+            return self.href().map(|(_, value)| xml::unescape(value));
         }
         let (ns, local) = attribute.qualified(self.kind())?;
         self.raw_attribute(ns, local)
-    }
-
-    fn href_raw(self) -> Option<&'a str> {
-        let start = self.body.data(self.id).start;
-        let hrefs = &self.body.tree.hrefs;
-        let i = hrefs.binary_search_by_key(&start, |link| link.0).ok()?;
-        let range = &hrefs[i].1;
-        self.body
-            .content
-            .get(range.start as usize..range.end as usize)
-    }
-
-    fn href_prefix(self) -> Option<&'a str> {
-        let target = self.href_raw()?;
-        xml::attributes(self.start_tag())
-            .find(|(_, value)| std::ptr::eq(*value, target))?
-            .0
-            .strip_suffix(":href")
     }
 
     pub(crate) fn raw_attribute(self, ns: Ns, local: &str) -> Option<Cow<'a, str>> {
