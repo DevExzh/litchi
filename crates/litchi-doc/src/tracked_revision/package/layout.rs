@@ -127,6 +127,27 @@ impl RevisionEditor {
         Ok((first, last))
     }
 
+    // LibreOffice sometimes ends the CHPX table immediately before the
+    // final CR. Only that single uncovered mark has implicit default CHPX.
+    pub(super) fn implicit_final_mark(&self) -> Option<super::FcRun> {
+        let cp = self.main_ccp.checked_sub(1)?;
+        let (start, end) = self.character_interval(cp).ok()?;
+        if self.pieces.last()?.end != self.main_ccp
+            || self.chpx.last()?.end != start
+            || !matches!(
+                self.word.get(start as usize..end as usize),
+                Some([13] | [13, 0])
+            )
+        {
+            return None;
+        }
+        Some(super::FcRun {
+            start,
+            end,
+            grpprl: Vec::new(),
+        })
+    }
+
     /// A single cell delimiter. For a huge PAPX the caller checks the two
     /// table flags in the referenced list before editing it.
     pub(crate) fn row_mark_properties(&self, mark: u32) -> Result<Option<&[u8]>> {
@@ -377,6 +398,23 @@ mod tests {
         let mut bytes = std::io::Cursor::new(Vec::new());
         writer.build().unwrap().write_to(&mut bytes).unwrap();
         RevisionEditor::open(bytes.into_inner(), Limits::default()).unwrap()
+    }
+
+    #[test]
+    fn a_missing_final_mark_does_not_extend_the_last_text_effect() {
+        let mut edit = editor();
+        let end = edit.fc_at_cp(3).unwrap();
+        let last = edit.chpx.last_mut().unwrap();
+        last.end = end;
+        last.grpprl = vec![0x35, 0x08, 1];
+        let copy = edit
+            .template_paragraph(3, "two\r".encode_utf16().collect())
+            .unwrap();
+        edit.insert_paragraph_copy(4, &copy).unwrap();
+        let reopened = RevisionEditor::open(edit.finish().unwrap(), Limits::default()).unwrap();
+        assert_eq!(reopened.character_grpprl_at(2).unwrap(), [0x35, 0x08, 1]);
+        assert!(reopened.character_grpprl_at(3).unwrap().is_empty());
+        assert!(reopened.character_grpprl_at(4).unwrap().is_empty());
     }
 
     #[test]
