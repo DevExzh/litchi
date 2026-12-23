@@ -210,3 +210,20 @@ fn foreign_markup_and_alternate_effects_cannot_be_partially_replaced() {
         assert_eq!(f.to_bytes().unwrap(), before);
     }
 }
+
+#[test]
+fn excel_gradient_angle_is_not_a_color_stop() {
+    let added = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("shape").prop(Key::wire("gradientFill"), "FF6B6B-4ECDC4:45"),
+        )
+        .unwrap();
+    let file = reopen(&added.file, false);
+    let gradient = prop(&file, SHAPE, "gradientFill").unwrap();
+    assert_eq!(gradient, "linear;FF6B6B;4ECDC4;45");
+    let same = file
+        .set(SHAPE, props! {Key::wire("gradientFill")=>gradient})
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+}

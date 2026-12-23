@@ -67,10 +67,20 @@ pub(super) fn set(
                 )
                 .with_property_wire(key));
             }
-            fx.gradient = Some(
-                text.map(|s| paint::gradient(s, false).ok_or_else(bad))
-                    .transpose()?,
-            );
+            fx.gradient = Some(match text {
+                None => None,
+                // Excel also spells a run of evenly spaced stops C1-C2:angle.
+                Some(s) if s.contains(':') => {
+                    use litchi_drawingml::chart::edit::formatting::Fill;
+                    let Some(Fill::Linear(colors, angle)) =
+                        crate::format::chart::formatting::fill(s, true)
+                    else {
+                        return Err(bad());
+                    };
+                    Some((colors, Vec::new(), angle))
+                },
+                Some(s) => Some(paint::gradient(s, false).ok_or_else(bad)?),
+            });
         },
         _ => return Err(bad()),
     }
