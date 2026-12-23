@@ -20,7 +20,7 @@ fn invalid(message: &'static str) -> Error {
     Error::InvalidData(message.into())
 }
 
-fn ref8(out: &mut Vec<u8>, area: Area) {
+pub(super) fn ref8(out: &mut Vec<u8>, area: Area) {
     for value in [
         area.first_row,
         area.last_row,

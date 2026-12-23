@@ -769,8 +769,27 @@ pub(super) static DIRECTION: Entry<()> = Entry {
     clear: false,
 };
 
-const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len() + 1] {
-    let mut props = [PropSpec::new("", ValueType::Text); print::SHEET.len() + 1];
+const fn title_entry(name: &'static str, index: usize) -> Entry<usize> {
+    Entry {
+        spec: write_only(name, ValueType::Text),
+        access: Access::Set(index),
+        constraint: Constraint::None,
+        clear: false,
+    }
+}
+
+pub(super) static TITLES: Table<usize, 2, 0> = Table::new(
+    [
+        title_entry("printTitleRows", 0),
+        title_entry("printTitleCols", 1),
+    ],
+    [],
+);
+
+const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len() + super::setup::PROPS.len() + 3]
+{
+    let mut props =
+        [PropSpec::new("", ValueType::Text); print::SHEET.len() + super::setup::PROPS.len() + 3];
     let mut index = 0;
     while index < print::SHEET.len() {
         let mut prop = print::SHEET[index];
@@ -793,7 +812,16 @@ const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len() + 1] {
         props[3 + i] = settings[i];
         i += 1;
     }
+    let mut j = 0;
+    while j < super::setup::PROPS.len() {
+        props[index] = super::setup::PROPS[j];
+        index += 1;
+        j += 1;
+    }
     props[index] = DIRECTION.readable();
+    let [rows, cols] = TITLES.readable();
+    props[index + 1] = rows;
+    props[index + 2] = cols;
     props
 }
 
@@ -1177,7 +1205,7 @@ static ELEMENTS: [ElementSpec<Kind>; 28] = [
     ),
     with_props(
         &workbook::SPEC.elements[14],
-        crate::format::workbook::objects::SPARK,
+        crate::format::workbook::objects::sparkline::PROPS,
         None,
     ),
     with_props(

@@ -11,6 +11,10 @@
 use std::sync::Arc;
 
 use litchi_iwa_archive::package::{EntryEdit, OwnedExactArtifacts};
+use litchi_iwa_codecs::text::comment_storage::{
+    CommentStorageLeafWrite, DateSnapshot, DecodeOptions, UuidSnapshot,
+    prepare_comment_storage_leaf_write,
+};
 use litchi_iwa_common::comment::GENERATED_AUTHOR_NAME;
 use litchi_iwa_common::{
     WireLimits,
@@ -21,10 +25,6 @@ use litchi_iwa_common::{
 use litchi_iwa_core::archive::{FieldObjectReferenceTransition, ObjectReferenceTransition};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream};
 use litchi_iwa_protos::{
-    comment_storage_codec::{
-        CommentStorageLeafWrite, DateSnapshot, DecodeOptions, UuidSnapshot,
-        prepare_comment_storage_leaf_write,
-    },
     numbers_table_cell_storage_codec,
     package_metadata_codec::{
         CombinedBatch, CombinedSaveTokenBatch, RewriteOptions as MetadataRewriteOptions,

@@ -82,7 +82,7 @@ impl Fill {
                 &paint_color(b"a", *c, opacity, strict, false)?,
             ),
             Self::Linear(colors, degrees) => {
-                linear(b"a", colors, &[], *degrees, strict, false, opacity)?
+                linear(b"a", colors, &[], (*degrees, true), strict, false, opacity)?
             },
         };
         let at = xml
@@ -105,14 +105,28 @@ pub fn linear_xml(
     strict: bool,
     paired: bool,
 ) -> Result<String> {
-    linear(a, colors, positions, degrees, strict, paired, None)
+    linear(a, colors, positions, (degrees, true), strict, paired, None)
+}
+
+/// Write a linear fill whose angle stays fixed as its rectangle changes.
+///
+/// # Errors
+/// Rejects the same inputs as [`linear_xml`].
+pub fn unscaled_linear_xml(
+    a: &[u8],
+    colors: &[Color],
+    positions: &[u32],
+    degrees: u16,
+    strict: bool,
+) -> Result<String> {
+    linear(a, colors, positions, (degrees, false), strict, false, None)
 }
 
 fn linear(
     a: &[u8],
     colors: &[Color],
     positions: &[u32],
-    degrees: u16,
+    (degrees, scaled): (u16, bool),
     strict: bool,
     paired: bool,
     opacity: Option<u32>,
@@ -145,7 +159,7 @@ fn linear(
     body.push_str(&element(
         a,
         "lin",
-        &format!(r#" ang="{angle}" scaled="1""#),
+        &format!(r#" ang="{angle}" scaled="{}""#, u8::from(scaled)),
         "",
     ));
     Ok(element(a, "gradFill", "", &body))

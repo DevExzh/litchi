@@ -10,8 +10,8 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::num::NonZeroU64;
 
+use litchi_iwa_codecs::text::comment_storage as comment_storage_codec;
 use litchi_iwa_core::ArchiveObject;
-use litchi_iwa_protos::comment_storage_codec;
 use litchi_iwa_protos::numbers_table_cell_storage_codec as storage;
 use litchi_iwa_protos::tst::table_data_list::ListType;
 use litchi_numbers_wire::table_data_list;

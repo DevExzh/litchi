@@ -589,14 +589,58 @@
         },
         "background": {
           "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "background.mode": {
+          "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
+          "get": true
+        },
+        "background.scale": {
+          "type": "int",
+          "constraint": {
+            "min": 1,
+            "max": 500
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.alpha": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 100
+          },
+          "add": false,
+          "set": true,
           "get": true
         },
         "transition": {
           "type": "string",
           "clearable": true,
           "add": false,
+          "set": true,
+          "get": true
+        },
+        "advanceTime": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 2147483647
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "advanceClick": {
+          "type": "bool",
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2743,6 +2787,41 @@
           "get": true
         },
         "border.vertical": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.left": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.right": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.top": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.bottom": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.all": {
           "type": "string",
           "clearable": true,
           "add": true,
@@ -7006,6 +7085,39 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "background": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.mode": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.scale": {
+          "type": "int",
+          "constraint": {
+            "min": 1,
+            "max": 500
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.alpha": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 100
+          },
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -7162,6 +7274,39 @@
           "type": "bool",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "background": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.mode": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.scale": {
+          "type": "int",
+          "constraint": {
+            "min": 1,
+            "max": 500
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.alpha": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 100
+          },
+          "add": false,
+          "set": true,
           "get": true
         }
       },

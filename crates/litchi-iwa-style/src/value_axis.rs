@@ -26,9 +26,9 @@
 //!   in place under a residual [`Limits`] profile and report the
 //!   source-derived mutation scope.
 
+use litchi_iwa_codecs::chart::style::{self as codec, Archive, Limits as CodecLimits};
 use litchi_iwa_common::chart::axis::Axis;
 use litchi_iwa_common::wire;
-use litchi_iwa_protos::chart_style_codec::{self as codec, Archive, Limits as CodecLimits};
 use litchi_iwa_protos::keynote_chart_axis_value_settings_codec::{
     self as settings_codec, AxisValueBound, AxisValueBounds, AxisValueSettings,
     AxisValueSettingsSnapshot, AxisValueSettingsWrite, AxisValueSteps, DecodeOptions,

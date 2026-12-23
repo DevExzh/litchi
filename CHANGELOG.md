@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- PPTX users can set slide, layout and master backgrounds, advance slides by time or click, and apply table borders around merged cells.
+- XLSB users can replace embedded pictures in place, move pictures while keeping their sub-cell offsets, and set rows and columns to repeat on every printed page.
+- XLSB users can set sheet gridlines, headings, paper size, page fitting and margins, and read manual page breaks and sheet protection details.
+- DOCX users can set fonts, kerning, shading, borders, emphasis marks, direction and vertical alignment on runs, set the font of a whole paragraph, and add borders, shading and East Asian line breaking to styles. Dumps replay these properties and warn when a shading color loses its theme reference. Long documents with many formatted runs now replay in one batch.
 - ODS and FODS users can format shape text, alignment and margins, adjust picture opacity, and set shadows on shapes and pictures.
 - XLSX data bars can now use custom negative and axis colors, axis positions, and display directions.
 - ODS users can edit embedded chart titles across scripts, legends, axes, gridlines and bar spacing. Dumps warn when a sheet contains charts.
@@ -31,6 +35,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Binary PowerPoint now reports row heights and column widths in slide units for offset and scaled tables. Users can resize rows and columns, edit existing borders and set table alt text. Slides with unique drawing IDs and unshared shape IDs support adding, positioning and styling shapes and text boxes even when a new ID cluster is needed.
 - ODP and FODP users can read slide text and notes, hide slides, set solid backgrounds, directional transitions and advance timing, edit picture alt text and opacity, and add or remove shape and picture links.
 - ODP users can set fonts, highlights, capitalization, strikeout and letter spacing on shapes, text boxes and runs, adjust paragraph alignment, margins, indentation and line spacing, and raise or lower individual runs.
+- ODT and flat ODT users can edit named paragraph and character styles, inspect inherited formatting and replay large batches of formatted paragraphs. Style queries use `name` for the display name and `id` for the stored identifier.
 - ODT users can apply named character styles to runs, format paragraphs and headings, keep lines together and control widows and orphans.
 - ODT, ODM and OTH users can format tables and cell text, set column widths and row heights, and repeat header rows across pages.
 - `litchi markdown` exports a file or ZIP with deduplicated images, preserves Word picture frames, converts legacy images, skips empty links, and supports dollar or LaTeX math.
@@ -38,7 +43,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLSX users can crop worksheet pictures, adjust opacity, mark pictures as decorative, and add, change or remove external links. Dumps warn once per sheet about skipped pictures.
 - RTF users can add formatted paragraphs, edit superscript, subscript and character spacing, and read style formatting inherited from parent styles.
 - XLSX users can edit workbook privacy, date compatibility, object visibility and lock flags, and inspect calculation, page setup, page breaks and sheet protection details.
-- XLSX users can add and remove sparklines, change individual ranges and destinations, and format whole sparkline groups.
+- XLSX and XLSB users can add and remove sparklines, change individual ranges and destinations, and format whole sparkline groups.
 - XLSX users can inspect pivot sources and fields and edit an existing pivot table’s name, style, layout, totals, caption and blank rows.
 - XLSB users can add formatted cells without overwriting values or formulas, set worksheet direction, and edit document properties at the workbook root.
 - XLSB users can resize, hide and group individual rows and columns, fit columns to text, set column number formats and change workbook calculation settings and the date system.
@@ -64,6 +69,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODS users can set tab colours, sheet visibility, keyless protection, print areas, frozen panes, zoom and gridlines, and adjust row and column sizes, visibility and default cell styles.
 - ODS users can edit calculation settings and workbook metadata, inspect Calc views, and add or update cells with font, fill and wrapping options. ODS cell selectors now compare `value` against the stored value, as in XLSX, XLS and XLSB. Use `display` to match the displayed text.
 - XLS users can freeze and unfreeze worksheet panes, edit metadata at the workbook root, and replay both changes from a batch dump.
+- XLS users can merge and unmerge cells, set column number formats and mark text with a quote prefix.
 - XLS users can group rows and columns and mark groups as collapsed. Column autofit in XLS and XLSB now measures formatted cell text.
 - XLS users can set print areas, repeating rows and columns, headers, footers, tab colors and worksheet protection with optional legacy passwords.
 - XLS users can set cell borders and diagonal lines with palette colors, rotate or stack text, and choose the reading order.
@@ -462,7 +468,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Moved `litchi_iwa_protos::{annotation_author_codec, comment_storage_codec}` to `litchi_iwa_codecs::text::{annotation_author, comment_storage}`, `litchi_iwa_protos::{drawable_parent_codec, drawable_container_codec, image_adjustments_codec, movie_playback_codec, shape_properties_codec, shape_style_codec}` to `litchi_iwa_codecs::drawable::{parent, container, image_adjustments, movie_playback, shape_properties, shape_style}`, `litchi_iwa_protos::chart_style_codec` to `litchi_iwa_codecs::chart::style` and `litchi_iwa_protos::{theme_codec, theme_presets_codec}` to `litchi_iwa_codecs::theme::{archive, presets}`.
 - Moved `litchi_iwa_protos::hyperlink_codec` to `litchi_iwa_codecs::text::hyperlink` and `litchi_iwa_protos::number_attachment_codec` to `litchi_iwa_codecs::text::number_attachment`.
+- PPTX batches apply shape fills, additions, removals and paragraph formatting faster. Gradient and shadow edits preserve PowerPoint’s scaling, rotation and alignment settings, and paint warnings identify the source slide.
 - **Breaking:** Rust date APIs use `jiff` types in place of `chrono` types. In `litchi-core`, `Timestamp::Utc`, `utc()` and `From` use `jiff::Timestamp`; `Timestamp::Unzoned`, `unzoned()` and `From` use `jiff::civil::DateTime`; `naive()` returns `Option<jiff::civil::DateTime>`; and the new `Timestamp::Extended` holds leap seconds, local years outside −9999 to 9999 and UTC instants outside `jiff::Timestamp` (from 9999-12-30T22:00:01Z on, for example), for which `utc()` and `unzoned()` return `None` and `clock()` returns every field; `naive()` returns `None` only for leap seconds and years outside −9999 to 9999. In `litchi-odf-common`, `datatype::Date` uses `jiff::civil::Date` (years −9999 to 9999 only), `datatype::DateTime` uses `litchi_core::metadata::OffsetDateTime`, `datatype::Duration` uses `jiff::SignedDuration`, and `DurationValue::to_chrono()` is now `to_signed_duration()`. In `litchi-odt`, `DateValue::Date` and `DateValue::DateTime` follow those types and the new `DateValue::ExtendedDate` holds wider years. In `litchi-ole-common`, the `Metadata` times and `FileTime::{date_time, from_date_time}` use `jiff::Timestamp`, and `Metadata::edit_time` and `FileTime::{duration, from_duration}` use `jiff::SignedDuration`. In `litchi-ooxml-common`, `custom::Value::Time` and the conversions into `Value`, `W3c` and `DateTime` use `jiff::Timestamp`, and the new `Value::ExtendedTime` holds leap seconds and later instants.
 - Debug builds of this repository are faster and smaller: they keep only file names and lines for backtraces, and generated iWork sources are reused. A `release-fast` profile and an opt-in sccache setup are described in `docs/development.md`; the `profiling` profile now keeps line tables only.
 - Spreadsheet `ENCODEURL`, DOCX, OPC and ODT integer parsing, and Markdown superscript and subscript conversion now build with fewer dependencies.
@@ -805,6 +813,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Hiding, outlining or best-fitting an XLS column that has no stored width no longer makes it narrower.
 - XLS batches can write more than about 1 MB of text in a row, so dumps of text-heavy sheets replay. A cell accepts 32,767 characters in every script.
 - DOCX picture crops outside 0 to 100 percent, as Word stores them, can be set back from the value a read reports. Adding a picture with both an alignment and an offset on the same axis is refused, and a picture whose layout cannot be edited is reported as unsupported, not as an invalid value.
 - RTF hyperlinks, `INCLUDEPICTURE` and other fields no longer show hexadecimal picture data as their text, including in DOCX and ODT conversions.

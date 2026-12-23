@@ -79,6 +79,11 @@ pub(crate) struct Feature {
 pub(crate) enum Data {
     Detected(crate::format::workbook::detected::Block),
     Object(Object),
+    Sparkline {
+        location: String,
+        data: Option<String>,
+        group: Arc<xlsb::sparkline::Group>,
+    },
     Run(Box<super::runs::Run>),
     Comment(Note),
     Hyperlink(Box<xlsb::hyperlinks::Hyperlink>),
@@ -153,6 +158,7 @@ impl Feature {
             Data::Detected(block) => Cow::Borrowed(&block.columns),
             Data::Run(run) => Cow::Borrowed(&run.text),
             Data::Object(object) => Cow::Borrowed(object.label()),
+            Data::Sparkline { location, .. } => Cow::Borrowed(location),
             Data::Comment(note) => Cow::Borrowed(note.text.as_str()),
             Data::Hyperlink(link) => Cow::Borrowed(
                 link.display
@@ -178,6 +184,7 @@ impl Feature {
             Data::Detected(block) => Cow::Borrowed(&block.columns),
             Data::Run(run) => Cow::Borrowed(&run.text),
             Data::Object(object) => Cow::Borrowed(object.label()),
+            Data::Sparkline { location, .. } => Cow::Borrowed(location),
             Data::Comment(note) => {
                 Cow::Owned(format!("{}: {}", note.reference.as_str(), note.text))
             },
@@ -206,6 +213,15 @@ impl Feature {
             Data::Detected(block) => block.value(index),
             Data::Run(run) => run.value(index),
             Data::Object(object) => object.value(index),
+            Data::Sparkline {
+                location,
+                data,
+                group,
+            } => match index {
+                0 => Some(Value::Text(location.as_str().into())),
+                2 => Some(Value::Text(data.as_deref()?.into())),
+                _ => super::feature_write::sparkline::value(group, index),
+            },
             Data::Comment(note) => match *COMMENT_KEYS.get(index)? {
                 CommentKey::AnchoredTo => {
                     Some(owned(format!("/{sheet}/{}", note.reference.as_str())))
@@ -256,7 +272,7 @@ pub(super) fn props(kind: Kind) -> &'static [PropSpec] {
         Kind::DetectedTable => crate::format::workbook::spec::DETECTED_PROPS,
         Kind::Run => super::runs::PROPS,
         Kind::MergeCell => objects::MERGE,
-        Kind::Sparkline => objects::SPARK,
+        Kind::Sparkline => objects::sparkline::PROPS,
         Kind::Slicer => objects::SLICER,
         Kind::PivotTable => objects::PIVOT,
         Kind::Comment => COMMENT_PROPS,
@@ -312,90 +328,6 @@ impl SheetHandle {
                 .get(index)
                 .is_some_and(|s| !s.runs.is_empty()),
         })
-    }
-
-    pub(super) fn settings(
-        &self,
-        file: &Xlsb,
-        pos: usize,
-        request: Option<&str>,
-    ) -> Result<super::spec::print::Settings> {
-        let sheet = self.sheet_settings(file, pos, request)?;
-        super::spec::print::Settings::load(sheet, request, || {
-            if !self.is_grid() {
-                return Ok(Default::default());
-            }
-            Ok(match self {
-                Self::Eager { .. } => self.eager()?.sheet_print_settings(pos)?,
-                Self::Source { sheet, .. } => sheet.print_settings()?,
-            })
-        })
-    }
-
-    fn sheet_settings(
-        &self,
-        file: &Xlsb,
-        pos: usize,
-        request: Option<&str>,
-    ) -> Result<crate::format::workbook::settings::Settings> {
-        use crate::format::workbook::settings::{Settings, wants};
-        use xlsb::sheet::FeatureSet;
-        let mut out = Settings::default();
-        if !self.is_grid() {
-            return Ok(out);
-        }
-        let mut select = FeatureSet::empty();
-        for (key, flag) in [
-            ("freeze", FeatureSet::VIEW),
-            ("zoom", FeatureSet::VIEW),
-            ("autoFilter", FeatureSet::AUTO_FILTER),
-            ("protect", FeatureSet::PROTECTION),
-            ("tabColor", FeatureSet::TAB_COLOR),
-        ] {
-            if wants(request, key) {
-                select |= flag;
-            }
-        }
-        if !select.is_empty() {
-            let features = self.features(select)?;
-            if let Some(view) = features.view {
-                out.view(&view);
-            }
-            out.filter = features.auto_filter.map(filter_reference);
-            out.protected = features.protection.is_some_and(|p| p.locked);
-            out.color = features.tab_color.and_then(|c| match c.color_type {
-                xlsb::package::chartsheet::ColorType::Rgb => {
-                    let [r, g, b, a] = c.rgba;
-                    Some(Color::rgba(r, g, b, a))
-                },
-                xlsb::package::chartsheet::ColorType::Theme => {
-                    Color::theme(crate::value::ThemeSlot::from_index(c.index.into())?)
-                        .with_spreadsheet_tint(
-                            f64::from(c.tint) / if c.tint < 0 { 32768.0 } else { 32767.0 },
-                        )
-                },
-                _ => None,
-            });
-        }
-        if wants(request, "printArea")
-            && file.defined_names()?.iter().any(|name| {
-                name.eq_ignore_ascii_case("Print_Area")
-                    || name.eq_ignore_ascii_case("_xlnm.Print_Area")
-            })
-        {
-            out.area = file
-                .defined_name_entries()?
-                .iter()
-                .find(|n| {
-                    n.built_in
-                        && n.scope == Some(pos)
-                        && (n.name.eq_ignore_ascii_case("Print_Area")
-                            || n.name.eq_ignore_ascii_case("_xlnm.Print_Area"))
-                })
-                .and_then(|n| n.formula.as_deref())
-                .map(crate::format::workbook::settings::area);
-        }
-        Ok(out)
     }
 
     pub(super) fn eager(&self) -> Result<&xlsb::Workbook> {
@@ -552,12 +484,16 @@ pub(super) fn list_handle(file: &Xlsb, handle: &SheetHandle, kind: Kind) -> Resu
                     .worksheet_sparklines(handle.position().get())?,
             };
             let mut items = Vec::new();
-            for group in groups.iter().flat_map(|groups| groups.iter()) {
+            for group in groups
+                .into_iter()
+                .flat_map(xlsb::sparkline::Groups::into_vec)
+            {
+                let group = Arc::new(group);
                 for spark in group.sparklines() {
                     let at = spark.location();
-                    items.push(Data::Object(Object::Sparkline {
+                    items.push(Data::Sparkline {
                         location: a1(at.row(), at.column()),
-                        kind: group.kind(),
+                        group: Arc::clone(&group),
                         data: spark
                             .formula()
                             .map(|formula| match handle {
@@ -570,7 +506,7 @@ pub(super) fn list_handle(file: &Xlsb, handle: &SheetHandle, kind: Kind) -> Resu
                                     .map_err(Error::from),
                             })
                             .transpose()?,
-                    }));
+                    });
                 }
             }
             items
@@ -925,7 +861,7 @@ keyed!(PictureKey, PictureKey, PICTURE_TABLE, PICTURE_PROPS, PICTURE_KEYS, [
     entry(read("flip", TEXT), Access::SetAndAdd(PictureKey::Flip)) => Flip,
     entry(read("contentType", TEXT), Access::ReadOnly) => ContentType,
     entry(read("fileSize", INT), Access::ReadOnly) => FileSize,
-    entry(write_only("src", TEXT), Access::Add(PictureKey::Src)) => Src,
+    entry(write_only("src", TEXT), Access::SetAndAdd(PictureKey::Src)) => Src,
     entry(write_only("anchor", TEXT), Access::Add(PictureKey::Anchor)) => Anchor,
     entry(write_only("flipH", BOOL), Access::SetAndAdd(PictureKey::FlipH)) => FlipH,
     entry(write_only("flipV", BOOL), Access::SetAndAdd(PictureKey::FlipV)) => FlipV,
@@ -1660,6 +1596,7 @@ fn break_value(
 /// The canonical names of the feature elements: settable, addable and
 /// removable through the unified verbs (`capabilities()`).
 pub(crate) const FEATURE_ELEMENTS: &[&str] = &[
+    "sparkline",
     "comment",
     "hyperlink",
     "picture",

@@ -268,7 +268,10 @@ fn ordinary_reports_hide_native_selection_fields() {
                 let paragraph_initial_run = element.name() == "paragraph"
                     && matches!(
                         property.name(),
-                        "font.latin"
+                        "font"
+                            | "rtl"
+                            | "vertAlign"
+                            | "font.latin"
                             | "font.ascii"
                             | "font.hAnsi"
                             | "font.ea"
@@ -309,9 +312,16 @@ fn ordinary_reports_hide_native_selection_fields() {
                     );
                 if paragraph_initial_run {
                     assert!(!property.get(), "{}", property.name());
-                    assert!(!property.set(), "{}", property.name());
+                    assert_eq!(
+                        property.set(),
+                        property.name() == "font",
+                        "{}",
+                        property.name()
+                    );
                     assert!(property.add(), "{}", property.name());
-                } else if property.name() == "text" {
+                } else if property.name() == "text"
+                    || element.name() == "run" && property.name() == "font"
+                {
                     assert!(!property.get());
                     assert!(property.set());
                     assert!(property.add());
@@ -1232,6 +1242,11 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
                     | "rowHeight"
                     | "border.horizontal"
                     | "border.vertical"
+                    | "border.left"
+                    | "border.right"
+                    | "border.top"
+                    | "border.bottom"
+                    | "border.all"
             ) =>
         {
             true
@@ -1331,7 +1346,17 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
                 | "strike"
         ),
         "notes" => property == "text",
-        "slide" => matches!(property, "notes" | "transition"),
+        "slide" => matches!(
+            property,
+            "notes"
+                | "transition"
+                | "advanceTime"
+                | "advanceClick"
+                | "background"
+                | "background.alpha"
+                | "background.mode"
+                | "background.scale"
+        ),
         // Modern comment threads and replies.
         "modernComment" => matches!(
             property,
@@ -1379,6 +1404,11 @@ fn pptx_text_add(element: &str, property: &str) -> bool {
                     | "bandedCols"
                     | "border.horizontal"
                     | "border.vertical"
+                    | "border.left"
+                    | "border.right"
+                    | "border.top"
+                    | "border.bottom"
+                    | "border.all"
                     | "headerFill"
                     | "bodyFill"
             ))
@@ -1522,7 +1552,14 @@ fn pptx_reports_selection_and_structural_writes() {
             let slide_add = element.name() == "slide"
                 && matches!(
                     property.name(),
-                    "layout" | "name" | "hidden" | "title" | "text"
+                    "layout"
+                        | "name"
+                        | "hidden"
+                        | "title"
+                        | "text"
+                        | "advanceTime"
+                        | "advanceClick"
+                        | "background"
                 );
             // Notes and placeholders on add.
             let notes_add = element.name() == "notes" && property.name() == "text";
@@ -1597,7 +1634,14 @@ fn pptx_reports_selection_and_structural_writes() {
             property.add(),
             matches!(
                 property.name(),
-                "layout" | "name" | "hidden" | "title" | "text"
+                "layout"
+                    | "name"
+                    | "hidden"
+                    | "title"
+                    | "text"
+                    | "advanceTime"
+                    | "advanceClick"
+                    | "background"
             ),
             "{}",
             property.name()

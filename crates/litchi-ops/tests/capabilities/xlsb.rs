@@ -203,6 +203,8 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                 && matches!(
                     name,
                     "direction"
+                        | "printTitleRows"
+                        | "printTitleCols"
                         | "freeze"
                         | "zoom"
                         | "tabColor"
@@ -211,6 +213,16 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                         | "header"
                         | "footer"
                         | "orientation"
+                        | "gridlines"
+                        | "headings"
+                        | "paperSize"
+                        | "fitToPage"
+                        | "margin.left"
+                        | "margin.right"
+                        | "margin.top"
+                        | "margin.bottom"
+                        | "margin.header"
+                        | "margin.footer"
                         | "autoFilter"
                 );
             let metadata = element.name() == "workbook"
@@ -241,7 +253,8 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                     || range_write_only
                     || matches!(
                         (element.name(), name),
-                        ("cell", "ref") | ("sheet", "direction")
+                        ("cell", "ref")
+                            | ("sheet", "direction" | "printTitleRows" | "printTitleCols")
                     )),
                 "{}.{name}",
                 element.name()
@@ -318,11 +331,14 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
             property.name()
         );
     }
-    // Merged ranges, pivot tables, sparklines and slicers are read-only nodes.
+    let spark = caps.element(litchi_ops::ElementKind::Sparkline).unwrap();
+    let ops = spark.operations();
+    assert!(ops.add && ops.get && ops.set && ops.query && ops.remove);
+    assert!(spark.properties().all(|p| p.add() && p.get() && p.set()));
+    // Merged ranges, pivot tables and slicers are read-only nodes.
     for kind in [
         litchi_ops::ElementKind::MergeCell,
         litchi_ops::ElementKind::PivotTable,
-        litchi_ops::ElementKind::Sparkline,
         litchi_ops::ElementKind::Slicer,
     ] {
         let element = caps.element(kind).unwrap();

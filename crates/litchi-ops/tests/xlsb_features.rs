@@ -6,10 +6,22 @@
 
 #[path = "xlsb_features/cell.rs"]
 mod cell;
+#[path = "xlsb_features/picture.rs"]
+mod picture;
+#[path = "xlsb_features/source.rs"]
+mod source;
+#[path = "xlsb_features/titles.rs"]
+mod titles;
 
 use litchi_core::FileFormat;
 use litchi_ops::transaction::SemanticLimits;
 use litchi_ops::{Code, EditOptions, File, NewNode, OpenOptions, SourceMode, props};
+
+#[path = "xlsb_features/sparklines.rs"]
+mod sparklines;
+
+#[path = "xlsb_features/setup.rs"]
+mod setup;
 
 fn prop(file: &File, path: &str, key: &str) -> Option<String> {
     file.get(path)
@@ -2061,6 +2073,7 @@ fn layout_refuses_locked_and_cached_only_sheets() {
     package.get_part_mut(&uri).unwrap().set_blob(bytes);
     let strong =
         litchi_ops::open_bytes(litchi_opc::PackageWriter::to_bytes(&package).unwrap()).unwrap();
+    setup::check_iso(&strong);
     for file in [locked, strong] {
         for (path, key, what) in [
             ("/Sheet1/col[C]", "width", "column index 2"),

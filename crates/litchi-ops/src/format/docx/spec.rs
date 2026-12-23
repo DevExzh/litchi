@@ -20,6 +20,7 @@ use crate::path::vocabulary::{self, Vocabulary};
 use crate::registry::Constraint;
 use crate::value::{ColorContext, LengthContext, LengthSpec, LengthStyle, Tokens, ValueType};
 
+use super::setters::character::{self, Character as C};
 use super::setters::{LayoutKey, ParagraphEdge, Setter};
 
 /// The element kinds of a DOCX document.
@@ -771,7 +772,7 @@ const fn paragraph_registry<const N: usize>(
 // `ParagraphToNode`, in its order. `numId` and `numLevel` are strings
 // there, `outlineLvl` an int.
 #[rustfmt::skip]
-pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 135, 1> =
+pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 138, 1> =
     paragraph_registry([
     crate::registry::Entry::read(PropSpec::new("paraId", ValueType::Text)),
     writable("style", ValueType::Text, Setter::ParagraphStyle, Constraint::NotEmpty, true),
@@ -848,7 +849,7 @@ pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 135, 1> =
     writable("textAlignment", ValueType::Token(&TEXT_ALIGNMENT), Setter::ParagraphTextAlignment, Constraint::None, true),
     writable("textboxTightWrap", ValueType::Token(&TEXTBOX_TIGHT_WRAP), Setter::ParagraphTextboxTightWrap, Constraint::None, true),
     writable("markRPr.rtl", ValueType::Bool, Setter::ParagraphMarkRtl, Constraint::None, true),
-    writable("markRPr.kern", ValueType::Int, Setter::ParagraphMarkKern, Constraint::Int { min: 0, max: super::setters::MAX_MARK_KERN }, true),
+    writable("markRPr.kern", ValueType::Int, Setter::ParagraphMarkKern, Constraint::Int { min: 0, max: character::MAX_KERN }, true),
     mark!("bold"),
     mark!("italic"),
     mark!("strike"),
@@ -879,6 +880,9 @@ pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 135, 1> =
     // add-only metadata: it is accepted by `add paragraph`, but is not a
     // paragraph property for `get`, `query` or `set`.  Keep paragraph-owned
     // `direction`, `style` and `text` authoritative above.
+    write_set_add("font", ValueType::Text, Setter::Character(C::Font), Constraint::NotEmpty),
+    add_only_run("rtl", ValueType::Bool, Setter::Character(C::Rtl), Constraint::None),
+    add_only_run("vertAlign", ValueType::Token(&character::ALIGN), Setter::Character(C::Vertical), Constraint::None),
     add_only_run("font.latin", ValueType::Text, Setter::RunFontLatin, Constraint::NotEmpty),
     add_only_run("font.ascii", ValueType::Text, Setter::RunFontAscii, Constraint::NotEmpty),
     add_only_run("font.hAnsi", ValueType::Text, Setter::RunFontHAnsi, Constraint::NotEmpty),
@@ -963,6 +967,16 @@ crate::registry::registry! {
     writable("position", ValueType::Length(SIGNED_POINTS), Setter::RunPosition, Constraint::None, true),
     writable("charSpacing", ValueType::Length(SIGNED_POINTS), Setter::RunCharacterSpacing, Constraint::None, true),
     writable("rStyle", ValueType::Text, Setter::RunStyle, Constraint::NotEmpty, true),
+    write_set_add("font", ValueType::Text, Setter::Character(C::Font), Constraint::NotEmpty),
+    writable("rtl", ValueType::Bool, Setter::Character(C::Rtl), Constraint::None, true),
+    writable("vertAlign", ValueType::Token(&character::ALIGN), Setter::Character(C::Vertical), Constraint::None, true),
+    writable("kern", ValueType::Int, Setter::Character(C::Kern), Constraint::Int { min: 0, max: character::MAX_KERN }, true),
+    writable("fill", ValueType::Color(ColorContext::Word), Setter::Character(C::Fill), Constraint::None, true),
+    writable("shading", ValueType::Text, Setter::Character(C::Shading), Constraint::NotEmpty, true),
+    writable("em", ValueType::Token(&character::EMPHASIS), Setter::Character(C::Emphasis), Constraint::None, true),
+    writable("bdr", ValueType::Text, Setter::Character(C::Border), Constraint::NotEmpty, true),
+    writable("specVanish", ValueType::Bool, Setter::Character(C::SpecialVanish), Constraint::None, true),
+    writable("snapToGrid", ValueType::Bool, Setter::Character(C::Grid), Constraint::None, true),
     write_only("text", ValueType::Text, Setter::RunText),
     }
 }

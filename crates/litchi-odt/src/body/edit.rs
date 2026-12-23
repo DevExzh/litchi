@@ -12,6 +12,8 @@
 //! changed ranges keeps its source spelling.
 
 mod cell;
+pub(super) mod named;
+mod paragraph;
 pub(super) mod ruby;
 pub(super) mod table;
 
@@ -77,6 +79,15 @@ pub enum NewNode {
         text: String,
         /// An existing paragraph style.
         style: Option<String>,
+    },
+    /// A paragraph with direct formatting layered over an optional style.
+    FormattedParagraph {
+        /// The paragraph text.
+        text: String,
+        /// An existing paragraph style.
+        style: Option<String>,
+        /// Character and paragraph formatting.
+        properties: Box<(TextPropertyUpdate, ParagraphPropertyUpdate)>,
     },
     /// A heading (`text:h`) of outline level 1–10.
     Heading {
@@ -168,7 +179,7 @@ impl NewNode {
     #[must_use]
     pub const fn kind(&self) -> Kind {
         match self {
-            Self::Paragraph { .. } => Kind::Paragraph,
+            Self::Paragraph { .. } | Self::FormattedParagraph { .. } => Kind::Paragraph,
             Self::Heading { .. } => Kind::Heading,
             Self::Span { .. } | Self::StyledSpan { .. } => Kind::Span,
             Self::Hyperlink { .. } => Kind::Hyperlink,
@@ -288,6 +299,9 @@ pub(crate) struct BodyEdits {
     ruby_edits: Vec<Splice>,
     /// Header and footer text and shared flat styles in `styles.xml`.
     regions: Vec<(Range<usize>, String)>,
+    named_splices: Vec<Splice>,
+    named_inserts: String,
+    pub(crate) named_style: bool,
     /// The part index, built on the first region edit.
     parts: Option<Box<super::Parts>>,
 }
@@ -911,6 +925,13 @@ impl BodyEdits {
         let t = prefixes.prefix(Ns::Text);
         let mut out = String::new();
         match new {
+            NewNode::FormattedParagraph {
+                text,
+                style,
+                properties,
+            } => {
+                self.formatted_paragraph(body, &mut out, text, style.as_deref(), properties)?;
+            },
             NewNode::Paragraph { text, style } | NewNode::Heading { text, style, .. } => {
                 xml::check_text(text, "paragraph text")?;
                 let (local, level) = match new {
@@ -1653,6 +1674,7 @@ fn direct_children(content: &str) -> Result<Vec<(String, Range<usize>)>> {
 enum StyleFamily {
     Text,
     Paragraph,
+    AppendedParagraph,
 }
 
 /// Derived automatic styles, deduplicated by base and edit.
@@ -1725,7 +1747,7 @@ impl StyleAllocator {
         let tabs = paragraph.and_then(|paragraph| paragraph.tab_stops_xml(prefixes));
         let (family_name, prefix) = match family {
             StyleFamily::Text => ("text", "T"),
-            StyleFamily::Paragraph => ("paragraph", "P"),
+            StyleFamily::Paragraph | StyleFamily::AppendedParagraph => ("paragraph", "P"),
         };
         // Key the edit by the exact property markup, also used verbatim
         // below when the base is a common style or absent.
@@ -1771,6 +1793,9 @@ impl StyleAllocator {
                 out
             },
         };
+        if self.shared && family == StyleFamily::AppendedParagraph {
+            return self.register_flat_paragraph(body, definition);
+        }
         self.register(body, key, prefix, definition)
     }
 }
@@ -2075,7 +2100,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     }
     splices.retain(|splice| content[splice.range.clone()] != splice.bytes);
     // Insertions at one offset were merged; distinct splices must not overlap.
-    splices.sort_by_key(|splice| (splice.range.start, splice.range.end));
+    named::sort_splices(&mut splices);
     for pair in splices.windows(2) {
         let (left, right) = (&pair[0], &pair[1]);
         if right.range.start < left.range.end
@@ -2106,20 +2131,29 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
         }
         publications.push(publication);
     }
-    if !edits.regions.is_empty() {
-        let part = XmlSourcePart::load(package, crate::constants::ODF_STYLES)?;
-        if part.bytes() != body.styles.as_bytes() {
-            return Err(invalid(
-                "ODT styles.xml changed between indexing and publication",
-            ));
+    if !edits.named_inserts.is_empty() {
+        edits
+            .named_splices
+            .push(named::insert(body, edits.named_inserts)?);
+    }
+    if !edits.regions.is_empty() || !edits.named_splices.is_empty() {
+        let named_only =
+            publications.is_empty() && edits.regions.is_empty() && edits.metadata.is_empty();
+        for (range, bytes) in edits.regions {
+            edits.named_splices.push(Splice {
+                range,
+                bytes,
+                start_tag: false,
+            });
         }
-        let mut regions = std::mem::take(&mut edits.regions);
-        regions.sort_by_key(|(range, _)| range.start);
-        let mut publication = XmlSplicePublication::new(part.clone());
-        for (range, bytes) in regions {
-            let source = &body.styles.as_bytes()[range.clone()];
-            let proof = part.checked_range(range, source)?;
-            publication.replace(proof, classify(bytes, false)?)?;
+        let publication = named::publication(document, body, edits.named_splices)?;
+        if named_only {
+            let bytes =
+                litchi_odf_common::package::edit::replace_styles_xml_spliced(package, publication)?;
+            if bytes.len() > MAX_PACKAGE_BYTES {
+                return Err(invalid("ODT style edit exceeds the package limit"));
+            }
+            return Ok(Some(bytes));
         }
         publications.push(publication);
     }

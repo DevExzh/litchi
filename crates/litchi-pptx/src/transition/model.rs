@@ -893,6 +893,9 @@ pub struct Transition {
     pub(crate) speed: Speed,
     pub(crate) duration_offset: Option<Arc<Offset>>,
     pub(crate) click: bool,
+    // An edit instruction only. This does not change the value serialized
+    // on the active branch or participate in transition equality.
+    pub(crate) share_advance: bool,
     pub(crate) after: Option<Ms>,
     pub(crate) preserved: Option<Arc<Preserved>>,
 }
@@ -926,6 +929,7 @@ impl Transition {
             speed: Speed::Medium,
             duration_offset: None,
             click: true,
+            share_advance: false,
             after: None,
             preserved: None,
         }
@@ -1059,6 +1063,14 @@ impl Transition {
     /// Sets an exact custom duration in a builder chain.
     pub fn with_duration_offset(mut self, duration: Offset) -> Self {
         self.set_duration_offset(Some(duration));
+        self
+    }
+
+    /// When applying this transition to a slide, also apply changes in
+    /// click-to-advance and delay to existing compatibility alternatives.
+    /// By default a transition edit preserves all inactive branches.
+    pub fn with_shared_advance(mut self) -> Self {
+        self.share_advance = true;
         self
     }
 

@@ -209,8 +209,19 @@ impl Fill {
     /// in thousandths of a percent. Empty elements must be expanded.
     pub fn read_linear(
         r: &mut NsReader<&[u8]>,
-        mut stops: Option<(&mut Vec<Stop>, StopColor)>,
+        stops: Option<(&mut Vec<Stop>, StopColor)>,
     ) -> Option<Self> {
+        let complete = stops.is_some();
+        let (fill, scaled) = Self::read_linear_with_scale(r, stops)?;
+        (!complete || scaled).then_some(fill)
+    }
+
+    /// Like [`Self::read_linear`], retaining whether the gradient angle
+    /// scales with the bounding box. A summary without stops ignores scaling.
+    pub fn read_linear_with_scale(
+        r: &mut NsReader<&[u8]>,
+        mut stops: Option<(&mut Vec<Stop>, StopColor)>,
+    ) -> Option<(Self, bool)> {
         // Chart summaries skip unrelated children. Shape edits need the
         // complete gradient, including the order and opacity of every stop.
         let complete = stops.is_some();
@@ -250,23 +261,28 @@ impl Fill {
             .transpose()
             .ok()?
             .unwrap_or(0);
-        if complete
-            && (colors.len() < 2
+        let scaled = if complete {
+            if colors.len() < 2
                 || angle >= 21_600_000
                 || angle % 60_000 != 0
-                || attribute(&linear, b"scaled", r.decoder())
-                    .ok()?
-                    .as_deref()
-                    .and_then(crate::lexical::boolean)
-                    != Some(true))
-        {
-            return None;
-        }
-        if complete {
+                || crate::fill::only_attributes(&linear, &[b"ang", b"scaled"]).is_none()
+            {
+                return None;
+            }
+            let scaled = match attribute(&linear, b"scaled", r.decoder()).ok()? {
+                Some(s) => crate::lexical::boolean(&s)?,
+                None => false,
+            };
             crate::fill::end(r)?; // lin
             crate::fill::end(r)?; // gradFill
-        }
-        Some(Self::Linear(colors, ((angle / 60_000) % 360) as u16))
+            scaled
+        } else {
+            true
+        };
+        Some((
+            Self::Linear(colors, ((angle / 60_000) % 360) as u16),
+            scaled,
+        ))
     }
 }
 

@@ -6,7 +6,7 @@
 //! `TSCH.Generated.ChartSeriesStyleArchive` (strokes, fills, symbol sizes,
 //! fills and outlines) and `ChartSeriesNonStyleArchive` (connection lines,
 //! symbol visibility and shape, trendlines) extensions, for the format owners'
-//! private adapters over `litchi_iwa_protos::chart_style_codec`.
+//! private adapters over `litchi_iwa_codecs::chart::style`.
 
 use crate::chart::kind::Kind;
 use crate::color::Rgba;

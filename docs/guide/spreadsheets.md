@@ -62,6 +62,25 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 ## XLSB worksheet layout
 
+On a worksheet, read or set `gridlines` and `headings` to control the
+on-screen view. Use `paperSize` for the Excel paper code and `fitToPage`
+for the printed width and height in pages. For example, `2x0` fits two
+pages across with no height limit. Fitting without explicit dimensions
+reads as `1x1`. Set `false`, `0` or `none` to turn fitting off.
+The six `margin.*` values use the same inches and defaults as XLSX.
+
+Read `rowBreaks` and `colBreaks` as comma-separated break positions.
+Add a `pagebreak` with either `row` or `col`. A dump warns once per
+worksheet when it leaves out view switches, page setup or protection.
+
+On a sheet such as `/Sheet1`, set `printTitleRows` to `1:2` and
+`printTitleCols` to `A:C` to repeat those bands on every printed page.
+You can set either band independently. Both keys are write-only.
+
+On `/Sheet1/picture[1]`, set `src` to an image file path or a base64
+data URI to replace an embedded image while keeping its anchor. The edit
+refuses linked images and shared image relationships.
+
 Use `set` with a single row or column path, such as `/Sheet1/row[3]` or
 `/Sheet1/col[B]`. Layout edits require an unprotected worksheet with full
 cell data. They are unavailable on sheets that expose only cached values.
@@ -111,12 +130,30 @@ characters twice and adds two characters of padding, up to 255. Set
 `autofit` to `false` to keep the width and clear the best-fit marker.
 Choose either a fixed `width` or `autofit=true` in one edit.
 
+Set `numberformat` on a column to change its default Excel format code.
+Existing cells keep their individual formats.
+
+## XLS merged cells
+
+Set `merge` to `true` on a range such as `/Sheet1/A1:C2`. The top-left
+cell holds the value. Other cells may keep their formatting, but a value
+or formula there prevents the merge. You can also supply a comma-separated
+list such as `A1:C2,E1:F1` on a cell or sheet. Merges cannot overlap
+each other, a table, or the range of an array formula, shared formula or
+data table.
+
+Read `merge` on a cell for its merged address, or on a range to check
+for an exact match. The top-left cell reports `mergeAnchor=true`.
+Set `merge` to `false` on that cell or the exact range to unmerge it.
+Use `sweep` on a larger range to remove every merge wholly inside it.
+
 ## XLS cell formats and dates
 
 Write the cell value or formula first. A separate `set` on a stored BIFF8
 cell or a range of stored cells can combine `font.name`, `font.size`,
 `font.color`, `font.bold`, `font.italic`, `strike`, `underline` and
 `numberformat` with alignment, fill, border and protection settings.
+Set `quotePrefix` to `true` to mark prefixed text without changing the stored value.
 Include the top-left cell when formatting a merged region.
 Use `null` to clear an underline or restore the General number format.
 
@@ -138,6 +175,13 @@ number formats unless the workbook supplies its own code for that ID.
 When a font name or format code cannot be written, or a color is outside
 the standard palette, the dump omits that property and records a warning
 in `Dump::warnings`.
+
+A dump groups standalone quote prefixes into one range per column. If
+those cells form separate runs within a column, the dump keeps the cell
+values, skips those prefixes and reports a warning. Column formats, quote
+prefixes and merges are also left out, with a warning per sheet, when they
+would take the replay beyond the batch item limit or, in a workbook with
+much text, the default history limit.
 
 Set `workbook.date1904` on `/` to switch the date system in a workbook
 with a stored date setting. Serial numbers stay the same, so displayed
@@ -277,7 +321,7 @@ replaced with an external link, or cleared.
 A dump skips pictures and warns once per sheet whose drawing references
 images. This includes images used for fills or fallbacks.
 
-## XLSX sparklines
+## XLSX and XLSB sparklines
 
 Add a `sparkline` under a worksheet with a destination `location` such as
 `F2` and a `dataRange` such as `B2:E2` or `'Sales Data'!B2:E2`. The source
@@ -289,13 +333,14 @@ worksheet order. Setting `location` or `dataRange` changes only that member.
 All other settings, including `type` (`line`, `column` or `winloss`), markers,
 axis options and colours, apply to its whole group. Colours accept RGB or
 a theme with an optional tint, for example `#4472C4` or `accent2+tint-25`.
-Use null to clear an individual group setting. Removing a member leaves
-the rest of its group in place.
+Use null to reset an individual group setting. XLSB stores a colour for
+every marker, so resetting a colour restores its default. Removing a
+member leaves the rest of its group in place.
 
-`dateAxis` toggles use of an existing date range. Setting it to true has
-no visible effect until the group has a date range. Litchi preserves that
-range but cannot create or change it. A batch dump omits sparklines and
-warns once for each affected worksheet.
+`dateAxis` toggles use of an existing date range. Litchi preserves the
+range but cannot create or change it. Without a range, XLSB refuses to
+enable the date axis and XLSX stores the flag without a visible effect.
+A batch dump omits sparklines and warns once for each affected worksheet.
 
 ## XLSX cell selection
 

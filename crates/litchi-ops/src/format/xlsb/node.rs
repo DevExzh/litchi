@@ -803,16 +803,25 @@ impl<'f> Node<'f> {
         Ok(info)
     }
 
-    pub(crate) fn dump_omits_layout(&self) -> Result<bool> {
+    pub(crate) fn dump_omissions(&self) -> Result<(bool, bool)> {
         let Item::Sheet(sheet) = &self.item else {
-            return Ok(false);
+            return Ok((false, false));
         };
         if !sheet.handle.is_grid() {
-            return Ok(false);
+            return Ok((false, false));
         }
         let grid = sheet.grid()?;
         let worksheet = grid.leaf.worksheet();
-        Ok(!worksheet.column_infos().is_empty()
+        // Reuse the layout grid. Reading an uncached large part again would
+        // inflate the whole worksheet just to look for a sparkline header.
+        // Only the scalar fallback lacks the worksheet's feature metadata.
+        let sparklines = match &sheet.handle {
+            SheetHandle::Source { sheet, .. } if grid.cached_only() => {
+                sheet.has_sparklines().unwrap_or(false)
+            },
+            _ => worksheet.sparkline_groups().is_some(),
+        };
+        let layout = !worksheet.column_infos().is_empty()
             || worksheet.row_infos().iter().any(|row| {
                 row.height.is_some()
                     || row.hidden
@@ -822,7 +831,8 @@ impl<'f> Node<'f> {
                     || row.show_phonetic
                     || row.extra_ascender
                     || row.extra_descender
-            }))
+            });
+        Ok((sparklines, layout))
     }
 
     pub(super) fn props(&self) -> Result<Format<'_>> {
@@ -830,10 +840,24 @@ impl<'f> Node<'f> {
     }
 
     pub(crate) fn props_for(&self, requested: Option<&str>) -> Result<Format<'_>> {
-        self.file.0.owner.finish(|| self.props_unfenced(requested))
+        self.file
+            .0
+            .owner
+            .finish(|| self.props_unfenced(requested, None))
     }
 
-    fn props_unfenced(&self, requested: Option<&str>) -> Result<Format<'_>> {
+    pub(crate) fn dump_sheet_props(&self, omitted: &mut bool) -> Result<Format<'_>> {
+        self.file
+            .0
+            .owner
+            .finish(|| self.props_unfenced(None, Some(omitted)))
+    }
+
+    fn props_unfenced(
+        &self,
+        requested: Option<&str>,
+        omitted: Option<&mut bool>,
+    ) -> Result<Format<'_>> {
         let (table, props) = match &self.item {
             Item::Workbook => (WORKBOOK_PROPS, workbook_props(self.file, requested)?),
             Item::Sheet(sheet) => (
@@ -843,6 +867,7 @@ impl<'f> Node<'f> {
                         self.file,
                         sheet.handle.position().get(),
                         requested,
+                        omitted,
                     )?),
                     name: sheet.handle.name().to_owned(),
                     state: sheet.handle.state(),
@@ -1229,7 +1254,7 @@ pub(crate) enum Props<'a> {
         calculation: Option<&'a xlsb::calc::Props>,
     },
     Sheet {
-        settings: Box<super::spec::print::Settings>,
+        settings: Box<super::setup::Settings>,
         name: String,
         state: xlsb::sheet::State,
     },
