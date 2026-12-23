@@ -9,7 +9,10 @@ use crate::slide_order::Refusal;
 /// Returns a property refusal for an unsupported format or a damaged frame.
 pub fn replacement_kind(data: &[u8]) -> Result<Kind, Refusal> {
     let (kind, valid) = match super::detect(data) {
-        Some(Kind::Png) => (Kind::Png, litchi_odraw::image::png_frame(data)),
+        Some(Kind::Png) => (
+            Kind::Png,
+            litchi_odraw::image::png_frame_len(data).is_some(),
+        ),
         Some(Kind::Jpeg) => (Kind::Jpeg, jpeg(data)),
         Some(Kind::Dib) => (Kind::Dib, bmp(data)),
         Some(Kind::Tiff) => (Kind::Tiff, tiff(data).is_some()),
@@ -60,7 +63,8 @@ fn jpeg(data: &[u8]) -> bool {
                     && body.len() >= 6
                     && body.len() == 4 + 2 * usize::from(body[0])
                     && bytes.len() > 2
-                    && bytes.ends_with(&[0xff, 0xd9]);
+                    // Some cameras append padding or metadata after EOI.
+                    && (bytes.ends_with(&[0xff, 0xd9]) || bytes[1..].windows(2).any(|w| w == [0xff,0xd9]));
             },
             _ => {},
         }
@@ -74,7 +78,12 @@ fn bmp(data: &[u8]) -> bool {
     }
     let short = |i: usize| u16::from_le_bytes([data[i], data[i + 1]]);
     let word = |i: usize| u32::from(short(i)) | (u32::from(short(i + 2)) << 16);
-    let size = word(2) as usize;
+    // A zero bfSize leaves the file length unspecified. Still bound the
+    // pixel array against the actual input and check the row stride below.
+    let size = match word(2) {
+        0 => data.len(),
+        n => n as usize,
+    };
     let start = word(10) as usize;
     let header = word(14) as usize;
     if size > data.len() || start >= size || header > start.saturating_sub(14) {
