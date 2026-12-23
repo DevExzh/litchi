@@ -140,3 +140,71 @@ fn conflicts_and_invalid_settings_are_atomic() {
         }
     }
 }
+
+#[test]
+fn libreoffice_omitted_flags_and_mode_replay_and_undo() {
+    let original = include_bytes!(
+        "../../../test-data/libreoffice-core/sc/qa/extras/testdocuments/tdf78897.xls"
+    );
+    let source = open_bytes(original.to_vec()).unwrap();
+    let defaults = props! {
+        Key::wire("calc.mode") => "auto", Key::wire("workbook.lockStructure") => false,
+        Key::wire("workbook.lockWindows") => false
+    };
+    assert_eq!(value(&source, "calc.mode").as_deref(), Some("auto"));
+    assert_eq!(
+        value(&source, "workbook.lockStructure").as_deref(),
+        Some("false")
+    );
+    assert_eq!(
+        source.set("/", defaults).unwrap().to_bytes().unwrap(),
+        original
+    );
+    let settings = props! {
+        Key::wire("calc.mode") => "manual", Key::wire("calc.iterate") => true,
+        Key::wire("calc.iterateCount") => 42, Key::wire("calc.iterateDelta") => 0.05,
+        Key::wire("calc.fullPrecision") => false, Key::wire("activeTab") => 1,
+        Key::wire("workbook.showObjects") => "none", Key::wire("workbook.lockStructure") => true,
+        Key::wire("workbook.lockWindows") => true,
+    };
+    let commit = source.edit(|tx| tx.set("/", settings.clone())).unwrap();
+    let edited = commit.file();
+    let restored = commit.patch().inverse().apply(edited).unwrap();
+    assert!(restored.to_bytes().unwrap() == original);
+    let bytes = edited.to_bytes().unwrap();
+    let reopened = open_bytes(bytes.clone()).unwrap();
+    assert!(
+        reopened
+            .set("/", settings.clone())
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == bytes
+    );
+    let replay = create(FileFormat::Xls)
+        .unwrap()
+        .batch(reopened.dump().unwrap().items(), BatchMode::Atomic)
+        .unwrap();
+    for (key, expected) in settings {
+        for file in [&reopened, replay.file()] {
+            assert_eq!(
+                value(file, key.as_str()),
+                Some(expected.to_string()),
+                "{key:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn chart_sheet_is_addressed_by_tab_position() {
+    let bytes = include_bytes!("../../../test-data/poi/test-data/spreadsheet/44010-TwoCharts.xls");
+    let book = open_bytes(bytes.to_vec()).unwrap();
+    assert_eq!(value(&book, "activeTab").as_deref(), Some("2"));
+    let moved = book.set("/", props! {Key::wire("activeTab") => 1}).unwrap();
+    assert_eq!(value(&moved, "activeTab").as_deref(), Some("1"));
+    let back = moved
+        .set("/", props! {Key::wire("activeTab") => 2})
+        .unwrap();
+    assert_eq!(value(&back, "activeTab").as_deref(), Some("2"));
+}

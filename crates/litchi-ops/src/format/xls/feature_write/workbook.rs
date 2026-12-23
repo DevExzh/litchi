@@ -9,7 +9,7 @@ use crate::format::workbook::spec::{WORKBOOK_PROPS as SHARED, WorkbookKey};
 use crate::node::{Value, spec::PropSpec};
 use crate::registry::{Access, Alias, Constraint, Entry};
 use crate::value::{Tokens, ValueType};
-use litchi_xls::{CalculationMode, sheet_features::edit::WorkbookSettings};
+use litchi_xls::{CalculationMode, ObjectDisplayMode, sheet_features::edit::WorkbookSettings};
 
 static MODES: Tokens = Tokens::new(
     "calculation mode",
@@ -129,7 +129,11 @@ pub(crate) fn value(key: Key, settings: &WorkbookSettings) -> Option<Value<'stat
         Key::Count => Value::Int(settings.count?.into()),
         Key::Delta => Value::Number(settings.delta?),
         Key::Precision => Value::Bool(settings.full_precision?),
-        Key::Objects => Value::Token(OBJECTS.values()[usize::from(settings.show_objects?)]),
+        Key::Objects => Value::Token(match settings.show_objects? {
+            ObjectDisplayMode::ShowAll => "all",
+            ObjectDisplayMode::ShowPlaceholders => "placeholders",
+            ObjectDisplayMode::HideAll => "none",
+        }),
         Key::Structure => Value::Bool(settings.lock_structure?),
         Key::Windows => Value::Bool(settings.lock_windows?),
         _ => return None,
@@ -167,7 +171,11 @@ impl Xls {
                 (Key::Delta, Arg::Number(v)) => settings.delta = Some(v),
                 (Key::Precision, Arg::Bool(v)) => settings.full_precision = Some(v),
                 (Key::Objects, Arg::Text(v)) => {
-                    settings.show_objects = OBJECTS.index(&v).map(|i| i as u16)
+                    settings.show_objects = Some(match v.as_str() {
+                        "all" => ObjectDisplayMode::ShowAll,
+                        "placeholders" => ObjectDisplayMode::ShowPlaceholders,
+                        _ => ObjectDisplayMode::HideAll,
+                    })
                 },
                 (Key::Structure, Arg::Bool(v)) => settings.lock_structure = Some(v),
                 (Key::Windows, Arg::Bool(v)) => settings.lock_windows = Some(v),

@@ -1,5 +1,6 @@
-//! Fixed-width BIFF8 settings. Plan against every original tab before writing.
+//! BIFF8 workbook settings. Plan against every original tab before writing.
 
+mod plan;
 use super::settings::{globals, unique, unsupported};
 use super::{Edit, Package, RefusalKind, Result, refused, stream, u16_at};
 use crate::calculation::{
@@ -11,10 +12,17 @@ use crate::calculation::{
 use crate::leniency::{RecordRepairs, ToleranceReport};
 use crate::protection::{PASSWORD_TYPE, PROTECT_TYPE, WINPROTECT_TYPE};
 use crate::workbook_view::WINDOW1_RECORD_TYPE as WINDOW1;
-use crate::{CalculationMode, WorksheetCalculation};
+use crate::{CalculationMode, ObjectDisplayMode, WorksheetCalculation};
+use plan::Plan;
 use stream::{Raw, WINDOW2};
 
-const HIDE_OBJ: u16 = 0x008d;
+use crate::environment::HIDE_OBJ_RECORD_TYPE as HIDE_OBJ;
+
+static DISPLAY: [ObjectDisplayMode; 3] = [
+    ObjectDisplayMode::ShowAll,
+    ObjectDisplayMode::ShowPlaceholders,
+    ObjectDisplayMode::HideAll,
+];
 
 /// Workbook settings. Absent fields leave a setting alone when writing.
 /// A read omits a calculation field when the sheets disagree about it.
@@ -33,12 +41,28 @@ pub struct WorkbookSettings {
     pub full_precision: Option<bool>,
     /// Zero-based tab in the primary window.
     pub active_tab: Option<u16>,
-    /// Object display, 0 for all, 1 for placeholders or 2 for none.
-    pub show_objects: Option<u16>,
+    /// Visibility of drawing and embedded objects.
+    pub show_objects: Option<ObjectDisplayMode>,
     /// Protect the workbook structure without a password.
     pub lock_structure: Option<bool>,
     /// Protect the workbook windows without a password.
     pub lock_windows: Option<bool>,
+    password: bool,
+    inconsistent: bool,
+}
+
+impl WorkbookSettings {
+    /// Whether a workbook password verifier is present and nonzero.
+    #[must_use]
+    pub fn has_password(&self) -> bool {
+        self.password
+    }
+
+    /// Whether the worksheet calculation records disagree.
+    #[must_use]
+    pub fn inconsistent_calculation(&self) -> bool {
+        self.inconsistent
+    }
 }
 
 impl Package {
@@ -50,7 +74,7 @@ impl Package {
         inspect(
             &self.workbook_stream()?,
             &WorkbookSettings::default(),
-            &mut Vec::new(),
+            &mut Plan::default(),
         )
     }
 }
@@ -67,7 +91,6 @@ impl Edit {
             || change
                 .delta
                 .is_some_and(|d| d < 0.0 || !d.is_finite() || d.is_subnormal())
-            || change.show_objects.is_some_and(|n| n > 2)
         {
             return Err(refused(
                 RefusalKind::InvalidValue,
@@ -75,17 +98,13 @@ impl Edit {
             ));
         }
         self.ensure_ready()?;
-        let mut writes = Vec::new();
-        inspect(&self.stream, change, &mut writes)?;
-        for (at, word) in writes {
-            self.stream[at..at + 2].copy_from_slice(&word.to_le_bytes());
-        }
+        let mut plan = Plan::default();
+        inspect(&self.stream, change, &mut plan)?;
+        plan.apply(&mut self.stream)?;
         self.operations = next;
         Ok(())
     }
 }
-
-type Writes = Vec<(usize, u16)>;
 
 fn field(records: &[Raw], kind: u16, len: usize) -> Result<Raw> {
     unique(records, kind)?
@@ -138,11 +157,73 @@ fn calculation(bytes: &[u8], records: &[Raw]) -> Result<WorksheetCalculation> {
     Ok(calc)
 }
 
+impl WorkbookSettings {
+    fn from_calc(calc: WorksheetCalculation) -> Self {
+        Self {
+            mode: Some(calc.mode()),
+            iterate: Some(calc.iteration_enabled()),
+            count: Some(calc.maximum_iterations()),
+            delta: Some(calc.iteration_delta()),
+            ..Default::default()
+        }
+    }
+
+    fn changes_calculation(&self) -> bool {
+        self.mode.is_some()
+            || self.count.is_some()
+            || self.iterate.is_some()
+            || self.delta.is_some()
+    }
+
+    fn merge_sheet(&mut self, first: bool, sheet: Self) {
+        fn merge<T: PartialEq>(first: bool, old: &mut Option<T>, value: Option<T>) -> bool {
+            if first {
+                *old = value;
+            } else if *old != value {
+                *old = None;
+                return true;
+            }
+            false
+        }
+        self.inconsistent |= merge(first, &mut self.mode, sheet.mode);
+        self.inconsistent |= merge(first, &mut self.iterate, sheet.iterate);
+        self.inconsistent |= merge(first, &mut self.count, sheet.count);
+        self.inconsistent |= merge(first, &mut self.delta, sheet.delta);
+    }
+}
+
+// Recover independently readable fields of an incomplete calculation block.
+// Editing still requires the checked block from the native collector.
+fn partial_calculation(bytes: &[u8], records: &[Raw]) -> WorkbookSettings {
+    let word = |kind| {
+        field(records, kind, 2)
+            .ok()
+            .map(|r| u16_at(r.payload(bytes), 0))
+    };
+    WorkbookSettings {
+        mode: match word(MODE) {
+            Some(0) => Some(CalculationMode::Manual),
+            Some(1) => Some(CalculationMode::Automatic),
+            Some(2) => Some(CalculationMode::AutomaticExceptTables),
+            _ if matches!(unique(records, MODE), Ok(None)) => Some(CalculationMode::Automatic),
+            _ => None,
+        },
+        count: word(COUNT).filter(|n| (1..=32767).contains(n)),
+        iterate: word(ITER).filter(|&n| n <= 1).map(|n| n != 0),
+        delta: field(records, DELTA, 8)
+            .ok()
+            .and_then(|r| r.payload(bytes).try_into().ok())
+            .map(f64::from_le_bytes)
+            .filter(|v| v.is_finite() && *v >= 0.0 && !v.is_subnormal()),
+        ..Default::default()
+    }
+}
+
 fn plan_calculation(
     records: &[Raw],
     old: WorksheetCalculation,
     change: &WorkbookSettings,
-    writes: &mut Writes,
+    plan: &mut Plan,
 ) -> Result<()> {
     for (kind, value) in [
         (
@@ -165,79 +246,125 @@ fn plan_calculation(
         ),
     ] {
         if let Some(value) = value {
-            writes.push((field(records, kind, 2)?.start + 4, value));
+            if kind == MODE && unique(records, MODE)?.is_none() {
+                let before = field(records, COUNT, 2).map_err(|_| {
+                    unsupported(
+                        "cannot insert CalcMode without CalcCount. Re-save the workbook in Excel",
+                    )
+                })?;
+                plan.insert(before.start, MODE, value);
+            } else {
+                plan.words.push((field(records, kind, 2)?.start + 4, value));
+            }
         }
     }
     if let Some(delta) = change.delta.filter(|&v| v != old.iteration_delta()) {
         let at = field(records, DELTA, 8)?.start + 4;
         for (i, pair) in delta.abs().to_le_bytes().chunks_exact(2).enumerate() {
-            writes.push((at + i * 2, u16_at(pair, 0)));
+            plan.words.push((at + i * 2, u16_at(pair, 0)));
         }
     }
     Ok(())
 }
 
-fn inspect(
-    bytes: &[u8],
-    change: &WorkbookSettings,
-    writes: &mut Writes,
-) -> Result<WorkbookSettings> {
+fn inspect(bytes: &[u8], change: &WorkbookSettings, plan: &mut Plan) -> Result<WorkbookSettings> {
     let g = globals(bytes)?;
-    let global = |kind, requested: Option<u16>, max, writes: &mut Writes| {
-        let r = field(&g.records, kind, 2)?;
-        let old = u16_at(r.payload(bytes), 0);
-        if old > max {
-            return Err(unsupported("invalid BIFF8 workbook setting"));
-        }
-        if let Some(v) = requested.filter(|&v| v != old) {
-            writes.push((r.start + 4, v));
-        }
-        Ok(old)
-    };
-    let structure = global(
+    // An absent protection flag means off. A malformed field is not
+    // a default and must not conceal the other fields.
+    let word =
+        |kind, max, default, requested: Option<u16>, plan: &mut Plan| -> Result<Option<u16>> {
+            let record = unique(&g.records, kind);
+            let old = match record {
+                Ok(Some(r)) if r.payload(bytes).len() == 2 => {
+                    Some(u16_at(r.payload(bytes), 0)).filter(|&n| n <= max)
+                },
+                Ok(None) => default,
+                _ => None,
+            };
+            if let Some(value) = requested {
+                let original = old.ok_or_else(|| {
+                    unsupported("invalid BIFF8 workbook setting. Re-save the workbook in Excel")
+                })?;
+                if let Ok(Some(r)) = record
+                    && original != value
+                {
+                    plan.words.push((r.start + 4, value));
+                }
+            }
+            Ok(old)
+        };
+    let structure = word(
         PROTECT_TYPE,
+        1,
+        Some(0),
         change.lock_structure.map(u16::from),
-        1,
-        writes,
-    )? != 0;
-    let windows = global(
+        plan,
+    )?
+    .map(|v| v != 0);
+    let windows = word(
         WINPROTECT_TYPE,
-        change.lock_windows.map(u16::from),
         1,
-        writes,
-    )? != 0;
-    let lock_changes = writes.len();
+        Some(0),
+        change.lock_windows.map(u16::from),
+        plan,
+    )?
+    .map(|v| v != 0);
+    let password = word(PASSWORD_TYPE, u16::MAX, Some(0), None, plan)?;
+    if change.lock_structure.is_some_and(|v| Some(v) != structure)
+        || change.lock_windows.is_some_and(|v| Some(v) != windows)
+    {
+        plan.protection(
+            &g,
+            change.lock_structure.or(structure).unwrap_or(false),
+            change.lock_windows.or(windows).unwrap_or(false),
+        )?;
+    }
+    let lock_changes = plan.len();
+    let display = change.show_objects.map(|mode| match mode {
+        ObjectDisplayMode::ShowAll => 0,
+        ObjectDisplayMode::ShowPlaceholders => 1,
+        ObjectDisplayMode::HideAll => 2,
+    });
     let mut current = WorkbookSettings {
-        lock_structure: Some(structure),
-        lock_windows: Some(windows),
-        full_precision: Some(
-            global(PRECISION, change.full_precision.map(u16::from), 1, writes)? != 0,
-        ),
-        show_objects: Some(global(HIDE_OBJ, change.show_objects, 2, writes)?),
+        lock_structure: structure,
+        lock_windows: windows,
+        password: password.is_some_and(|v| v != 0),
+        full_precision: word(
+            PRECISION,
+            1,
+            None,
+            change.full_precision.map(u16::from),
+            plan,
+        )?
+        .map(|v| v != 0),
+        show_objects: word(HIDE_OBJ, 2, None, display, plan)?.map(|v| DISPLAY[usize::from(v)]),
         ..Default::default()
     };
 
-    let window = field(&g.records, WINDOW1, 18)?;
-    let active = u16_at(window.payload(bytes), 10);
+    let window = field(&g.records, WINDOW1, 18).ok();
     let visible = |i: u16| {
         g.bounds
             .get(usize::from(i))
             .is_some_and(|b| b.kind != 6 && b.record.payload(bytes)[4] & 3 == 0)
     };
-    if !visible(active) {
-        return Err(unsupported("invalid active BIFF8 tab"));
-    }
-    current.active_tab = Some(active);
-    let select = change.active_tab.filter(|&v| v != active);
+    current.active_tab = window
+        .map(|w| u16_at(w.payload(bytes), 10))
+        .filter(|&tab| visible(tab));
+    let select = change.active_tab.filter(|&v| Some(v) != current.active_tab);
     if let Some(tab) = select {
+        let window = window
+            .filter(|_| current.active_tab.is_some())
+            .ok_or_else(|| {
+                unsupported("invalid Window1 selection. Re-save the workbook in Excel")
+            })?;
         if !visible(tab) {
             return Err(refused(
                 RefusalKind::InvalidValue,
                 "activeTab must name a visible tab",
             ));
         }
-        writes.push((window.start + 14, tab));
-        writes.push((window.start + 18, 1));
+        plan.words.push((window.start + 14, tab));
+        plan.words.push((window.start + 18, 1));
     }
 
     let mut tabs: Vec<_> = g.bounds.iter().enumerate().collect();
@@ -270,7 +397,7 @@ fn inspect(
             let flags = u16_at(r.payload(bytes), 0);
             if flags & 0x200 != 0 {
                 selected += 1;
-            } else if index == usize::from(active) {
+            } else if Some(index) == current.active_tab.map(usize::from) {
                 return Err(unsupported("the active BIFF8 sheet is not selected"));
             }
             let value = if index == usize::from(tab) {
@@ -279,46 +406,48 @@ fn inspect(
                 flags & !mask
             };
             if flags != value {
-                writes.push((r.start + 4, value));
+                plan.words.push((r.start + 4, value));
             }
         }
         if bound.kind == 2 {
             continue;
         }
-        if let Some(r) = unique(&records, PROTECT_TYPE)? {
-            protected |= r.payload(bytes) != [0, 0];
-        }
-        let calc = calculation(bytes, &records)?;
-        plan_calculation(&records, calc, change, writes)?;
-        fn common<T: PartialEq>(first: bool, old: Option<T>, new: T) -> Option<T> {
-            (first || old.as_ref() == Some(&new)).then_some(new)
-        }
-        current.mode = common(first, current.mode, calc.mode());
-        current.count = common(first, current.count, calc.maximum_iterations());
-        current.iterate = common(first, current.iterate, calc.iteration_enabled());
-        current.delta = common(first, current.delta, calc.iteration_delta());
+        protected |= match unique(&records, PROTECT_TYPE) {
+            Ok(Some(r)) => r.payload(bytes) != [0, 0],
+            Err(_) => true,
+            Ok(None) => false,
+        };
+        let sheet = match calculation(bytes, &records) {
+            Ok(calc) => {
+                plan_calculation(&records, calc, change, plan)?;
+                WorkbookSettings::from_calc(calc)
+            },
+            Err(e) if change.changes_calculation() => return Err(e),
+            Err(_) => partial_calculation(bytes, &records),
+        };
+        current.merge_sheet(first, sheet);
         first = false;
     }
-    if select.is_some() && selected != usize::from(u16_at(window.payload(bytes), 14)) {
+    if select.is_some()
+        && let Some(window) = window
+        && selected != usize::from(u16_at(window.payload(bytes), 14))
+    {
         return Err(unsupported("inconsistent BIFF8 window selection count"));
     }
-    if first
-        && (change.mode.is_some()
-            || change.count.is_some()
-            || change.iterate.is_some()
-            || change.delta.is_some())
-    {
+    if first && change.changes_calculation() {
         return Err(unsupported(
             "the workbook has no worksheet calculation settings",
         ));
     }
     // Passwordless locks may be changed, but unlocking and changing
     // protected settings together must still respect the original locks.
-    let protected_change = (structure || windows) && writes.len() > lock_changes;
-    if !writes.is_empty()
+    let locked = structure == Some(true) || windows == Some(true);
+    if plan.len() != 0
         && (protected
-            || protected_change
-            || field(&g.records, PASSWORD_TYPE, 2)?.payload(bytes) != [0, 0])
+            || (locked && plan.len() > lock_changes)
+            || password != Some(0)
+            || structure.is_none()
+            || windows.is_none())
     {
         return Err(refused(
             RefusalKind::Protected,
@@ -338,26 +467,18 @@ pub(crate) fn inherit_calculation(source: &[u8], template: &mut [u8]) {
     let Ok(calc) = calculation(source, &records) else {
         return;
     };
-    let settings = WorkbookSettings {
-        mode: Some(calc.mode()),
-        iterate: Some(calc.iteration_enabled()),
-        count: Some(calc.maximum_iterations()),
-        delta: Some(calc.iteration_delta()),
-        ..Default::default()
-    };
-    let mut writes = Vec::new();
+    let settings = WorkbookSettings::from_calc(calc);
+    let mut plan = Plan::default();
     if sheet_records(template, 0, &mut records).is_ok()
         && plan_calculation(
             &records,
             WorksheetCalculation::default(),
             &settings,
-            &mut writes,
+            &mut plan,
         )
         .is_ok()
     {
-        for (at, word) in writes {
-            template[at..at + 2].copy_from_slice(&word.to_le_bytes());
-        }
+        Plan::write_words(template, plan.words);
     }
 }
 
@@ -398,5 +519,64 @@ mod tests {
         edit.stream[password] = 0;
         edit.set_workbook_settings(&change).unwrap();
         assert_eq!(edit.stream, expected);
+    }
+
+    #[test]
+    fn replacing_multiple_selection_preserves_the_group_on_equal_tab() {
+        let mut builder = crate::Builder::new();
+        builder.add_worksheet("First").unwrap();
+        builder.add_worksheet("Second").unwrap();
+        let mut edit = builder.build().unwrap().edit_sheet_features().unwrap();
+        edit.ensure_ready().unwrap();
+        let g = globals(&edit.stream).unwrap();
+        let count = field(&g.records, WINDOW1, 18).unwrap().start + 18;
+        let flags: Vec<_> = g
+            .bounds
+            .iter()
+            .map(|bound| {
+                let mut records = Vec::new();
+                sheet_records(&edit.stream, bound.position, &mut records).unwrap();
+                field(&records, WINDOW2, 18).unwrap().start + 5
+            })
+            .collect();
+        edit.stream[flags[1]] |= 2;
+        let mut change = WorkbookSettings {
+            active_tab: Some(1),
+            ..Default::default()
+        };
+        assert!(edit.set_workbook_settings(&change).is_err());
+        edit.stream[count] = 2;
+        let grouped = edit.stream.clone();
+        change.active_tab = Some(0);
+        edit.set_workbook_settings(&change).unwrap();
+        assert_eq!(edit.stream, grouped);
+        change.active_tab = Some(1);
+        edit.set_workbook_settings(&change).unwrap();
+        assert_eq!(edit.stream[count], 1);
+        assert_eq!(edit.stream[flags[0]] & 6, 0);
+        assert_eq!(edit.stream[flags[1]] & 6, 6);
+    }
+
+    #[test]
+    fn unreadable_fields_do_not_hide_their_neighbors() {
+        let mut edit = Package::new().unwrap().edit_sheet_features().unwrap();
+        edit.ensure_ready().unwrap();
+        let g = globals(&edit.stream).unwrap();
+        let pos = field(&g.records, HIDE_OBJ, 2).unwrap().start + 4;
+        edit.stream[pos] = 7;
+        let mut records = Vec::new();
+        sheet_records(&edit.stream, g.bounds[0].position, &mut records).unwrap();
+        edit.stream[field(&records, ITER, 2).unwrap().start + 4] = 4;
+        let values = inspect(
+            &edit.stream,
+            &WorkbookSettings::default(),
+            &mut Plan::default(),
+        )
+        .unwrap();
+        assert_eq!(values.show_objects, None);
+        assert_eq!(values.iterate, None);
+        assert_eq!(values.full_precision, Some(true));
+        assert_eq!(values.count, Some(100));
+        assert_eq!(values.active_tab, Some(0));
     }
 }
