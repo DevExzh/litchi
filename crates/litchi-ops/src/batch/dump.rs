@@ -1958,7 +1958,7 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
                 "FALSE" | "false" | "0" => PropValue::Bool(false),
                 _ => PropValue::from(text.clone()),
             },
-            _ => PropValue::from(text.clone()),
+            _ => PropValue::from(text),
         };
         content.push(crate::Key::wire("value"), value);
     }
