@@ -27,6 +27,8 @@ pub(crate) mod group_space;
 pub mod iwork;
 #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod metadata;
+#[cfg(feature = "ods")]
+pub(crate) mod odf_chart;
 #[cfg(any(feature = "odt", feature = "odp"))]
 pub(crate) mod odf_math;
 #[cfg(any(feature = "ods", feature = "odp", odf_objects))]

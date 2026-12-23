@@ -177,8 +177,12 @@ fn replace_content_xml_with_mode(
         if path != constants::ODF_CONTENT || replacement != content.as_bytes() {
             return invalid("checked content.xml splice assembled unexpected bytes");
         }
-        if let Some(bytes) = try_preserve_content_replacement(source, replacement, verify_payloads)
-        {
+        if let Some(bytes) = try_preserve_content_replacement(
+            source,
+            constants::ODF_CONTENT,
+            replacement,
+            verify_payloads,
+        ) {
             return Ok(bytes);
         }
     }
@@ -223,7 +227,9 @@ pub fn replace_content_xml_spliced(
     if source.get_file(constants::ODF_CONTENT)? == replacement {
         return Ok(source.as_bytes().to_vec());
     }
-    if let Some(bytes) = try_preserve_content_replacement(source, replacement, false) {
+    if let Some(bytes) =
+        try_preserve_content_replacement(source, constants::ODF_CONTENT, replacement, false)
+    {
         return Ok(bytes);
     }
     rebuild_package(
@@ -236,8 +242,54 @@ pub fn replace_content_xml_spliced(
     )
 }
 
+/// Replace the content of an existing embedded chart, preserving every
+/// other member including the manifest and the host's replacement image.
+///
+/// # Errors
+///
+/// Returns an error for an invalid chart, a non-chart member or a package
+/// whose other members cannot be preserved exactly.
+pub fn replace_chart_content(
+    source: &OwnedPackage,
+    path: &str,
+    xml: &str,
+    limits: crate::XmlStreamLimits,
+) -> std::result::Result<Vec<u8>, crate::Error> {
+    let package = source.package()?;
+    let media = path
+        .strip_suffix("content.xml")
+        .filter(|root| root.ends_with('/'))
+        .and_then(|root| package.manifest().get_media_type(root));
+    if !matches!(
+        media,
+        Some(constants::ODF_CHART | constants::ODF_CHART_TEMPLATE)
+    ) || xml.len() > MAX_CONTENT_REPLACEMENT_BYTES
+    {
+        return Err(Error::Unsupported(
+            "expected an embedded chart content part within the size limit".into(),
+        )
+        .into());
+    }
+    crate::chart::read(xml, limits)?;
+    if source.get_file(path)? == xml.as_bytes() {
+        return Ok(source.as_bytes().to_vec());
+    }
+    try_preserve_content_replacement(source, path, xml.as_bytes().to_vec(), true).ok_or_else(|| {
+        let reason = if package
+            .files()
+            .is_ok_and(|files| files.iter().any(|p| is_signature_owner_path(p)))
+        {
+            "editing the chart would invalidate the package signature"
+        } else {
+            "cannot preserve the other members of this chart package"
+        };
+        Error::Unsupported(reason.into()).into()
+    })
+}
+
 fn try_preserve_content_replacement(
     source: &OwnedPackage,
+    member: &str,
     replacement: Vec<u8>,
     verify_payloads: bool,
 ) -> Option<Vec<u8>> {
@@ -245,9 +297,8 @@ fn try_preserve_content_replacement(
     let package = source.package().ok()?;
     let files = package.files().ok()?;
     if package.manifest().entries.keys().any(|path| {
-        path != constants::ODF_CONTENT
-            && soapberry_zip::path::ZipFilePath::from_str(path.as_str()).as_str()
-                == constants::ODF_CONTENT
+        path != member
+            && soapberry_zip::path::ZipFilePath::from_str(path.as_str()).as_str() == member
     }) {
         // Match the archive reader's path normalization before preserving raw
         // bytes. A normalized alias (including traversal and backslash forms)
@@ -259,7 +310,7 @@ fn try_preserve_content_replacement(
     if package.manifest().has_encrypted_entries()
         || package
             .manifest()
-            .get_entry(constants::ODF_CONTENT)
+            .get_entry(member)
             .is_some_and(|entry| entry.size.is_some())
         || files.iter().any(|path| is_signature_owner_path(path))
     {
@@ -288,9 +339,9 @@ fn try_preserve_content_replacement(
         // file first so a malformed payload cannot take the raw path when the
         // established logical rebuild would have rejected the source.
         for path in &files {
-            // `replace_content_xml*` has already read and verified content.xml
+            // The caller has already read and verified the selected member
             // before reaching this helper; avoid inflating that member twice.
-            if path != constants::ODF_CONTENT && !path.ends_with('/') {
+            if path != member && !path.ends_with('/') {
                 package.get_file(path).ok()?;
             }
         }
@@ -302,7 +353,7 @@ fn try_preserve_content_replacement(
         let record = records.next_entry().ok()??;
         let normalized = record.file_path().try_normalize().ok()?;
         let name = normalized.as_ref();
-        if name == constants::ODF_CONTENT {
+        if name == member {
             if replaced || record.is_dir() {
                 return None;
             }
