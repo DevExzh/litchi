@@ -1,6 +1,5 @@
 //! Word repeats character defaults in paragraph styles and in the body.
-//! Changing the paragraph resets paragraph properties only. A character
-//! setting already present on every run stays in effect without rewriting it.
+//! Resolve each script setting through the style ancestry independently.
 
 use super::{Error, Formatting, Package, Paragraph, Position, edit, inherit, position};
 
@@ -13,40 +12,24 @@ fn unsupported(name: &'static str) -> Error {
 }
 
 fn check(expected: &Formatting, run: &Formatting) -> Result<(), Error> {
-    if expected.language.is_some() && expected.language != run.language
-        || expected.east_asian_language.is_some()
-            && expected.east_asian_language != run.east_asian_language
-        || expected.language_no_proof.is_some()
-            && expected.language_no_proof != run.language_no_proof
-        || expected.east_asian_language_no_proof.is_some()
-            && expected.east_asian_language_no_proof != run.east_asian_language_no_proof
-    {
-        return Err(unsupported("language"));
-    }
-    if expected.kerning != 0 && expected.kerning != run.kerning {
-        return Err(unsupported("kerning"));
-    }
-    let a = &expected.associated;
-    let b = &run.associated;
-    if a.font_ref.is_some() && a.font_ref != b.font_ref
-        || a.font_size.is_some() && a.font_size != b.font_size
-        || a.language.is_some() && a.language != b.language
-    {
-        return Err(unsupported("associated font, size or language"));
-    }
-    if expected.direction.is_some() && expected.direction != run.direction
-        || expected.complex_script.is_some() && expected.complex_script != run.complex_script
+    if expected
+        .direction
+        .is_some_and(|d| d != run.direction.unwrap_or(crate::TextDirection::LeftToRight))
+        || expected
+            .complex_script
+            .is_some_and(|c| c != run.complex_script.unwrap_or(false))
     {
         return Err(unsupported("character direction"));
-    }
-    if expected.character_grid.is_some() && expected.character_grid != run.character_grid {
-        return Err(unsupported("character grid"));
     }
     Ok(())
 }
 
 #[derive(Default)]
 struct Defaults {
+    scripts: edit::scripts::Scripts,
+    level: Option<u8>,
+    list: Option<i32>,
+    no_proof: Option<bool>,
     bold: Option<bool>,
     italic: Option<bool>,
     alpha: bool,
@@ -74,23 +57,35 @@ pub(super) fn apply(
             let Some(style) = source.styles().get(index.get()) else {
                 break;
             };
-            if validate && let Some(declared) = source.model().style_declarations.get(index.get()) {
-                if let Some(reason) = declared.unsupported {
-                    return Err(unsupported(reason));
+            if let Some(declared) = source.model().style_declarations.get(index.get()) {
+                flags.scripts.grid = flags.scripts.grid.or(style.formatting.character_grid);
+                flags.scripts.inherit(
+                    edit::scripts::Scripts::capture(&style.formatting),
+                    declared.mask,
+                );
+                if declared.mask & crate::style::Property::NoProof.bit() != 0 {
+                    flags.no_proof.get_or_insert(style.formatting.no_proof);
                 }
-                if declared.check_runs {
-                    if let Some(text) = existing.filter(|t| !t.is_empty()) {
-                        for run in text.runs() {
-                            check(&style.formatting, run.format().raw())?;
+                if validate {
+                    if let Some(reason) = declared.unsupported {
+                        return Err(unsupported(reason));
+                    }
+                    if declared.check_runs {
+                        if let Some(text) = existing.filter(|t| !t.is_empty()) {
+                            for run in text.runs() {
+                                check(&style.formatting, run.format().raw())?;
+                            }
+                        } else {
+                            check(&style.formatting, &Formatting::default())?;
                         }
-                    } else {
-                        check(&style.formatting, &Formatting::default())?;
                     }
                 }
             }
             flags.bold = flags.bold.or(style.formatting.associated.bold);
             flags.italic = flags.italic.or(style.formatting.associated.italic);
             if let Some(para) = &style.paragraph {
+                flags.level = flags.level.or(para.list_level);
+                flags.list = flags.list.or(para.list_override);
                 flags.alpha |= para.line_breaking.auto_space_alphabetic;
                 flags.numbers |= para.line_breaking.auto_space_numbers;
                 flags.adjust |= para.line_breaking.adjust_right_indent;
@@ -119,10 +114,25 @@ pub(super) fn apply(
         old.contextual,
         new.contextual,
     );
+    if (p.list_override, p.list_level) == (old.list, old.level) {
+        if let Some(id) = new.list
+            && id != 0
+            && !source.list_overrides().iter().any(|l| l.index == id)
+        {
+            return Err(unsupported("an undefined list override (\\ls)"));
+        }
+        p.list_override = new.list;
+        p.list_level = new.level;
+    }
     let mut runs = super::Characters::default();
+    let proof = old.no_proof.is_some() || new.no_proof.is_some();
     let bold = old.bold.is_some() || new.bold.is_some();
     let italic = old.italic.is_some() || new.italic.is_some();
     for (patch, values) in [(&mut runs.old, old), (&mut runs.new, new)] {
+        patch.scripts = values.scripts;
+        if proof {
+            *patch = patch.with_no_proof(values.no_proof.unwrap_or(false));
+        }
         patch.set_associated(
             bold.then_some(values.bold.unwrap_or(false)),
             italic.then_some(values.italic.unwrap_or(false)),

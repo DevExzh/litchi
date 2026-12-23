@@ -96,7 +96,7 @@ pub(super) fn apply(
     p: &mut Paragraph,
     existing: Option<crate::text::Paragraph<'_>>,
 ) -> Result<Characters, Error> {
-    let previous = p.paragraph_style.and_then(|n| position(source, n));
+    let previous = position(source, p.paragraph_style.unwrap_or(0));
     let next =
         position(source, id).ok_or(Error::unsupported_source("unknown RTF paragraph style"))?;
     let mut runs = word::apply(source, previous, next, p, existing)?;

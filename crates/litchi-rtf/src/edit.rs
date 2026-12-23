@@ -40,6 +40,7 @@ mod picture_payload;
 mod producer_paragraphs;
 mod resources;
 mod run_format;
+mod scripts;
 mod table;
 mod transfer;
 pub use composition::{
@@ -5851,6 +5852,7 @@ fn commit_body_run_formats(
             || changed.highlight.is_some()
             || changed.underline_color.is_some()
             || changed.fill.is_some()
+            || changed.has_script_controls()
             || changed.rtl().is_some()
         {
             // A group restores even an omitted highlight and an implicit
@@ -6525,7 +6527,7 @@ fn encoded_run_format_controls(
 ) -> Result<Vec<u8>, Error> {
     let mut output = BoundedVec::new(limits.max_input_bytes());
     for (word, value) in [
-        ("f", patch.font),
+        ("f", patch.font.filter(|_| patch.selected_font().is_none())),
         ("cf", patch.color),
         ("highlight", patch.highlight),
         ("ulc", patch.underline_color),
@@ -6539,9 +6541,10 @@ fn encoded_run_format_controls(
     if let Some(rtl) = patch.rtl() {
         output.append(if rtl { br"\rtlch " } else { br"\ltrch " })?;
     }
+    if patch.has_script_controls() {
+        patch.script_controls(&mut crate::Formatting::default(), Some(&mut output))?;
+    }
     for (word, flag) in [
-        ("ab", patch.associated_bold()),
-        ("ai", patch.associated_italic()),
         ("shad", patch.shadow()),
         ("embo", patch.emboss()),
         ("impr", patch.imprint()),

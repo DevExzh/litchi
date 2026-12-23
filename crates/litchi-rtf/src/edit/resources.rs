@@ -11,6 +11,7 @@ pub struct RunTables {
     pub(super) source: Package,
     layout: Option<header::InfoLayout>,
     existing_only: bool,
+    themes: Option<[Option<NonZeroU16>; 8]>,
     fonts: HashMap<String, Option<NonZeroU16>>,
     colors: HashMap<Value, NonZeroU16>,
     names: Vec<u8>,
@@ -33,6 +34,7 @@ impl RunTables {
             source: source.clone(),
             layout: None,
             existing_only: false,
+            themes: None,
             fonts: HashMap::new(),
             colors: HashMap::new(),
             names: Vec::new(),
@@ -125,6 +127,42 @@ impl RunTables {
         self.names.extend_from_slice(b";}");
         self.fonts.insert(name.to_owned(), Some(id));
         patch.font = Some(id);
+        Ok(patch)
+    }
+
+    /// Select an existing theme font without changing its fallback name or charset.
+    ///
+    /// # Errors
+    /// Refuses a missing or ambiguous theme role.
+    pub fn theme_font(
+        &mut self,
+        mut patch: RunFormatPatch,
+        key: crate::style::Property,
+        theme: crate::font::Theme,
+    ) -> Result<RunFormatPatch, Error> {
+        let roles = self.themes.get_or_insert_with(|| {
+            let mut roles = [None; 8];
+            let mut seen = 0u16;
+            let fonts = self.source.model().font_table();
+            for (i, font) in fonts.fonts().iter().enumerate() {
+                if let Some(theme) = font.theme
+                    && let Ok(id) = u16::try_from(i)
+                    && fonts.is_defined(id)
+                {
+                    let bit = 1 << theme as usize;
+                    if let Some(role)=roles.get_mut(theme as usize) {*role = if seen & bit == 0 { slot(id) } else { None };}
+                    seen |= bit;
+                }
+            }
+            roles
+        });
+        let id = roles.get(theme as usize).copied().flatten().ok_or(Error::unsupported_source(
+            "expected a unique matching theme font in the RTF font table",
+        ))?;
+        let i = super::scripts::key_index(key)
+            .filter(|i| *i < 4)
+            .ok_or(Error::unsupported_source("expected an RTF script font"))?;
+        patch.scripts.set(i, id.get() - 1);
         Ok(patch)
     }
 
@@ -447,6 +485,7 @@ fn same_resources(before: &Package, after: &Package) -> bool {
         for id in [Some(raw.font_ref), raw.associated.font_ref]
             .into_iter()
             .flatten()
+            .chain(raw.script_fonts.into_iter().flatten().map(|n| n.get() - 1))
         {
             if before.fonts().resolve(id).map(|f| f.name())
                 != after.fonts().resolve(id).map(|f| f.name())
