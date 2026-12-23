@@ -807,8 +807,11 @@ impl Out {
     ) -> Result<(Props<'static>, Props<'static>)> {
         let before = self.warnings.len();
         let add = self.props(node, element, Command::Add, exclude)?;
-        // Every writable RTF paragraph property is accepted on add.
-        if self.format == FileFormat::Rtf && element == ElementKind::Paragraph {
+        // All writable RTF paragraph and run properties are accepted on
+        // add, including the script fonts. There is no follow-up set.
+        if self.format == FileFormat::Rtf
+            && matches!(element, ElementKind::Paragraph | ElementKind::Run)
+        {
             return Ok((add, Props::new()));
         }
         let middle = self.warnings.len();
