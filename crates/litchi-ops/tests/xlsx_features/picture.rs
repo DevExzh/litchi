@@ -261,3 +261,23 @@ fn dump_reports_one_picture_warning_per_sheet_from_relationships() {
         }
     }
 }
+
+#[test]
+fn unformatted_picture_in_a_strict_drawing_can_be_formatted_later() {
+    use litchi_ops::Key;
+    let source = include_bytes!(
+        "../../../../test-data/microsoft-office/excel/excel-visual-analytics-strict.xlsx"
+    );
+    let file = litchi_ops::open_bytes(source.to_vec()).unwrap();
+    let picture = || NewNode::wire("picture").prop(Key::wire("src"), PNG);
+    let file = file
+        .add("/sheet[1]", picture().prop(Key::wire("opacity"), "50%"))
+        .unwrap()
+        .file;
+    let added = file.add("/sheet[1]", picture()).unwrap();
+    let path = "/sheet[1]/picture[2]";
+    let edited = reopen(&added.file, false)
+        .set(path, props! {Key::wire("opacity") => "75%"})
+        .unwrap();
+    assert_eq!(prop(&edited, path, "opacity").as_deref(), Some("0.75"));
+}
