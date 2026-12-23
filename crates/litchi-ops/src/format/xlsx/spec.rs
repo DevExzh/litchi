@@ -1331,8 +1331,9 @@ pub(crate) static WORKBOOK_CAPABILITY_PROPS: [PropSpec; WORKBOOK_PROPS.len()] = 
     props
 };
 
+pub(crate) use super::dimension_write::COLUMN_CAPABILITY_PROPS;
 use crate::format::workbook::dimensions;
-pub(crate) use dimensions::{COLUMN_CAPABILITY_PROPS, COLUMN_WRITE_TABLE};
+pub(crate) use dimensions::COLUMN_WRITE_TABLE;
 pub(crate) static ROW_WRITE_TABLE: Table<dimensions::Setter, 4, 2> =
     dimensions::rows(Length::from_points(409));
 pub(crate) static ROW_CAPABILITY_PROPS: &[PropSpec] = &dimensions::row_props(&ROW_WRITE_TABLE);

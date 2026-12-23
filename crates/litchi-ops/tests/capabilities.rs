@@ -997,7 +997,9 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                         | "printTitleRows"
                         | "printTitleCols"
                 );
+            let autofit = element.name() == "column" && property.name() == "autofit";
             let write_only = layout_write
+                || autofit
                 || (cell_write
                     && ((element.name() == "range" && property.name() != "merge")
                         || matches!(
@@ -1026,6 +1028,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                 (cell_write && property.name() != "ref")
                     || sheet_write
                     || dimension_write
+                    || autofit
                     || link_write
                     || layout_write
                     || sheet_setting

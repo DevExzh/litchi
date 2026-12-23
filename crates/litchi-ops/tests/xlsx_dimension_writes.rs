@@ -492,3 +492,92 @@ fn dimension_staged_byte_limit_and_unknown_predicate_refuse_atomically() {
         );
     }
 }
+
+#[test]
+fn autofit_measures_each_column_before_the_edit_and_preserves_cells() {
+    use litchi_ops::Key;
+    let source = open_owner(&fixture(), false)
+        .set(
+            "/Sheet1/A1",
+            props! {Key::wire("value") => "short\n東京広島京都"},
+        )
+        .unwrap()
+        .set(
+            "/Sheet1/B1",
+            props! {Key::wire("value") => 0.125, Key::wire("numberformat") => "0.00%"},
+        )
+        .unwrap()
+        .set("/Sheet1/col[A]", props! {Key::wire("width") => 14.0})
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    for file in [open_owner(&source, false), open_owner(&source, true)] {
+        let target = root_query("col[A], col[B]");
+        let fit = props! {Key::wire("autoFit") => true, Key::wire("hidden") => true};
+        let commit = file.edit(|tx| tx.set(target.clone(), fit.clone())).unwrap();
+        let saved = commit.file().to_bytes().unwrap();
+        let reopened = open_owner(&saved, false);
+        for (col, width) in [("A", "14"), ("B", "8")] {
+            let path = format!("/Sheet1/col[{col}]");
+            assert_eq!(
+                format_property(&reopened, &path, "width").as_deref(),
+                Some(width)
+            );
+            assert_eq!(
+                format_property(&reopened, &path, "hidden").as_deref(),
+                Some("true")
+            );
+        }
+        assert_eq!(
+            format_property(&reopened, "/Sheet1/B1", "display").as_deref(),
+            Some("12.50%")
+        );
+        assert_eq!(
+            reopened.set(target, fit).unwrap().to_bytes().unwrap(),
+            saved
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            source
+        );
+        let fixed = reopened
+            .set(COL_B, props! {Key::wire("autofit") => false})
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        let native = litchi_xlsx::Package::from_bytes(&fixed).unwrap();
+        let sheet = native.workbook_ref().sheet(0usize).unwrap().unwrap();
+        assert!(sheet.column("A").unwrap().best_fit());
+        assert!(!sheet.column("B").unwrap().best_fit());
+        assert_eq!(sheet.column("B").unwrap().width().unwrap().get(), 8.0);
+    }
+}
+
+#[test]
+fn autofit_rejects_ambiguous_widths_and_invalid_flags() {
+    use litchi_ops::Key;
+    let file = open_owner(&fixture(), false);
+    let fit = Key::wire("autofit");
+    let width = Key::wire("width");
+    for conflict in [
+        props! {fit.clone() => true, width.clone() => 10.0},
+        props! {width => 10.0, fit.clone() => true},
+        props! {fit => true, Key::wire("autoFit") => false},
+    ] {
+        assert_eq!(
+            file.set(COL_B, conflict).unwrap_err().code(),
+            Code::InvalidArgument
+        );
+    }
+    let error = file
+        .set(COL_B, props! {Key::wire("AutoFit") => "invalid"})
+        .unwrap_err();
+    assert_eq!(error.code(), Code::InvalidValue);
+    assert_eq!(error.property_wire(), Some("AutoFit"));
+}

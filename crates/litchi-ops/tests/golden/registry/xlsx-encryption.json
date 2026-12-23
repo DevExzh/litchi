@@ -2591,6 +2591,12 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "autofit": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "propertyGaps": {
