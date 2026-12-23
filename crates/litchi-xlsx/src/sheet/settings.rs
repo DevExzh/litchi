@@ -151,24 +151,34 @@ impl Edit {
         &self,
         sheet: usize,
         table: &litchi_opc::PackURI,
+        before: Rect,
         area: Rect,
     ) -> Result<()> {
         use litchi_opc::constants::relationship_type as rt;
 
+        // Shrinking within the old rectangle cannot introduce an overlap.
+        if before.contains(area.start())
+            && area.end().0 <= before.end().0
+            && area.end().1 <= before.end().1
+        {
+            return Ok(());
+        }
+        let conflicts =
+            |other| crate::merge::overlaps(area, other) && !crate::merge::overlaps(before, other);
         let uri = self.staged.worksheet(sheet)?;
         let xml = self.staged.blob(&uri)?;
         let conflict = || Error::Unsupported {
             feature: "a table range overlapping another table, worksheet filter or merged cells",
         };
         if memchr::memmem::find(xml, b"mergeCell").is_some()
-            && crate::workbook::cell_search::overlaps_merge(xml, area)?
+            && crate::workbook::cell_search::new_merge_overlap(xml, area, before)?
         {
             return Err(conflict());
         }
         if memchr::memmem::find(xml, b"autoFilter").is_some()
             && let Some(filter) = crate::auto_filter::parse_auto_filter(xml)?
             && let Some(reference) = filter.reference()
-            && crate::merge::overlaps(area, Rect::from_a1(&reference.as_str().replace('$', ""))?)
+            && conflicts(Rect::from_a1(&reference.as_str().replace('$', ""))?)
         {
             return Err(conflict());
         }
@@ -179,7 +189,7 @@ impl Edit {
             if &other != table {
                 let other = crate::table::parse_table_xml(self.staged.blob(&other)?)?
                     .ok_or_else(|| invalid("missing adjacent table"))?;
-                if crate::merge::overlaps(area, other.range()?) {
+                if conflicts(other.range()?) {
                     return Err(conflict());
                 }
             }
@@ -247,7 +257,7 @@ impl Edit {
         };
         let mut changes = Vec::new();
         if range != before_range {
-            self.check_table_area(sheet, &uri, range)?;
+            self.check_table_area(sheet, &uri, before_range, range)?;
             changes.push(("ref", Some(range.a1())));
         }
         if let Some(header) = header {

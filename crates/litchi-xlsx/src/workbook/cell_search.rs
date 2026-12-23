@@ -20,19 +20,19 @@ pub(crate) fn occupied(xml: &[u8], area: Rect) -> Result<bool> {
     Ok(find(xml, Search::Occupied(area))?.is_some())
 }
 
-pub(crate) fn overlaps_merge(xml: &[u8], area: Rect) -> Result<bool> {
-    Ok(find(xml, Search::Merge(area))?.is_some())
+pub(crate) fn new_merge_overlap(xml: &[u8], area: Rect, before: Rect) -> Result<bool> {
+    Ok(find(xml, Search::Merge(area, before))?.is_some())
 }
 
 enum Search<'a> {
     Formula(&'a mut dyn FnMut(&str) -> bool),
     Occupied(Rect),
-    Merge(Rect),
+    Merge(Rect, Rect),
 }
 
 fn find(xml: &[u8], mut search: Search<'_>) -> Result<Option<Cell>> {
     let area = match &search {
-        Search::Occupied(area) | Search::Merge(area) => Some(*area),
+        Search::Occupied(area) | Search::Merge(area, _) => Some(*area),
         Search::Formula(_) => None,
     };
     let mut reader = NsReader::from_reader(xml);
@@ -87,7 +87,7 @@ fn find(xml: &[u8], mut search: Search<'_>) -> Result<Option<Cell>> {
                     }
                     root_seen = true;
                 } else if depth == 1 {
-                    data = !empty && !matches!(search, Search::Merge(_)) && is(b"sheetData");
+                    data = !empty && !matches!(search, Search::Merge(..)) && is(b"sheetData");
                     merges = !empty && area.is_some() && is(b"mergeCells");
                 } else if merges && depth == 2 && is(b"mergeCell") {
                     let reference = unqualified_attribute_value(&e, b"ref", decoder)?
@@ -95,6 +95,7 @@ fn find(xml: &[u8], mut search: Search<'_>) -> Result<Option<Cell>> {
                     let merged = Rect::from_a1(&reference)?;
                     if let Some(area) = area
                         && crate::merge::overlaps(area, merged)
+                        && !matches!(search, Search::Merge(_, old) if crate::merge::overlaps(old, merged))
                     {
                         return Ok(Some(area.start()));
                     }

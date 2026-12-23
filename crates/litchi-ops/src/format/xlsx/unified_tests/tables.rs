@@ -179,3 +179,45 @@ fn names_with_combining_marks_still_protect_structured_references() {
         Code::UnsupportedProperty
     );
 }
+
+#[test]
+fn preexisting_merges_allow_shrink_and_do_not_mask_new_conflicts() {
+    let mut data = data_sheet();
+    data.xml = data
+        .xml
+        .replace(
+            r#"<mergeCell ref="E1:F2"/>"#,
+            r#"<mergeCell ref="A2:B2"/><mergeCell ref="A8:B8"/>"#,
+        )
+        .replace("mergeCells count=\"1\"", "mergeCells count=\"2\"");
+    data.table = data.table.map(|xml| {
+        xml.replace(
+            "totalsRowShown=\"0\"",
+            "totalsRowShown=\"1\" totalsRowCount=\"1\"",
+        )
+        .replace("autoFilter ref=\"A1:C5\"", "autoFilter ref=\"A1:C4\"")
+    });
+    let source = workbook(&[data], "", STRINGS, &styles());
+    for owner in both(&source) {
+        let file = File::Xlsx(owner);
+        let resized = file
+            .set(TABLE, props! {Key::wire("totalRow")=>false})
+            .unwrap();
+        for end in [3, 7] {
+            let range = format!("A1:C{end}");
+            let changed = resized
+                .set(TABLE, props! {Key::wire("ref")=>range.clone()})
+                .unwrap();
+            let pkg = litchi_xlsx::Package::from_bytes(&changed.to_bytes().unwrap()).unwrap();
+            let (_, part) = pkg.workbook_ref().table("Sales").unwrap().unwrap();
+            assert_eq!(
+                part.table().auto_filter_range.as_deref(),
+                Some(range.as_str())
+            );
+        }
+        let err = resized
+            .set(TABLE, props! {Key::wire("ref")=>"A1:C8"})
+            .unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+    }
+}
