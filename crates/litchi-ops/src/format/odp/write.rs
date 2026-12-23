@@ -476,7 +476,8 @@ fn plan_node(
         Item::Object(object, kind) => {
             if let Some(link) = values.link {
                 plan.staged = plan.staged.saturating_add(link.len());
-                plan.changes.push(shape_click_change(node.file(), object, &link)?);
+                plan.changes
+                    .push(shape_click_change(node.file(), object, &link)?);
             }
             if let Some(alt) = values.alt {
                 plan.staged = plan.staged.saturating_add(alt.len());
