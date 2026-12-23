@@ -54,7 +54,7 @@ pub const ALLOW_BLANK: PropKey<bool> = PropKey::new("allowBlank");
 /// `alpha` (int, read only): series in docx, pptx, xlsb, xlsx.
 pub const ALPHA: PropKey<i64> = PropKey::new("alpha");
 
-/// `alt` (string): audio, chart, connector, group, media, ole, picture, placeholder, shape, smartart, table, textbox, video in doc, docx, odg, odp, ods, ppt, pptx, xls, xlsb, xlsx.
+/// `alt` (string): audio, chart, connector, group, media, ole, picture, placeholder, shape, smartart, table, textbox, video in doc, docx, odg, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const ALT: PropKey<Text> = PropKey::new("alt");
 
 /// `anchorMode` (string): picture in ods, xls, xlsb, xlsx.
@@ -453,19 +453,19 @@ pub const CREATED: PropKey<Text> = PropKey::new("created");
 /// `criteria0` (string): autofilter in ods, xls, xlsb, xlsx.
 pub const CRITERIA0: PropKey<Text> = PropKey::new("criteria0");
 
-/// `crop` (string): picture in docx, ods, ppt, pptx, xls, xlsb, xlsx.
+/// `crop` (string): picture in docx, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const CROP: PropKey<Text> = PropKey::new("crop");
 
-/// `cropBottom` (number | string): picture in docx, ppt, pptx, xlsx.
+/// `cropBottom` (number | string): picture in docx, ppt, pptx, rtf, xlsx.
 pub const CROP_BOTTOM: PropKey<f64> = PropKey::new("cropBottom");
 
-/// `cropLeft` (number | string): picture in docx, ppt, pptx, xlsx.
+/// `cropLeft` (number | string): picture in docx, ppt, pptx, rtf, xlsx.
 pub const CROP_LEFT: PropKey<f64> = PropKey::new("cropLeft");
 
-/// `cropRight` (number | string): picture in docx, ppt, pptx, xlsx.
+/// `cropRight` (number | string): picture in docx, ppt, pptx, rtf, xlsx.
 pub const CROP_RIGHT: PropKey<f64> = PropKey::new("cropRight");
 
-/// `cropTop` (number | string): picture in docx, ppt, pptx, xlsx.
+/// `cropTop` (number | string): picture in docx, ppt, pptx, rtf, xlsx.
 pub const CROP_TOP: PropKey<f64> = PropKey::new("cropTop");
 
 /// `crossBetween` (string): chart in docx, pptx, xlsb, xlsx.
@@ -1020,10 +1020,10 @@ pub const LINE: PropKey<Text> = PropKey::new("line");
 /// `lineGradient` (string): placeholder, shape in pptx.
 pub const LINE_GRADIENT: PropKey<Text> = PropKey::new("lineGradient");
 
-/// `lineNumberCountBy` (int): section in doc, docx.
+/// `lineNumberCountBy` (int): section in doc, docx, rtf.
 pub const LINE_NUMBER_COUNT_BY: PropKey<i64> = PropKey::new("lineNumberCountBy");
 
-/// `lineNumberDistance` (int): section in doc, docx.
+/// `lineNumberDistance` (int): section in doc, docx, rtf.
 pub const LINE_NUMBER_DISTANCE: PropKey<i64> = PropKey::new("lineNumberDistance");
 
 /// `lineOpacity` (number): placeholder, shape in odp, ppt, pptx.
@@ -1803,7 +1803,7 @@ pub const SPACE_BEFORE_LINES: PropKey<i64> = PropKey::new("spaceBeforeLines");
 /// `spacing` (number): placeholder, run, shape in odp, pptx.
 pub const SPACING: PropKey<f64> = PropKey::new("spacing");
 
-/// `src` (string): audio, media, picture, video in doc, docx, keynote, odm, ods, odt, oth, pptx, xls, xlsb, xlsx.
+/// `src` (string): audio, media, picture, video in doc, docx, keynote, odm, ods, odt, oth, pptx, rtf, xls, xlsb, xlsx.
 pub const SRC: PropKey<Text> = PropKey::new("src");
 
 /// `stable` (bool, read only): detectedtable in xls, xlsb, xlsx.
@@ -6723,10 +6723,10 @@ pub mod page {
 pub mod paper_src {
     use super::*;
 
-    /// `paperSrc.first` (int): section in docx.
+    /// `paperSrc.first` (int): section in docx, rtf.
     pub const FIRST: PropKey<i64> = PropKey::new("paperSrc.first");
 
-    /// `paperSrc.other` (int): section in docx.
+    /// `paperSrc.other` (int): section in docx, rtf.
     pub const OTHER: PropKey<i64> = PropKey::new("paperSrc.other");
 }
 
@@ -7304,7 +7304,7 @@ pub mod picture {
     use super::*;
 
     /// `alt` (string), scoped to the `picture` element.
-    /// Declared by doc, docx, odp, ods, ppt, pptx, xls, xlsb, xlsx.
+    /// Declared by doc, docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const ALT: PropKey<Text> = PropKey::new("alt");
 
     /// `anchor` (bool | string), scoped to the `picture` element.
@@ -7336,23 +7336,23 @@ pub mod picture {
     pub const CONTRAST: PropKey<i64> = PropKey::new("contrast");
 
     /// `crop` (string), scoped to the `picture` element.
-    /// Declared by docx, ods, ppt, pptx, xls, xlsb, xlsx.
+    /// Declared by docx, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const CROP: PropKey<Text> = PropKey::new("crop");
 
     /// `cropBottom` (number | string), scoped to the `picture` element.
-    /// Declared by docx, ppt, pptx, xlsx.
+    /// Declared by docx, ppt, pptx, rtf, xlsx.
     pub const CROP_BOTTOM: PropKey<f64> = PropKey::new("cropBottom");
 
     /// `cropLeft` (number | string), scoped to the `picture` element.
-    /// Declared by docx, ppt, pptx, xlsx.
+    /// Declared by docx, ppt, pptx, rtf, xlsx.
     pub const CROP_LEFT: PropKey<f64> = PropKey::new("cropLeft");
 
     /// `cropRight` (number | string), scoped to the `picture` element.
-    /// Declared by docx, ppt, pptx, xlsx.
+    /// Declared by docx, ppt, pptx, rtf, xlsx.
     pub const CROP_RIGHT: PropKey<f64> = PropKey::new("cropRight");
 
     /// `cropTop` (number | string), scoped to the `picture` element.
-    /// Declared by docx, ppt, pptx, xlsx.
+    /// Declared by docx, ppt, pptx, rtf, xlsx.
     pub const CROP_TOP: PropKey<f64> = PropKey::new("cropTop");
 
     /// `decorative` (bool), scoped to the `picture` element.
@@ -7468,7 +7468,7 @@ pub mod picture {
     pub const SOURCE: PropKey<Text> = PropKey::new("source");
 
     /// `src` (string), scoped to the `picture` element.
-    /// Declared by doc, docx, keynote, odm, ods, odt, oth, pptx, xls, xlsb, xlsx.
+    /// Declared by doc, docx, keynote, odm, ods, odt, oth, pptx, rtf, xls, xlsb, xlsx.
     pub const SRC: PropKey<Text> = PropKey::new("src");
 
     /// `start` (int, read only), scoped to the `picture` element.
@@ -8995,15 +8995,15 @@ pub mod section {
     pub const ID: PropKey<Text> = PropKey::new("id");
 
     /// `lineNumberCountBy` (int), scoped to the `section` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const LINE_NUMBER_COUNT_BY: PropKey<i64> = PropKey::new("lineNumberCountBy");
 
     /// `lineNumberDistance` (int), scoped to the `section` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const LINE_NUMBER_DISTANCE: PropKey<i64> = PropKey::new("lineNumberDistance");
 
     /// `lineNumbers` (enum), scoped to the `section` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const LINE_NUMBERS: PropKey<tokens::section::LineNumbers> = PropKey::new("lineNumbers");
 
     /// `marginBottom` (length), scoped to the `section` element.
@@ -9187,11 +9187,11 @@ pub mod section {
     pub const HEADER_REF_FIRST: PropKey<Text> = PropKey::new("headerRef.first");
 
     /// `paperSrc.first` (int), scoped to the `section` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const PAPER_SRC_FIRST: PropKey<i64> = PropKey::new("paperSrc.first");
 
     /// `paperSrc.other` (int), scoped to the `section` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const PAPER_SRC_OTHER: PropKey<i64> = PropKey::new("paperSrc.other");
 
     /// `pgBorders.bottom` (string), scoped to the `section` element.
@@ -12990,6 +12990,21 @@ pub mod rtf {
         /// `strike` in `rtf`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const STRIKE: PropKey<bool> = PropKey::new("strike");
+    }
+    pub mod picture {
+        use super::super::*;
+        /// `cropBottom` in `rtf`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CROP_BOTTOM: PropKey<Text> = PropKey::new("cropBottom");
+        /// `cropLeft` in `rtf`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CROP_LEFT: PropKey<Text> = PropKey::new("cropLeft");
+        /// `cropRight` in `rtf`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CROP_RIGHT: PropKey<Text> = PropKey::new("cropRight");
+        /// `cropTop` in `rtf`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CROP_TOP: PropKey<Text> = PropKey::new("cropTop");
     }
     pub mod row {
         use super::super::*;
