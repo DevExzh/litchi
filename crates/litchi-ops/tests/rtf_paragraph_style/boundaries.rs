@@ -79,3 +79,14 @@ fn an_edit_at_the_end_of_a_group_stays_inside_it() {
         }
     }
 }
+
+#[test]
+fn repeated_tabs_share_the_buffer_only_when_the_whole_stop_matches() {
+    let file = litchi_ops::open_bytes(
+        br"{\rtf1\pard\tqr\tldot\tx720 A\par\tqr\tldot\tx720 B\par\tx720 C\par}".as_slice(),
+    )
+    .unwrap();
+    let tabs = |i| super::value(&file, &format!("/body/p[{i}]"), "tabs");
+    assert_eq!(tabs(1), tabs(2));
+    assert_ne!(tabs(2), tabs(3));
+}

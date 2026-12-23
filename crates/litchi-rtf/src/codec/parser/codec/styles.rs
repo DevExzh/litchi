@@ -4027,11 +4027,24 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    pub(super) fn pending_tab(state: &State, tab_position: i32, bar: bool) -> crate::TabStop {
+        use crate::{TabAlignment, TabLeader, TabStop};
+        TabStop {
+            position: tab_position,
+            alignment: if bar {
+                TabAlignment::Bar
+            } else {
+                state.pending_tab_alignment.unwrap_or(TabAlignment::Left)
+            },
+            leader: state.pending_tab_leader.unwrap_or(TabLeader::None),
+        }
+    }
+
     pub(super) fn apply_paragraph_tab_control(
         state: &mut State,
         control: &ControlWord<'_>,
     ) -> crate::Result<bool> {
-        use super::super::super::border::{TabAlignment, TabLeader, TabStop};
+        use super::super::super::border::{TabAlignment, TabLeader};
 
         fn require_flag(parameter: Option<i32>, name: &str) -> crate::Result<()> {
             if parameter.is_some() {
@@ -4086,15 +4099,7 @@ impl<'a> Parser<'a> {
                     "RTF bar tab cannot have a tab-alignment selector".to_string(),
                 ));
             }
-            let tab = TabStop {
-                position: tab_position,
-                alignment: if bar {
-                    TabAlignment::Bar
-                } else {
-                    state.pending_tab_alignment.unwrap_or(TabAlignment::Left)
-                },
-                leader: state.pending_tab_leader.unwrap_or(TabLeader::None),
-            };
+            let tab = Parser::pending_tab(state, tab_position, bar);
             state.paragraph.tab_stops.set(tab).map_err(|_err| {
                 ceiling::PARAGRAPH_TAB_STOPS
                     .exceeded(crate::MAX_PARAGRAPH_TAB_STOPS.saturating_add(1))
