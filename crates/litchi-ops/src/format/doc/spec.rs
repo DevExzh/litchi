@@ -306,63 +306,7 @@ pub(super) static VERT_ALIGN: Tokens = Tokens::new(
 
 pub(super) const RUN_SCRIPT: usize = 23;
 
-/// Run properties, in [`super::node::NodeProps`] index order. Values are the
-/// reader's resolved run properties (direct formatting over the style chain).
-pub(crate) static RUN_PROPS: &[PropSpec] = &[
-    prop("text", ValueType::Text, READ_SET_ADD),
-    prop("font", ValueType::Text, READ_SET_ADD),
-    prop(
-        "size",
-        ValueType::Length(LengthSpec::FONT_SIZE),
-        READ_SET_ADD,
-    ),
-    prop("bold", ValueType::Bool, READ_SET_ADD),
-    prop("italic", ValueType::Bool, READ_SET_ADD),
-    prop("color", ValueType::Color(ColorContext::Word), READ_SET_ADD),
-    prop("underline", ValueType::Token(&UNDERLINE), READ_SET_ADD),
-    prop("strike", ValueType::Bool, READ_SET_ADD),
-    prop("caps", ValueType::Bool, READ_SET_ADD),
-    prop("smallcaps", ValueType::Bool, READ_SET_ADD),
-    prop("superscript", ValueType::Bool, READ_SET_ADD),
-    prop("subscript", ValueType::Bool, READ_SET_ADD),
-    // The run's character style (`sprmCIstd`).
-    prop("rStyle", ValueType::Text, READ_SET_ADD),
-    prop("highlight", ValueType::Token(&HIGHLIGHT), READ_SET_ADD),
-    prop("vanish", ValueType::Bool, READ_SET_ADD),
-    read("hidden", ValueType::Bool),
-    prop("dstrike", ValueType::Bool, READ_SET_ADD),
-    prop("outline", ValueType::Bool, READ_SET_ADD),
-    prop("shadow", ValueType::Bool, READ_SET_ADD),
-    prop("emboss", ValueType::Bool, READ_SET_ADD),
-    prop("imprint", ValueType::Bool, READ_SET_ADD),
-    prop(
-        "charSpacing",
-        ValueType::Length(SIGNED_POINTS),
-        READ_SET_ADD,
-    ),
-    prop("vertAlign", ValueType::Token(&VERT_ALIGN), SET_ADD_ONLY),
-    prop("rtl", ValueType::Bool, READ_SET_ADD),
-    prop("bold.cs", ValueType::Bool, READ_SET_ADD),
-    prop("italic.cs", ValueType::Bool, READ_SET_ADD),
-    prop("noproof", ValueType::Bool, READ_SET_ADD),
-    prop(
-        "size.cs",
-        ValueType::Length(LengthSpec::FONT_SIZE),
-        READ_SET_ADD,
-    ),
-    prop("kern", ValueType::Int, READ_SET_ADD),
-    prop("position", ValueType::Length(SIGNED_POINTS), READ_SET_ADD),
-    prop("font.latin", ValueType::Text, READ_SET_ADD),
-    prop("font.ea", ValueType::Text, READ_SET_ADD),
-    prop("font.cs", ValueType::Text, READ_SET_ADD),
-    prop("direction", ValueType::Token(&DIRECTION), READ_SET_ADD),
-    prop("fill", ValueType::Color(ColorContext::Word), READ_SET_ADD),
-    prop(
-        "shading",
-        ValueType::Color(ColorContext::Word),
-        SET_ADD_ONLY,
-    ),
-];
+pub(crate) use run::RUN_PROPS;
 
 mod table;
 pub(crate) use table::{CELL_PROPS, ROW_PROPS, TABLE_PROPS};
