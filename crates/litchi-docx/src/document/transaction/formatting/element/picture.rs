@@ -7,7 +7,7 @@ use crate::drawing::{AxisPosition, FloatingPosition};
 use crate::picture_spans::{PictureSpan, with_attribute};
 
 fn invalid() -> Error {
-    refusal(Refusal::InvalidPropertyValue)
+    refusal(Refusal::ComplexContent)
 }
 
 pub(super) fn namespaces(conformance: Conformance) -> (&'static str, &'static str, &'static str) {
