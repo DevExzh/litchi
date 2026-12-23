@@ -51,6 +51,32 @@ fn test_add_paragraph() {
 }
 
 #[test]
+fn new_drawings_avoid_preserved_and_requested_ids_in_both_serializers() {
+    use crate::writer::{relmap::RelationshipMapper, textbox::TextBox};
+
+    let mut doc = Document::from_xml(r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body><w:p><w:r><w:drawing><wp:inline><wp:docPr id="&#49;" name="Old"/></wp:inline></w:drawing></w:r></w:p></w:body></w:document>"#).unwrap();
+    let first = doc.insert_paragraph(0).unwrap();
+    first
+        .add_picture_from_bytes(b"\x89PNG\r\n\x1a\n".to_vec(), Some(100), Some(100))
+        .unwrap();
+    first.add_text_box(TextBox::new("Box", 100, 100).unwrap());
+    let mut last = TextBox::new("Last", 100, 100).unwrap();
+    last.set_id(2);
+    doc.add_paragraph().add_text_box(last);
+    for xml in [
+        doc.to_xml().unwrap(),
+        doc.to_xml_with_rels(&RelationshipMapper::new()).unwrap(),
+    ] {
+        for (id, name) in [(1, "Old"), (2, "Last"), (3, "Picture"), (4, "Box")] {
+            assert!(
+                xml.contains(&format!(r#"<wp:docPr id="{id}" name="{name}""#)),
+                "{xml}"
+            );
+        }
+    }
+}
+
+#[test]
 fn removing_alt_chunk_keeps_pending_toc_insertion_in_bounds() {
     let mut doc = Document::new();
     let chunk = Chunk::new(Rel::new("rIdAlt1").unwrap(), None);

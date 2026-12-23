@@ -775,7 +775,8 @@ impl Cell {
 
     /// Visit the paragraph and run properties used for whole-cell formatting.
     /// A runless cell uses its first paragraph mark. Unsupported wrappers
-    /// suppress both visits so a partial selection cannot look uniform.
+    /// suppress both visits. Equations suppress only the run visits so a
+    /// partial selection cannot look uniform.
     ///
     /// # Errors
     /// Returns XML, property and resource errors encountered while reading.
