@@ -3148,10 +3148,10 @@
       "element": "run",
       "parent": "cell",
       "operations": {
-        "add": false,
-        "set": false,
-        "get": false,
-        "query": false,
+        "add": true,
+        "set": true,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -3159,11 +3159,135 @@
           "/<sheet>/<A1>/run[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "ODS adapter follow-up",
-        "reason": "ODS rich cell text is flattened into the cell's displayed text"
+      "properties": {
+        "text": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "bold": {
+          "type": "bool",
+          "aliases": [
+            "font.bold"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "italic": {
+          "type": "bool",
+          "aliases": [
+            "font.italic"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "strike": {
+          "type": "bool",
+          "aliases": [
+            "font.strike"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "underline": {
+          "type": "enum",
+          "aliases": [
+            "font.underline"
+          ],
+          "values": [
+            "single",
+            "double",
+            "singleAccounting",
+            "doubleAccounting",
+            "none"
+          ],
+          "valueAliases": {
+            "0": "none",
+            "1": "single",
+            "dbl": "double",
+            "doubleacct": "doubleAccounting",
+            "false": "none",
+            "no": "none",
+            "off": "none",
+            "on": "single",
+            "singleacct": "singleAccounting",
+            "true": "single",
+            "yes": "single"
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "superscript": {
+          "type": "bool",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "subscript": {
+          "type": "bool",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "size": {
+          "type": "font-size",
+          "aliases": [
+            "font.size",
+            "fontsize"
+          ],
+          "unit": "pt",
+          "constraint": {
+            "minEmu": 0,
+            "maxEmu": 5194300
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "aliases": [
+            "font.color"
+          ],
+          "colorContext": "spreadsheet",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font": {
+          "type": "string",
+          "aliases": [
+            "font.name",
+            "fontname"
+          ],
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {

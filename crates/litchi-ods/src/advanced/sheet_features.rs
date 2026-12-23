@@ -18,6 +18,7 @@ mod content;
 pub mod drawing;
 pub mod layout;
 pub(super) use content::splice_sheet;
+pub mod runs;
 pub(crate) mod view;
 pub use view::ViewChange;
 
@@ -1906,7 +1907,7 @@ pub(crate) fn style_cells(
         "table:style-name",
         Some(style),
     )?;
-    splice_part(source, "content.xml", edits, max).map(Some)
+    splice_sheet(source, edits, max).map(Some)
 }
 
 /// Set (or clear) attribute `name` on every cell of `rects`, splitting the
@@ -2560,7 +2561,7 @@ pub(crate) fn set_auto_filter(
             }
         },
     };
-    splice_part(source, "content.xml", vec![edit], max_output)
+    splice_sheet(source, vec![edit], max_output)
 }
 
 // ---------------------------------------------------------------------------

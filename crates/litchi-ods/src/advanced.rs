@@ -5154,6 +5154,8 @@ pub(crate) fn insert_automatic_styles(
     names: &[String],
     max_output: usize,
 ) -> Result<Vec<u8>> {
+    let splice =
+        |range, bytes| sheet_features::splice_sheet(source, vec![(range, bytes)], max_output);
     let (xml, spans) = content_spans(source)?;
     let automatic = spans
         .iter()
@@ -5165,12 +5167,7 @@ pub(crate) fn insert_automatic_styles(
         let container = format!(
             "<office:automatic-styles xmlns:office=\"{OFFICE}\">{markup}</office:automatic-styles>"
         );
-        return splice_content(
-            source,
-            spans[body].start..spans[body].start,
-            container.into_bytes(),
-            max_output,
-        );
+        return splice(spans[body].start..spans[body].start, container.into_bytes());
     };
     for name in names {
         for span in &spans {
@@ -5185,18 +5182,14 @@ pub(crate) fn insert_automatic_styles(
         let container = format!(
             "<office:automatic-styles xmlns:office=\"{OFFICE}\">{markup}</office:automatic-styles>"
         );
-        splice_content(
-            source,
+        splice(
             spans[automatic].start..spans[automatic].end,
             container.into_bytes(),
-            max_output,
         )
     } else {
-        splice_content(
-            source,
+        splice(
             spans[automatic].close_start..spans[automatic].close_start,
             markup.as_bytes().to_vec(),
-            max_output,
         )
     }
 }
@@ -6939,6 +6932,20 @@ fn resolved_attribute(
     namespace: &str,
     local: &str,
 ) -> Result<Option<String>> {
+    attribute_field(xml, spans, index, namespace, local, false)
+}
+
+// A source edit needs the actual qualified name, including any local
+// rebinding. Use the same namespace resolution as the value read.
+#[inline(never)]
+fn attribute_field(
+    xml: &str,
+    spans: &[Span],
+    index: usize,
+    namespace: &str,
+    local: &str,
+    name_only: bool,
+) -> Result<Option<String>> {
     let span = spans
         .get(index)
         .ok_or_else(|| invalid_error("ODS resolved attribute element is missing"))?;
@@ -7043,6 +7050,9 @@ fn resolved_attribute(
                         ResolveResult::Bound(Namespace(uri)) if uri == namespace.as_bytes()
                     ) && attribute_local.as_ref() == local.as_bytes()
                     {
+                        if name_only {
+                            return decode(raw.key.as_ref(), "attribute name").map(Some);
+                        }
                         return raw
                             .decoded_and_normalized_value(
                                 quick_xml::XmlVersion::Explicit1_0,

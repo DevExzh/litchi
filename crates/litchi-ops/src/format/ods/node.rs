@@ -47,6 +47,11 @@ pub(super) enum Item<'f> {
     Workbook,
     Sheet(&'f Sheet),
     Cell(CellItem<'f>),
+    Run {
+        at: (u32, u32),
+        index: usize,
+        run: &'f super::runs::Run,
+    },
     Range(RangeItem),
     Row(LineItem),
     Column(LineItem),
@@ -66,6 +71,7 @@ pub(super) struct CellItem<'f> {
     pub(super) at: (u32, u32),
     /// The run covering the coordinate, when one is stored.
     pub(super) cell: Option<&'f Cell>,
+    pub(super) has_runs: bool,
     /// The A1 label, written on first use (a walk that never reads it
     /// writes none).
     label: OnceLock<Label>,
@@ -120,12 +126,14 @@ impl<'f> Node<'f> {
         sheet: u32,
         (row, column): (u32, u32),
         cell: Option<&'f Cell>,
+        has_runs: bool,
     ) -> Self {
         Self {
             file,
             item: Item::Cell(CellItem {
                 at: (row, column),
                 cell,
+                has_runs,
                 label: OnceLock::new(),
             }),
             sheet,
@@ -259,6 +267,7 @@ impl<'f> Node<'f> {
             Item::NamedRange(index) => PathStep::at("namedrange", Position::new(*index)),
             Item::Comment(comment) => PathStep::at("comment", Position::new(comment.ordinal)),
             Item::Merge(merge) => PathStep::at("mergeCell", Position::new(merge.ordinal)),
+            Item::Run { index, .. } => PathStep::at("run", Position::new(*index)),
             Item::Feature(feature) => feature.step(),
         })
     }
@@ -269,6 +278,7 @@ impl<'f> Node<'f> {
             Item::Workbook => Kind::Workbook,
             Item::Sheet(_) => Kind::Sheet,
             Item::Cell(_) => Kind::Cell,
+            Item::Run { .. } => Kind::Run,
             Item::Range(_) => Kind::Range,
             Item::Row(_) => Kind::Row,
             Item::Column(_) => Kind::Column,
@@ -490,6 +500,7 @@ impl<'f> Node<'f> {
                 )
             },
             Item::Merge(merge) => (MERGE_PROPS, Props::Merge(*merge_label(merge))),
+            Item::Run { run, .. } => (super::runs::RUN_PROPS, Props::Run(run)),
             Item::Feature(feature) => (
                 feature.table(),
                 Props::Feature(std::sync::Arc::clone(feature)),
@@ -572,7 +583,7 @@ pub(super) fn annotations(file: &Ods) -> Result<&litchi_ods::annotations::Snapsh
 /// The content index of the worksheet at `position`.
 pub(super) fn sheet_index(file: &Ods, position: u32) -> Result<&SheetIndex> {
     let sheets = file.worksheets()?;
-    file.cache().sheet(sheets, position as usize)
+    file.cache().sheet(file, sheets, position as usize)
 }
 
 /// The row-run ends of the worksheet at `position`.
@@ -646,6 +657,7 @@ pub(crate) enum Props<'a> {
         sheet: &'a str,
     },
     Merge(Label),
+    Run(&'a super::runs::Run),
     /// A worksheet feature; its values are owned.
     Feature(std::sync::Arc<super::features::Feature>),
 }
@@ -660,6 +672,7 @@ impl fmt::Debug for Props<'_> {
             Self::Name(_) => "Name",
             Self::Comment { .. } => "Comment",
             Self::Merge(_) => "Merge",
+            Self::Run(_) => "Run",
             Self::Feature(_) => "Feature",
         };
         formatter.debug_tuple("Props").field(&name).finish()
@@ -727,6 +740,7 @@ impl<'a> Props<'a> {
             Self::Merge(label) => {
                 (index == 0).then(|| Value::Text(Cow::Owned(label.as_str().to_owned())))
             },
+            Self::Run(run) => super::runs::value(run, index),
             Self::Feature(feature) => feature.value(index).map(Value::into_owned),
         }
     }
@@ -848,6 +862,7 @@ impl<'f> Project<'f> for Node<'f> {
         match (&self.item, self.last_step()) {
             (_, None) => NodePath::ROOT,
             (Item::Sheet(_) | Item::NamedRange(_), Some(step)) => NodePath::short(step, None),
+            (Item::Run { at, .. }, Some(step)) => super::runs::path(self.sheet, *at, step),
             (Item::Feature(f), Some(step))
                 if let super::features::Data::Chart(_, Some(parent)) = f.data =>
             {
@@ -869,6 +884,7 @@ impl<'f> Project<'f> for Node<'f> {
         self.file.finish(|| {
             Ok(match &self.item {
                 Item::Cell(_) => self.cell_text(),
+                Item::Run { run, .. } => Some(Cow::Borrowed(run.text.as_ref())),
                 Item::Row(row) => Some(Cow::Owned(joined_text(
                     self,
                     (row.index, 0, row.index, u32::MAX),
@@ -904,6 +920,7 @@ impl<'f> Project<'f> for Node<'f> {
                 Item::NamedRange(_) => self
                     .named_range_text()?
                     .map(|text| Preview::Text(Cow::Borrowed(text))),
+                Item::Run { run, .. } => Some(Preview::Text(Cow::Borrowed(run.text.as_ref()))),
                 Item::Feature(feature) => feature.preview(),
             })
         })
@@ -923,6 +940,9 @@ impl<'f> Project<'f> for Node<'f> {
         self.file.finish(|| {
             let count = match &self.item {
                 Item::Workbook => self.file.worksheet_count()?,
+                Item::Cell(cell) if cell.has_runs => {
+                    self.file.indexed_runs(self.sheet, cell.at)?.len()
+                },
                 Item::Feature(f) if let super::features::Data::Chart(chart, None) = &f.data => {
                     chart.axis_count()
                 },
