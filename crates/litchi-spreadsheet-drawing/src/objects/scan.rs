@@ -1,20 +1,21 @@
 //! Inventory of worksheet drawing anchors.
 use super::{
-    Align, Color, Element, ElementKind, Error, Event, Fill, LimitKind, Limits, Line, MarkerScan,
-    Placement, PresetDash, Result, SCHEME_COLORS, Underline, VerticalAlign, attribute, canonical,
-    decorative, entity, flag, invalid, object_kind, picture, relationship_attribute,
+    Align, Color, Element, ElementKind, Error, Event, Fill, LimitKind, Limits, Line, Marker,
+    MarkerScan, Placement, PresetDash, Result, SCHEME_COLORS, Underline, VerticalAlign, attribute,
+    canonical, decorative, entity, flag, invalid, object_kind, picture, relationship_attribute,
 };
+use quick_xml::events::BytesStart;
 
 /// Scan a drawing part's top-level anchors. Names are matched by local name
 /// under the `SpreadsheetDrawing` and `DrawingML` vocabularies.
 pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<C>>, usize, u32)> {
     limits.drawing_bytes(xml.len())?;
     let mut reader = quick_xml::Reader::from_reader(xml);
-    let mut stack: Vec<Vec<u8>> = Vec::new();
+    let mut stack: Vec<BytesStart<'_>> = Vec::new();
+    let mut paints = picture::source::Cache::default();
     let mut elements = Vec::new();
     let mut current: Option<Element<C>> = None;
     let mut anchor_start = 0;
-    let mut anchor_kind = Vec::new();
     let mut markers: [MarkerScan; 2] = Default::default();
     let mut marker_slot = None::<usize>;
     let mut marker_field = None::<usize>;
@@ -37,11 +38,11 @@ pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<
             _ => (None, false),
         };
         if let Some(element) = element {
-            let local = element.local_name().as_ref().to_vec();
+            let local = element.local_name();
+            let local = local.as_ref();
             let depth = stack.len();
             if depth == 1 {
                 anchor_start = start;
-                anchor_kind = local.clone();
                 markers = Default::default();
                 extent = None;
                 position = None;
@@ -50,7 +51,7 @@ pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<
                 }
             }
             if depth == 2 {
-                match local.as_slice() {
+                match local {
                     b"from" => marker_slot = Some(0),
                     b"to" => marker_slot = Some(1),
                     b"ext" => {
@@ -76,7 +77,7 @@ pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<
                 }
             }
             if depth == 3 && marker_slot.is_some() {
-                marker_field = match local.as_slice() {
+                marker_field = match local {
                     b"col" => Some(0),
                     b"colOff" => Some(1),
                     b"row" => Some(2),
@@ -90,7 +91,7 @@ pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<
                 && (object.kind != ElementKind::Group || depth <= 4)
             {
                 let own = true;
-                match local.as_slice() {
+                match local {
                     b"cNvPr" if depth == 4 => {
                         object.id = attribute(&element, b"id").and_then(|id| id.parse().ok());
                         object.name = attribute(&element, b"name");
@@ -111,19 +112,23 @@ pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<
                     },
                     b"effectLst" | b"gradFill"
                         if depth == 4
-                            && stack[3] == b"spPr"
+                            && stack[3].local_name().as_ref() == b"spPr"
                             && matches!(object.kind, ElementKind::Picture | ElementKind::Shape) =>
                     {
-                        object.effects.get_or_insert_default();
+                        if C::READ_EFFECTS {
+                            paints.begin(start);
+                        }
                     },
                     b"decorative" => {
                         object.decorative = decorative(&element);
                     },
-                    b"srcRect" if depth == 4 && stack[3] == b"blipFill" => {
+                    b"srcRect" if depth == 4 && stack[3].local_name().as_ref() == b"blipFill" => {
                         object.crop = picture::read_crop(&element).ok().flatten();
                     },
                     b"alphaModFix"
-                        if depth == 5 && stack[3] == b"blipFill" && stack[4] == b"blip" =>
+                        if depth == 5
+                            && stack[3].local_name().as_ref() == b"blipFill"
+                            && stack[4].local_name().as_ref() == b"blip" =>
                     {
                         object.opacity = picture::read_opacity(&element);
                     },
@@ -137,15 +142,20 @@ pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<
                     b"prstGeom" if depth == 4 => {
                         object.geometry = attribute(&element, b"prst");
                     },
-                    b"noFill" if depth == 4 && stack.get(3).is_some_and(|n| n == b"spPr") => {
+                    b"noFill"
+                        if depth == 4
+                            && stack
+                                .get(3)
+                                .is_some_and(|n| n.local_name().as_ref() == b"spPr") =>
+                    {
                         object.fill = Some(Fill::None);
                     },
                     b"srgbClr" => {
                         let color = attribute(&element, b"val").and_then(|v| C::from_hex(&v));
-                        let parent = stack.last().map(Vec::as_slice);
+                        let parent = stack.last().map(|e| e.local_name().into_inner());
                         let grand = stack.len().checked_sub(2).and_then(|at| stack.get(at));
                         if let Some(color) = color {
-                            match (grand.map(Vec::as_slice), parent, depth) {
+                            match (grand.map(|e| e.local_name().into_inner()), parent, depth) {
                                 (Some(b"spPr"), Some(b"solidFill"), 5) => {
                                     object.fill = Some(Fill::Solid(color));
                                 },
@@ -165,8 +175,12 @@ pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<
                     },
                     b"schemeClr"
                         if depth == 5
-                            && stack.get(3).is_some_and(|n| n == b"spPr")
-                            && stack.last().is_some_and(|n| n == b"solidFill") =>
+                            && stack
+                                .get(3)
+                                .is_some_and(|n| n.local_name().as_ref() == b"spPr")
+                            && stack
+                                .last()
+                                .is_some_and(|n| n.local_name().as_ref() == b"solidFill") =>
                     {
                         if let Some(name) = attribute(&element, b"val")
                             .and_then(|value| canonical(SCHEME_COLORS, &value))
@@ -174,7 +188,12 @@ pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<
                             object.fill = Some(Fill::Scheme(name));
                         }
                     },
-                    b"prstDash" if depth == 5 && stack.last().is_some_and(|n| n == b"ln") => {
+                    b"prstDash"
+                        if depth == 5
+                            && stack
+                                .last()
+                                .is_some_and(|n| n.local_name().as_ref() == b"ln") =>
+                    {
                         if let Some(Line::Solid { dash, .. }) = object.line.as_mut() {
                             *dash = attribute(&element, b"val")
                                 .and_then(|value| PresetDash::from_token_ignore_case(&value));
@@ -188,7 +207,12 @@ pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<
                             dash: None,
                         });
                     },
-                    b"noFill" if depth == 5 && stack.last().is_some_and(|n| n == b"ln") => {
+                    b"noFill"
+                        if depth == 5
+                            && stack
+                                .last()
+                                .is_some_and(|n| n.local_name().as_ref() == b"ln") =>
+                    {
                         object.line = Some(Line::None);
                     },
                     b"blip" => object.embed = relationship_attribute(&element, b"embed"),
@@ -207,7 +231,10 @@ pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<
                             );
                         }
                     },
-                    b"p" if stack.last().is_some_and(|n| n == b"txBody") => {
+                    b"p" if stack
+                        .last()
+                        .is_some_and(|n| n.local_name().as_ref() == b"txBody") =>
+                    {
                         paragraphs.push(String::new());
                     },
                     b"pPr" if paragraphs.len() == 1 => {
@@ -225,7 +252,12 @@ pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<
                             .and_then(|v| v.parse::<f64>().ok())
                             .map(|v| v / 100.0);
                     },
-                    b"latin" if first_run && stack.last().is_some_and(|n| n == b"rPr") => {
+                    b"latin"
+                        if first_run
+                            && stack
+                                .last()
+                                .is_some_and(|n| n.local_name().as_ref() == b"rPr") =>
+                    {
                         object.font.name = attribute(&element, b"typeface");
                     },
                     b"t" if !empty => in_text = true,
@@ -233,7 +265,7 @@ pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<
                 }
             }
             if !empty {
-                stack.push(local);
+                stack.push(element);
             }
             continue;
         }
@@ -263,7 +295,18 @@ pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<
                 }
             },
             Event::End(_) => {
-                let local = stack.pop().unwrap_or_default();
+                if C::READ_EFFECTS
+                    && stack.len() == 4
+                    && let Some(paint) = paints.finish(&stack, xml, start)
+                    && let Some(object) = current.as_mut()
+                {
+                    object.paint = Some(paint);
+                }
+                let closed = stack.pop();
+                let local = closed
+                    .as_ref()
+                    .map(|t| t.local_name().into_inner())
+                    .unwrap_or_default();
                 let depth = stack.len();
                 if local == b"t" {
                     in_text = false;
@@ -288,7 +331,7 @@ pub(super) fn scan<C: Color>(xml: &[u8], limits: Limits) -> Result<(Vec<Element<
                         row: u32::try_from(scan.values[2]).unwrap_or(0),
                         row_offset: scan.values[3],
                     };
-                    object.placement = match anchor_kind.as_slice() {
+                    object.placement = match local {
                         b"twoCellAnchor" => Some(Placement::TwoCell {
                             from: marker(&markers[0]),
                             to: marker(&markers[1]),

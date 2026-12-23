@@ -170,6 +170,7 @@ pub type Element = objects::Element<Rgb>;
 pub type ShapeSpec = objects::ShapeSpec<Rgb>;
 
 impl objects::Color for Rgb {
+    const READ_EFFECTS: bool = true;
     const BLACK: Self = Self::new(0, 0, 0);
 
     fn from_hex(value: &str) -> Option<Self> {

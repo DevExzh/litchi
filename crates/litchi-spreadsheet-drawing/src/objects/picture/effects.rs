@@ -4,15 +4,11 @@ use super::{
     ambiguous,
 };
 use litchi_drawingml::{
-    chart::edit::formatting::{Color, Fill},
+    chart::edit::formatting::{Color, StopColor},
     color::{Base, Transform, Value},
     fill, lexical,
 };
-use quick_xml::{
-    NsReader,
-    events::{BytesStart, Event},
-    name::ResolveResult,
-};
+use quick_xml::{NsReader, events::BytesStart};
 
 /// Linear gradient stops, optional positions in thousandths of a percent and angle in degrees.
 pub type Gradient = (Vec<Color>, Vec<u32>, u16);
@@ -32,9 +28,33 @@ pub struct Effects {
     pub reflection: Option<Option<u32>>,
     /// Soft edge radius in EMU.
     pub soft_edge: Option<Option<u32>>,
+    projection: Option<Projection>,
 }
 
-fn color(value: &Value) -> Option<(Color, Option<u32>)> {
+#[derive(Clone, Copy, Debug)]
+struct Projection(StopColor);
+
+impl PartialEq for Projection {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.0, other.0)
+    }
+}
+impl Eq for Projection {}
+
+impl Effects {
+    /// Use the same color vocabulary for comparison as for reading the drawing.
+    pub fn with_projection(color: StopColor) -> Self {
+        Self {
+            projection: Some(Projection(color)),
+            ..Self::default()
+        }
+    }
+    pub(super) fn projector(&self) -> StopColor {
+        self.projection.map_or(color, |p| p.0)
+    }
+}
+
+pub(super) fn color(value: &Value) -> Option<(Color, Option<u32>)> {
     let mut alpha = None;
     let base = match value {
         Value::Rgb(v) => Color::Rgb(*v),
@@ -63,6 +83,7 @@ impl Effects {
         tag: &BytesStart<'_>,
         reader: &NsReader<&[u8]>,
         empty: bool,
+        color: StopColor,
     ) -> Option<()> {
         let mut r = reader.clone();
         r.config_mut().expand_empty_elements = true;
@@ -70,26 +91,11 @@ impl Effects {
         let num = |k: &[u8]| attr(k).as_deref().unwrap_or("0").parse::<u32>().ok();
         match tag.local_name().as_ref() {
             b"gradFill" if !empty => {
-                fill::only_attributes(tag, &[])?;
-                let mut stops = Vec::new();
-                let Fill::Linear(colors, angle) =
-                    Fill::read_linear(&mut r, Some((&mut stops, color)))?
-                else {
-                    return None;
-                };
-                if stops.iter().any(|(_, a)| a.is_some_and(|a| a != 100_000)) {
+                let (g, alpha, _) = fill::direct::gradient(tag, &mut r, color)?;
+                if alpha.is_some_and(|n| n != 100_000) {
                     return None;
                 }
-                let positions = if stops
-                    .iter()
-                    .enumerate()
-                    .all(|(i, (pos, _))| *pos as usize == i * 100_000 / (stops.len() - 1))
-                {
-                    Vec::new()
-                } else {
-                    stops.into_iter().map(|(pos, _)| pos).collect()
-                };
-                self.gradient = Some(Some((colors, positions, angle)));
+                self.gradient = Some(Some(g));
             },
             b"glow" if !empty => {
                 fill::only_attributes(tag, &[b"rad"])?;
@@ -97,19 +103,7 @@ impl Effects {
                 self.glow = Some(Some((c, num(b"rad")?, a.unwrap_or(100_000))));
             },
             b"outerShdw" if !empty => {
-                fill::only_attributes(tag, &[b"blurRad", b"dist", b"dir", b"rotWithShape"])?;
-                let angle = num(b"dir")?;
-                if angle >= 21_600_000 || lexical::boolean(&attr(b"rotWithShape")?)? {
-                    return None;
-                }
-                let (c, a) = color(&fill::read_color(&mut r)?)?;
-                self.shadow = Some(Some((
-                    c,
-                    num(b"blurRad")?,
-                    num(b"dist")?,
-                    angle,
-                    a.unwrap_or(100_000),
-                )));
+                self.shadow = Some(Some(fill::direct::outer_shadow(tag, &mut r, color)?));
             },
             b"softEdge" => {
                 fill::only_attributes(tag, &[b"rad"])?;
@@ -176,65 +170,6 @@ pub(super) fn slot(parent: usize, name: &[u8]) -> usize {
     }
 }
 
-// The inventory marks only anchors with possible paints. Resolve their names
-// in one walk of the part, including declarations inherited from wsDr.
-pub(in crate::objects) fn project<C>(xml: &[u8], elements: &mut [crate::objects::Element<C>]) {
-    if !elements.iter().any(|e| e.effects.is_some()) {
-        return;
-    }
-    let mut r = NsReader::from_reader(xml);
-    let mut stack = Vec::new();
-    let mut iter = elements.iter_mut();
-    let mut current = None;
-    let mut strict = false;
-    while let Ok((ns, event)) = r.read_resolved_event() {
-        let empty = matches!(event, Event::Empty(_));
-        let tag = match event {
-            Event::Start(t) | Event::Empty(t) => t,
-            Event::End(_) => {
-                stack.pop();
-                continue;
-            },
-            Event::Eof => break,
-            _ => continue,
-        };
-        let uri = match ns {
-            ResolveResult::Bound(n) => n.into_inner(),
-            _ => b"".as_slice(),
-        };
-        let local = tag.local_name();
-        let name = local.as_ref();
-        if stack.is_empty() {
-            strict = uri == super::STRICT_XDR.as_bytes();
-        }
-        let xdr = if strict {
-            super::STRICT_XDR
-        } else {
-            super::XDR
-        };
-        let dml = if strict { super::STRICT_DML } else { DML };
-        let parent = stack.last().copied().unwrap_or(OTHER);
-        let id = match stack.len() {
-            1 => {
-                current = iter.next().and_then(|v| v.effects.as_deref_mut());
-                OTHER
-            },
-            2 if matches!(name, b"pic" | b"sp") && uri == xdr.as_bytes() => super::PIC,
-            3 if parent == super::PIC && name == b"spPr" && uri == xdr.as_bytes() => PROPS,
-            4 | 5 if uri == dml.as_bytes() => slot(parent, name),
-            _ => OTHER,
-        };
-        if (id == PAINT || (FIRST_EFFECT..OTHER).contains(&id))
-            && let Some(fx) = current.as_deref_mut()
-        {
-            fx.read(&tag, &r, empty);
-        }
-        if !empty {
-            stack.push(id);
-        }
-    }
-}
-
 fn bind(mut xml: String, dml: &str) -> String {
     if let Some(at) = xml.find([' ', '/', '>']) {
         xml.insert_str(at, &format!(r#" xmlns:a="{dml}""#));
@@ -245,6 +180,7 @@ fn bind(mut xml: String, dml: &str) -> String {
 impl Effects {
     pub(super) fn edit(
         &self,
+        xml: &[u8],
         old: &Self,
         slots: &[Option<Tag<'_>>],
         dml: &str,
@@ -284,6 +220,7 @@ impl Effects {
             props.insert(edits, at(LINE, FIRST_EFFECT), std::mem::take(&mut add))?;
         }
         let list = slots[LIST_FX].as_ref();
+        let first_effect = edits.len();
         if slots[DAG].is_some()
             && (self.glow.is_some()
                 || self.shadow.is_some()
@@ -382,16 +319,60 @@ impl Effects {
         if !add.is_empty() {
             props.insert(edits, at(LINE, FIRST_EFFECT), add)?;
         }
-        for t in slots[PAINT..].iter().flatten().filter(|t| t.foreign) {
-            if edits[first..]
-                .iter()
-                .any(|(range, _)| range.start == t.start && !range.is_empty())
-            {
-                return Err(super::invalid(
-                    "the selected drawing property contains extension markup",
-                ));
+        // An originally empty list disables inherited effects. Remove a bare
+        // wrapper only if this edit removed its last child. Comments and
+        // unknown children or attributes still belong to the producer.
+        if let Some(list) = list
+            && edits.len() > first_effect
+            && fill::only_attributes(&list.tag, &[]).is_some()
+            && emptied(xml, list, &edits[first_effect..])
+        {
+            edits.truncate(first_effect);
+            edits.push((list.start..list.end, String::new()));
+        }
+        for t in slots[PAINT..].iter().flatten() {
+            let Some((_, new)) = edits[first..]
+                .iter_mut()
+                .find(|(range, _)| range.start == t.start && !range.is_empty())
+            else {
+                continue;
+            };
+            let local = t.tag.local_name();
+            let name = local.as_ref();
+            if t.foreign {
+                return Err(crate::Error::ProtectedPaint(match name {
+                    b"outerShdw" => "shadow",
+                    b"glow" => "glow",
+                    b"reflection" => "reflection",
+                    b"softEdge" => "softEdge",
+                    _ => "gradientFill",
+                }));
+            }
+            if !new.is_empty() && matches!(name, b"outerShdw" | b"gradFill") {
+                let mapped = fill::direct::preserve_mapping(
+                    &xml[t.start..t.end],
+                    std::mem::take(new).into_bytes(),
+                    name == b"gradFill",
+                )?;
+                *new = String::from_utf8(mapped).map_err(|_| ambiguous())?;
             }
         }
         Ok(())
     }
+}
+
+fn emptied(xml: &[u8], list: &Tag<'_>, edits: &[(std::ops::Range<usize>, String)]) -> bool {
+    let mut cursor = list.open;
+    for (span, value) in edits {
+        if !value.is_empty()
+            || !xml
+                .get(cursor..span.start)
+                .is_some_and(|s| s.trim_ascii().is_empty())
+        {
+            return false;
+        }
+        cursor = span.end;
+    }
+    xml.get(cursor..list.close)
+        .is_some_and(|s| s.trim_ascii().is_empty())
 }

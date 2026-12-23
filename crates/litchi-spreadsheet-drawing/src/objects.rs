@@ -34,6 +34,9 @@ fn invalid(message: impl Into<String>) -> Error {
 
 /// An RGB color of a drawing's fills, lines and text.
 pub trait Color: Copy + PartialEq + fmt::Debug {
+    /// Whether this host exposes direct shape effects.
+    const READ_EFFECTS: bool = false;
+
     /// Black, the color a line without a solid fill reads as.
     const BLACK: Self;
 
@@ -529,8 +532,7 @@ pub struct Element<C> {
     pub crop: Option<[i32; 4]>,
     /// Fixed alpha modulation in thousandths of a percent.
     pub opacity: Option<i32>,
-    /// Direct shape fill and drawing effects, when present.
-    pub effects: Option<Box<Effects>>,
+    paint: Option<std::sync::Arc<picture::source::Paint>>,
     /// Clockwise rotation in degrees.
     pub rotation: Option<f64>,
     /// Horizontal flip.
@@ -562,6 +564,14 @@ pub struct Element<C> {
 }
 
 impl<C> Element<C> {
+    /// Resolve the direct gradient and effect list on first use with the host color vocabulary.
+    pub fn effects(
+        &self,
+        color: litchi_drawingml::chart::edit::formatting::StopColor,
+    ) -> Option<&Effects> {
+        Some(self.paint.as_ref()?.effects(color))
+    }
+
     /// The complete anchor span and highest non-visual id, including nested objects.
     ///
     /// # Errors
@@ -585,7 +595,7 @@ impl<C> Element<C> {
             hyperlink: None,
             crop: None,
             opacity: None,
-            effects: None,
+            paint: None,
             rotation: None,
             flip_h: false,
             flip_v: false,
@@ -1484,7 +1494,6 @@ pub fn read<C: Color>(
 ) -> Result<Vec<Element<C>>> {
     let limits = limits.validate()?;
     let (mut elements, _, _) = scan(xml, limits)?;
-    picture::effects::project(xml, &mut elements);
     resolve(&mut elements, relationships, image, limits)?;
     Ok(elements)
 }

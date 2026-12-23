@@ -5,7 +5,7 @@ use crate::{Code, Error, Result, node::Value};
 use litchi_xlsx::drawing::edit::{Element, PictureFormat};
 
 pub(super) fn value(element: &Element, key: ShapeKey) -> Option<Value<'static>> {
-    let fx = element.effects.as_ref()?;
+    let fx = element.effects(paint::project)?;
     let text = match key {
         ShapeKey::SoftEdge => format!("{}pt", paint::pt(fx.soft_edge??)),
         ShapeKey::Reflection => {
@@ -29,7 +29,11 @@ pub(super) fn set(
     key: &'static str,
     value: Option<&str>,
 ) -> Result<()> {
-    let fx = format.effects.get_or_insert_default();
+    let fx = format.effects.get_or_insert_with(|| {
+        Box::new(litchi_xlsx::drawing::edit::Effects::with_projection(
+            paint::project,
+        ))
+    });
     let text = value
         .filter(|s| !s.eq_ignore_ascii_case("none"))
         .map(str::trim);

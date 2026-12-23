@@ -1,7 +1,8 @@
 //! Source-preserving picture edits. Only the selected anchor's direct picture
 //! owns these properties. Other anchors can share its click relationship.
 
-pub(super) mod effects;
+mod effects;
+pub(super) mod source;
 pub use effects::{Effects, Gradient};
 
 use std::collections::HashSet;
@@ -183,7 +184,7 @@ fn format_object(
         kind,
         index,
         change.hyperlink.as_ref().map(|_| rels),
-        change.effects.is_some(),
+        change.effects.as_deref(),
         limits,
     )?;
     let get = |slot: usize| slots[slot].as_ref().ok_or_else(ambiguous);
@@ -260,7 +261,7 @@ fn format_object(
         }
     }
     if let Some(fx) = &change.effects {
-        fx.edit(&current, &slots, dml, &mut edits)?;
+        fx.edit(xml, &current, &slots, dml, &mut edits)?;
     }
     let mut relationships = None;
     let mut click = String::new();
@@ -415,7 +416,7 @@ fn locate<'a>(
     target: ElementKind,
     index: usize,
     links: Option<&Relationships>,
-    inspect: bool,
+    effects: Option<&Effects>,
     limits: Limits,
 ) -> Result<Picture<'a>> {
     // Borrow IDs from the relationship table, keeping at most one per
@@ -424,6 +425,7 @@ fn locate<'a>(
     let mut anchors = 0;
     let mut matched = 0;
     let mut current = Effects::default();
+    let inspect = effects.is_some();
     let mut valid_anchor = false;
     let mut seen_object = false;
     let mut selected = false;
@@ -568,7 +570,12 @@ fn locate<'a>(
             }
         }
         if slot == PAINT || (FIRST_EFFECT..OTHER).contains(&slot) {
-            current.read(&tag, &reader, empty);
+            current.read(
+                &tag,
+                &reader,
+                empty,
+                effects.map_or(effects::color, Effects::projector),
+            );
         }
         if let Some(entry) = slots.get_mut(slot) {
             let open = origin
