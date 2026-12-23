@@ -476,3 +476,42 @@ fn equal_rgb_repairs_only_the_requested_stale_word_97_fallback() {
     assert!(b.windows(old_shade.len()).any(|w| w == old_shade));
     assert_eq!(twice.set(path, shade).unwrap().to_bytes().unwrap(), b);
 }
+
+#[test]
+fn word_palette_choices_and_compatible_line_types_survive_equal_sets() {
+    let path = "/body/p[1]";
+    let doc = litchi_ops::create(litchi_core::FileFormat::Doc).unwrap();
+    let settings = Props::from_wire([("pbdr.top", "double;8;FFCC99;2"), ("fill", "FFCC99")]);
+    let original = doc.set(path, settings).unwrap().to_bytes().unwrap();
+    let offset = |code: &[u8]| {
+        original
+            .windows(code.len())
+            .rposition(|w| w == code)
+            .unwrap()
+    };
+    let edge = offset(&[0x24, 0x64, 8, 3]);
+    let shade = offset(&[0x4d, 0xc6, 10, 0, 0, 0, 0xff, 0xff, 0xcc, 0x99]) - 4;
+    assert_eq!(original[shade..shade + 2], [0x2d, 0x44]);
+    for (current, legacy, name) in [
+        (3, 3, "double"),
+        (0x1a, 0x12, "outset"),
+        (0x1b, 0x11, "inset"),
+    ] {
+        let mut bytes = original.clone();
+        bytes[edge + 3] = legacy;
+        bytes[edge + 4] = 0; // Automatic instead of the nearest palette entry.
+        bytes[edge + 14] = current;
+        bytes[shade + 2..shade + 4].copy_from_slice(&0x00e0_u16.to_le_bytes());
+        let doc = super::open_bytes(bytes.clone()).unwrap();
+        let line = prop(&doc, path, "pbdr.top").unwrap();
+        assert_eq!(line, format!("{name};8;FFCC99;2"));
+        assert_eq!(prop(&doc, path, "fill").as_deref(), Some("#FFCC99"));
+        let same = doc
+            .set(
+                path,
+                props! {Key::wire("pbdr.top")=>line,Key::wire("fill")=>"FFCC99"},
+            )
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), bytes);
+    }
+}
