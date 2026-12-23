@@ -49,6 +49,47 @@ fn grouped_layouts_keep_each_page_write_and_undo() {
     );
 }
 
+/// A paragraph before an edited one ends at its own mark, also when it was
+/// inserted since the last group of layouts.
+#[test]
+fn layouts_after_an_insertion_keep_the_preceding_paragraph_apart() {
+    let source = document(60);
+    let settings = |i: usize| {
+        let value = u16::try_from(i).unwrap();
+        [
+            ParagraphValue::SpaceAfter(20 + value),
+            ParagraphValue::SpaceBefore(value),
+        ]
+    };
+    let insert = |edit: &mut litchi_doc::package::Edit<'_>| {
+        edit.insert_paragraph(Position::new(1), "A").unwrap();
+        edit.set_paragraph_bold(Position::new(1), true).unwrap();
+        edit.insert_paragraph(Position::new(50), "B").unwrap();
+    };
+    let page_break = [ParagraphValue::PageBreakBefore(true)];
+    let mut reference = source.edit().unwrap();
+    let mut grouped = ParagraphLayouts::new(source.edit().unwrap());
+    for i in 0..60 {
+        let position = Position::new(i);
+        reference
+            .set_paragraph_values(position, &settings(i))
+            .unwrap();
+        grouped.set(position, &settings(i)).unwrap();
+    }
+    insert(&mut reference);
+    insert(grouped.edit_mut().unwrap());
+    reference
+        .set_paragraph_values(Position::new(2), &page_break)
+        .unwrap();
+    grouped.set(Position::new(2), &page_break).unwrap();
+    let expected = reference.commit().unwrap();
+    let actual = grouped.finish().unwrap().commit().unwrap();
+    assert_eq!(
+        actual.package().to_bytes().unwrap(),
+        expected.package().to_bytes().unwrap()
+    );
+}
+
 #[test]
 fn run_edits_follow_utf16_boundaries_after_replacement_and_insert() {
     let source = document(4);

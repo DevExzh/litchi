@@ -7,6 +7,14 @@ use super::{
 };
 
 impl RevisionEditor {
+    /// Reads the paragraph runs as the pages store them. After an insertion
+    /// or a move the list in memory still has a gap where the page stretches
+    /// the preceding run over it.
+    pub(crate) fn reload_paragraph_runs(&mut self) -> Result<()> {
+        self.papx = super::super::parse_papx(&self.word, &self.table)?;
+        Ok(())
+    }
+
     /// The caller checked private ownership of one piece. Leave splits at
     /// physical gaps and pending character writes to the general writer.
     pub(crate) fn stage_direct_page(

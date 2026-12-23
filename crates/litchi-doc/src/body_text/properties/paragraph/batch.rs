@@ -50,6 +50,11 @@ impl Layouts {
         if !self.revisions.is_empty() {
             return Ok(None);
         }
+        if self.pieces.is_empty() {
+            edit.editor
+                .reload_paragraph_runs()
+                .map_err(Error::Invalid)?;
+        }
         let slot = position.get();
         let (start, mark) = self
             .positions
