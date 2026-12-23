@@ -180,6 +180,7 @@ src/keynote/theme/wire.rs raw
 src/lib.rs structural
 src/pages/body.rs lazy buffa_pages_body_generated
 src/pages/document_settings.rs lazy buffa_pages_body_generated
+src/pages/document_settings/tests.rs test
 src/pages/drawable_order.rs wire
 src/pages/drawable_order/iter.rs raw
 src/pages/drawable_order/read.rs lazy buffa_pages_drawable_order_generated
