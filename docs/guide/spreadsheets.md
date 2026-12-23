@@ -119,7 +119,9 @@ Existing cells keep their individual formats.
 Set `merge` to `true` on a range such as `/Sheet1/A1:C2`. The top-left
 cell holds the value. Other cells may keep their formatting, but a value
 or formula there prevents the merge. You can also supply a comma-separated
-list such as `A1:C2,E1:F1` on a cell or sheet. Merges cannot overlap.
+list such as `A1:C2,E1:F1` on a cell or sheet. Merges cannot overlap
+each other, a table, or the range of an array formula, shared formula or
+data table.
 
 Read `merge` on a cell for its merged address, or on a range to check
 for an exact match. The top-left cell reports `mergeAnchor=true`.
@@ -157,7 +159,10 @@ in `Dump::warnings`.
 
 A dump groups standalone quote prefixes into one range per column. If
 those cells form separate runs within a column, the dump keeps the cell
-values, skips those prefixes and reports a warning.
+values, skips those prefixes and reports a warning. Column formats, quote
+prefixes and merges are also left out, with a warning per sheet, when a
+workbook holds so much text that their replay would exceed the default
+history limit.
 
 Set `workbook.date1904` on `/` to switch the date system in a workbook
 with a stored date setting. Serial numbers stay the same, so displayed
