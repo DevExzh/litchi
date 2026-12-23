@@ -705,6 +705,21 @@ pub(crate) enum StylesInsertion {
 }
 
 impl super::Scene {
+    /// Whether the graphic style can be edited by qualified name.
+    #[must_use]
+    pub fn can_edit_graphic_style(
+        &self,
+        xml: &str,
+        styles: &AutomaticStyles,
+        object: &super::Object,
+    ) -> bool {
+        self.prefixes.style.is_some()
+            && !object
+                .style_name()
+                .and_then(|name| styles.get(self.graphic_family(xml, object)?, name))
+                .is_some_and(|s| s.aliased)
+    }
+
     /// Text inherited from the drawing or presentation style and the object's paragraph style.
     #[must_use]
     pub fn shape_text(

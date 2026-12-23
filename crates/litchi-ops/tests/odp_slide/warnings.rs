@@ -101,3 +101,28 @@ fn manual_and_timed_advance_refuse_the_conflicting_assignment() {
         }
     }
 }
+
+#[test]
+fn default_settings_do_not_require_a_style_binding() {
+    let bytes = include_bytes!(
+        "../../../../test-data/libreoffice-core/sd/qa/unit/data/draw-image-link.fodp"
+    );
+    let file = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    let settings = item(
+        FIRST,
+        &[
+            ("background", "none"),
+            ("transition", "none"),
+            ("hidden", "false"),
+            ("advanceTime", "0"),
+            ("advanceClick", "true"),
+        ],
+    );
+    assert!(file.apply(&settings).unwrap().file().to_bytes().unwrap() == bytes);
+    let cmd = item(FIRST, &[("name", "N"), ("Hidden", "true")]);
+    let commit = file
+        .apply_with(&cmd, &Options::new().unsupported(Unsupported::Warn))
+        .unwrap();
+    check(commit.file(), FIRST, "name", "N");
+    assert_eq!(commit.value().warnings[0].property_wire(), Some("Hidden"));
+}
