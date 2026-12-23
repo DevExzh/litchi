@@ -479,3 +479,12 @@ fn workbook_api_refuses_a_change_to_a_signed_workbook() {
     );
     assert!(!published.is_signed());
 }
+
+#[test]
+fn dump_probe_checks_record_boundaries_without_decoding_groups() {
+    use super::worksheet::has_groups;
+    assert!(!has_groups(&empty_sheet()));
+    assert!(!has_groups(&stream(&[(kind::CELL_ST, &[0xa2, 0x08, 0])])));
+    // Even a damaged group must be reported as omitted.
+    assert!(has_groups(&stream(&[(kind::BEGIN_SPARKLINE_GROUPS, &[])])));
+}

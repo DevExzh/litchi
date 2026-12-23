@@ -307,7 +307,7 @@ fn scan(source: Vec<u8>, limits: Limits) -> Result<Snapshot> {
 /// Look for the empty BrtBeginSparklineGroups record, then confirm its
 /// boundary so bytes in a cell value do not cause a spurious warning.
 pub(crate) fn has_groups(source: &[u8]) -> bool {
-    source.windows(2).any(|pair| pair == [0xa2, 0x08])
+    memchr::memmem::find(source, &[0xa2, 0x08]).is_some()
         && Records::new(source, crate::raw::Limits::new(source.len(), 1))
             .map_while(std::result::Result::ok)
             .any(|record| record.kind() == kind::BEGIN_SPARKLINE_GROUPS)
