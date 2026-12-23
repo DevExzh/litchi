@@ -10203,13 +10203,17 @@ fn resolve_shared_strings(sheets: &mut [SheetData], shared_strings: &[String]) -
     Ok(())
 }
 
+/// The UTF-8 length of the longest cell text: 32,767 UTF-16 units of at most
+/// three bytes each.
+const MAX_CELL_TEXT_BYTES: usize = 32_767 * 3;
+
 fn semantic_patch_limits() -> PatchLimits {
     PatchLimits::new(
         BlobLimits::new(0, 0, 0),
         1_048_576,
         MAX_STAGED_CHANGES,
         8,
-        65_536,
+        MAX_CELL_TEXT_BYTES,
         4_194_304,
     )
 }
