@@ -373,6 +373,8 @@ pub(super) struct TreeItem {
     pub(super) kind: Kind,
     pub(super) handle: Handle,
     pub(super) ordinal: u32,
+    /// One-based among drawings, or zero for a direct lookup.
+    pub(super) order: u32,
     body: OnceLock<std::result::Result<Option<Arc<Body>>, Error>>,
     /// A chart frame's chart part or a SmartArt frame's data
     /// model, read on first use. One cell for both, since a
@@ -404,6 +406,7 @@ impl TreeItem {
             kind,
             handle,
             ordinal,
+            order: 0,
             body: OnceLock::new(),
             frame: OnceLock::new(),
         }
@@ -422,6 +425,7 @@ impl TreeItem {
             kind,
             handle,
             ordinal,
+            order: 0,
             body: OnceLock::new(),
             frame: OnceLock::new(),
         }
@@ -439,6 +443,7 @@ impl TreeItem {
             kind,
             handle,
             ordinal,
+            order: 0,
             body: OnceLock::new(),
             frame: OnceLock::new(),
         }
@@ -456,6 +461,7 @@ impl TreeItem {
             kind,
             handle,
             ordinal,
+            order: 0,
             body: OnceLock::new(),
             frame: OnceLock::new(),
         }
@@ -2111,6 +2117,9 @@ impl<'a> TreeProps<'a> {
     fn zorder(&self) -> Option<Value<'a>> {
         if self.dumping {
             return None;
+        }
+        if self.tree.order != 0 {
+            return Some(Value::Int(self.tree.order.into()));
         }
         let handle = &self.tree.handle;
         steps::siblings(handle)
