@@ -7,7 +7,7 @@
 //!   (`/slidemaster[N]/placeholder[title]`, `/slidelayout[M]/shape[K]`)
 //!   replaces its text, keeping the first run's formatting.
 //!
-//! Other master and layout properties (background, direction) and other
+//! Other master and layout properties (direction) and other
 //! shape properties of masters and layouts are gaps (`capabilities()`).
 //! Source owners are promoted to an eager package, as for theme writes.
 
@@ -30,12 +30,12 @@ use crate::{Code, Props, Result};
 enum Change {
     MasterName {
         master: usize,
-        name: String,
+        properties: Catalog,
     },
     LayoutName {
         master: usize,
         layout: usize,
-        name: String,
+        properties: Catalog,
     },
     MasterText {
         master: usize,
@@ -64,6 +64,12 @@ fn owned_text(value: Option<Scalar<'_>>, limits: &SemanticLimits) -> Result<Stri
     Ok(text.to_owned())
 }
 
+#[derive(Default)]
+struct Catalog {
+    name: Option<String>,
+    background: Option<litchi_pptx::opened::BackgroundEdit>,
+}
+
 impl Pptx {
     /// A `set` on a master, a layout, or a shape of either; `None` for
     /// other targets.
@@ -89,12 +95,12 @@ impl Pptx {
         let change = match node.item() {
             Item::Master(master) => Change::MasterName {
                 master: master.position as usize,
-                name: self.admit_name(&MASTER_WRITE_TABLE, props, limits)?,
+                properties: self.admit_catalog(&MASTER_WRITE_TABLE, props, limits)?,
             },
             Item::Layout(layout) => Change::LayoutName {
                 master: layout.master as usize,
                 layout: layout.position as usize,
-                name: self.admit_name(&LAYOUT_WRITE_TABLE, props, limits)?,
+                properties: self.admit_catalog(&LAYOUT_WRITE_TABLE, props, limits)?,
             },
             Item::Tree(tree) if tree.handle.parent().is_none() => {
                 let text = admit_text(props, limits)?;
@@ -130,15 +136,33 @@ impl Pptx {
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
         match &change {
-            Change::MasterName { master, name } => {
-                native.set_master_name(Position::new(*master), name)?;
+            Change::MasterName { master, properties } => {
+                if let Some(name) = &properties.name {
+                    native.set_master_name(Position::new(*master), name)?;
+                }
+                if let Some(bg) = &properties.background {
+                    native
+                        .set_master_background(Position::new(*master), None, bg)
+                        .map_err(|e| super::background::edit_error(bg, e))?;
+                }
             },
             Change::LayoutName {
                 master,
                 layout,
-                name,
+                properties,
             } => {
-                native.set_layout_name(Position::new(*master), Position::new(*layout), name)?;
+                if let Some(name) = &properties.name {
+                    native.set_layout_name(Position::new(*master), Position::new(*layout), name)?;
+                }
+                if let Some(bg) = &properties.background {
+                    native
+                        .set_master_background(
+                            Position::new(*master),
+                            Some(Position::new(*layout)),
+                            bg,
+                        )
+                        .map_err(|e| super::background::edit_error(bg, e))?;
+                }
             },
             Change::MasterText {
                 master,
@@ -177,32 +201,41 @@ impl Pptx {
         )))
     }
 
-    fn admit_name<const N: usize>(
+    fn admit_catalog<const N: usize>(
         &self,
-        table: &crate::registry::Table<(), N, 0>,
+        table: &super::properties::Properties<(), N, 0>,
         props: &Props<'_>,
         limits: &SemanticLimits,
-    ) -> Result<String> {
-        let mut name = None;
+    ) -> Result<Catalog> {
+        let mut catalog = Catalog::default();
         for (key, value) in props.iter() {
             let (_, entry) = table
                 .resolve(key.as_str())
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             entry.prepare(Operation::Set, value, |(), value| {
-                if name.is_some() {
+                if entry.spec.name != "name" {
+                    super::background::assign(
+                        &mut catalog.background,
+                        entry.spec.name,
+                        value,
+                        limits,
+                    )?;
+                } else if catalog.name.is_some() {
                     return Err(error(
                         Code::InvalidArgument,
                         "a property was assigned more than once",
                     )
                     .with_property_wire("name"));
+                } else {
+                    catalog.name = Some(owned_text(value, limits)?);
                 }
-                name = Some(owned_text(value, limits)?);
                 Ok(())
             })?;
         }
-        name.ok_or_else(|| {
-            error(Code::MissingProperty, "nothing to set").with_suggestion("set name=...")
-        })
+        if catalog.name.is_none() && catalog.background.is_none() {
+            return Err(error(Code::MissingProperty, "nothing to set"));
+        }
+        Ok(catalog)
     }
 }
 
