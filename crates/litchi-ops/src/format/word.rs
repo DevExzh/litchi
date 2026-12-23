@@ -128,8 +128,6 @@ pub(super) static GRID: Tokens = Tokens::new(
     &[],
 );
 
-use crate::value::Tokens;
-
 /// Run `underline`: `ST_Underline`.
 pub(crate) static UNDERLINE: Tokens = Tokens::new(
     "underline",

@@ -16,6 +16,7 @@
 
 mod paragraph;
 mod settings;
+mod story;
 pub use settings::DocumentSettings;
 mod table;
 pub use paragraph::ParagraphLayouts;

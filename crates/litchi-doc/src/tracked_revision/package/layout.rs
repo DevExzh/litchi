@@ -17,7 +17,16 @@ impl RevisionEditor {
     /// This includes fast saves only when the CLX has no piece modifiers,
     /// every piece owns distinct bytes and the target lies in one piece.
     fn private_text_range(&self, start: u32, end: u32) -> Result<Option<PrivateRange>> {
-        if u16_at(&self.word, 8)? != 0 || start >= end || end > self.main_ccp {
+        self.private_range_in_story(start, end, self.main_ccp)
+    }
+
+    fn private_range_in_story(
+        &self,
+        start: u32,
+        end: u32,
+        limit: u32,
+    ) -> Result<Option<PrivateRange>> {
+        if u16_at(&self.word, 8)? != 0 || start >= end || end > limit {
             return Ok(None);
         }
         let mut pieces = self.fc_intervals(0, self.pieces.last().map_or(0, |p| p.end))?;
@@ -45,6 +54,10 @@ impl RevisionEditor {
     }
 
     pub(crate) fn can_format_run(&self, start: u32, end: u32) -> Result<bool> {
+        self.can_format_story_run(start, end, self.main_ccp)
+    }
+
+    pub(crate) fn can_format_story_run(&self, start: u32, end: u32, limit: u32) -> Result<bool> {
         if u16_at(&self.word, 2)? < 0x00C1
             || u16_at(&self.word, 10)? & 0x8100 != 0
             || self.section_bounds == SectionBounds::InvalidSource
@@ -52,7 +65,7 @@ impl RevisionEditor {
         {
             return Ok(false);
         }
-        let Some(range) = self.private_text_range(start, end)? else {
+        let Some(range) = self.private_range_in_story(start, end, limit)? else {
             return Ok(false);
         };
         // The FKP builder extends the preceding run across gaps. Staged

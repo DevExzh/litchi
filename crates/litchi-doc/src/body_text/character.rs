@@ -1,6 +1,7 @@
 //! Direct run formatting and reversible CHPX fragments.
 
 mod decoration;
+mod story;
 use super::{
     Change, CharacterEffect, Edit, Error, Refusal, Result, TextTarget, character_edit_error,
     drawing_dependency, has_structural_content, resolve_target, text_revision_intersects,
@@ -37,6 +38,10 @@ impl ScriptFont {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum CharacterValue<'a> {
+    /// Bold text.
+    Bold(bool),
+    /// Italic text.
+    Italic(bool),
     /// High ANSI font registered in the font table.
     HighAnsiFont(&'a str),
     /// Font bias for ambiguous characters (default, East Asian or complex).
@@ -114,6 +119,8 @@ impl CharacterValue<'_> {
     #[must_use]
     pub const fn property(&self) -> CharacterValueProperty {
         match self {
+            Self::Bold(_) => CharacterValueProperty::Bold,
+            Self::Italic(_) => CharacterValueProperty::Italic,
             Self::HighAnsiFont(_) => CharacterValueProperty::HighAnsiFont,
             Self::FontHint(_) => CharacterValueProperty::FontHint,
             Self::UnderlineColor(_) => CharacterValueProperty::UnderlineColor,
@@ -153,6 +160,10 @@ impl CharacterValue<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum CharacterValueProperty {
+    /// Bold text.
+    Bold,
+    /// Italic text.
+    Italic,
     /// High ANSI font registered in the font table.
     HighAnsiFont,
     /// Font bias for ambiguous characters (default, East Asian or complex).
@@ -218,6 +229,8 @@ impl CharacterValueProperty {
     #[must_use]
     pub const fn wire_name(self) -> &'static str {
         match self {
+            Self::Bold => "bold",
+            Self::Italic => "italic",
             Self::HighAnsiFont => "font.hAnsi",
             Self::FontHint => "font.hint",
             Self::UnderlineColor => "underline.color",
@@ -257,6 +270,8 @@ impl CharacterValueProperty {
     /// Every direct SPRM opcode the property owns.
     pub(super) const fn opcodes(self) -> &'static [u16] {
         match self {
+            Self::Bold => &[op::SPRM_C_F_BOLD],
+            Self::Italic => &[op::SPRM_C_F_ITALIC],
             Self::HighAnsiFont => &[op::SPRM_C_RG_FTC2],
             Self::FontHint => &[op::SPRM_C_IDCT_HINT],
             Self::UnderlineColor => &[op::SPRM_C_CV_UL],
@@ -423,7 +438,9 @@ impl Edit {
             CharacterValue::Fill(rgb) => {
                 append_fill(&mut fragment, value.property().opcodes(), rgb)
             },
-            CharacterValue::SnapToGrid(on)
+            CharacterValue::Bold(on)
+            | CharacterValue::Italic(on)
+            | CharacterValue::SnapToGrid(on)
             | CharacterValue::RightToLeft(on)
             | CharacterValue::ComplexBold(on)
             | CharacterValue::ComplexItalic(on)
