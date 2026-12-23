@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
+from .codec_source import iwa_codec_source, iwa_codec_views
+
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -132,13 +134,6 @@ FACADE_PACKAGE = "litchi"
 FACADE_REQUIRED_NORMAL_DEPENDENCIES = frozenset({"litchi-core"})
 IWA_PROTOS_FACADE_SOURCE = Path("crates/litchi-iwa-protos/src/lib.rs")
 IWA_CODEC_ROLES = ROOT / "crates/litchi-iwa-codecs/tests/source_rules/roles.txt"
-
-
-def iwa_codec_views(roles: str) -> frozenset[str]:
-    """Collect every projection following the path and role on each row."""
-    return frozenset(view for row in roles.splitlines() for view in row.split()[2:])
-
-
 IWA_CODEC_EXPOSED_VIEWS = iwa_codec_views(IWA_CODEC_ROLES.read_text(encoding="utf-8"))
 RETIRED_IWA_PROTOS_ROOT_ALIASES = frozenset(
     {
@@ -3635,10 +3630,10 @@ def audit_iwa_shared_media_playback_source_topology(
                         f"{seam_path.relative_to(root)}:{line_number}"
                     )
 
-        if "movie_playback_codec" not in owner_code:
+        if "litchi_iwa_codecs::drawable::movie_playback" not in owner_code:
             violations.append(
                 f"focused litchi-{ecosystem.lower()} movie-playback owner must use "
-                f"movie_playback_codec: {owner_paths[ecosystem]}"
+                f"drawable::movie_playback: {owner_paths[ecosystem]}"
             )
         if re.search(r"\b(?:decode|rewrite)_movie_playback(?:\b|_)", owner_code) is None:
             violations.append(
@@ -3749,7 +3744,7 @@ def audit_iwa_shared_image_adjustments_source_topology(
                 )
 
         required_owner_markers = (
-            "image_adjustments_codec",
+            "litchi_iwa_codecs::drawable::image_adjustments",
             "ImageAdjustment::new",
             "WireLimits",
             "DecodeOptions",
@@ -3847,7 +3842,7 @@ def audit_iwa_shared_image_adjustments_source_topology(
                     )
 
     codec_path = root / IWA_IMAGE_ADJUSTMENTS_CODEC_SOURCE
-    codec_code = code_for(codec_path)
+    codec_code = _mask_rust_non_code(_mask_rust_cfg_test_items(iwa_codec_source(codec_path)))
     for marker in IWA_IMAGE_ADJUSTMENTS_CODEC_REQUIRED_MARKERS:
         if re.search(rf"\b{re.escape(marker)}\b", codec_code) is None:
             violations.append(
@@ -4221,7 +4216,7 @@ def audit_iwa_drawable_container_codec_source_topology(
             f"{IWA_DRAWABLE_CONTAINER_CODEC_SOURCE}"
         )
     else:
-        raw_codec = _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+        raw_codec = _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
         codec = _mask_rust_non_code(raw_codec)
         for marker in IWA_DRAWABLE_CONTAINER_CODEC_REQUIRED_MARKERS:
             if marker not in codec:
@@ -4720,7 +4715,7 @@ def audit_annotation_author_codec_source_topology(root: Path = ROOT) -> list[str
     if not source_path.is_file():
         return []
 
-    raw_source = source_path.read_text(encoding="utf-8")
+    raw_source = iwa_codec_source(source_path)
     source = _mask_rust_cfg_test_items(raw_source)
     code = _mask_rust_non_code(source)
     violations: list[str] = []

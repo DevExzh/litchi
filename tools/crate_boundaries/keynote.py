@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .iwa_codecs import WIRE_CRATE
+from .codec_source import iwa_codec_source
 from .common import (
     CAMEL_CASE_WORD,
     CARGO_PROST_DEPENDENCY,
@@ -11908,7 +11909,7 @@ def audit_keynote_movie_playback_facade_source_topology(
                 )
 
     codec_path = root / KEYNOTE_MOVIE_PLAYBACK_CODEC_SOURCE
-    codec = _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+    codec = _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
     codec_code = _mask_rust_non_code(codec)
     for function in sorted(KEYNOTE_MOVIE_PLAYBACK_CODEC_FUNCTIONS):
         if re.search(rf"\b(?:pub[ \t]+)?fn[ \t]+{re.escape(function)}\b", codec_code) is None:
@@ -13207,7 +13208,7 @@ def _audit_keynote_slide_media_lifecycle_comment_codec(
             f"child: {KEYNOTE_SLIDE_MEDIA_LIFECYCLE_COMMENT_CODEC_SOURCE}"
         ]
 
-    raw = child_path.read_text(encoding="utf-8")
+    raw = iwa_codec_source(child_path)
     production = _mask_rust_cfg_test_items(raw)
     code = _mask_rust_non_code(production)
     for name in KEYNOTE_SLIDE_MEDIA_LIFECYCLE_COMMENT_CODEC_APIS:

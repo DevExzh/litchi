@@ -87,13 +87,19 @@ fn check_source(path: &str, role: &[&str], source: &str) -> Result<(), &'static 
     let lazy = production.contains("decode_lazy_view");
     let eager = production.contains("decode_view(");
     match role {
+        // Wire helpers can use Buffa errors and limits without a generated projection.
+        ["wire"] => {
+            if lazy || eager || words.any(generated_view) || production.contains("try_encode") {
+                return Err("unexpected view operation");
+            }
+        },
         ["structural" | "raw"] => {
             if lazy || eager || words.any(|word| word == "buffa" || generated_view(word)) {
                 return Err("unexpected Buffa use");
             }
         },
         [
-            mode @ ("lazy" | "eager" | "bounded" | "lazy+bounded"),
+            mode @ ("lazy" | "eager" | "bounded" | "lazy+bounded" | "leaf"),
             modules @ ..,
         ] => {
             if modules.is_empty()
@@ -109,9 +115,13 @@ fn check_source(path: &str, role: &[&str], source: &str) -> Result<(), &'static 
             if lazy != matches!(*mode, "lazy" | "lazy+bounded") || eager != (*mode == "eager") {
                 return Err("unexpected or missing view decode");
             }
-            if matches!(*mode, "bounded" | "lazy+bounded")
-                && !(production.contains("try_encoded_len")
-                    && production.contains("try_encode_bounded"))
+            // The comment leaf writer computes its length on the wire before encoding.
+            if (*mode == "leaf"
+                && (path != "src/text/comment_storage/leaf.rs"
+                    || !production.contains("try_encode_bounded")))
+                || (matches!(*mode, "bounded" | "lazy+bounded")
+                    && !(production.contains("try_encoded_len")
+                        && production.contains("try_encode_bounded")))
             {
                 return Err("missing bounded encoding");
             }
@@ -211,6 +221,16 @@ fn view_roles_require_their_projection_and_operations() {
     let lazy = format!("{import} decode_lazy_view(input)");
     let bounded = format!("{import} try_encoded_len() try_encode_bounded(limit, output)");
     assert!(check("eager", &eager).is_ok());
+    assert!(check("leaf", &bounded).is_err());
+    let leaf =
+        |source: &str| check_source("src/text/comment_storage/leaf.rs", &["leaf", view], source);
+    assert!(leaf(&format!("{import} try_encode_bounded(limit, output)")).is_ok());
+    assert!(leaf(import).is_err());
+    let wire = |source| check_source("wire.rs", &["wire"], source);
+    assert!(wire("use buffa::DecodeError;").is_ok());
+    for violation in [import, &eager, &lazy, "try_encode_bounded(output)"] {
+        assert!(wire(violation).is_err());
+    }
     assert!(check("lazy", &lazy).is_ok());
     assert!(check("bounded", &bounded).is_ok());
     assert!(check("lazy+bounded", &format!("{lazy} {bounded}")).is_ok());

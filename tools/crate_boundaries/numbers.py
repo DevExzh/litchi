@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .iwa_codecs import WIRE_CRATE
+from .codec_source import iwa_codec_source
 from .common import (
     CAMEL_CASE_WORD,
     CARGO_SECTION_HEADER,
@@ -17460,7 +17461,7 @@ def audit_numbers_table_cell_comment_reply_facade_source_topology(
         codec_code = ""
     else:
         codec_code = _mask_rust_non_code(
-            _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+            _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
         )
     for label, marker in NUMBERS_TABLE_CELL_COMMENT_REPLY_CODEC_REQUIRED_MARKERS.items():
         if marker.search(codec_code) is None:
@@ -17506,7 +17507,7 @@ def audit_numbers_table_cell_comment_reply_codec_rewrite_source_topology(
     if not codec_path.is_file():
         return []
 
-    raw_source = codec_path.read_text(encoding="utf-8")
+    raw_source = iwa_codec_source(codec_path)
     production_source = _mask_rust_cfg_test_items(raw_source)
     production_code = _mask_rust_non_code(production_source)
     if (
@@ -18041,7 +18042,9 @@ def audit_numbers_table_cell_comment_reply_mutation_facade_source_topology(
             )
 
     codec_path = root / NUMBERS_TABLE_CELL_COMMENT_REPLY_MUTATION_CODEC_SOURCE
-    codec_source = production(codec_path)
+    codec_source = (
+        _mask_rust_cfg_test_items(iwa_codec_source(codec_path)) if codec_path.is_file() else ""
+    )
     codec_code = _mask_rust_non_code(codec_source)
     if not codec_path.is_file():
         violations.append(
