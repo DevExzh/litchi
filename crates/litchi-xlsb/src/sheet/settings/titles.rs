@@ -6,8 +6,15 @@ use litchi_sheet::{Column, Row};
 
 const LAST_ROW: u32 = Row::LAST.get();
 const LAST_COL: u32 = Column::LAST.get();
-const INVALID: Error =
-    Error::InvalidFormat("expected one row band and/or one column band for print titles");
+const EXISTING: Error = Error::UnsupportedFeature("cannot edit the existing Print_Titles formula");
+const ROWS: Error = Error::Unrecognized {
+    typ: "printTitleRows",
+    val: "expected an inclusive row band such as 1:2",
+};
+const COLS: Error = Error::Unrecognized {
+    typ: "printTitleCols",
+    val: "expected an inclusive column band such as A:B",
+};
 
 impl Edit {
     /// Repeat the specified inclusive rows and/or columns on every printed page.
@@ -23,31 +30,35 @@ impl Edit {
     ) -> Result<()> {
         self.staged.worksheet(sheet)?;
         let mut bands = Vec::with_capacity(2);
+        if let Some(cols) = columns {
+            let (a, b) = cols.split_once(':').ok_or(COLS)?;
+            let column = |v| Column::from_a1(v).map(Column::get).map_err(|_error| COLS);
+            let band = Range::new(0, LAST_ROW, column(a)?, column(b)?).map_err(|_error| COLS)?;
+            if whole_rows(&band) {
+                return Err(COLS);
+            }
+            bands.push(band);
+        }
         if let Some(rows) = rows {
+            let (a, b) = rows.split_once(':').ok_or(ROWS)?;
             let row = |v: &str| {
                 let v = v.strip_prefix('$').unwrap_or(v);
                 if !v.bytes().all(|b| b.is_ascii_digit()) {
-                    return Err(INVALID);
+                    return Err(ROWS);
                 }
                 v.parse::<u32>()
                     .ok()
                     .and_then(|n| n.checked_sub(1))
-                    .ok_or(INVALID)
+                    .ok_or(ROWS)
             };
-            let (a, b) = rows.split_once(':').ok_or(INVALID)?;
-            bands.push(Range::new(row(a)?, row(b)?, 0, LAST_COL)?);
+            let band = Range::new(row(a)?, row(b)?, 0, LAST_COL).map_err(|_error| ROWS)?;
+            if whole_columns(&band) {
+                return Err(ROWS);
+            }
+            bands.push(band);
         }
-        if let Some(cols) = columns {
-            let column = |v| {
-                Column::from_a1(v)
-                    .map(Column::get)
-                    .map_err(|_error| INVALID)
-            };
-            let (a, b) = cols.split_once(':').ok_or(INVALID)?;
-            bands.push(Range::new(0, LAST_ROW, column(a)?, column(b)?)?);
-        }
-        if bands.is_empty() || bands.iter().any(|r| whole_rows(r) && whole_columns(r)) {
-            return Err(INVALID);
+        if bands.is_empty() {
+            return Err(Error::InvalidFormat("expected a print title band"));
         }
         let parts = crate::cell_values::names::rewrite(
             self.staged.opc(),
@@ -78,7 +89,9 @@ pub(crate) fn merge(
     changes: &[Range],
     limits: Limits,
 ) -> Result<Option<Vec<Range>>> {
-    let tokens = Parser::with_extra(&old.rgce, &old.rgcb, limits).parse()?;
+    let tokens = Parser::with_extra(&old.rgce, &old.rgcb, limits)
+        .parse()
+        .map_err(|_error| EXISTING)?;
     let area = |token: &Token| {
         let Token::AreaRef3d {
             sheet_index,
@@ -92,11 +105,11 @@ pub(crate) fn merge(
             col_last_relative: false,
         } = *token
         else {
-            return Err(INVALID);
+            return Err(EXISTING);
         };
         let range = Range::new(row_first, row_last, col_first, col_last)?;
         if sheet_index != xti || whole_rows(&range) == whole_columns(&range) {
-            return Err(INVALID);
+            return Err(EXISTING);
         }
         Ok(range)
     };
@@ -114,11 +127,11 @@ pub(crate) fn merge(
         ] => {
             let (a, b) = (area(one)?, area(two)?);
             if whole_rows(&a) == whole_rows(&b) {
-                return Err(INVALID);
+                return Err(EXISTING);
             }
             vec![a, b]
         },
-        _ => return Err(INVALID),
+        _ => return Err(EXISTING),
     };
     if changes.iter().all(|r| bands.contains(r)) {
         return Ok(None);
@@ -132,6 +145,9 @@ pub(crate) fn merge(
         } else {
             bands.push(band);
         }
+    }
+    if whole_rows(&bands[0]) {
+        bands.reverse();
     }
     Ok(Some(bands))
 }

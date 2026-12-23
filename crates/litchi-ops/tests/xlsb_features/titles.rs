@@ -1,7 +1,7 @@
 //! Print titles share a sheet-local name, separate from the print area.
 
 use super::{NewNode, prop, props, reopen, workbook};
-use litchi_ops::{File, Key};
+use litchi_ops::{Code, File, Key};
 
 fn titles(file: &File) -> String {
     let book = litchi_xlsb::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
@@ -63,7 +63,7 @@ fn repeat_rows_and_columns_independently() {
             .unwrap();
         let formula = titles(&changed);
         assert!(
-            formula.contains("$A$2:$XFD$4") && formula.contains("$A$1:$C$1048576"),
+            formula == "(Sheet1!$A$1:$C$1048576,Sheet1!$A$2:$XFD$4)",
             "{formula}"
         );
         assert_eq!(
@@ -85,13 +85,20 @@ fn invalid_bands_reject_the_whole_request() {
         ("1:2", "C:A"),
         ("1:2", "XFE:XFE"),
     ] {
-        assert!(
-            workbook()
-                .set(
-                    "/Sheet1",
-                    props! {Key::wire("printTitleRows")=>rows,Key::wire("printTitleCols")=>cols}
-                )
-                .is_err()
+        let error = workbook()
+            .set(
+                "/Sheet1",
+                props! {Key::wire("printTitleRows")=>rows,Key::wire("printTitleCols")=>cols},
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(
+            error.property_wire(),
+            Some(if rows == "1:2" {
+                "printTitleCols"
+            } else {
+                "printTitleRows"
+            })
         );
     }
     assert!(
@@ -181,5 +188,57 @@ fn setting_titles_from_a_path_keeps_every_other_part() {
     assert_eq!(before.len(), after.len());
     for (name, data) in before {
         assert!(after.get(&name) == Some(&data), "changed {name}");
+    }
+}
+
+#[test]
+fn unsupported_existing_title_is_distinct_from_invalid_input() {
+    let file = workbook()
+        .add(
+            "/",
+            NewNode::wire("namedrange")
+                .prop(Key::wire("name"), "_xlnm.Print_Titles")
+                .prop(Key::wire("scope"), "Sheet1")
+                .prop(Key::wire("ref"), "Sheet1!A5:B10"),
+        )
+        .unwrap()
+        .file;
+    let error = file
+        .set("/Sheet1", props! {Key::wire("printTitleRows")=>"1:2"})
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert_eq!(error.property_wire(), Some("printTitleRows"));
+    assert!(error.message().contains("existing Print_Titles"), "{error}");
+}
+
+#[test]
+fn mixed_title_and_name_warns_about_titles_and_keeps_the_rename() {
+    use litchi_ops::batch::{Options, Unsupported};
+    for props in [
+        props! {Key::wire("printTitleRows")=>"1:2", Key::wire("name")=>"Zed"},
+        props! {Key::wire("name")=>"Zed",Key::wire("printTitleRows")=>"1:2"},
+    ] {
+        let file = workbook();
+        let mut item = litchi_ops::BatchItem::new("set");
+        item.path = Some("/Sheet1".into());
+        item.props = Some(litchi_ops::Props::from_props(props).unwrap());
+        let error = file.apply(&item).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("printTitleRows"));
+        let commit = file
+            .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+            .unwrap();
+        assert_eq!(commit.value().warnings.len(), 1);
+        assert_eq!(
+            commit.value().warnings[0].property_wire(),
+            Some("printTitleRows")
+        );
+        let renamed = file
+            .set("/Sheet1", props! {Key::wire("name")=>"Zed"})
+            .unwrap();
+        assert_eq!(
+            commit.file().to_bytes().unwrap(),
+            renamed.to_bytes().unwrap()
+        );
     }
 }

@@ -380,7 +380,7 @@ pub(crate) fn rewrite(
             && binding.builtin.is_none()
             && binding.spelling.eq_ignore_ascii_case("_xlnm.Print_Titles")
         {
-            return Err(Error::InvalidFormat(
+            return Err(Error::UnsupportedFeature(
                 "an unmarked Print_Titles name already exists",
             ));
         }
