@@ -221,9 +221,21 @@ impl Xlsb {
             EditOptions::default().max_snapshot_bytes(budget),
         )?;
         let changed = edit.set_sizes(position, &requests).map_err(authored)?;
-        Ok((
-            self.publish(edit.commit()?, requests.len(), budget)?,
-            changed,
-        ))
+        let commit = self.publish(edit.commit()?, requests.len(), budget)?;
+        // Returning to the original bytes skips binary index maintenance.
+        // Verify the first actual change still passes the ordinary checks
+        // before reporting a successful cancellation.
+        if commit.is_noop()
+            && let Some(first) = changed.iter().position(|&change| change)
+        {
+            let (path, props) = sizes[first];
+            self.try_set_dimension(
+                &TargetArg::parse(path)?,
+                props,
+                &limits.with_snapshot_budget(budget),
+            )?
+            .ok_or_else(invalid)?;
+        }
+        Ok((commit, changed))
     }
 }

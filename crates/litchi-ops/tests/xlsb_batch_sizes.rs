@@ -148,3 +148,29 @@ fn inserting_a_cell_before_a_height_preserves_the_next_rows_prefix() {
         assert_eq!(commit.file().to_bytes().unwrap(), expected);
     }
 }
+
+#[test]
+fn restoring_a_size_does_not_hide_a_broken_index_on_the_first_change() {
+    use litchi_opc::{OpcPackage, PackURI, SourceLimits};
+
+    let mut sheet = Worksheet::new("Data");
+    sheet.set_cell(0, 0, "seed");
+    sheet.set_row_height(0, 24.0);
+    let mut book = Builder::new();
+    book.add_worksheet(sheet);
+    let bytes = book.build().unwrap().to_bytes().unwrap();
+    let mut package = OpcPackage::from_bytes(&bytes, SourceLimits::default()).unwrap();
+    assert!(package.remove_part(&PackURI::new("/xl/worksheets/binaryIndex1.bin").unwrap()));
+    let mut broken = Vec::new();
+    package.write_to(&mut broken).unwrap();
+    let file = litchi_ops::open_bytes(broken.clone()).unwrap();
+    let items = [24, 20, 24].map(|height| size("/Data/row[1]".into(), "height", height));
+    let error = file.batch(&items, BatchMode::Atomic).unwrap_err();
+    assert_eq!(error.item(), Some(1));
+    assert_eq!(error.code(), litchi_ops::Code::CorruptFile);
+    let commit = file.batch(&items, BatchMode::BestEffort).unwrap();
+    assert!(matches!(commit.value(), [
+        ItemResult::Applied(first), ItemResult::Failed(error), ItemResult::Applied(last)
+    ] if !first.changed && !last.changed && error.item() == Some(1)));
+    assert_eq!(commit.file().to_bytes().unwrap(), broken);
+}
