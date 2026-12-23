@@ -298,3 +298,108 @@ fn page_replay_preserves_literal_and_encoded_whitespace() {
         Some("landscape")
     );
 }
+
+fn set_root(props: Props<'static>) -> BatchItem<'static> {
+    let mut item = BatchItem::new("set");
+    item.path = Some("/".into());
+    item.props = Some(props);
+    item
+}
+
+#[test]
+fn every_page_key_can_return_to_its_original_value_in_a_batch() {
+    let cases = [
+        ("pageWidth", "21cm", "18cm"),
+        ("pageHeight", "29.7cm", "27cm"),
+        ("orientation", "portrait", "landscape"),
+        ("marginTop", "1cm", "2cm"),
+        ("marginBottom", "1cm", "2cm"),
+        ("marginLeft", "1cm", "2cm"),
+        ("marginRight", "1cm", "2cm"),
+        ("columns", "2", "3"),
+        ("columnSpace", "1cm", "2cm"),
+        ("columns.separator", "false", "true"),
+        ("pageNumFmt", "decimal", "lowerRoman"),
+        ("direction", "ltr", "rtl"),
+    ];
+    for file in [create(FileFormat::Odt).unwrap(), flat("<o:meta/>")] {
+        let file = file
+            .set("/", Props::from_wire(cases.map(|(k, a, _)| (k, a))))
+            .unwrap();
+        for (key, a, b) in cases {
+            let items = [a, b, a].map(|v| set_root(Props::from_wire([(key, v)])));
+            let commit = file.batch(&items, BatchMode::Atomic).unwrap();
+            assert_eq!(prop(commit.file(), key), prop(&file, key), "{key}");
+            let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+            assert_eq!(
+                restored.to_bytes().unwrap(),
+                file.to_bytes().unwrap(),
+                "{key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn one_column_retains_the_gap_silently_and_allows_resetting_the_rule() {
+    for blank in [create(FileFormat::Odt).unwrap(), flat("<o:meta/>")] {
+        let reset = Props::from_wire([("columns.separator", "false")]);
+        assert_eq!(
+            blank.set("/", reset).unwrap().to_bytes().unwrap(),
+            blank.to_bytes().unwrap()
+        );
+        let two = blank
+            .set(
+                "/",
+                Props::from_wire([("columns", "2"), ("columns.separator", "true")]),
+            )
+            .unwrap();
+        for pairs in [
+            [
+                ("columns", "1"),
+                ("columns.separator", "false"),
+                ("columnSpace", "1cm"),
+            ],
+            [
+                ("columnSpace", "1cm"),
+                ("columns.separator", "false"),
+                ("columns", "1"),
+            ],
+        ] {
+            let file = two.set("/", Props::from_wire(pairs)).unwrap();
+            assert_eq!(prop(&file, "columns").as_deref(), Some("1"));
+            assert!(
+                file.dump()
+                    .unwrap()
+                    .warnings()
+                    .iter()
+                    .all(|w| w.property_wire() != Some("pageLayout"))
+            );
+            assert_eq!(
+                file.set("/", Props::from_wire(pairs))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+            let again = file.set("/", Props::from_wire([("columns", "2")])).unwrap();
+            assert_eq!(prop(&again, "columnSpace").as_deref(), Some("1cm"));
+            assert_eq!(prop(&again, "columns.separator").as_deref(), Some("false"));
+        }
+        let item = set_root(Props::from_wire([
+            ("columns", "1"),
+            ("Columns.Separator", "true"),
+            ("marginLeft", "1cm"),
+        ]));
+        let err = two
+            .batch(std::slice::from_ref(&item), BatchMode::Atomic)
+            .unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some("Columns.Separator"));
+        let kept = two
+            .batch_with(&[item], &Options::new().unsupported(Unsupported::Warn))
+            .unwrap();
+        assert_eq!(prop(kept.file(), "columns").as_deref(), Some("1"));
+        assert_eq!(prop(kept.file(), "marginLeft").as_deref(), Some("1cm"));
+    }
+}

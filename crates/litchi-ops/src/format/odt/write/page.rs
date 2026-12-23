@@ -65,7 +65,7 @@ impl<'a> Page<'a> {
             return Ok(());
         };
         let geometry = file.page_geometry()?.ok_or_else(|| unsupported(first))?;
-        let current = PAGE_KEYS.map(|k| document::page_value(&geometry, k));
+        let mut current = PAGE_KEYS.map(|k| document::page_value(&geometry, k));
         if let Some(Value::Token(orientation)) = self.requested[2]
             && current[2] != self.requested[2]
             && (self.requested[0].is_none() || self.requested[1].is_none())
@@ -85,22 +85,25 @@ impl<'a> Page<'a> {
             self.requested[0].get_or_insert(Value::Length(width));
             self.requested[1].get_or_insert(Value::Length(height));
         }
-        if !matches!(
-            self.requested[9].as_ref().or(current[9].as_ref()),
-            Some(Value::Int(2..=45))
-        ) {
-            for i in [10, 11] {
-                if let Some(name) = self.names[i] {
-                    return Err(if self.names[9].is_some() {
-                        refusal(
-                            Code::InvalidValue,
-                            "column spacing and separators require multiple columns",
-                        )
-                        .with_property_wire(name.to_owned())
-                    } else {
-                        unsupported(name)
-                    });
-                }
+        // get hides a one-column gap and rule. Compare the stored values
+        // before a count change can make them visible again.
+        if current[10].is_none() {
+            current[10] = crate::format::odt::props::length(geometry.get(P::Gap).as_deref());
+        }
+        current[11] = Some(Value::Bool(
+            geometry.get(P::Separator).as_deref() == Some("true"),
+        ));
+        let count = self.requested[9].as_ref().or(current[9].as_ref());
+        if count.is_none()
+            && let Some(name) = self.names[10]
+        {
+            return Err(unsupported(name));
+        }
+        if !matches!(count, Some(Value::Int(2..=45))) {
+            if self.requested[11] == Some(Value::Bool(true))
+                && let Some(name) = self.names[11]
+            {
+                return Err(unsupported(name));
             }
         }
         let mut changes = Vec::new();

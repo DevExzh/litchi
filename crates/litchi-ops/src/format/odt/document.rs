@@ -142,6 +142,9 @@ impl Node<'_> {
         let mut writable = false;
         let mut omitted = page.has_other_layouts() || page.has_explicit_columns();
         for &key in &PAGE_KEYS {
+            if key == P::Gap && page_value(&page, P::Columns) == Some(Value::Int(1)) {
+                continue;
+            }
             if page_value(&page, key).is_some() {
                 writable = true;
             } else if key != P::Separator && page.get(key).is_some() {
