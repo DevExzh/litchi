@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 use litchi_odraw::image::{self, builder::BlipBuilder};
 
-use super::{Error, PackageError, Position, Refusal, Result, Target, Transaction, invalid, wire};
+use super::{Error, PackageError, Refusal, Result, Target, Transaction, invalid, wire};
 use crate::slide_order::{
     blank::{find_nested, replace_nested},
     build_picture_fbse, picture_stream, read_payload_u32,
@@ -11,7 +11,6 @@ use crate::slide_order::{
 };
 use crate::{Presentation, RecordType, shapes::PictureFrameKind};
 
-const GROUP: &[u16] = &[RecordType::PPDrawing as u16, 0xf002, 0xf003];
 const STORE: &[u16] = &[RecordType::PPDrawingGroup as u16, 0xf000, 0xf001];
 
 fn unsupported(reason: &'static str) -> Error {
@@ -119,49 +118,6 @@ fn retarget(shape: &[u8], previous: u32, next: u32, out: &mut Vec<u8>) -> Result
     Ok(())
 }
 
-// Rebuild the patriarch group once, even when the command addresses
-// every picture on a slide.
-fn replace_frames(
-    before: &[u8],
-    mut selected: HashMap<u32, (u32, u32, Option<&str>)>,
-    limits: super::Limits,
-) -> Result<Vec<u8>> {
-    let group = find_nested(before, GROUP)?.ok_or_else(missing)?;
-    let mut output = Vec::with_capacity(group.len());
-    for child in wire::children(group)? {
-        let child = child?;
-        if wire::record_type(child)? == 0xf004
-            && let Some(id) = wire::shape_id_of(child)?
-            && let Some((old, next, name)) = selected.remove(&id)
-        {
-            let renamed;
-            let child = if let Some(name) = name {
-                renamed = super::rewrite(
-                    child,
-                    &[super::DrawingChange::Name(name.to_owned())],
-                    limits,
-                    &Default::default(),
-                    false,
-                )?;
-                renamed.as_slice()
-            } else {
-                child
-            };
-            if old == next {
-                output.extend_from_slice(child);
-            } else {
-                retarget(child, old, next, &mut output)?;
-            }
-        } else {
-            output.extend_from_slice(child);
-        }
-    }
-    if !selected.is_empty() {
-        return Err(missing());
-    }
-    replace_nested(before, GROUP, &output)
-}
-
 fn append_bitmap(
     pictures: &mut Vec<u8>,
     slots: usize,
@@ -249,6 +205,7 @@ impl Transaction {
             let slide = reader.slide_at(position)?.ok_or_else(missing)?;
             let shapes = slide.shapes()?;
             let mut selected = HashMap::new();
+            let mut edits = Vec::with_capacity(targets.len());
             for (index, data, name) in targets {
                 let shape = shapes.get(index).ok_or_else(missing)?;
                 let picture = shape
@@ -264,13 +221,13 @@ impl Transaction {
                     .resolve(context)
                     .map_err(PackageError::from)?
                     .ok_or_else(missing)?;
-                if selected.contains_key(&shape.id()) {
+                if selected.insert(shape.id(), edits.len()).is_some() {
                     return Err(invalid("a picture was assigned more than once"));
                 }
                 let kind = crate::writer::blip::replacement_kind(data).map_err(Error::Refused)?;
                 let payload = crate::writer::blip::bitmap_payload(data);
                 if blip.data() == data || blip.data() == payload {
-                    selected.insert(shape.id(), (old as u32, old as u32, name));
+                    edits.push((old as u32, old as u32, name));
                     continue;
                 }
                 if !matches!(
@@ -293,34 +250,44 @@ impl Transaction {
                 // Leave the original BLIP available to previous user edits.
                 entries[old - 1][32..36].copy_from_slice(&counts[old].to_le_bytes());
                 entries[next - 1][32..36].copy_from_slice(&counts[next].to_le_bytes());
-                selected.insert(shape.id(), (old as u32, next as u32, name));
+                edits.push((old as u32, next as u32, name));
             }
-            if selected
-                .values()
+            if edits
+                .iter()
                 .all(|(old, next, name)| old == next && name.is_none())
             {
                 continue;
             }
-            if shapes
-                .iter()
-                .filter(|s| selected.contains_key(&s.id()))
-                .count()
-                != selected.len()
-            {
-                return Err(missing());
-            }
-            let before = reader
-                .record_bytes_in_snapshot(self.working.document.slides()[position].persist_id())?;
-            let after = replace_frames(
-                before,
+            let limits = crate::odraw::limits_for_source(self.source.limits());
+            let update = self.rewrite_frames(
+                &reader,
+                position,
+                shapes,
                 selected,
-                crate::odraw::limits_for_source(self.source.limits()),
+                &mut |slot, child, output| {
+                    let (old, next, name) = edits[slot];
+                    let renamed;
+                    let child = if let Some(name) = name {
+                        renamed = super::rewrite(
+                            child,
+                            &[super::DrawingChange::Name(name.to_owned())],
+                            limits,
+                            &Default::default(),
+                            false,
+                        )?;
+                        renamed.as_slice()
+                    } else {
+                        child
+                    };
+                    if old == next {
+                        output.extend_from_slice(child);
+                        Ok(())
+                    } else {
+                        retarget(child, old, next, output)
+                    }
+                },
             )?;
-            changed.push(Rewrite {
-                owner: Owner::Slide(Position::new(position)),
-                before: before.into(),
-                after: after.into(),
-            });
+            changed.extend(update);
         }
         if changed.is_empty() {
             return Ok(());

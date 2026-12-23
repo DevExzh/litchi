@@ -91,6 +91,7 @@ fn unsupported(reason: &'static str) -> Error {
 }
 
 mod background;
+mod frames;
 mod gradient;
 mod pictures;
 

@@ -29,7 +29,10 @@ use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::{Code, Error, Result};
 
-type GradientIndex = std::collections::HashMap<u32, Option<(LinearGradient, i32)>>;
+struct Fill {
+    gradient: Option<LinearGradient>,
+    opacity: Option<i32>,
+}
 
 struct Picture {
     data: Vec<u8>,
@@ -38,10 +41,8 @@ struct Picture {
 
 /// One slide's already parsed top-level shape array and ordinal indexes.
 ///
-/// The array is the same source-backed projection used by PPT navigation.  We
-/// retain only an `Arc` to that projection plus two small index arrays, so a
-/// 1k/10k homogeneous run does not resolve each ordinal by rescanning the
-/// slide tree.
+/// Ordinal paths reuse the source-backed projection. The fill and image
+/// indexes are built only when a run needs them.
 #[derive(Clone)]
 pub(crate) struct SceneCache {
     slide: usize,
@@ -49,7 +50,7 @@ pub(crate) struct SceneCache {
     shapes: Box<[usize]>,
     placeholders: Box<[usize]>,
     pictures: Box<[Option<usize>]>,
-    gradients: Option<Arc<GradientIndex>>,
+    gradients: Option<Arc<[Fill]>>,
     images: Option<Arc<litchi_ppt::presentation::PictureIndex>>,
 }
 
@@ -391,19 +392,11 @@ pub(crate) fn shape_plan(
         let mut pictures = Vec::new();
         // Keep unsupported frames on the ordinary path so warning mode can
         // discard just the source before anything is queued for publication.
-        let mut separate = HashSet::new();
-        if kind == DirectKind::Picture
-            && let Some(drawing) = selected.officeart_drawing()?
-        {
-            for frame in drawing.shapes() {
-                let p = frame.props();
-                if p.get_int(Id::BlipFlags).is_some_and(|v| v & 12 != 0)
-                    || p.get_int(Id::PrintBlip).is_some_and(|v| v != 0)
-                {
-                    separate.insert(frame.id());
-                }
-            }
-        }
+        let drawing = if kind == DirectKind::Picture {
+            selected.officeart_drawing()?
+        } else {
+            None
+        };
         shapes
             .try_reserve(source.len())
             .map_err(|source| allocation(source, "PPT coalesced shape indexes"))?;
@@ -413,7 +406,15 @@ pub(crate) fn shape_plan(
         for (position, shape) in source.iter().enumerate() {
             let kind = physical_kind(shape);
             if kind == Some(Kind::Picture) {
-                pictures.push((!separate.contains(&shape.id())).then_some(position));
+                let linked = drawing
+                    .as_ref()
+                    .and_then(|d| d.shapes().get(shape.source_index()?))
+                    .is_some_and(|s| {
+                        let p = s.props();
+                        p.get_int(Id::BlipFlags).is_some_and(|v| v & 12 != 0)
+                            || p.get_int(Id::PrintBlip).is_some_and(|v| v != 0)
+                    });
+                pictures.push((!linked).then_some(position));
             } else if kind == Some(Kind::Shape) {
                 shapes.push(position);
                 if matches!(shape, ShapeEnum::Placeholder(_)) {
@@ -503,32 +504,32 @@ pub(crate) fn shape_plan(
             let Some(drawing) = page.officeart_drawing()? else {
                 return Ok(None);
             };
-            let mut map = std::collections::HashMap::new();
+            let mut fills = Vec::with_capacity(drawing.shapes().len());
             for entry in drawing.shapes() {
                 let props = entry.props();
-                if !matches!(props.get_int(Id::FillType), None | Some(4 | 7)) {
-                    continue;
-                }
                 let defaults = reader.drawing_defaults(&page, props).unwrap_or_default();
-                if let Some(fill) = LinearGradient::read(props, &defaults) {
-                    map.insert(
-                        entry.id(),
-                        Some((fill, defaults.uniform_opacity(props).unwrap_or(65536))),
-                    );
-                } else if defaults.uniform_opacity(props).is_none() {
-                    map.insert(entry.id(), None);
-                }
+                fills.push(Fill {
+                    gradient: LinearGradient::read(props, &defaults),
+                    opacity: defaults.uniform_opacity(props),
+                });
             }
-            cached.gradients = Some(Arc::new(map));
+            cached.gradients = Some(fills.into());
+        }
+        // The semantic shape retains its position in the original OfficeArt
+        // array, including any siblings skipped during projection.
+        let Some(current) = cached
+            .gradients
+            .as_ref()
+            .and_then(|g| g.get(shape.source_index()?))
+        else {
+            return Ok(None);
+        };
+        if current.opacity.is_none() {
+            return Ok(None);
         }
         gradient = fill;
-        gradient_changed = match cached.gradients.as_ref().and_then(|g| g.get(&shape.id())) {
-            Some(None) => return Ok(None),
-            Some(Some((current, opacity))) => {
-                *current != shade || alpha.is_some_and(|n| n != *opacity)
-            },
-            None => true,
-        };
+        gradient_changed =
+            current.gradient != Some(shade) || (alpha.is_some() && alpha != current.opacity);
     } else if values.order.is_some() || !values.drawing.is_empty() || values.flips != [None; 2] {
         return Ok(None);
     }

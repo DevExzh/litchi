@@ -3,7 +3,7 @@ use super::{
     DrawingChange, DrawingDefaults, Fields, Id, Props, Refusal, Result, ShapeEnum, Transaction,
     invalid, rewrite, wire,
 };
-use crate::slide_order::{Position, blank, effective::Defaults, records::Replacement};
+use crate::slide_order::{Position, blank, effective::Defaults};
 use std::collections::HashMap;
 
 /// Two RGB endpoints of a linear shade. Zero degrees runs left to right.
@@ -196,63 +196,43 @@ impl Transaction {
         let slide = reader.slide_at(source)?.ok_or_else(missing)?;
         let shapes = slide.shapes()?;
         let mut selected = HashMap::new();
-        for &(index, shade, alpha) in changes {
+        for (slot, &(index, _, _)) in changes.iter().enumerate() {
             let Some(shape @ (ShapeEnum::TextBox(_) | ShapeEnum::AutoShape(_))) =
                 shapes.get(index.get())
             else {
                 return Err(missing());
             };
-            if selected.insert(shape.id(), (shade, alpha)).is_some() {
+            if selected.insert(shape.id(), slot).is_some() {
                 return Err(invalid("a gradient was assigned twice"));
             }
         }
-        if shapes
-            .iter()
-            .filter(|s| selected.contains_key(&s.id()))
-            .count()
-            != selected.len()
-        {
-            return Err(missing());
-        }
         let limits = crate::odraw::limits_for_source(self.source.limits());
         let defaults = Defaults::for_slide(&reader, &slide);
-        self.stage_records(Some(position), false, |view| {
-            let before = view.slide.ok_or_else(missing)?.bytes;
-            let path = &[crate::RecordType::PPDrawing as u16, 0xf002, 0xf003];
-            let group = blank::find_nested(before, path)?.ok_or_else(missing)?;
-            let mut output = Vec::with_capacity(group.len());
-            for child in wire::children(group)? {
-                let child = child?;
-                if wire::record_type(child)? == 0xf004
-                    && let Some(id) = wire::shape_id_of(child)?
-                    && let Some((shade, alpha)) = selected.remove(&id)
-                {
-                    let edits = [
-                        DrawingChange::Gradient(shade),
-                        DrawingChange::Scalar(Id::FillOpacity, alpha.unwrap_or_default()),
-                    ];
-                    output.extend_from_slice(&rewrite(
-                        child,
-                        &edits[..1 + usize::from(alpha.is_some())],
-                        limits,
-                        &defaults,
-                        false,
-                    )?);
-                } else {
-                    output.extend_from_slice(child);
-                }
-            }
-            if !selected.is_empty() {
-                return Err(missing());
-            }
-            Ok(Replacement {
-                slide: (wire::payload(group)? != output)
-                    .then(|| blank::replace_nested(before, path, &output))
-                    .transpose()?,
-                document: None,
-            })
-        })
-        .map(drop)
+        let update = self.rewrite_frames(
+            &reader,
+            source,
+            shapes,
+            selected,
+            &mut |slot, child, output| {
+                let (_, shade, alpha) = changes[slot];
+                let edits = [
+                    DrawingChange::Gradient(shade),
+                    DrawingChange::Scalar(Id::FillOpacity, alpha.unwrap_or_default()),
+                ];
+                output.extend_from_slice(&rewrite(
+                    child,
+                    &edits[..1 + usize::from(alpha.is_some())],
+                    limits,
+                    &defaults,
+                    false,
+                )?);
+                Ok(())
+            },
+        )?;
+        if let Some(update) = update {
+            self.publish_pages(vec![update])?;
+        }
+        Ok(())
     }
 }
 
