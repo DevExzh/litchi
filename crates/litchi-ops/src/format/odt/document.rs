@@ -105,7 +105,41 @@ pub(super) fn page_value(page: &Geometry<'_>, key: P) -> Option<Value<'static>> 
     Some(Value::Token(token))
 }
 
+pub(super) struct Page {
+    pub(super) values: [Option<Value<'static>>; PAGE_KEYS.len()],
+    omitted: bool,
+}
+
+impl Page {
+    fn read(page: Geometry<'_>) -> Self {
+        let values = PAGE_KEYS.map(|key| page_value(&page, key));
+        let mut omitted = page.has_other_layouts() || page.has_explicit_columns();
+        for (&key, value) in PAGE_KEYS.iter().zip(&values) {
+            if key == P::Separator || key == P::Gap && values[9] == Some(Value::Int(1)) {
+                continue;
+            }
+            if value.is_none() && page.get(key).is_some() {
+                omitted = true;
+                break;
+            }
+        }
+        Self { values, omitted }
+    }
+}
+
 impl super::Odt {
+    pub(super) fn page(&self) -> Result<Option<&Page>> {
+        if let Some(projection) = self.0.page.get() {
+            return Ok(projection.as_deref());
+        }
+        let geometry = self.page_geometry()?;
+        Ok(self
+            .0
+            .page
+            .get_or_init(|| geometry.map(|g| Box::new(Page::read(g))))
+            .as_deref())
+    }
+
     pub(super) fn page_geometry(&self) -> Result<Option<Geometry<'_>>> {
         match self.owner() {
             OdtOwner::Eager(doc) => Ok(doc.page_geometry()),
@@ -136,22 +170,9 @@ impl Node<'_> {
     /// Whether there is a page assignment to replay and whether the
     /// document uses additional layouts or unrepresentable values.
     pub(crate) fn page_dump(&self) -> Result<(bool, bool)> {
-        let Some(page) = self.odt.page_geometry()? else {
-            return Ok((false, false));
-        };
-        let mut writable = false;
-        let mut omitted = page.has_other_layouts() || page.has_explicit_columns();
-        for &key in &PAGE_KEYS {
-            if key == P::Gap && page_value(&page, P::Columns) == Some(Value::Int(1)) {
-                continue;
-            }
-            if page_value(&page, key).is_some() {
-                writable = true;
-            } else if key != P::Separator && page.get(key).is_some() {
-                omitted = true;
-            }
-        }
-        Ok((writable, omitted))
+        Ok(self.odt.page()?.map_or((false, false), |page| {
+            (page.values.iter().any(Option::is_some), page.omitted)
+        }))
     }
 
     /// Borrow the metadata already retained at open for dump planning.

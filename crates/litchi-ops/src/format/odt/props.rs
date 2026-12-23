@@ -23,7 +23,7 @@ pub(crate) enum Props<'a> {
     Table(&'a super::Odt, LeafNode<'a>),
     Style(StyleRef<'a>),
     Metadata(Box<Metadata>),
-    Document(Box<(Metadata, Option<litchi_odt::page_layout::Geometry<'a>>)>),
+    Document(Box<Metadata>, &'a super::Odt),
     /// A part.
     Part(PartRef<'a>),
     Empty,
@@ -156,7 +156,7 @@ impl<'a> Props<'a> {
                     Err(error) if error.code() == crate::Code::CorruptFile => Metadata::default(),
                     Err(error) => return Err(error),
                 };
-                Self::Document(Box::new((meta, node.odt.page_geometry()?)))
+                Self::Document(Box::new(meta), node.odt)
             },
             Target::Synthetic if node.kind == Kind::Metadata => {
                 Self::Metadata(Box::new(node.odt.metadata()?.unwrap_or_default()))
@@ -204,12 +204,12 @@ impl<'a> Props<'a> {
             },
             Self::Body(kind, leaf) => body_value(*kind, leaf.node, index),
             Self::Style(style) => style_value(style.0, index),
-            Self::Document(doc) => {
-                use super::document::{INDICES, PAGE_KEYS, page_value};
+            Self::Document(metadata, odt) => {
+                use super::document::INDICES;
                 if let Some(&field) = INDICES.get(index) {
-                    metadata_value(&doc.0, field)
+                    metadata_value(metadata, field)
                 } else {
-                    page_value(doc.1.as_ref()?, *PAGE_KEYS.get(index - INDICES.len())?)
+                    odt.page().ok()??.values.get(index - INDICES.len())?.clone()
                 }
             },
             Self::Metadata(metadata) => metadata_value(metadata, index),

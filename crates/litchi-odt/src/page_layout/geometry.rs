@@ -2,6 +2,7 @@
 
 use crate::body::xml::{self, Ns, Prefixes};
 use std::borrow::Cow;
+use std::ops::Range;
 
 /// A property on the master page's `style:page-layout-properties` element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,7 +14,7 @@ pub enum Property {
     Height,
     /// Print orientation.
     Orientation,
-    /// Top margin.
+    /// Distance from the page top to the header, or to the text when there is no header.
     Top,
     /// Bottom margin.
     Bottom,
@@ -54,10 +55,11 @@ impl Property {
 
 #[derive(Default)]
 struct Layout {
-    start: usize,
-    properties: Option<usize>,
-    columns: Option<usize>,
-    separator: Option<usize>,
+    // All these elements are below the document root. Zero denotes absence.
+    start: u32,
+    properties: u32,
+    columns: u32,
+    separator: u32,
     explicit: bool,
 }
 
@@ -65,7 +67,7 @@ struct Layout {
 /// Keep offsets only, including when a layout contains a large image.
 #[derive(Default)]
 pub(crate) struct Index {
-    root: usize,
+    root: Range<usize>,
     automatic: Option<usize>,
     masters: Option<usize>,
     container: usize,
@@ -92,7 +94,7 @@ impl Index {
         let name = tag.local_name();
         let local = name.as_ref();
         if depth == 0 {
-            self.root = offset;
+            self.root = offset..offset + 1 + tag.len();
         } else if depth == 1 {
             self.in_masters = local == b"master-styles";
             self.container = usize::from(local == b"automatic-styles");
@@ -108,6 +110,10 @@ impl Index {
             }
         } else {
             self.container = depth - 1;
+            let Ok(offset) = u32::try_from(offset) else {
+                self.invalid = true;
+                return;
+            };
             if depth == 2 {
                 if local == b"page-layout" {
                     self.layouts.push(Layout {
@@ -132,7 +138,7 @@ impl Index {
                 _ => return,
             };
             self.container = depth;
-            self.invalid |= slot.replace(offset).is_some();
+            self.invalid |= std::mem::replace(slot, offset) != 0;
         }
     }
 
@@ -140,21 +146,7 @@ impl Index {
         if self.invalid || self.automatic.is_none() || self.masters.is_none() {
             return None;
         }
-        let root = &xml[self.root..xml::tag_end(xml.as_bytes(), self.root)?];
-        let p = Prefixes::of_root(root);
-        // With two prefixes for the same attribute namespace, spelling a
-        // new attribute with the last prefix could duplicate an earlier one.
-        for (name, value) in xml::attributes(root) {
-            if let Some(prefix) = name.strip_prefix("xmlns:") {
-                let uri = xml::unescape(value);
-                if [Ns::Fo, Ns::Style]
-                    .iter()
-                    .any(|&ns| ns.uri() == uri && prefix != p.prefix(ns))
-                {
-                    return None;
-                }
-            }
-        }
+        let p = Prefixes::page(xml.get(self.root.clone())?)?;
         let tag = |at, ns, local| {
             let tag = &xml[at..xml::tag_end(xml.as_bytes(), at)?];
             (p.is_bound(ns)
@@ -172,21 +164,40 @@ impl Index {
         if let Some(at) = self.first {
             let master = tag(at, Ns::Style, "master-page")?;
             let name = attribute(master, &p, Ns::Style, "page-layout-name")?;
+            // Most layouts are unrelated. A literal name or an entity
+            // reference must occur before the first property child.
+            let mut search = None;
             for row in &self.layouts {
-                let candidate = tag(row.start, Ns::Style, "page-layout")?;
+                let start = row.start as usize;
+                if self.layouts.len() > 1 && row.properties != 0 {
+                    let opening = &xml.as_bytes()[start..row.properties as usize];
+                    if !opening.contains(&b'&')
+                        && search
+                            .get_or_insert_with(|| memchr::memmem::Finder::new(name.as_bytes()))
+                            .find(opening)
+                            .is_none()
+                    {
+                        continue;
+                    }
+                }
+                let candidate = tag(start, Ns::Style, "page-layout")?;
                 if attribute(candidate, &p, Ns::Style, "name").as_deref() == Some(&name) {
                     if layout.replace(candidate).is_some() {
                         return None;
                     }
                     explicit = row.explicit;
-                    if let Some(at) = row.columns {
-                        columns = Some(tag(at, Ns::Style, "columns")?);
+                    if row.columns != 0 {
+                        columns = Some(tag(row.columns as usize, Ns::Style, "columns")?);
                     }
-                    if let Some(at) = row.separator {
-                        separator = Some(tag(at, Ns::Style, "column-sep")?);
+                    if row.separator != 0 {
+                        separator = Some(tag(row.separator as usize, Ns::Style, "column-sep")?);
                     }
-                    if let Some(offset) = row.properties {
-                        properties = Some(tag(offset, Ns::Style, "page-layout-properties")?);
+                    if row.properties != 0 {
+                        properties = Some(tag(
+                            row.properties as usize,
+                            Ns::Style,
+                            "page-layout-properties",
+                        )?);
                     }
                 }
             }
@@ -194,7 +205,39 @@ impl Index {
         } else if !self.layouts.is_empty() {
             return None;
         }
+        let mut values = [None; 9];
+        if let Some(tag) = properties {
+            use Property as P;
+            let keys = [
+                P::Width,
+                P::Height,
+                P::Orientation,
+                P::Top,
+                P::Bottom,
+                P::Left,
+                P::Right,
+                P::NumberFormat,
+                P::WritingMode,
+            ];
+            let mut margin = None;
+            for (name, value) in xml::attributes(tag) {
+                if p.is(name.as_bytes(), Ns::Fo, "margin") {
+                    margin = Some(value);
+                    continue;
+                }
+                if let Some(key) = keys.iter().find(|key| {
+                    let (ns, local) = key.attribute();
+                    p.is(name.as_bytes(), ns, local)
+                }) {
+                    values[*key as usize] = Some(value);
+                }
+            }
+            if margin.is_some() {
+                values[P::Top as usize..=P::Right as usize].fill(margin);
+            }
+        }
         Some(Geometry {
+            values,
             prefixes: p,
             automatic,
             masters,
@@ -220,6 +263,7 @@ fn attribute<'a>(tag: &'a str, p: &Prefixes, ns: Ns, local: &str) -> Option<Cow<
 /// its geometry. Text sections have their own independent section styles.
 #[derive(Debug)]
 pub struct Geometry<'a> {
+    values: [Option<&'a str>; 9],
     pub(crate) prefixes: Prefixes,
     pub(crate) automatic: &'a str,
     pub(crate) masters: &'a str,
@@ -277,12 +321,6 @@ impl<'a> Geometry<'a> {
             });
             return Some(Cow::Borrowed(if visible { "true" } else { "false" }));
         }
-        let tag = self.properties?;
-        if local.starts_with("margin-")
-            && let Some(value) = attribute(tag, &self.prefixes, Ns::Fo, "margin")
-        {
-            return Some(value);
-        }
-        attribute(tag, &self.prefixes, ns, local)
+        self.values.get(key as usize)?.map(xml::unescape)
     }
 }

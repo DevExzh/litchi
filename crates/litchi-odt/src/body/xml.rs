@@ -121,6 +121,28 @@ impl Prefixes {
         prefixes
     }
 
+    /// Collect only the names used by a page layout. With two aliases
+    /// for one attribute namespace a newly written side could duplicate it.
+    pub(crate) fn page(root: &str) -> Option<Self> {
+        use litchi_odf_common::namespace::{FONS, OFFICENS, STYLENS};
+        let mut names = Self::default();
+        for (name, raw) in attributes(root) {
+            let Some(prefix) = name.strip_prefix("xmlns:") else {
+                continue;
+            };
+            let ns = match unescape(raw).as_ref() {
+                OFFICENS => Ns::Office,
+                STYLENS => Ns::Style,
+                FONS => Ns::Fo,
+                _ => continue,
+            };
+            if names.bound[ns.slot()].replace(prefix.into()).is_some() && ns != Ns::Office {
+                return None;
+            }
+        }
+        Some(names)
+    }
+
     /// The prefix bound to `ns`, or its conventional spelling.
     pub(crate) fn prefix(&self, ns: Ns) -> &str {
         if ns == Ns::Xml {
