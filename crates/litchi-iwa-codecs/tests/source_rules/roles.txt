@@ -180,7 +180,12 @@ src/keynote/theme/wire.rs raw
 src/lib.rs structural
 src/pages/body.rs lazy buffa_pages_body_generated
 src/pages/document_settings.rs lazy buffa_pages_body_generated
-src/pages/drawable_order.rs lazy buffa_pages_drawable_order_generated
+src/pages/drawable_order.rs wire
+src/pages/drawable_order/iter.rs raw
+src/pages/drawable_order/read.rs lazy buffa_pages_drawable_order_generated
+src/pages/drawable_order/rewrite.rs raw
+src/pages/drawable_order/tests.rs test
+src/pages/drawable_order/wire.rs wire
 src/pages/footnote.rs lazy buffa_pages_footnote_generated
 src/pages/footnote_graph.rs raw
 src/pages/footnote_marker.rs lazy buffa_pages_footnote_marker_generated
