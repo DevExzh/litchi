@@ -147,6 +147,14 @@ impl Source {
 impl<'f> Children<'f> {
     /// The children of `parent` whose kinds are in `kinds`.
     pub(super) fn of(parent: &Node<'f>, kinds: KindSet<Kind>) -> Result<Self> {
+        Self::for_query(parent, kinds, true)
+    }
+
+    pub(super) fn for_query(
+        parent: &Node<'f>,
+        kinds: KindSet<Kind>,
+        inline_controls: bool,
+    ) -> Result<Self> {
         let source = match &parent.value {
             Value::Document if kinds.contains(Kind::Body) => Source::Root,
             Value::Document if super::parts::Children::wants_root(kinds) => Source::Parts {
@@ -211,7 +219,8 @@ impl<'f> Children<'f> {
                 } else {
                     rest.map_or(Source::Done, Source::Links)
                 };
-                let then = if kinds.contains(Kind::Sdt)
+                let then = if inline_controls
+                    && kinds.contains(Kind::Sdt)
                     && let Some(container) = super::control::inline_controls(parent)?
                 {
                     Source::Controls {

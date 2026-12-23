@@ -112,6 +112,12 @@ fn checkbox_updates_one_inline_glyph_and_cannot_contradict_text() {
                 .len(),
             2
         );
+        let parent = file
+            .query("p:has(sdt)")
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(parent.len(), 1);
         for values in [
             [("checked", "false"), ("text", "☒")],
             [("text", "☒"), ("checked", "false")],

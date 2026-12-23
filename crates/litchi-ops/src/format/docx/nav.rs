@@ -41,11 +41,30 @@ use crate::query::inspect::Inspect;
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Nav<'f> {
     docx: &'f Docx,
+    inline_controls: bool,
 }
 
 impl<'f> Nav<'f> {
     pub(crate) const fn new(docx: &'f Docx) -> Self {
-        Self { docx }
+        Self {
+            docx,
+            inline_controls: true,
+        }
+    }
+
+    // The shared sdt kind can contain paragraphs only at block level.
+    // An inline control is a leaf, so only index it if it can be a match
+    // itself, including in a nested selector such as p:has(sdt).
+    pub(crate) fn query<'q>(
+        mut self,
+        selector: impl crate::query::IntoQuery<'q>,
+    ) -> Result<crate::query::walk::Walk<'q, 'f, Self>> {
+        let plan = selector.into_query()?.into_plan::<Self>()?;
+        self.inline_controls = plan
+            .chains
+            .iter()
+            .any(|c| KindSet::from_bits(c.kinds).contains(Kind::Sdt));
+        crate::query::walk::Walk::new(self, plan)
     }
 }
 
@@ -666,7 +685,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
     }
 
     fn children(&self, parent: &Node<'f>, kinds: KindSet<Kind>) -> Result<Children<'f>> {
-        Children::of(parent, kinds)
+        Children::for_query(parent, kinds, self.inline_controls)
     }
 
     fn available(
@@ -737,6 +756,16 @@ impl<'f> Inspect<'f> for Nav<'f> {
 
     fn kind(&self, node: &Node<'f>) -> Kind {
         node.kind
+    }
+
+    fn childless(&self, node: &Node<'f>, kinds: KindSet<Kind>) -> bool {
+        node.kind == Kind::Paragraph
+            && !self.inline_controls
+            && !Kind::Paragraph
+                .spec()
+                .children
+                .iter()
+                .any(|&k| k != Kind::Sdt && kinds.contains(k))
     }
 
     fn type_name(&self, node: &Node<'f>) -> &'static str {
