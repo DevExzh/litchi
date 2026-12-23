@@ -207,6 +207,9 @@ back to the primary scale.
 
 ## Page sizes and shapes in binary PowerPoint files
 
+Before sharing an edited PPT, see
+[Confidential content in PPT and XLS files](editing.md#confidential-content-in-ppt-and-xls-files).
+
 For PowerPoint 97–2003 files, set `slideSize` on `/` to `standard`, `widescreen`,
 `16:10`, `letter`, `a4`, `35mm`, `overhead`, `banner` or `custom`. A resize
 leaves shape positions and sizes unchanged. Use `slideWidth` and `slideHeight`

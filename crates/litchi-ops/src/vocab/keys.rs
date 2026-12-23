@@ -798,7 +798,7 @@ pub const GEOMETRY: PropKey<Text> = PropKey::new("geometry");
 /// `glow` (string): picture, placeholder, shape in ods, pptx, xls, xlsb, xlsx.
 pub const GLOW: PropKey<Text> = PropKey::new("glow");
 
-/// `gradient` (string): chart, placeholder, shape in docx, pptx, xlsb, xlsx.
+/// `gradient` (string): chart, placeholder, shape in docx, ppt, pptx, xlsb, xlsx.
 pub const GRADIENT: PropKey<Text> = PropKey::new("gradient");
 
 /// `gradientFill` (string, read only): shape in ods, xls, xlsb, xlsx.
@@ -1815,7 +1815,7 @@ pub const SPACING: PropKey<f64> = PropKey::new("spacing");
 /// `specVanish` (bool): run in docx.
 pub const SPEC_VANISH: PropKey<bool> = PropKey::new("specVanish");
 
-/// `src` (string): audio, media, picture, video in doc, docx, keynote, odm, ods, odt, oth, pptx, xls, xlsb, xlsx.
+/// `src` (string): audio, media, picture, video in doc, docx, keynote, odm, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const SRC: PropKey<Text> = PropKey::new("src");
 
 /// `stable` (bool, read only): detectedtable in xls, xlsb, xlsx.
@@ -7513,7 +7513,7 @@ pub mod picture {
     pub const SOURCE: PropKey<Text> = PropKey::new("source");
 
     /// `src` (string), scoped to the `picture` element.
-    /// Declared by doc, docx, keynote, odm, ods, odt, oth, pptx, xls, xlsb, xlsx.
+    /// Declared by doc, docx, keynote, odm, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
     pub const SRC: PropKey<Text> = PropKey::new("src");
 
     /// `start` (int, read only), scoped to the `picture` element.
@@ -9866,7 +9866,7 @@ pub mod shape {
     pub const GLOW: PropKey<Text> = PropKey::new("glow");
 
     /// `gradient` (string), scoped to the `shape` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const GRADIENT: PropKey<Text> = PropKey::new("gradient");
 
     /// `gradientFill` (string, read only), scoped to the `shape` element.
