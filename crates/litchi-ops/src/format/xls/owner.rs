@@ -86,22 +86,21 @@ impl<'f> SheetHandle<'f> {
     }
 
     pub(super) fn grid(&self) -> Result<Grid> {
-        self.read_grid(true)
+        self.read_grid::<true>()
     }
 
-    fn read_grid(&self, formula_text: bool) -> Result<Grid> {
-        self.cells(
-            formula_text,
+    fn read_grid<const FORMULA_TEXT: bool>(&self) -> Result<Grid> {
+        self.cells::<FORMULA_TEXT, _>(
             |cell| CellData {
                 formula: cell.is_formula(),
-                formula_text: formula_text.then(|| cell.display_formula_arc()).flatten(),
+                formula_text: FORMULA_TEXT.then(|| cell.display_formula_arc()).flatten(),
                 xf: cell.xf_index(),
                 sst: cell.shared_string_index().unwrap_or(u32::MAX),
                 value: cell.into_value(),
             },
-            |cell| CellData::from_eager(cell, formula_text),
+            |cell| CellData::from_eager(cell, FORMULA_TEXT),
             |eager, cells| {
-                if !formula_text {
+                if !FORMULA_TEXT {
                     return;
                 }
                 for ((row, column), cell) in cells {
@@ -119,14 +118,13 @@ impl<'f> SheetHandle<'f> {
     /// The grid for views that print values and whether a cell holds a
     /// formula, but never the formula: its cells have no `formula_text`.
     pub(super) fn value_grid(&self) -> Result<Grid> {
-        self.read_grid(false)
+        self.read_grid::<false>()
     }
 
     /// Text views need the same cells in the same order, but retain only
     /// their cached values. An empty cell still establishes a stored row.
     pub(super) fn text_cells(&self) -> Result<Vec<Positioned<CellValue>>> {
-        self.cells(
-            false,
+        self.cells::<false, _>(
             litchi_xls::SourceBackedCell::into_value,
             |cell| cell.value().clone(),
             |_, _| {},
@@ -141,10 +139,9 @@ impl<'f> SheetHandle<'f> {
         Ok(cells.chunk_by(|((a, _), _), ((b, _), _)| a == b).count())
     }
 
-    /// `formula_text` tells whether `source_cell` reads the formula's text.
-    fn cells<T>(
+    /// `FORMULA_TEXT` tells whether `source_cell` reads the formula's text.
+    fn cells<const FORMULA_TEXT: bool, T>(
         &self,
-        formula_text: bool,
         source_cell: impl Fn(litchi_xls::SourceBackedCell) -> T,
         eager_cell: impl Fn(&litchi_xls::Cell) -> T,
         resolve: impl FnOnce(&litchi_xls::Worksheet, &mut [Positioned<T>]),
@@ -167,7 +164,7 @@ impl<'f> SheetHandle<'f> {
                 cells.push(((cell.row(), cell.column()), source_cell(cell)));
                 Ok(())
             };
-            if formula_text {
+            if FORMULA_TEXT {
                 worksheet.visit_cells(visit)?;
             } else {
                 worksheet.visit_cell_values(visit)?;
