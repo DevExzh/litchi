@@ -330,7 +330,7 @@ fn explicit_unsigning_is_outside_the_main_document_patch_scope() {
 
 #[cfg(any(unix, windows))]
 #[test]
-fn retained_source_commit_and_replay_still_fence_physical_source_changes() {
+fn committed_edit_survives_overwrite_but_replay_still_checks_the_original() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("source.docx");
     std::fs::write(&path, bytes()).unwrap();
@@ -344,9 +344,13 @@ fn retained_source_commit_and_replay_still_fence_physical_source_changes() {
         )
         .unwrap()
         .into_parts();
+    let edited = File::Docx(file);
+    let expected = edited.to_bytes().unwrap();
     std::fs::write(&path, b"changed source revision").unwrap();
+    assert_eq!(edited.to_bytes().unwrap(), expected);
+    assert!(edited.text().unwrap().contains("changed"));
     assert_eq!(
-        File::Docx(file).to_bytes().unwrap_err().code(),
+        File::Docx(original.clone()).to_bytes().unwrap_err().code(),
         crate::Code::IoError
     );
     let DocxOwner::Source(package) = original.owner() else {
