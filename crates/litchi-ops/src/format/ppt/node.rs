@@ -615,7 +615,7 @@ enum PropKind<'a> {
         timing: Option<litchi_ppt::ParsedSlideTiming>,
         name: Option<String>,
         reader: &'a litchi_ppt::Presentation,
-        background: std::sync::OnceLock<Option<litchi_ppt::slide_order::BackgroundEdit>>,
+        background: std::sync::OnceLock<Option<Box<litchi_ppt::slide_order::BackgroundEdit>>>,
         title: Option<String>,
         transition: Option<&'static str>,
         speed: Option<&'static str>,
@@ -809,8 +809,8 @@ impl<'a> Props<'a> {
                     key @ ("background" | "background.mode" | "background.alpha") => {
                         super::styles::background::value(
                             background
-                                .get_or_init(|| reader.local_background(*persist_id))
-                                .as_ref()?,
+                                .get_or_init(|| reader.local_background(*persist_id).map(Box::new))
+                                .as_deref()?,
                             key,
                         )
                     },
