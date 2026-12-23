@@ -5,6 +5,9 @@ pub use graph::Graph;
 mod property;
 pub use property::Property;
 pub(crate) use property::replacement;
+pub(super) mod series;
+pub(crate) use series::series_replacement;
+pub use series::{SeriesChange, SeriesDetails};
 mod scale;
 pub use scale::ValueAxisChange;
 pub(crate) use scale::scale_replacement;
@@ -1005,8 +1008,21 @@ impl crate::Package {
         &self,
         sheet: usize,
     ) -> crate::package::Result<Vec<(Entry, super::ChartDetails)>> {
-        Ok(self
-            .read_sheet_charts(sheet, true)?
+        let mut charts = self.read_sheet_charts(sheet, true)?;
+        if !charts.is_empty()
+            && let Ok(reader) = self.reader_ref()
+        {
+            let mut budget = Limits::default().max_cached_values;
+            for stored in &mut charts {
+                series::links::resolve(
+                    reader,
+                    &stored.entry.chart,
+                    &mut stored.details.series,
+                    &mut budget,
+                );
+            }
+        }
+        Ok(charts
             .into_iter()
             .map(|stored| (stored.entry, stored.details))
             .collect())

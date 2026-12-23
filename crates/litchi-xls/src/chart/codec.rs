@@ -677,6 +677,9 @@ pub(super) fn parse_formats(
     }
     chart.validate(limits)?;
     if let Some(d) = details {
+        if !graph {
+            d.series = super::package::series::project(input, &records);
+        }
         d.unmapped_records = chart.unknown_records.len() - mapped_opaque_records;
     }
     Ok(chart)
@@ -721,7 +724,7 @@ fn parse_cache(kind: CacheKind, record_type: u16, data: &[u8]) -> Result<Cache> 
     Cache::new(kind, series, point, format, value)
 }
 
-fn write_cache(cache: &Cache) -> Result<(u16, Vec<u8>)> {
+pub(super) fn write_cache(cache: &Cache) -> Result<(u16, Vec<u8>)> {
     let mut data = Vec::new();
     data.extend(cache.point.to_le_bytes());
     data.extend(u16::from(cache.series).to_le_bytes());
@@ -743,7 +746,7 @@ fn write_cache(cache: &Cache) -> Result<(u16, Vec<u8>)> {
     Ok((record_type, data))
 }
 
-fn write_link(link: &DataLink, limits: Limits) -> Result<Vec<u8>> {
+pub(super) fn write_link(link: &DataLink, limits: Limits) -> Result<Vec<u8>> {
     validate_link(link, limits)?;
     let mut data = vec![link.role as u8, link.source as u8];
     data.extend(u16::from(link.unlinked_number_format).to_le_bytes());

@@ -32,6 +32,7 @@ pub use model::{
     Limits, LineFormat, Location, Raw, Role, Scale, Selector, Series, Source, Tick, Value,
 };
 pub use package::build_workbook;
+pub(crate) use package::series_replacement;
 pub use package::{Commit, Diagnostics, Edit, EditOptions, Entry, LimitKind, Patch};
-pub use package::{Graph, Property, ValueAxisChange};
+pub use package::{Graph, Property, SeriesChange, SeriesDetails, ValueAxisChange};
 pub(crate) use package::{replacement, scale_replacement};

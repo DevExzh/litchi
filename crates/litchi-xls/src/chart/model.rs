@@ -934,6 +934,8 @@ pub struct CategoryRange {
 #[derive(Debug, Clone, Default, PartialEq)]
 #[non_exhaustive]
 pub struct ChartDetails {
+    /// Whole-series settings in Excel record order.
+    pub series: Vec<super::SeriesDetails>,
     /// Number of retained opaque records without a semantic projection.
     pub unmapped_records: usize,
     /// CatSerRange settings keyed by index in the chart axis collection.
