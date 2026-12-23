@@ -4248,7 +4248,7 @@ impl CacheCounters {
 }
 
 #[derive(Clone)]
-struct SourceReader {
+pub(crate) struct SourceReader {
     /// The exact reader for immutable input without execution accounting.
     owned: Option<Arc<OwnedSource>>,
     snapshot: SourceSnapshot,

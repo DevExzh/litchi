@@ -13,7 +13,6 @@ impl PreservationProvenance {
         package: &OpcPackage,
         removed: &[PackURI],
     ) -> Option<Self> {
-        let content_types_xml = package.source_content_types_xml.as_ref()?.clone();
         let archive = soapberry_zip::ZipArchive::from_slice(source).ok()?;
         let entry_count = usize::try_from(archive.entries_hint()).ok()?;
 
@@ -26,6 +25,19 @@ impl PreservationProvenance {
             return None;
         }
 
+        let mut names = archive
+            .entries()
+            .map_while(|e| Some(e.ok()?.file_path().as_bytes()));
+        Self::from_members(package, removed, entry_count, &mut names)
+    }
+
+    fn from_members<'a>(
+        package: &OpcPackage,
+        removed: &[PackURI],
+        entry_count: usize,
+        names: &mut dyn Iterator<Item = &'a [u8]>,
+    ) -> Option<Self> {
+        let content_types_xml = package.source_content_types_xml.as_ref()?.clone();
         let mut parts = HashMap::new();
         parts.try_reserve(package.part_count()).ok()?;
         let mut part_members = HashMap::new();
@@ -92,10 +104,7 @@ impl PreservationProvenance {
         seen_names.try_reserve(entry_count).ok()?;
         let mut members = Vec::new();
         members.try_reserve_exact(entry_count).ok()?;
-        for entry in archive.entries() {
-            let entry = entry.ok()?;
-            let raw_name = entry.file_path();
-            let raw_name = raw_name.as_ref();
+        for raw_name in names {
             if !seen_names.insert(try_owned_bytes(raw_name)?) {
                 return None;
             }
@@ -150,6 +159,7 @@ impl PreservationProvenance {
         }
 
         Some(Self {
+            positional: None,
             members,
             parts,
             content_types_xml,
@@ -159,5 +169,36 @@ impl PreservationProvenance {
                 package.rels(),
             )?),
         })
+    }
+}
+
+impl OpcPackage {
+    pub(crate) fn preserve_source_members(
+        &mut self,
+        source: crate::SourceArtifact,
+        xml: Arc<Vec<u8>>,
+        declarations: Arc<super::ContentTypeMap>,
+        limits: crate::SourceLimits,
+    ) -> crate::Result<()> {
+        self.source_content_types_xml = Some(xml);
+        self.source_content_types = Some(declarations);
+        self.content_types_source_state.reset();
+        self.read_limits = limits;
+        // The owning parts already hold the decoded payloads. Keep only a
+        // handle to the checked source for raw copies of pristine members.
+        if let Some(index) = source.member_index()? {
+            let entries = index.entries();
+            let mut names = entries
+                .iter()
+                .map(soapberry_zip::PreservedEntry::raw_name_bytes);
+            if let Some(mut proof) =
+                PreservationProvenance::from_members(self, &[], entries.len(), &mut names)
+            {
+                self.bind_relationship_captures(&proof);
+                proof.positional = Some(Box::new(source));
+                self.preservation = Some(Arc::new(proof));
+            }
+        }
+        Ok(())
     }
 }

@@ -189,3 +189,31 @@ fn path_edit_does_not_charge_unchanged_relationship_xml() {
         std::fs::read(path).unwrap()
     );
 }
+
+#[test]
+fn path_edit_reuses_only_current_source_members() {
+    use litchi_opc::{OpcError, PackageWriter, SourceBackedPackage};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pictures.xlsb");
+    let bytes = workbook()
+        .add("/Sheet1", picture())
+        .unwrap()
+        .file
+        .to_bytes()
+        .unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let source = SourceBackedPackage::from_path(&path, Default::default()).unwrap();
+    let materialized = source.to_opc_package_with_source_members().unwrap();
+    assert!(materialized.exact_source_shared().is_none());
+    assert_eq!(PackageWriter::to_bytes(&materialized).unwrap(), bytes);
+    let file = litchi_ops::open(&path).unwrap();
+    std::fs::write(&path, b"changed").unwrap();
+    assert!(matches!(
+        PackageWriter::to_bytes(&materialized),
+        Err(OpcError::SourceChanged { .. })
+    ));
+    let err = file
+        .set(PATH, props! {Key::wire("name")=>"new"})
+        .unwrap_err();
+    assert_eq!(err.code(), super::Code::IoError);
+}

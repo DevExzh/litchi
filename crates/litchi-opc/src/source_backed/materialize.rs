@@ -205,8 +205,25 @@ impl SourceBackedPackage {
         exact: bool,
         source: Arc<Vec<u8>>,
         removed: &[PackURI],
-        mut accounting: Option<&mut OpcOperationAccounting>,
+        accounting: Option<&mut OpcOperationAccounting>,
     ) -> Result<()> {
+        let content_types = self.capture_manifests(package, accounting)?;
+        package.attach_owned_source_preservation(
+            source,
+            Some(content_types),
+            Some(Arc::clone(&self.catalog.content_types)),
+            self.limits,
+            exact,
+            removed,
+        )?;
+        Ok(())
+    }
+
+    fn capture_manifests(
+        &self,
+        package: &mut OpcPackage,
+        mut accounting: Option<&mut OpcOperationAccounting>,
+    ) -> Result<Arc<Vec<u8>>> {
         let content_types = self
             .content_types_data_with_limit_and_accounting(
                 self.limits.max_content_types_bytes(),
@@ -254,14 +271,49 @@ impl SourceBackedPackage {
             }
         }
 
-        package.attach_owned_source_preservation(
-            source,
-            Some(content_types),
-            Some(Arc::clone(&self.catalog.content_types)),
+        Ok(content_types)
+    }
+
+    /// Materialize an editable graph with the original manifest XML. For a
+    /// positional source, unchanged ZIP members can be copied directly from
+    /// the open archive during publication. The source must remain unchanged.
+    ///
+    /// # Errors
+    /// Returns the errors of [`Self::to_opc_package`] or of reading the
+    /// relationship and content type members under the package limits.
+    pub fn to_opc_package_with_source_members(&self) -> Result<OpcPackage> {
+        if self.owned_source_shared().is_some() {
+            return self.to_opc_package_preserving_source();
+        }
+        let mut package = self.to_opc_package()?;
+        let content_types = self.capture_manifests(&mut package, None)?;
+        package.preserve_source_members(
+            self.source_artifact(),
+            content_types,
+            Arc::clone(&self.catalog.content_types),
             self.limits,
-            exact,
-            removed,
         )?;
-        Ok(())
+        self.finish_stage(Ok(package))
+    }
+}
+
+impl SourceArtifact {
+    pub(crate) fn member_index(
+        &self,
+    ) -> Result<Option<soapberry_zip::PreservationIndex<'_, SourceReader>>> {
+        self.snapshot.ensure_current()?;
+        let mut scratch = vec![0; soapberry_zip::RECOMMENDED_BUFFER_SIZE];
+        let index = self.archive.preservation_index(
+            &mut scratch,
+            soapberry_zip::office::ArchiveLimits::default(),
+        );
+        self.snapshot.ensure_current()?;
+        Ok(index
+            .ok()
+            .filter(|index| index.archive_end_offset() == self.len()))
+    }
+
+    pub(crate) fn check_publication_source(&self) -> Result<()> {
+        self.snapshot.ensure_current()
     }
 }

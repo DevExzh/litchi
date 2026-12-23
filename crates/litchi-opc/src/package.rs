@@ -436,8 +436,8 @@ pub enum FontEmbedding {
     Subset,
 }
 
-#[derive(Debug)]
 pub(crate) struct PreservationProvenance {
+    pub(crate) positional: Option<Box<crate::SourceArtifact>>,
     pub(crate) members: Vec<SourceMember>,
     pub(crate) parts: HashMap<PackURI, SourcePart>,
     pub(crate) content_types_xml: Arc<Vec<u8>>,
@@ -4218,11 +4218,12 @@ impl OpcPackage {
             .flatten()
     }
 
-    pub(crate) fn preservation_source(&self) -> Option<(&[u8], &PreservationProvenance)> {
-        self.source_archive
-            .as_ref()
-            .map(|source| source.bytes().as_slice())
-            .zip(self.preservation.as_deref())
+    pub(crate) fn preservation_source(&self) -> Option<&PreservationProvenance> {
+        self.preservation.as_deref()
+    }
+
+    pub(crate) fn archive_bytes(&self) -> Option<&[u8]> {
+        self.source_archive.as_ref().map(|s| s.bytes().as_slice())
     }
 
     pub(crate) fn mark_source_ingress_signature_policy(&mut self) {
