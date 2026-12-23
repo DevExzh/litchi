@@ -70,7 +70,8 @@
 //!   adds `changed` and, for `add`, the created `path`; a failure adds
 //!   `code`, `error` (the message), `suggestion`, `property` and the failed
 //!   input `item`; under `--unsupported warn` a success, or a failure after
-//!   skipping, adds `warnings`, one `ErrorResult` per skipped property. The summary counts `total`, `executed`, `succeeded`,
+//!   skipping, adds `warnings`, one `ErrorResult` per skipped property. A changed
+//!   PPT chart also reports `stale_preview` in `warnings`. The summary counts `total`, `executed`, `succeeded`,
 //!   `failed` and `skipped`, and adds `changed`, `saved` (the destination)
 //!   and `atomicRolledBack`.
 //!
@@ -94,7 +95,7 @@
 //! | 6 | I/O | `file_not_found`, `file_locked`, `file_exists`, `file_required`, `io_error` |
 //! | 7 | corrupt input | `corrupt_file`, `invalid_input` |
 //! | 8 | protected | `document_protected` |
-//! | 9 | partial: a `--best-effort` batch saved its successful items, and at least one item failed; or a `--unsupported warn` write saved the properties it could apply and skipped at least one | (per-item codes and warnings in the result) |
+//! | 9 | A best-effort batch had failures, a write skipped properties, or a saved PPT chart needs its preview refreshed | Per-item errors and warnings, including `stale_preview` |
 //!
 //! A closed stdout pipe (`litchi get ... | head`) ends the run quietly.
 

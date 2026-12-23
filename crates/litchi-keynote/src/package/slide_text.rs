@@ -125,6 +125,9 @@ pub enum Error {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ThisError)]
 #[non_exhaustive]
 pub enum Refusal {
+    /// A match would cross a protected object's boundary.
+    #[error("the match would change a protected {0}")]
+    ProtectedText(&'static str),
     /// The source cannot support a changed exact-source slide-text transaction.
     #[error("this Keynote source does not support physical slide-text edits")]
     UnsupportedSource,
@@ -191,6 +194,7 @@ impl Refusal {
     pub const fn kind(&self) -> litchi_core::edit::RefusalKind {
         use litchi_core::edit::RefusalKind;
         match self {
+            Self::ProtectedText(_) => RefusalKind::UnsupportedContent,
             Self::UnsupportedSource { .. }
             | Self::UnsupportedKind { .. }
             | Self::ObjectMarkerReplacement { .. }
@@ -490,6 +494,17 @@ impl<'a> Edit<'a> {
     /// Returns a typed source, dependency, limit, allocation, or verification
     /// error before publishing any candidate.
     pub fn commit(self) -> Result<Commit, Error> {
+        self.commit_replacements(&[])
+    }
+
+    /// Commit a literal replacement while retaining styles between matches.
+    /// Supply ordered UTF-16 match ranges relative to the staged selection.
+    /// Each match must have the same replacement and gaps must be unchanged.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::commit`], including inconsistent match offsets.
+    pub fn commit_replacements(self, matches: &[Range<usize>]) -> Result<Commit, Error> {
         let position = self.position()?;
         let snapshot = self.resolve()?.clone();
         let before_text = snapshot.text;
@@ -575,6 +590,7 @@ impl<'a> Edit<'a> {
             operation.span,
             changed_replacement,
             after.as_str(),
+            matches,
         )?;
         let target = physical_catalog(&package)?.shared_source();
         let target_fingerprint = fingerprint(&target);
@@ -1239,6 +1255,7 @@ fn rewrite_text(
     span: TextSpan,
     replacement: &str,
     expected: &str,
+    matches: &[Range<usize>],
 ) -> Result<(Package, usize), Error> {
     let record = source
         .slide_record_at(position.get())
@@ -1264,12 +1281,13 @@ fn rewrite_text(
     let start =
         usize::try_from(span.start().utf16_index()).map_err(|_error| Error::InvalidSource)?;
     let end = usize::try_from(span.end().utf16_index()).map_err(|_error| Error::InvalidSource)?;
-    let (candidate, touched_components) = rewrite_owned_storage_text(
+    let (candidate, touched_components) = rewrite_owned_storage_matches(
         source,
         expected_storage_identifier,
         record.node_identifier,
         start..end,
         replacement,
+        matches,
     )?;
     verify_candidate(
         source,
@@ -1349,6 +1367,24 @@ pub(super) fn rewrite_owned_storage_text(
     span: Range<usize>,
     replacement: &str,
 ) -> Result<(Package, usize), Error> {
+    rewrite_owned_storage_matches(
+        source,
+        storage_identifier,
+        slide_node_identifier,
+        span,
+        replacement,
+        &[],
+    )
+}
+
+fn rewrite_owned_storage_matches(
+    source: &Package,
+    storage_identifier: u64,
+    slide_node_identifier: u64,
+    span: Range<usize>,
+    replacement: &str,
+    matches: &[Range<usize>],
+) -> Result<(Package, usize), Error> {
     validate_replacement(replacement)?;
     let catalog = physical_catalog(source)?;
     let physical_limits = source.state.options.archive();
@@ -1401,33 +1437,29 @@ pub(super) fn rewrite_owned_storage_text(
         if let Some(object) = archive.object(storage_identifier) {
             let (message_index, message) = one_message(&object.messages, STORAGE_MESSAGE_TYPE)?;
             validate_selected_storage_metadata(object, message_index)?;
-            let rewrite = litchi_iwa_text_wire::rewrite_storage_text_with_behavior(
+            let rewrite = litchi_iwa_text_wire::rewrite_storage_text_matches(
                 &message.data,
                 span.clone(),
                 replacement,
                 RewriteBehavior::PreserveOnEqualText,
                 storage_rewrite_limits(source, archive_limits.max_message_bytes())?,
+                matches,
             )
             .map_err(map_text_rewrite_error)?;
-            if !rewrite.removed_object_references().is_empty()
-                || !rewrite.removed_object_references_by_field().is_empty()
-                || rewrite.object_reference_occurrences_before()
-                    != rewrite.object_reference_occurrences_after()
-            {
-                return Err(Error::Refused(Refusal::DependentContent));
-            }
             if !rewrite.changed() || std::mem::replace(&mut storage_changed, true) {
                 return Err(Error::Verification);
             }
+            let (data, removed) = rewrite.into_text_edit().ok_or(Refusal::DependentContent)?;
             archive
                 .object_mut(storage_identifier)
                 .ok_or(Error::InvalidSource)?
-                .replace_message_preserving_header(
+                .replace_message_pruning_object_references_preserving_header(
                     message_index,
                     RawMessage {
                         type_: STORAGE_MESSAGE_TYPE,
-                        data: rewrite.into_bytes(),
+                        data,
                     },
+                    &removed,
                     archive_limits,
                 )
                 .map_err(map_core_error)?;
@@ -2516,6 +2548,10 @@ fn map_wire_error(error: litchi_iwa_common::Error) -> Error {
 
 pub(super) fn map_text_rewrite_error(error: litchi_iwa_text_wire::RewriteError) -> Error {
     match error {
+        litchi_iwa_text_wire::RewriteError::ProtectedObject(kind) => {
+            Error::Refused(Refusal::ProtectedText(kind))
+        },
+        litchi_iwa_text_wire::RewriteError::SmartField => Error::Refused(Refusal::DependentContent),
         litchi_iwa_text_wire::RewriteError::LimitExceeded {
             resource,
             observed,

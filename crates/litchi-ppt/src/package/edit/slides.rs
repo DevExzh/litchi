@@ -2,6 +2,22 @@
 use super::{Edit, Position, Result};
 
 impl Edit {
+    /// Set the explicit proofing language of a shape's UTF-16 range.
+    /// The implicit final paragraph mark occupies one unit.
+    ///
+    /// # Errors
+    ///
+    /// Refuses missing or shared bodies, malformed language runs, ranges
+    /// that split surrogate pairs, and changes to signed presentations.
+    pub fn set_text_language(
+        &mut self,
+        target: crate::text_edit::Target,
+        range: std::ops::Range<usize>,
+        language: crate::text_edit::TextLanguage,
+    ) -> Result<()> {
+        self.stage(1, |inner| inner.set_text_language(target, range, language))
+    }
+
     /// Insert a blank slide with a native slide name.
     ///
     /// # Errors

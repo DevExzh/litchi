@@ -109,6 +109,7 @@ litchi-fonts        = { version = "0.1.0", path = "crates/litchi-fonts" }
 litchi-imgconv      = { version = "0.1.0", path = "crates/litchi-imgconv" }
 litchi-iwa-archive  = { version = "0.1.0", path = "crates/litchi-iwa-archive" }
 litchi-iwa-cache    = { version = "0.1.0", path = "crates/litchi-iwa-cache" }
+litchi-iwa-codecs   = { version = "0.1.0", path = "crates/litchi-iwa-codecs" }
 litchi-iwa-common   = { version = "0.1.0", path = "crates/litchi-iwa-common" }
 litchi-iwa-core     = { version = "0.1.0", path = "crates/litchi-iwa-core" }
 litchi-iwa-detect   = { version = "0.1.0", path = "crates/litchi-iwa-detect" }

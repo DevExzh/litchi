@@ -146,6 +146,10 @@ class DispositionValidationTests(unittest.TestCase):
     def test_semantic_categories_reject_unknown_or_mismatched_rows(self) -> None:
         cases = [
             (
+                "WIRE_SCHEMA", "litchi-iwa-codecs", "edit_type",
+                "litchi_iwa_codecs::text::number_attachment::UndoTransaction",
+            ),
+            (
                 "WIRE_REQUEST", "litchi-iwa-protos", "transaction_type",
                 "litchi_iwa_protos::keynote_media_lifecycle_codec::SlideLifecycleEdit",
             ),
