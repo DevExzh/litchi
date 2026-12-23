@@ -23,6 +23,11 @@ pub(crate) struct Children<'f> {
 
 enum State<'f> {
     Done,
+    Runs {
+        sheet: u32,
+        at: (u32, u32),
+        items: std::iter::Enumerate<std::slice::Iter<'f, super::runs::Run>>,
+    },
     Axes {
         feature: std::sync::Arc<super::features::Feature>,
         sheet: u32,
@@ -41,6 +46,7 @@ enum State<'f> {
     Sheet(Box<SheetItems<'f>>),
     Cells {
         sheet: u32,
+        index: &'f SheetIndex,
         rows: &'f Sheet,
         cells: CellIter<'f>,
     },
@@ -134,6 +140,7 @@ impl<'f> SheetItems<'f> {
                             self.sheet,
                             (entry.row, entry.column),
                             entry.cell(self.data),
+                            self.index.is_rich(entry),
                         )));
                     }
                     self.advance();
@@ -230,6 +237,7 @@ impl<'f> Children<'f> {
                     return Ok(Self::done(file));
                 }
                 let position = parent.sheet_position();
+                let index = sheet_index(file, position)?;
                 if [Kind::Column, Kind::Row, Kind::Comment, Kind::MergeCell]
                     .into_iter()
                     .chain(super::features::KINDS)
@@ -242,8 +250,9 @@ impl<'f> Children<'f> {
                         file,
                         state: State::Cells {
                             sheet: position,
+                            index,
                             rows: sheet,
-                            cells: CellIter::Slice(sheet_index(file, position)?.cells().iter()),
+                            cells: CellIter::Slice(index.cells().iter()),
                         },
                     });
                 }
@@ -252,7 +261,7 @@ impl<'f> Children<'f> {
                     state: State::Sheet(Box::new(SheetItems {
                         sheet: position,
                         data: sheet,
-                        index: sheet_index(file, position)?,
+                        index,
                         kinds,
                         phase: Phase::Columns,
                         next: 0,
@@ -260,6 +269,9 @@ impl<'f> Children<'f> {
                         features: None,
                     })),
                 }
+            },
+            Item::Cell(cell) if cell.has_runs && kinds.contains(Kind::Run) => {
+                Self::runs(parent, cell.at)?
             },
             Item::Feature(f) if f.kind == Kind::Chart && kinds.contains(Kind::Axis) => Self {
                 file,
@@ -273,6 +285,19 @@ impl<'f> Children<'f> {
                 Self::cells_in(parent, range.rect, file)?
             },
             _ => Self::done(file),
+        })
+    }
+
+    fn runs(parent: &Node<'f>, at: (u32, u32)) -> Result<Self> {
+        let file = parent.file();
+        let sheet = parent.sheet_position();
+        Ok(Self {
+            file,
+            state: State::Runs {
+                sheet,
+                at,
+                items: file.indexed_runs(sheet, at)?.iter().enumerate(),
+            },
         })
     }
 
@@ -291,6 +316,7 @@ impl<'f> Children<'f> {
         Ok(Self {
             file,
             state: State::Cells {
+                index,
                 sheet: parent.sheet_position(),
                 rows: parent.sheet()?,
                 cells: CellIter::Rect(index.cells_in(rect)),
@@ -317,14 +343,19 @@ impl<'f> Children<'f> {
                     rows: parent.index()?.row_entries().iter(),
                 },
             },
-            Item::Row(row) => Self {
-                file,
-                state: State::Cells {
-                    sheet: parent.sheet_position(),
-                    rows: parent.sheet()?,
-                    cells: CellIter::Slice(parent.index()?.row_cells(row.index).iter()),
-                },
+            Item::Row(row) => {
+                let index = parent.index()?;
+                Self {
+                    file,
+                    state: State::Cells {
+                        index,
+                        sheet: parent.sheet_position(),
+                        rows: parent.sheet()?,
+                        cells: CellIter::Slice(index.row_cells(row.index).iter()),
+                    },
+                }
             },
+            Item::Cell(cell) if cell.has_runs => Self::runs(parent, cell.at)?,
             Item::Feature(f) if f.kind == Kind::Chart => Self::walk(parent, KindSet::ALL, file)?,
             Item::Range(range) => Self::cells_in(parent, range.rect, file)?,
             _ => Self::done(file),
@@ -351,6 +382,17 @@ impl<'f> Children<'f> {
         let file = self.file;
         match &mut self.state {
             State::Done => Ok(None),
+            State::Runs { sheet, at, items } => Ok(items.next().map(|(index, run)| {
+                Node::in_sheet_item(
+                    file,
+                    *sheet,
+                    Item::Run {
+                        at: *at,
+                        index,
+                        run,
+                    },
+                )
+            })),
             State::Axes {
                 feature,
                 sheet,
@@ -393,8 +435,19 @@ impl<'f> Children<'f> {
                 }
                 Ok(node)
             },
-            State::Cells { sheet, rows, cells } => Ok(cells.next().map(|entry| {
-                Node::new_cell(file, *sheet, (entry.row, entry.column), entry.cell(rows))
+            State::Cells {
+                sheet,
+                index,
+                rows,
+                cells,
+            } => Ok(cells.next().map(|entry| {
+                Node::new_cell(
+                    file,
+                    *sheet,
+                    (entry.row, entry.column),
+                    entry.cell(rows),
+                    index.is_rich(entry),
+                )
             })),
             State::Rows { sheet, rows } => Ok(rows
                 .next()

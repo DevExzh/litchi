@@ -814,6 +814,16 @@ impl<'a> ParagraphFormat<'a> {
         self.raw.tab_stops.as_slice()
     }
 
+    /// Direct shading, with references into the document color table.
+    pub const fn shading(self) -> crate::Shading {
+        self.raw.shading
+    }
+
+    /// Direct borders, including the between and bar segments.
+    pub const fn borders(self) -> &'a crate::Borders {
+        &self.raw.borders
+    }
+
     /// Local paragraph alignment.
     #[must_use]
     pub const fn alignment(self) -> Alignment {

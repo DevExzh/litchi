@@ -8,10 +8,8 @@
 //! semantic or wire profile.
 
 use litchi_iwa_archive::{SourceCatalog, package::ReassemblyExecutionRequirements};
-use litchi_iwa_protos::{
-    keynote_media_codec,
-    package_metadata_media_codec::{DecodeReport, RewriteExecutionRequirements},
-};
+use litchi_iwa_codecs::keynote::media as keynote_media_codec;
+use litchi_iwa_protos::package_metadata_media_codec::{DecodeReport, RewriteExecutionRequirements};
 
 use super::{Error, LimitKind, Package};
 
