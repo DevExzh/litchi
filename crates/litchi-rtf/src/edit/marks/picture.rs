@@ -55,12 +55,12 @@ impl PicturePatch {
     }
 
     fn plan(&self, picture: &Picture<'_>) -> Result<Option<Controls>, Error> {
-        let controls = geometry::resolve(picture, self)?;
+        let data = self.data.as_deref().filter(|b| *b != picture.data());
+        let controls = geometry::resolve(picture, self, data.is_some())?;
         let alt = self
             .alt
             .as_deref()
             .filter(|s| *s != picture.alt_text().unwrap_or_default());
-        let data = self.data.as_deref().filter(|b| *b != picture.data());
         if let Some(s) = alt
             && (s.trim() != s || s.chars().any(char::is_control))
         {

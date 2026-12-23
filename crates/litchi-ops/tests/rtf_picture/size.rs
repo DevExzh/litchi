@@ -17,17 +17,18 @@ fn source(kind: &str, data: &[u8], goals: &str) -> File {
 }
 
 fn dimensions(file: &File) -> [Option<i32>; 2] {
-    litchi_rtf::Package::from_bytes(&file.to_bytes().unwrap())
-        .unwrap()
-        .pictures()[0]
-        .display_twips()
+    let package = litchi_rtf::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    let picture = &package.pictures()[0];
+    let size = picture.display_twips();
+    assert_eq!(size, [picture.computed_width(), picture.computed_height()]);
+    size
 }
 
 #[test]
 fn each_axis_uses_its_explicit_goal_or_the_image_units() {
     // 600 x 300 pixels at 144 dpi (5669 pixels/metre), or the same frame in 0.01 mm.
-    let png=b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x02X\0\0\x01,\x08\x02\0\0\0\0\0\0\0\0\0\0\x09pHYs\0\0\x16%\0\0\x16%\x01\0\0\0\0";
-    let jpeg=b"\xff\xd8\xff\xe0\0\x10JFIF\0\x01\x01\x01\0\x90\0\x90\0\0\xff\xc0\0\x07\x08\x01,\x02X\xff\xd9";
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x02X\0\0\x01,\x08\x02\0\0\0\0\0\0\0\0\0\0\x09pHYs\0\0\x16%\0\0\x16%\x01\0\0\0\0";
+    let jpeg = b"\xff\xd8\xff\xe0\0\x10JFIF\0\x01\x01\x01\0\x90\0\x90\0\0\xff\xc0\0\x07\x08\x01,\x02X\xff\xd9";
     let mut dib = [0u8; 40];
     for (i, n) in [(0, 40_i32), (4, 600), (8, -300), (24, 5669), (28, 5669)] {
         dib[i..i + 4].copy_from_slice(&n.to_le_bytes());
@@ -85,7 +86,7 @@ fn unknown_units_need_explicit_extents_only_on_cropped_axes() {
                 } else {
                     let err = result.unwrap_err();
                     assert_eq!(err.code(), Code::UnsupportedCapability);
-                    assert!(err.to_string().contains("width and height"));
+                    assert!(err.message().contains("width and height"));
                 }
             }
             let sized = file
@@ -101,7 +102,7 @@ fn unknown_units_need_explicit_extents_only_on_cropped_axes() {
 
 #[test]
 fn a_crop_or_resize_preserves_the_original_goal_as_closely_as_possible() {
-    let raw=br"{\rtf1\ansi\pard A{\pict\picwgoal6000\pichgoal3000\picscalex100\picscaley100\pngblip 00}\par}";
+    let raw = br"{\rtf1\ansi\pard A{\pict\picwgoal6000\pichgoal3000\picscalex100\picscaley100\pngblip 00}\par}";
     let file = open_bytes(raw.to_vec()).unwrap();
     let resized = file
         .set(FIRST, wire_props! {"width"=>"2in","height"=>"1in"})
@@ -130,4 +131,40 @@ fn a_crop_or_resize_preserves_the_original_goal_as_closely_as_possible() {
     for v in ["99.999,0,0,0", "0,0,0,99.999"] {
         assert!(file.set(FIRST, wire_props! {"crop"=>v}).is_err());
     }
+}
+
+#[test]
+fn replacing_an_image_keeps_its_density_based_size_in_either_order() {
+    let file = source(r"\emfblip", &[1, 2], "");
+    let src = "data:image/jpeg;base64,/9j/2Q==";
+    let w = property(&file, "width");
+    for props in [
+        wire_props! {"width"=>w.clone(),"src"=>src},
+        wire_props! {"src"=>src,"width"=>w.clone()},
+    ] {
+        let edited = file.set(FIRST, props).unwrap();
+        assert_eq!(dimensions(&edited), [Some(3000), Some(1200)]);
+        assert_eq!(
+            edited
+                .set(FIRST, wire_props! {"src"=>src})
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            edited.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn explicit_extents_can_replace_unknown_crop_references() {
+    let file = source(r"\pngblip", &[1, 2], r"\piccropl50\piccropb150");
+    assert!(file.set(FIRST, wire_props! {"crop"=>10}).is_err());
+    let sized = file
+        .set(
+            FIRST,
+            wire_props! {"width"=>"2in","height"=>"1in","crop"=>10},
+        )
+        .unwrap();
+    assert_eq!(dimensions(&sized), [Some(2880), Some(1440)]);
+    super::assert_crop(&sized, [10.; 4]);
 }

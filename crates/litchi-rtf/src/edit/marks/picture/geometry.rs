@@ -70,7 +70,14 @@ impl Axis {
                 "the RTF picture has no known physical size. Set width and height together with the crop",
             ));
         }
-        let [first, last] = self.percentages().ok_or(CROP)?;
+        // An explicit extent can establish a missing reference even when
+        // the source already has nonzero crop distances.
+        let [first, last] = Self {
+            goal: self.goal.or(extent),
+            ..self
+        }
+        .percentages()
+        .ok_or(CROP)?;
         let [a, b] = crop;
         let fractions = [a.unwrap_or(first), b.unwrap_or(last)];
         // An aggregate crop may repeat zero edges on an axis with no
@@ -222,15 +229,26 @@ pub(super) fn fields(p: &Picture<'_>) -> Controls {
     ]
 }
 
-pub(super) fn resolve(p: &Picture<'_>, patch: &PicturePatch) -> Result<Controls, Error> {
+pub(super) fn resolve(
+    p: &Picture<'_>,
+    patch: &PicturePatch,
+    replacing: bool,
+) -> Result<Controls, Error> {
     let [x, y] = p.axes();
     let [l, t, r, b] = patch.crop;
     let [width, height] = patch.extent;
+    // An implicit goal depends on the old image's density. Materialize it
+    // before replacing the image, including when an equal size was supplied.
+    let (old_w, old_h) = if replacing {
+        (x.goal, y.goal)
+    } else {
+        (None, None)
+    };
     let x = x.resolve(width, [l, r])?;
     let y = y.resolve(height, [t, b])?;
     Ok([
-        x.and_then(|a| a.goal),
-        y.and_then(|a| a.goal),
+        x.and_then(|a| a.goal).or(old_w),
+        y.and_then(|a| a.goal).or(old_h),
         x.map(|a| a.scale),
         y.map(|a| a.scale),
         x.map(|a| a.edges[0]),

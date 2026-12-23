@@ -329,26 +329,18 @@ impl<'a> Picture<'a> {
         }
     }
 
-    /// Get the computed width in twips, considering scaling.
+    /// Drawn width in twips after cropping and scaling, if the physical size is known.
     #[inline]
     #[must_use]
     pub fn computed_width(&self) -> Option<i32> {
-        self.goal_width.or(self.width).map(|w| match self.scale_x {
-            Some(scale) => (w * scale) / 100,
-            None => w,
-        })
+        self.display_twips()[0]
     }
 
-    /// Get the computed height in twips, considering scaling.
+    /// Drawn height in twips after cropping and scaling, if the physical size is known.
     #[inline]
     #[must_use]
     pub fn computed_height(&self) -> Option<i32> {
-        self.goal_height
-            .or(self.height)
-            .map(|h| match self.scale_y {
-                Some(scale) => (h * scale) / 100,
-                None => h,
-            })
+        self.display_twips()[1]
     }
 
     /// Convert width from twips to pixels at given DPI.
@@ -359,8 +351,7 @@ impl<'a> Picture<'a> {
     #[inline]
     #[must_use]
     pub fn width_pixels(&self, dpi: u32) -> Option<u32> {
-        self.computed_width()
-            .map(|tw| (tw.cast_unsigned() * dpi) / 1440)
+        pixels(self.computed_width()?, dpi)
     }
 
     /// Convert height from twips to pixels at given DPI.
@@ -371,9 +362,12 @@ impl<'a> Picture<'a> {
     #[inline]
     #[must_use]
     pub fn height_pixels(&self, dpi: u32) -> Option<u32> {
-        self.computed_height()
-            .map(|tw| (tw.cast_unsigned() * dpi) / 1440)
+        pixels(self.computed_height()?, dpi)
     }
+}
+
+fn pixels(twips: i32, dpi: u32) -> Option<u32> {
+    u32::try_from(i64::from(twips) * i64::from(dpi) / 1440).ok()
 }
 
 /// Detect image type from binary signature.
@@ -468,10 +462,10 @@ mod tests {
             identity: None,
             shape_properties: None,
             metafile_mode: None,
-            width: Some(1440), // 1 inch
-            height: Some(1440),
-            goal_width: None,
-            goal_height: None,
+            width: Some(96),
+            height: Some(96),
+            goal_width: Some(1440), // 1 inch
+            goal_height: Some(1440),
             scale_x: Some(200), // 200% scale
             scale_y: Some(200),
             scaled: false,

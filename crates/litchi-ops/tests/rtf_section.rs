@@ -227,7 +227,7 @@ fn an_implicit_following_section_cannot_inherit_an_edit() {
     ] {
         let error = file.set(FIRST, wire_props! {key=>value}).unwrap_err();
         assert!(
-            error.to_string().contains(r"Add \sectd after its \sect"),
+            error.message().contains(r"Add \sectd after its \sect"),
             "{error}"
         );
         assert_eq!(
