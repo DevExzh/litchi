@@ -1,9 +1,10 @@
 //! Default XFs and layout of a worksheet's ColInfo spans.
 
 use super::{
-    CellAppearance, Edit, Result, Sheet, Styles, globals, invalid, resolve, stream, u16_at, unique,
-    unsupported,
+    CellAppearance, Edit, FONT, Raw, Result, Sheet, Styles, globals, invalid, resolve, stream,
+    u16_at, unique, unsupported,
 };
+use crate::cell_values::{STANDARD_WIDTH, default_column_width};
 use crate::layout::COLINFO_RECORD_TYPE as COL;
 use crate::worksheet::layout::DEF_COL_WIDTH_RECORD_TYPE as WIDTH;
 
@@ -70,12 +71,18 @@ impl Edit {
         let def = unique(records, WIDTH)?
             .filter(|r| r.payload(bytes).len() == 2)
             .ok_or_else(|| unsupported("missing default column width"))?;
+        let first_u16 = |record: Raw| Some(record.payload(bytes)).filter(|p| p.len() >= 2);
+        let standard = unique(records, STANDARD_WIDTH)?
+            .and_then(first_u16)
+            .map(|payload| u16_at(payload, 0));
+        let font = global.records.iter().find(|r| r.kind == FONT);
+        let font_height = font
+            .and_then(|record| first_u16(*record))
+            .map_or(200, |payload| u16_at(payload, 0));
+        // A new record must not resize a column that has none.
+        let width = default_column_width(u16_at(def.payload(bytes), 0), standard, font_height);
         let mut default = [0u8; 12];
-        default[4..6].copy_from_slice(
-            &u16_at(def.payload(bytes), 0)
-                .saturating_mul(256)
-                .to_le_bytes(),
-        );
+        default[4..6].copy_from_slice(&width.to_le_bytes());
         default[6] = 15;
         let mut selected = [None; 256];
         for change in changes {
@@ -213,5 +220,39 @@ impl Styles {
         }
         let id = self.number_format(code)?;
         self.change(old, &CellAppearance::default(), Some(id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_column_record_takes_the_standard_width() {
+        let mut book = crate::Builder::new();
+        let sheet = book.add_worksheet("Data").unwrap();
+        book.write_number(sheet, 0, 0, 1.0).unwrap();
+        let mut edit = book.build().unwrap().edit_sheet_features().unwrap();
+        for (standard, width) in [(None, 2_340), (Some(5_120_u16), 5_120)] {
+            if let Some(standard) = standard {
+                let global = globals(&edit.stream).unwrap();
+                let layout = Sheet::parse(&edit.stream, global.worksheet(0).unwrap()).unwrap();
+                let at = layout.records[layout.eof()].start;
+                let record = stream::record(STANDARD_WIDTH, &standard.to_le_bytes()).unwrap();
+                stream::splice(&mut edit.stream, at, at, &record).unwrap();
+            }
+            let column = 7 + u8::from(standard.is_some());
+            edit.set_column_number_format(0, column, "0.00").unwrap();
+            let global = globals(&edit.stream).unwrap();
+            let layout = Sheet::parse(&edit.stream, global.worksheet(0).unwrap()).unwrap();
+            let stored = layout
+                .records
+                .iter()
+                .filter(|r| r.kind == COL)
+                .map(|r| r.payload(&edit.stream))
+                .find(|p| u16_at(p, 0) == u16::from(column))
+                .unwrap();
+            assert_eq!(u16_at(stored, 4), width);
+        }
     }
 }

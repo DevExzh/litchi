@@ -24,6 +24,7 @@ mod format;
 mod layout;
 mod patch_size;
 use layout::patch::{append_layout_semantic, apply_layout_semantic, verify_layout_readback};
+pub(crate) use layout::{STANDARD_WIDTH, default_column_width};
 pub(crate) use structural::gutters::sync_guts;
 mod record_group;
 mod structural;

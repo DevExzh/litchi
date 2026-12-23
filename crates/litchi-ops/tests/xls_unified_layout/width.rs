@@ -34,3 +34,15 @@ fn hiding_and_outlining_keep_the_default_width() {
         }
     }
 }
+
+#[test]
+fn a_number_format_keeps_the_default_width() {
+    let book = open_bytes(fixture()).unwrap();
+    let path = "/sheet[1]/col[H]";
+    let code = props! {Key::wire("numberformat") => "0.00"};
+    let changed = book.set(path, code).unwrap();
+    assert_eq!(width(&changed, path), Some(2340.0));
+    let narrow = props! {Key::wire("numberformat") => "0", Key::wire("width") => 4};
+    let changed = book.set(path, narrow).unwrap();
+    assert_eq!(width(&changed, path), Some(1024.0));
+}
