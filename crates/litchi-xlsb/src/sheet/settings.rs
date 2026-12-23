@@ -11,6 +11,7 @@ use litchi_sheet::{
 use std::ops::Range;
 
 mod dimensions;
+mod table;
 pub use dimensions::Layout;
 mod page;
 pub(crate) mod print;
@@ -279,9 +280,16 @@ impl Edit {
         let bytes = self.staged.blob(&uri)?;
         let mut records = Records::new(bytes, limits);
         let mut span = None;
+        let mut payload = crate::package::table::style_client_payload(style);
         while let Some(record) = records.next() {
             let r = record?;
             if r.kind() == kind::TABLE_STYLE_CLIENT {
+                // Only the low four flags describe a ListObject. Preserve
+                // the ignored PivotTable and reserved flags on a style edit.
+                if let [low, high, ..] = r.payload() {
+                    payload[0] |= low & !0x0f;
+                    payload[1] = *high;
+                }
                 span = Some(r.offset()..records.offset());
                 break;
             }
@@ -291,8 +299,7 @@ impl Edit {
             }
         }
         let span = span.ok_or(Error::InvalidFormat("missing end of table"))?;
-        let style = crate::package::table::style_client_payload(style);
-        let replacement = record_with_limits(kind::TABLE_STYLE_CLIENT, &style, limits)?;
+        let replacement = record_with_limits(kind::TABLE_STYLE_CLIENT, &payload, limits)?;
         let bytes = crate::part_edit::splice(bytes, span, &replacement);
         crate::package::table::parse_table_part(&bytes, limits)?;
         self.staged.replace_blob(&uri, bytes)

@@ -54,7 +54,7 @@ fn write_wide_string(data: &mut Vec<u8>, value: &str) {
     }
 }
 
-fn write_nullable_wide_string(data: &mut Vec<u8>, value: &Option<String>) {
+pub(crate) fn write_nullable_wide_string(data: &mut Vec<u8>, value: &Option<String>) {
     match value {
         Some(value) => write_wide_string(data, value),
         None => data.extend_from_slice(&u32::MAX.to_le_bytes()),
@@ -164,6 +164,10 @@ pub(crate) fn style_client_payload(style: &StyleInfo) -> Vec<u8> {
 
 /// Serialize one table into its complete table-part stream.
 pub(crate) fn write_table_part(table: &Table) -> Result<Vec<u8>> {
+    write_list(table, false)
+}
+
+pub(crate) fn write_list(table: &Table, default_filter: bool) -> Result<Vec<u8>> {
     let mut data = Vec::with_capacity(256);
     let mut writer = Encoder::new(&mut data, crate::raw::Limits::DEFAULT);
     writer.write_record(rt::BEGIN_LIST, &list_payload(table))?;
@@ -171,6 +175,23 @@ pub(crate) fn write_table_part(table: &Table) -> Result<Vec<u8>> {
     if let Some(filter) = &table.auto_filter {
         filter.check_owner(table.range)?;
         writer.write_encoded_records(filter.source_records())?;
+    } else if default_filter {
+        // An ordinary table filters its headers and data, excluding totals.
+        let r = table.range;
+        let filter = crate::auto_filter::AutoFilter {
+            first_row: r.first_row,
+            last_row: r
+                .last_row
+                .checked_sub(table.totals_row_count)
+                .ok_or_else(|| malformed("BrtBeginList", "invalid totals row"))?,
+            first_column: r.first_column,
+            last_column: r.last_column,
+        };
+        writer.write_record(
+            rt::BEGIN_A_FILTER,
+            &crate::auto_filter::encode_range(filter, crate::raw::Limits::DEFAULT)?,
+        )?;
+        writer.write_record(rt::END_A_FILTER, &[])?;
     }
     if let Some(sort) = &table.sort_state {
         sort.check_owner(table.range)?;
