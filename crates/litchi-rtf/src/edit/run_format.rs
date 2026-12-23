@@ -709,8 +709,15 @@ pub(super) fn run_transport(bytes: &[u8]) -> Result<Option<String>, Error> {
 
 pub(super) fn byte_offsets<'a>(
     view: &str,
-    offsets: impl Iterator<Item = &'a mut usize>,
+    mut offsets: impl Iterator<Item = &'a mut usize>,
 ) -> Result<(), Error> {
+    map_offsets(view, &mut offsets)
+}
+
+// The body span, run map and paragraph boundaries use different iterators
+// over the same transport. Keep a single copy of the UTF-8 conversion.
+#[inline(never)]
+fn map_offsets(view: &str, offsets: &mut dyn Iterator<Item = &mut usize>) -> Result<(), Error> {
     let (mut from, mut to) = (0, 0);
     for offset in offsets {
         let part = view

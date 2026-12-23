@@ -1,10 +1,38 @@
-//! Find the body mark independently of destination text and emit only the
-//! properties that change. A group keeps inherited state on the next paragraph.
+//! Emit only the properties that change. A group keeps inherited state on
+//! the next paragraph.
 
 use super::{Error, Package, scope::Scope};
+use crate::Border;
 use crate::edit::{self, BoundedVec, ParagraphLayout};
 use crate::types::Paragraph;
 use crate::write::Writer;
+
+pub(super) fn sides(p: &Paragraph) -> [&Border; 6] {
+    let b = &p.borders;
+    [&b.top, &b.left, &b.bottom, &b.right, &b.between, &b.bar]
+}
+
+pub(super) fn sides_mut(p: &mut Paragraph) -> [&mut Border; 6] {
+    let b = &mut p.borders;
+    [
+        &mut b.top,
+        &mut b.left,
+        &mut b.bottom,
+        &mut b.right,
+        &mut b.between,
+        &mut b.bar,
+    ]
+}
+
+// A new side can be appended. Replacing an existing side needs a reset.
+#[inline(never)]
+fn change_side(target: &mut Border, old: &Border, new: &Border) -> bool {
+    if old == new {
+        return false;
+    }
+    *target = *new;
+    old.is_visible()
+}
 
 pub(super) fn controls(
     source: &Package,
@@ -24,9 +52,10 @@ pub(super) fn controls(
     )?;
     let b = before.shading;
     let a = after.shading;
-    let replaces = |old: &crate::Border, new: &crate::Border| old != new && old.is_visible();
-    let (x, y) = (&before.borders, &after.borders);
-    let reset = before.paragraph_style != after.paragraph_style
+    let mut delta = edit::paragraph_format::default_paragraph(source);
+    // The default only belongs in the output after a reset.
+    delta.widow_control = false;
+    let mut reset = before.paragraph_style != after.paragraph_style
         || layout.iter().any(|c| c.control.is_empty())
         || (before.direction.is_some() && after.direction.is_none())
         || (before.tab_stops != after.tab_stops && !before.tab_stops.is_empty())
@@ -34,13 +63,14 @@ pub(super) fn controls(
             && (b.background_color.is_some() && a.background_color.is_none()
                 || b.foreground_color.is_some() && a.foreground_color.is_none()
                 || b.amount.is_some() && a.amount.is_none()
-                || b.pattern != a.pattern))
-        || replaces(&x.top, &y.top)
-        || replaces(&x.left, &y.left)
-        || replaces(&x.right, &y.right)
-        || replaces(&x.bottom, &y.bottom)
-        || replaces(&x.bar, &y.bar)
-        || replaces(&x.between, &y.between);
+                || b.pattern != a.pattern));
+    for ((target, old), new) in sides_mut(&mut delta)
+        .into_iter()
+        .zip(sides(before))
+        .zip(sides(after))
+    {
+        reset |= change_side(target, old, new);
+    }
     if reset {
         if scope.active.unsafe_reset {
             return Err(Error::unsupported_source(
@@ -57,7 +87,6 @@ pub(super) fn controls(
             out.append(br"\nowidctlpar")?;
         }
     } else {
-        let mut delta = Paragraph::default();
         if before.alignment != after.alignment {
             delta.alignment = after.alignment;
         }
@@ -81,19 +110,6 @@ pub(super) fn controls(
         }
         if a.background_color != b.background_color {
             delta.shading.background_color = a.background_color;
-        }
-        let d = &mut delta.borders;
-        for (target, old, new) in [
-            (&mut d.top, &x.top, &y.top),
-            (&mut d.left, &x.left, &y.left),
-            (&mut d.bottom, &x.bottom, &y.bottom),
-            (&mut d.right, &x.right, &y.right),
-            (&mut d.between, &x.between, &y.between),
-            (&mut d.bar, &x.bar, &y.bar),
-        ] {
-            if old != new {
-                *target = *new;
-            }
         }
         write_paragraph(&mut out, &delta, before.alignment != after.alignment)?;
         if before.spacing.line_multiple && !after.spacing.line_multiple {

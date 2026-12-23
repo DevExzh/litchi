@@ -3,6 +3,7 @@
 use super::producer_paragraphs::{Property, PropertyChange, appearance};
 use super::{Commit, Error, Package};
 
+#[inline(never)]
 pub(super) fn default_paragraph(source: &Package) -> crate::types::Paragraph {
     crate::types::Paragraph {
         widow_control: source.model().document_widow_control,

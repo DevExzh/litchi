@@ -157,18 +157,7 @@ impl ParagraphAppearance {
         if let Some(direction) = self.direction {
             p.direction = direction;
         }
-        let b = &mut p.borders;
-        for (current, update) in [
-            &mut b.top,
-            &mut b.left,
-            &mut b.bottom,
-            &mut b.right,
-            &mut b.between,
-            &mut b.bar,
-        ]
-        .into_iter()
-        .zip(self.borders)
-        {
+        for (current, update) in controls::sides_mut(&mut p).into_iter().zip(self.borders) {
             let Some(new) = update else {
                 continue;
             };

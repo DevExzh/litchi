@@ -83,6 +83,12 @@ fn position(source: &Package, id: u16) -> Option<Position> {
         .map(Position::new)
 }
 
+#[inline(never)]
+fn lookup(source: &Package, at: Option<Position>, key: P) -> Option<&crate::style::Style<'_>> {
+    source.style_property_source(at?, key)
+}
+
+#[inline(never)]
 pub(super) fn apply(source: &Package, id: u16, p: &mut Paragraph) -> Result<Characters, Error> {
     let previous = p.paragraph_style.and_then(|n| position(source, n));
     let next =
@@ -116,8 +122,8 @@ pub(super) fn apply(source: &Package, id: u16, p: &mut Paragraph) -> Result<Char
     let mut old_line = default.spacing;
     let mut new_line = default.spacing;
     for &key in FIELDS {
-        let before = previous.and_then(|i| source.style_property_source(i, key));
-        let after = source.style_property_source(next, key);
+        let before = lookup(source, previous, key);
+        let after = lookup(source, Some(next), key);
         if before.is_none() && after.is_none() {
             continue;
         }
@@ -189,13 +195,13 @@ pub(super) fn apply(source: &Package, id: u16, p: &mut Paragraph) -> Result<Char
                 }
             },
             P::Borders => {
-                let (v, a, b) = (&mut p.borders, &a.borders, &b.borders);
-                inherit(&mut v.top, a.top, b.top);
-                inherit(&mut v.bottom, a.bottom, b.bottom);
-                inherit(&mut v.left, a.left, b.left);
-                inherit(&mut v.right, a.right, b.right);
-                inherit(&mut v.bar, a.bar, b.bar);
-                inherit(&mut v.between, a.between, b.between);
+                for ((v, old), new) in super::controls::sides_mut(p)
+                    .into_iter()
+                    .zip(super::controls::sides(a))
+                    .zip(super::controls::sides(b))
+                {
+                    inherit(v, *old, *new);
+                }
             },
             P::Tabs => inherit(&mut p.tab_stops, a.tab_stops, b.tab_stops),
             P::AutoBefore => inherit(
