@@ -383,6 +383,10 @@ impl Parser<'_> {
             }
             self.current_state_mut()?.section_column_number = None;
             self.section_properties_active = false;
+            self.text_provenance.section_break(
+                self.sections.len(),
+                self.tokens.get(self.pos..).unwrap_or_default(),
+            );
             self.reopen_header_window_on_section_break();
             return Ok(true);
         }
@@ -438,6 +442,8 @@ impl Parser<'_> {
         {
             *overridden = true;
         }
+        self.text_provenance
+            .section_control(self.sections.len(), control);
         if let Some(flags) = self.section_geometry_overrides.last_mut() {
             if matches!(control, ControlWord::SectionDefault) {
                 *flags = 0;

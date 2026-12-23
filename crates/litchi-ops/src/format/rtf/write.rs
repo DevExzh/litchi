@@ -8,9 +8,9 @@
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_rtf::edit::{
-    EditOptions, ParagraphAlignmentUpdate, ParagraphLayoutPatch, ParagraphLayoutUpdate,
+    ParagraphAlignmentUpdate, ParagraphLayoutPatch, ParagraphLayoutUpdate,
     ParagraphTextReplacement, Patch, RunFormatPatch, RunFormatUpdate, RunTables,
-    RunTextReplacement, SemanticLimits as NativeLimits,
+    RunTextReplacement,
 };
 
 use super::{Nav, Node, Rtf};
@@ -35,8 +35,10 @@ use formatting::{
 };
 mod marks;
 mod metadata;
+mod picture;
 pub(crate) mod removal;
 pub(super) mod table;
+mod update;
 
 // Staging charges describe semantic work. Keep the existing charges when
 // more optional fields fit on the same operation. Table bytes are charged once.
@@ -478,7 +480,15 @@ pub(crate) fn set_with_limits<'p, 'v>(
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     file.admit_edit()?;
-    let props = Props::from_props(props)?;
+    set_properties(file, target, Props::from_props(props)?, limits)
+}
+
+fn set_properties(
+    file: &Rtf,
+    target: TargetArg<'_>,
+    props: Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<Commit> {
     if metadata::is_target(&target) {
         return metadata::set(file, &props, limits);
     }
@@ -521,6 +531,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
             color: local(litchi_rtf::style::Property::Color).and_then(|f| f.foreground()),
             ..Resources::default()
         };
+        let mut tables = RunTables::existing(package);
         let mut patch = RunFormatPatch::new();
         for (key, value) in props.iter() {
             let name = key.as_str();
@@ -535,7 +546,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
                 .with_property_wire(name.to_owned())
                 .with_format(FileFormat::Rtf));
             }
-            patch = run_property(file, patch, current, name, value, None)?;
+            patch = run_property(file, patch, current, name, value, &mut tables)?;
         }
         let native = file
             .0
@@ -589,12 +600,8 @@ pub(crate) fn set_with_limits<'p, 'v>(
         MutationTargets::Destination(targets) => {
             return destination::publish_texts(file, targets.as_slice(), &props, limits);
         },
-        MutationTargets::Picture(_) => {
-            return Err(Error::new(
-                Code::UnsupportedCapability,
-                "RTF picture properties are read-only; replace or remove the picture",
-            )
-            .with_format(FileFormat::Rtf));
+        MutationTargets::Picture(indices) => {
+            return picture::set(file, indices.as_slice(), &props, limits);
         },
         MutationTargets::Mark(targets) => {
             return marks::set(file, targets.as_slice(), &props, limits);
@@ -984,15 +991,10 @@ fn publish_run_updates(
 }
 
 fn native_edit(file: &Rtf, limits: &SemanticLimits) -> Result<litchi_rtf::edit::Edit> {
-    let native_limits = NativeLimits::builder()
-        .max_operations(limits.max_operations())
-        .map_err(Error::from)?
-        .max_replacement_bytes(limits.max_staged_bytes())
-        .map_err(Error::from)?
-        .build()
-        .map_err(Error::from)?;
-    let options = EditOptions::new().semantic_limits(native_limits);
-    Ok(file.0.package.edit_with_options(options))
+    Ok(file
+        .0
+        .package
+        .edit_with_options(destination::native_options(limits)?))
 }
 
 fn publish_format(
