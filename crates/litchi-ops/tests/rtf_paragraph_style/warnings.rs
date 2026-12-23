@@ -260,3 +260,28 @@ fn a_reset_refuses_only_the_property_that_needs_it() {
         }
     }
 }
+
+#[test]
+fn repeated_spelling_retries_with_the_last_value() {
+    let item = set(
+        P,
+        &[("fill", "FF0000"), ("align", "right"), ("FiLl", "00FF00")],
+    );
+    let file = open_bytes(PLAIN).unwrap();
+    assert_eq!(
+        file.apply(&item).unwrap_err().code(),
+        Code::UnsupportedProperty
+    );
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let edit = file.apply_with(&item, &warn).unwrap();
+    assert_eq!(edit.value().warnings[0].property_wire(), Some("FiLl"));
+    assert_eq!(value(edit.file(), P, "fill"), "#00FF00");
+    assert_eq!(value(edit.file(), P, "align"), "right");
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let batch = file.batch_with([&item], &warn.mode(mode)).unwrap();
+        assert_eq!(
+            batch.file().to_bytes().unwrap(),
+            edit.file().to_bytes().unwrap()
+        );
+    }
+}
