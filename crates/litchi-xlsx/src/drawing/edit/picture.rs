@@ -9,7 +9,7 @@ use crate::part_edit::WorksheetLayout;
 
 // Only newly authored anchors and empty drawing roots pass through here.
 // Each carries local declarations, independent of the parent's prefixes.
-fn picture_markup(xml: String, strict: bool) -> String {
+pub(super) fn picture_markup(xml: String, strict: bool) -> String {
     if !strict {
         return xml;
     }
@@ -25,8 +25,24 @@ fn picture_markup(xml: String, strict: bool) -> String {
     )
 }
 
+// The root, not a nested namespace declaration or the package's workbook,
+// selects the drawing dialect. Leave malformed parts to the normal writer.
+pub(super) fn strict_drawing(xml: &[u8]) -> bool {
+    use quick_xml::{NsReader, events::Event, name::ResolveResult};
+    let mut reader = NsReader::from_reader(xml);
+    loop {
+        match reader.read_resolved_event() {
+            Ok((ns, Event::Start(_) | Event::Empty(_))) => {
+                return matches!(ns,ResolveResult::Bound(uri) if uri.as_ref()==b"http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing");
+            },
+            Ok((_, Event::Eof)) | Err(_) => return false,
+            _ => {},
+        }
+    }
+}
+
 impl Edit {
-    pub(super) fn drawing_for(&mut self, sheet: usize, strict: bool) -> Result<PackURI> {
+    pub(super) fn drawing_for(&mut self, sheet: usize) -> Result<PackURI> {
         let worksheet = self.staged.worksheet(sheet)?;
         if let Some(drawing) = objects::drawing_of(self.staged.opc().get_part(&worksheet)?.rels())?
         {
@@ -34,6 +50,7 @@ impl Edit {
         }
         let drawing = self.staged.free_name("/xl/drawings/drawing", ".xml")?;
         let layout = WorksheetLayout::scan(self.staged.blob(&worksheet)?)?;
+        let strict = layout.strict;
         let opc = self.staged.opc_mut()?;
         opc.add_part(Box::new(BlobPart::new(
             drawing.clone(),
@@ -63,7 +80,7 @@ impl Edit {
     /// Returns an error for a missing sheet or a chartsheet, an invalid
     /// placement, name or content type, a full drawing, or a signed workbook.
     pub fn add_picture(&mut self, sheet: usize, spec: &PictureSpec) -> Result<usize> {
-        self.insert_picture(sheet, spec, false)
+        self.insert_picture(sheet, spec)
     }
 
     /// Add an image with optional source crop, opacity, accessibility and click properties.
@@ -79,21 +96,20 @@ impl Edit {
         if format == &PictureFormat::default() {
             return self.add_picture(sheet, spec);
         }
-        let strict =
-            WorksheetLayout::scan(self.staged.blob(&self.staged.worksheet(sheet)?)?)?.strict;
         let mut candidate = Self {
             staged: self.staged.clone(),
         };
-        let index = candidate.insert_picture(sheet, spec, strict)?;
+        let index = candidate.insert_picture(sheet, spec)?;
         candidate.format_picture(sheet, index, format)?;
         *self = candidate;
         Ok(index)
     }
 
-    fn insert_picture(&mut self, sheet: usize, spec: &PictureSpec, strict: bool) -> Result<usize> {
+    fn insert_picture(&mut self, sheet: usize, spec: &PictureSpec) -> Result<usize> {
         let limits = Limits::from_source_limits(self.staged.opc().read_limits());
         objects::check_picture(spec, &limits)?;
-        let drawing = self.drawing_for(sheet, strict)?;
+        let drawing = self.drawing_for(sheet)?;
+        let strict = strict_drawing(self.staged.blob(&drawing)?);
         let id = objects::next_id(self.staged.blob(&drawing)?, &limits)?;
         let media = self
             .staged
