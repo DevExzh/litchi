@@ -173,3 +173,46 @@ fn footnote_marker_routing_and_encoding() {
         &["try_encode", ".encode("],
     );
 }
+
+#[test]
+fn media_routing_and_encoding() {
+    check_codec(
+        "pages/media",
+        &[
+            "const AUDIO_ONLY_FIELD: u32 = 9;",
+            "const IS_LIVE_VIDEO_FIELD: u32 = 30;",
+            "const MAX_RECURSION_LIMIT: u32 = 64;",
+            "pub struct MovieAudioFlagSnapshot",
+            "pub type MovieMediaFlagSnapshot = MovieAudioFlagSnapshot;",
+            "pub fn decode_movie_media_flags(",
+            "pub fn decode_movie_audio_only(",
+            "decode_lazy_view",
+            "litchi_iwa_protos::buffa_pages_media_generated::",
+            "Unknown source fields are never materialized or",
+        ],
+        &[],
+    );
+}
+
+#[test]
+fn movie_caption_routing_and_encoding() {
+    check_codec(
+        "drawable/movie_caption",
+        &[
+            "const CAPTION_INFO_SUPER_FIELD: u32 = 1;",
+            "const CAPTION_INFO_PLACEMENT_FIELD: u32 = 2;",
+            "const CAPTION_INFO_KIND_FIELD: u32 = 3;",
+            "const SHAPE_INFO_SUPER_FIELD: u32 = 1;",
+            "const SHAPE_INFO_DEPRECATED_STORAGE_FIELD: u32 = 2;",
+            "const SHAPE_INFO_OWNED_STORAGE_FIELD: u32 = 4;",
+            "const SHAPE_INFO_IS_TEXT_BOX_FIELD: u32 = 6;",
+            "const SHAPE_SUPER_FIELD: u32 = 1;",
+            "const SHAPE_STYLE_FIELD: u32 = 2;",
+            "const DRAWABLE_PARENT_FIELD: u32 = 2;",
+            "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
+            "const MAX_RECURSION_LIMIT: u32 = 64;",
+            "pub fn decode_caption_info(",
+        ],
+        &["try_encode", ".encode("],
+    );
+}

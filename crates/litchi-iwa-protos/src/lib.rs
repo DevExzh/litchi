@@ -1119,18 +1119,16 @@ mod buffa_pages_hidden_state_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the selected Pages media
-/// discriminator. The complete MovieArchive graph and unknown source fields
-/// remain caller-owned and outside generated storage.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_pages_media_generated {
+pub mod buffa_pages_media_generated {
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa generated projection is private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -1183,22 +1181,20 @@ pub mod buffa_drawable_container_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the Pages movie caption metadata
-/// edge. The strict codec validates selected fields before forcing this view;
-/// caller-owned source bytes remain the preservation representation.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_pages_movie_caption_generated {
+pub mod buffa_pages_movie_caption_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa generated projection is private implementation detail."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
 
     include!(concat!(
@@ -1367,16 +1363,6 @@ pub mod table_info_codec;
 /// authority.
 #[doc(hidden)]
 pub mod pages_hidden_state_codec;
-
-/// Internal strict Pages media discriminator projection. Generated types
-/// remain private and caller-owned raw bytes remain authoritative.
-#[doc(hidden)]
-pub mod pages_media_codec;
-
-/// Internal strict Pages movie-caption metadata projection. Generated types
-/// remain private and caller-owned raw bytes remain authoritative.
-#[doc(hidden)]
-pub mod pages_movie_caption_codec;
 
 /// Internal strict Numbers names projection. Generated types remain private
 /// and all decoded names borrow caller-owned source bytes.

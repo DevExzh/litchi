@@ -21,6 +21,7 @@
 | `pages_body_footnote_codec` | Read and rewrite footnotes in the document body. |
 | `pages_footnote_codec` | Read and rewrite stored Pages footnote markers. |
 | `pages_footnote_graph_codec` | Check links between Pages footnotes and their text. |
+| `pages_movie_caption_codec` | Resolve inherited Pages caption settings. |
 
 ```sh
 cargo +nightly fuzz run <target>

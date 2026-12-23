@@ -1,16 +1,16 @@
-//! Strict private Buffa projection for Pages movie caption metadata.
+//! Strict hidden Buffa projection for Pages movie caption metadata.
 //!
 //! The selected path is the bounded `TSA.CaptionInfoArchive` inheritance
 //! chain used by Pages movie title/caption validation. A handwritten wire pass
 //! owns framing, singularity, canonical scalar, and resource checks before a
-//! private Buffa lazy view is forced. Unknown source fields remain opaque and
+//! hidden Buffa lazy view is forced. Unknown source fields remain opaque and
 //! caller-owned, so this module never materializes or rewrites them.
 
 use std::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_pages_movie_caption_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_pages_movie_caption_generated::LitchiIwaProjection as projection;
 
 const CAPTION_INFO_SUPER_FIELD: u32 = 1;
 const CAPTION_INFO_PLACEMENT_FIELD: u32 = 2;
@@ -165,7 +165,7 @@ impl CaptionInfoSnapshot {
     }
 }
 
-/// Failure from strict Pages movie-caption preflight or the private Buffa
+/// Failure from strict Pages movie-caption preflight or the hidden Buffa
 /// projection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeError {
@@ -470,7 +470,7 @@ fn decode_caption_info_with_budget(
 /// Rewrite selected caption-info reference identifiers without generated
 /// archive decode/encode.
 ///
-/// Strict preflight and the private lazy projection validate the complete
+/// Strict preflight and the hidden lazy projection validate the complete
 /// source before any candidate bytes are allocated. The rewrite then copies
 /// every unselected field span exactly, changing only canonical identifier
 /// varints and the enclosing length prefixes required by those changes. A

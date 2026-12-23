@@ -22,6 +22,9 @@ pub mod footnote_marker;
 pub mod header_footer;
 
 #[doc(hidden)]
+pub mod media;
+
+#[doc(hidden)]
 pub mod page_layout;
 
 #[doc(hidden)]

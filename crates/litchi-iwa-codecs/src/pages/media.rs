@@ -1,17 +1,17 @@
-//! Strict private Buffa projection for one Pages media discriminator.
+//! Strict hidden Buffa projection for one Pages media discriminator.
 //!
 //! Pages movies and audio clips share `TSD.MovieArchive`. The graph reader
 //! needs only the `audioOnly` and `is_live_video` discriminators while discovering body
 //! attachments; the complete archive remains caller-owned and is decoded by
 //! the existing graph validation path. A handwritten wire pass owns framing,
-//! canonical scalar validation, and resource accounting before a private
+//! canonical scalar validation, and resource accounting before a hidden
 //! Buffa lazy view is forced. Unknown source fields are never materialized or rewritten here.
 
 use std::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_pages_media_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_pages_media_generated::LitchiIwaProjection as projection;
 
 const AUDIO_ONLY_FIELD: u32 = 9;
 const IS_LIVE_VIDEO_FIELD: u32 = 30;
@@ -576,7 +576,7 @@ mod tests {
     use buffa::Message as _;
 
     use super::*;
-    use crate::tsd;
+    use litchi_iwa_protos::tsd;
 
     fn options(source: &[u8]) -> DecodeOptions {
         DecodeOptions::for_source(source)

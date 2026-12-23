@@ -16,6 +16,7 @@ fuzz/fuzz_targets/pages_drawable_order_codec.rs fuzz
 fuzz/fuzz_targets/pages_footnote_codec.rs fuzz
 fuzz/fuzz_targets/pages_footnote_graph_codec.rs fuzz
 fuzz/fuzz_targets/pages_header_footer_codec.rs fuzz
+fuzz/fuzz_targets/pages_movie_caption_codec.rs fuzz
 fuzz/fuzz_targets/pages_section_codec.rs fuzz
 src/chart/arrangement.rs wire
 src/chart/arrangement/read.rs lazy buffa_chart_arrangement_generated
@@ -85,6 +86,7 @@ src/drawable/image_adjustments/rewrite.rs raw
 src/drawable/image_adjustments/scan.rs raw
 src/drawable/image_adjustments/tests.rs test
 src/drawable/mod.rs structural
+src/drawable/movie_caption.rs lazy buffa_pages_movie_caption_generated
 src/drawable/movie_playback.rs lazy buffa_movie_playback_generated
 src/drawable/movie_playback/rewrite.rs raw
 src/drawable/movie_playback/scan.rs raw
@@ -183,6 +185,7 @@ src/pages/footnote.rs lazy buffa_pages_footnote_generated
 src/pages/footnote_graph.rs raw
 src/pages/footnote_marker.rs lazy buffa_pages_footnote_marker_generated
 src/pages/header_footer.rs lazy buffa_pages_drawable_order_generated
+src/pages/media.rs lazy buffa_pages_media_generated
 src/pages/mod.rs structural
 src/pages/page_layout.rs lazy buffa_pages_body_generated
 src/pages/section.rs lazy buffa_pages_section_generated

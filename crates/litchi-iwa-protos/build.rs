@@ -67,8 +67,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/package_metadata_media_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_formula_codec.rs");
     println!("cargo:rerun-if-changed=src/table_merge_formula_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_media_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_movie_caption_codec.rs");
     println!("cargo:rerun-if-changed=src/pages_hidden_state_codec.rs");
     println!("cargo:rerun-if-changed=src/production_codec_guard.rs");
     println!("cargo:rerun-if-changed=src/table_info_codec.rs");
@@ -2446,16 +2444,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "src/pages_hidden_state_codec.rs",
             "crate::buffa_pages_hidden_state_generated::",
             "mod buffa_pages_hidden_state_generated {",
-        ),
-        (
-            "src/pages_media_codec.rs",
-            "crate::buffa_pages_media_generated::",
-            "mod buffa_pages_media_generated {",
-        ),
-        (
-            "src/pages_movie_caption_codec.rs",
-            "crate::buffa_pages_movie_caption_generated::",
-            "mod buffa_pages_movie_caption_generated {",
         ),
     ];
     // Not every focused codec needs a generated view.  Keep those raw-only
@@ -7576,18 +7564,6 @@ fn enforce_pages_media_projection_provenance(
     const MOVIE_AUDIO_ONLY: &str = "optional bool audioOnly = 9;";
     const MOVIE_IS_LIVE_VIDEO: &str = "optional bool is_live_video = 30 [default = false];";
     const PROJECTION_SCHEMA: &str = "syntax = \"proto2\";\npackage LitchiIwaProjection;\nmessage MovieAudioFlagArchive {\noptional bool audio_only = 9;\noptional bool is_live_video = 30;\n}";
-    const CODEC_MARKERS: [&str; 10] = [
-        "const AUDIO_ONLY_FIELD: u32 = 9;",
-        "const IS_LIVE_VIDEO_FIELD: u32 = 30;",
-        "const MAX_RECURSION_LIMIT: u32 = 64;",
-        "pub struct MovieAudioFlagSnapshot",
-        "pub type MovieMediaFlagSnapshot = MovieAudioFlagSnapshot;",
-        "pub fn decode_movie_media_flags(",
-        "pub fn decode_movie_audio_only(",
-        "decode_lazy_view",
-        "crate::buffa_pages_media_generated::",
-        "Unknown source fields are never materialized or",
-    ];
 
     let tsd = fs::read_to_string(proto_directory.join("TSDArchives.proto"))?;
     let projection =
@@ -7598,19 +7574,11 @@ fn enforce_pages_media_projection_provenance(
         .filter(|line| !line.is_empty() && !line.starts_with("//"))
         .collect::<Vec<_>>()
         .join("\n");
-    let codec = fs::read_to_string("src/pages_media_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     if tsd.matches(MOVIE_AUDIO_ONLY).count() != 1
         || tsd.matches(MOVIE_IS_LIVE_VIDEO).count() != 1
         || projection_schema != PROJECTION_SCHEMA
         || projection.len() > 1024
         || projection.contains("repeated ")
-        || !CODEC_MARKERS
-            .iter()
-            .all(|marker| production_codec.matches(marker).count() == 1)
-        || FORBIDDEN_MESSAGE_MARKERS
-            .iter()
-            .any(|fragment| production_codec.contains(fragment))
     {
         return Err("Pages media projection/codec drifted from TSD.MovieArchive audioOnly/is_live_video flags, exceeded its source budget, introduced repeated storage, or added production Prost/encoding".into());
     }
@@ -8237,21 +8205,6 @@ fn enforce_pages_movie_caption_projection_provenance(
     const PROJECTION_SHAPE: &str = "message ShapeArchive {\n  required .LitchiIwaProjection.DrawableArchive super = 1;\n  optional .LitchiIwaProjection.Reference style = 2;\n}";
     const PROJECTION_SHAPE_INFO: &str = "message ShapeInfoArchive {\n  required .LitchiIwaProjection.ShapeArchive super = 1;\n  optional .LitchiIwaProjection.Reference deprecated_storage = 2;\n  optional .LitchiIwaProjection.Reference owned_storage = 4;\n  optional bool is_text_box = 6;\n}";
     const PROJECTION_CAPTION_INFO: &str = "message CaptionInfoArchive {\n  required .LitchiIwaProjection.ShapeInfoArchive super = 1;\n  optional .LitchiIwaProjection.Reference placement = 2;\n  optional int32 child_info_kind = 3;\n}";
-    const CODEC_MARKERS: [&str; 13] = [
-        "const CAPTION_INFO_SUPER_FIELD: u32 = 1;",
-        "const CAPTION_INFO_PLACEMENT_FIELD: u32 = 2;",
-        "const CAPTION_INFO_KIND_FIELD: u32 = 3;",
-        "const SHAPE_INFO_SUPER_FIELD: u32 = 1;",
-        "const SHAPE_INFO_DEPRECATED_STORAGE_FIELD: u32 = 2;",
-        "const SHAPE_INFO_OWNED_STORAGE_FIELD: u32 = 4;",
-        "const SHAPE_INFO_IS_TEXT_BOX_FIELD: u32 = 6;",
-        "const SHAPE_SUPER_FIELD: u32 = 1;",
-        "const SHAPE_STYLE_FIELD: u32 = 2;",
-        "const DRAWABLE_PARENT_FIELD: u32 = 2;",
-        "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
-        "const MAX_RECURSION_LIMIT: u32 = 64;",
-        "pub fn decode_caption_info(",
-    ];
 
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
     let tsd = fs::read_to_string(proto_directory.join("TSDArchives.proto"))?;
@@ -8271,8 +8224,6 @@ fn enforce_pages_movie_caption_projection_provenance(
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    let codec = fs::read_to_string("src/pages_movie_caption_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     if tsp.matches(TSP_REFERENCE).count() != 1
         || tsd.matches("message DrawableArchive {").count() != 1
         || !DRAWABLE_FIELDS
@@ -8297,14 +8248,6 @@ fn enforce_pages_movie_caption_projection_provenance(
         || projection.len() > 4 * 1024
         || projection.contains("repeated ")
         || projection_digest != "c1c8f7131f4362794811e0ce396769a37c61175d10befb63886b4a76109c6e7c"
-        || !CODEC_MARKERS
-            .iter()
-            .all(|marker| production_codec.matches(marker).count() == 1)
-        || production_codec.contains("prost::")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err("Pages movie-caption projection/codec drifted from TSA/TSWP/TSD/TSP fields, exceeded its source budget, introduced repeated storage, Prost, or generated production encoding".into());
     }

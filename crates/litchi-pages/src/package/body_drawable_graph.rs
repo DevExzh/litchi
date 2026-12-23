@@ -15,10 +15,10 @@ use std::sync::Arc;
 
 use litchi_iwa_archive::package::{Entry, EntryEdit};
 use litchi_iwa_codecs::pages::body as pages_body_codec;
+use litchi_iwa_codecs::pages::media as pages_media_codec;
 use litchi_iwa_common::wire::{WireFieldView, WireView};
 use litchi_iwa_common::{WireLimits, decode_varint_from_bytes, varint::encoded_len};
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
-use litchi_iwa_protos::pages_media_codec;
 
 use super::Package;
 use crate::selector::DrawableSelector;

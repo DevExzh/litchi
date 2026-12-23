@@ -4,7 +4,7 @@ use std::hint::black_box;
 use std::sync::OnceLock;
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::pages_movie_caption_codec::{
+use litchi_iwa_codecs::drawable::movie_caption::{
     CaptionInfoWrite, DecodeError, DecodeOptions, decode_caption_info, rewrite_caption_info,
     rewrite_caption_info_with_report,
 };
@@ -151,7 +151,7 @@ fn replacement_identifier(data: &[u8], original: u64) -> u64 {
 fn exercise_rewrite(
     source: &[u8],
     remap: &[(u64, u64)],
-    snapshot: litchi_iwa_protos::pages_movie_caption_codec::CaptionInfoSnapshot,
+    snapshot: litchi_iwa_codecs::drawable::movie_caption::CaptionInfoSnapshot,
     decode_options: DecodeOptions,
     expected_change: bool,
 ) -> bool {
