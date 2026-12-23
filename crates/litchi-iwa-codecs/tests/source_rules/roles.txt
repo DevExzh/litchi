@@ -121,7 +121,14 @@ src/keynote/slide_number.rs lazy buffa_keynote_slide_number_generated
 src/keynote/slide_transition.rs lazy buffa_keynote_slide_transition_generated
 src/keynote/soundtrack_settings.rs lazy buffa_keynote_soundtrack_settings_generated
 src/keynote/speaker_notes.rs lazy buffa_keynote_speaker_notes_generated
-src/keynote/theme.rs lazy buffa_keynote_theme_generated
+src/keynote/theme.rs wire
+src/keynote/theme/builder.rs raw
+src/keynote/theme/limits.rs raw
+src/keynote/theme/plan.rs raw
+src/keynote/theme/read.rs lazy buffa_keynote_theme_generated
+src/keynote/theme/rewrite.rs raw
+src/keynote/theme/tests.rs test
+src/keynote/theme/wire.rs raw
 src/lib.rs structural
 src/text/annotation_author.rs wire
 src/text/annotation_author/encode.rs bounded buffa_annotation_author_generated
