@@ -3,9 +3,9 @@
 
 use super::{ParseError, Parser};
 
-// The grouping pass consumes a larger frame than the text parser on a
-// default Rust worker stack. Count nodes along a path, not across arguments.
-const MAX_HEIGHT: usize = 512;
+// Unoptimized grouping and printing need larger frames on the default
+// worker stack. Count nodes along each path independently of argument count.
+const MAX_HEIGHT: usize = if cfg!(debug_assertions) { 512 } else { 4096 };
 
 impl Parser {
     pub(super) fn extend_tree(&mut self, other: usize) -> Result<(), ParseError> {
