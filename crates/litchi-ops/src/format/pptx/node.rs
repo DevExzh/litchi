@@ -893,6 +893,15 @@ impl<'f> Node<'f> {
         }
     }
 
+    /// Borrow the text body already read while projecting this shape's format.
+    pub(crate) fn cached_shape_paragraphs(&self) -> Option<&[Paragraph]> {
+        let Item::Tree(tree) = &self.item else {
+            return None;
+        };
+        let body = tree.body.get()?.as_ref().ok()?.as_ref()?;
+        Some(&body.paragraphs)
+    }
+
     /// The leaf paragraph of a paragraph node, or the paragraph a run or line
     /// break sits in.
     #[must_use]

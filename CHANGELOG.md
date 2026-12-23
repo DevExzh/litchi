@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- PPTX users can edit slide, layout and master backgrounds, set slide advance timing and apply table borders across merged cells.
+- DOCX users can add and edit DrawingML shapes and text boxes directly in body paragraphs. Drawings Word wraps in alternate content, VML shapes, groups and drawings in tables, headers, hyperlinks or tracked insertions cannot yet be edited. Only shapes with a text box story now count toward `/body/textbox[N]`, so saved paths may shift.
 - Edit chart plot options in DOCX, PPTX, XLSX and XLSB, and position XLSX charts with cell ranges.
 - RTF edits can add fonts and colors, apply run effects and fills, and set paragraph spacing, hanging indents, outline levels and widow control. Dumps now replay fonts, colors and highlights. Paragraphs under a document-wide `\widowctrl` now report widow control, and DOCX and ODT exports keep it.
 - RTF users can format existing tables, rows and cells, including column widths, borders, Word-compatible cell padding and exact or minimum row heights.
@@ -39,6 +39,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOC users can format tables, rows and cells when row properties are stored inline, as in Word 97, LibreOffice and litchi files. Edits are unavailable when the Data stream holds a second copy, as Word 2000 and later usually write.
 - DOCX users can add section breaks that preserve the current layout and edit borders, page and line numbering, footnotes and endnotes per section.
 - DOCX users can set and clear custom tab stops and paragraph-mark formatting, change text direction, and adjust line breaking and spacing.
+- PPTX users can set the outline level, left and right margins, first-line or hanging indent, line spacing, tab stops, list style and default language of new and existing paragraphs. Dump warns once per slide when replay would lose individual paragraph formatting.
 - PPTX users can edit shape and outline opacity and linear gradients, pattern fills, inner and outer shadows, glow, soft edges and reflections.
 - PPTX users can size and style new tables, merge cells, and edit wrapping and diagonal borders. New connectors can snap to facing sites on two drawings. Retargeting an existing connector keeps its position.
 - PPTX users can name shapes on creation, set or reset preset adjustments, style new connectors, and read endpoint IDs and site indexes.
@@ -792,6 +793,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOCX picture crops outside 0 to 100 percent, as Word stores them, can be set back from the value a read reports. Adding a picture with both an alignment and an offset on the same axis is refused, and a picture whose layout cannot be edited is reported as unsupported, not as an invalid value.
 - RTF hyperlinks, `INCLUDEPICTURE` and other fields no longer show hexadecimal picture data as their text, including in DOCX and ODT conversions.
 - DOCX Markdown export reads self-closing `w:hyperlink` elements. With `--keep-empty`, it retains hyperlinks without runs in table cells.
 - WMF text rendering accounts for internal leading in positive font heights.

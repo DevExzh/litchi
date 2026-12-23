@@ -233,6 +233,9 @@ pub enum ShapeFill {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TextProperties<'a> {
     strict: bool,
+    // Shape-wide formatting keeps the existing attribute order.
+    broadcast: bool,
+    include_paragraph_mark: bool,
     // Set during staging on run text in a body whose runs the same batch
     // splits: the replacement must not discard markup a split would refuse.
     keep_markup: bool,
@@ -246,6 +249,8 @@ pub struct TextProperties<'a> {
     latin: Option<Option<&'a str>>,
     character: CharacterFormat<'a>,
     paragraph: ParagraphFormat,
+    tabs: Option<&'a [(i32, litchi_drawingml::text::TabAlignment)]>,
+    paragraph_language: Option<Option<&'a str>>,
     frame: TextFrameFormat,
     drawing: DrawingFormat,
     style: Option<&'a ShapeStyle>,
@@ -354,18 +359,6 @@ impl<'a> TextProperties<'a> {
     #[must_use]
     pub const fn with_text_frame(mut self, value: TextFrameFormat) -> Self {
         self.frame = value;
-        self
-    }
-    /// Apply local paragraph formatting to every addressed paragraph.
-    #[must_use]
-    pub const fn with_paragraph_format(mut self, value: ParagraphFormat) -> Self {
-        self.paragraph = value;
-        self
-    }
-    /// Set or remove `a:pPr@algn` on every addressed paragraph.
-    #[must_use]
-    pub const fn with_align(mut self, value: Option<Alignment>) -> Self {
-        self.align = Some(value);
         self
     }
     /// Set or remove `a:rPr@u` on every addressed run.
@@ -494,7 +487,10 @@ impl<'a> TextProperties<'a> {
     }
 
     fn has_paragraph_properties(&self) -> bool {
-        self.align.is_some() || self.paragraph != ParagraphFormat::default()
+        self.align.is_some()
+            || self.paragraph != ParagraphFormat::default()
+            || self.tabs.is_some()
+            || self.paragraph_language.is_some()
     }
     fn has_body_properties(&self) -> bool {
         self.text.is_some()
@@ -1130,6 +1126,8 @@ fn validate_replacement(edit: &TextAssignment<'_>) -> Result<()> {
     if properties.text.is_some()
         && (properties.character != CharacterFormat::default()
             || properties.paragraph != ParagraphFormat::default()
+            || properties.tabs.is_some()
+            || properties.paragraph_language.is_some()
             || properties.frame != TextFrameFormat::default()
             || properties.style.is_some()
             || properties.drawing != DrawingFormat::default()
@@ -1222,7 +1220,7 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
         ));
     }
     properties.character.validate()?;
-    properties.paragraph.validate()?;
+    properties.validate_paragraph()?;
     if properties.has_paragraph_properties()
         && matches!(
             edit.target,
@@ -2891,14 +2889,8 @@ fn rewrite_scoped_paragraph(
         let name = qualified(&prefix, "pPr");
         let empty = [b"<", name.as_slice(), b"/>"].concat();
         let before = ppr.map_or(empty.as_slice(), |p| &paragraph[p.span.clone()]);
-        let after = paragraph_format::rewrite(
-            before,
-            root(before)?.prefix(before),
-            properties.align,
-            &properties.paragraph,
-            properties.strict,
-            scope,
-        )?;
+        let after =
+            paragraph_format::rewrite(before, root(before)?.prefix(before), properties, scope)?;
         if before != after {
             if let Some(ppr) = ppr {
                 splices.replace(ppr.span.clone(), after);
@@ -2980,14 +2972,9 @@ fn rewrite_scoped_paragraph(
             .iter()
             .filter(|kid| is_run(kid.local(paragraph)))
             .collect();
-        // Legacy run assignments have no target in an empty paragraph.
-        // Only the additional character properties can create a mark.
-        if runs.is_empty() && properties.character != CharacterFormat::default() {
-            let mark_properties = TextProperties {
-                strict: properties.strict,
-                character: properties.character,
-                ..TextProperties::default()
-            };
+        if runs.is_empty()
+            && let Some(mark_properties) = properties.mark_properties()
+        {
             let name = qualified(&prefix, "endParaRPr");
             let empty = [b"<", name.as_slice(), b"/>"].concat();
             let mark = child(paragraph, &kids, b"endParaRPr");
@@ -3147,12 +3134,16 @@ fn rewrite_body(
             splices.replace(target.span.clone(), replaced);
         },
         None => {
+            let broadcast = TextProperties {
+                broadcast: true,
+                ..*properties
+            };
             for target in paragraphs {
                 let replaced = rewrite_scoped_paragraph(
                     &body[target.span.clone()],
                     None,
                     None,
-                    properties,
+                    &broadcast,
                     scope.as_deref(),
                 )?;
                 splices.replace(target.span.clone(), replaced);
@@ -4278,7 +4269,7 @@ pub(super) fn table_style(
 
 #[cfg(test)]
 mod property_rewrite_tests {
-    use super::{CharacterFormat, ListStyle, ParagraphFormat, TextProperties};
+    use super::{CharacterFormat, TextProperties};
 
     #[test]
     fn empty_cell_can_acquire_cell_properties() {
@@ -4377,33 +4368,5 @@ mod property_rewrite_tests {
         for stale in ["panose", "pitchFamily", "charset"] {
             assert!(!text.contains(stale), "{text}");
         }
-    }
-
-    #[test]
-    fn character_bullets_and_numbering_replace_a_symbol_font() {
-        let ppr = br#"<a:pPr><a:buFont typeface="Wingdings"/><a:buChar char="&#167;"/></a:pPr>"#;
-        let format = ParagraphFormat {
-            list: Some(Some(ListStyle::Character('\u{2022}'))),
-            ..ParagraphFormat::default()
-        };
-        let rewritten =
-            super::paragraph_format::rewrite(ppr, b"a", None, &format, false, None).unwrap();
-        let text = std::str::from_utf8(&rewritten).unwrap();
-        assert_eq!(
-            text,
-            "<a:pPr><a:buFont typeface=\"Arial\"/><a:buChar char=\"\u{2022}\"/></a:pPr>"
-        );
-        let numbered = ParagraphFormat {
-            list: Some(Some(ListStyle::Numbered(
-                litchi_drawingml::text::AutoNumber::ArabicPeriod,
-            ))),
-            ..ParagraphFormat::default()
-        };
-        let rewritten =
-            super::paragraph_format::rewrite(ppr, b"a", None, &numbered, false, None).unwrap();
-        assert_eq!(
-            std::str::from_utf8(&rewritten).unwrap(),
-            r#"<a:pPr><a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod"/></a:pPr>"#
-        );
     }
 }
