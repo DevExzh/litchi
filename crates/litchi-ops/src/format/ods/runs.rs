@@ -188,11 +188,11 @@ fn admit(props: &Props<'_>, current: Option<&Run>) -> Result<Change> {
         let (i, entry) = RUN_WRITE_TABLE
             .resolve(name.as_str())
             .map_err(|e| e.with_property_wire(name.as_str()))?;
+        let conflict = std::mem::replace(&mut seen[i], true)
+            || (seen[K::Superscript as usize] && seen[K::Subscript as usize]);
         entry
             .prepare(operation, input, |key, scalar| {
-                if std::mem::replace(&mut seen[i], true)
-                    || (seen[K::Superscript as usize] && seen[K::Subscript as usize])
-                {
+                if conflict {
                     return Err(Error::new(
                         Code::UnsupportedProperty,
                         "conflicting ODS run keys",
@@ -210,6 +210,7 @@ fn admit(props: &Props<'_>, current: Option<&Run>) -> Result<Change> {
     Ok(change)
 }
 
+#[cold]
 fn assign(change: &mut Change, key: K, scalar: Option<Scalar<'_>>) -> Result<()> {
     let flag = |yes: &str, no: &str| match scalar {
         Some(Scalar::Bool(b)) => Some(if b { yes } else { no }.to_owned()),
@@ -383,6 +384,7 @@ fn refusal(error: Error, props: &Props<'_>) -> Error {
     error
 }
 
+#[cold]
 pub(super) fn set(
     file: &Ods,
     sheet: u32,

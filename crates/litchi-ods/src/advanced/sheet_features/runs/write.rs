@@ -97,7 +97,7 @@ pub(crate) fn edit(
             let span = &spans[i];
             let tag = span_tag(xml, &spans, &styles, Some(span), change, &mut edits)?;
             edits.push((span.start..span.tag_end, tag.into_bytes()));
-            return Ok((splice_sheet(source, edits, limit)?, index));
+            return publish(source, edits, limit, index);
         }
         let markup = inline(xml, &spans, &styles, target, change, &mut edits)?;
         (index, markup, target.map(|r| r.range.clone()))
@@ -131,7 +131,7 @@ pub(crate) fn edit(
                 if start < s.close_start && xml[start..s.close_start].trim_ascii().is_empty() {
                     edits.push((start..s.close_start, Vec::new()));
                 }
-                return Ok((splice_sheet(source, edits, limit)?, index));
+                return publish(source, edits, limit, index);
             }
             (tag, cleared_body(xml, &spans, c.span))
         } else {
@@ -165,7 +165,7 @@ pub(crate) fn edit(
                     edits.push((s.start..s.tag_end, tag.into_bytes()));
                 }
                 edits.push((range, replacement.into_bytes()));
-                return Ok((splice_sheet(source, edits, limit)?, index));
+                return publish(source, edits, limit, index);
             }
             replace_child(xml, s, tag, range, &replacement)?
         };
@@ -241,6 +241,16 @@ pub(crate) fn edit(
         }
         edits.push(drawing::insert(xml, sheet, at, markup)?);
     }
+    publish(source, edits, limit, index)
+}
+
+#[inline(never)]
+fn publish(
+    source: &[u8],
+    edits: Vec<Splice>,
+    limit: usize,
+    index: usize,
+) -> Result<(Vec<u8>, usize)> {
     Ok((splice_sheet(source, edits, limit)?, index))
 }
 
@@ -354,9 +364,10 @@ fn split_markup(markup: String) -> Result<Vec<u8>> {
         usize::try_from(n).map_err(|_| super::invalid_error("ODS XML position overflows usize"))
     };
     let mut depth = 0;
-    let mut in_cell = false;
-    let mut paragraph = None;
-    let mut annotation = None;
+    // Each fragment starts with a row or a cell. Only those two elements
+    // and a direct annotation can introduce structural indentation.
+    let mut structural = 1;
+    let mut paragraph = 0;
     let mut copied = 0;
     let mut out = Vec::new();
     loop {
@@ -366,45 +377,44 @@ fn split_markup(markup: String) -> Result<Vec<u8>> {
             .map_err(|_| super::invalid_error("invalid ODS split markup"))?
         {
             Event::Start(tag) => {
-                if depth == 1 {
-                    in_cell = matches!(
-                        tag.local_name().as_ref(),
-                        b"table-cell" | b"covered-table-cell"
-                    );
-                }
                 depth += 1;
                 if tag.name().as_ref() == b"text:p" {
-                    paragraph = Some(depth);
-                } else if tag.name().as_ref() == b"office:annotation" {
-                    annotation = Some(depth);
+                    paragraph = depth;
+                } else if depth == structural + 1
+                    && (tag.name().as_ref() == b"office:annotation"
+                        || (depth == 2
+                            && matches!(
+                                tag.local_name().as_ref(),
+                                b"table-cell" | b"covered-table-cell"
+                            )))
+                {
+                    structural = depth;
                 }
             },
             Event::End(_) => {
-                if paragraph == Some(depth) {
-                    paragraph = None;
-                }
-                if annotation == Some(depth) {
-                    annotation = None;
+                if depth == paragraph {
+                    paragraph = 0;
                 }
                 depth -= 1;
-            },
-            Event::Text(t) if t.iter().all(u8::is_ascii_whitespace) => {
-                if depth != 1
-                    && !(depth == 2 && in_cell)
-                    && paragraph.is_none()
-                    && annotation != Some(depth)
-                {
-                    continue;
+                if structural > 1 && depth < structural {
+                    structural = depth;
                 }
+            },
+            Event::Text(t)
+                if (depth == structural || paragraph != 0)
+                    && t.iter().all(u8::is_ascii_whitespace) =>
+            {
                 out.extend_from_slice(&markup.as_bytes()[copied..at]);
-                if paragraph.is_some() {
-                    // Normalize XML line endings before making them explicit.
-                    let text = t
-                        .xml_content(quick_xml::XmlVersion::Explicit1_0)
-                        .map_err(|_| super::invalid_error("invalid ODS split markup"))?;
-                    for byte in text.bytes() {
+                if paragraph != 0 {
+                    // XML normalizes both CRLF and a single CR to one LF.
+                    let mut bytes = t.iter().copied().peekable();
+                    while let Some(byte) = bytes.next() {
                         out.extend_from_slice(match byte {
                             b'\t' => b"&#9;".as_slice(),
+                            b'\r' => {
+                                bytes.next_if_eq(&b'\n');
+                                b"&#10;"
+                            },
                             b'\n' => b"&#10;",
                             _ => b"&#32;",
                         });
