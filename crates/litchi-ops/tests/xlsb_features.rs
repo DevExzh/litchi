@@ -2181,6 +2181,12 @@ fn cells_ranges_and_columns_validate_new_number_formats() {
                 .set(path, props! {Key::wire("numberformat") => code})
                 .unwrap_err();
             assert_eq!(error.code(), Code::InvalidValue, "{path} {code}: {error:?}");
+            if code == "[Bad" {
+                assert!(
+                    error.message().contains("unclosed number format bracket"),
+                    "{path}: {error}"
+                );
+            }
         }
     }
     let code = r#"[Red]0.00;0";[";0;@"#;
