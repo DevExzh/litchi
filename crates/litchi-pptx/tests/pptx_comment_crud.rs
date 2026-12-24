@@ -268,3 +268,84 @@ fn modern_author_comment_and_reply_crud_is_graph_checked() {
     let committed = edit.commit().unwrap();
     assert!(committed.diagnostics().changed());
 }
+
+#[test]
+fn detached_legacy_comments_stay_opaque_when_the_package_refers_to_them() {
+    let bytes = include_bytes!("../../../test-data/poi/test-data/slideshow/45545_Comment.pptx");
+    for target in ["ppt/comments/comment1.xml", "PPT/comments/COMMENT1.xml"] {
+        let mut opc = litchi_opc::OpcPackage::from_bytes(bytes, Default::default()).unwrap();
+        opc.relate_to(target, "urn:keep");
+        let name = PackURI::new("/ppt/comments/comment1.xml").unwrap();
+        let saved = opc.get_part(&name).unwrap().blob().to_vec();
+        let package =
+            Package::from_bytes(&litchi_opc::PackageWriter::to_bytes(&opc).unwrap()).unwrap();
+        let mut edit = package.edit_comments().unwrap();
+        let graph = edit.comments().unwrap().unwrap();
+        for (index, list) in graph.slides.iter().enumerate() {
+            let c = &list.comments[0];
+            assert!(
+                edit.remove(index, c.author_id, c.index, LegacyConformance::Transitional)
+                    .unwrap()
+            );
+        }
+        let removed = edit.commit().unwrap().into_package();
+        let reopened = Package::from_bytes(&removed.to_bytes().unwrap()).unwrap();
+        let mut edit = reopened.edit_comments().unwrap();
+        assert!(edit.comments().unwrap().unwrap().slides.is_empty());
+        let author = &graph.authors[0];
+        edit.add(
+            0usize,
+            legacy_comment(author.id, author.last_index + 1, "again"),
+            LegacyConformance::Transitional,
+        )
+        .unwrap();
+        let added = edit.commit().unwrap().into_package();
+        assert_eq!(added.opc().unwrap().get_part(&name).unwrap().blob(), saved);
+    }
+}
+
+#[test]
+fn detached_modern_comments_and_authors_do_not_block_new_ones() {
+    let package = package();
+    let mut edit = package.edit_modern_comments().unwrap();
+    let authors = edit.add_author(modern_author(AUTHOR_A, "Ada")).unwrap();
+    let comments = edit
+        .add(0usize, modern_comment(COMMENT_A, AUTHOR_A, "first"))
+        .unwrap();
+    let original = edit.commit().unwrap().into_package();
+    let names = [authors.part_name, comments.part_name].map(|s| PackURI::new(s).unwrap());
+    for alias in [false, true] {
+        let mut raw = original.edit_opc().unwrap();
+        raw.update(|opc| {
+            for name in &names {
+                let mut target = name.relative_ref("/");
+                if alias {
+                    target.make_ascii_uppercase();
+                }
+                opc.relate_to(&target, "urn:keep");
+            }
+            Ok(())
+        })
+        .unwrap();
+        let source = raw.commit().unwrap().into_package();
+        let mut edit = source.edit_modern_comments().unwrap();
+        assert!(edit.remove(0usize, COMMENT_A).unwrap());
+        assert!(edit.remove_author(AUTHOR_A).unwrap());
+        let removed = edit.commit().unwrap().into_package();
+        let reopened = Package::from_bytes(&removed.to_bytes().unwrap()).unwrap();
+        let mut edit = reopened.edit_modern_comments().unwrap();
+        assert!(edit.comments().unwrap().is_empty());
+        assert!(edit.authors().unwrap().is_none());
+        edit.add_author(modern_author(AUTHOR_B, "Grace")).unwrap();
+        edit.add(0usize, modern_comment(COMMENT_B, AUTHOR_B, "again"))
+            .unwrap();
+        assert_eq!(edit.graph().unwrap().comments.len(), 1);
+        let added = edit.commit().unwrap().into_package();
+        for name in &names {
+            assert_eq!(
+                added.opc().unwrap().get_part(name).unwrap().blob(),
+                original.opc().unwrap().get_part(name).unwrap().blob()
+            );
+        }
+    }
+}

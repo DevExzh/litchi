@@ -107,6 +107,10 @@ mod comments {
         for part in package.iter_parts() {
             if part.content_type() == MODERN_COMMENT_CONTENT_TYPE
                 && !targets.contains(part.partname().as_str())
+                && !package
+                    .inbound(part.partname())
+                    .excluding(litchi_opc::Exclude::Owners(&[part.partname()]))
+                    .any()
             {
                 return Err(invalid(format!(
                     "package contains orphan modern Comment part '{}'",
@@ -984,10 +988,13 @@ mod authors {
             ));
         }
         let Some(relationship) = relationships.first().copied() else {
-            if package
-                .iter_parts()
-                .any(|part| part.content_type() == MODERN_COMMENT_AUTHOR_CONTENT_TYPE)
-            {
+            if package.iter_parts().any(|part| {
+                part.content_type() == MODERN_COMMENT_AUTHOR_CONTENT_TYPE
+                    && !package
+                        .inbound(part.partname())
+                        .excluding(litchi_opc::Exclude::Owners(&[part.partname()]))
+                        .any()
+            }) {
                 return Err(invalid(
                     "package contains an orphan modern Comment Author part",
                 ));
@@ -1009,7 +1016,11 @@ mod authors {
         }
         if package.iter_parts().any(|candidate| {
             candidate.content_type() == MODERN_COMMENT_AUTHOR_CONTENT_TYPE
-                && candidate.partname() != &target
+                && !candidate.partname().is_equivalent_to(&target)
+                && !package
+                    .inbound(candidate.partname())
+                    .excluding(litchi_opc::Exclude::Owners(&[candidate.partname()]))
+                    .any()
         }) {
             return Err(invalid(
                 "package contains an orphan modern Comment Author part",

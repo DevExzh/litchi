@@ -1116,6 +1116,10 @@ fn reject_orphan_parts(
     for part in package.iter_parts() {
         if part.content_type() == AUTHORS_CONTENT_TYPE
             && Some(part.partname().as_str()) != author_target
+            && !package
+                .inbound(part.partname())
+                .excluding(litchi_opc::Exclude::Owners(&[part.partname()]))
+                .any()
         {
             return Err(invalid(format!(
                 "orphan comment-author part '{}'",
@@ -1124,6 +1128,10 @@ fn reject_orphan_parts(
         }
         if part.content_type() == COMMENTS_CONTENT_TYPE
             && !comment_targets.contains(part.partname().as_str())
+            && !package
+                .inbound(part.partname())
+                .excluding(litchi_opc::Exclude::Owners(&[part.partname()]))
+                .any()
         {
             return Err(invalid(format!(
                 "orphan comments part '{}'",
