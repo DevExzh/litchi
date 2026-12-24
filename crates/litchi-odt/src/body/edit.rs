@@ -2044,7 +2044,6 @@ struct Splice {
 pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<u8>>> {
     let body = document.body()?;
     let content = body.content();
-    let prefixes = body.prefixes();
     let mut edits = edits;
     let mut splices = std::mem::take(&mut edits.ruby_edits);
     let ruby_changed = !splices.is_empty();
@@ -2111,31 +2110,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     }
     if !edits.styles.definitions.is_empty() {
         let definitions = edits.styles.definitions.concat();
-        let o = prefixes.prefix(Ns::Office);
-        let splice = match body.tree().automatic_insert {
-            AutomaticInsert::Before(offset) => Splice {
-                range: offset as usize..offset as usize,
-                bytes: definitions,
-                start_tag: false,
-            },
-            AutomaticInsert::Expand(start, end) => {
-                let tag = &content[start as usize..end as usize];
-                Splice {
-                    range: start as usize..end as usize,
-                    bytes: format!(
-                        "{}{definitions}{}",
-                        open_form(&normalize_tag(tag)),
-                        end_tag(tag)
-                    ),
-                    start_tag: false,
-                }
-            },
-            AutomaticInsert::Create(offset) => Splice {
-                range: offset as usize..offset as usize,
-                bytes: format!("<{o}:automatic-styles>{definitions}</{o}:automatic-styles>"),
-                start_tag: false,
-            },
-        };
+        let splice = automatic_splice(body, definitions);
         // Both source tags came from the same flat element. Apply the same
         // insertion (or expansion of an empty tag) before indexing the commit.
         if edits.styles.shared
@@ -2263,6 +2238,36 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
         .created_package(base)
         .map_err(metadata_error)?;
     Ok(created.or(rebuilt))
+}
+
+fn automatic_splice(body: Body<'_>, definitions: String) -> Splice {
+    let content = body.content();
+    let prefixes = body.prefixes();
+    let o = prefixes.prefix(Ns::Office);
+    match body.tree().automatic_insert {
+        AutomaticInsert::Before(offset) => Splice {
+            range: offset as usize..offset as usize,
+            bytes: definitions,
+            start_tag: false,
+        },
+        AutomaticInsert::Expand(start, end) => {
+            let tag = &content[start as usize..end as usize];
+            Splice {
+                range: start as usize..end as usize,
+                bytes: format!(
+                    "{}{definitions}{}",
+                    open_form(&normalize_tag(tag)),
+                    end_tag(tag)
+                ),
+                start_tag: false,
+            }
+        },
+        AutomaticInsert::Create(offset) => Splice {
+            range: offset as usize..offset as usize,
+            bytes: format!("<{o}:automatic-styles>{definitions}</{o}:automatic-styles>"),
+            start_tag: false,
+        },
+    }
 }
 
 fn classify(bytes: String, start_tag: bool) -> Result<AuthoredXmlFragment> {
