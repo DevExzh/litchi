@@ -2,7 +2,7 @@
 
 use super::{Key, Rect, Result, Worksheet};
 use crate::{Address, Cell, DateSystem, Error, Value};
-use litchi_core::metadata::{OffsetDateTime, Timestamp, WallTime};
+use litchi_core::metadata::{Timestamp, WallTime};
 
 #[derive(PartialEq, PartialOrd)]
 enum Rank {
@@ -31,7 +31,6 @@ fn text_key(text: &str) -> Box<str> {
 
 fn serial(text: &str, system: DateSystem) -> Result<f64> {
     let clock = WallTime::date(text)
-        .or_else(|| OffsetDateTime::parse(text).map(|d| d.local))
         .or_else(|| Timestamp::parse_exact(text).map(Timestamp::clock))
         .ok_or_else(|| super::refused("invalid ISO date in a sort key"))?;
     let seconds = clock
@@ -116,12 +115,15 @@ impl Order {
                     for slot in out {
                         let take_right = match (left.first(), right.first()) {
                             (Some(&a), Some(&b)) => {
-                                let (a, b) = (&values[index(a)], &values[index(b)]);
-                                if descending && *a != Rank::Blank && *b != Rank::Blank {
-                                    a < b
-                                } else {
-                                    a > b
+                                let (mut a, mut b) = (&values[index(a)], &values[index(b)]);
+                                // Blanks stay last in either direction.
+                                if descending
+                                    && !matches!(a, Rank::Blank)
+                                    && !matches!(b, Rank::Blank)
+                                {
+                                    std::mem::swap(&mut a, &mut b);
                                 }
+                                a > b
                             },
                             _ => left.is_empty(),
                         };
