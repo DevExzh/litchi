@@ -241,17 +241,13 @@ pub(super) fn validate_plain_text(
                 "ODT plaintext stream refuses carriage return; choose an explicit line-ending policy".to_string(),
             )));
         }
-        if !is_xml10_character(character) {
+        if !litchi_core::xml::is_xml_char(character) {
             return Err(PlainTextFailure::Invalid(Error::InvalidFormat(
                 "ODT paragraph contains an XML 1.0-incompatible character".to_string(),
             )));
         }
     }
     Ok(())
-}
-
-const fn is_xml10_character(character: char) -> bool {
-    matches!(character as u32, 0x09 | 0x0A | 0x0D | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
 }
 
 #[cfg(test)]

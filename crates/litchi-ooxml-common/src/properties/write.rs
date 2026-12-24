@@ -7,6 +7,7 @@ use super::{
 use crate::signature::{refuse_signed_change, settle_unsigned_change};
 use crate::{Error, Result};
 use litchi_core::metadata::Metadata;
+use litchi_core::xml::is_xml_char;
 #[cfg(test)]
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 #[cfg(test)]
@@ -378,7 +379,7 @@ fn escaped_xml_bytes(value: &str, property: &str) -> Result<usize> {
     }
     let mut bytes = 0usize;
     for character in value.chars() {
-        if !is_xml_10_char(character) {
+        if !is_xml_char(character) {
             return Err(Error::Invalid(format!(
                 "{property} contains XML 1.0-forbidden character U+{:04X}",
                 u32::from(character)
@@ -597,18 +598,13 @@ fn validate_text(value: &str, property: &str) -> Result<()> {
 }
 
 fn validate_xml_text(value: &str, property: &str) -> Result<()> {
-    if let Some(character) = value.chars().find(|character| !is_xml_10_char(*character)) {
+    if let Some(character) = value.chars().find(|character| !is_xml_char(*character)) {
         return Err(Error::Invalid(format!(
             "{property} contains XML 1.0-forbidden character U+{:04X}",
             u32::from(character)
         )));
     }
     Ok(())
-}
-
-fn is_xml_10_char(character: char) -> bool {
-    matches!(character, '\u{9}' | '\u{A}' | '\u{D}')
-        || matches!(u32::from(character), 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
 }
 
 #[cfg(test)]

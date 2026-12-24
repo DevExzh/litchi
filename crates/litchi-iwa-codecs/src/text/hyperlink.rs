@@ -539,7 +539,7 @@ fn next_field<'source>(
     budget: &mut Budget,
 ) -> Result<Field<'source>, DecodeError> {
     let before = source.len();
-    let (raw_key, _) = take_varint(source, "field key")?;
+    let (raw_key, _) = take_labeled_varint(source, "field key")?;
     let number = u32::try_from(raw_key >> 3).map_err(|_| DecodeError::invalid_wire())?;
     if number == 0 || number > MAX_FIELD_NUMBER {
         return Err(DecodeError::invalid_wire());
@@ -556,7 +556,7 @@ fn next_field<'source>(
     budget.field()?;
     let result = match wire {
         WireType::Varint => {
-            let _ = take_varint(source, "varint")?;
+            let _ = take_labeled_varint(source, "varint")?;
             Field::Value {
                 number,
                 wire,
@@ -596,28 +596,19 @@ fn next_field<'source>(
     Ok(result)
 }
 
-fn take_varint(source: &mut &[u8], label: &'static str) -> Result<(u64, bool), DecodeError> {
-    let mut value = 0_u64;
-    for index in 0..10 {
-        let byte = *source.first().ok_or_else(DecodeError::truncated)?;
-        *source = &source[1..];
-        if index == 9 && byte > 1 {
-            return Err(DecodeError::noncanonical(label));
-        }
-        value |= u64::from(byte & 0x7f) << (index * 7);
-        if byte & 0x80 == 0 {
-            let canonical = varint_len(value) == index + 1;
-            if !canonical {
-                return Err(DecodeError::noncanonical(label));
-            }
-            return Ok((value, canonical));
-        }
+fn take_labeled_varint(
+    source: &mut &[u8],
+    label: &'static str,
+) -> Result<(u64, bool), DecodeError> {
+    match crate::input::take_varint_consuming(source) {
+        Ok((value, true)) => Ok((value, true)),
+        Err(buffa::DecodeError::UnexpectedEof) => Err(DecodeError::truncated()),
+        _ => Err(DecodeError::noncanonical(label)),
     }
-    Err(DecodeError::noncanonical(label))
 }
 
 fn take_length<'source>(source: &mut &'source [u8]) -> Result<&'source [u8], DecodeError> {
-    let (length, _) = take_varint(source, "length")?;
+    let (length, _) = take_labeled_varint(source, "length")?;
     let length = usize::try_from(length).map_err(|_| DecodeError::invalid_wire())?;
     take(source, length)
 }

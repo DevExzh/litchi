@@ -1,5 +1,6 @@
 //! Semantic values for `x14:formControlPr`.
 
+pub(crate) use litchi_core::xml::is_xml_char as is_xml_10_char;
 use std::fmt;
 use std::mem::size_of;
 use std::ops::Deref;
@@ -2505,18 +2506,6 @@ fn validate_text_bytes(value: &[u8], what: &'static str) -> Result<()> {
         }
     }
     Ok(())
-}
-
-pub(crate) const fn is_xml_10_char(character: char) -> bool {
-    matches!(
-        character,
-        '\u{9}'
-            | '\u{a}'
-            | '\u{d}'
-            | '\u{20}'..='\u{d7ff}'
-            | '\u{e000}'..='\u{fffd}'
-            | '\u{10000}'..='\u{10ffff}'
-    )
 }
 
 pub(crate) fn validate_multi_selection(value: &str) -> Result<()> {

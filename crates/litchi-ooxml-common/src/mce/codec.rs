@@ -2087,21 +2087,9 @@ fn declares(raw: &[Attr<'_>], prefix: &str) -> bool {
     })
 }
 fn esc(o: &mut BoundedOutput<'_>, s: &str) -> R<()> {
-    for c in s.chars() {
-        match c {
-            '&' => o.extend_from_slice(b"&amp;")?,
-            '<' => o.extend_from_slice(b"&lt;")?,
-            '"' => o.extend_from_slice(b"&quot;")?,
-            '\t' => o.extend_from_slice(b"&#x9;")?,
-            '\n' => o.extend_from_slice(b"&#xA;")?,
-            '\r' => o.extend_from_slice(b"&#xD;")?,
-            _ => {
-                let mut b = [0; 4];
-                o.extend_from_slice(c.encode_utf8(&mut b).as_bytes())?;
-            },
-        }
-    }
-    Ok(())
+    litchi_core::xml::AttributeEscapes::MINIMAL
+        .pieces(s)
+        .try_for_each(|piece| o.extend_from_slice(piece.as_bytes()))
 }
 /// Applies the baseline OOXML markup-compatibility profile.
 /// # Errors

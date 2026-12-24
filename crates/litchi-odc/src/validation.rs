@@ -1,6 +1,7 @@
 //! ODF 1.4 chart range and inert formula grammar checks.
 
 use crate::{Definition, Limits};
+use litchi_core::xml::is_alphanumeric_name;
 use litchi_core::{Error, Result};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -471,7 +472,7 @@ fn strip_formula_prefix(value: &str) -> Result<&str> {
     if prefix.contains(['=', '(', '[', ' ']) {
         return Ok(value);
     }
-    if !is_ncname(prefix) {
+    if !is_alphanumeric_name(prefix) {
         return invalid("ODC formula namespace prefix is not an NCName");
     }
     let expression = &value[colon + 1..];
@@ -479,16 +480,6 @@ fn strip_formula_prefix(value: &str) -> Result<&str> {
         return invalid("ODC formula after namespace prefix is empty");
     }
     Ok(expression)
-}
-
-fn is_ncname(value: &str) -> bool {
-    let mut chars = value.chars();
-    chars
-        .next()
-        .is_some_and(|character| character == '_' || character.is_alphabetic())
-        && chars.all(|character| {
-            character == '_' || character == '-' || character == '.' || character.is_alphanumeric()
-        })
 }
 
 fn find_reference_end(value: &str) -> Result<usize> {

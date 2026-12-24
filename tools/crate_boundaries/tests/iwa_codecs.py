@@ -107,6 +107,21 @@ class IwaCodecBoundaryTests(unittest.TestCase):
         (self.root / "input.rs").write_text("fn take_varint() {}", encoding="utf-8")
         self.assertIn("fn take_varint()", common.iwa_codec_source(codec))
 
+    def test_codec_checks_follow_crate_wire_readers_used_by_children(self):
+        root = self.root / "src"
+        family = root / "pages"
+        (family / "body").mkdir(parents=True)
+        codec = family / "body.rs"
+        codec.write_text("mod wire;", encoding="utf-8")
+        (family / "body" / "wire.rs").write_text(
+            "use crate::input::take_varint;\nuse crate::scalar::canonical_bool;", encoding="utf-8"
+        )
+        (root / "input.rs").write_text("fn take_varint() {}", encoding="utf-8")
+        (root / "scalar.rs").write_text("fn canonical_bool() {}", encoding="utf-8")
+        source = common.iwa_codec_source(codec)
+        self.assertEqual(source.count("fn take_varint()"), 1)
+        self.assertEqual(source.count("fn canonical_bool()"), 1)
+
     def test_split_codec_checks_include_children_and_keep_oracles_gated(self):
         codec = self.root / "codec.rs"
         codec.write_text("mod read;\n#[cfg(test)]\nmod tests;\n", encoding="utf-8")
