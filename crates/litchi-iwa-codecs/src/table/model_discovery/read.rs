@@ -558,26 +558,8 @@ fn take(source: &mut &[u8], length: usize) -> Result<(), DecodeError> {
 }
 
 fn read_varint(source: &mut &[u8]) -> Result<(u64, bool), DecodeError> {
-    let original = *source;
-    let mut value = 0u64;
-    for index in 0..10 {
-        let byte = *original
-            .get(index)
-            .ok_or_else(|| DecodeError::wire("unexpected end of varint"))?;
-        if index == 9 && byte > 1 {
-            return Err(DecodeError::wire("varint is too long"));
-        }
-        value |= u64::from(byte & 0x7f) << (index * 7);
-        if byte & 0x80 == 0 {
-            *source = &original[index + 1..];
-            let mut remaining = value;
-            let mut canonical_length = 1usize;
-            while remaining >= 128 {
-                remaining >>= 7;
-                canonical_length += 1;
-            }
-            return Ok((value, canonical_length == index + 1));
-        }
-    }
-    Err(DecodeError::wire("varint is too long"))
+    crate::input::take_varint(source).map_err(|error| match error {
+        buffa::DecodeError::UnexpectedEof => DecodeError::wire("unexpected end of varint"),
+        _ => DecodeError::wire("varint is too long"),
+    })
 }
