@@ -106,9 +106,10 @@ impl Losses {
 
     pub(super) fn slide(&mut self, page: &Slide<'_>) {
         for record in &page.record().children {
+            let data: &[u8] = &record.data;
             match record.record_type {
                 // The notes page, by its nonzero reference.
-                RecordType::SlideAtom if record.data.get(16..20).is_some_and(|id| id != [0; 4]) => {
+                RecordType::SlideAtom if data.get(16..20).is_some_and(|id| id != [0; 4]) => {
                     self.add(Loss::Notes);
                 },
                 RecordType::SSSlideInfoAtom => self.add(Loss::Timing),

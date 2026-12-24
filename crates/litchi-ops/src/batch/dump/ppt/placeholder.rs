@@ -2,7 +2,10 @@
 use super::losses::{Kept, Loss, Losses};
 use super::{ElementKind, File, FileFormat, Layout, Out, Props, Result, ShapeEnum, bodies};
 use crate::batch::{BatchItem, BatchMode};
-use crate::format::ppt::{layout::names, node::length};
+use crate::format::ppt::{
+    layout::names,
+    node::{length, shown},
+};
 use crate::{Key, value::Color};
 use litchi_ppt::odraw::{self, prop::Id};
 use litchi_ppt::{Presentation, Slide, text_edit::TextRuns};
@@ -119,7 +122,7 @@ impl Probe {
             let mut props = Props::new();
             let (x, y, width, height) = place.bounds;
             for (key, value) in [("x", x), ("y", y), ("width", width), ("height", height)] {
-                push(&mut props, key, length(value).to_string().into());
+                push(&mut props, key, shown(length(value)).into());
             }
             commands.push((place.slide, place.path.clone(), props, Kept::Position));
         }

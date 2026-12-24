@@ -5,7 +5,7 @@ mod losses;
 mod placeholder;
 
 use super::{Code, ElementKind, File, FileFormat, Out, Props, Result};
-use crate::format::ppt::{styles, write::elements::replayed_link};
+use crate::format::ppt::{node::shown, styles, write::elements::replayed_link};
 use crate::transaction::SemanticLimits;
 use history::History;
 use litchi_ppt::shapes::shape::Shape as _;
@@ -108,20 +108,21 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     let room = SemanticLimits::default().max_operations();
     // Names, visibility and wrapping come first, and hidden placeholders
     // before the others, so that hidden text is hidden or left out.
-    for hidden in [true, false] {
-        for place in &mut placed {
-            if place.hidden != hidden || place.look.is_empty() {
-                continue;
+    for turn in 0..2 * placed.len() {
+        let hidden = turn < placed.len();
+        let place = turn % placed.len();
+        let place = &mut placed[place];
+        if place.hidden != hidden || place.look.is_empty() {
+            continue;
+        }
+        let look = std::mem::take(&mut place.look);
+        let look = (place.slide, place.path.clone(), look, Kept::Look);
+        if !keep(out, &mut history, &mut losses, look) && hidden {
+            losses.add(Loss::Hidden);
+            if let Some(props) = &mut out.items[place.item].props {
+                props.empty(["title", "text"][place.slot]);
             }
-            let look = std::mem::take(&mut place.look);
-            let look = (place.slide, place.path.clone(), look, Kept::Look);
-            if !keep(out, &mut history, &mut losses, look) && hidden {
-                losses.add(Loss::Hidden);
-                if let Some(props) = &mut out.items[place.item].props {
-                    props.empty(["title", "text"][place.slot]);
-                }
-                place.format = None;
-            }
+            place.format = None;
         }
     }
     // Consecutive placements share one revision. Each background, text
@@ -289,7 +290,7 @@ fn background(reader: &Presentation, page: &Slide<'_>) -> Option<Props<'static>>
     let fill = reader.local_background(page.persist_id())?;
     let mut props = Props::new();
     for key in ["background", "background.alpha"] {
-        let value = styles::background::value(&fill, key).map(|value| value.to_string());
+        let value = styles::background::value(&fill, key).map(shown);
         match value.as_deref() {
             None if key == "background" => return None,
             Some("image") => return None,

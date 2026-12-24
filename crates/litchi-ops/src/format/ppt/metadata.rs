@@ -203,7 +203,7 @@ impl Ppt {
                 for (key, value) in [("slideWidth", width), ("slideHeight", height)] {
                     props.push(
                         crate::Key::wire(key),
-                        super::node::length(value).to_string(),
+                        super::node::shown(super::node::length(value)),
                     );
                 }
             },
