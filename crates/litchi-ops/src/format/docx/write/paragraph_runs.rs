@@ -8,21 +8,8 @@ use litchi_docx::document::{ElementPath, ElementStep};
 
 // Text may create runs. Apply explicit paragraph-mark overrides after the
 // character assignments, so they never cause an absent mark to be mirrored.
-pub(super) fn order(assignments: &mut [Assignment<'_>]) -> Result<()> {
-    if assignments.len() < 2 || !assignments.iter().any(|a| a.setter().paragraph_run()) {
-        return Ok(());
-    }
-    for (i, a) in assignments.iter().enumerate() {
-        if a.setter().paragraph_run() && assignments[..i].iter().any(|b| b.setter() == a.setter()) {
-            return Err(property_error(
-                Error::new(
-                    Code::InvalidArgument,
-                    "repeated paragraph formatting property",
-                ),
-                &a.key,
-            ));
-        }
-    }
+pub(super) fn order(assignments: &mut [Assignment<'_>]) {
+    // The sort is stable: the last of several values for one key stays last.
     assignments.sort_by_key(|a| {
         if a.setter().is_text() {
             0
@@ -32,7 +19,6 @@ pub(super) fn order(assignments: &mut [Assignment<'_>]) -> Result<()> {
             2
         }
     });
-    Ok(())
 }
 
 pub(super) fn refused(error: Error, assignment: &Assignment<'_>) -> Error {
