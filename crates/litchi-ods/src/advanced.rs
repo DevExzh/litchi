@@ -718,19 +718,24 @@ pub(crate) fn edit_logical_rows(
     let spans = scan(&xml)?;
     let table = select_sheet(&xml, &spans, sheet)?;
     // The ordinary shift audit covers every table in the spreadsheet.
-    let wrapped = spans.iter().any(|s| {
-        s.namespace.as_deref() == Some(TABLE)
-            && matches!(
-                s.local.as_str(),
-                "database-ranges"
-                    | "table-row-group"
-                    | "table-header-rows"
-                    | "table-rows"
-                    | "table-column-group"
-                    | "table-header-columns"
-                    | "table-columns"
-            )
-    });
+    let wrapped = xml.contains("table:print-ranges=")
+        || xml.contains("table:formula=")
+        || spans.iter().any(|s| {
+            is_element(s, CALCEXT, "conditional-formats")
+                || s.namespace.as_deref() == Some(TABLE)
+                    && matches!(
+                        s.local.as_str(),
+                        "database-ranges"
+                            | "named-range"
+                            | "content-validation"
+                            | "table-row-group"
+                            | "table-header-rows"
+                            | "table-rows"
+                            | "table-column-group"
+                            | "table-header-columns"
+                            | "table-columns"
+                    )
+        });
     audit_logical_row_package(&package, wrapped)?;
     if wrapped {
         return sheet_features::layout::shift::shift(
@@ -1908,17 +1913,27 @@ pub(crate) fn append_sheet(source: &[u8], sheet: &Sheet, max_output: usize) -> R
     let (_xml, spans) = content_spans(source)?;
     let spreadsheet = one(&spans, OFFICE, "spreadsheet")?;
     let markup = crate::worksheet::codec::write_sheet(sheet)?;
-    splice_content(
-        source,
-        spans[spreadsheet].close_start..spans[spreadsheet].close_start,
-        markup.into_bytes(),
-        max_output,
-    )
+    let at = spans
+        .iter()
+        .find(|s| s.parent == Some(spreadsheet) && is_element(s, TABLE, "database-ranges"))
+        .map_or(spans[spreadsheet].close_start, |s| s.start);
+    splice_content(source, at..at, markup.into_bytes(), max_output)
 }
 
 pub(crate) fn remove_sheet(source: &[u8], sheet: &str, max_output: usize) -> Result<Vec<u8>> {
     let (xml, spans) = content_spans(source)?;
     let table = select_sheet(&xml, &spans, sheet)?;
+    if !spans
+        .iter()
+        .any(|s| is_element(s, TABLE, "database-ranges"))
+    {
+        return splice_content(
+            source,
+            spans[table].start..spans[table].end,
+            Vec::new(),
+            max_output,
+        );
+    }
     let mut edits = Grid {
         xml: &xml,
         spans: &spans,
@@ -2187,6 +2202,9 @@ pub(crate) fn copy_sheet(
     } else {
         spans[tables[final_position]].start
     };
+    if edits.is_empty() {
+        return splice_content(source, insertion..insertion, replacement, max_output);
+    }
     edits.push((insertion..insertion, replacement));
     sheet_features::splice_sheet(source, edits, max_output)
 }

@@ -98,7 +98,21 @@ impl Grid<'_> {
                 continue;
             }
             let selected = spans[table].start <= s.start && s.start < spans[table].end;
-            if !sheet_copy_element_supported(s) && !sf::is_element(s, TABLE, "named-range") {
+            let validation = s.namespace.as_deref() == Some(TABLE)
+                && matches!(
+                    s.local.as_str(),
+                    "content-validations" | "content-validation" | "help-message" | "error-message"
+                );
+            let conditional = s.namespace.as_deref() == Some(sf::CALCEXT)
+                && matches!(
+                    s.local.as_str(),
+                    "conditional-formats" | "conditional-format" | "condition"
+                );
+            if !sheet_copy_element_supported(s)
+                && !sf::is_element(s, TABLE, "named-range")
+                && !validation
+                && !conditional
+            {
                 return invalid(format!("ODS structural edit cannot update '{}'", s.local));
             }
             let mut tag = None;
@@ -113,8 +127,21 @@ impl Grid<'_> {
                         };
                         name.to_owned()
                     },
-                    "table:name" if s.local == "named-range" => continue,
-                    "table:print-ranges"
+                    "table:name" if s.local == "named-range" || validation => continue,
+                    "table:content-validation-name" => continue,
+                    "table:allow-empty-cell"
+                    | "table:display-list"
+                    | "table:title"
+                    | "table:message-type"
+                    | "table:display"
+                        if validation =>
+                    {
+                        continue;
+                    },
+                    "calcext:apply-style-name" if conditional => continue,
+                    "calcext:target-range-address"
+                    | "calcext:base-cell-address"
+                    | "table:print-ranges"
                     | "table:cell-range-address"
                     | "table:base-cell-address" => {
                         if selected && matches!(change, Change::Copy(_)) {
@@ -122,8 +149,8 @@ impl Grid<'_> {
                         }
                         self.addresses(&value, change, selected)?
                     },
-                    "table:formula" if !selected || !matches!(change, Change::Line { .. }) => {
-                        self.formula(&value, change)?
+                    "table:formula" | "table:condition" | "calcext:value" => {
+                        self.formula(&value, change, selected)?
                     },
                     _ if movable(&key, s) => continue,
                     _ if key.ends_with("-spanned")
@@ -173,6 +200,10 @@ impl Grid<'_> {
                 if pair.1 >= if rows { MAX_ROWS } else { MAX_COLUMNS } {
                     return invalid("ODS range would exceed the grid");
                 }
+                if pair == (*a, *b) {
+                    out.push_str(&addr);
+                    continue;
+                }
                 (*a, *b) = pair;
                 for (i, part) in sf::split_unquoted(&addr, ':').iter().enumerate() {
                     if i > 0 {
@@ -216,7 +247,7 @@ impl Grid<'_> {
         Ok(out)
     }
 
-    fn formula(&self, value: &str, change: Change<'_>) -> Result<String> {
+    fn formula(&self, value: &str, change: Change<'_>, local: bool) -> Result<String> {
         if !matches!(change, Change::Line { .. } | Change::Rename(_)) {
             return Ok(value.to_owned());
         }
@@ -233,7 +264,7 @@ impl Grid<'_> {
             if quoted {
                 out.push_str(text);
             } else {
-                out.push_str(&self.addresses(text, change, false)?);
+                out.push_str(&self.addresses(text, change, local)?);
             }
             out.push(end);
             rest = tail;
@@ -299,13 +330,6 @@ pub(in crate::advanced) fn shift(
             return splice_sheet(source, edits, max);
         },
         [LogicalRowOperation::Insert { at, rows }] => {
-            if !matches!(rows.as_slice(), [r] if r.repeat()==1)
-                && spans
-                    .iter()
-                    .any(|s| sf::is_element(s, TABLE, "database-range"))
-            {
-                return invalid("ODS database ranges require a single logical row insertion");
-            }
             for row in rows {
                 crate::advanced::audit_inserted_row(row)?;
             }
@@ -329,6 +353,11 @@ pub(in crate::advanced) fn shift(
         Action::Remove(at)
     };
     let mut edits = grid.plan(Change::Line { rows: true, action })?;
+    if !edits.is_empty()
+        && matches!(operations,[LogicalRowOperation::Insert{rows,..}] if !matches!(rows.as_slice(), [r] if r.repeat()==1))
+    {
+        return invalid("ODS range updates require a single logical row insertion");
+    }
     let total = rows.last().map_or(0, |r| r.first.saturating_add(r.repeat));
     if at > total || insert.is_none() && at == total {
         return invalid("invalid row position");
@@ -337,6 +366,7 @@ pub(in crate::advanced) fn shift(
         && data == &sf::row_markup(1, &[], "", None)
         && let Some(prev) = rows.iter().find(|r| r.first.saturating_add(r.repeat) == at)
         && let s = &spans[prev.span]
+        && prev.repeat < MAX_ROWS
         && s.parent == Some(table)
         && &xml[s.tag_end..s.end] == "<table:table-cell/></table:table-row>"
         && set_attr(&xml[s.start..s.tag_end], "table:number-rows-repeated", None)?
@@ -378,7 +408,7 @@ pub(in crate::advanced) fn shift(
                     1,
                 );
             }
-            if data == repeat(1)? {
+            if run.repeat < MAX_ROWS && data == repeat(1)? {
                 markup = repeat(run.repeat + 1)?;
                 s.start..s.end
             } else if at == run.first {
