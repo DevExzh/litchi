@@ -940,7 +940,12 @@ fn changed_row_edits(
 
         // When row boundaries are stable, replace only the affected cells.
         // Keep the row writer for structural changes or a whole-row rewrite.
-        if matches!(mode, RowRewriteMode::Owned) && new_end == old_end {
+        if new_end == old_end
+            && before.rows[prefix..old_end]
+                .iter()
+                .zip(&after.rows[prefix..new_end])
+                .all(|(old, new)| old.repeat() == new.repeat())
+        {
             let checkpoint = edits.len();
             for (i, &row) in rows.iter().enumerate().take(old_end).skip(prefix) {
                 if before.rows[i] == after.rows[i] {
@@ -952,6 +957,7 @@ fn changed_row_edits(
                     row,
                     &before.rows[i],
                     &after.rows[i],
+                    mode,
                     max_output_bytes,
                 )?
                 else {
@@ -981,21 +987,13 @@ fn changed_row_edits(
             }
             start = end;
         }
-        if let ([old], [new]) = (&before.rows[prefix..old_end], &after.rows[prefix..new_end])
-            && old.repeat() == new.repeat()
-            && let Some(edit) =
-                wrapped::splice(xml, spans, rows[prefix], old, new, max_output_bytes)?
-        {
-            edits.push(edit);
-            continue;
-        }
         edits.push(RowEdit {
             start: spans[rows[prefix]].start,
             end: spans[rows[old_end - 1]].end,
             replacement: codec::write_rows_with_calcext_bounded(
                 &after.rows[prefix..new_end],
                 max_output_bytes,
-                attrs.calcext,
+                attrs.source,
                 &visibility,
             )?,
         });
@@ -1174,7 +1172,7 @@ fn restates_office_value_type(
 
 #[derive(Default)]
 struct RowAttributes {
-    calcext: bool,
+    source: codec::SourceAttributes,
     visibility: Option<Visibility>,
 }
 
@@ -1563,7 +1561,7 @@ fn validate_modeled_attributes(
             ) if attribute_local == "value-type" && attrs.is_some() => {
                 let restated = restates_office_value_type(reader, element, &attribute)?;
                 if restated && let Some(seen) = attrs.as_deref_mut() {
-                    seen.calcext = true;
+                    seen.source.calcext = true;
                 }
                 restated
             },
@@ -1599,10 +1597,15 @@ fn validate_modeled_attributes(
                 "table-cell" | "covered-table-cell",
                 Some(OFFICE_NAMESPACE),
             ) => {
+                if let Some(seen) = attrs.as_deref_mut()
+                    && attribute_local == "string-value"
+                {
+                    seen.source.string_value = true;
+                    continue;
+                }
                 matches!(
                     attribute_local.as_str(),
                     "value-type"
-                        | "string-value"
                         | "value"
                         | "date-value"
                         | "time-value"

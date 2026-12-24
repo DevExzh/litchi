@@ -1,21 +1,34 @@
 //! Splice cell changes without regenerating neighboring text or annotations.
 
-use super::{CellValue, RowEdit, Span, TABLE_NAMESPACE, codec, is_element};
+use super::{
+    CellValue, RowAttributes, RowEdit, RowRewriteMode, Span, TABLE_NAMESPACE, codec, is_element,
+    validate_rewritable_row,
+};
 use crate::advanced::sheet_features::{runs::split_markup, set_attr};
 use crate::worksheet::Row;
 use litchi_core::Result;
 
+/// Replace only the changed cells of a physical row that keeps its position
+/// and repetition. `None` leaves the row to the row writer: always for a
+/// changed row style, and in compact rows for a change of every cell or a
+/// source-backed edit. Indented rows are always spliced, so that the white
+/// space between their cells stays.
 pub(super) fn splice(
     xml: &str,
     spans: &[Span],
     row: usize,
     before: &Row,
     after: &Row,
+    mode: RowRewriteMode,
     limit: usize,
 ) -> Result<Option<RowEdit>> {
-    if before.style_name != after.style_name
+    let span = &spans[row];
+    let owned = matches!(mode, RowRewriteMode::Owned);
+    let indented = !span.empty && xml[span.tag_end..span.close_start].contains(['\n', '\r']);
+    if span.empty
+        || !(owned || indented)
+        || before.style_name != after.style_name
         || before.default_cell_style_name != after.default_cell_style_name
-        || before.repeat != after.repeat
     {
         return Ok(None);
     }
@@ -33,14 +46,11 @@ pub(super) fn splice(
         .count();
     let original = &before.cells[first..before.cells.len() - suffix];
     let changed = &after.cells[first..after.cells.len() - suffix];
-    if spans[row].empty || changed.is_empty() {
-        return Ok(None);
-    }
     let mut cells = spans
         .iter()
         .enumerate()
         .skip(row + 1)
-        .take_while(|(_, s)| s.start < spans[row].end)
+        .take_while(|(_, s)| s.start < span.end)
         .filter(|(_, s)| {
             s.parent == Some(row)
                 && s.namespace.as_deref() == Some(TABLE_NAMESPACE)
@@ -48,7 +58,7 @@ pub(super) fn splice(
         })
         .skip(first);
     let next = cells.next();
-    let start = next.map_or(spans[row].close_start, |(_, s)| s.start);
+    let start = next.map_or(span.close_start, |(_, s)| s.start);
     let end = match original.len() {
         0 => start,
         1 => next.map_or(start, |(_, s)| s.end),
@@ -58,21 +68,21 @@ pub(super) fn splice(
         return Ok(None);
     }
     let raw = &xml[start..end];
-    if !raw.contains(":annotation") {
-        if first == 0 && suffix == 0 {
+    let annotated = raw.contains(":annotation")
+        && spans[row + 1..]
+            .iter()
+            .skip_while(|s| s.start < start)
+            .take_while(|s| s.start < end)
+            .any(|s| is_element(s, super::OFFICE_NAMESPACE, "annotation"));
+    if !annotated {
+        if !indented && (changed.is_empty() || (first == 0 && suffix == 0)) {
             return Ok(None);
         }
-        let mut attrs = super::RowAttributes::default();
-        super::validate_rewritable_row(
-            xml,
-            spans,
-            row,
-            super::RowRewriteMode::Owned,
-            Some(&mut attrs),
-        )?;
+        let mut attrs = RowAttributes::default();
+        validate_rewritable_row(xml, spans, row, mode, Some(&mut attrs))?;
         let mut replacement = String::new();
         for c in changed {
-            codec::write_cell_bounded(&mut replacement, c, limit, attrs.calcext, true)?;
+            codec::write_cell_bounded(&mut replacement, c, limit, attrs.source, true)?;
         }
         return Ok(Some(RowEdit {
             start,
@@ -84,13 +94,10 @@ pub(super) fn splice(
     let ([old], Some((index, cell))) = (original, next) else {
         return Ok(None);
     };
-    let mut children = spans[index + 1..].iter().take_while(|s| s.start < cell.end);
-    if !children
-        .clone()
-        .any(|s| is_element(s, super::OFFICE_NAMESPACE, "annotation"))
-    {
+    if !owned || changed.is_empty() {
         return Ok(None);
     }
+    let mut children = spans[index + 1..].iter().take_while(|s| s.start < cell.end);
     // Split a small repeated string without flattening its annotation.
     let tag = &xml[cell.start..cell.tag_end];
     // Named annotations cannot be copied onto the resulting cells.

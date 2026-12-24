@@ -2962,17 +2962,26 @@ pub(crate) fn matches_staged_sheet(actual: &Sheet, staged: &Sheet) -> bool {
 
 /// Render row fragments under an exact allocation and output byte bound.
 pub(crate) fn write_rows_bounded(rows: &[Row], max_bytes: usize) -> Result<String> {
-    write_rows_with_calcext_bounded(rows, max_bytes, false, &[])
+    write_rows_with_calcext_bounded(rows, max_bytes, SourceAttributes::default(), &[])
 }
 
-/// Render rows for a provenance splice. With `calcext`, every typed cell
+/// Attributes seen in the source rows that a rewrite of them has to restate.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct SourceAttributes {
+    /// LibreOffice's `calcext:value-type` on typed cells.
+    pub(crate) calcext: bool,
+    /// An `office:string-value`, which can differ from the paragraphs.
+    pub(crate) string_value: bool,
+}
+
+/// Render rows for a provenance splice. With `source.calcext`, every typed cell
 /// also carries LibreOffice's `calcext:value-type` restatement of its
 /// `office:value-type`, as the source rows did; the row binds the
 /// namespace itself.
 pub(crate) fn write_rows_with_calcext_bounded(
     rows: &[Row],
     max_bytes: usize,
-    calcext: bool,
+    source: SourceAttributes,
     mut visibility: &[(std::ops::Range<usize>, Visibility)],
 ) -> Result<String> {
     let mut output = String::new();
@@ -2999,7 +3008,7 @@ pub(crate) fn write_rows_with_calcext_bounded(
                 stop - start,
                 max_bytes,
                 true,
-                calcext,
+                source,
                 flag,
             )?;
             start = stop;
@@ -3204,7 +3213,7 @@ fn write_row_bounded(
         row.repeat(),
         max_bytes,
         bind_namespaces,
-        false,
+        SourceAttributes::default(),
         None,
     )
 }
@@ -3215,13 +3224,13 @@ pub(super) fn write_row_with_calcext_bounded(
     repeat: usize,
     max_bytes: usize,
     bind_namespaces: bool,
-    calcext: bool,
+    source: SourceAttributes,
     visibility: Option<Visibility>,
 ) -> Result<()> {
     validation::validate_cell_runs(&row.cells)?;
     bounded_push(output, "<table:table-row", max_bytes)?;
     if bind_namespaces {
-        write_fragment_namespaces(output, max_bytes, calcext)?;
+        write_fragment_namespaces(output, max_bytes, source.calcext)?;
     }
     if let Some(value) = visibility {
         bounded_push(output, " table:visibility=\"", max_bytes)?;
@@ -3248,7 +3257,7 @@ pub(super) fn write_row_with_calcext_bounded(
     }
     bounded_push(output, ">", max_bytes)?;
     for cell in &row.cells {
-        write_cell_bounded(output, cell, max_bytes, calcext && bind_namespaces, false)?;
+        write_cell_bounded(output, cell, max_bytes, source, false)?;
     }
     bounded_push(output, "</table:table-row>", max_bytes)
 }
@@ -3281,7 +3290,7 @@ pub(super) fn write_cell_bounded(
     output: &mut String,
     cell: &Cell,
     max_bytes: usize,
-    calcext: bool,
+    source: SourceAttributes,
     bind_namespaces: bool,
 ) -> Result<()> {
     validation::validate_cell(cell)?;
@@ -3296,7 +3305,7 @@ pub(super) fn write_cell_bounded(
         max_bytes,
     )?;
     if bind_namespaces {
-        write_fragment_namespaces(output, max_bytes, calcext)?;
+        write_fragment_namespaces(output, max_bytes, source.calcext)?;
     }
     if cell.repeat() > 1 {
         bounded_push(output, " table:number-columns-repeated=\"", max_bytes)?;
@@ -3322,7 +3331,23 @@ pub(super) fn write_cell_bounded(
     }
     if !covered {
         write_value_attributes_bounded(output, &cell.value, max_bytes)?;
-        if calcext && let Some(token) = calcext_token(&cell.value) {
+        // Calc shows the explicit value, so a rewritten row must keep the one
+        // of a neighboring cell whose paragraphs say something else.
+        if source.string_value
+            && let CellValue::Text(value) = &cell.value
+            && !value.is_empty()
+            && *value != cell.text
+        {
+            bounded_push(output, " office:string-value=\"", max_bytes)?;
+            // Attribute values normalize literal tabs and line endings.
+            let value = escape_xml(value)
+                .replace('\t', "&#9;")
+                .replace('\n', "&#10;")
+                .replace('\r', "&#13;");
+            bounded_push(output, &value, max_bytes)?;
+            bounded_push(output, "\"", max_bytes)?;
+        }
+        if source.calcext && let Some(token) = calcext_token(&cell.value) {
             bounded_push(output, " calcext:value-type=\"", max_bytes)?;
             bounded_push(output, token, max_bytes)?;
             bounded_push(output, "\"", max_bytes)?;
