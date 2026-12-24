@@ -30,6 +30,7 @@ mod pictures;
 pub use pictures::{PictureFormat, PictureFrame, Pictures};
 mod read;
 mod stream;
+pub(crate) use stream::repair_legacy_index;
 
 use crate::Package;
 
@@ -279,6 +280,24 @@ pub struct WorksheetRecords<'a> {
 }
 
 impl Reader<'_> {
+    /// Check a catalog tab for a chart without decoding drawings or chart contents.
+    pub fn has_chart(&self, sheet: usize) -> bool {
+        let Some(bound) = self.globals.bounds.get(sheet) else {
+            return false;
+        };
+        if bound.kind != 0 {
+            return bound.kind == 2;
+        }
+        let mut chart = false;
+        // Retain the presence flag even if a later record is damaged.
+        let _ = stream::visit_substream(&self.bytes, bound.position, |record| {
+            if record.kind == stream::BOF && record.start != bound.position {
+                chart |= record.payload(&self.bytes).get(2..4) == Some(&[0x20, 0]);
+            }
+        });
+        chart
+    }
+
     /// Locate a worksheet once for multiple independent projections.
     ///
     /// # Errors
