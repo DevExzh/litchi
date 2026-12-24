@@ -82,9 +82,9 @@ fn custom(s: &str) -> Option<String> {
 
 pub(super) fn apply(
     p: &mut Playback,
-    name: Option<String>,
-    raw: Option<String>,
-    dir: Option<String>,
+    name: Option<&str>,
+    raw: Option<&str>,
+    dir: Option<&str>,
     id: Option<u32>,
 ) -> Result<(), usize> {
     let e = &mut p.timing;
@@ -94,33 +94,31 @@ pub(super) fn apply(
         .and_then(|_| preset(e.effect.preset_id()));
     let by_id = id.map(|v| preset(v).ok_or(2usize)).transpose()?;
     let default = by_id.or(old);
-    let changed = raw.is_some() && raw != p.motion_path;
-    let path = name.as_deref().unwrap_or_else(|| {
+    let changed = raw.is_some() && raw != p.motion_path.as_deref();
+    let path = name.unwrap_or_else(|| {
         if changed && id.is_none() {
             "custom"
         } else {
             default.map_or("", |x| x.0)
         }
     });
-    let dir = dir
-        .as_deref()
-        .or_else(|| default.filter(|x| path == x.0).and_then(|x| x.1));
+    let dir = dir.or_else(|| default.filter(|x| path == x.0).and_then(|x| x.1));
     let item = PATHS
         .iter()
-        .find(|x| x.0.eq_ignore_ascii_case(path) && dir.is_none_or(|d| x.1 == Some(d)))
+        .find(|x| x.0 == path && dir.is_none_or(|d| x.1 == Some(d)))
         .ok_or(if dir.is_some() { 6usize } else { 12 })?;
     if id.is_some_and(|n| n != item.2) {
         return Err(2);
     }
     let data = if item.2 == 0 {
-        custom(raw.as_deref().or(p.motion_path.as_deref()).ok_or(13usize)?).ok_or(13usize)?
+        custom(raw.or(p.motion_path.as_deref()).ok_or(13usize)?).ok_or(13usize)?
     } else {
-        if raw.as_deref().is_some_and(|v| v != item.3) {
+        if raw.is_some_and(|v| v != item.3) {
             return Err(13);
         }
         item.3.to_owned()
     };
-    e.effect = Effect::Custom(format!("path:{}", item.2));
+    e.effect = Effect::from_preset_parts("path", item.2);
     e.direction = None;
     p.motion_path = Some(data);
     Ok(())

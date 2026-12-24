@@ -93,6 +93,7 @@ fn names(class: &str) -> &'static [(u32, &'static str)] {
     }
 }
 
+#[cold]
 fn invalid(k: &str) -> Error {
     Error::new(
         Code::InvalidValue,
@@ -175,111 +176,110 @@ pub(in crate::format::pptx) fn value(p: &Playback, index: usize) -> Option<Value
     })
 }
 
+// Keep the wire spelling for diagnostics and normalize each assignment once.
+#[inline(never)]
 pub(super) fn apply(p: &mut Playback, props: &Props<'_>) -> Result<()> {
-    let mut fields = [None; 15];
+    let mut values: [Option<String>; 15] = [const { None }; 15];
+    let mut keys = [None; 15];
     for (k, v) in props.iter() {
-        let i = match k.as_str().to_ascii_lowercase().as_str() {
+        let name = k.as_str();
+        let i = match name.to_ascii_lowercase().as_str() {
             "dur" => 4,
             "d" => 13,
             _ => KEYS
                 .iter()
                 .position(|s| s.access.set && k.eq_ignore_ascii_case(s.name))
-                .ok_or_else(|| unsupported(k.as_str()))?,
+                .ok_or_else(|| unsupported(name))?,
         };
-        if fields[i].replace((k.as_str(), v)).is_some() {
-            return Err(invalid(k.as_str()));
+        if keys[i].replace(name).is_some() {
+            return Err(invalid(name));
         }
+        let mut value = v.to_string();
+        if i != 13 {
+            value.make_ascii_lowercase();
+        }
+        values[i] = Some(value);
     }
-    let get = |i: usize| fields[i].map(|(_, v)| v.to_string());
-    let key = |i: usize| fields[i].map_or(KEYS[i].name, |(k, _)| k);
-    let num = |i: usize, max: u32| {
+    assign(p, &values).map_err(|(i, known)| {
+        let k = keys[i].unwrap_or(KEYS[i].name);
+        if known { invalid(k) } else { unsupported(k) }
+    })
+}
+
+type Issue = (usize, bool);
+
+#[inline(never)]
+fn number(s: &str, max: u32) -> Option<u32> {
+    s.parse::<u32>().ok().filter(|&n| n <= max)
+}
+
+fn assign(p: &mut Playback, fields: &[Option<String>; 15]) -> std::result::Result<(), Issue> {
+    let get = |i: usize| fields[i].as_deref();
+    let bad = |i| (i, true);
+    let unsupported = |i| (i, false);
+    let num = |i: usize, max| {
         get(i)
-            .map(|s| {
-                s.parse::<u32>()
-                    .ok()
-                    .filter(|&v| v <= max)
-                    .ok_or_else(|| invalid(key(i)))
-            })
+            .map(|v| number(v, max).ok_or_else(|| bad(i)))
             .transpose()
     };
     let e = &mut p.timing;
-    let class = match get(1).as_deref().map(str::to_ascii_lowercase).as_deref() {
+    let class = match get(1) {
         Some("entrance") => "entr",
         Some("exit") => "exit",
         Some("emphasis") => "emph",
         Some("motion") => "path",
-        Some(_) => return Err(invalid(key(1))),
+        Some(_) => return Err(bad(1)),
         None => e.effect.preset_class(),
     };
-    let direction = get(6).map(|s| match s.to_ascii_lowercase().as_str() {
-        "l" => "left".into(),
-        "r" => "right".into(),
-        "u" | "top" => "up".into(),
-        "d" | "bottom" => "down".into(),
-        _ => s.to_ascii_lowercase(),
+    let direction = get(6).map(|v| match v {
+        "l" => "left",
+        "r" => "right",
+        "u" | "top" => "up",
+        "d" | "bottom" => "down",
+        _ => v,
     });
-    if direction
-        .as_deref()
-        .is_some_and(|d| !DIRECTIONS.iter().any(|x| x.1 == d))
-    {
-        return Err(invalid(key(6)));
+    if direction.is_some_and(|d| !DIRECTIONS.iter().any(|x| x.1 == d)) {
+        return Err(bad(6));
     }
     let preset = num(2, u32::MAX)?;
     if class == "path" {
         if fields[0].is_some() {
-            return Err(invalid(key(0)));
+            return Err(bad(0));
         }
         if fields[12].is_none()
             && fields[13].is_none()
             && preset.is_none()
             && p.motion_path.is_none()
         {
-            return Err(unsupported(key(1)));
+            return Err(unsupported(1));
         }
-        super::motion::apply(p, get(12), get(13), direction, preset).map_err(|i| {
-            if i == 13 {
-                invalid(key(i))
-            } else {
-                unsupported(key(i))
-            }
-        })?;
+        super::motion::apply(p, get(12), get(13), direction, preset)
+            .map_err(|i| if i == 13 { bad(i) } else { unsupported(i) })?;
     } else {
         for i in [12, 13] {
             if fields[i].is_some() {
-                return Err(unsupported(key(i)));
+                return Err(unsupported(i));
             }
         }
         let mut id = preset.unwrap_or(e.effect.preset_id());
         if let Some(name) = get(0) {
-            let name = if name.eq_ignore_ascii_case("grow") {
-                "growShrink"
-            } else {
-                &name
-            };
+            let name = if name == "grow" { "growShrink" } else { name };
             id = names(class)
                 .iter()
                 .find(|x| x.1.eq_ignore_ascii_case(name))
-                .ok_or_else(|| unsupported(key(0)))?
+                .ok_or_else(|| unsupported(0))?
                 .0;
             if preset.is_some_and(|v| v != id) {
-                return Err(invalid(key(2)));
+                return Err(bad(2));
             }
         }
         if !names(class).iter().any(|x| x.0 == id) {
-            return Err(unsupported(key(if preset.is_some() { 2 } else { 1 })));
+            return Err(unsupported(if preset.is_some() { 2 } else { 1 }));
         }
         if id != e.effect.preset_id() || class != e.effect.preset_class() {
             e.direction = None;
             p.motion_path = None;
-            e.effect = match class {
-                "exit" => Effect::Custom(format!("exit:{id}")),
-                "emph" if matches!(id, 6 | 8) => Effect::from_preset_id(id),
-                "emph" => Effect::Custom(format!("emph:{id}")),
-                _ => match id {
-                    1 | 2 | 10 | 16 | 22 | 23 => Effect::from_preset_id(id),
-                    _ => Effect::Custom(format!("entr:{id}")),
-                },
-            };
+            e.effect = Effect::from_preset_parts(class, id);
         }
         let allowed = match (e.effect.preset_class(), id) {
             ("entr" | "exit", 2 | 22) => 0..4,
@@ -292,7 +292,7 @@ pub(super) fn apply(p: &mut Playback, props: &Props<'_>) -> Result<()> {
                 DIRECTIONS[allowed]
                     .iter()
                     .find(|x| x.1 == dir)
-                    .ok_or_else(|| unsupported(key(6)))?
+                    .ok_or_else(|| unsupported(6))?
                     .0
                     .clone(),
             );
@@ -313,16 +313,16 @@ pub(super) fn apply(p: &mut Playback, props: &Props<'_>) -> Result<()> {
     }
     let e = &mut p.timing;
     if let Some(v) = get(3) {
-        e.trigger = match v.to_ascii_lowercase().as_str() {
+        e.trigger = match v {
             "onclick" => Trigger::OnClick,
             "withprevious" => Trigger::WithPrevious,
             "afterprevious" => Trigger::AfterPrevious,
-            _ => return Err(invalid(key(3))),
+            _ => return Err(bad(3)),
         };
     }
     if let Some(n) = num(4, a::MAX_TIMING_MILLISECONDS)? {
         if n == 0 {
-            return Err(invalid(key(4)));
+            return Err(bad(4));
         }
         e.duration = n.into();
     }
@@ -330,52 +330,52 @@ pub(super) fn apply(p: &mut Playback, props: &Props<'_>) -> Result<()> {
         e.delay = n;
     }
     if let Some(v) = get(7) {
-        e.repeat = Some(if v.eq_ignore_ascii_case("indefinite") {
+        e.repeat = Some(if v == "indefinite" {
             Repeat::Indefinite
         } else {
             let n = num(7, a::MAX_TIMING_MILLISECONDS / 1000)?.unwrap_or(0);
             if n == 0 {
-                return Err(invalid(key(7)));
+                return Err(bad(7));
             }
             Repeat::Finite(n * 1000)
         });
     }
     if let Some(v) = get(8) {
-        e.restart = Some(match v.to_ascii_lowercase().as_str() {
+        e.restart = Some(match v {
             "always" => Restart::Always,
             "never" => Restart::Never,
             "whennotactive" => Restart::WhenNotActive,
-            _ => return Err(invalid(key(8))),
+            _ => return Err(bad(8)),
         });
     }
     if let Some(v) = get(9) {
-        e.auto_reverse = match v.to_ascii_lowercase().as_str() {
+        e.auto_reverse = match v {
             "true" | "1" => true,
             "false" | "0" => false,
-            _ => return Err(invalid(key(9))),
+            _ => return Err(bad(9)),
         };
     }
     for (i, slot) in [(10, &mut e.acceleration), (11, &mut e.deceleration)] {
         if let Some(n) = num(i, 100)? {
-            *slot = Some(a::MotionFraction::new(n * 1000)?);
+            *slot = Some(a::MotionFraction::new(n * 1000).map_err(|_| bad(i))?);
         }
     }
     if e.acceleration.map_or(0, |v| v.thousandths_percent())
         + e.deceleration.map_or(0, |v| v.thousandths_percent())
         > 100000
     {
-        return Err(invalid(key(if fields[11].is_some() { 11 } else { 10 })));
+        return Err(bad(if fields[11].is_some() { 11 } else { 10 }));
     }
     if let Some(v) = get(14) {
         if p.chart_build.is_none() {
-            return Err(unsupported(key(14)));
+            return Err(unsupported(14));
         }
-        let v = v.to_ascii_lowercase();
+
         p.chart_build = Some(
             CHARTS
                 .iter()
-                .find(|x| x.1.eq_ignore_ascii_case(v.strip_prefix("by").unwrap_or(&v)))
-                .ok_or_else(|| invalid(key(14)))?
+                .find(|x| x.1.eq_ignore_ascii_case(v.strip_prefix("by").unwrap_or(v)))
+                .ok_or_else(|| bad(14))?
                 .0,
         );
     }

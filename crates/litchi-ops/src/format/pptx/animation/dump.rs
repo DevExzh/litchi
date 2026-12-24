@@ -17,10 +17,20 @@ impl Node<'_> {
         &self,
         emit: &mut dyn FnMut(u32, Option<u32>, Props<'static>) -> bool,
     ) -> bool {
-        let Some(slide) = self.slide() else {
+        let Item::Slide(slide) = self.item() else {
             return false;
         };
-        let Ok(effects) = self.file().animation_effects(slide) else {
+        let Ok(scene) = slide.scene(self.file()) else {
+            return false;
+        };
+        let xml = litchi_pptx::shape::owned::raw::xml(scene);
+        if memchr::memmem::find(xml, b"presetID").is_none() {
+            return false;
+        }
+        let Ok(effects) = Playback::read(
+            xml,
+            litchi_pptx::animations::Limits::from_source(self.file().0.ooxml_limits),
+        ) else {
             return false;
         };
         let mut complete = !effects.is_empty();

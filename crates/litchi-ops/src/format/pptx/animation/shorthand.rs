@@ -30,6 +30,7 @@ fn parse(s: &str) -> Props<'_> {
 }
 
 impl Pptx {
+    #[inline(never)]
     pub(in crate::format::pptx) fn set_short_animation(
         &self,
         target: TargetArg<'_>,

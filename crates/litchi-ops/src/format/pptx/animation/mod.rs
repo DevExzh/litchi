@@ -19,6 +19,7 @@ use litchi_core::selector::{Path, Predicate, Step};
 use litchi_pptx::animations::{Effect, EffectInstance, GraphicChartBuildType, Playback};
 pub(super) use props::{KEYS, value};
 
+#[cold]
 fn unsupported(key: &str) -> Error {
     error(
         Code::UnsupportedProperty,
@@ -27,6 +28,7 @@ fn unsupported(key: &str) -> Error {
     .with_property_wire(key.to_owned())
 }
 
+#[inline(never)]
 pub(super) fn kind(name: &str) -> bool {
     name.eq_ignore_ascii_case("animation") || name.eq_ignore_ascii_case("animate")
 }
@@ -96,6 +98,7 @@ impl Pptx {
         self.commit_native(source, edit)
     }
 
+    #[inline(never)]
     pub(super) fn add_animation(
         &self,
         parent: PathArg<'_>,

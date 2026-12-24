@@ -6,6 +6,7 @@ use crate::batch::{BatchItem, BatchOp};
 type Paths = Vec<Option<Box<Path<'static>>>>;
 
 impl Pptx {
+    #[inline(never)]
     pub(in crate::format::pptx) fn direct_animations(
         &self,
         items: &[BatchItem<'_>],

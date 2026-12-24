@@ -22,14 +22,23 @@ pub struct Playback {
     pub chart_build: Option<GraphicChartBuildType>,
 }
 
+impl Playback {
+    /// Read only the playback information from a slide without retaining a second timing tree.
+    ///
+    /// # Errors
+    /// Returns an error for invalid timing data or exhausted XML limits.
+    pub fn read(xml: &[u8], limits: crate::animations::Limits) -> Result<Vec<Self>> {
+        super::validation::check_xml_size(xml.len(), limits)?;
+        Ok(super::xml::read_effects(xml, true, limits, false)?.into_playback())
+    }
+}
+
 impl Sequence {
     /// Collect effects in document order with their paragraph, path and chart data.
     pub fn into_playback(self) -> Vec<Playback> {
         let mut charts = HashMap::new();
-        for b in self.graphic_builds {
-            if let GraphicBuildMode::Chart { build_type, .. } = b.mode {
-                charts.insert(b.shape_id, build_type);
-            }
+        for (i, b) in self.graphic_builds.iter().enumerate() {
+            charts.insert(b.shape_id, i);
         }
         let mut targets = self.targets.into_iter();
         let mut out = Vec::with_capacity(self.animations.len());
@@ -39,7 +48,12 @@ impl Sequence {
                 timing.delay = ms;
             }
             out.push(Playback {
-                chart_build: charts.get(&timing.shape_id).copied(),
+                chart_build: charts.get(&timing.shape_id).and_then(|i| {
+                    match self.graphic_builds[*i].mode {
+                        GraphicBuildMode::Chart { build_type, .. } => Some(build_type),
+                        _ => None,
+                    }
+                }),
                 timing,
                 paragraph,
                 motion_path,
@@ -49,6 +63,7 @@ impl Sequence {
     }
 }
 
+#[cold]
 pub(crate) fn unsupported() -> Error {
     Error::refused(
         litchi_core::edit::RefusalKind::UnsupportedContent,
@@ -145,6 +160,7 @@ pub(crate) fn render(effects: &[Playback], limit: usize) -> Result<String> {
 }
 
 impl Playback {
+    #[inline(never)]
     fn write(&self, out: &mut String, id: &mut u32, dur: u32) -> Result<()> {
         let e = &self.timing;
         let class = e.effect.preset_class();

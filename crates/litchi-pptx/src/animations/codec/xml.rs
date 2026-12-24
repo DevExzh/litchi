@@ -5,6 +5,7 @@
 /// - [`semantic`] owns private parser state and typed timing interpretation.
 /// - [`writer`] owns compact, model-aware XML serialization.
 mod parser;
+pub(super) use parser::read_effects;
 mod semantic;
 mod writer;
 

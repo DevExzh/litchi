@@ -117,7 +117,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         let mut targets = child
             .as_pptx()
             .filter(|s| s.has_timing())
-            .map(|_| Vec::new());
+            .map(|_| std::collections::HashMap::new());
         for shape in children(&child) {
             let shape = shape?;
             match shape.kind() {
@@ -135,7 +135,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                     if let Some(targets) = &mut targets
                         && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id())
                     {
-                        targets.push((id, slot));
+                        targets.insert(id, slot);
                     }
                     // A placeholder is restored with one text replacement.
                     // Keep only properties supported alongside that text.
@@ -250,7 +250,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             if let Some(targets) = &mut targets
                 && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id())
             {
-                targets.push((id, count));
+                targets.insert(id, count);
             }
             // Text goes through `set`, whose `\n` separates paragraphs.
             let text = shape_text(&shape)?;
@@ -262,15 +262,14 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             }
         }
         #[cfg(feature = "pptx")]
-        if let Some(mut targets) = targets
+        if let Some(targets) = targets
             && let Some(slide) = child.as_pptx()
         {
-            targets.sort_unstable();
             let complete = slide.dump_animations(&mut |id, paragraph, props| {
-                let Ok(i) = targets.binary_search_by_key(&id, |x| x.0) else {
+                let Some(i) = targets.get(&id) else {
                     return false;
                 };
-                let mut parent = format!("{path}/shape[{}]", targets[i].1);
+                let mut parent = format!("{path}/shape[{i}]");
                 if let Some(n) = paragraph {
                     parent.push_str(&format!("/paragraph[{}]", u64::from(n) + 1));
                 }

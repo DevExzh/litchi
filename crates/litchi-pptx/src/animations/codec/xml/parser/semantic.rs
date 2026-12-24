@@ -1254,7 +1254,7 @@ impl TimingParser {
         Some(repair)
     }
 
-    pub(super) fn finish(mut self, xml: &[u8], limits: Limits) -> Result<Sequence> {
+    pub(super) fn finish(mut self, xml: &[u8], limits: Limits, preserve: bool) -> Result<Sequence> {
         if !self.pending.is_empty()
             || !self.time_nodes.is_empty()
             || self.timing_depth.is_some()
@@ -1332,7 +1332,10 @@ impl TimingParser {
         // A repaired sequence cannot round-trip its preserved timing subtree
         // verbatim: the preservation still contains the skipped entries, so
         // the repaired model regenerates instead.
-        if !dropped_targets && let Some(range) = self.timing_range {
+        if preserve
+            && !dropped_targets
+            && let Some(range) = self.timing_range
+        {
             let raw = xml
                 .get(range)
                 .ok_or_else(|| invalid("timing subtree range is outside slide XML"))?;

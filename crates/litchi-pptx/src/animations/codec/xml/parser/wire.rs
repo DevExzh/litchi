@@ -425,6 +425,15 @@ pub(super) fn parse_processed_timing(
     require_valid_targets: bool,
     limits: Limits,
 ) -> Result<Sequence> {
+    read_effects(xml, require_valid_targets, limits, true)
+}
+
+pub(in crate::animations) fn read_effects(
+    xml: &[u8],
+    require_valid_targets: bool,
+    limits: Limits,
+    preserve: bool,
+) -> Result<Sequence> {
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     reader.config_mut().trim_text(true);
@@ -541,5 +550,5 @@ pub(super) fn parse_processed_timing(
     if depth != 0 {
         return Err(invalid("incomplete animation XML"));
     }
-    parser.finish(xml, limits)
+    parser.finish(xml, limits, preserve)
 }

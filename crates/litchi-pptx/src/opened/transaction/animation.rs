@@ -6,7 +6,7 @@ use crate::opened::xml;
 use crate::{Error, Result};
 use std::collections::{BTreeSet, HashMap};
 
-fn read(xml: &[u8], limits: Limits) -> Result<Vec<Playback>> {
+fn read(xml: &[u8], limits: Limits) -> Result<(Vec<Playback>, String)> {
     reproducible(Sequence::parse_slide_xml(xml, limits)?, limits)
 }
 
@@ -23,18 +23,17 @@ fn targets(seq: Sequence) -> Result<Vec<Playback>> {
     Ok(seq.into_playback())
 }
 
-fn reproducible(seq: Sequence, limits: Limits) -> Result<Vec<Playback>> {
+fn reproducible(seq: Sequence, limits: Limits) -> Result<(Vec<Playback>, String)> {
     let raw = seq.preserved_timing_xml().unwrap_or_default().to_owned();
     let effects = targets(seq)?;
     if animations::render(&effects, limits.max_output_bytes)? != raw {
         return Err(animations::unsupported());
     }
-    Ok(effects)
+    Ok((effects, raw))
 }
 
-fn replace(xml: &[u8], old: &[Playback], effects: &[Playback], limits: Limits) -> Result<Vec<u8>> {
+fn replace(xml: &[u8], raw: &str, effects: &[Playback], limits: Limits) -> Result<Vec<u8>> {
     let start = crate::presentation::transition::timing_position(xml)?;
-    let raw = animations::render(old, limits.max_output_bytes)?;
     if !xml[start..].starts_with(raw.as_bytes()) {
         return Err(animations::unsupported());
     }
@@ -63,7 +62,7 @@ impl Edit {
             .semantic_limits()
             .animations()
             .constrained_by_source(self.working.read_limits());
-        let old = read(owner.blob(), limits)?;
+        let (old, raw) = read(owner.blob(), limits)?;
         if old == effects {
             return Ok(false);
         }
@@ -82,7 +81,7 @@ impl Edit {
                 "the presentation is modification protected",
             ));
         }
-        let xml = replace(owner.blob(), &old, effects, limits)?;
+        let xml = replace(owner.blob(), &raw, effects, limits)?;
         self.working
             .get_part_mut(&selected.part_name)?
             .set_blob(xml);
@@ -100,14 +99,14 @@ pub(in crate::opened) fn remove(
         max_output_bytes: max.min(Limits::DEFAULT.max_output_bytes),
         ..Limits::DEFAULT
     };
-    let old = read(xml, limits)?;
-    let mut next = old.clone();
+    let (mut next, raw) = read(xml, limits)?;
+    let len = next.len();
     next.retain(|e| !ids.contains(&e.timing.shape_id));
-    if old.len() == next.len() {
+    if len == next.len() {
         return Err(animations::unsupported());
     }
     renumber(&mut next);
-    replace(candidate, &old, &next, limits)
+    replace(candidate, &raw, &next, limits)
 }
 
 fn renumber(effects: &mut [Playback]) {
@@ -133,18 +132,15 @@ pub(super) fn copy(
     {
         return Ok(());
     }
-    let effects = reproducible(sequence, limits)?;
-    let old = read(dest, limits)?;
-    let mut next = old.clone();
+    let (effects, _) = reproducible(sequence, limits)?;
+    let (mut next, raw) = read(dest, limits)?;
     for mut e in effects {
         if let Some(id) = map.get(&e.timing.shape_id) {
             e.timing.shape_id = *id;
             next.push(e);
         }
     }
-    if next.len() != old.len() {
-        renumber(&mut next);
-        *dest = replace(dest, &old, &next, limits)?;
-    }
+    renumber(&mut next);
+    *dest = replace(dest, &raw, &next, limits)?;
     Ok(())
 }

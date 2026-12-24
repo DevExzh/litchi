@@ -12,7 +12,9 @@ use super::{
 use crate::Result;
 
 impl Effect {
-    pub(in crate::animations) fn from_preset_parts(class: &str, id: u32) -> Self {
+    /// Resolve a preset in its native class, retaining unrecognized combinations.
+    #[must_use]
+    pub fn from_preset_parts(class: &str, id: u32) -> Self {
         match (class, id) {
             ("entr", 1) => Self::Appear,
             ("entr", 2) => Self::FlyIn,

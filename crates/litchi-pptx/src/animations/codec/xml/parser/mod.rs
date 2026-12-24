@@ -3,6 +3,7 @@
 mod semantic;
 mod validation;
 mod wire;
+pub(in crate::animations) use wire::read_effects;
 
 #[cfg(test)]
 mod tests;
