@@ -1145,6 +1145,7 @@ PropertyKey: TypeAlias = Literal[
     "markRPr.strike",
     "markRPr.underline",
     "marker",
+    "marker.color",
     "markerColor",
     "markerSize",
     "markers",
