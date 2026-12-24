@@ -844,7 +844,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- DOCX, XLSX and PPTX chart edits now keep supported settings under `--unsupported warn`, name skipped keys and preserve title and axis formatting on extended charts.
+- DOCX, XLSX and PPTX chart edits now name ignored settings and preserve extended-chart formatting. Inapplicable settings such as a hole size on a bar chart can now fail by default. Use `--unsupported warn` to apply the remaining settings. Repeated title assignments are refused.
 - XLSB accepts the first custom number format in a workbook, validates new format codes and follows Excel’s icon order. Conversions to XLSB retain more conditional formats and long validation lists, and the CLI counts losses by sheet and content type.
 - ODS and FODS preserve significant spaces, tabs and line breaks in cells, formatted runs and comments.
 - New XLSB workbooks, including conversions from XLSX and XLS, now store conditional formats, data validations, hyperlinks and page settings in the order Excel expects. XLSX dumps warn when they skip page fitting, even with only one page count.
