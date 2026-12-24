@@ -109,7 +109,8 @@ also covers the fields after it. Without `aggregate` they are summed.
 LibreOffice may mix up the measures when it refreshes a report with more than
 two measures of the same field.
 
-Times that differ by less than a second share one row or column, as in Excel.
+Times that round to the same second share one
+row or column.
 If the same field is also in `values`, each time gets its own.
 
 The `position` cell includes the filter area. By default the report starts
