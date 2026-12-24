@@ -169,3 +169,78 @@ fn warnings_name_the_caller_key_in_either_order() {
         }
     }
 }
+
+#[test]
+fn comma_heading_and_custom_total_reuse_the_source_cells() {
+    let data = small_sheet(
+        "Data",
+        r#"<row r="1"><c r="A1" t="inlineStr"><is><t>Cost, EUR</t></is></c></row><row r="2"><c r="A2"><v>4</v></c></row><row r="3"><c r="A3"><f>SUM(A2:A2)</f><v>4</v></c></row>"#,
+    );
+    let source = crate::open_bytes(workbook(&[data], "", STRINGS, &styles())).unwrap();
+    let book = source
+        .apply(add(props! {
+            Key::wire("ref")=>"A1:A3", Key::wire("totalRow")=>true,
+            Key::wire("totalsRowFunction")=>"custom"
+        }))
+        .unwrap()
+        .into_file();
+    let dump = book.dump().unwrap();
+    let replay = crate::create(litchi_core::FileFormat::Xlsx)
+        .unwrap()
+        .batch(dump.items(), crate::BatchMode::Atomic)
+        .unwrap();
+    for file in [&book, replay.file()] {
+        let package = Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+        let (_, part) = package.workbook_ref().table("Table1").unwrap().unwrap();
+        let column = &part.table().columns[0];
+        assert_eq!(column.name, "Cost, EUR");
+        assert_eq!(
+            column.totals_row_formula.as_ref().unwrap().text,
+            "SUM(A2:A2)"
+        );
+    }
+}
+
+#[test]
+fn no_op_after_add_retains_the_new_table_and_the_original_inverse() {
+    let file = crate::open_bytes(kitchen()).unwrap();
+    let add = add(
+        props! {Key::wire("ref")=>"K1:L4",Key::wire("showHeader")=>false, Key::wire("style")=>"none"},
+    );
+    let mut set = BatchItem::new("set");
+    set.path = Some("/Data/table[2]".into());
+    set.props = Some(
+        Props::new()
+            .with(Key::wire("showHeader"), false)
+            .with(Key::wire("bandRows"), true),
+    );
+    let mut opposite = set.clone();
+    opposite.props = Some(Props::new().with(Key::wire("bandRows"), false));
+    let after = file.apply(&add).unwrap().into_file();
+    let same = after.apply(&set).unwrap();
+    assert!(!same.value().changed);
+    assert_eq!(after.to_bytes().unwrap(), same.file().to_bytes().unwrap());
+    let batch = file
+        .batch(&[add, set.clone(), opposite, set], crate::BatchMode::Atomic)
+        .unwrap();
+    assert!(
+        batch
+            .file()
+            .get("/Data/table[2]")
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .any(|p| p.key() == "bandedRows" && p.to_string() == "true")
+    );
+    assert_eq!(
+        batch
+            .patch()
+            .inverse()
+            .apply(batch.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        file.to_bytes().unwrap()
+    );
+}
