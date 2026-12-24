@@ -295,7 +295,21 @@ src/table/cells/fraction_format.rs raw
 src/table/cells/mod.rs structural
 src/table/cells/number_format.rs raw
 src/table/cells/percentage_format.rs raw
-src/table/cells/pop_up_menu.rs lazy buffa_numbers_table_cell_currency_format_generated buffa_numbers_table_cell_date_time_format_generated buffa_numbers_table_cell_duration_format_generated buffa_numbers_table_cell_fraction_format_generated buffa_numbers_table_cell_pop_up_menu_generated buffa_numbers_table_cell_text_format_generated
+src/table/cells/pop_up_menu.rs wire
+src/table/cells/pop_up_menu/currency.rs lazy buffa_numbers_table_cell_currency_format_generated
+src/table/cells/pop_up_menu/date_time.rs lazy buffa_numbers_table_cell_date_time_format_generated
+src/table/cells/pop_up_menu/decimal.rs lazy buffa_numbers_table_cell_pop_up_menu_generated
+src/table/cells/pop_up_menu/duration.rs lazy buffa_numbers_table_cell_duration_format_generated
+src/table/cells/pop_up_menu/emit.rs raw
+src/table/cells/pop_up_menu/fraction.rs lazy buffa_numbers_table_cell_fraction_format_generated
+src/table/cells/pop_up_menu/read.rs lazy buffa_numbers_table_cell_pop_up_menu_generated
+src/table/cells/pop_up_menu/requirements.rs raw
+src/table/cells/pop_up_menu/tests.rs test
+src/table/cells/pop_up_menu/tests/decimal_tests.rs test
+src/table/cells/pop_up_menu/tests/duration_tests.rs test
+src/table/cells/pop_up_menu/text.rs lazy buffa_numbers_table_cell_text_format_generated
+src/table/cells/pop_up_menu/wire.rs wire
+src/table/cells/pop_up_menu/write.rs raw
 src/table/cells/scientific_format.rs raw
 src/table/cells/storage.rs wire
 src/table/cells/storage/data_lists.rs lazy buffa_numbers_table_cell_storage_generated
