@@ -1,0 +1,205 @@
+#![cfg(feature = "rtf")]
+
+use litchi_core::FileFormat;
+use litchi_ops::{
+    BatchItem, BatchMode, Code, File, Key, NewNode, Placement, Props, create, open_bytes,
+};
+
+const TABLE: &str = "/body/tbl[1]";
+const ROW: &str = "/body/tbl[1]/tr[1]";
+
+fn cells(file: &File) -> Vec<String> {
+    file.query("tc")
+        .unwrap()
+        .map(|c| c.unwrap().view().text().unwrap().unwrap().into_owned())
+        .collect()
+}
+
+fn sample() -> NewNode<'static> {
+    NewNode::wire("table")
+        .prop(Key::wire("data"), r"A,\{水};🍊,D")
+        .prop(Key::wire("colWidths"), "1440,2880")
+        .prop(Key::wire("border.all"), "double;8;FF0000")
+}
+
+#[test]
+fn add_table_preserves_source_and_round_trips() {
+    for bytes in [
+        br"{\rtf1\ansi}".as_slice(),
+        br"{\rtf1\ansi{\*\myvendor a}\pard\b Hello}",
+        br"{\rtf1\ansi{\pard\plain Hello\par}}",
+    ] {
+        let file = open_bytes(bytes.to_vec()).unwrap();
+        let commit = file.edit(|e| e.add("/body", sample())).unwrap();
+        let out = commit.file().to_bytes().unwrap();
+        let raw = std::str::from_utf8(&out).unwrap();
+        assert!(raw.contains(r"\clbrdrr\brdrdb\brdrw20\brdrcf1"));
+        assert!(raw.contains(r"\cellx4320"));
+        assert_eq!(raw.matches(r"\cellx").count(), 4);
+        if bytes.contains(&b'*') {
+            assert!(raw.contains(r"{\*\myvendor a}\pard\b Hello"));
+        }
+        let reopened = open_bytes(out).unwrap();
+        assert_eq!(cells(&reopened), ["A", r"\{水}", "🍊", "D"]);
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
+fn row_and_cell_positions_and_undo() {
+    let file = create(FileFormat::Rtf)
+        .unwrap()
+        .add("/body", sample())
+        .unwrap()
+        .file;
+    let row = file
+        .add(
+            TABLE,
+            NewNode::wire("tr")
+                .at(Placement::before(ROW).unwrap())
+                .prop(Key::wire("cols"), 1),
+        )
+        .unwrap();
+    assert_eq!(row.path.to_string(), ROW);
+    let cell = row
+        .file
+        .add(
+            ROW,
+            NewNode::wire("tc")
+                .prop(Key::wire("text"), "last")
+                .prop(Key::wire("width"), "2cm"),
+        )
+        .unwrap();
+    assert_eq!(cell.path.to_string(), format!("{ROW}/tc[2]"));
+    assert_eq!(cells(&cell.file), ["", "last", "A", r"\{水}", "🍊", "D"]);
+    let old = cell.file.to_bytes().unwrap();
+    let removed = cell.file.edit(|e| e.remove(ROW)).unwrap();
+    assert_eq!(cells(removed.file()), cells(&file));
+    assert_eq!(
+        removed
+            .patch()
+            .inverse()
+            .apply(removed.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        old
+    );
+    let second = removed.file().add("/body", sample()).unwrap();
+    assert_eq!(second.path.to_string(), "/body/tbl[2]");
+    assert_eq!(cells(&second.file.remove(TABLE).unwrap()), cells(&file));
+    assert!(cells(&file.remove(TABLE).unwrap()).is_empty());
+}
+
+#[test]
+fn word_rows_and_neighbouring_paragraphs() {
+    let bytes = include_bytes!("../../../test-data/microsoft-office/word/word-rtf-table-grid.rtf");
+    let file = open_bytes(bytes.to_vec()).unwrap();
+    let more = file.add(TABLE, NewNode::wire("row")).unwrap();
+    assert_eq!(more.path.to_string(), "/body/tbl[1]/tr[3]");
+    assert_eq!(
+        cells(&more.file),
+        ["Key", "Value", "RTF_CELL_006", "42", "", ""]
+    );
+    assert_eq!(
+        more.file
+            .remove("/body/tbl[1]/tr[3]")
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+    assert!(cells(&file.remove(TABLE).unwrap()).is_empty());
+    let short = file.remove("/body/tbl[1]/tr[2]").unwrap();
+    assert_eq!(cells(&short), ["Key", "Value"]);
+    let file = open_bytes(
+        br"{\rtf1\ansi\pard Before\par\trowd\cellx500\intbl A\cell\row\pard\plain\b After\par}"
+            .to_vec(),
+    )
+    .unwrap();
+    assert_eq!(
+        file.remove(TABLE).unwrap().to_bytes().unwrap(),
+        br"{\rtf1\ansi\pard Before\par\pard\plain\b After\par}"
+    );
+}
+
+#[test]
+fn refuse_ambiguous_or_conflicting_inputs() {
+    let file = create(FileFormat::Rtf).unwrap();
+    for props in [
+        [("rows", "1"), ("data", "a;b")],
+        [("cols", "1"), ("data", "a,b")],
+        [("colWidths", "10,20"), ("cols", "3")],
+        [("cols", "2"), ("COLS", "1")],
+        [("data", "a,b"), ("border.top", "unknown")],
+    ] {
+        for order in [props, [props[1], props[0]]] {
+            let n = NewNode::wire("table")
+                .with_props(Props::from_wire(order))
+                .unwrap();
+            assert_eq!(file.add("/body", n).unwrap_err().code(), Code::InvalidValue);
+        }
+    }
+    for input in [
+        r"{\rtf1\trowd\cellx5000\intbl\itap2 Inner\nestcell{\*\nesttableprops\itap2\trowd\cellx1000\nestrow}\intbl\itap1\cell\row}",
+        r"{\rtf1\formprot\trowd\cellx500\intbl A\cell\row}",
+    ] {
+        let file = open_bytes(input.as_bytes().to_vec()).unwrap();
+        assert!(file.remove(TABLE).is_err());
+        assert!(file.add(TABLE, NewNode::wire("row")).is_err());
+        assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
+    }
+}
+
+#[test]
+fn many_rows_share_one_edit_and_report_the_offending_command() {
+    let mut item = BatchItem::new("add");
+    item.parent = Some(TABLE.into());
+    item.kind = Some("row".into());
+    let mut items = vec![item; 2000];
+    let file = create(FileFormat::Rtf)
+        .unwrap()
+        .add("/body", sample())
+        .unwrap()
+        .file;
+    let changed = file.batch(items.clone(), BatchMode::Atomic).unwrap();
+    assert_eq!(changed.file().query("tr").unwrap().count(), 2002);
+    items[1500].props = Some(Props::new().with(Key::wire("cols"), 0));
+    assert_eq!(
+        file.batch(items, BatchMode::Atomic).unwrap_err().item(),
+        Some(1500)
+    );
+}
+
+#[test]
+fn dump_replays_cell_data_even_when_text_contains_separators() {
+    let file = create(FileFormat::Rtf)
+        .unwrap()
+        .add("/body", sample())
+        .unwrap()
+        .file;
+    let file = file
+        .set(
+            "/body/tbl[1]/tr[2]/tc[2]",
+            Props::new().with(Key::wire("text"), "a;b,c"),
+        )
+        .unwrap();
+    let dump = file.dump().unwrap();
+    let copy = create(FileFormat::Rtf)
+        .unwrap()
+        .batch(dump.into_items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(cells(copy.file()), cells(&file));
+    let raw = String::from_utf8(copy.file().to_bytes().unwrap()).unwrap();
+    assert!(raw.contains(r"\clbrdrr\brdrdb\brdrw20\brdrcf1"));
+    assert!(raw.contains(r"\cellx4320"));
+}
