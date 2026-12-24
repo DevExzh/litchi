@@ -63,7 +63,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         } else {
             out.add("/", ElementKind::Slide, props)
         }
-        let mut ids = HashMap::new();
+        let mut ids: HashMap<&str, usize> = HashMap::new();
+        let mut targets: Vec<(usize, [i64; 4])> = Vec::new();
         let mut number = 0usize;
         let mut runs = [0u8; 2];
         // Attachments may refer to later shapes. Publish the boxes first.
@@ -72,18 +73,43 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         let lines = objects.iter().filter(|o| is_connector(o));
         for object in boxes.chain(lines) {
             let line = is_connector(object);
+            let mut ends = [None; 2];
+            let mut shape = None;
             let points = if line {
                 if !lost[0] || !lost[1] {
                     let [dash, markers] = decorations.get(file, scene, xml, object);
                     lost[0] |= dash;
                     lost[1] |= markers;
                 }
-                lost[2] |=
-                    scene.connector_attribute(xml, object, "type").as_deref() == Some("lines");
-                lost[3] |= scene
-                    .connector_attribute(xml, object, "line-skew")
-                    .is_some();
-                connector::points(scene, xml, object)
+                let route = scene.connector_routing(xml, object);
+                lost[2] |= route.kind.as_deref() == Some("lines");
+                lost[3] |= route.skew;
+                shape = connector::preset(object, route.kind.as_deref());
+                let Some(mut coords) = connector::points(scene, xml, object) else {
+                    omitted = true;
+                    continue;
+                };
+                // Impress moves a glued endpoint when the target moves. Only a
+                // free end still takes its position from the stored SVG path.
+                for (i, id) in route.targets.iter().enumerate() {
+                    let Some(id) = id else { continue };
+                    let site = route.sites[i];
+                    let Some(&index) = ids.get(id.as_str()) else {
+                        omitted = true;
+                        continue;
+                    };
+                    let (n, rect) = targets[index];
+                    if site >= 4 || ends[0].is_some_and(|(first, _)| n == first) {
+                        omitted = true;
+                        continue;
+                    }
+                    ends[i] = Some((n, site));
+                    coords[2 * i..2 * i + 2]
+                        .copy_from_slice(&connector::glue_points(rect)[site as usize]);
+                }
+                let [x, y, u, v] = coords;
+                lost[4] |= ends == [None; 2] && (x > u || y > v);
+                Some(coords)
             } else if object.children().is_empty()
                 && object.table().is_none()
                 && object.href().is_none()
@@ -121,19 +147,19 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             *count = count.saturating_add(1);
             if !line {
                 number += 1;
-                if let Some(id) = object.id() {
-                    ids.insert(id, number);
+                if let (Some(id), Some(rect)) = (object.id(), points) {
+                    ids.insert(id, targets.len());
+                    targets.push((number, rect));
                 }
                 omitted |= object.kind() != ObjectKind::Frame || object.style_name().is_some();
                 out.add(&path, ElementKind::Shape, props);
                 continue;
             }
+            if let Some(shape) = shape {
+                put(&mut props, "shape", shape.into());
+            }
             let cache = connector::Properties::default();
-            for (index, key) in [
-                (connector::SHAPE, "shape"),
-                (connector::COLOR, "color"),
-                (connector::WIDTH, "lineWidth"),
-            ] {
+            for (index, key) in [(connector::COLOR, "color"), (connector::WIDTH, "lineWidth")] {
                 let Some(value) = cache.get(file, object, index) else {
                     continue;
                 };
@@ -145,23 +171,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                     _ => omitted = true,
                 }
             }
-            let mut first = None;
-            for i in 0..2 {
-                let Some(id) = scene.connector_attribute(xml, object, connector::IDS[i]) else {
-                    continue;
-                };
-                let site = scene
-                    .connector_attribute(xml, object, connector::SITES[i])
-                    .and_then(|s| s.parse::<u32>().ok())
-                    .unwrap_or(0);
-                let Some(&n) = ids
-                    .get(id.as_str())
-                    .filter(|&&n| Some(n) != first && site < 4)
-                else {
-                    omitted = true;
-                    continue;
-                };
-                first = Some(n);
+            for (i, end) in ends.into_iter().enumerate() {
+                let Some((n, site)) = end else { continue };
                 put(&mut props, ["from", "to"][i], n.to_string().into());
                 put(
                     &mut props,
@@ -169,7 +180,6 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                     PropValue::Int(i64::from(connector::reverse(site))),
                 );
             }
-            lost[4] |= first.is_none() && points.is_some_and(|[x, y, u, v]| x > u || y > v);
             out.add(&path, ElementKind::Connector, props);
         }
         for (skip, what) in lost.into_iter().zip([

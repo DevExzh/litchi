@@ -1,5 +1,5 @@
 //! Resolve endpoint references against the original slide before moving either end.
-use super::super::connector::{IDS, SITES, bounds, points, rectangle, reverse, route};
+use super::super::connector::{IDS, SITES, bounds, glue_points, points, rectangle, reverse, route};
 use super::{
     Item, Kind, Nav, Node, Odp, Plan, SemanticLimits, Values, WriteCommit, admit, commit_changes,
     drawing_path, object_kind,
@@ -257,13 +257,13 @@ fn attachments(
             .and_then(|p| rectangle(&objects[p]))
             .map(center);
         let site = match rectangle(&objects[n]) {
-            Some(rect @ [x, y, u, v]) => {
-                let c = center(rect);
-                let pairs = [[c[0], y], [u, c[1]], [c[0], v], [x, c[1]]];
+            Some(rect) => {
+                let pairs = glue_points(rect);
                 if single {
                     single_end(coords, i, pairs, sites[i], request.axes)
                 } else {
-                    let site = sites[i].unwrap_or_else(|| other.map_or(0, |b| facing(c, b)));
+                    let site =
+                        sites[i].unwrap_or_else(|| other.map_or(0, |b| facing(center(rect), b)));
                     coords[2 * i..2 * i + 2].copy_from_slice(&pairs[site as usize]);
                     site
                 }

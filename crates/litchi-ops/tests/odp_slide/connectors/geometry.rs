@@ -224,3 +224,77 @@ fn dump_names_each_omitted_decoration_or_route_once_on_an_unstyled_slide() {
         }
     }
 }
+
+#[test]
+fn replay_uses_the_moved_glue_point_and_keeps_the_free_end() {
+    for file in presentations(&deck()) {
+        for (target, site) in [("from", "fromIdx"), ("to", "toIdx")] {
+            let args = Props::from_wire([
+                (target, "1"),
+                (site, "3"),
+                ("x", "6cm"),
+                ("y", "3cm"),
+                ("width", "6cm"),
+                ("height", "4cm"),
+            ]);
+            let line = file
+                .add(FIRST, NewNode::wire("connector").with_props(args).unwrap())
+                .unwrap()
+                .file;
+            let moved = line
+                .set(
+                    "/slide[1]/shape[1]",
+                    Props::from_wire([("x", "14cm"), ("y", "9cm")]),
+                )
+                .unwrap();
+            assert_eq!(points(&moved), points(&line));
+            let expected = if target == "from" {
+                ["18cm", "10cm", "12cm", "7cm"]
+            } else {
+                ["12cm", "7cm", "18cm", "10cm"]
+            };
+            assert_eq!(points(&replay(&moved)), expected);
+        }
+    }
+}
+
+#[test]
+fn replay_updates_each_still_attached_end_independently() {
+    let source = deck().replace("</d:page>", r#"<d:rect d:name="B" svg:x="12cm" svg:y="6cm" svg:width="4cm" svg:height="2cm"/></d:page>"#);
+    for file in presentations(&source) {
+        let args = Props::from_wire([("from", "1"), ("fromIdx", "3"), ("to", "2"), ("toIdx", "1")]);
+        let line = file
+            .add(FIRST, NewNode::wire("connector").with_props(args).unwrap())
+            .unwrap()
+            .file;
+        let moved = line
+            .set(
+                "/slide[1]/shape[1]",
+                Props::from_wire([("x", "14cm"), ("y", "9cm")]),
+            )
+            .unwrap()
+            .set(
+                "/slide[1]/shape[2]",
+                Props::from_wire([("x", "1cm"), ("y", "0cm")]),
+            )
+            .unwrap();
+        for (detach, expected) in [
+            (None, ["18cm", "10cm", "1cm", "1cm"]),
+            (Some("from"), ["6cm", "3cm", "1cm", "1cm"]),
+            (Some("to"), ["18cm", "10cm", "12cm", "7cm"]),
+        ] {
+            let result = match detach {
+                Some(end) => replay(&moved.set(PATH, Props::from_wire([(end, "none")])).unwrap()),
+                None => replay(&moved),
+            };
+            let raw = xml(&result);
+            let scene = litchi_odp::scene::Scene::parse(&raw).unwrap();
+            assert_eq!(
+                scene
+                    .connector_points(&raw, &scene.pages()[0].objects()[2])
+                    .unwrap(),
+                expected
+            );
+        }
+    }
+}

@@ -34,15 +34,33 @@ pub(crate) fn reverse(site: u32) -> u32 {
 }
 
 pub(super) fn route(scene: &Scene, xml: &str, object: &Object) -> Option<&'static str> {
-    if object.kind() == ObjectKind::Line {
-        return Some("line");
+    route_kind(
+        object,
+        scene.connector_attribute(xml, object, "type").as_deref(),
+    )
+    .map(|(odf, _)| odf)
+}
+
+fn route_kind(object: &Object, kind: Option<&str>) -> Option<(&'static str, &'static str)> {
+    if object.kind() == ObjectKind::Line || kind == Some("line") {
+        return Some(("line", "straight"));
     }
-    match scene.connector_attribute(xml, object, "type").as_deref() {
-        Some("line") => Some("line"),
-        Some("curve") => Some("curve"),
-        Some("standard" | "lines") | None => Some("standard"),
+    match kind {
+        Some("curve") => Some(("curve", "curve")),
+        Some("standard" | "lines") | None => Some(("standard", "elbow")),
         _ => None,
     }
+}
+
+pub(crate) fn preset(object: &Object, kind: Option<&str>) -> Option<&'static str> {
+    route_kind(object, kind).map(|(_, name)| name)
+}
+
+/// The four rectangular glue points in ODF order.
+#[inline(never)]
+pub(crate) fn glue_points([x, y, u, v]: [i64; 4]) -> [[i64; 2]; 4] {
+    let (cx, cy) = (x.midpoint(u), y.midpoint(v));
+    [[cx, y], [u, cy], [cx, v], [x, cy]]
 }
 
 #[inline(never)]
@@ -117,13 +135,10 @@ impl<'a> Properties<'a> {
                 };
                 Some(Value::Int(i64::from(reverse(site))))
             },
-            SHAPE => Some(Value::Text(Cow::Borrowed(
-                match route(scene, xml, object)? {
-                    "line" => "straight",
-                    "curve" => "curve",
-                    _ => "elbow",
-                },
-            ))),
+            SHAPE => Some(Value::Text(Cow::Borrowed(preset(
+                object,
+                get("type").as_deref(),
+            )?))),
             COLOR | WIDTH => {
                 let style = self.graphic.get_or_init(|| {
                     object.style_name()?;
