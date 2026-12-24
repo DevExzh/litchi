@@ -29,11 +29,11 @@ fn excel_plot_settings_reopen_repeat_and_undo() {
         (1, "legend.overlay", "false", "true"),
         (1, "chartFill", "bg1", "#125678"),
         (2, "dispBlanksAs", "zero", "gap"),
-        (5, "gapdepth", "150", "220"),
+        (10, "gapdepth", "150", "220"),
         (7, "bubbleScale", "100", "240"),
         (3, "firstSliceAngle", "0", "120"),
         (3, "explosion", "0", "25"),
-        (13, "holeSize", "50", "72"),
+        (14, "holeSize", "50", "72"),
     ] {
         let path = format!("/sheet[{sheet}]/chart[1]");
         let setting = |s: &'static str| Props::new().with(Key::wire(key), s);
@@ -76,7 +76,7 @@ fn excel_plot_settings_reopen_repeat_and_undo() {
         );
         let item = |v| {
             let mut item = BatchItem::new("set");
-            item.path = Some(path.clone());
+            item.path = Some(path.as_str().into());
             item.props = Some(setting(v));
             item
         };
