@@ -42,6 +42,11 @@ impl Grid<'_> {
             let Some((Some(owner), mut rect)) =
                 attribute(xml, s, target.as_bytes())?.and_then(|v| parse_address(&v))
             else {
+                if matches!(change, Change::Drop)
+                    && !xml[s.start..s.tag_end].contains(&*escape_xml(self.sheet))
+                {
+                    continue;
+                }
                 return invalid("unsupported ODS database-range address");
             };
             if owner != self.sheet {

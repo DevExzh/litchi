@@ -15,6 +15,7 @@ mod database;
 mod insert;
 mod parts;
 mod references;
+mod removal;
 use references::Origin;
 
 use super::compact;
@@ -98,6 +99,7 @@ impl Grid<'_> {
     #[inline(never)]
     pub(in crate::advanced) fn plan(&self, change: Change<'_>) -> Result<Vec<Splice>> {
         if change.rows().is_none()
+            && !matches!(change, Change::Drop)
             && self
                 .package
                 .styles_xml()
@@ -107,6 +109,11 @@ impl Grid<'_> {
         }
         let mut edits = Vec::new();
         self.databases(change, &mut edits)?;
+        if matches!(change, Change::Drop) {
+            self.removal(&mut edits)?;
+            sf::sort_edits(&mut edits);
+            return Ok(edits);
+        }
         let parent = self.spans[self.table]
             .parent
             .ok_or_else(|| super::invalid_error("missing spreadsheet"))?;
@@ -183,29 +190,10 @@ impl Grid<'_> {
                 continue;
             }
             let selected = parent.is_some() && sheet.start <= s.start && s.start < sheet.end;
-            if selected && matches!(change, Change::Drop) {
-                continue;
-            }
             if sf::is_element(s, sf::TEXT, "a") {
                 return invalid("ODS structural edit cannot update hyperlink targets");
             }
-            // Unrelated content on surviving sheets need not be editable.
             let original = &xml[s.start..s.tag_end];
-            if matches!(change, Change::Drop)
-                && !map
-                && !sf::is_element(s, sf::CALCEXT, "condition")
-                && ![
-                    "address",
-                    "formula",
-                    "expression",
-                    "print-ranges",
-                    "condition",
-                ]
-                .iter()
-                .any(|key| original.contains(key))
-            {
-                continue;
-            }
             let validation = s.namespace.as_deref() == Some(TABLE)
                 && includes_name(
                     b"content-validations content-validation help-message error-message",
@@ -261,7 +249,7 @@ impl Grid<'_> {
                     .and_then(|(_, v)| sf::address_cell(v));
                 if let Some((owner, (r, c))) = base {
                     if let Some(name) = owner {
-                        origin.local = name.eq_ignore_ascii_case(self.sheet);
+                        origin.local = self.is_sheet(&name);
                     }
                     if let Change::Line { rows, action } = change {
                         let at = if rows { r } else { c };

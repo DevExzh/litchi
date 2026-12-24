@@ -1749,7 +1749,6 @@ pub(crate) fn remove_sheet(source: &[u8], sheet: &str, max_output: usize) -> Res
     let xml = package.content_xml();
     let spans = scan(xml)?;
     let table = select_sheet(xml, &spans, sheet)?;
-    audit_logical_row_package(&package, true)?;
     let grid = Grid {
         package: &package,
         xml,

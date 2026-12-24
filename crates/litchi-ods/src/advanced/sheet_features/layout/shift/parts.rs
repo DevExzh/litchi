@@ -1,7 +1,7 @@
 //! Publish the content, common styles and Calc view changes together.
 
 use super::{Change, Grid, Result, Splice, compact, database, invalid, sf};
-use crate::advanced::{TABLE, attribute_field, children, is_element, one, resolved_attribute};
+use crate::advanced::{attribute_field, is_element, one, resolved_attribute};
 use sf::{XmlSourcePart, XmlSplicePublication, escape_xml, invalid_error};
 
 impl Grid<'_> {
@@ -20,7 +20,11 @@ impl Grid<'_> {
         {
             let spans = sf::scan(xml)?;
             let mut styles = Vec::new();
-            self.tags(xml, &spans, change, None, &mut styles)?;
+            if matches!(change, Change::Drop) {
+                self.allow(self.leftovers(xml, &spans, true, &mut styles)?)?;
+            } else {
+                self.tags(xml, &spans, change, None, &mut styles)?;
+            }
             if !styles.is_empty() {
                 parts.push(sf::publication(
                     &XmlSourcePart::load(package, "styles.xml")?,
@@ -133,19 +137,7 @@ impl Grid<'_> {
                 let to = if let Some(to) = new {
                     to
                 } else {
-                    let owner = self.spans[self.table]
-                        .parent
-                        .ok_or_else(|| invalid_error("missing spreadsheet"))?;
-                    let tabs = children(self.spans, owner, TABLE, "table");
-                    let next = tabs
-                        .iter()
-                        .find(|&&j| j > self.table)
-                        .or_else(|| tabs.iter().rev().find(|&&j| j < self.table));
-                    let Some(&next) = next else {
-                        return invalid("no remaining active table");
-                    };
-                    fallback = resolved_attribute(self.xml, self.spans, next, TABLE, "name")?
-                        .ok_or_else(|| invalid_error("missing next sheet name"))?;
+                    fallback = self.neighbour()?;
                     &fallback
                 };
                 let value = format!(
