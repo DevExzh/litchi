@@ -642,6 +642,10 @@ impl File {
                         {
                             ppt_replay = ppt.slide_count()? == 0;
                         }
+                        #[cfg(feature = "odp")]
+                        if index == 0 && verb == Verb::Meta && matches!(self, File::Odp(_)) {
+                            edit.odp_replay = true;
+                        }
                         #[cfg(feature = "rtf")]
                         if index == 0 && verb == Verb::Meta && matches!(self, File::Rtf(_)) {
                             edit.rtf_replay = true;
