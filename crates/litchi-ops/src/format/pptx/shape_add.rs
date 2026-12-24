@@ -46,7 +46,7 @@ impl Addition {
             let (_, entry) = SHAPE_WRITE_TABLE
                 .resolve(key.as_str())
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
-            entry.prepare(Operation::Add, value, |setter, scalar| {
+            let prepared = entry.prepare(Operation::Add, value, |setter, scalar| {
                 match setter {
                     ShapeSetter::Name => {
                         let Some(Scalar::Text(value)) = scalar else {
@@ -116,7 +116,8 @@ impl Addition {
                     },
                 }
                 Ok(())
-            })?;
+            });
+            prepared.map_err(|e| super::write::property_error(e, key.as_str()))?;
         }
         let required = |index: usize, name: &'static str| {
             geometry[index].ok_or_else(|| {

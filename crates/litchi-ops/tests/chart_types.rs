@@ -411,6 +411,12 @@ fn chart_sets_cover_type_data_geometry_axes_and_colors() {
             &format!("{path}/series[2]"),
             props! { litchi_ops::Key::wire("color") => "70AD47" },
         ));
+        let translucent = ["#70AD4780", "8070AD47", "70AD47"].map(|color| {
+            let color = props! { litchi_ops::Key::wire("color") => color };
+            let file = ok(edited.set(&format!("{path}/series[2]"), color));
+            file.to_bytes().unwrap()
+        });
+        assert!(translucent[0] == translucent[1] && translucent[0] != translucent[2]);
         let edited = ok(edited.set(
             path,
             props! { litchi_ops::Key::wire("axisTitle") => "Count" },

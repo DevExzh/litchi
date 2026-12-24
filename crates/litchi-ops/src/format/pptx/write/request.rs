@@ -241,39 +241,28 @@ const RULES: &[Rules] = &[
         )],
     },
     Rules {
-        kinds: &[Kind::Table],
-        rules: &[Rule::Covers(
-            "border.all",
-            &[
-                "border.left",
-                "border.right",
-                "border.top",
-                "border.bottom",
-                "border.horizontal",
-                "border.vertical",
-            ],
-            Code::InvalidValue,
-        )],
+        kinds: &[Kind::Table, Kind::Cell],
+        rules: &[
+            Rule::Retain("border.all", "border.left"),
+            Rule::Retain("border.all", "border.right"),
+            Rule::Retain("border.all", "border.top"),
+            Rule::Retain("border.all", "border.bottom"),
+            Rule::Retain("border.all", "border.horizontal"),
+            Rule::Retain("border.all", "border.vertical"),
+        ],
     },
     Rules {
         kinds: &[Kind::Cell],
-        rules: &[
-            Rule::Covers(
-                "padding",
-                &[
-                    "padding.left",
-                    "padding.right",
-                    "padding.top",
-                    "padding.bottom",
-                ],
-                Code::InvalidArgument,
-            ),
-            Rule::Covers(
-                "border.all",
-                &["border.left", "border.right", "border.top", "border.bottom"],
-                Code::InvalidValue,
-            ),
-        ],
+        rules: &[Rule::Covers(
+            "padding",
+            &[
+                "padding.left",
+                "padding.right",
+                "padding.top",
+                "padding.bottom",
+            ],
+            Code::InvalidArgument,
+        )],
     },
     Rules {
         kinds: &[Kind::Shape, Kind::Placeholder],
@@ -519,6 +508,21 @@ impl Request {
             fields.push(Field { key, value });
         }
         if fields.len() > 1 {
+            if matches!(kind, Kind::Shape | Kind::Placeholder) {
+                for (key, opacity) in [("fill", "opacity"), ("line", "lineOpacity")] {
+                    let assigned = |key| fields.iter().position(|f| f.key == key);
+                    if let (Some(paint), Some(i)) = (assigned(key), assigned(opacity))
+                        && super::paint::contradicts(fields[paint].value, fields[i].value)
+                        && let Some((name, _)) = props.iter().nth(i)
+                    {
+                        return Err(error(
+                            Code::UnsupportedProperty,
+                            "the color already supplies an alpha channel",
+                        )
+                        .with_property_wire(name.as_str()));
+                    }
+                }
+            }
             if matches!(kind, Kind::Slide | Kind::SlideMaster | Kind::SlideLayout) {
                 crate::format::presentation_values::check_background_alpha(props)
                     .map_err(|e| e.with_format(FileFormat::Pptx))?;

@@ -53,7 +53,7 @@ impl edit::Edit {
             ));
         }
         self.insert_paragraph(position, text)?;
-        let run = run.resolved(&crate::types::Formatting::default());
+        let mut run = run.resolved(&crate::types::Formatting::default());
         let source = self.source;
         edit::ensure_changed_publication_allowed(&source)?;
         let index = position.get();
@@ -96,8 +96,9 @@ impl edit::Edit {
                 None,
             )?;
             appearance::write_controls(&mut group, &p, base.new, &source)?;
-            let mut character = crate::types::Formatting::default();
+            let mut character = edit::run_format::plain(&source);
             base.new.apply_to(&mut character);
+            run = run.resolved(&character);
             run.apply_to(&mut character);
             expected = Some((p, character));
             edit::ParagraphLayout::from_raw(&p)
