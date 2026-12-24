@@ -32,6 +32,41 @@ impl super::Node<'_> {
         }
     }
 
+    // A heading containing a comma cannot be sent in a comma-separated
+    // list. Reuse the cell values that replay installs before the table.
+    pub(crate) fn dump_table_columns(
+        &self,
+        table: &litchi_xlsx::Table,
+        area: litchi_sheet::Rect,
+    ) -> Option<bool> {
+        use litchi_xlsx::{Address, Cell, TotalsRowFunction, Value};
+        let super::Item::Sheet(sheet) = self.item() else {
+            return None;
+        };
+        let explicit = !table.columns.iter().any(|c| c.name.contains(','));
+        for (i, c) in table.columns.iter().enumerate() {
+            let col = area.start().column().get() + i as u32;
+            if !explicit {
+                let at = Address::at(area.start().row().get(), col).ok()?;
+                if table.header_row_count == Some(0)
+                    || !matches!(sheet.grid.get()?.view(at).ok()?.stored(),Some(Cell::Value(Value::Text(t))) if t.as_str()==c.name)
+                {
+                    return None;
+                }
+            }
+            if c.totals_row_function == Some(TotalsRowFunction::Custom) {
+                let at = Address::at(area.end().0 - 1, col).ok()?;
+                if !matches!(
+                    sheet.grid.get()?.view(at).ok()?.stored(),
+                    Some(Cell::Formula(_))
+                ) {
+                    return None;
+                }
+            }
+        }
+        Some(explicit)
+    }
+
     pub(crate) fn dump_omits_print_titles(&self) -> bool {
         super::defined_names(self.file())
             .iter()

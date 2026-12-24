@@ -2,12 +2,14 @@
 
 use super::{Code, ElementKind, Error, Node, Out, Props};
 use crate::{Key, transaction::SemanticLimits};
-use litchi_xlsx::{Rect, Table, TotalsRowFunction};
+use litchi_xlsx::{Rect, Table};
 
 #[derive(Default)]
 pub(super) struct Tables {
-    items: Vec<(usize, Props<'static>)>,
+    items: Vec<(usize, Props<'static>, usize)>,
     names: std::collections::HashSet<String>,
+    table_bytes: usize,
+    history: usize,
 }
 
 impl Tables {
@@ -29,12 +31,24 @@ impl Tables {
             Ok(parts) => {
                 for part in parts {
                     let table = part.table();
-                    if let Some((area, props)) = properties(table)
+                    // Each new part, relationship and header stays in both endpoints
+                    // of every following table edit. Bound the plan before comparing
+                    // more ranges, even for a sheet with thousands of declarations.
+                    self.table_bytes = self.table_bytes.saturating_add(6 * 1024);
+                    for col in &table.columns {
+                        self.table_bytes =
+                            self.table_bytes.saturating_add(1024 + 24 * col.name.len());
+                    }
+                    self.history = self.history.saturating_add(self.table_bytes);
+                    if self.history > SemanticLimits::default().max_snapshot_bytes() {
+                        break;
+                    }
+                    if let Some((area, props)) = properties(node, table)
                         && !areas.iter().any(|other: &Rect| overlaps(*other, area))
                         && self.names.insert(table.name.to_uppercase())
                     {
                         areas.push(area);
-                        self.items.push((index, props));
+                        self.items.push((index, props, self.table_bytes));
                         skipped |= table.sort_state.is_some()
                             || table.columns.iter().any(|c| {
                                 c.calculated_column_formula.is_some()
@@ -56,15 +70,36 @@ impl Tables {
     }
 
     pub(super) fn emit(self, out: &mut Out) {
-        for (index, props) in self.items {
-            if out.items.len() >= SemanticLimits::default().max_operations() {
-                out.warnings.push(Error::new(
-                    Code::UnsupportedElement,
-                    "dump omitted XLSX tables at the batch limit",
-                ));
+        let mut truncated = self.history > SemanticLimits::default().max_snapshot_bytes();
+        if self.items.is_empty() && !truncated {
+            return;
+        }
+        // Include the workbook's fixed parts, cell markup and escaped strings.
+        // The worksheet can occur four times (two owners and two patch images).
+        let mut charge = 320usize * 1024;
+        for item in &out.items {
+            charge = charge.saturating_add(1024);
+            if let Some(props) = &item.props {
+                for (_, value) in props.iter() {
+                    charge = charge.saturating_add(24 * value.as_text().map_or(0, str::len));
+                }
+            }
+        }
+        let mut remaining = SemanticLimits::default().max_snapshot_bytes();
+        for (index, props, table_bytes) in self.items {
+            let charge = charge.saturating_add(table_bytes);
+            if out.items.len() >= SemanticLimits::default().max_operations() || charge > remaining {
+                truncated = true;
                 break;
             }
+            remaining -= charge;
             out.add(&format!("/sheet[{index}]"), ElementKind::Table, props);
+        }
+        if truncated {
+            out.warnings.push(Error::new(
+                Code::UnsupportedElement,
+                "dump omitted XLSX tables at the replay limit",
+            ));
         }
     }
 }
@@ -76,7 +111,10 @@ fn overlaps(a: Rect, b: Rect) -> bool {
         && b.start().column().get() < a.end().1
 }
 
-fn properties(table: &Table) -> Option<(Rect, Props<'static>)> {
+fn properties(
+    sheet: &crate::format::xlsx::Node<'_>,
+    table: &Table,
+) -> Option<(Rect, Props<'static>)> {
     let area = table.range().ok()?;
     let header = table.header_row_count.unwrap_or(1);
     let total = table.totals_row_count.unwrap_or(0);
@@ -86,11 +124,10 @@ fn properties(table: &Table) -> Option<(Rect, Props<'static>)> {
         || header > 1
         || area.rows() <= total
         || area.rows() < total + header
-        || table.columns.iter().any(|c| {
-            c.name.contains([',', '\t', '\r', '\n'])
-                || c.name.encode_utf16().count() > 255
-                || c.totals_row_function == Some(TotalsRowFunction::Custom)
-        })
+        || table
+            .columns
+            .iter()
+            .any(|c| c.name.contains(['\t', '\r', '\n']) || c.name.encode_utf16().count() > 255)
     {
         return None;
     }
@@ -103,7 +140,6 @@ fn properties(table: &Table) -> Option<(Rect, Props<'static>)> {
     let mut props = Props::new()
         .with(Key::wire("ref"), area.a1())
         .with(Key::wire("name"), table.name.clone())
-        .with(Key::wire("columns"), table.column_names().join(","))
         .with(Key::wire("headerRow"), header != 0)
         .with(Key::wire("totalRow"), total != 0)
         .with(
@@ -112,6 +148,9 @@ fn properties(table: &Table) -> Option<(Rect, Props<'static>)> {
                 .and_then(|s| s.name.clone())
                 .unwrap_or_else(|| "none".into()),
         );
+    if sheet.dump_table_columns(table, area)? {
+        props.push(Key::wire("columns"), table.column_names().join(","));
+    }
     if let Some(s) = style {
         for (k, flag) in [
             ("firstCol", s.show_first_column),
