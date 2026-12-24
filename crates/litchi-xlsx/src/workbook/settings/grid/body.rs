@@ -10,6 +10,23 @@ pub(super) struct Edits(pub Vec<(Range<usize>, String)>);
 
 impl Edits {
     #[inline(never)]
+    pub(super) fn insert(&mut self, at: usize, lines: Change<'_>, prefix: &str) {
+        self.push((at..at, inserted(lines, prefix)));
+    }
+
+    #[inline(never)]
+    pub(super) fn remove(&mut self, range: Range<usize>) {
+        self.push((range, String::new()));
+    }
+
+    #[inline(never)]
+    pub(super) fn replace(&mut self, xml: &str, range: Range<usize>, new: String) {
+        if xml[range.clone()] != new {
+            self.push((range, new));
+        }
+    }
+
+    #[inline(never)]
     pub(super) fn number(&mut self, at: Range<usize>, n: u32) {
         self.push((at, (n + 1).to_string()));
     }

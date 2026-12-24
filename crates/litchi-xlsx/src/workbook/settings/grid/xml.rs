@@ -3,9 +3,7 @@
 use super::body::{self, Edits, Up};
 use super::{Change, GridResult, INVALID, Shift, guard};
 use super::{markup, rules::Rule};
-use crate::raw::namespace::is_spreadsheetml_name;
 use litchi_sheet::{Cell, Rect};
-use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::{NsReader, events::Event};
 
 // Match element names as strings so long names can use one comparison.
@@ -19,14 +17,22 @@ fn field(xml: &str, span: std::ops::Range<usize>) -> &str {
     &xml[span]
 }
 
-#[inline(never)]
-fn attribute(
-    bytes: &[u8],
+struct Attributes<'a> {
+    xml: &'a str,
     start: usize,
-    tag: &quick_xml::events::BytesStart<'_>,
-    key: &[u8],
-) -> GridResult<std::ops::Range<usize>> {
-    guard::attribute(bytes, start, tag, key).map_err(|_| INVALID)
+    tag: &'a quick_xml::events::BytesStart<'a>,
+}
+
+impl Attributes<'_> {
+    #[inline(never)]
+    fn span(&self, key: &[u8]) -> GridResult<std::ops::Range<usize>> {
+        guard::attribute(self.xml.as_bytes(), self.start, self.tag, key).map_err(|_| INVALID)
+    }
+
+    #[inline(never)]
+    fn value(&self, key: &[u8]) -> GridResult<&str> {
+        Ok(field(self.xml, self.span(key)?))
+    }
 }
 
 pub(super) fn rewrite(
@@ -68,6 +74,7 @@ fn scan(
     let xml = std::str::from_utf8(bytes).map_err(|_| INVALID)?;
     let mut reader = NsReader::from_reader(bytes);
     let mut edits = Edits::default();
+    let steps = [(shift, (0, 0))];
     let mut depth = 0usize;
     let mut prefix = "";
     let mut pending = change.filter(|_| shift.insert);
@@ -113,13 +120,14 @@ fn scan(
         let mut foreign = false;
         let tag = match event {
             Event::Start(tag) | Event::Empty(tag) => {
-                if !is_spreadsheetml_name(&ns, tag.name(), tag.local_name().as_ref()) {
+                let ns = guard::bound(ns);
+                if guard::main_namespace(ns).is_none() {
                     let local = tag.local_name();
                     if workbook
                         && depth == 1
                         && !empty
                         && local.as_ref() == b"AlternateContent"
-                        && matches!(ns, ResolveResult::Bound(Namespace(uri)) if uri == markup::MC)
+                        && ns == guard::MC
                     {
                         guard::direct(&tag).map_err(|_| INVALID)?;
                         guard::folder_choice(&mut reader, false)
@@ -145,7 +153,7 @@ fn scan(
                             rule.formulas.push(from..start);
                         }
                     } else {
-                        edits.formula(xml, from..start, &[(shift, (0, 0))], sheet, local)?;
+                        edits.formula(xml, from..start, &steps, sheet, local)?;
                     }
                     continue;
                 }
@@ -166,20 +174,19 @@ fn scan(
                         let (begin, count, checkpoint) = group.take().ok_or(INVALID)?;
                         if kept == 0 {
                             edits.0.truncate(checkpoint);
-                            edits.push((begin..end, String::new()));
-                        } else if !count.is_empty() && field(xml, count.clone()) != kept.to_string()
-                        {
-                            edits.push((count, kept.to_string()));
+                            edits.remove(begin..end);
+                        } else if !count.is_empty() {
+                            edits.replace(xml, count, kept.to_string());
                         }
                     },
                     "sheetData" if shift.rows => {
                         if let Some(lines) = pending.take() {
-                            edits.push((start..start, body::inserted(lines, prefix)));
+                            edits.insert(start, lines, prefix);
                         }
                     },
                     "cols" if !shift.rows => {
                         if let Some(lines) = pending.take() {
-                            edits.push((start..start, body::inserted(lines, prefix)));
+                            edits.insert(start, lines, prefix);
                         }
                     },
                     "c" => {
@@ -198,7 +205,7 @@ fn scan(
                 if let Some((level, begin)) = drop_at
                     && level == depth
                 {
-                    edits.push((begin..end, String::new()));
+                    edits.remove(begin..end);
                     drop_at = None;
                 }
                 continue;
@@ -214,8 +221,11 @@ fn scan(
         let local = tag.local_name();
         let name = name_of(local.as_ref())?;
         guard::direct(&tag).map_err(|_| INVALID)?;
-        let attr = |key: &[u8]| attribute(bytes, start, &tag, key);
-        let value = |key: &[u8]| -> GridResult<&str> { Ok(field(xml, attr(key)?)) };
+        let attr = Attributes {
+            xml,
+            start,
+            tag: &tag,
+        };
         if depth == 0 {
             if name != if workbook { "workbook" } else { "worksheet" } {
                 return Err(INVALID);
@@ -228,7 +238,7 @@ fn scan(
                 prefix = xml.get(from..from + p.as_ref().len() + 1).ok_or(INVALID)?;
             }
         }
-        if name == "calcPr" && value(b"refMode")? == "R1C1" {
+        if name == "calcPr" && attr.value(b"refMode")? == "R1C1" {
             return Err("cannot shift R1C1 formulas");
         }
         if name == "extLst" {
@@ -244,7 +254,7 @@ fn scan(
         }
 
         if name == "ext" && extended {
-            markup::uri(value(b"uri")?, workbook)?;
+            markup::uri(attr.value(b"uri")?, workbook)?;
         }
         if !foreign && name == "ext" && !extended {
             return Err("unsupported extension");
@@ -266,10 +276,10 @@ fn scan(
             return Err("cannot move cells between row-local XML namespaces");
         }
         if name == "f"
-            && (!matches!(value(b"t")?, "" | "normal")
-                || !value(b"ref")?.is_empty()
-                || !value(b"r1")?.is_empty()
-                || !value(b"r2")?.is_empty())
+            && (!matches!(attr.value(b"t")?, "" | "normal")
+                || !attr.value(b"ref")?.is_empty()
+                || !attr.value(b"r1")?.is_empty()
+                || !attr.value(b"r2")?.is_empty())
         {
             return Err("cannot shift shared, array or data-table formulas");
         }
@@ -281,7 +291,7 @@ fn scan(
             }
             let current = Rule {
                 start,
-                area: attr(b"sqref")?,
+                area: attr.span(b"sqref")?,
                 formulas: Vec::new(),
             };
             if empty {
@@ -295,12 +305,12 @@ fn scan(
             continue;
         }
         if name == "cfvo" && band.is_none() {
-            let val = attr(b"val")?;
+            let val = attr.span(b"val")?;
             if !val.is_empty() && field(xml, val.clone()).parse::<f64>().is_err() {
                 if let Some(rule) = &mut rule {
                     rule.formulas.push(val);
                 } else {
-                    edits.formula(xml, val, &[(shift, (0, 0))], sheet, Some(selected))?;
+                    edits.formula(xml, val, &steps, sheet, Some(selected))?;
                 }
             }
         }
@@ -315,7 +325,7 @@ fn scan(
                 continue;
             }
             let local = if workbook {
-                value(b"localSheetId")?
+                attr.value(b"localSheetId")?
                     .parse::<usize>()
                     .ok()
                     .map(|i| i == index)
@@ -330,26 +340,24 @@ fn scan(
         }
         if name == "hyperlink" && band.is_none() {
             if selected {
-                let span = attr(b"ref")?;
+                let span = attr.span(b"ref")?;
                 let (dest, _) = shift.ranges(field(xml, span.clone()), false)?;
                 remove = dest.is_empty();
                 if !remove {
                     kept += 1;
-                    if dest != field(xml, span.clone()) {
-                        edits.push((span, dest));
-                    }
+                    edits.replace(xml, span, dest);
                 }
             }
             if !remove {
-                let loc = attr(b"location")?;
+                let loc = attr.span(b"location")?;
                 if !loc.is_empty() {
-                    edits.formula(xml, loc, &[(shift, (0, 0))], sheet, Some(selected))?;
+                    edits.formula(xml, loc, &steps, sheet, Some(selected))?;
                 }
             }
         }
         if selected && drop_at.is_none() {
             match name {
-                "sheetProtection" if !matches!(value(b"sheet")?, "0" | "false") => {
+                "sheetProtection" if !matches!(attr.value(b"sheet")?, "0" | "false") => {
                     return Err("worksheet protection prevents shifting cells");
                 },
                 "sheetData" => {
@@ -372,7 +380,7 @@ fn scan(
                     }
                 },
                 "row" => {
-                    let r = attr(b"r")?;
+                    let r = attr.span(b"r")?;
                     let n = number(field(xml, r.clone()))?;
                     if !data
                         || depth != 2
@@ -382,7 +390,7 @@ fn scan(
                         return Err(INVALID);
                     }
                     if !shift.rows || band.is_some() {
-                        let span = attr(b"spans")?;
+                        let span = attr.span(b"spans")?;
                         if !span.is_empty() {
                             // The checked unqualified attribute ends immediately
                             // after its closing quote, including with padded '='.
@@ -398,7 +406,7 @@ fn scan(
                         if n >= shift.at
                             && let Some(lines) = pending.take()
                         {
-                            edits.push((start..start, body::inserted(lines, prefix)));
+                            edits.insert(start, lines, prefix);
                         }
                         match shift.point(n) {
                             None => remove = true,
@@ -409,7 +417,7 @@ fn scan(
                     }
                 },
                 "c" => {
-                    let r = attr(b"r")?;
+                    let r = attr.span(b"r")?;
                     let mut cell = Cell::from_a1(field(xml, r.clone())).map_err(|_| INVALID)?;
                     let (i, j) = (cell.row().get(), cell.column().get());
                     if depth != 3 || row != Some(i) || column.is_some_and(|prev| prev >= j) {
@@ -455,7 +463,7 @@ fn scan(
                     }
                 },
                 "col" if !shift.rows && band.is_none() => {
-                    let (lo, hi) = (attr(b"min")?, attr(b"max")?);
+                    let (lo, hi) = (attr.span(b"min")?, attr.span(b"max")?);
                     let (a, b) = (
                         number(field(xml, lo.clone()))?,
                         number(field(xml, hi.clone()))?,
@@ -472,23 +480,20 @@ fn scan(
                         edits.number(hi.clone(), shift.at - 1);
                         let mut added = body::inserted(pending.take().ok_or(INVALID)?, prefix);
                         if shift.at + 1 < shift.limit() {
-                            let mut right = xml[start..end].to_owned();
                             let offset = |r: std::ops::Range<usize>| r.start - start..r.end - start;
-                            let mut bounds = [(lo, shift.at + 2), (hi, (b + 2).min(shift.limit()))];
-                            if bounds[0].0.start < bounds[1].0.start {
-                                bounds.swap(0, 1);
-                            }
-                            for (range, value) in bounds {
-                                right.replace_range(offset(range), &value.to_string());
-                            }
-                            added.push_str(&right);
+                            let mut right = Edits::default();
+                            right.number(offset(lo), shift.at + 1);
+                            right.number(offset(hi), (b + 1).min(shift.limit() - 1));
+                            let tag =
+                                super::splice(&bytes[start..end], right.0).map_err(|_| INVALID)?;
+                            added.push_str(std::str::from_utf8(&tag).map_err(|_| INVALID)?);
                         }
                         edits.push((end..end, added));
                     } else {
                         if a >= shift.at
                             && let Some(line) = pending.take()
                         {
-                            edits.push((start..start, body::inserted(line, prefix)));
+                            edits.insert(start, line, prefix);
                         }
                         if let Some((first, last)) = shift.interval(a, b) {
                             if first >= shift.limit() {
@@ -506,16 +511,16 @@ fn scan(
                     }
                 },
                 "dimension" => {
-                    dimension = Some(attr(b"ref")?);
+                    dimension = Some(attr.span(b"ref")?);
                 },
                 "mergeCells" | "dataValidations" | "hyperlinks" | "conditionalFormattings"
                     if !empty && band.is_none() =>
                 {
-                    group = Some((start, attr(b"count")?, edits.0.len()));
+                    group = Some((start, attr.span(b"count")?, edits.0.len()));
                     kept = 0;
                 },
                 "mergeCell" => {
-                    let r = attr(b"ref")?;
+                    let r = attr.span(b"ref")?;
                     let rect = Rect::from_a1(field(xml, r.clone())).map_err(|_| INVALID)?;
                     let origin = rect.start();
                     if let Some(area) = band {
@@ -537,9 +542,7 @@ fn scan(
                         if !remove {
                             include(&mut extent, Rect::from_a1(&new).map_err(|_| INVALID)?);
                             kept += 1;
-                            if new != field(xml, r.clone()) {
-                                edits.push((r, new));
-                            }
+                            edits.replace(xml, r, new);
                         }
                     }
                 },
@@ -553,9 +556,9 @@ fn scan(
                     } else {
                         b"xSplit"
                     };
-                    let span = attr(key)?;
+                    let span = attr.span(key)?;
                     if !span.is_empty() && (!pane || field(xml, span.clone()) != "0") {
-                        if pane && value(b"state")? != "frozen" {
+                        if pane && attr.value(b"state")? != "frozen" {
                             return Err("cannot shift split panes");
                         }
                         let n = number(field(xml, span.clone()))?;
@@ -595,7 +598,7 @@ fn scan(
                     b"topLeftCell",
                     b"syncRef",
                 ] {
-                    let range = attr(key)?;
+                    let range = attr.span(key)?;
                     if range.is_empty() {
                         continue;
                     }
@@ -607,15 +610,13 @@ fn scan(
                     if out.is_empty() {
                         return Err("deleted range owns worksheet metadata");
                     }
-                    if out != input {
-                        edits.push((range, out));
-                    }
+                    edits.replace(xml, range, out);
                 }
             }
         }
         if remove {
             if empty {
-                edits.push((start..end, String::new()));
+                edits.remove(start..end);
             } else {
                 drop_at = Some((depth, start));
             }
@@ -635,15 +636,13 @@ fn scan(
         return Ok(edits);
     }
     for span in spans {
-        edits.push((span, String::new()));
+        edits.remove(span);
     }
     if let Some(r) = dimension
         && !r.is_empty()
     {
         let new = extent.map_or_else(|| "A1".to_owned(), |a| a.a1());
-        if field(xml, r.clone()) != new {
-            edits.push((r, new));
-        }
+        edits.replace(xml, r, new);
     }
     Ok(edits)
 }

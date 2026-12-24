@@ -26,12 +26,10 @@ impl Rule {
         }
         let (new, delta) = shift.ranges(area, false)?;
         if new.is_empty() {
-            edits.push((self.start..end, String::new()));
+            edits.remove(self.start..end);
             return Ok(false);
         }
-        if area != new {
-            edits.push((self.area, new));
-        }
+        edits.replace(xml, self.area, new);
         // A prior cut can delete the operand *before* a subsequent cut
         // moves the anchor. Only such rules need the individual steps.
         let mut steps = Vec::new();
