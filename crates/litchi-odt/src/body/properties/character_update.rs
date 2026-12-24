@@ -1,5 +1,6 @@
 //! Character assignments shared by named and automatic styles.
 use super::{Ns, TextPropertyUpdate, check_length, family, push_token, xml};
+use litchi_core::{Error, Result};
 
 impl TextPropertyUpdate {
     /// An edit that changes nothing.
@@ -10,6 +11,7 @@ impl TextPropertyUpdate {
 
     /// Whether the edit sets nothing.
     #[must_use]
+    #[inline(never)]
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }

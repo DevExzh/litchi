@@ -3,6 +3,16 @@
 
 #![cfg(feature = "odt")]
 
+#[path = "odt_unified_write/layout_warnings.rs"]
+mod layout_warnings;
+#[path = "odt_unified_write/list_groups.rs"]
+mod list_groups;
+#[path = "odt_unified_write/list_replay.rs"]
+mod list_replay;
+#[path = "odt_unified_write/numbering.rs"]
+mod numbering;
+#[path = "odt_unified_write/paragraph.rs"]
+mod paragraph;
 #[path = "odt_unified_write/regressions.rs"]
 mod regressions;
 #[path = "odt_unified_write/replay.rs"]

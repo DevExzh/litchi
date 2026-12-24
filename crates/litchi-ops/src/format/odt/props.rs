@@ -56,14 +56,14 @@ pub(crate) struct LeafNodeRef<'a> {
 
 type CellText = (litchi_odt::body::TextPropertyUpdate, Option<TextAlign>);
 
-/// Decoded groups live on the stack while testing one candidate, skipping
-/// absent properties in a step, or serializing a map. The public iterator
-/// only retains the much smaller resolved style between steps.
+/// Borrow the resolved style groups while testing one candidate, skipping
+/// absent properties in a step, or serializing a map.
 #[derive(Default)]
 pub(crate) struct Groups<'a> {
-    paragraph: Option<ParagraphProperties<'a>>,
-    pub(super) text: Option<TextProperties<'a>>,
     cell: Option<Option<Box<CellText>>>,
+    paragraph: Option<&'a ParagraphProperties<'static>>,
+    pub(super) text: Option<&'a TextProperties<'static>>,
+    numbering: Option<Option<litchi_odt::body::Numbering>>,
 }
 
 impl<'a> LeafNodeRef<'a> {
@@ -101,22 +101,22 @@ thread_local! {
     static STYLE_READS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
 }
 
-fn read_paragraph(style: Style<'_>) -> ParagraphProperties<'_> {
+fn read_paragraph<'a>(style: Style<'a>) -> &'a ParagraphProperties<'static> {
     #[cfg(test)]
     STYLE_READS.with(|counts| {
         let (paragraphs, text) = counts.get();
         counts.set((paragraphs + 1, text));
     });
-    style.inherited_paragraph_properties()
+    style.resolved_properties().0
 }
 
-fn read_text(style: Style<'_>) -> TextProperties<'_> {
+fn read_text<'a>(style: Style<'a>) -> &'a TextProperties<'static> {
     #[cfg(test)]
     STYLE_READS.with(|counts| {
         let (paragraphs, text) = counts.get();
         counts.set((paragraphs, text + 1));
     });
-    style.inherited_text_properties()
+    style.resolved_properties().1
 }
 
 impl std::fmt::Debug for LeafNodeRef<'_> {
@@ -174,6 +174,40 @@ impl<'a> Props<'a> {
                 Some(text(leaf.common_name()))
             },
             _ => None,
+        }
+    }
+
+    /// Skip contiguous blocks of absent layout and list keys during iteration.
+    pub(crate) fn next_paragraph_property(&mut self, index: usize) -> usize {
+        let Self::Body(Kind::Paragraph | Kind::Heading, leaf) = self else {
+            return index;
+        };
+        if index < 42
+            && let Some(style) = leaf.effective()
+        {
+            let (paragraph, text, layout) = style.formatting_groups();
+            if index == 2 && paragraph {
+                return 2;
+            }
+            if index <= 12 && text {
+                return 12;
+            }
+            if index <= 12 && paragraph {
+                return 24;
+            }
+            if index == 26 && layout {
+                return 26;
+            }
+        }
+        if leaf.node.is_numbered() {
+            42
+        } else if leaf
+            .effective()
+            .is_some_and(|style| style.formatting_groups().1)
+        {
+            super::spec::PARAGRAPH_CHARACTER
+        } else {
+            super::spec::PARAGRAPH_PROPS.len()
         }
     }
 
@@ -335,12 +369,23 @@ fn styled_value<'a>(
         (Kind::Heading, i) if i == super::spec::PARAGRAPH_PROPS.len() => {
             return int(leaf.node.attribute(Attribute::OutlineLevel));
         },
+        (Kind::Paragraph | Kind::Heading, 42..=45) => {
+            return super::write::lists::value(
+                (*groups
+                    .numbering
+                    .get_or_insert_with(|| leaf.node.numbering()))?,
+                index,
+            );
+        },
         (Kind::Run, 2..) => index - 2,
         (Kind::Paragraph | Kind::Heading, i) if i >= super::spec::PARAGRAPH_CHARACTER => {
             i + 12 - (super::spec::PARAGRAPH_CHARACTER)
         },
         (Kind::Paragraph | Kind::Heading, 12..=23) => index - 12,
-        (Kind::Paragraph | Kind::Heading, 2..=11 | 24..=25) => {
+        (Kind::Paragraph | Kind::Heading, 27) => {
+            return super::write::tabs::value(leaf.effective()?.inherited_tab_stops()?);
+        },
+        (Kind::Paragraph | Kind::Heading, 2..=11 | 24..=41) => {
             let style = leaf.effective()?;
             let paragraph = groups
                 .paragraph
@@ -394,17 +439,24 @@ fn styled_value<'a>(
 /// The compound query already knows the kind and property indexes. Keep
 /// its leaf and requested groups together, without building a Format.
 #[derive(Default)]
-pub(crate) struct StyledProperties<'a> {
-    leaf: Option<LeafNodeRef<'a>>,
-    groups: Groups<'a>,
-}
+pub(crate) struct StyledProperties<'a>(Option<(LeafNodeRef<'a>, Groups<'a>)>);
 
 impl<'a> StyledProperties<'a> {
+    pub(super) fn conflicting(&self, index: usize) -> bool {
+        (28..=39).contains(&index)
+            && self
+                .0
+                .as_ref()
+                .and_then(|(_, g)| g.paragraph)
+                .is_some_and(|p| super::write::edges::conflicting(p, index))
+    }
+
     pub(super) fn get(&mut self, node: &Node<'a>, index: usize) -> Option<Value<'a>> {
-        if self.leaf.is_none() {
-            self.leaf = Some(LeafNodeRef::new(node.leaf()?));
-        }
-        styled_value(node.kind, self.leaf.as_mut()?, index, &mut self.groups)
+        let (leaf, groups) = match &mut self.0 {
+            Some(pair) => pair,
+            slot => slot.insert((LeafNodeRef::new(node.leaf()?), Groups::default())),
+        };
+        styled_value(node.kind, leaf, index, groups)
     }
 }
 
@@ -550,9 +602,11 @@ fn paragraph_value<'a>(paragraph: &ParagraphProperties<'a>, index: usize) -> Opt
             .map(|value| Value::Text(Cow::Owned(value.to_string()))),
         9 => paragraph.keep_next().map(Value::Bool),
         10 => paragraph.page_break_before().map(Value::Bool),
-        11 => rgb(paragraph.shading()),
+        11 | 40 | 41 => rgb(paragraph.shading()),
         24 => paragraph.keep_lines().map(Value::Bool),
         25 => paragraph.widow_control().map(Value::Bool),
+        26 => paragraph.contextual_spacing().map(Value::Bool),
+        28..=39 => super::write::edges::value(paragraph, index),
         _ => None,
     }
 }
@@ -574,6 +628,8 @@ pub(super) fn style_value(style: Style<'_>, index: usize) -> Option<Value<'_>> {
             "/styles/{}",
             super::node::style_step(style.parent_style()?)?
         )))),
+        34 => super::write::tabs::value(style.tab_stops()?),
+        33..=46 => paragraph_value(&style.paragraph_properties(), index - 7),
         9..=15 => paragraph_value(
             &style.paragraph_properties(),
             [2, 3, 4, 8, 9, 11, 24][index - 9],

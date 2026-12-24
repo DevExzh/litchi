@@ -941,7 +941,7 @@ fn column_visibility_splits_effective_owners_and_preserves_other_properties() {
     .expect("column rewrite");
     let text = std::str::from_utf8(&edited).expect("UTF-8");
     assert!(text.contains(r#"<x:col width="20" z:keep="yes" min="2" max="2"/>"#));
-    assert!(text.contains(r#"<x:col width="20" hidden="1" z:keep="yes" min="3" max="4"/>"#));
+    assert!(text.contains(r#"<x:col width="20" hidden="1" z:keep="yes" min="4" max="4"/>"#));
     assert!(text.contains(r#"<x:col width="10" min="3" max="3" hidden="1"/>"#));
     assert!(text.contains(r#"<x:col min="5" max="5" hidden="1"/>"#));
     assert!(text.contains(r#"<x:sheetData z:untouched="yes"/>"#));

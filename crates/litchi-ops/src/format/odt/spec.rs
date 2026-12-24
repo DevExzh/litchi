@@ -3,9 +3,11 @@
 //! capability report read.
 
 mod character;
+mod paragraph;
 mod styles;
 
 pub(crate) use character::{PARAGRAPH_CHARACTER, RUN_PROPS};
+pub(crate) use paragraph::{HEADING_PROPS, PARAGRAPH_PROPS};
 pub(crate) use styles::STYLE_PROPS;
 
 use crate::node::spec::{
@@ -323,60 +325,6 @@ const fn create(name: &'static str, ty: ValueType) -> PropSpec {
 
 const COLOR: ValueType = ValueType::Color(ColorContext::Word);
 const SIZE: ValueType = ValueType::Length(LengthSpec::FONT_SIZE);
-
-/// The paragraph table plus the heading's outline level.
-pub(crate) static HEADING_PROPS: &[PropSpec] = &{
-    let run = RUN_PROPS;
-    [
-        run[0],
-        run[1],
-        create("align", ValueType::Token(&ALIGN)),
-        create("spaceBefore", ValueType::Length(SPACING)),
-        create("spaceAfter", ValueType::Length(SPACING)),
-        create("indent", ValueType::Length(SIGNED)),
-        create("rightIndent", ValueType::Length(SIGNED)),
-        create("firstLineIndent", ValueType::Length(SIGNED)),
-        create("lineSpacing", ValueType::Text),
-        create("keepNext", ValueType::Bool),
-        create("pageBreakBefore", ValueType::Bool),
-        create("shading", COLOR),
-        run[2],
-        run[3],
-        run[4],
-        run[5],
-        run[6],
-        run[7],
-        run[8],
-        run[9],
-        run[10],
-        run[11],
-        run[12],
-        run[13],
-        create("keepLines", ValueType::Bool),
-        create("widowControl", ValueType::Bool),
-        run[14],
-        run[15],
-        run[16],
-        run[17],
-        run[18],
-        run[19],
-        run[20],
-        run[21],
-        run[22],
-        run[23],
-        run[24],
-        run[25],
-        run[26],
-        run[27],
-        run[28],
-        run[29],
-        run[30],
-        run[31],
-        create("level", ValueType::Int),
-    ]
-};
-
-pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = HEADING_PROPS.split_at(HEADING_PROPS.len() - 1).0;
 
 pub(crate) const HYPERLINK_PROPS: &[PropSpec] = &[
     create("text", ValueType::Text),

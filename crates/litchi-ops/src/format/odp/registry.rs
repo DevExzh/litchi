@@ -19,6 +19,8 @@ pub(crate) enum Setter {
     Name,
     Page(super::slide::Setting),
     Alt,
+    Source,
+    Crop(u8),
     Link,
     /// `svg:x`.
     X,
@@ -208,7 +210,9 @@ const fn compact<const N: usize, const A: usize>(
     let mut setters = [None; N];
     let mut i = 0;
     while i < N {
-        if let Access::Set(setter) | Access::SetAndAdd(setter) = entries[i].access {
+        if let Access::Set(setter) | Access::SetAndAdd(setter) | Access::Add(setter) =
+            entries[i].access
+        {
             setters[i] = Some(setter);
         }
         i += 1;
@@ -269,6 +273,7 @@ pub(super) fn property_entry(
     }?;
     let spec = specs[index];
     let access = match setters[index] {
+        Some(setter) if !spec.access.set => Access::Add(setter),
         Some(setter) if spec.access.add => Access::SetAndAdd(setter),
         Some(setter) => Access::Set(setter),
         None => Access::ReadOnly,
@@ -364,9 +369,22 @@ static SHAPE: Properties<SHAPE_WRITE_COUNT, 0> = {
     }
     compact(entries, [])
 };
-static PICTURE: Properties<{ FRAME_WRITE_COUNT + 2 }, 0> = {
-    let mut entries = write_entries::<{ FRAME_WRITE_COUNT + 2 }>(FRAME_PROPS, GEOMETRY);
+pub(super) const CROP_START: usize = FRAME_WRITE_COUNT + 2;
+const PICTURE_COUNT: usize = CROP_START + super::crop::KEYS.len() + 1;
+static PICTURE: Properties<PICTURE_COUNT, 4> = {
+    let mut entries = write_entries::<PICTURE_COUNT>(FRAME_PROPS, GEOMETRY);
     entries[2].access = Access::Set(Setter::Alt);
+    let mut i = 0;
+    while i < FRAME_WRITE_COUNT {
+        if let Access::Set(setter) = entries[i].access {
+            entries[i].access = Access::SetAndAdd(setter);
+        }
+        i += 1;
+    }
+    let mut src = PropSpec::new("src", ValueType::Text);
+    src.access.get = false;
+    entries[PICTURE_COUNT - 1] = Entry::read(src);
+    entries[PICTURE_COUNT - 1].access = Access::Add(Setter::Source);
     entries[FRAME_WRITE_COUNT] = Entry::read(PropSpec::new("link", ValueType::Text));
     entries[FRAME_WRITE_COUNT].access = Access::Set(Setter::Link);
     let opacity = &mut entries[FRAME_WRITE_COUNT + 1];
@@ -375,9 +393,36 @@ static PICTURE: Properties<{ FRAME_WRITE_COUNT + 2 }, 0> = {
         litchi_odf_common::drawing::GraphicAttribute::ImageOpacity,
     ));
     opacity.constraint = Constraint::Number { min: 0., max: 1. };
-    compact(entries, [])
+    let mut i = 0;
+    while i < super::crop::KEYS.len() {
+        let mut edge = Entry::read(PropSpec::new(super::crop::KEYS[i], ValueType::Text));
+        edge.access = Access::SetAndAdd(Setter::Crop(i as u8));
+        entries[CROP_START + i] = edge;
+        i += 1;
+    }
+    compact(
+        entries,
+        [
+            Alias {
+                name: "crop.left",
+                entry: CROP_START + 1,
+            },
+            Alias {
+                name: "crop.top",
+                entry: CROP_START + 2,
+            },
+            Alias {
+                name: "crop.right",
+                entry: CROP_START + 3,
+            },
+            Alias {
+                name: "crop.bottom",
+                entry: CROP_START + 4,
+            },
+        ],
+    )
 };
-pub(super) static PICTURE_PROPS: &[PropSpec] = &PICTURE.specs;
+pub(super) static PICTURE_PROPS: &[PropSpec] = PICTURE.specs.split_at(PICTURE.specs.len() - 1).0;
 pub(crate) const FRAME_WRITE_TABLE: crate::registry::Table<Setter, FRAME_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(FRAME_PROPS, GEOMETRY), []);
 pub(crate) const GROUP_WRITE_TABLE: crate::registry::Table<Setter, GROUP_WRITE_COUNT, 0> =
@@ -439,7 +484,7 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
         "slide" => SLIDE_CAPABILITY_PROPS,
         "shape" => SHAPE_CAPABILITY_PROPS,
         "placeholder" => &PLACEHOLDER_CAPABILITY_PROPS,
-        "picture" => PICTURE_PROPS,
+        "picture" => &PICTURE.specs,
         "chart" | "ole" | "media" => FRAME_CAPABILITY_PROPS,
         "table" => TABLE_PROPS,
         "group" => GROUP_CAPABILITY_PROPS,
@@ -473,7 +518,14 @@ pub(crate) const SETTABLE: &[&str] = &[
 ];
 
 /// The canonical names of elements `add` creates.
-pub(crate) const ADDABLE: &[&str] = &["slide", "shape", "paragraph", "hyperlink", "linebreak"];
+pub(crate) const ADDABLE: &[&str] = &[
+    "slide",
+    "shape",
+    "picture",
+    "paragraph",
+    "hyperlink",
+    "linebreak",
+];
 
 /// The canonical names of elements `remove` deletes.
 pub(crate) const REMOVABLE: &[&str] = &[
@@ -550,7 +602,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
         "shape",
         "picture-table-chart",
         "ODP media and table creation",
-        "only text boxes are added; pictures, tables, charts and media need package resources the scene splice does not author",
+        "tables, charts and media require additional package resources",
     ),
     operation_gap(
         "move",

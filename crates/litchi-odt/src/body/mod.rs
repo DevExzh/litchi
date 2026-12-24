@@ -40,6 +40,7 @@ mod inheritance_tests;
 mod kept;
 mod links;
 mod names;
+mod numbering;
 pub mod parts;
 mod properties;
 mod size;
@@ -58,6 +59,7 @@ pub(crate) use edit::{BodyEdits, apply as apply_body_edits};
 pub use edit::{Location, NewNode, Placement, admits};
 pub use fields::{TextField, fields, text_fields};
 pub use links::check_href;
+pub use numbering::Numbering;
 pub use parts::{Parts, PartsView};
 pub use properties::{
     CellProperties, Emphasis, ParagraphProperties, ParagraphPropertyUpdate, ScriptUpdate,
@@ -202,6 +204,10 @@ pub struct Tree {
     style_prefixes: Prefixes,
     nodes: Vec<NodeData>,
     links: std::sync::OnceLock<links::Bindings>,
+    numbered: Vec<numbering::Wrapper>,
+    list_ids: Vec<(Box<str>, u32)>,
+    native_ids: Vec<(Box<str>, u32)>,
+    lists: std::sync::OnceLock<Option<Box<Parts>>>,
     styles: Vec<StyleData>,
     /// Automatic style indexes sorted by name.
     automatic_names: Vec<(Box<str>, u32)>,
@@ -622,11 +628,7 @@ impl<'a> Node<'a> {
             return None;
         }
         let prefixes = self.body.prefixes();
-        xml::attributes(self.start_tag()).find_map(|(name, value)| {
-            prefixes
-                .is(name.as_bytes(), ns, local)
-                .then(|| xml::unescape(value))
-        })
+        xml::attribute(self.start_tag(), prefixes, ns, local)
     }
 
     /// The node's visible text: paragraphs of a container are separated by
@@ -823,11 +825,7 @@ impl<'a> Style<'a> {
     #[inline(never)]
     fn attribute(self, ns: Ns, local: &str) -> Option<Cow<'a, str>> {
         let (_, prefixes) = self.source();
-        xml::attributes(self.start_tag()).find_map(|(name, value)| {
-            prefixes
-                .is(name.as_bytes(), ns, local)
-                .then(|| xml::unescape(value))
-        })
+        xml::attribute(self.start_tag(), prefixes, ns, local)
     }
 
     /// Where the style is declared.

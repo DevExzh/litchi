@@ -127,16 +127,23 @@ fn update(
 ) -> Result<NamedStyleUpdate> {
     let mut change = NamedStyleUpdate::default();
     let mut seen = 0u64;
+    let mut paragraph_seen = 0u128;
     let mut bytes = size_of::<NamedStyleUpdate>();
     for (name, value) in props.iter() {
         let (index, property) = spec::STYLE_PROPS
             .iter()
             .enumerate()
-            .find(|(_, p)| p.name.eq_ignore_ascii_case(name.as_str()))
-            .ok_or_else(|| {
-                refusal(Code::UnsupportedProperty, "unsupported ODT style property")
-                    .with_property_wire(name.as_str().to_owned())
-            })?;
+            .find(|(_, p)| {
+                p.name
+                    .eq_ignore_ascii_case(super::paragraph::spelling(name.as_str()))
+            })
+            .ok_or_else(|| super::paragraph::unsupported(name.as_str()))?;
+        if index >= 33 {
+            if family != "paragraph" {
+                return Err(super::paragraph::unavailable(name.as_str()));
+            }
+            super::paragraph::check(&mut paragraph_seen, index - 7, value, name.as_str())?;
+        }
         let key = property.name;
         let writable = if held.is_some() {
             property.access.set
@@ -160,15 +167,11 @@ fn update(
         bytes = bytes.saturating_add(value.as_text().map_or(0, str::len));
         bound(LimitKind::StagedBytes, bytes, limits.max_staged_bytes())?;
         if let Some(current) = held.and_then(|s| style_value(s, index))
-            && value.with_coerced(property.ty, |v| {
-                use crate::value::{LengthStyle, Scalar};
-                Ok(match (v, current.as_scalar()) {
-                    (Some(Scalar::Length(new)), Scalar::Length(old)) if new.emu() % 127 == 0 => {
-                        new.display(LengthStyle::Points) == old.display(LengthStyle::Points)
-                    },
-                    (v, old) => v == Some(old),
-                })
-            })?
+            && super::paragraph::equal(value, property.ty, &current)?
+            && !((35..=46).contains(&index)
+                && held.is_some_and(|s| {
+                    super::edges::conflicting(&s.paragraph_properties(), index - 7)
+                }))
         {
             continue;
         }
@@ -242,12 +245,19 @@ fn update(
                     );
                 },
             },
+            34 => {
+                if held.is_some_and(Style::has_foreign_tab_stops) {
+                    return Err(super::paragraph::foreign_tabs(name.as_str()));
+                }
+                change.paragraph.tab_stops = Some(super::tabs::parse(value, name.as_str())?);
+            },
             32 => change.right_to_left = Some(label()? == "rtl"),
             _ => {
                 let slot = match index {
                     9..=15 => [2, 3, 4, 8, 9, 11, 24][index - 9],
                     16..=23 => index - 4,
                     24..=25 => index - 2,
+                    33 | 35..=46 => index - 7,
                     _ => return Err(super::wrong(key)),
                 };
                 formatting::set(
@@ -255,7 +265,8 @@ fn update(
                     coerce(value, property.ty, key)?,
                     &mut change.text,
                     &mut change.paragraph,
-                )?;
+                )
+                .map_err(|err| err.with_property_wire(name.as_str()))?;
             },
         }
     }
