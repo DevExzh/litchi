@@ -19,7 +19,7 @@ use crate::packuri::PackURI;
 use crate::part::{BlobPart, Part};
 use crate::rel::Relationships;
 
-use super::PatchError;
+use super::{PartChange, PatchError, optional_part};
 use crate::Result;
 
 /// One part's complete observable state.
@@ -56,22 +56,7 @@ impl PartState {
     }
 }
 
-#[derive(Clone)]
-struct PartChange {
-    name: PackURI,
-    before: Option<PartState>,
-    after: Option<PartState>,
-}
-
-impl PartChange {
-    fn inverse(&self) -> Self {
-        Self {
-            name: self.name.clone(),
-            before: self.after.clone(),
-            after: self.before.clone(),
-        }
-    }
-
+impl PartChange<PartState> {
     fn same(&self, other: &Self) -> bool {
         fn same_state(left: Option<&PartState>, right: Option<&PartState>) -> bool {
             match (left, right) {
@@ -89,7 +74,7 @@ impl PartChange {
 /// The exact before and after state of everything an edit changed.
 #[derive(Clone, Default)]
 pub struct GraphPatch {
-    parts: Arc<[PartChange]>,
+    parts: Arc<[PartChange<PartState>]>,
     package_rels: Option<Arc<(Relationships, Relationships)>>,
     /// Unchanged owners of a changed part (their relationships target it):
     /// the topology the change was made in. `None` is the package itself.
@@ -107,16 +92,8 @@ impl GraphPatch {
     pub fn between(base: &OpcPackage, next: &OpcPackage) -> Result<Self> {
         let mut parts = Vec::new();
         for name in next.changed_parts(base) {
-            let before = match base.get_part(&name) {
-                Ok(part) => Some(PartState::of(part)?),
-                Err(crate::error::OpcError::PartNotFound(_)) => None,
-                Err(error) => return Err(error),
-            };
-            let after = match next.get_part(&name) {
-                Ok(part) => Some(PartState::of(part)?),
-                Err(crate::error::OpcError::PartNotFound(_)) => None,
-                Err(error) => return Err(error),
-            };
+            let before = optional_part(base, &name)?.map(PartState::of).transpose()?;
+            let after = optional_part(next, &name)?.map(PartState::of).transpose()?;
             let change = PartChange {
                 name,
                 before,
@@ -190,19 +167,7 @@ impl GraphPatch {
             }
         }
         for change in self.parts.iter() {
-            let current = match package.get_part(&change.name) {
-                Ok(part) => Some(part),
-                Err(crate::error::OpcError::PartNotFound(_)) => None,
-                Err(error) => return Err(error.into()),
-            };
-            let matches = match (&change.before, current) {
-                (Some(before), Some(part)) => before.matches(part)?,
-                (None, None) => true,
-                _ => false,
-            };
-            if !matches {
-                return Err(PatchError::Conflict);
-            }
+            change.check_with(package, PartState::matches)?;
         }
         Ok(())
     }
@@ -305,7 +270,7 @@ impl GraphPatch {
 fn owners_of(
     base: &OpcPackage,
     next: &OpcPackage,
-    parts: &[PartChange],
+    parts: &[PartChange<PartState>],
     package_rels_changed: bool,
 ) -> Vec<(Option<PackURI>, Arc<(Relationships, Relationships)>)> {
     let mut owners = Vec::new();

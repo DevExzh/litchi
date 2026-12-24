@@ -20,26 +20,16 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use litchi_opc::{BlobPart, OpcPackage, PackURI, Part, Relationships, TargetMode};
+use litchi_opc::patch::{
+    PartChange as Delta, PartState as State, PatchError, RelationshipPolicy, RelationshipState,
+    optional_part, same_part,
+};
+use litchi_opc::{OpcPackage, PackURI, Part};
 
 use crate::Package;
 use crate::error::{Error, Result, invalid};
 
-// Compare resolved OPC targets, never the relative spelling on the wire.
-// Include package relationships as well as relationships from other parts.
-pub(crate) fn internal_links(
-    package: &OpcPackage,
-) -> impl Iterator<Item = &litchi_opc::Relationship> {
-    package
-        .rels()
-        .iter()
-        .chain(package.iter_parts().flat_map(|owner| owner.rels().iter()))
-        .filter(|link| !link.is_external())
-}
-
-pub(crate) fn is_referenced(package: &OpcPackage, target: &PackURI) -> bool {
-    package.inbound(target).any()
-}
+pub(crate) use litchi_opc::patch::{internal_links, is_referenced};
 
 /// Removal uses the stored member name, not an alias from a relationship.
 pub(crate) fn remove_unreferenced(package: &mut OpcPackage, target: &PackURI) -> bool {
@@ -55,208 +45,6 @@ pub(crate) fn remove_unreferenced(package: &mut OpcPackage, target: &PackURI) ->
 
 mod ownership;
 pub(crate) use ownership::{exclusively_owned, exclusively_owned_drawing};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Relationship {
-    id: String,
-    kind: String,
-    target: String,
-    external: bool,
-}
-
-fn relationships(graph: &Relationships) -> Vec<Relationship> {
-    let mut states: Vec<_> = graph
-        .iter()
-        .map(|relationship| Relationship {
-            id: relationship.r_id().to_owned(),
-            kind: relationship.reltype().to_owned(),
-            target: relationship.target_ref().to_owned(),
-            external: relationship.is_external(),
-        })
-        .collect();
-    states.sort_unstable_by(|left, right| left.id.cmp(&right.id));
-    states
-}
-
-fn add_relationships(graph: &mut Relationships, states: &[Relationship]) -> Result<()> {
-    for relationship in states {
-        graph.try_add_relationship(
-            relationship.kind.clone(),
-            relationship.target.clone(),
-            relationship.id.clone(),
-            if relationship.external {
-                TargetMode::External
-            } else {
-                TargetMode::Internal
-            },
-        )?;
-    }
-    Ok(())
-}
-
-/// Whether two relationship collections hold the same relationships, without
-/// allocating.
-fn relationships_equal(left: &Relationships, right: &Relationships) -> bool {
-    left.len() == right.len()
-        && left.iter().all(|relationship| {
-            right.get(relationship.r_id()).is_some_and(|candidate| {
-                candidate.reltype() == relationship.reltype()
-                    && candidate.target_ref() == relationship.target_ref()
-                    && candidate.is_external() == relationship.is_external()
-            })
-        })
-}
-
-/// Exact publication bytes without retaining the package's unrelated parts.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct RelationshipImage {
-    bytes: Arc<Vec<u8>>,
-    member_present: bool,
-    /// Canonical fallback bytes must not become retained source provenance
-    /// merely because a patch was replayed.
-    source: bool,
-}
-
-impl RelationshipImage {
-    fn new(package: &OpcPackage, owner: &PackURI) -> Result<Self> {
-        let (bytes, member_present) = match package.retained_relationships_xml(owner)? {
-            Some((bytes, member_present)) => {
-                return Ok(Self {
-                    bytes,
-                    member_present,
-                    source: true,
-                });
-            },
-            None => {
-                let graph = if owner.as_str() == "/" {
-                    package.rels()
-                } else {
-                    package.get_part(owner)?.rels()
-                };
-                (
-                    package.authored_relationships_xml(owner, package.read_limits())?,
-                    owner.as_str() == "/" || !graph.is_empty(),
-                )
-            },
-        };
-        Ok(Self {
-            bytes,
-            member_present,
-            source: false,
-        })
-    }
-
-    fn same_view(&self, other: &Self) -> bool {
-        self.member_present == other.member_present && self.bytes == other.bytes
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct RootState {
-    relationships: Vec<Relationship>,
-    image: RelationshipImage,
-}
-
-/// One part's exact state: its content type, payload and relationships.
-#[derive(Debug, Clone)]
-struct State {
-    content_type: String,
-    blob: Arc<Vec<u8>>,
-    relationships: Vec<Relationship>,
-    /// Exact source or authored relationship-member XML for this owner.
-    /// Semantic relationship equality alone cannot preserve lexical source
-    /// bytes across a replay.
-    relationship_xml: RelationshipImage,
-}
-
-impl PartialEq for State {
-    fn eq(&self, other: &Self) -> bool {
-        self.content_type == other.content_type
-            && (Arc::ptr_eq(&self.blob, &other.blob) || self.blob == other.blob)
-            && self.relationships == other.relationships
-            && self.relationship_xml == other.relationship_xml
-    }
-}
-
-impl Eq for State {}
-
-impl State {
-    fn read(package: &OpcPackage, part: &dyn Part) -> Result<Self> {
-        Ok(Self {
-            content_type: part.content_type().to_owned(),
-            blob: part.blob_arc(),
-            relationships: relationships(part.rels()),
-            relationship_xml: RelationshipImage::new(package, part.partname())?,
-        })
-    }
-
-    fn of(package: &OpcPackage, name: &PackURI) -> Result<Option<Self>> {
-        package
-            .get_part(name)
-            .ok()
-            .map(|part| Self::read(package, part))
-            .transpose()
-    }
-
-    /// Whether `part` holds exactly this state, without copying its payload.
-    fn matches(&self, package: &OpcPackage, part: &dyn Part) -> Result<bool> {
-        if self.content_type != part.content_type() {
-            return Ok(false);
-        }
-        let blob = part.blob();
-        if !std::ptr::eq(self.blob.as_slice(), blob) && self.blob.as_slice() != blob {
-            return Ok(false);
-        }
-        if self.relationships != relationships(part.rels()) {
-            return Ok(false);
-        }
-        let current = RelationshipImage::new(package, part.partname())?;
-        Ok(if self.relationship_xml.source {
-            current == self.relationship_xml
-        } else {
-            current.same_view(&self.relationship_xml)
-        })
-    }
-
-    fn to_part(&self, name: PackURI) -> Result<BlobPart> {
-        let mut part =
-            BlobPart::new_shared(name, self.content_type.clone(), Arc::clone(&self.blob));
-        add_relationships(part.rels_mut(), &self.relationships)?;
-        Ok(part)
-    }
-}
-
-fn same_part(
-    before_package: &OpcPackage,
-    before: &dyn Part,
-    after_package: &OpcPackage,
-    after: &dyn Part,
-) -> Result<bool> {
-    Ok(before.content_type() == after.content_type()
-        && {
-            let (left, right) = (before.blob(), after.blob());
-            std::ptr::eq(left, right) || left == right
-        }
-        && relationships_equal(before.rels(), after.rels())
-        // The retained-token comparison is pointer-fast for the usual clone
-        // case.  Only a changed token falls through to source capture below.
-        && before_package.same_retained_relationships(after_package, before.partname())?)
-}
-
-fn optional_part<'a>(package: &'a OpcPackage, name: &PackURI) -> Result<Option<&'a dyn Part>> {
-    match package.get_part(name) {
-        Ok(part) => Ok(Some(part)),
-        Err(litchi_opc::OpcError::PartNotFound(_)) => Ok(None),
-        Err(error) => Err(error.into()),
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Delta {
-    name: PackURI,
-    before: Option<State>,
-    after: Option<State>,
-}
 
 /// Compact manifest state. Canonical structural output is reconstructible
 /// from the typed graph. Only an explicit lexical patch needs an exact digest
@@ -331,7 +119,7 @@ impl ContentTypesImage {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct PartPatch {
     deltas: Vec<Delta>,
-    root: Option<(RootState, RootState)>,
+    root: Option<(RelationshipState, RelationshipState)>,
     content_types: Option<(ContentTypesImage, ContentTypesImage)>,
     exact_content_types: bool,
 }
@@ -381,16 +169,9 @@ impl PartPatch {
         // estimator below has the same definition without rebuilding them.
         // Blob and exact relationship-member images retain their Vec
         // capacities because those buffers are the native patch payload.
-        fn relationship_bytes(relationship: &Relationship) -> usize {
-            relationship
-                .id
-                .len()
-                .saturating_add(relationship.kind.len())
-                .saturating_add(relationship.target.len())
-        }
-
-        fn image_bytes(image: &RelationshipImage) -> usize {
-            image.bytes.capacity()
+        fn root_bytes(root: &RelationshipState) -> usize {
+            root.entry_bytes()
+                .saturating_add(root.xml().map_or(0, |xml| xml.capacity()))
         }
 
         fn state_bytes(state: &State) -> usize {
@@ -398,22 +179,7 @@ impl PartPatch {
                 .content_type
                 .len()
                 .saturating_add(state.blob.capacity())
-                .saturating_add(
-                    state
-                        .relationships
-                        .iter()
-                        .map(relationship_bytes)
-                        .sum::<usize>(),
-                )
-                .saturating_add(image_bytes(&state.relationship_xml))
-        }
-
-        fn root_bytes(root: &RootState) -> usize {
-            root.relationships
-                .iter()
-                .map(relationship_bytes)
-                .sum::<usize>()
-                .saturating_add(image_bytes(&root.image))
+                .saturating_add(root_bytes(&state.relationships))
         }
 
         fn content_types_bytes(image: &ContentTypesImage) -> usize {
@@ -473,17 +239,6 @@ impl PartPatch {
                 .saturating_add(part.blob_arc().capacity())
                 .saturating_add(part.rels().iter().map(relationship_bytes).sum::<usize>())
                 .saturating_add(relationship_image_bytes(package, part.partname())?))
-        }
-
-        fn optional_part<'a>(
-            package: &'a OpcPackage,
-            name: &PackURI,
-        ) -> Result<Option<&'a dyn Part>> {
-            match package.get_part(name) {
-                Ok(part) => Ok(Some(part)),
-                Err(litchi_opc::OpcError::PartNotFound(_)) => Ok(None),
-                Err(error) => Err(error.into()),
-            }
         }
 
         let mut observed = 0usize;
@@ -560,17 +315,7 @@ impl PartPatch {
 
         let root = PackURI::new("/").map_err(|error| invalid(error.to_string()))?;
         if !before.same_retained_relationships(after, &root)?
-            || before.rels().len() != after.rels().len()
-            || before.rels().iter().any(|relationship| {
-                after
-                    .rels()
-                    .get(relationship.r_id())
-                    .is_none_or(|candidate| {
-                        candidate.reltype() != relationship.reltype()
-                            || candidate.target_ref() != relationship.target_ref()
-                            || candidate.is_external() != relationship.is_external()
-                    })
-            })
+            || !before.rels().same_entries(after.rels())
         {
             let before_fields = before.rels().iter().map(relationship_bytes).sum::<usize>();
             let after_fields = after.rels().iter().map(relationship_bytes).sum::<usize>();
@@ -611,15 +356,7 @@ impl PartPatch {
 
     pub(crate) fn inverse(&self) -> Self {
         Self {
-            deltas: self
-                .deltas
-                .iter()
-                .map(|delta| Delta {
-                    name: delta.name.clone(),
-                    before: delta.after.clone(),
-                    after: delta.before.clone(),
-                })
-                .collect(),
+            deltas: self.deltas.iter().map(Delta::inverse).collect(),
             root: self
                 .root
                 .as_ref()
@@ -663,27 +400,6 @@ impl PartPatch {
         Ok(self)
     }
 
-    fn root(before: &OpcPackage, after: &OpcPackage) -> Result<Option<(RootState, RootState)>> {
-        let owner = PackURI::new("/").map_err(|error| invalid(error.to_string()))?;
-        if relationships_equal(before.rels(), after.rels())
-            && before.same_retained_relationships(after, &owner)?
-        {
-            Ok(None)
-        } else {
-            let pair = (
-                RootState {
-                    relationships: relationships(before.rels()),
-                    image: RelationshipImage::new(before, &owner)?,
-                },
-                RootState {
-                    relationships: relationships(after.rels()),
-                    image: RelationshipImage::new(after, &owner)?,
-                },
-            );
-            Ok((pair.0 != pair.1).then_some(pair))
-        }
-    }
-
     /// Capture the parts named in `names` that differ between `before` and
     /// `after`.
     pub(crate) fn capture(
@@ -694,8 +410,16 @@ impl PartPatch {
         let mut deltas = Vec::new();
         for name in names {
             let name = PackURI::new(name.as_str()).map_err(|error| invalid(error.to_string()))?;
-            let before = State::of(before, &name)?;
-            let after = State::of(after, &name)?;
+            let before = before
+                .get_part(&name)
+                .ok()
+                .map(|part| State::read(before, part, RelationshipPolicy::TrackSource))
+                .transpose()?;
+            let after = after
+                .get_part(&name)
+                .ok()
+                .map(|part| State::read(after, part, RelationshipPolicy::TrackSource))
+                .transpose()?;
             if before != after {
                 deltas.push(Delta {
                     name,
@@ -706,7 +430,7 @@ impl PartPatch {
         }
         Self {
             deltas,
-            root: Self::root(before, after)?,
+            root: RelationshipState::root(before, after, RelationshipPolicy::TrackSource)?,
             content_types: None,
             exact_content_types: false,
         }
@@ -744,8 +468,10 @@ impl PartPatch {
                 Some(other) if same_part(before, part, after, other)? => {},
                 other => push(Delta {
                     name: name.clone(),
-                    before: Some(State::read(before, part)?),
-                    after: other.map(|part| State::read(after, part)).transpose()?,
+                    before: Some(State::read(before, part, RelationshipPolicy::TrackSource)?),
+                    after: other
+                        .map(|part| State::read(after, part, RelationshipPolicy::TrackSource))
+                        .transpose()?,
                 })?,
             }
         }
@@ -755,14 +481,14 @@ impl PartPatch {
                 push(Delta {
                     name: part.partname().clone(),
                     before: None,
-                    after: Some(State::read(after, part)?),
+                    after: Some(State::read(after, part, RelationshipPolicy::TrackSource)?),
                 })?;
             }
         }
         deltas.sort_unstable_by(|left, right| left.name.as_str().cmp(right.name.as_str()));
         Self {
             deltas,
-            root: Self::root(before, after)?,
+            root: RelationshipState::root(before, after, RelationshipPolicy::TrackSource)?,
             content_types: None,
             exact_content_types: false,
         }
@@ -784,10 +510,7 @@ impl PartPatch {
     /// not the patch's before state; `source` is unchanged.
     pub(crate) fn apply_graph(&self, source: &OpcPackage) -> Result<OpcPackage> {
         if let Some((before, _)) = &self.root {
-            let owner = PackURI::new("/").map_err(|error| invalid(error.to_string()))?;
-            if relationships(source.rels()) != before.relationships
-                || (before.image.source && RelationshipImage::new(source, &owner)? != before.image)
-            {
+            if !before.matches_root(source)? {
                 return Err(Error::PatchConflict {
                     part: "/_rels/.rels".to_owned(),
                 });
@@ -802,69 +525,20 @@ impl PartPatch {
             });
         }
         for delta in &self.deltas {
-            let current = optional_part(source, &delta.name)?;
-            let matches = match (&delta.before, current) {
-                (None, None) => true,
-                (Some(state), Some(part)) => state.matches(source, part)?,
-                _ => false,
-            };
-            if !matches {
-                return Err(Error::PatchConflict {
+            delta.check(source).map_err(|error| match error {
+                PatchError::Conflict => Error::PatchConflict {
                     part: delta.name.as_str().to_owned(),
-                });
-            }
+                },
+                PatchError::Opc(error) => Error::from(error),
+            })?;
         }
         crate::signature_policy::ensure_unsigned(source)?;
         let mut target = source.clone();
         for delta in &self.deltas {
-            if let (Some(before), Some(after)) = (&delta.before, &delta.after)
-                && before.content_type == after.content_type
-                && before.relationship_xml == after.relationship_xml
-            {
-                target
-                    .get_part_mut(&delta.name)?
-                    .set_blob_shared(Arc::clone(&after.blob));
-                continue;
-            }
-            if delta.before.is_some() {
-                target.remove_part(&delta.name);
-            }
-            if let Some(after) = &delta.after {
-                target.add_part(Box::new(after.to_part(delta.name.clone())?));
-                let limits = target.read_limits();
-                let current = RelationshipImage::new(&target, &delta.name)?;
-                if after.relationship_xml.source && current != after.relationship_xml {
-                    let expected = target.source_relationships(&delta.name, limits)?;
-                    target.try_replace_relationships_bytes(
-                        &expected,
-                        Arc::clone(&after.relationship_xml.bytes),
-                        after.relationship_xml.member_present,
-                        limits,
-                    )?;
-                }
-            }
+            delta.apply_to(&mut target)?;
         }
         if let Some((before, after)) = &self.root {
-            // Install retained XML against the original graph. Rebuilding
-            // its edges first can make a canonical image compare equal
-            // and skip the source binding required by inverse replay.
-            if after.image.source {
-                let limits = target.read_limits();
-                let owner = PackURI::new("/").map_err(|error| invalid(error.to_string()))?;
-                let current = target.source_relationships(&owner, limits)?;
-                target.try_replace_relationships_bytes(
-                    &current,
-                    Arc::clone(&after.image.bytes),
-                    after.image.member_present,
-                    limits,
-                )?;
-            } else {
-                let graph = target.rels_mut();
-                for relationship in &before.relationships {
-                    graph.remove(&relationship.id);
-                }
-                add_relationships(graph, &after.relationships)?;
-            }
+            before.apply_root(after, &mut target)?;
         }
         if let Some((before, after)) = &self.content_types {
             let limits = target.read_limits();

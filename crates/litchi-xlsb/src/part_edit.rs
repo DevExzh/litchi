@@ -31,7 +31,12 @@ use accounting::RetainedAccounting;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use litchi_opc::{BlobPart, OpcPackage, PackURI, Part, Relationships, TargetMode};
+pub(crate) use litchi_opc::patch::is_referenced;
+use litchi_opc::patch::{
+    PartChange as Delta, PartState as State, PatchError, RelationshipPolicy, RelationshipState,
+    optional_part,
+};
+use litchi_opc::{BlobPart, OpcPackage, PackURI};
 use sha2::{Digest as _, Sha256};
 
 use crate::Workbook;
@@ -42,7 +47,7 @@ mod ownership;
 mod projection;
 mod staged;
 mod worksheet;
-pub(crate) use ownership::{LinkPolicy, exclusively_owned, is_referenced};
+pub(crate) use ownership::{LinkPolicy, exclusively_owned};
 pub(crate) use staged::{Staged, feature_pass, worksheet_uri};
 pub(crate) use worksheet::{Rank, SheetLayout, Unit, record_with_limits, splice};
 
@@ -50,214 +55,7 @@ pub(crate) fn invalid(message: &'static str) -> Error {
     Error::InvalidFormat(message)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Relationship {
-    id: String,
-    kind: String,
-    target: String,
-    external: bool,
-}
-
-fn relationships(graph: &Relationships) -> Vec<Relationship> {
-    let mut states: Vec<_> = graph
-        .iter()
-        .map(|relationship| Relationship {
-            id: relationship.r_id().to_owned(),
-            kind: relationship.reltype().to_owned(),
-            target: relationship.target_ref().to_owned(),
-            external: relationship.is_external(),
-        })
-        .collect();
-    states.sort_unstable_by(|left, right| left.id.cmp(&right.id));
-    states
-}
-
-fn add_relationships(graph: &mut Relationships, states: &[Relationship]) -> Result<()> {
-    for relationship in states {
-        graph.try_add_relationship(
-            relationship.kind.clone(),
-            relationship.target.clone(),
-            relationship.id.clone(),
-            if relationship.external {
-                TargetMode::External
-            } else {
-                TargetMode::Internal
-            },
-        )?;
-    }
-    Ok(())
-}
-
-/// Whether two relationship collections hold the same relationships, without
-/// allocating.
-fn relationships_equal(left: &Relationships, right: &Relationships) -> bool {
-    left.len() == right.len()
-        && left.iter().all(|relationship| {
-            right.get(relationship.r_id()).is_some_and(|candidate| {
-                candidate.reltype() == relationship.reltype()
-                    && candidate.target_ref() == relationship.target_ref()
-                    && candidate.is_external() == relationship.is_external()
-            })
-        })
-}
-
-/// Whether a typed relationship graph has the captured entries, without
-/// allocating a temporary sorted vector during patch replay.
-fn relationships_match(graph: &Relationships, states: &[Relationship]) -> bool {
-    graph.len() == states.len()
-        && states.iter().all(|state| {
-            graph.get(&state.id).is_some_and(|candidate| {
-                candidate.reltype() == state.kind
-                    && candidate.target_ref() == state.target
-                    && candidate.is_external() == state.external
-            })
-        })
-}
-
-/// One relationship owner's exact semantic and publication state.
-///
-/// OPC relationship members are not ordinary parts: their XML spelling lives
-/// beside the typed edge graph. Keep both views in a patch so a raw edit that
-/// changes only whitespace, attribute order, or another admitted lexical
-/// detail remains an observable, reversible edit.
-/// The admitted source member, or `None` for a deterministic authored
-/// relationship graph. Keeping this as an optional Arc preserves the compact
-/// payload-only state layout while deferring canonical serialization.
 type RelationshipXml = Option<Arc<Vec<u8>>>;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct RelationshipState {
-    entries: Vec<Relationship>,
-    xml: RelationshipXml,
-    member_present: bool,
-}
-
-impl RelationshipState {
-    fn read(package: &OpcPackage, owner: &PackURI, graph: &Relationships) -> Result<Self> {
-        let (xml, member_present) =
-            if let Some((xml, member_present)) = package.retained_relationships_xml(owner)? {
-                (Some(xml), member_present)
-            } else if owner.as_str() != "/" && graph.is_empty() {
-                (None, false)
-            } else {
-                (None, owner.as_str() == "/" || !graph.is_empty())
-            };
-        Ok(Self {
-            entries: relationships(graph),
-            xml,
-            member_present,
-        })
-    }
-
-    fn matches(
-        &self,
-        package: &OpcPackage,
-        owner: &PackURI,
-        graph: &Relationships,
-    ) -> Result<bool> {
-        if !relationships_match(graph, &self.entries) {
-            return Ok(false);
-        }
-        let current = package.retained_relationships_xml(owner)?;
-        let member_present = current.as_ref().map_or_else(
-            || owner.as_str() == "/" || !graph.is_empty(),
-            |(_, member_present)| *member_present,
-        );
-        if self.member_present != member_present {
-            return Ok(false);
-        }
-        if !self.member_present {
-            return Ok(true);
-        }
-        if let Some((bytes, _)) = current {
-            return match &self.xml {
-                Some(expected) => Ok(expected.as_slice() == bytes.as_slice()),
-                None => {
-                    let authored =
-                        package.authored_relationships_xml(owner, package.read_limits())?;
-                    Ok(authored.as_slice() == bytes.as_slice())
-                },
-            };
-        }
-        match &self.xml {
-            Some(expected) => {
-                let authored = package.authored_relationships_xml(owner, package.read_limits())?;
-                Ok(expected.as_slice() == authored.as_slice())
-            },
-            None => Ok(true),
-        }
-    }
-}
-
-/// One part's exact state: its content type, payload and relationships.
-#[derive(Debug, Clone)]
-struct State {
-    content_type: String,
-    blob: Arc<Vec<u8>>,
-    relationships: RelationshipState,
-}
-
-impl PartialEq for State {
-    fn eq(&self, other: &Self) -> bool {
-        self.content_type == other.content_type
-            && (Arc::ptr_eq(&self.blob, &other.blob) || self.blob == other.blob)
-            && self.relationships == other.relationships
-    }
-}
-
-impl Eq for State {}
-
-impl State {
-    fn read(package: &OpcPackage, part: &dyn Part) -> Result<Self> {
-        Ok(Self {
-            content_type: part.content_type().to_owned(),
-            blob: part.blob_arc(),
-            relationships: RelationshipState::read(package, part.partname(), part.rels())?,
-        })
-    }
-
-    fn of(package: &OpcPackage, name: &PackURI) -> Result<Option<Self>> {
-        match package.get_part(name) {
-            Ok(part) => Ok(Some(Self::read(package, part)?)),
-            Err(litchi_opc::OpcError::PartNotFound(_)) => Ok(None),
-            Err(error) => Err(error.into()),
-        }
-    }
-
-    /// Whether `part` holds exactly this state, without copying its payload.
-    fn matches(&self, package: &OpcPackage, part: &dyn Part) -> Result<bool> {
-        Ok(self.content_type == part.content_type()
-            && {
-                let blob = part.blob();
-                std::ptr::eq(self.blob.as_slice(), blob) || self.blob.as_slice() == blob
-            }
-            && self
-                .relationships
-                .matches(package, part.partname(), part.rels())?)
-    }
-
-    fn to_part(&self, name: PackURI) -> Result<BlobPart> {
-        let mut part =
-            BlobPart::new_shared(name, self.content_type.clone(), Arc::clone(&self.blob));
-        add_relationships(part.rels_mut(), &self.relationships.entries)?;
-        Ok(part)
-    }
-}
-
-fn optional_part<'a>(package: &'a OpcPackage, name: &PackURI) -> Result<Option<&'a dyn Part>> {
-    match package.get_part(name) {
-        Ok(part) => Ok(Some(part)),
-        Err(litchi_opc::OpcError::PartNotFound(_)) => Ok(None),
-        Err(error) => Err(error.into()),
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Delta {
-    name: PackURI,
-    before: Option<State>,
-    after: Option<State>,
-}
 
 /// A compact retained content-types image for one side of a patch.
 ///
@@ -391,20 +189,6 @@ struct Manifests {
     relationships: Vec<RelationshipImage>,
 }
 
-impl Delta {
-    /// Whether only the payload changes: the part exists on both sides with
-    /// the same content type and relationships.
-    fn payload_only(&self) -> bool {
-        match (&self.before, &self.after) {
-            (Some(before), Some(after)) => {
-                before.content_type == after.content_type
-                    && before.relationships == after.relationships
-            },
-            _ => false,
-        }
-    }
-}
-
 impl Manifests {
     /// Whether a patch of `deltas` changes any manifest view.
     fn needed(deltas: &[Delta], root: bool, content_types_changed: bool) -> bool {
@@ -424,10 +208,10 @@ impl Manifests {
             } else {
                 delta.before.as_ref()
             };
-            if let Some(state) = state.filter(|state| state.relationships.member_present) {
+            if let Some(state) = state.filter(|state| state.relationships.member_present()) {
                 relationships.push(RelationshipImage {
                     owner: delta.name.clone(),
-                    bytes: state.relationships.xml.clone(),
+                    bytes: state.relationships.xml().cloned(),
                     member_present: true,
                 });
             }
@@ -437,8 +221,8 @@ impl Manifests {
             let owner = PackURI::new("/")?;
             relationships.push(RelationshipImage {
                 owner,
-                bytes: state.xml.clone(),
-                member_present: state.member_present,
+                bytes: state.xml().cloned(),
+                member_present: state.member_present(),
             });
         }
         Ok(Self {
@@ -608,8 +392,8 @@ impl PartPatch {
         let mut accounting = RetainedAccounting::default();
         for delta in &self.deltas {
             accounting.add_str(delta.name.as_str());
-            let xml_changed = delta.before.as_ref().map(|s| &s.relationships.xml)
-                != delta.after.as_ref().map(|s| &s.relationships.xml);
+            let xml_changed = delta.before.as_ref().map(|s| s.relationships.xml())
+                != delta.after.as_ref().map(|s| s.relationships.xml());
             if let Some(state) = &delta.before {
                 accounting.add_state(state, xml_changed);
             }
@@ -665,7 +449,7 @@ impl PartPatch {
             let relationship_changed = match (before_metadata, after_metadata) {
                 (Some(left), Some(right)) => {
                     left.content_type() != right.content_type()
-                        || !relationships_equal(left.rels(), right.rels())
+                        || !left.rels().same_entries(right.rels())
                         || lexical_changed
                 },
                 _ => true,
@@ -674,11 +458,11 @@ impl PartPatch {
                 let before_member = before_metadata
                     .map(|metadata| RelationshipState::read(before, name, metadata.rels()))
                     .transpose()?
-                    .is_some_and(|state| state.member_present);
+                    .is_some_and(|state| state.member_present());
                 let after_member = after_metadata
                     .map(|metadata| RelationshipState::read(after, name, metadata.rels()))
                     .transpose()?
-                    .is_some_and(|state| state.member_present);
+                    .is_some_and(|state| state.member_present());
                 if before_member {
                     accounting.add_str(name.as_str());
                 }
@@ -691,7 +475,9 @@ impl PartPatch {
         // Root relationships and the content-types image are manifest proof,
         // not part payloads.  They are metadata-only to inspect, so account
         // them before any State::of call can inflate a source member.
-        if let Some((root_before, root_after)) = Self::root(before, after)? {
+        if let Some((root_before, root_after)) =
+            RelationshipState::root(before, after, RelationshipPolicy::Deferred)?
+        {
             accounting.add_relationship_state(&root_before, true);
             accounting.add_relationship_state(&root_after, true);
             accounting.add_str("/");
@@ -759,15 +545,7 @@ impl PartPatch {
 
     pub(crate) fn inverse(&self) -> Self {
         Self {
-            deltas: self
-                .deltas
-                .iter()
-                .map(|delta| Delta {
-                    name: delta.name.clone(),
-                    before: delta.after.clone(),
-                    after: delta.before.clone(),
-                })
-                .collect(),
+            deltas: self.deltas.iter().map(Delta::inverse).collect(),
             root: self
                 .root
                 .as_ref()
@@ -874,23 +652,6 @@ impl PartPatch {
                 })
     }
 
-    fn root(
-        before: &OpcPackage,
-        after: &OpcPackage,
-    ) -> Result<Option<(RelationshipState, RelationshipState)>> {
-        let owner = PackURI::new("/")?;
-        if relationships_equal(before.rels(), after.rels())
-            && before.same_retained_relationships(after, &owner)?
-        {
-            Ok(None)
-        } else {
-            Ok(Some((
-                RelationshipState::read(before, &owner, before.rels())?,
-                RelationshipState::read(after, &owner, after.rels())?,
-            )))
-        }
-    }
-
     /// Capture the parts named in `names` that differ between `before` and
     /// `after`, and the package-level relationships when they differ.
     fn capture(
@@ -909,8 +670,12 @@ impl PartPatch {
         Self::enforce_retained_limit(retained, max_snapshot_bytes)?;
         let mut deltas = Vec::new();
         for name in names {
-            let before = State::of(before, &name)?;
-            let after = State::of(after, &name)?;
+            let before = optional_part(before, &name)?
+                .map(|part| State::read(before, part, RelationshipPolicy::Deferred))
+                .transpose()?;
+            let after = optional_part(after, &name)?
+                .map(|part| State::read(after, part, RelationshipPolicy::Deferred))
+                .transpose()?;
             if before != after {
                 deltas.push(Delta {
                     name,
@@ -922,7 +687,7 @@ impl PartPatch {
         let content_types_changed = Self::content_types_changed(before, after, &deltas);
         let patch = Self {
             deltas,
-            root: Self::root(before, after)?,
+            root: RelationshipState::root(before, after, RelationshipPolicy::Deferred)?,
             manifests: None,
         }
         .with_manifests(before, after, content_types_changed)?;
@@ -963,7 +728,7 @@ impl PartPatch {
                     continue;
                 }
                 if let Some(other) = after.part_metadata(name)
-                    && relationships_equal(metadata.rels(), other.rels())
+                    && metadata.rels().same_entries(other.rels())
                     && !before.same_retained_relationships(after, name)?
                 {
                     changed_names.push(name.clone());
@@ -997,8 +762,12 @@ impl PartPatch {
         };
 
         for name in changed_names {
-            let before_state = State::of(before, &name)?;
-            let after_state = State::of(after, &name)?;
+            let before_state = optional_part(before, &name)?
+                .map(|part| State::read(before, part, RelationshipPolicy::Deferred))
+                .transpose()?;
+            let after_state = optional_part(after, &name)?
+                .map(|part| State::read(after, part, RelationshipPolicy::Deferred))
+                .transpose()?;
             push(Delta {
                 name,
                 before: before_state,
@@ -1009,7 +778,7 @@ impl PartPatch {
         let content_types_changed = Self::content_types_changed(before, after, &deltas);
         let patch = Self {
             deltas,
-            root: Self::root(before, after)?,
+            root: RelationshipState::root(before, after, RelationshipPolicy::Deferred)?,
             manifests: None,
         }
         .with_manifests(before, after, content_types_changed)?;
@@ -1049,25 +818,19 @@ impl PartPatch {
     /// not the patch's before state; `source` is unchanged.
     pub(crate) fn apply_graph(&self, source: &OpcPackage) -> Result<OpcPackage> {
         if let Some((before, _)) = &self.root {
-            let owner = PackURI::new("/")?;
-            if !before.matches(source, &owner, source.rels())? {
+            if !before.matches_root(source)? {
                 return Err(Error::PatchConflict {
                     part: "/_rels/.rels",
                 });
             }
         }
         for delta in &self.deltas {
-            let current = optional_part(source, &delta.name)?;
-            let matches = match (&delta.before, current) {
-                (None, None) => true,
-                (Some(state), Some(part)) => state.matches(source, part)?,
-                _ => false,
-            };
-            if !matches {
-                return Err(Error::PatchConflict {
+            delta.check(source).map_err(|error| match error {
+                PatchError::Conflict => Error::PatchConflict {
                     part: "a changed part",
-                });
-            }
+                },
+                PatchError::Opc(error) => Error::from(error),
+            })?;
         }
         crate::signature_policy::ensure_unsigned(source)?;
         if let Some(manifests) = &self.manifests {
@@ -1083,28 +846,10 @@ impl PartPatch {
         }
         let mut target = source.clone();
         for delta in &self.deltas {
-            if delta.payload_only()
-                && let Some(after) = &delta.after
-            {
-                // Keep the part's own relationship and content-type views.
-                target
-                    .get_part_mut(&delta.name)?
-                    .set_blob_shared(Arc::clone(&after.blob));
-                continue;
-            }
-            if delta.before.is_some() {
-                target.remove_part(&delta.name);
-            }
-            if let Some(after) = &delta.after {
-                target.add_part(Box::new(after.to_part(delta.name.clone())?));
-            }
+            delta.apply_to(&mut target)?;
         }
         if let Some((before, after)) = &self.root {
-            let graph = target.rels_mut();
-            for relationship in &before.entries {
-                graph.remove(&relationship.id);
-            }
-            add_relationships(graph, &after.entries)?;
+            before.apply_root(after, &mut target)?;
         }
         if let Some(manifests) = &self.manifests {
             let (before, after) = manifests.get();

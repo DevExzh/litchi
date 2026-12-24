@@ -4,6 +4,10 @@
 //! before publishing a candidate graph.
 
 mod graph;
+mod parts;
+mod relationships;
+pub use parts::{PartChange, PartState, optional_part, same_part};
+pub use relationships::{RelationshipPolicy, RelationshipState};
 mod staged;
 pub use graph::GraphPatch;
 pub use staged::Staged;
@@ -17,4 +21,18 @@ pub enum PatchError {
     /// A package operation failed while reading or applying the change.
     #[error(transparent)]
     Opc(#[from] crate::OpcError),
+}
+
+/// Iterate internal links from the package and all parts without reading payloads.
+pub fn internal_links(package: &crate::OpcPackage) -> impl Iterator<Item = &crate::Relationship> {
+    package
+        .rels()
+        .iter()
+        .chain(package.iter_parts().flat_map(|owner| owner.rels().iter()))
+        .filter(|link| !link.is_external())
+}
+
+/// Whether any internal link resolves to the target or an alias of it.
+pub fn is_referenced(package: &crate::OpcPackage, target: &crate::PackURI) -> bool {
+    package.inbound(target).any()
 }

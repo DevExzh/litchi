@@ -2,19 +2,7 @@
 
 use super::{OpcPackage, PackURI, Result};
 
-// Compare resolved OPC targets, never the relative spelling on the wire.
-// Include package relationships as well as relationships from other parts.
-fn internal_links(package: &OpcPackage) -> impl Iterator<Item = &litchi_opc::Relationship> {
-    package
-        .rels()
-        .iter()
-        .chain(package.iter_parts().flat_map(|owner| owner.rels().iter()))
-        .filter(|link| !link.is_external())
-}
-
-pub(crate) fn is_referenced(package: &OpcPackage, target: &PackURI) -> bool {
-    package.inbound(target).any()
-}
+use litchi_opc::patch::internal_links;
 
 // Ownership uses OPC equivalence. Separately, Calc may show an empty
 // frame or omit the object when a directory name changes case or the
