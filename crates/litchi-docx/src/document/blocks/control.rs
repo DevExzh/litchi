@@ -275,3 +275,26 @@ impl std::fmt::Debug for Identity {
         f.write_str("Identity { .. }")
     }
 }
+
+impl super::IndexedBlock {
+    /// Index the inline content controls in this paragraph with its inherited
+    /// namespaces. Select them with [`super::BlockKind::ContentControl`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a non-paragraph block or an invalid or oversized
+    /// paragraph.
+    pub fn inline_controls(&self) -> Result<super::Blocks> {
+        super::Blocks::index(
+            std::sync::Arc::clone(&self.blocks.source),
+            self.entry.start,
+            self.entry.length,
+            &self.entry.namespaces,
+            super::ContainerRoot::Element {
+                names: &[b"p"],
+                properties: Some(b"pPr"),
+            },
+            self.blocks.index.positions(),
+        )
+    }
+}
