@@ -187,7 +187,12 @@ pub(crate) fn cell_value(
         | CellKey::SpaceBefore
         | CellKey::SpaceAfter => None,
         CellKey::Fill => match properties.fill? {
-            CellFill::Rgb(rgb) => Some(Value::Color(Color::rgb(rgb.0[0], rgb.0[1], rgb.0[2]))),
+            CellFill::Rgb(rgb) => Some(Value::Color(Color::rgba(
+                rgb.0[0],
+                rgb.0[1],
+                rgb.0[2],
+                properties.fill_alpha.unwrap_or(255),
+            ))),
             CellFill::Scheme(scheme) => Some(Value::Color(Color::scheme(scheme_of(scheme)))),
             // An explicit no-fill has no colour to report.
             _ => None,

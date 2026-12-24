@@ -442,6 +442,27 @@ impl Request {
             fields.push(Field { key, value });
         }
         if fields.len() > 1 {
+            if matches!(kind, Kind::Shape | Kind::Placeholder) {
+                for (key, opacity) in [("fill", "opacity"), ("line", "lineOpacity")] {
+                    if fields.iter().any(|f| f.key == opacity)
+                        && fields.iter().any(|f| {
+                            f.key == key
+                                && f.value
+                                    .as_text()
+                                    .and_then(|s| {
+                                        super::super::background::rgba(s.split(':').next()?)
+                                    })
+                                    .is_some()
+                        })
+                    {
+                        return Err(error(
+                            Code::InvalidValue,
+                            "color already specifies an alpha channel",
+                        )
+                        .with_property_wire(key));
+                    }
+                }
+            }
             if matches!(kind, Kind::Slide | Kind::SlideMaster | Kind::SlideLayout)
                 && fields.iter().any(|f| f.key == "background.alpha")
                 && fields.iter().any(|f| {

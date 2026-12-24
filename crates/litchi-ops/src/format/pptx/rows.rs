@@ -308,6 +308,8 @@ impl TableOptions {
                 .with_property_wire(entry.spec.name));
             }
             seen |= bit;
+            let rgba = super::write::paint::input(entry.spec.ty, value);
+            let value = rgba.as_ref().unwrap_or(value);
             entry.prepare(operation, value, |setter, value| {
                 match (setter, value) {
                     (TableSetter::Rows, Some(Scalar::Int(value))) => options.rows = Some(value),

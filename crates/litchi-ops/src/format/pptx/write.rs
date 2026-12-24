@@ -4,7 +4,7 @@ mod find;
 pub(crate) mod merge;
 mod notes;
 pub(super) use notes::notes_error;
-mod paint;
+pub(super) mod paint;
 mod reapply;
 pub(super) mod request;
 use request::{Owner, Request};
@@ -242,6 +242,8 @@ pub(super) fn admit_shape_props(props: &Props<'_>, limits: &SemanticLimits) -> R
             .with_property_wire(entry.spec.name));
         }
         seen_properties |= bit;
+        let rgba = paint::input(entry.spec.ty, value);
+        let value = rgba.as_ref().unwrap_or(value);
         entry.prepare(Operation::Set, value, |setter, value| {
             match setter {
                 ShapeSetter::X | ShapeSetter::Y | ShapeSetter::Width | ShapeSetter::Height => {

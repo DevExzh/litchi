@@ -46,6 +46,8 @@ impl Addition {
             let (_, entry) = SHAPE_WRITE_TABLE
                 .resolve(key.as_str())
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
+            let rgba = super::write::paint::input(entry.spec.ty, value);
+            let value = rgba.as_ref().unwrap_or(value);
             entry.prepare(Operation::Add, value, |setter, scalar| {
                 match setter {
                     ShapeSetter::Name => {
