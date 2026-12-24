@@ -494,6 +494,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Shared XML character checks, name validation, entity decoding and attribute escaping across Office and OpenDocument formats.
 - ODT, ODS and ODP streaming writers now share code for tracking output bytes, reporting failures and writing plain text.
 - DOC dumps with many formatted paragraphs and runs replay faster in atomic batches.
 - Moved `litchi_iwa_protos::{table_appearance_codec, group_node_category_codec, numbers_table_header_settings_codec, table_info_codec, table_merge_formula_codec, table_model_discovery_codec, numbers_table_physical_sort_codec, numbers_table_sort_order_codec, numbers_table_title_codec}` to `litchi_iwa_codecs::table::{appearance, group_node_category, header_settings, info, merge_formula, model_discovery, physical_sort, sort_order, title}`. For `table_header_settings_codec` and `table_sort_order_codec`, use `litchi_iwa_codecs::table::{header_settings, sort_order}`. Replace both `table_physical_sort_codec` and `keynote_table_physical_sort_codec` with `litchi_iwa_codecs::table::physical_sort`. Moved `litchi_iwa_protos::{numbers_names_codec, numbers_sheet_order_codec}` to `litchi_iwa_codecs::numbers::{names, sheet_order}` and `litchi_iwa_protos::text_storage_codec` to `litchi_iwa_codecs::text::storage`.
