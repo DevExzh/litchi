@@ -157,6 +157,10 @@ fn values(entry: &chart::Entry, index: usize, d: &SeriesDetails) -> Row {
         );
     let stroke = d.line.as_ref().filter(|l| l.pattern != 5);
     let marker = d.marker.filter(|_| line);
+    // An automatic group format has no color or width of its own.
+    let known = |flags: u16| !d.inherited || flags & 1 == 0;
+    let drawn = stroke.filter(|l| known(l.flags));
+    let sized = marker.filter(|_| known(u16::from(d.marker_auto)));
     let name = s.name.clone().or_else(|| match d.linked[0].first()? {
         chart::Value::Text(v) => Some(v.clone()),
         chart::Value::Number(n) => Some(n.to_string()),
@@ -176,12 +180,8 @@ fn values(entry: &chart::Entry, index: usize, d: &SeriesDetails) -> Row {
     // XLSX exposes scheme names only for outlines. An indexed fallback
     // in the classic records is not an explicit RGB override.
     let scheme = shape(0, "ln solidFill schemeClr", b"val");
-    let mut verify = if d.stale_line && line && stroke.is_some() {
-        1 << 3
-    } else {
-        0
-    };
-    let outline = stroke.and_then(|l| {
+    let mut verify = 0;
+    let outline = drawn.and_then(|l| {
         if let Some(v) = color(0, "ln solidFill srgbClr") {
             if line {
                 verify |= 1 << 3;
@@ -204,11 +204,11 @@ fn values(entry: &chart::Entry, index: usize, d: &SeriesDetails) -> Row {
         d.fill.map(|v| rgb(&v)).or_else(|| {
             d.area
                 .as_ref()
-                .filter(|a| a.pattern != 0)
+                .filter(|a| a.pattern != 0 && known(a.flags))
                 .map(|a| rgb(&a.foreground))
         })
     };
-    let interior = marker.filter(|_| !d.marker_hidden).and_then(|m| {
+    let interior = sized.filter(|_| !d.marker_hidden).and_then(|m| {
         if shape(1, "solidFill schemeClr", b"val").is_some() {
             return None;
         }
@@ -222,11 +222,11 @@ fn values(entry: &chart::Entry, index: usize, d: &SeriesDetails) -> Row {
         .map(|n| f64::from(n) / 12700.)
         .or_else(|| {
             WIDTHS
-                .get(usize::try_from(i32::from(stroke?.weight) + 1).ok()?)
+                .get(usize::try_from(i32::from(drawn?.weight) + 1).ok()?)
                 .copied()
         });
     let dash = shape(0, "ln prstDash", b"val")
-        .or_else(|| Some(DASHES.get(stroke?.pattern as usize)?.to_string()));
+        .or_else(|| Some(DASHES.get(drawn?.pattern as usize)?.to_string()));
     let points = marker.is_some_and(|m| m.0 != 0);
     let style = match (stroke.is_some(), points, d.smooth.unwrap_or(false)) {
         (false, true, _) => "marker",
@@ -247,7 +247,7 @@ fn values(entry: &chart::Entry, index: usize, d: &SeriesDetails) -> Row {
         marker
             .and_then(|m| MARKERS.get(m.0 as usize).copied())
             .map(Value::from),
-        marker.map(|m| Value::from(m.1 / 20)),
+        sized.map(|m| Value::from(m.1 / 20)),
         interior,
         d.smooth.filter(|_| line).map(Value::Bool),
         matches!(group, Some(GroupKind::Bar { .. })).then_some(Value::Bool(
@@ -269,17 +269,17 @@ fn values(entry: &chart::Entry, index: usize, d: &SeriesDetails) -> Row {
     Row { values, verify }
 }
 
-fn unsupported() -> Error {
-    Error::new(
-        Code::UnsupportedProperty,
-        "this series needs a compatible BIFF chart, worksheet range or palette entry",
-    )
+fn refused(reason: &'static str) -> Error {
+    Error::new(Code::UnsupportedProperty, reason)
 }
-fn name_length() -> Error {
-    Error::new(
-        Code::UnsupportedProperty,
-        "an XLS series name needs 1 to 255 UTF-16 code units",
-    )
+fn unsupported() -> Error {
+    refused("the chart does not have an editable record for this series property")
+}
+fn bad_name() -> Error {
+    refused("an XLS series name needs 1 to 255 UTF-16 code units without control characters")
+}
+fn bad_color() -> Error {
+    refused("use an opaque RGB color or a color name for an XLS chart series")
 }
 
 fn invalid() -> Error {
@@ -299,8 +299,8 @@ fn change<'a>(i: usize, v: Scalar<'a>, sheet: &'a mut String) -> Result<Change<'
     };
     Ok(match (i, v) {
         (0..=2, _) => {
-            if i == 0 && text.is_empty() {
-                return Err(name_length());
+            if i == 0 && (text.is_empty() || text.chars().any(char::is_control)) {
+                return Err(bad_name());
             }
             if text.is_empty() || text.chars().any(char::is_control) {
                 return Err(invalid());
@@ -319,18 +319,20 @@ fn change<'a>(i: usize, v: Scalar<'a>, sheet: &'a mut String) -> Result<Change<'
             let area = parse_area(cells);
             if i == 0 && !text.starts_with('=') && (tab.is_none() || area.is_none()) {
                 if text.encode_utf16().count() > 255 {
-                    return Err(name_length());
+                    return Err(bad_name());
                 }
                 return Ok(Change::Name(text));
             }
-            let area = area.ok_or_else(unsupported)?;
+            let area = area.ok_or_else(|| {
+                refused("use one worksheet range, such as Sheet1!A2:A5, for this series property")
+            })?;
             if area.first_row != area.last_row && area.first_column != area.last_column {
                 return Err(invalid());
             }
             Change::Range(Role::ALL[i], tab, area)
         },
         (3 | 8, _) => {
-            let c = super::style::rgb(Some(v)).ok_or_else(unsupported)?;
+            let c = super::style::rgb(Some(v)).ok_or_else(bad_color)?;
             if i == 3 {
                 Change::Color(c)
             } else {
@@ -352,14 +354,14 @@ fn change<'a>(i: usize, v: Scalar<'a>, sheet: &'a mut String) -> Result<Change<'
             ])
             .is_some()
             {
-                unsupported()
+                refused("use solid, dash, dot, dashDot or sysDashDotDot for an XLS chart series")
             } else {
                 invalid()
             }
         })?),
         (6, _) => Change::Marker(token(MARKERS).ok_or_else(|| {
             if text.eq_ignore_ascii_case("auto") || text.contains(':') {
-                unsupported()
+                refused("use a marker symbol without a size or automatic choice")
             } else {
                 invalid()
             }
@@ -379,7 +381,7 @@ fn normalize(i: usize, v: Scalar<'_>) -> Result<Value<'static>> {
                     .iter()
                     .any(|s| s.eq_ignore_ascii_case(text.trim()))
                 {
-                    return Err(unsupported());
+                    return Err(bad_color());
                 }
                 let c = Color::parse(text, ColorContext::Spreadsheet).map_err(|_| invalid())?;
                 return Ok(Value::Color(c));
@@ -442,6 +444,9 @@ pub(super) fn set(edit: &mut Edit, rows: &Rows, index: u32, props: &Props<'_>) -
         match edit.set_chart_series(&rows.entry().location, index as usize, change) {
             Ok(false) if i >= 3 && !equal => return Err(unsupported().with_property_wire(name)),
             Ok(_) => (),
+            // The shape stream, which Excel draws, already holds this value
+            // and its classic record is not editable.
+            Err(Leaf::Refused(_)) if equal => (),
             Err(Leaf::Refused(e)) => {
                 return Err(
                     Error::new(Code::UnsupportedProperty, e.reason()).with_property_wire(name)

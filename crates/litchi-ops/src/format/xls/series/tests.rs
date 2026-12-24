@@ -252,7 +252,10 @@ fn scatter_inherits_markers_from_the_group_without_editing_its_defaults() {
         property(&source, path, "marker").as_deref(),
         Some("diamond")
     );
-    assert_eq!(property(&source, path, "lineWidth"), None);
+    // The automatic size and color of the group are placeholders.
+    for key in ["lineWidth", "markerSize", "markerColor"] {
+        assert_eq!(property(&source, path, key), None, "{key}");
+    }
     let error = source
         .set(path, props! {Key::wire("marker")=>"triangle"})
         .unwrap_err();
@@ -291,4 +294,30 @@ fn series_assignments_coalesce_equivalent_spellings_and_name_conflicts() {
         .unwrap_err();
     assert_eq!(err.code(), Code::UnsupportedProperty);
     assert_eq!(err.property_wire(), Some("COLOR"));
+}
+
+#[test]
+fn a_shape_stream_with_a_stale_checksum_yields_to_the_classic_line() {
+    let mut bytes = open(FAMILIES).to_bytes().unwrap();
+    let native = litchi_xls::Package::from_bytes(&bytes).unwrap();
+    let (chart, _) = native.sheet_chart_sources(0).unwrap().next().unwrap();
+    let checksum = chart.series().unwrap()[0].shapes[0]
+        .as_ref()
+        .unwrap()
+        .checksum();
+    let at = bytes
+        .windows(4)
+        .position(|w| w == checksum.to_le_bytes())
+        .unwrap();
+    bytes[at] ^= 1;
+    let file = open_bytes(bytes.clone()).unwrap();
+    assert_eq!(property(&file, FIRST, "color").as_deref(), Some("008080"));
+    let same = file
+        .set(FIRST, props! {Key::wire("color") => "008080"})
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), bytes);
+    let error = file
+        .set(FIRST, props! {Key::wire("color") => "red"})
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
 }

@@ -64,7 +64,11 @@ pub(super) fn patch(
                 // Excel retains the fractional width in the shape stream.
                 19050 if d.shapes[0].is_some() => 0,
                 28575 if d.shapes[0].is_some() => 1,
-                _ => return Err(unsupported()),
+                _ => {
+                    return Err(super::refusal(
+                        "use a line width of 0.25, 1, 2 or 3 points; an extended line style also takes 1.5 and 2.25",
+                    ));
+                },
             };
             v[6..8].copy_from_slice(&weight.to_le_bytes());
         },

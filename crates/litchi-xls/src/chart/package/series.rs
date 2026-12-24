@@ -19,6 +19,9 @@ use litchi_core::edit::RefusalKind;
 
 const AUX_TREND: u16 = 0x104b;
 const GEL_FRAME: u16 = 0x1066;
+/// Automatic marker symbols in series order: diamond, square, triangle, x,
+/// star, circle, plus, dot and dash.
+const AUTO_MARKERS: [u16; 9] = [2, 1, 3, 4, 5, 8, 9, 6, 7];
 
 /// Formatting and linked data of one BIFF series in record order.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -38,6 +41,11 @@ pub struct SeriesDetails {
     pub marker: Option<(u16, u32, [u8; 3])>,
     /// Whether the marker interior is suppressed.
     pub marker_hidden: bool,
+    /// The line, area and marker belong to the chart group, not to the
+    /// series. Their automatic colors and sizes are then only placeholders.
+    pub inherited: bool,
+    /// Excel chooses the marker automatically.
+    pub marker_auto: bool,
     /// Smoothing, when a series or group format is available.
     pub smooth: Option<bool>,
     /// The series belongs to the secondary axis group.
@@ -214,7 +222,7 @@ fn project(input: &[u8], records: &[Range]) -> Vec<SeriesDetails> {
             _ => (),
         }
     }
-    for d in &mut out {
+    for (index, d) in out.iter_mut().enumerate() {
         // Excel emits an SS containing only Chart3DBarShape when the
         // group's format applies. Never use group offsets for an edit.
         let own = &records[d.format.clone()];
@@ -226,6 +234,14 @@ fn project(input: &[u8], records: &[Range]) -> Vec<SeriesDetails> {
                 .and_then(|id| defaults.get(usize::from(id)).copied().flatten())
         {
             d.read_format(input, &records[start..end]);
+            d.inherited = true;
+            // The group stores one symbol, but Excel cycles through the
+            // automatic symbols by series.
+            if d.marker_auto
+                && let Some((symbol @ 1.., ..)) = &mut d.marker
+            {
+                *symbol = AUTO_MARKERS[index % AUTO_MARKERS.len()];
+            }
         }
         d.read_format(input, own);
         if d.line.is_some() || d.marker.is_some() {
@@ -263,6 +279,7 @@ impl SeriesDetails {
                 AREA_FORMAT => self.area = parse_area_format(v).ok(),
                 MARKER_FORMAT if v.len() == 20 => {
                     self.marker_hidden = v[10] & 0x10 != 0;
+                    self.marker_auto = v[10] & 1 != 0;
                     self.marker = Some((
                         u16::from_le_bytes([v[8], v[9]]),
                         u32::from_le_bytes([v[16], v[17], v[18], v[19]]),
@@ -401,3 +418,6 @@ fn gel_fill(data: &[u8]) -> Option<[u8; 3]> {
     let [r, g, b, flags] = color.raw().to_le_bytes();
     matches!(flags, 0 | 2).then_some([r, g, b])
 }
+
+#[cfg(test)]
+mod tests;
