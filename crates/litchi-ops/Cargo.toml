@@ -158,6 +158,7 @@ xls     = [
     "dep:litchi-vba",
     "dep:litchi-sheet",
     "dep:litchi-xls",
+    "dep:quick-xml",
 ]
 xlsx    = [
     "dep:base64",

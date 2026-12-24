@@ -7,6 +7,157 @@ use super::{
     margin, measure, parse_color, part_edit_options, picture, read_source, xlsx,
 };
 
+// The registry uses canonical names. Warning-mode retries and diagnostics
+// must identify the actual assignment, including the caller's capitalization.
+pub(super) fn spelled(error: crate::Error, props: &Props<'_>) -> crate::Error {
+    if let Some(name) = error.property_wire()
+        && let Some((key, _)) = props.iter().find(|(k, _)| k.eq_ignore_ascii_case(name))
+    {
+        return error.with_property_wire(key.as_str());
+    }
+    error
+}
+
+pub(super) fn format_error(err: xlsx::Error, format: &PictureFormat) -> crate::Error {
+    if let xlsx::Error::Refused(refusal) = &err {
+        let key =
+            match refusal.operation() {
+                key @ ("shadow" | "softEdge" | "glow" | "reflection" | "gradientFill"
+                | "hyperlink") => Some(key),
+                "effects" | "edit_drawing" => format
+                    .effects
+                    .as_ref()
+                    .and_then(|fx| {
+                        [
+                            (fx.shadow.is_some(), "shadow"),
+                            (fx.glow.is_some(), "glow"),
+                            (fx.reflection.is_some(), "reflection"),
+                            (fx.soft_edge.is_some(), "softEdge"),
+                            (fx.gradient.is_some(), "gradientFill"),
+                        ]
+                        .into_iter()
+                        .find(|(set, _)| *set)
+                        .map(|(_, key)| key)
+                    })
+                    .or_else(|| format.hyperlink.is_some().then_some("hyperlink")),
+                _ => None,
+            };
+        if let Some(key) = key {
+            return error(Code::UnsupportedProperty, refusal.reason()).with_property_wire(key);
+        }
+    }
+    authored(err)
+}
+
+fn effect_index(key: &str, picture: bool) -> Option<usize> {
+    use crate::registry::Access::SetAndAdd;
+    match features::SHAPE_TABLE.lookup(key)?.1.access {
+        SetAndAdd(ShapeKey::Glow) => Some(0),
+        SetAndAdd(ShapeKey::Shadow) => Some(1),
+        SetAndAdd(ShapeKey::Reflection) => Some(2),
+        SetAndAdd(ShapeKey::SoftEdge) => Some(3),
+        SetAndAdd(ShapeKey::GradientFill) if !picture => Some(4),
+        SetAndAdd(ShapeKey::Hyperlink) if !picture => Some(5),
+        _ => None,
+    }
+}
+
+// Keep the ordinary admission rules for existing drawing properties. An
+// effect may be specified more than once only if all assignments agree.
+// Warning mode removes all assignments of a conflicting key together.
+pub(super) fn coalesce<'a>(props: &'a Props<'_>, picture: bool) -> Result<Option<Props<'a>>> {
+    if props.len() < 2 {
+        return Ok(None);
+    }
+    let mut seen = [None; 6];
+    let mut unique = None;
+    for (i, (key, value)) in props.iter().enumerate() {
+        if let Some(slot) = effect_index(key.as_str(), picture)
+            && let Some(previous) = seen[slot].replace(value)
+        {
+            if previous != value {
+                return Err(
+                    error(Code::UnsupportedProperty, "conflicting drawing assignments")
+                        .with_property_wire(key.as_str()),
+                );
+            }
+            unique.get_or_insert_with(|| {
+                let mut prefix = Props::with_capacity(props.len() - 1);
+                for (k, v) in props.iter().take(i) {
+                    prefix.push(k.reborrow(), v.reborrow());
+                }
+                prefix
+            });
+            continue;
+        }
+        if let Some(filtered) = &mut unique {
+            filtered.push(key.reborrow(), value.reborrow());
+        }
+    }
+    Ok(unique)
+}
+
+fn split_format<'a>(
+    picture: bool,
+    props: &'a Props<'_>,
+    op: Operation,
+    limits: &SemanticLimits,
+) -> Result<(PictureFormat, Option<Props<'a>>)> {
+    let mut format = PictureFormat::default();
+    // Picture effects normally travel with crop and opacity. Title uses
+    // the appearance writer, as do a shape's text, fill and outline.
+    if picture && !props.iter().any(|(k, _)| k.eq_ignore_ascii_case("title")) {
+        return Ok((format, None));
+    }
+    let special = |k: &str| effect_index(k, picture).is_some();
+    if !props.iter().any(|(k, _)| special(k.as_str())) {
+        return Ok((format, None));
+    }
+    appearance::check_staged(props, 0, limits, FileFormat::Xlsx)?;
+    let mut rest = Props::with_capacity(props.len());
+    let mut assignments = Props::new();
+    for (k, v) in props.iter() {
+        let target = if special(k.as_str()) {
+            &mut assignments
+        } else {
+            // Report unknown keys before the appearance writer checks
+            // combinations so warning mode can retry the remaining keys.
+            if picture {
+                features::PICTURE_TABLE.resolve(k.as_str()).map(|_| ())
+            } else {
+                features::SHAPE_TABLE.resolve(k.as_str()).map(|_| ())
+            }
+            .map_err(|e| e.with_property_wire(k.as_str().to_owned()))?;
+            &mut rest
+        };
+        target.push(k.reborrow(), v.reborrow());
+    }
+    if picture {
+        for (key, name, arg) in picture::admit(op, &assignments)? {
+            picture::picture_property(&mut format, key, name, &arg)?;
+        }
+        return Ok((format, Some(rest)));
+    }
+    for (k, name, arg) in admit(&features::SHAPE_TABLE, op, &assignments)? {
+        if k == ShapeKey::Hyperlink {
+            picture::picture_property(&mut format, PictureKey::Hyperlink, name, &arg)?;
+        } else {
+            super::super::effects::set(&mut format, name, arg.text().as_deref())?;
+        }
+    }
+    if format
+        .effects
+        .as_ref()
+        .is_some_and(|e| matches!(e.gradient, Some(Some(_))))
+        && rest.iter().any(|(k, _)| k.eq_ignore_ascii_case("fill"))
+    {
+        return Err(
+            error(Code::UnsupportedProperty, "choose one shape fill").with_property_wire("fill")
+        );
+    }
+    Ok((format, Some(rest)))
+}
+
 impl Xlsx {
     pub(super) fn drawing_count(&self, sheet: usize, kind: Kind) -> Result<usize> {
         Ok(self.features_of(sheet, kind)?.len())
@@ -144,7 +295,18 @@ impl Xlsx {
                 ShapeKey::FlipBoth => (spec.flip_h, spec.flip_v) = (arg.flag(), arg.flag()),
                 ShapeKey::Margin => spec.margin = Some(margin(name_key, &text())?),
                 ShapeKey::Alt => spec.description = arg.text(),
-                ShapeKey::Hyperlink | ShapeKey::Pending => {},
+                ShapeKey::Hyperlink
+                | ShapeKey::Shadow
+                | ShapeKey::Glow
+                | ShapeKey::Reflection
+                | ShapeKey::SoftEdge
+                | ShapeKey::GradientFill => {
+                    return Err(error(
+                        Code::UnsupportedProperty,
+                        "the drawing property needs an object edit",
+                    )
+                    .with_property_wire(name_key));
+                },
             }
         }
         if !geometry.is_empty() {
@@ -173,11 +335,18 @@ impl Xlsx {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<(Commit, Path<'static>)> {
-        let spec = self.shape_spec(parent, props, None)?;
+        let unique = coalesce(props, false)?;
+        let props = unique.as_ref().unwrap_or(props);
+        let (format, rest) = split_format(false, props, Operation::Add, limits)?;
+        let spec = self.shape_spec(parent, rest.as_ref().unwrap_or(props), None)?;
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut edit = source
             .edit_drawings_with_options(part_edit_options(&source, limits.max_snapshot_bytes()))?;
         let index = edit.add_shape(parent.sheet, &spec).map_err(authored)?;
+        if format != PictureFormat::default() {
+            edit.format_shape(parent.sheet, index, &format)
+                .map_err(|e| format_error(e, &format))?;
+        }
         let commit = edit.commit()?;
         let changed = commit.diagnostics().changed();
         let native_patch_bytes = commit.patch().retained_bytes();
@@ -205,12 +374,19 @@ impl Xlsx {
             ));
         };
         let picture = feature.kind == Kind::Picture;
+        let unique = if picture {
+            None
+        } else {
+            coalesce(props, false)?
+        };
+        let props = unique.as_ref().unwrap_or(props);
         let remaining = element
             .hyperlink
             .as_deref()
-            .filter(|_| picture)
             .and_then(|link| picture::without_unchanged_link(props, link));
         let props = remaining.as_ref().unwrap_or(props);
+        let (mut overlay, rest) = split_format(picture, props, Operation::Set, limits)?;
+        let props = rest.as_ref().unwrap_or(props);
         let style = if picture {
             appearance::take(
                 props,
@@ -226,9 +402,28 @@ impl Xlsx {
                 false,
                 FileFormat::Xlsx,
                 limits,
-            )?
+            )
+            .map_err(|e| {
+                // Appearance and placement still use separate writers.
+                // Attribute that combination refusal to the replacement fill.
+                if e.code() == Code::InvalidArgument
+                    && e.property_wire().is_none()
+                    && element.has_gradient()
+                    && props.iter().any(|(k, _)| k.eq_ignore_ascii_case("fill"))
+                {
+                    error(Code::UnsupportedProperty, e.message()).with_property_wire("fill")
+                } else {
+                    e
+                }
+            })?
         };
         if let Some(style) = style {
+            // An explicit solid fill replaces a local gradient. Clear it in
+            // the same transaction before the solid-fill writer runs.
+            let replace_gradient = style.fill.is_some() && element.has_gradient();
+            if replace_gradient {
+                overlay.effects.get_or_insert_default().gradient = Some(None);
+            }
             let id = element.id.ok_or_else(|| {
                 error(
                     Code::UnsupportedCapability,
@@ -240,6 +435,22 @@ impl Xlsx {
                 &source,
                 limits.max_snapshot_bytes(),
             ))?;
+            if overlay != PictureFormat::default() {
+                let index = feature.index as usize;
+                if picture {
+                    edit.format_picture(sheet, index, &overlay)
+                } else {
+                    edit.format_shape(sheet, index, &overlay)
+                }
+                .map_err(|e| {
+                    let err = format_error(e, &overlay);
+                    if replace_gradient && err.property_wire() == Some("gradientFill") {
+                        err.with_property_wire("fill")
+                    } else {
+                        err
+                    }
+                })?;
+            }
             edit.set_appearance(sheet, id, &style).map_err(authored)?;
             let commit = edit.commit()?;
             let changed = commit.diagnostics().changed();
@@ -266,11 +477,19 @@ impl Xlsx {
         let mut edit = source
             .edit_drawings_with_options(part_edit_options(&source, limits.max_snapshot_bytes()))?;
         // A `src`-only set leaves the anchor alone: no anchor rewrite.
+        if overlay != PictureFormat::default() {
+            edit.format_shape(sheet, feature.index as usize, &overlay)
+                .map_err(|e| format_error(e, &overlay))?;
+        }
         if format != PictureFormat::default() {
             edit.format_picture(sheet, feature.index as usize, &format)
-                .map_err(authored)?;
+                .map_err(|e| format_error(e, &format))?;
         }
-        if (image.is_none() && format == PictureFormat::default()) || change != Change::default() {
+        if (image.is_none()
+            && format == PictureFormat::default()
+            && overlay == PictureFormat::default())
+            || change != Change::default()
+        {
             edit.set(sheet, kind, feature.index as usize, &change)
                 .map_err(authored)?;
         }
@@ -429,6 +648,14 @@ pub(crate) fn batch_drawing_keys(name: &str, add: bool, props: Option<&Props<'_>
                 };
                 match entry.access {
                     Access::SetAndAdd(
+                        ShapeKey::Shadow
+                        | ShapeKey::Glow
+                        | ShapeKey::Reflection
+                        | ShapeKey::SoftEdge
+                        | ShapeKey::GradientFill
+                        | ShapeKey::Hyperlink,
+                    ) => false,
+                    Access::SetAndAdd(
                         ShapeKey::Name
                         | ShapeKey::Alt
                         | ShapeKey::X
@@ -584,6 +811,19 @@ mod tests {
             let props = Props::from_wire([(key, "picture")]);
             assert!(batch_drawing_keys("picture", true, Some(&props)), "{key}");
             assert!(!batch_drawing_keys("picture", false, Some(&props)), "{key}");
+        }
+        for key in [
+            "shadow",
+            "glow",
+            "reflection",
+            "softEdge",
+            "gradientFill",
+            "hyperlink",
+        ] {
+            let props = Props::from_wire([("alt", "caption"), (key, "true")]);
+            for add in [true, false] {
+                assert!(!batch_drawing_keys("shape", add, Some(&props)), "{key}");
+            }
         }
         for key in ["hyperlink", "unknown"] {
             let props = Props::from_wire([("alt", "caption"), (key, "other")]);

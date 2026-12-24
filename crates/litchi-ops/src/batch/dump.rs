@@ -13,6 +13,8 @@
 
 #[cfg(feature = "doc")]
 mod doc;
+#[cfg(feature = "docx")]
+mod docx;
 #[cfg(feature = "ods")]
 mod ods;
 #[cfg(feature = "odt")]
@@ -210,8 +212,20 @@ impl File {
                 };
                 owner.ensure_current()?;
                 result?;
+                if let Some(body) = docx.cached_body() {
+                    docx::finish(&mut out, body)?;
+                }
             },
-            (Plan::Document, _) => document(&mut out, &root, format)?,
+            (Plan::Document, _) => {
+                document(&mut out, &root, format)?;
+                #[cfg(feature = "docx")]
+                if let File::Signed(signed) = self
+                    && let File::Docx(docx) = signed.file()
+                    && let Some(body) = docx.cached_body()
+                {
+                    docx::finish(&mut out, body)?;
+                }
+            },
             (Plan::Workbook, _) => workbook(&mut out, &root, self, format)?,
             (Plan::Presentation, _) => presentation(&mut out, &root, format)?,
         }
@@ -343,6 +357,8 @@ fn meta() -> BatchItem<'static> {
 }
 
 struct Out {
+    #[cfg(feature = "docx")]
+    docx_tables: docx::Tables,
     #[cfg(feature = "odt")]
     omitted_odt_urls: bool,
     omitted_rtf_pictures: bool,
@@ -395,6 +411,8 @@ impl Out {
     fn new(format: FileFormat) -> Self {
         Self {
             format,
+            #[cfg(feature = "docx")]
+            docx_tables: docx::Tables::default(),
             #[cfg(feature = "odt")]
             omitted_odt_urls: false,
             omitted_rtf_pictures: false,
@@ -589,7 +607,15 @@ impl Out {
             if self.format == FileFormat::Docx
                 && matches!(
                     (element, key),
-                    (ElementKind::Run, "rtl" | "fill")
+                    (
+                        ElementKind::Table,
+                        "firstRow"
+                            | "lastRow"
+                            | "firstCol"
+                            | "lastCol"
+                            | "bandedRows"
+                            | "bandedCols"
+                    ) | (ElementKind::Run, "rtl" | "fill")
                         | (ElementKind::Style, "bidi")
                         | (
                             ElementKind::Run | ElementKind::Style,
@@ -1775,6 +1801,11 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
         crate::Key::wire("cols"),
         i64::try_from(columns).unwrap_or(i64::MAX),
     );
+    #[cfg(feature = "docx")]
+    let grid = match table.as_docx() {
+        Some(node) => docx::Tables::grid(out, node, index, rows.len(), columns)?,
+        None => Vec::new(),
+    };
     out.add(parent, ElementKind::Table, add);
     out.set(&path, rest);
     for (r, row_cells) in cells.iter().enumerate() {
@@ -1784,19 +1815,11 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
             if let Some(docx) = cell.as_docx() {
                 // The table add created this cell. Keep layout separate from
                 // its paragraphs so no cell text replacement is needed.
-                match docx.dump_cell_layout() {
-                    Ok(Some(props)) => out.set(&cell_path, props),
-                    Ok(None) => {},
-                    // Malformed direct formatting must not prevent the
-                    // existing paragraph dump from preserving cell content.
-                    Err(error) if error.code() == Code::CorruptFile => {
-                        out.warnings.push(Error::new(
-                            Code::UnsupportedProperty,
-                            format!("dump skipped unreadable cell formatting at {cell_path}"),
-                        ));
-                    },
-                    Err(error) => return Err(error),
-                }
+                let width = grid
+                    .get(c)
+                    .copied()
+                    .unwrap_or_else(|| (9360 / columns).max(1) as u32);
+                docx::Tables::cell(out, docx, &cell_path, width)?;
             }
             let mut paragraphs = 0_usize;
             for child in children(cell) {
@@ -1821,6 +1844,10 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
         // A short row: the created table has a cell the source lacks.
         for c in (row_cells.len()..columns).rev() {
             out.remove(&format!("{path}/tr[{}]/tc[{}]", r + 1, c + 1));
+        }
+        #[cfg(feature = "docx")]
+        if out.format == FileFormat::Docx {
+            docx::Tables::row(out, &rows[r])?;
         }
     }
     Ok(())
