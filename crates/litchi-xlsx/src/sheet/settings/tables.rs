@@ -8,6 +8,7 @@ use crate::sheet::key;
 use crate::workbook::worksheet::related_names;
 use crate::{Address, EditOptions, Error, Formula, Package, Table, TotalsRowFunction as Function};
 use litchi_core::edit::RefusalKind;
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::BlobPart;
 use litchi_opc::constants::{content_type::SML_TABLE, relationship_type as rt};
 use std::collections::{HashMap, HashSet};
@@ -377,7 +378,7 @@ fn without_table_part(xml: &[u8], id: &str) -> Result<Vec<u8>> {
         match event {
             Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == b"tablePart" => {
                 count += 1;
-                let selected = e.attributes().flatten().any(|a| {
+                let selected = e.unchecked_attributes().flatten().any(|a| {
                     a.key.local_name().as_ref() == b"id" && a.value.as_ref() == id.as_bytes()
                 });
                 if open {

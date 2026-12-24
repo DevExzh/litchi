@@ -8,6 +8,7 @@ use crate::sheet::key;
 use crate::workbook::name_use::{CatalogChange, ColumnUse};
 use crate::workbook::worksheet::related_names;
 use litchi_core::edit::RefusalKind;
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::PackURI;
 use litchi_opc::constants::relationship_type as rt;
 use quick_xml::events::Event;
@@ -143,7 +144,7 @@ impl Heading {
                         continue;
                     }
                     let end = reader.buffer_position() as usize;
-                    for a in e.attributes() {
+                    for a in e.checked_attributes() {
                         let a = a.map_err(malformed)?;
                         if a.key.as_ref() == b"name" {
                             // The value borrows the source part.
