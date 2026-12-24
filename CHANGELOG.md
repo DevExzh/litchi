@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- DOCX users can format whole paragraphs with `bold`, `size`, `color` and other run settings, edit the paragraphs of text boxes, address elements by their stored identifiers, and list form fields with `view forms`. Equations in every Office format accept `formula` for `latex`.
+- DOCX users can format whole paragraphs with `bold`, `size`, `color` and other run settings, edit the paragraphs of text boxes, address elements by their stored identifiers, and list content controls and form fields with `view forms`. Equations in every Office format accept `formula` for `latex`.
 - DOCX users can add and edit block and inline content controls, including checkboxes, date pickers, lists, placeholders and locks.
 - XLS users can inspect chart series and edit names, equal-length ranges, colors, line styles, markers, smoothing and negative-value fills on existing two-dimensional charts. Supported extended fills and lines retain exact RGB colors.
 - DOC users can format runs with script fonts, languages, coloured underlines, borders and patterned shading, and apply text formatting to paragraphs, cells, footnotes and endnotes.

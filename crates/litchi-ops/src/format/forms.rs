@@ -1,4 +1,4 @@
-//! The `forms` view of Word documents: one entry per legacy form field.
+//! The `forms` view of Word documents: one entry per form field.
 
 use std::fmt;
 
@@ -9,7 +9,7 @@ use serde::Serialize;
 pub(crate) struct Form {
     pub(super) path: String,
     #[serde(rename = "type")]
-    pub(super) kind: &'static str,
+    pub(super) kind: std::borrow::Cow<'static, str>,
     pub(super) name: Option<String>,
     pub(super) value: Option<String>,
     pub(super) checked: Option<bool>,

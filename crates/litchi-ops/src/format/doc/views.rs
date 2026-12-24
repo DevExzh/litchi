@@ -74,7 +74,7 @@ fn forms(doc: &Doc) -> Result<Vec<Form>> {
             use litchi_doc::parts::form_fields::CheckBoxState;
             Form {
                 path: format!("/formfield[{}]", i + 1),
-                kind: super::objects::form_kind(field),
+                kind: super::objects::form_kind(field).into(),
                 name: field.form_data().map(|data| data.name().to_owned()),
                 value: field.cached_result().map(str::to_owned),
                 checked: field

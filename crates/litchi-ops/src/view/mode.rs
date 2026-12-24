@@ -26,8 +26,9 @@ pub enum Mode {
     /// structural validator; refused with `unsupported_capability` for
     /// iWork.
     Issues,
-    /// Legacy form fields (`forms`, `f`) of DOC and DOCX files; other
-    /// formats refuse it with `unsupported_capability`.
+    /// Form fields (`forms`, `f`) of DOC and DOCX files, with the content
+    /// controls of DOCX; other formats refuse it with
+    /// `unsupported_capability`.
     Forms,
     /// HTML (`html`, `h`): `unsupported_capability`.
     Html,

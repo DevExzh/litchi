@@ -15,7 +15,7 @@
 //! | text | `[path] text` per paragraph, `[path] [Table: N rows]`, `[path] [Equation] text`; `start`/`end` count listed elements, section breaks included |
 //! | annotated | per run `[path] 「text」 ← style \| format`, `[path] [Image: …] ← style`, `[path] [] <- style \| empty paragraph`, `[path] [Table: R×C]`, `[path] [Equation: "text"] ← display` |
 //! | outline | the counts line, then the heading tree: `├── [N] "text" (style)` |
-//! | forms | per legacy form field `[path] type name value`; content controls are not listed |
+//! | forms | per content control and legacy form field `[path] type name value` |
 //! | stats | paragraph, word and character counts, then the style, font and font-size distributions, empty paragraphs and consecutive spaces |
 //!
 //! Departures from OfficeCLI, all from reading local properties only
@@ -38,6 +38,8 @@
     not(test),
     allow(dead_code, reason = "the views are exposed through File::view")
 )]
+
+mod form_list;
 
 use std::collections::HashMap;
 use std::fmt::{self, Write as _};
@@ -90,7 +92,7 @@ fn view_to_checked<W: fmt::Write>(
         Mode::Annotated => annotated(docx, options, &mut out),
         Mode::Outline => outline(docx)?.write(&mut out).map_err(sink),
         Mode::Stats => stats(docx)?.write(&mut out).map_err(sink),
-        Mode::Forms => forms::write(super::marks::form_view(docx)?, &mut out).map_err(sink),
+        Mode::Forms => forms::write(form_list::list(docx)?, &mut out).map_err(sink),
         _ => Err(mode.unsupported()),
     }
 }
@@ -121,7 +123,7 @@ fn view_json_checked(docx: &Docx, mode: Mode, options: &Options) -> Result<Json>
         Mode::Outline => Json::Outline(outline(docx)?.json()),
         Mode::Stats => Json::Stats(stats(docx)?.json()),
         Mode::Forms => Json::Forms {
-            forms: super::marks::form_view(docx)?,
+            forms: form_list::list(docx)?,
         },
         _ => return Err(mode.unsupported()),
     })

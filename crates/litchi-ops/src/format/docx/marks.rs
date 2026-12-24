@@ -160,7 +160,7 @@ pub(super) fn form_view(docx: &Docx) -> Result<Vec<crate::format::forms::Form>> 
         .enumerate()
         .map(|(i, form)| crate::format::forms::Form {
             path: format!("/formfield[{}]", i + 1),
-            kind: write::forms::type_name(form.kind),
+            kind: write::forms::type_name(form.kind).into(),
             name: form.name,
             value: Some(form.text),
             checked: form.checked,

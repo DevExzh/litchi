@@ -166,7 +166,7 @@ fn a_repeated_identifier_is_refused_on_an_ordinary_path_only() {
 }
 
 #[test]
-fn the_forms_view_lists_legacy_form_fields() {
+fn the_forms_view_lists_content_controls_and_form_fields() {
     use crate::view::Mode;
     let file = add(
         &body(LEVELS),
@@ -188,4 +188,16 @@ fn the_forms_view_lists_legacy_form_fields() {
     assert_eq!(json["forms"][0]["value"], "a@example.com");
     assert_eq!(json["forms"][1]["checked"], true);
     assert!(body(LEVELS).view(Mode::Forms).unwrap().is_empty());
+
+    let controls = r#"<w:sdt><w:sdtPr><w:alias w:val="Name"/><w:tag w:val="n"/><w:text/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>Ada</w:t></w:r></w:p></w:sdtContent></w:sdt><w:p><w:r><w:t>in </w:t></w:r><w:sdt><w:sdtPr><w:tag w:val="ok"/><w14:checkbox><w14:checked w14:val="1"/></w14:checkbox></w:sdtPr><w:sdtContent><w:r><w:t>x</w:t></w:r></w:sdtContent></w:sdt></w:p>"#;
+    let file = add(
+        &body(controls),
+        "/body",
+        "formfield",
+        &[("name", "Last"), ("text", "z")],
+    );
+    assert_eq!(
+        file.view(Mode::Forms).unwrap().trim_end(),
+        "[/body/sdt[1]] text Name Ada\n[/body/p[1]/sdt[1]] checkbox ok true\n[/formfield[1]] text Last z"
+    );
 }
