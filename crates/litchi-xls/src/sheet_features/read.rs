@@ -483,6 +483,8 @@ fn rgb_of(palette: &crate::Palette, icv: u32) -> Option<u32> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SheetSettings {
+    /// Worksheet filter area, excluding custom views.
+    pub auto_filter: Option<Area>,
     /// Frozen columns and rows, in that order.
     pub frozen_panes: Option<(u16, u16)>,
     /// Whether the worksheet contents are protected.
@@ -506,6 +508,7 @@ impl SheetSettings {
             };
         };
         Self {
+            auto_filter: None,
             frozen_panes: view
                 .pane()
                 .filter(|_| view.has_frozen_panes())
@@ -541,6 +544,12 @@ pub(super) fn settings(
     let mut protection = crate::protection::SheetProtectionCollector::new();
     let records = stream::substream(bytes, globals.worksheet(sheet)?)?;
     let print = super::edit::PrintSettings::read(bytes, &globals, sheet, &records);
+    let filter = records
+        .iter()
+        .take_while(|r| r.kind != stream::DIMENSIONS)
+        .find(|r| r.kind == AUTO_FILTER_INFO)
+        .and_then(|_| filter_database(bytes, &globals, sheet))
+        .map(|(_, area)| area);
     for record in records {
         let offset = u32::try_from(record.start)
             .map_err(|_| crate::Error::InvalidData("worksheet record offset exceeds u32".into()))?;
@@ -549,12 +558,15 @@ pub(super) fn settings(
     }
     let (views, _) = views.finish_reporting()?;
     Ok((
-        SheetSettings::from_view(
-            views.first(),
-            protection
-                .finish(&mut crate::ToleranceReport::default())?
-                .is_protected(),
-        ),
+        SheetSettings {
+            auto_filter: filter,
+            ..SheetSettings::from_view(
+                views.first(),
+                protection
+                    .finish(&mut crate::ToleranceReport::default())?
+                    .is_protected(),
+            )
+        },
         print,
     ))
 }
