@@ -33,6 +33,7 @@ impl BatchItem<'_> {
     }
 }
 
+#[inline(never)]
 pub(super) fn apply(
     edit: &mut Edit,
     items: &[BatchItem<'_>],
@@ -43,51 +44,48 @@ pub(super) fn apply(
         crate::Error::from(TransactionError::Allocation { source }).with_item(results.len())
     })?;
     let mut rest = items;
+    let mut retry = false;
     while !rest.is_empty() {
-        // Failed admissions close a run. Retry that command through the
-        // ordinary warning/savepoint path with its original wire index.
-        let count = if rest.len() < 2 {
-            Some(0)
-        } else {
-            edit.doc_settings(rest).map(|changes| {
-                let count = changes.len();
-                for changed in changes {
-                    results.push(ItemResult::Applied(Applied {
-                        path: None,
-                        changed,
-                        warnings: Box::default(),
-                        found: 0,
-                    }));
-                }
-                count
-            })
-        };
-        rest = &rest[count.unwrap_or(0)..];
-        // A failed publication is still private. Diagnose it once, in
-        // order, without repeatedly attempting the same failing suffix.
-        let singles = if count.is_none() {
-            rest.len()
-        } else {
-            rest.len().min(1)
-        };
-        for item in &rest[..singles] {
-            let index = results.len();
-            let result = apply_item(
-                Some(FileFormat::Doc),
-                edit,
-                Verb::Set,
-                item,
-                options.unsupported,
-                index,
-            )
-            .map_err(|e| e.with_item(index));
-            results.push(match result {
-                Ok(applied) => ItemResult::Applied(applied),
-                Err(e) if options.mode == BatchMode::Atomic || fatal(&e) => return Err(e),
-                Err(e) => ItemResult::Failed(e),
+        if !retry && rest.len() > 1 {
+            let before = results.len();
+            let count = edit.doc_settings(rest, &mut |changed| {
+                results.push(ItemResult::Applied(Applied {
+                    changed,
+                    path: None,
+                    warnings: Box::default(),
+                    found: 0,
+                }))
             });
+            if let Some(count) = count {
+                rest = &rest[count..];
+            } else {
+                // The group failed at publication. Diagnose it once in
+                // wire order without repeatedly staging a failing suffix.
+                results.truncate(before);
+                retry = true;
+            }
         }
-        rest = &rest[singles..];
+        // A refused assignment closes the prefix. The normal dispatcher
+        // handles warning mode and best-effort isolation for this item.
+        let Some((item, tail)) = rest.split_first() else {
+            break;
+        };
+        let index = results.len();
+        let result = apply_item(
+            Some(FileFormat::Doc),
+            edit,
+            Verb::Set,
+            item,
+            options.unsupported,
+            index,
+        )
+        .map_err(|e| e.with_item(index));
+        results.push(match result {
+            Ok(applied) => ItemResult::Applied(applied),
+            Err(e) if options.mode == BatchMode::Atomic || fatal(&e) => return Err(e),
+            Err(e) => ItemResult::Failed(e),
+        });
+        rest = tail;
     }
     Ok(())
 }

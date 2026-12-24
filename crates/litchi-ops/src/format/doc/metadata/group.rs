@@ -39,6 +39,7 @@ impl<'a> Settings<'a> {
         }
     }
 
+    #[inline(never)]
     fn layout(&mut self) -> Result<&mut SectionLayouts> {
         if let Some(ref mut layout) = self.layout {
             return Ok(layout);

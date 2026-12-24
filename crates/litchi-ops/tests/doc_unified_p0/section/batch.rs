@@ -290,3 +290,30 @@ fn cancelled_metadata_changes_still_require_permission_for_each_item() {
         assert_eq!(commit.file().to_bytes().unwrap(), bytes);
     }
 }
+
+#[test]
+fn a_publication_limit_reports_the_oversized_assignment_in_both_modes() {
+    use litchi_ops::{EditOptions, transaction::SemanticLimits};
+    let file = create(FileFormat::Doc).unwrap();
+    let before = file.to_bytes().unwrap();
+    let mut large = BatchItem::new("set");
+    large.path = Some("/".into());
+    large.props = Some(Props::from_wire([("title", "x".repeat(256 * 1024))]));
+    let items = [
+        set(FIRST, &[("lineNumberCountBy", "5")]),
+        set("/", &[("author", "Writer")]),
+        large,
+    ];
+    let limits = SemanticLimits::builder()
+        .max_snapshot_bytes(192 * 1024)
+        .unwrap()
+        .build()
+        .unwrap();
+    let options = EditOptions::new().semantic_limits(limits);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let error = file.batch_with_options(&items, mode, options).unwrap_err();
+        assert_eq!(error.item(), Some(2));
+        assert_eq!(error.code(), Code::LimitExceeded);
+        assert_eq!(file.to_bytes().unwrap(), before);
+    }
+}

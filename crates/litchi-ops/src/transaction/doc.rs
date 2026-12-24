@@ -5,7 +5,11 @@ use crate::{BatchItem, format::doc::Settings};
 impl Edit {
     /// Return the successfully staged prefix, or None to retry a failed
     /// publication with the ordinary item-by-item dispatcher.
-    pub(crate) fn doc_settings(&mut self, items: &[BatchItem<'_>]) -> Option<Vec<bool>> {
+    pub(crate) fn doc_settings(
+        &mut self,
+        items: &[BatchItem<'_>],
+        report: &mut dyn FnMut(bool),
+    ) -> Option<usize> {
         let File::Doc(doc) = &self.current else {
             return None;
         };
@@ -18,7 +22,7 @@ impl Edit {
                 .saturating_sub(self.snapshot_bytes),
         );
         let mut group = Settings::new(doc, limits);
-        let mut changes = Vec::new();
+        let mut count = 0;
         for item in items {
             let Some((index, props)) = item.doc_assignment() else {
                 break;
@@ -31,16 +35,17 @@ impl Edit {
             let Ok(changed) = group.stage(index, props) else {
                 break;
             };
-            changes.push(changed);
+            report(changed);
+            count += 1;
             if group.reopen {
                 break;
             }
         }
-        if !changes.is_empty() {
+        if count > 0 {
             let (step, ()) = wrap_doc(doc, group.commit().ok()?, ()).ok()?;
             self.admit_published(step, Vec::new()).ok()?;
-            self.operations += changes.len();
+            self.operations += count;
         }
-        Some(changes)
+        Some(count)
     }
 }
