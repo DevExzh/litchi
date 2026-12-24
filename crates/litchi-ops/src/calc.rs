@@ -251,10 +251,10 @@ impl Options {
         self
     }
 
-    /// Bound the chain of formula cells one evaluation follows. The engine
-    /// recurses once per formula on the chain, about 2 to 2.5 KiB of stack
-    /// each in an optimized build and about 10 KiB in a debug build, so raise
-    /// the bound only on a thread with stack to match.
+    /// Bound the chain of formula cells one evaluation follows. A long chain
+    /// of deeply nested formulas is computed on a thread of its own, whose
+    /// stack grows with this bound: 1 MiB for each cell, at least 64 MiB and
+    /// at most 1 GiB (128 MiB on 32-bit platforms).
     #[must_use]
     pub const fn max_depth(mut self, depth: usize) -> Self {
         self.max_depth = depth;

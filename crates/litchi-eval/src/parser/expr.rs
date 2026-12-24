@@ -33,7 +33,7 @@ enum Token {
 /// primary := ATOM        // literal, reference, or function name
 ///          | "(" expr ")"
 pub fn parse_expression(current_sheet: &str, input: &str) -> Option<Expr> {
-    checked_expression(current_sheet, input).ok().flatten()
+    parse_tree(current_sheet, input).map(Tree::into_expr)
 }
 
 /// Recognize a call even within another expression, without treating a
@@ -181,27 +181,54 @@ fn tokenize(input: &str) -> Option<Vec<Token>> {
     Some(tokens)
 }
 
-// Grouping does not add an AST node. Account for operators as they are
-// reduced, including left-associated chains that don't nest in the text.
-// This bounds recursive destruction of a completed or partially built tree.
-// The evaluator accounts for actual call frames separately.
-const MAX_DEPTH: usize = 4096;
+/// A parsed expression that is destroyed without recursion: a long chain of
+/// operators makes a tree as deep as the formula is long.
+pub(crate) struct Tree(Expr);
 
-struct Operand {
-    expr: Expr,
-    depth: usize,
+impl Tree {
+    fn into_expr(mut self) -> Expr {
+        std::mem::replace(&mut self.0, LEAF)
+    }
 }
 
-impl Operand {
-    fn checked(expr: Expr, depth: usize) -> litchi_core::sheet::Result<Self> {
-        if depth > MAX_DEPTH {
-            return Err(litchi_core::sheet::Error::Limit {
-                kind: litchi_core::sheet::LimitKind::Depth,
-                observed: depth,
-                maximum: MAX_DEPTH,
-            });
+impl std::ops::Deref for Tree {
+    type Target = Expr;
+
+    fn deref(&self) -> &Expr {
+        &self.0
+    }
+}
+
+const LEAF: Expr = Expr::Literal(litchi_core::sheet::CellValue::Empty);
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        let mut pending = Vec::new();
+        detach_operands(&mut self.0, &mut pending);
+        while let Some(mut expr) = pending.pop() {
+            detach_operands(&mut expr, &mut pending);
         }
-        Ok(Self { expr, depth })
+    }
+}
+
+/// Move the operands that hold further operands to `pending`.
+fn detach_operands(expr: &mut Expr, pending: &mut Vec<Expr>) {
+    let mut detach = |operand: &mut Expr| {
+        if matches!(
+            operand,
+            Expr::UnaryMinus(_) | Expr::Binary { .. } | Expr::FunctionCall { .. }
+        ) {
+            pending.push(std::mem::replace(operand, LEAF));
+        }
+    };
+    match expr {
+        Expr::UnaryMinus(operand) => detach(operand),
+        Expr::Binary { left, right, .. } => {
+            detach(left);
+            detach(right);
+        },
+        Expr::FunctionCall { args, .. } => args.iter_mut().for_each(detach),
+        _ => {},
     }
 }
 
@@ -224,16 +251,10 @@ fn atom(sheet: &str, text: String) -> Expr {
     }
 }
 
-pub(crate) fn checked_expression(
-    sheet: &str,
-    input: &str,
-) -> litchi_core::sheet::Result<Option<Expr>> {
-    let Some(tokens) = tokenize(input) else {
-        return Ok(None);
-    };
-    let mut tokens = tokens.into_iter().peekable();
+pub(crate) fn parse_tree(sheet: &str, input: &str) -> Option<Tree> {
+    let mut tokens = tokenize(input)?.into_iter().peekable();
     let mut pending = Vec::new();
-    let mut values = Vec::<Operand>::new();
+    let mut values = Vec::<Tree>::new();
     let mut needs_operand = true;
     loop {
         let token = tokens.next();
@@ -263,10 +284,10 @@ pub(crate) fn checked_expression(
                     } else {
                         atom(sheet, text)
                     };
-                    values.push(Operand { expr, depth: 0 });
+                    values.push(Tree(expr));
                     needs_operand = false;
                 },
-                _ => return Ok(None),
+                _ => return None,
             }
             continue;
         }
@@ -282,7 +303,7 @@ pub(crate) fn checked_expression(
             Some(Token::Star) => (Some(BinaryOp::Mul), 3),
             Some(Token::Slash) => (Some(BinaryOp::Div), 3),
             Some(Token::Comma | Token::RParen) | None => (None, 0),
-            _ => return Ok(None),
+            _ => return None,
         };
         while let Some(last) = pending.last() {
             let result = match *last {
@@ -292,26 +313,23 @@ pub(crate) fn checked_expression(
                         break;
                     }
                     let (Some(right), Some(left)) = (values.pop(), values.pop()) else {
-                        return Ok(None);
+                        return None;
                     };
-                    Operand::checked(
-                        Expr::Binary {
-                            op,
-                            left: Box::new(left.expr),
-                            right: Box::new(right.expr),
-                        },
-                        1 + left.depth.max(right.depth),
-                    )?
+                    Expr::Binary {
+                        op,
+                        left: Box::new(left.into_expr()),
+                        right: Box::new(right.into_expr()),
+                    }
                 },
                 Pending::Minus => {
                     let Some(inner) = values.pop() else {
-                        return Ok(None);
+                        return None;
                     };
-                    Operand::checked(Expr::UnaryMinus(Box::new(inner.expr)), 1 + inner.depth)?
+                    Expr::UnaryMinus(Box::new(inner.into_expr()))
                 },
             };
             pending.pop();
-            values.push(result);
+            values.push(Tree(result));
         }
         if let Some(op) = op {
             pending.push(Pending::Binary(op, strength));
@@ -324,26 +342,22 @@ pub(crate) fn checked_expression(
                     ..
                 })
             ) {
-                return Ok(None);
+                return None;
             }
             needs_operand = true;
         } else if token.is_none() {
-            return Ok(if pending.is_empty() && values.len() == 1 {
-                values.pop().map(|value| value.expr)
+            return if pending.is_empty() && values.len() == 1 {
+                values.pop()
             } else {
                 None
-            });
+            };
         } else {
             let Some(Pending::Group { function, start }) = pending.pop() else {
-                return Ok(None);
+                return None;
             };
             if let Some(name) = function {
-                let depth = values[start..].iter().map(|v| v.depth).max().unwrap_or(0);
-                let args = values.drain(start..).map(|v| v.expr).collect();
-                values.push(Operand::checked(
-                    Expr::FunctionCall { name, args },
-                    depth + 1,
-                )?);
+                let args = values.drain(start..).map(Tree::into_expr).collect();
+                values.push(Tree(Expr::FunctionCall { name, args }));
             }
         }
     }
@@ -397,40 +411,22 @@ mod tests {
 }
 
 #[test]
-fn nesting_limits_apply_to_the_evaluated_tree() {
-    use litchi_core::sheet::{Error, LimitKind};
-
-    let grouped = format!("{}1{}", "(".repeat(100_000), ")".repeat(100_000));
-    assert!(matches!(
-        checked_expression("Sheet1", &grouped),
-        Ok(Some(Expr::Literal(_)))
-    ));
-    for (prefix, suffix) in [("SUM(", ")"), ("-", ""), ("1+", "")] {
-        let input = format!("{}1{}", prefix.repeat(100_000), suffix.repeat(100_000));
-        assert!(matches!(
-            checked_expression("Sheet1", &input),
-            Err(Error::Limit {
-                kind: LimitKind::Depth,
-                ..
-            })
-        ));
-    }
-}
-
-#[test]
-fn the_deepest_admitted_expressions_can_be_evaluated() {
-    use crate::engine::{evaluate_expression, test_helpers::TestEngine};
+fn deep_trees_are_built_evaluated_and_dropped_without_recursion() {
+    use crate::engine::{evaluate_expression, test_helpers::TestEngine, to_number};
 
     let engine = TestEngine::new();
-    for (prefix, suffix, count) in [
-        ("SUM(", ")", MAX_DEPTH),
-        ("-", "", MAX_DEPTH),
-        ("1+", "", MAX_DEPTH),
+    for (prefix, suffix, expected) in [
+        ("(", ")", 1.0),
+        ("SUM(", ")", 1.0),
+        ("-", "", 1.0),
+        ("1+", "", 100_001.0),
     ] {
-        let input = format!("{}1{}", prefix.repeat(count), suffix.repeat(count));
-        let expr = checked_expression("Sheet1", &input).unwrap().unwrap();
+        let input = format!("{}1{}", prefix.repeat(100_000), suffix.repeat(100_000));
+        let expr = parse_tree("Sheet1", &input).unwrap();
         let value = evaluate_expression(engine.ctx(), "Sheet1", &expr).unwrap();
-        let expected = if prefix == "1+" { 4097.0 } else { 1.0 };
-        assert_eq!(crate::engine::to_number(&value), Some(expected));
+        assert_eq!(to_number(&value), Some(expected), "{prefix}");
     }
+    // An unfinished formula drops the operands read so far.
+    assert!(parse_tree("Sheet1", &format!("{}1", "ABS(-".repeat(100_000))).is_none());
+    assert!(parse_tree("Sheet1", &format!("{}1 1", "1+".repeat(100_000))).is_none());
 }

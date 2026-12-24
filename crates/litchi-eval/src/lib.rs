@@ -330,6 +330,11 @@ pub(crate) trait EngineCtx: Send + Sync {
     /// to know the location of the formula cell when no explicit reference is supplied.
     fn current_position(&self) -> Option<(String, u32, u32)>;
 
+    /// The number of formula cells on the current evaluation chain.
+    fn chain_length(&self) -> usize {
+        1
+    }
+
     /// Returns the raw value stored in the workbook without triggering evaluation.
     ///
     /// This is useful for functions like ISFORMULA that need to inspect the cell's
@@ -438,6 +443,10 @@ where
 
     fn in_array_formula(&self) -> bool {
         self.is_array
+    }
+
+    fn chain_length(&self) -> usize {
+        self.session.depth()
     }
 
     fn raw_cell_value(&self, sheet_name: &str, row: u32, col: u32) -> Result<CellValue> {
@@ -562,6 +571,10 @@ where
     /// Bound the chain of formula cells one evaluation follows; a longer
     /// chain fails with [`litchi_core::sheet::Error::Limit`] of kind
     /// [`LimitKind::Depth`]. Unbounded by default.
+    ///
+    /// The stack available to formulas nested too deeply for the calling
+    /// thread grows with this bound, up to 1 GiB (128 MiB on 32-bit
+    /// platforms). Formulas that need more fail with the same error.
     #[must_use]
     pub fn with_max_depth(mut self, depth: usize) -> Self {
         self.max_depth = depth;
@@ -981,20 +994,32 @@ where
     /// unsupported-content error. This also stops dependent calculations.
     pub async fn evaluate_cell(&self, sheet_name: &str, row: u32, col: u32) -> Result<CellValue> {
         loop {
-            let session = EvalSession::default();
-            let result = self.get_cell_value_in(&session, sheet_name, row, col);
+            let (session, result) =
+                self.pass(|session| self.get_cell_value_in(session, sheet_name, row, col));
             if !self.resume(session).await {
                 return result;
             }
         }
     }
 
+    /// Run one pass over a new session, with the stack it needs.
+    fn pass<T: Send>(
+        &self,
+        evaluate: impl Fn(&EvalSession) -> Result<T> + Sync,
+    ) -> (EvalSession, Result<T>) {
+        engine::depth::run(self.max_depth, || {
+            let session = EvalSession::default();
+            let result = evaluate(&session);
+            (session, result)
+        })
+    }
+
     /// Evaluate all cells in a worksheet and return a dense 2D grid
     /// covering the sheet's declared dimensions.
     pub async fn evaluate_sheet(&self, sheet_name: &str) -> Result<Vec<Vec<CellValue>>> {
         loop {
-            let session = EvalSession::default();
-            let result = self.evaluate_sheet_in(&session, sheet_name);
+            let (session, result) =
+                self.pass(|session| self.evaluate_sheet_in(session, sheet_name));
             if !self.resume(session).await {
                 return result;
             }
@@ -1077,7 +1102,7 @@ where
         // TEXTJOIN("-",TRUE,A1:A3)). This uses the small expression parser
         // and runtime engine. If parsing fails, fall back to returning an
         // Error cell rather than panicking.
-        if let Some(expr) = parser::expr::checked_expression(sheet_name, body)? {
+        if let Some(expr) = parser::expr::parse_tree(sheet_name, body) {
             if is_array && self.array_filter.is_some_and(|accept| !accept(&expr)) {
                 return Err(UNSUPPORTED_FORMULA);
             }

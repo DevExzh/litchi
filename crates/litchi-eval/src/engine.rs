@@ -31,7 +31,7 @@ mod criteria;
 mod criteria_aggs;
 mod database;
 mod date_time;
-mod depth;
+pub(crate) mod depth;
 mod dispatch;
 mod engineering;
 mod financial;
@@ -260,7 +260,7 @@ pub(crate) fn evaluate_expression(
         operators.push(expr);
         expr = left;
     }
-    let _frame = depth::Frame::enter(expr)?;
+    depth::check(|| ctx.chain_length())?;
     let mut value = match expr {
         Expr::Literal(v) => v.clone(),
         Expr::Reference { sheet, row, col } => {
