@@ -310,6 +310,14 @@ fn replacing_the_effect_of_a_click_regroups_the_rest() {
     let s = xml(&next);
     assert_eq!(s.matches(r#"delay="indefinite""#).count(), 1);
     assert_eq!(s.matches("onBegin").count(), 1);
+    // Older versions of PowerPoint label the groups.
+    let labelled = rewrite(&file, |s| {
+        s.replacen(r#"fill="hold">"#, r#"fill="hold" nodeType="clickPar">"#, 1)
+    });
+    assert!(xml(&labelled).contains("clickPar"));
+    let rest = labelled.remove(FIRST).unwrap();
+    assert_eq!(tree(&rest), tree(&file.remove(FIRST).unwrap()));
+
     let ids: Vec<_> = s
         .split("<p:cTn id=\"")
         .skip(1)

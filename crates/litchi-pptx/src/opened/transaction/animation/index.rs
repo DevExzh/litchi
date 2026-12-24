@@ -168,7 +168,8 @@ impl<'a> Index<'a> {
             let t = self.tag(i);
             let keys: &[u8] = match t.name {
                 b"p:par" | b"p:childTnLst" | b"p:stCondLst" => b"",
-                b"p:cTn" => b"id fill",
+                // Older versions of PowerPoint label the two levels.
+                b"p:cTn" => b"id fill nodeType",
                 b"p:cond" if matches!(self.attr(i, b"evt"), None | Some(b"onBegin")) => {
                     b"delay evt"
                 },
