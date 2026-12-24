@@ -291,7 +291,7 @@ fn with_ole_header(mtef: &[u8]) -> litchi_equation::Result<Vec<u8>> {
 /// document, or a header, footer or note story with the part that holds
 /// it, whose relationships its objects use.
 #[derive(Clone)]
-enum Owner<'a> {
+pub(super) enum Owner<'a> {
     Main,
     Story {
         target: StoryTarget<'a>,
@@ -501,7 +501,7 @@ impl Edit<Package> {
     }
 
     /// The owner relationships an attribute of the owner part names.
-    fn owner_referenced(&mut self, owner: &Owner<'_>) -> Result<BTreeSet<String>> {
+    pub(super) fn owner_referenced(&mut self, owner: &Owner<'_>) -> Result<BTreeSet<String>> {
         if matches!(owner, Owner::Main) {
             return self.referenced_main_relationships();
         }
@@ -537,7 +537,11 @@ impl Edit<Package> {
 
     /// Stage the removal of the owner relationships in `before` the owner
     /// part no longer names, with the parts only they reach.
-    fn drop_released(&mut self, owner: &Owner<'_>, before: &BTreeSet<String>) -> Result<()> {
+    pub(super) fn drop_released(
+        &mut self,
+        owner: &Owner<'_>,
+        before: &BTreeSet<String>,
+    ) -> Result<()> {
         let part = match owner {
             Owner::Main => return self.drop_released_relationships(before),
             Owner::Story { part, .. } => part.clone(),

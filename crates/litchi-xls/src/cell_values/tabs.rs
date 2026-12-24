@@ -300,6 +300,8 @@ pub(super) fn rewrite(
     kind: &TabChangeKind,
     template: Option<&Template>,
 ) -> Result<Vec<u8>> {
+    let repaired = crate::sheet_features::repair_legacy_index(workbook);
+    let workbook = repaired.as_deref().unwrap_or(workbook);
     let (globals_end, tabs) = parse(workbook)?;
     let old_count = tabs.len();
     let mut plan: Vec<Planned<'_>> = Vec::new();

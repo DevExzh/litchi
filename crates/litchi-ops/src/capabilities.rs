@@ -3510,8 +3510,10 @@ impl Element {
         let add = add
             || (self.adapter == Adapter::Xlsb
                 && self.retains_source != Some(false)
-                && (matches!(self.data().canonical, "sheet" | "namedrange" | "cell")
-                    || crate::format::xlsb::FEATURE_ELEMENTS.contains(&self.data().canonical))
+                && (matches!(
+                    self.data().canonical,
+                    "sheet" | "namedrange" | "cell" | "table"
+                ) || crate::format::xlsb::FEATURE_ELEMENTS.contains(&self.data().canonical))
                 && readable);
         #[cfg(feature = "doc")]
         let add = add
@@ -3599,6 +3601,7 @@ impl Element {
                         | "permEnd"
                         | "ptab"
                         | "formfield"
+                        | "field"
                         | "toc"
                 ) || DOCX_PART_WRITES.contains(&self.data().canonical))
                 && readable);
