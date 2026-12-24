@@ -17,10 +17,7 @@ static NAMED: &[&str] = &[
 ];
 
 pub(in crate::format::docx) fn keyword(code: &str) -> &str {
-    code.trim_start()
-        .split([' ', '\t', '\n', '\r', '\\', '"', '“'])
-        .next()
-        .unwrap_or_default()
+    words(code).next().map_or("", |(_, word)| word)
 }
 
 pub(in crate::format::docx) fn operand(code: &str, key: &str) -> Option<String> {
@@ -32,13 +29,16 @@ pub(in crate::format::docx) fn operand(code: &str, key: &str) -> Option<String> 
         tokens.find(|(_, token)| matches!(*token, "\\@" | "\\#"))?;
         return value(tokens.next()?.1);
     }
-    let kind = keyword(code);
-    if (key == "id") != kind.eq_ignore_ascii_case("SEQ")
-        || !NAMED.iter().any(|k| k.eq_ignore_ascii_case(kind))
-    {
+    let mut tokens = words(code);
+    let kind = tokens.next()?.1;
+    if kind.eq_ignore_ascii_case("SEQ") {
+        if key != "id" {
+            return None;
+        }
+    } else if key != "name" || !NAMED.iter().any(|k| k.eq_ignore_ascii_case(kind)) {
         return None;
     }
-    value(words(code).nth(1)?.1)
+    value(tokens.next()?.1)
 }
 
 fn value(token: &str) -> Option<String> {
@@ -326,11 +326,15 @@ struct Edits {
 }
 impl Edits {
     fn replace(&mut self, (start, token): Token<'_>, new: String) {
-        self.changes.push((start..start + token.len(), new));
+        // Operands arrive in source order. Only the format switch can
+        // precede a previously visited hyperlink switch.
+        let pos = self
+            .changes
+            .partition_point(|(range, _)| range.start <= start);
+        self.changes.insert(pos, (start..start + token.len(), new));
     }
 
-    fn apply(mut self, existing: &str) -> String {
-        self.changes.sort_unstable_by_key(|(r, _)| r.start);
+    fn apply(self, existing: &str) -> String {
         let mut code = String::with_capacity(existing.len());
         let mut from = 0;
         for (range, text) in self.changes {
