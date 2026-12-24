@@ -319,6 +319,11 @@ pub(super) struct Context<'a> {
     pub table: Option<&'a Table>,
 }
 
+pub(super) fn shape_style(tree: &TreeItem) -> Option<TextStyles> {
+    let xml = tree.handle.view().self_contained_xml().ok()?;
+    TextStyles::read(&xml).ok()
+}
+
 pub(super) fn with_styles(
     file: &Pptx,
     tree: &TreeItem,
@@ -349,12 +354,7 @@ pub(super) fn with_styles(
                 .ok()
                 .and_then(|t| t.cell(row as usize, col as usize).ok().flatten())
                 .and_then(|c| TextStyles::cell(c).ok()),
-            None => tree
-                .handle
-                .view()
-                .self_contained_xml()
-                .ok()
-                .and_then(|xml| TextStyles::read(&xml).ok()),
+            None => shape_style(tree),
         };
         let Some(local) = local else { return };
         parts.local = Some(Local {

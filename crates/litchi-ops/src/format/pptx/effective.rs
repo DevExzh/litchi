@@ -84,6 +84,14 @@ pub(super) fn read(node: &Node<'_>, props: &Props<'_>) -> Values {
     let p = paragraph.map(|p| &p.properties);
     let level = p.and_then(|p| p.level).unwrap_or(0);
     let mut values = vec![None; COUNT * 2 + 2];
+    // Layout and master placeholders own an index even without a slide
+    // context. Do not resolve their text against an unrelated slide.
+    if tree.container.slide().is_none() && node.is_placeholder() {
+        values[COUNT * 2] = cache::shape_style(tree)
+            .and_then(|s| s.local.index)
+            .map(|i| Value::Int(i.into()));
+        return values;
+    }
     cache::with_styles(file, tree, cell, &mut |cx| {
         let local = cx.local;
         values[COUNT * 2] = local.index.map(|idx| Value::Int(idx.into()));

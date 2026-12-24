@@ -517,6 +517,9 @@ fn text_in_a_table_follows_its_active_regions() {
     let original = fixture("microsoft-office/powerpoint/powerpoint-text-table.pptx");
     let cell = |row, col| format!("/slide[3]/table[1]/tr[{row}]/tc[{col}]/paragraph[1]/run[1]");
     for file in files(original.clone()) {
+        for path in ["/slideMaster[1]/shape[2]", "/slideLayout[1]/shape[2]"] {
+            expect(&file, path, &[("phIndex", "1")]);
+        }
         expect(
             &file,
             &cell(1, 1),
