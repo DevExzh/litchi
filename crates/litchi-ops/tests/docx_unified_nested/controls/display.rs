@@ -179,7 +179,7 @@ fn text_breaks_list_choices_and_empty_placeholder_references_round_trip() {
         &f,
         "/body",
         "/body/sdt[2]",
-        &[("type", "dropdown"), ("items", "A, , B|2,,")],
+        &[("type", "dropdown"), ("items", "A, , B | 2,,")],
     );
     assert_eq!(property(&f, "/body/sdt[2]", "items").unwrap(), "A,B|2");
     let f = source(

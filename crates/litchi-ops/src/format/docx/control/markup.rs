@@ -463,8 +463,8 @@ pub(super) fn apply(
                     list,
                     r#"<w:listItem xmlns:w="{}" w:displayText="{}" w:value="{}"/>"#,
                     slot.word,
-                    quick_xml::escape::escape(label),
-                    quick_xml::escape::escape(value)
+                    quick_xml::escape::escape(label.trim_end()),
+                    quick_xml::escape::escape(value.trim_start())
                 )
                 .expect("writing to a string cannot fail");
             }
