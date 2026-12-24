@@ -48,6 +48,20 @@ fn line(node: &NewNode<'_>, rows: bool) -> Result<Line> {
             )
             .with_property_wire(k));
         }
+        if !rows
+            && slot == 0
+            && let Some(raw) = value.as_text()
+            && raw.trim().ends_with(|c: char| c.is_ascii_alphabetic())
+            && raw
+                .parse::<crate::value::Length>()
+                .is_ok_and(|n| n.emu() >= 0)
+        {
+            return Err(Error::new(
+                Code::UnsupportedProperty,
+                "specify the column width in character units",
+            )
+            .with_property_wire(k));
+        }
         let bad = || {
             Error::new(Code::InvalidValue, "invalid worksheet insertion property")
                 .with_property_wire(k)
@@ -361,6 +375,7 @@ pub(crate) fn remove_batch(
     let mut sheet = 0;
     let mut kind = Kind::Cell;
     let mut end = 0;
+    let mut dense_tail = false;
     for (i, item) in items.iter().enumerate() {
         *at = i;
         check_grid_limits(i + 1, limits).ok()?;
@@ -402,11 +417,41 @@ pub(crate) fn remove_batch(
             }
         } else {
             let n = node.number()?.checked_sub(1)?;
-            // When the last record goes, only the next snapshot can resolve
-            // a sparse tail. Leave that command at the end of this group.
             end = end.checked_sub(1)?;
-            if n > end || (n == end && i + 1 < items.len()) {
+            if n > end {
                 return None;
+            }
+            // After removing the last record of a sparse axis, trailing
+            // gaps might make a later removal a no-op. Prove a dense suffix
+            // once or close the group at the first uncertain command.
+            if n == end && !dense_tail && i + 1 < items.len() {
+                let ws = source.workbook_ref().sheet(sheet).ok()??;
+                let high = end as usize + i + 1;
+                let low = high.saturating_sub(items.len());
+                let mut occupied = vec![false; high - low];
+                let mut mark = |n: u32| {
+                    if let Some(slot) = occupied.get_mut((n as usize).wrapping_sub(low)) {
+                        *slot = true;
+                    }
+                };
+                if kind == Kind::Row {
+                    for row in ws.rows().ok()? {
+                        mark(row.index().get());
+                    }
+                } else {
+                    for col in ws.columns().ok()? {
+                        mark(col.index().get());
+                    }
+                    if let Some(area) = ws.stored_extent().ok()? {
+                        for (a, _) in ws.cells(area).ok()? {
+                            mark(a.column().get());
+                        }
+                    }
+                }
+                if occupied.contains(&false) {
+                    return None;
+                }
+                dense_tail = true;
             }
             positions.push(n);
             true

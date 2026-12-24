@@ -366,3 +366,45 @@ fn recent_excel_metadata_allows_insertion() {
         file.apply(insert).unwrap_or_else(|e| panic!("{f}: {e}"));
     }
 }
+
+#[test]
+fn dense_tail_deletions_share_a_commit_even_when_the_axis_shrinks() {
+    let seed = new()
+        .set("/Sheet1/A1:G7", props! {Key::wire("value")=>1})
+        .unwrap();
+    for paths in [
+        ["row[7]", "row[6]", "row[5]"],
+        ["col[G]", "col[F]", "col[E]"],
+    ] {
+        let batch = seed
+            .batch(
+                paths.map(|p| remove(format!("/Sheet1/{p}"))),
+                BatchMode::Atomic,
+            )
+            .unwrap();
+        assert_eq!(batch.diagnostics().commits(), 1);
+    }
+}
+
+#[test]
+fn physical_width_keeps_the_other_assignments_in_warning_mode() {
+    for props in [
+        props! {Key::wire("WiDtH")=>"2cm",Key::wire("hidden")=>true},
+        props! {Key::wire("hidden")=>true,Key::wire("WiDtH")=>"2cm"},
+    ] {
+        let warn = Options::new().unsupported(Unsupported::Warn);
+        let item = add("column", Some(1), props);
+        let commit = new().apply_with(item.clone(), &warn).unwrap();
+        assert_eq!(commit.value().warnings[0].property_wire(), Some("WiDtH"));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = new().batch_with([item.clone()], &warn.mode(mode)).unwrap();
+            assert!(
+                matches!(&batch.value()[0],ItemResult::Applied(a) if a.changed && a.warnings[0].property_wire()==Some("WiDtH"))
+            );
+            assert_eq!(
+                read(batch.file(), "/Sheet1/col[B]", "hidden").as_deref(),
+                Some("true")
+            );
+        }
+    }
+}
