@@ -1,5 +1,7 @@
 //! Typed XLSX failures.
 
+mod debug;
+
 use std::collections::TryReserveError;
 
 use thiserror::Error;
@@ -31,7 +33,7 @@ pub(crate) fn panic_error_invariant(message: &str, error: impl std::fmt::Display
 }
 
 /// Failure to open, inspect, or edit an XLSX document.
-#[derive(Debug, Error)]
+#[derive(Error)]
 #[non_exhaustive]
 pub enum Error {
     /// Runtime-neutral OOXML managed-package encryption failed.
@@ -328,7 +330,7 @@ impl From<litchi_ooxml_common::Error> for Error {
 ///
 /// Each variant wraps the typed `LimitKind` of the family that owns the
 /// bound.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum LimitKind {
     /// The primary workbook transaction ([`crate::workbook::edit::LimitKind`]).
