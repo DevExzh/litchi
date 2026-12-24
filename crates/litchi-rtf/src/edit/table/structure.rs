@@ -467,7 +467,15 @@ impl Edit {
         let edits = change.plan(&self, input)?;
         self.admit_replacement(edits.iter().map(|(_, b)| b.len()).sum())?;
         let output = splice_body_ranges(bytes, &edits, source.limits())?;
-        let candidate = Package::from_bytes_with_options(&output, source.options())?;
+        // The source was read without an error, so a malformed result means
+        // that the row cannot take this change, not that the file is damaged.
+        let candidate =
+            Package::from_bytes_with_options(&output, source.options()).map_err(|e| match e {
+                crate::Error::MalformedDocument(_) => Error::unsupported_source(
+                    "RTF table edit would conflict with the positioning or merging of the row",
+                ),
+                e => e.into(),
+            })?;
         let conflict = if source.fields().len() != candidate.fields().len() {
             Some("RTF table edit would affect a field or hyperlink")
         } else if source.pictures().len() != candidate.pictures().len()

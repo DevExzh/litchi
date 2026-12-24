@@ -83,3 +83,13 @@ fn rows_copy_positioning_even_from_closing_definitions() {
         }
     }
 }
+
+#[test]
+fn a_cell_that_does_not_fit_a_positioned_row_is_unsupported() {
+    let bytes = include_bytes!(
+        "../../../../test-data/libreoffice-core/sw/qa/writerfilter/dmapper/data/floattable-vertical-frame-offset.rtf"
+    );
+    let file = open_bytes(bytes.to_vec()).unwrap();
+    let error = file.add(ROW, NewNode::wire("cell")).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+}
