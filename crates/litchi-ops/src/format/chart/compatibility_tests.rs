@@ -150,6 +150,7 @@ fn ignored_defaults_are_named_and_conflicting_marker_settings_fail_in_either_ord
         assert!(next.value().warnings.is_empty());
     }
     let line = file.add("/Sheet1", chart("line")).unwrap().file;
+    let waterfall = file.add("/Sheet1", chart("waterfall")).unwrap().file;
     for fields in [
         [("marker", "none"), ("showMarkers", "true")],
         [("showMarkers", "true"), ("marker", "none")],
@@ -157,6 +158,14 @@ fn ignored_defaults_are_named_and_conflicting_marker_settings_fail_in_either_ord
         let props = Props::from_wire(fields);
         assert_eq!(
             file.add("/Sheet1", chart("line").with_props(props.clone()).unwrap())
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+        let warn = Options::new().unsupported(Unsupported::Warn);
+        assert_eq!(
+            waterfall
+                .apply_with(set(props.clone()), &warn)
                 .unwrap_err()
                 .code(),
             Code::InvalidValue

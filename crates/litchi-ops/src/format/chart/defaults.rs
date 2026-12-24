@@ -155,6 +155,11 @@ pub(super) fn skip_set(
     {
         return Ok(false);
     }
+    if key == F::ShowMarkers {
+        // Leave an enable request for final admission, after checking any
+        // explicit marker in the same command for conflicting visibility.
+        return Ok(matches!(value, Some(super::Scalar::Bool(false))));
+    }
     let mut props = super::AddProps::default();
     props.format(key, value)?;
     let a = &props.appearance;
@@ -166,9 +171,7 @@ pub(super) fn skip_set(
             super::admission::property(key),
         ));
     }
-    if key == F::ShowMarkers && a.marker != Some(MarkerStyle::None)
-        || key == F::Smooth && kind == Kind::Line && v.three_d && a.smooth == Some(true)
-    {
+    if key == F::Smooth && kind == Kind::Line && v.three_d && a.smooth == Some(true) {
         return Err(super::admission::unsupported(
             super::admission::property(key),
             "this chart cannot store that property",
