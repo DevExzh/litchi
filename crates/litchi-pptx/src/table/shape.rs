@@ -4,6 +4,10 @@
 //! compact byte spans are allocated while indexing, so reading a large table
 //! does not duplicate its XML subtrees.
 
+mod gradient;
+mod opacity;
+pub(crate) use opacity::opacity_byte;
+
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::mce::{InScopeNamespaces, Limits as MceLimits};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
@@ -1604,6 +1608,7 @@ impl<'a> Cell<'a> {
         let xml = self.xml()?;
         if memchr::memmem::find(xml, b"ln").is_some()
             || memchr::memmem::find(xml, b"vert").is_some()
+            || memchr::memmem::find(xml, b"gradFill").is_some()
         {
             // The source reader above owns the public value and its errors.
             // Extra fields can be absent on otherwise readable cells.
@@ -1656,6 +1661,9 @@ impl<'a> Cell<'a> {
             }
             if path.get(1).is_some_and(|v| v == b"tcPr") {
                 if path.len() == 2 {
+                    if !empty && local == b"gradFill" && properties.fill.is_none() {
+                        properties.fill = gradient::read(reader.clone());
+                    }
                     line = CellEdge::from_local(&local)
                         .and_then(|edge| Stroke::start(start).ok().map(|stroke| (edge, stroke)));
                 } else if let Some((edge, stroke)) = &mut line {
@@ -1735,7 +1743,13 @@ impl<'a> Cell<'a> {
                 (2, Some(b"tcPr"), b"noFill") => {
                     properties.fill = Some(crate::opened::CellFill::None);
                 },
+                (4, Some(b"tcPr"), b"alpha")
+                    if path[2] == b"solidFill" && path[3] == b"srgbClr" =>
+                {
+                    properties.fill_alpha = value(b"val")?.as_deref().and_then(opacity_byte);
+                },
                 (3, Some(b"tcPr"), b"srgbClr") if path[2].as_slice() == b"solidFill" => {
+                    properties.fill_alpha = None;
                     let rgb =
                         value(b"val")?.ok_or_else(|| invalid("table cell colour has no value"))?;
                     properties.fill = Some(crate::opened::CellFill::Rgb(crate::opened::Rgb(
@@ -1815,6 +1829,8 @@ impl<'a> Cell<'a> {
 pub struct CellProperties {
     /// The local fill: solid RGB or theme colour, or no fill.
     pub fill: Option<crate::opened::CellFill>,
+    /// Opacity byte for a solid RGB cell fill.
+    pub fill_alpha: Option<u8>,
     /// Local borders in [`CellEdge::ALL`] order.
     pub borders: [Option<CellBorder>; 6],
     /// Direct text orientation of the cell.

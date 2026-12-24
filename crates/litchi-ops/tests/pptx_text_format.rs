@@ -219,7 +219,7 @@ fn typed_refusals_leave_the_handle_unchanged() {
     );
     assert_eq!(
         code(file.set(RUN, props! { litchi_ops::Key::wire("color") => "accent1" })),
-        Some(Code::UnsupportedCapability)
+        Some(Code::UnsupportedProperty)
     );
     assert_eq!(
         code(file.set(
@@ -655,9 +655,26 @@ fn cell_borders_orientation_and_baseline_round_trip() {
             )
             .unwrap();
         assert_eq!(prop(&reopen(&cleared, eager), CELL, "border.top"), None);
+        for assignments in [
+            ["border.all=none", "border.left=2pt dash #FF0000"],
+            ["border.left=2pt dash #FF0000", "border.all=none"],
+        ] {
+            let next = changed.set(CELL, wire_entries(&assignments[..])).unwrap();
+            assert_eq!(
+                prop(&next, CELL, "border.left").as_deref(),
+                Some("2pt dash #FF0000")
+            );
+            assert_eq!(prop(&next, CELL, "border.top").as_deref(), Some("none"));
+            assert_eq!(
+                next.set(CELL, wire_entries(&assignments[..]))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                next.to_bytes().unwrap()
+            );
+        }
         for bad in [
-            &["border.all=none", "border.left=none"][..],
-            &["border.top=2000pt solid FF0000"],
+            &["border.top=2000pt solid FF0000"][..],
             &["border.bottom=1pt dash FF0000 extra"],
         ] {
             let before = changed.to_bytes().unwrap();
@@ -809,4 +826,46 @@ fn placeholder_extents_edit_the_local_shape_transform() {
             before
         );
     }
+}
+
+#[test]
+fn alpha_round_trips_through_run_and_cell_paints() {
+    use litchi_ops::Key;
+    for eager in [false, true] {
+        let file = open(&fixture(), eager);
+        for (path, key) in [(RUN, "color"), (RUN, "highlight"), (CELL, "fill")] {
+            let set =
+                |file: &File, value: &str| file.set(path, props! {Key::wire(key)=>value}).unwrap();
+            let next = reopen(&set(&file, "801256AB"), eager);
+            assert_eq!(
+                prop(&next, path, key).as_deref(),
+                Some("#1256AB80"),
+                "{path} {key}"
+            );
+            assert_eq!(
+                set(&next, "#1256AB80").to_bytes().unwrap(),
+                next.to_bytes().unwrap()
+            );
+            let opaque = set(&next, "1256AB");
+            assert_eq!(prop(&opaque, path, key).as_deref(), Some("#1256AB"));
+        }
+    }
+}
+
+#[test]
+fn two_color_cell_gradient_preserves_its_angle() {
+    use litchi_ops::Key;
+    let original = open(&fixture(), false);
+    let set = |file: &File, fill: &str| file.set(CELL, props! {Key::wire("fill")=>fill}).unwrap();
+    let deck = reopen(&set(&original, "FF0000-0000FF-90"), false);
+    let value = prop(&deck, CELL, "fill").unwrap();
+    assert_eq!(value, "linear;FF0000;0000FF;90");
+    assert_eq!(
+        set(&deck, &value).to_bytes().unwrap(),
+        deck.to_bytes().unwrap()
+    );
+    assert_eq!(
+        prop(&set(&deck, "ABCDEF"), CELL, "fill").as_deref(),
+        Some("#ABCDEF")
+    );
 }
