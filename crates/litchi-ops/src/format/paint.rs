@@ -33,6 +33,7 @@ pub(super) fn rgba(text: &str) -> Option<(&str, u32)> {
 
 /// Whether a stop of a gradient or a color of a pattern has an opacity,
 /// which the opaque colors of those paints cannot hold.
+#[cfg(feature = "pptx")]
 pub(super) fn alpha_stop(text: &str) -> bool {
     text.split([';', ',', '-', ':', '@'])
         .any(|part| rgba(part).is_some_and(|(_, alpha)| alpha != 100_000))
