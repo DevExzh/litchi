@@ -422,3 +422,31 @@ fn a_note_text_set_keeps_its_reference_mark() {
     assert!(part.contains("footnoteRef"), "{part}");
     assert!(part.contains("Uno"), "{part}");
 }
+
+#[test]
+fn smartart_removal_keeps_a_data_part_reached_by_the_package_root() {
+    let (base, id) = with_smartart();
+    let name = base.smart_arts().unwrap()[0].data_part_name.clone();
+    let mut raw = base.opc_package().clone();
+    raw.relate_to(&name.to_ascii_uppercase(), "urn:keep");
+    let base = Package::from_opc_package(raw).unwrap();
+    let mut edit = base.edit().unwrap();
+    edit.remove_smartart(&id).unwrap();
+    let (removed, patch) = edit.commit().unwrap().into_parts();
+    let reopened = Package::from_bytes(&removed.to_bytes().unwrap()).unwrap();
+    assert!(reopened.smart_arts().unwrap().is_empty());
+    let uri = litchi_opc::PackURI::new(name).unwrap();
+    assert_eq!(
+        reopened.opc_package().get_part(&uri).unwrap().blob(),
+        base.opc_package().get_part(&uri).unwrap().blob()
+    );
+    assert_eq!(
+        removed
+            .apply(&patch.inverse())
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap(),
+        base.to_bytes().unwrap()
+    );
+}

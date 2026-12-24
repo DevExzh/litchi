@@ -5,12 +5,8 @@ pub mod drawing;
 pub mod formula;
 /// DrawingML chart model and codec for authored spreadsheet charts.
 pub use litchi_drawingml::chart;
+use litchi_sheet::number_format::wire as numfmt;
 pub mod model;
-#[allow(
-    dead_code,
-    reason = "the authoring model shares format helpers with future typed writers"
-)]
-mod numfmt;
 mod objects;
 mod opc;
 mod pivots;

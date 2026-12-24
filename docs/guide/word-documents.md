@@ -103,6 +103,22 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
+Setting `bold`, `italic`, `underline`, `strike`, `size`, `font`, `color` or
+`highlight` on a DOCX paragraph formats all its runs, and its paragraph mark
+when the mark has formatting of its own. An empty paragraph keeps the
+formatting on its mark. Reading the paragraph does not return these keys: read
+its runs instead.
+
+A DOCX path can also name an element by the identifier stored in the file:
+`/body/p[@paraId=X]`, `/comments/comment[@commentId=N]`,
+`/footnote[@footnoteId=N]`, `/endnote[@endnoteId=N]`, `/bookmarkEnd[@id=N]`,
+`/body/p[N]/permStart[@id=X]`, `/numbering/num[@id=N]` and
+`/numbering/abstractNum[@id=N]`. Below such an `abstractNum`, `level[L]` is
+the level index in the file, which starts at 0. Everywhere else `level[N]`
+counts from 1, also in a path made with `path::raw::path`. `/revision` takes
+`@id`, `@author` and `@type`, alone or together. An `@author` or an identifier
+that several elements share is refused.
+
 `capabilities()` lists the properties of paragraphs, runs, tables, cells,
 sections, styles, comments, hyperlinks and the other elements each format
 supports.
@@ -204,7 +220,9 @@ You can edit a DrawingML shape in a body paragraph run, including the
 single shape choice Word stores in `mc:AlternateContent`. Set `text` on
 `/body/textbox[N]` to replace its text. Line feeds reuse existing soft
 breaks and paragraph boundaries in order. Extra paragraphs inherit the
-last paragraph's formatting and final run style.
+last paragraph's formatting and final run style. The paragraphs of a text
+box are `/body/textbox[N]/p[M]`. You can add, format and remove them, except
+the last one. Edits apply to the DrawingML text and its VML copy alike.
 
 Edits to text, size, position, solid RGB fill and outline colors, outline
 width and alternative text also update the corresponding VML shape when
@@ -479,6 +497,10 @@ DOCX-to-DOC conversion uses decimal page numbers when `w:pgNumType` omits `w:fmt
 LibreOffice can display the same stored page-number format differently when importing DOC and DOCX. For example, Litchi preserves `decimalZero` as DOC format code 22, but LibreOffice can display page seven as `07` in DOCX and `7` in DOC. Check the printed page numbers in the application that will render the document.
 
 ## Equations
+
+When you add or set an equation, `formula` is another spelling of `latex`.
+Giving both with different values is refused. Reading an equation returns
+`latex`.
 
 With the `equation` feature, `litchi::equation` converts MathType, Equation
 Editor and Office Math (OMML) equations to LaTeX:

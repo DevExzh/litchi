@@ -66,6 +66,24 @@ pub enum CellBorder {
         /// Opaque RGB color.
         color: Rgb,
     },
+    /// A stroke whose RGB color has an opacity.
+    Translucent {
+        /// Line width in EMU, from zero through 20,116,800.
+        width: u32,
+        /// Preset dash pattern.
+        dash: PresetDash,
+        /// RGB color.
+        color: Rgb,
+        /// Opacity byte of the color.
+        alpha: u8,
+    },
+}
+
+impl CellBorder {
+    /// Whether the stroke is wider than DrawingML allows.
+    pub(crate) fn too_wide(self) -> bool {
+        matches!(self, Self::Stroke { width, .. } | Self::Translucent { width, .. } if width > 20_116_800)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -81,6 +99,7 @@ pub(crate) struct Stroke {
     width: Option<u32>,
     dash: Option<PresetDash>,
     color: Option<Rgb>,
+    alpha: u8,
     hidden: bool,
 }
 
@@ -96,6 +115,7 @@ impl Stroke {
             .flatten(),
             dash: Some(PresetDash::Solid),
             color: None,
+            alpha: u8::MAX,
             hidden: false,
         })
     }
@@ -122,12 +142,24 @@ impl Stroke {
                 Other
             },
             (Fill, b"srgbClr") => {
+                self.alpha = u8::MAX;
                 self.color = super::decoded_attribute(tag, b"val", |s| {
                     super::shape::parse_rgb(s.as_bytes())
                 })?
                 .transpose()?
                 .map(crate::opened::Rgb);
                 Rgb
+            },
+            (Rgb, b"alpha") => {
+                match super::decoded_attribute(tag, b"val", |s| {
+                    super::shape::opacity_byte(s.as_bytes())
+                })?
+                .flatten()
+                {
+                    Some(alpha) => self.alpha = alpha,
+                    None => self.color = None,
+                }
+                Other
             },
             (Rgb, _) => {
                 self.color = None;
@@ -141,10 +173,15 @@ impl Stroke {
         if self.hidden {
             Some(CellBorder::NoFill)
         } else {
-            Some(CellBorder::Stroke {
-                width: self.width?,
-                dash: self.dash?,
-                color: self.color?,
+            let (width, dash, color) = (self.width?, self.dash?, self.color?);
+            Some(match self.alpha {
+                u8::MAX => CellBorder::Stroke { width, dash, color },
+                alpha => CellBorder::Translucent {
+                    width,
+                    dash,
+                    color,
+                    alpha,
+                },
             })
         }
     }

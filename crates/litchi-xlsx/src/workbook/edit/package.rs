@@ -5,8 +5,8 @@ use super::codec::{
 };
 use super::{
     ActiveTab, Arc, BTreeSet, Change, Commit, Edit, Error, GraphAction, GraphChange, HashSet,
-    OpcPackage, OrderPlan, PackURI, Part, PartChange, Patch, Relationship, RemoveBlock, Result,
-    TabAction, TabEditBlock, Target, Visibility, Workbook, WorksheetKind, allocation, invalid, raw,
+    OpcPackage, OrderPlan, PackURI, Part, PartChange, Patch, RemoveBlock, Result, TabAction,
+    TabEditBlock, Target, Visibility, Workbook, WorksheetKind, allocation, invalid, raw,
 };
 
 pub(super) fn commit_removals(edit: Edit) -> Result<Commit> {
@@ -443,28 +443,17 @@ fn ensure_exclusive_sheet_incoming(
         part: part.to_owned(),
         reason: RemoveBlock::IncomingRelationship,
     };
-    let targets = |relationship: &Relationship| -> Result<bool> {
-        if relationship.is_external() {
-            return Ok(false);
-        }
-        relationship
-            .target_partname()
-            .map(|candidate| candidate.as_str().eq_ignore_ascii_case(target.as_str()))
-            .map_err(Into::into)
-    };
-    for relationship in package.rels().iter() {
-        if targets(relationship)? {
-            return Err(blocked("/"));
-        }
-    }
-    for source in package.iter_parts() {
-        for relationship in source.rels().iter() {
-            if targets(relationship)?
-                && !(source.partname() == expected_source && relationship.r_id() == expected_id)
-            {
-                return Err(blocked(source.partname().as_str()));
-            }
-        }
+    if let Some((owner, _)) = package
+        .inbound(target)
+        .excluding(litchi_opc::Exclude::Relationship(
+            expected_source,
+            expected_id,
+        ))
+        .matches(litchi_opc::BrokenTarget::Report)
+        .next()
+        .transpose()?
+    {
+        return Err(blocked(owner.map_or("/", PackURI::as_str)));
     }
     Ok(())
 }

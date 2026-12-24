@@ -3,8 +3,8 @@
 //! drawable's frame, as Keynote's host moves a slide table's bounds with
 //! its size.
 
+use litchi_iwa_codecs::table::dimension as dimension_codec;
 use litchi_iwa_common::wire as common_wire;
-use litchi_iwa_protos::table_dimension_codec as dimension_codec;
 
 use super::{
     Error, HEADER_BUCKET_MESSAGE_TYPE, Refusal, STROKE_SIDECAR_MESSAGE_TYPE, TILE_MESSAGE_TYPE,

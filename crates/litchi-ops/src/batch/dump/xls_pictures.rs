@@ -7,6 +7,8 @@ use crate::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 
+/// Return true if the pictures need another pass with plain cell values.
+/// In that case discard the partial pass, including any warnings it added.
 pub(super) fn emit(
     out: &mut Out,
     book: &Xls,
@@ -14,9 +16,9 @@ pub(super) fn emit(
     source: usize,
     trailing: usize,
     metadata: usize,
-) {
+) -> bool {
     let Ok(reader) = book.owner().sheet_feature_reader() else {
-        return;
+        return false;
     };
     for sheet in 0..sheets {
         if reader.has_chart(sheet) {
@@ -27,11 +29,12 @@ pub(super) fn emit(
         }
     }
     let store = match reader.pictures() {
-        Ok(None) => return,
+        Ok(None) => return false,
         Ok(Some(store)) => Some(store),
         Err(_) => None,
     };
     let start = out.items.len();
+    let warnings = out.warnings.len();
     let mut budget = None;
     // Index by the source BLIP slot across all sheets, even when the first
     // frame using that slot cannot be emitted.
@@ -111,6 +114,11 @@ pub(super) fn emit(
             *remaining -= cost;
             *size += growth;
         }
+        if limited && out.xls_runs.present {
+            out.items.truncate(start);
+            out.warnings.truncate(warnings);
+            return true;
+        }
         let what = match (omitted, limited) {
             (true, true) => {
                 "unsupported XLS pictures, offsets or formatting and pictures beyond replay limits"
@@ -122,4 +130,5 @@ pub(super) fn emit(
         out.skip_sheet_format(sheet + 1, what);
     }
     out.items[start - trailing..].rotate_left(trailing);
+    false
 }

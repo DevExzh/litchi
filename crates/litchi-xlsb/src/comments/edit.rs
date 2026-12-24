@@ -612,7 +612,7 @@ impl Edit {
         let drawing = self.staged.blob(&vml_uri)?;
         let limits = vml::Limits::from_source_limits(self.staged.opc().read_limits());
         let boxes = vml::shapes(drawing, &limits)?;
-        if !unambiguous_note_names(drawing) {
+        if !vml::unambiguous_note_names(drawing) {
             return Err(unsupported());
         }
         let moved = litchi_sheet::note::retarget_vml(
@@ -693,36 +693,6 @@ fn header_offset(bytes: &[u8], span: Range<usize>, limits: crate::raw::Limits) -
         }
     }
     Err(invalid("a note has no header"))
-}
-
-// The VML splicer supports the ordinary Excel ClientData spelling.
-// Resolve every binding first, including declarations inside the shape.
-fn unambiguous_note_names(drawing: &[u8]) -> bool {
-    use quick_xml::{NsReader, events::Event, name::ResolveResult};
-    let mut reader = NsReader::from_reader(drawing);
-    loop {
-        match reader.read_resolved_event() {
-            Ok((ns, Event::Start(e) | Event::Empty(e))) => {
-                let expected: &[u8] = match e.local_name().as_ref() {
-                    b"AlternateContent" => return false,
-                    b"shape" => b"urn:schemas-microsoft-com:vml",
-                    b"ClientData" | b"Row" | b"Column" => {
-                        if !e.name().as_ref().starts_with(b"x:") {
-                            return false;
-                        }
-                        b"urn:schemas-microsoft-com:office:excel"
-                    },
-                    _ => continue,
-                };
-                if !matches!(ns,ResolveResult::Bound(uri) if uri.as_ref()==expected) {
-                    return false;
-                }
-            },
-            Ok((_, Event::Eof)) => return true,
-            Err(_) | Ok((_, Event::DocType(_))) => return false,
-            Ok(_) => {},
-        }
-    }
 }
 
 #[cfg(test)]

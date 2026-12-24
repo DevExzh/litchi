@@ -3286,9 +3286,10 @@ fn equation_input(
     operation: Operation,
     limits: &SemanticLimits,
 ) -> Result<(Option<EquationContent>, Option<String>)> {
+    let props = crate::format::equation::inputs(props, cfg!(feature = "equation"))?;
     let mut content = None;
     let mut anchor = None;
-    for (key, name_key, arg) in admit(&features::EQUATION_TABLE, operation, props)? {
+    for (key, name_key, arg) in admit(&features::EQUATION_TABLE, operation, &props)? {
         let value = arg.text().unwrap_or_default();
         if value.len() > limits.max_staged_bytes() {
             return Err(error(

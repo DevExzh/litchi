@@ -8,7 +8,7 @@ use crate::{BlobPart, PackURI};
 pub enum BlobChange {
     /// Insert a binary part, replacing an exact name match.
     Put(Box<BlobPart>),
-    /// Remove the stored name, if present.
+    /// Remove the part with this name or an equivalent spelling, if present.
     Remove(PackURI),
 }
 
@@ -49,6 +49,34 @@ impl OpcPackage {
 mod tests {
     use super::*;
     use crate::SourceLimits;
+
+    #[test]
+    fn removal_uses_the_physical_key_for_the_part_and_its_retained_xml() {
+        let mut source = OpcPackage::new();
+        let stored = PackURI::new("/word/Drawing.xml").unwrap();
+        let alias = PackURI::new("/WORD/drawing.XML").unwrap();
+        let mut part = BlobPart::new(
+            stored.clone(),
+            "application/xml".into(),
+            b"<drawing/>".to_vec(),
+        );
+        part.relate_to_ext("https://example.org", "urn:link");
+        source.add_part(Box::new(part));
+        let bytes = crate::PackageWriter::to_bytes(&source).unwrap();
+        let mut source = OpcPackage::from_vec(bytes, SourceLimits::default()).unwrap();
+        assert!(source.source_xml_parts.contains_key(&stored));
+        assert!(source.source_relationships_xml.contains_key(&stored));
+
+        let mut single = source.clone();
+        assert!(single.remove_part(&alias));
+        assert!(!single.remove_part(&stored));
+        source.change_blob_parts(vec![BlobChange::Remove(alias)]);
+        for package in [single, source] {
+            assert!(package.part_metadata(&stored).is_none());
+            assert!(!package.source_xml_parts.contains_key(&stored));
+            assert!(!package.source_relationships_xml.contains_key(&stored));
+        }
+    }
 
     #[test]
     fn removal_preserves_the_policy_of_an_intermediate_signature() {
