@@ -294,7 +294,31 @@ const fn paragraph_property(name: &'static str, ty: ValueType) -> PropSpec {
     p
 }
 
-pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &[
+// Run and style properties have the same script indices. On a paragraph
+// these properties apply to the initial text only.
+macro_rules! with_scripts {
+    ($access:expr; $($base:expr,)*) => {&[
+        $($base,)*
+        prop("font.latin", ValueType::Text, $access),
+        prop("font.ascii", ValueType::Text, $access),
+        prop("font.hAnsi", ValueType::Text, $access),
+        prop("font.ea", ValueType::Text, $access),
+        prop("font.cs", ValueType::Text, $access),
+        prop("size.cs", ValueType::Length(LengthSpec::FONT_SIZE), $access),
+        prop("bold.cs", ValueType::Bool, $access),
+        prop("italic.cs", ValueType::Bool, $access),
+        prop("kern", ValueType::Int, $access),
+        prop("lang.latin", ValueType::Text, $access),
+        prop("lang.ea", ValueType::Text, $access),
+        prop("lang.cs", ValueType::Text, $access),
+        prop("font.asciiTheme", ValueType::Token(&super::scripts::THEME), $access),
+        prop("font.hAnsiTheme", ValueType::Token(&super::scripts::THEME), $access),
+        prop("font.eaTheme", ValueType::Token(&super::scripts::THEME), $access),
+        prop("font.csTheme", ValueType::Token(&super::scripts::THEME), $access),
+    ]};
+}
+
+pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = with_scripts!(ADD_ONLY;
     PropSpec {
         name: "text",
         ty: ValueType::Text,
@@ -457,13 +481,13 @@ pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &[
     prop("emboss", ValueType::Bool, ADD_ONLY),
     prop("imprint", ValueType::Bool, ADD_ONLY),
     prop("noproof", ValueType::Bool, ADD_ONLY),
-];
+);
 
 /// Local character properties for a native RTF run.  The scalar types follow
 /// the common word-processing run registry, while the native RTF projection
 /// keeps its own exact underline token vocabulary.  The format facets are
 /// writable through the native run patch with source-bound fonts and colors.
-pub(crate) static RUN_PROPS: &[PropSpec] = &[
+pub(crate) static RUN_PROPS: &[PropSpec] = with_scripts!(READ_SET_ADD;
     PropSpec {
         name: "text",
         ty: ValueType::Text,
@@ -624,7 +648,7 @@ pub(crate) static RUN_PROPS: &[PropSpec] = &[
     prop("imprint", ValueType::Bool, READ_SET_ADD),
     prop("noproof", ValueType::Bool, READ_SET_ADD),
     prop("rtl", ValueType::Bool, READ_SET_ADD),
-];
+);
 
 pub(crate) const fn alignment_name(alignment: litchi_rtf::Alignment) -> &'static str {
     match alignment {
@@ -844,7 +868,7 @@ pub(crate) static PICTURE_PROPS: &[PropSpec] = &[
 ];
 
 /// Stylesheet entry properties; `basedOn` and `next` name other entries.
-pub(crate) static STYLE_PROPS: &[PropSpec] = &[
+pub(crate) static STYLE_PROPS: &[PropSpec] = with_scripts!(READ_SET;
     prop("name", ValueType::Text, Access::READ),
     prop("type", ValueType::Token(&STYLE_TYPE), Access::READ),
     prop("id", ValueType::Int, Access::READ),
@@ -871,7 +895,7 @@ pub(crate) static STYLE_PROPS: &[PropSpec] = &[
     prop("vertAlign", ValueType::Token(&SCRIPT), READ_SET),
     prop("charSpacing", ValueType::Length(SIGNED_POINTS), READ_SET),
     prop("color", ValueType::Color(ColorContext::Word), READ_SET),
-];
+);
 
 /// List-definition (`\list`) properties.
 pub(crate) const ABSTRACT_NUM_PROPS: &[PropSpec] = &[

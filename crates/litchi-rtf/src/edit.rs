@@ -40,6 +40,7 @@ mod picture_payload;
 mod producer_paragraphs;
 mod resources;
 mod run_format;
+mod scripts;
 mod table;
 mod transfer;
 pub use composition::{
@@ -3449,6 +3450,11 @@ impl Edit {
             let mut after = inherited;
             let format = insertion.format.map(|patch| patch.resolved(&inherited));
             if let Some(patch) = format {
+                if patch.font.is_some() && patch.selected_font().is_some() {
+                    return Err(Error::unsupported_source(
+                        "the inherited repertoire gives the new run two primary fonts",
+                    ));
+                }
                 patch.apply_to(&mut after);
             }
             let span = TextSpan {
@@ -3580,7 +3586,9 @@ impl Edit {
                             paragraph,
                             run: requested_run,
                             before,
-                            after: update.patch.resolved(selected_run.format().raw()),
+                            after: update
+                                .patch
+                                .for_run(&self.source, selected_run.format().raw()),
                             text_before: None,
                             text_after: None,
                         });
@@ -3713,7 +3721,9 @@ impl Edit {
                         );
                         let mut target_format = *selected_run.format().raw();
                         if let Some(patch) = replacement.format {
-                            patch.resolved(&target_format).apply_to(&mut target_format);
+                            patch
+                                .for_run(&self.source, &target_format)
+                                .apply_to(&mut target_format);
                         }
                         let after_format =
                             RunFormatPatch::all_from_format(&target_format, replacement.format);
@@ -5810,7 +5820,13 @@ fn commit_body_run_formats(
         .ok_or(Error::unsupported_operation(
             "snapshot has no exact RTF source",
         ))?;
-    let source_runs = ordinary_run_source_map(&edit.source)?;
+    // Script formatting uses the same scoped groups and verified run
+    // boundaries as applying character properties from a paragraph style.
+    let scripts = edit.operations.iter().all(|op| {
+        matches!(op,
+        Operation::RunFormat { after, .. } if after.has_script_controls())
+    });
+    let source_runs = mapped_run_sources(&edit.source, scripts)?;
     let mut replacements = Vec::new();
     replacements
         .try_reserve_exact(edit.operations.len().saturating_mul(2))
@@ -5851,6 +5867,7 @@ fn commit_body_run_formats(
             || changed.highlight.is_some()
             || changed.underline_color.is_some()
             || changed.fill.is_some()
+            || changed.has_script_controls()
             || changed.rtl().is_some()
         {
             // A group restores even an omitted highlight and an implicit
@@ -6525,7 +6542,7 @@ fn encoded_run_format_controls(
 ) -> Result<Vec<u8>, Error> {
     let mut output = BoundedVec::new(limits.max_input_bytes());
     for (word, value) in [
-        ("f", patch.font),
+        ("f", patch.font.filter(|_| patch.selected_font().is_none())),
         ("cf", patch.color),
         ("highlight", patch.highlight),
         ("ulc", patch.underline_color),
@@ -6539,9 +6556,10 @@ fn encoded_run_format_controls(
     if let Some(rtl) = patch.rtl() {
         output.append(if rtl { br"\rtlch " } else { br"\ltrch " })?;
     }
+    if patch.has_script_controls() {
+        patch.script_controls(&mut crate::Formatting::default(), Some(&mut output))?;
+    }
     for (word, flag) in [
-        ("ab", patch.associated_bold()),
-        ("ai", patch.associated_italic()),
         ("shad", patch.shadow()),
         ("embo", patch.emboss()),
         ("impr", patch.imprint()),

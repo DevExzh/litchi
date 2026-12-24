@@ -435,6 +435,10 @@ impl<'a> Parser<'a> {
                         | ControlWord::LanguageEastAsian(_)
                         | ControlWord::LanguageNoProof(_)
                         | ControlWord::LanguageEastAsianNoProof(_)
+                        | ControlWord::LowAnsiCharacter(_)
+                        | ControlWord::HighAnsiCharacter(_)
+                        | ControlWord::DoubleByteCharacter(_)
+                        | ControlWord::FontComplexScript(_)
                         | ControlWord::AssociatedFontNumber(_)
                         | ControlWord::AssociatedFontSize(_)
                         | ControlWord::AssociatedBold(_)
@@ -477,10 +481,17 @@ impl<'a> Parser<'a> {
                     && (formatting
                         || Self::default_paragraph_property_key(control).is_some()
                         || Self::table_border_style(control).is_some())
-                    // Word can repeat the same style after every mark. The
+                    // Word can repeat the same style or tab after every mark. The
                     // buffered mark and the next text share that style.
-                    && !matches!(control,ControlWord::ParagraphStyle(Some(id))
-                        if self.current_state()?.paragraph.paragraph_style.map(i32::from)==Some(*id))
+                    && !match control {
+                        ControlWord::ParagraphStyle(Some(id)) => self.current_state()?.paragraph.paragraph_style.map(i32::from)==Some(*id),
+                        ControlWord::TabPosition(Some(pos)) | ControlWord::TabBar(Some(pos)) => {
+                            let state=self.current_state()?;
+                            let stop=Self::pending_tab(state,*pos,matches!(control,ControlWord::TabBar(_)));
+                            state.paragraph.tab_stops.as_slice().contains(&stop)
+                        },
+                        _ => false,
+                    }
                 {
                     self.flush_text_buffer(text_buffer)?;
                 }
