@@ -1,10 +1,11 @@
 //! Edit current formatting inside an LPStd, retaining the source header,
 //! unknown modifiers, original revision sets and unused style slots.
 
-use super::{CharacterValue, Edit, Error, ParagraphValue, Refusal, Result};
+use super::{CharacterEffect, CharacterValue, Edit, Error, ParagraphValue, Refusal, Result};
 use crate::parts::styles::{StyleDefinition, StyleKind, StyleSheet};
 use crate::sprm::Grpprl;
 use crate::writer::stylesheet;
+use std::collections::HashSet;
 
 const INVALID: Error = Error::Refused(Refusal::InvalidProperty);
 
@@ -22,7 +23,7 @@ pub struct StyleUpdate<'a> {
     pub based_on: Option<u16>,
     /// Following paragraph style.
     pub next: Option<u16>,
-    /// Partner of the opposite kind.
+    /// Partner of the opposite kind. Zero clears both sides of a link.
     pub linked: Option<u16>,
     /// Direct character formatting, with fonts already registered.
     pub character: &'a [CharacterValue<'a>],
@@ -43,16 +44,13 @@ fn link(style: &StyleDefinition) -> Option<u16> {
 }
 
 impl StyleUpdate<'_> {
-    /// Check style names and links against a parsed stylesheet.
-    ///
-    /// # Errors
-    ///
-    /// Returns the name of the field that would introduce an ambiguous
-    /// name, invalid relationship or inheritance cycle.
-    pub fn validate_references(
+    // Check style names and links. The error names the field that would
+    // introduce an ambiguous name, invalid relationship or cycle.
+    fn check(
         &self,
         sheet: &StyleSheet,
         index: u16,
+        names: &HashSet<String>,
     ) -> std::result::Result<StyleKind, &'static str> {
         let existing = sheet.get(index);
         let kind = match (self.create, existing) {
@@ -74,8 +72,8 @@ impl StyleUpdate<'_> {
             return Err("next");
         }
         if let Some(i) = self.linked
-            && (i == 0
-                || index == 0
+            && i != 0
+            && (index == 0
                 || sheet.get(i).is_none_or(|s| {
                     !matches!(s.kind, StyleKind::Paragraph | StyleKind::Character)
                         || s.kind == kind
@@ -107,10 +105,8 @@ impl StyleUpdate<'_> {
             if name.trim().is_empty()
                 || name.contains([',', '\0'])
                 || units > 253
-                || sheet.styles().iter().flatten().any(|s| {
-                    (s.index != index && s.name.eq_ignore_ascii_case(name))
-                        || s.aliases.iter().any(|a| a.eq_ignore_ascii_case(name))
-                })
+                || names.contains(&name.to_lowercase())
+                    && !existing.is_some_and(|s| s.name.to_lowercase() == name.to_lowercase())
             {
                 return Err(key);
             }
@@ -122,33 +118,55 @@ impl StyleUpdate<'_> {
 // Compare all compatibility operands as well as the current one. Word
 // often writes only one of the pair. A relative toggle must become
 // absolute when the caller also changes its baseline.
-fn replace(group: &mut Vec<u8>, ops: &[u16], fragment: &[u8], changing_base: bool) -> Result<()> {
+fn replace(
+    group: &mut Vec<u8>,
+    ops: &[u16],
+    fragment: &[u8],
+    baseline: Option<bool>,
+) -> Result<()> {
     let incoming = Grpprl::parse(fragment).map_err(|_error| INVALID)?;
     let existing = Grpprl::parse(group).map_err(|_error| INVALID)?;
+    let exact_color = existing
+        .iter()
+        .filter(|s| {
+            matches!(
+                s.opcode,
+                crate::sprm_operations::SPRM_C_ICO | crate::sprm_operations::SPRM_C_CV
+            )
+        })
+        .last()
+        .is_some_and(|s| s.opcode == crate::sprm_operations::SPRM_C_CV);
     let mut found = false;
     let mut same = true;
     for s in existing.iter().filter(|s| ops.contains(&s.opcode)) {
         let value = s.operand_bytes();
-        // Word stores automatic as the palette fallback for an RGB
-        // colour outside the Word 97 palette. Only the RGB record can
-        // establish equality in that case.
+        // Word pairs a palette approximation with the exact RGB. The
+        // later one owns the displayed color, including for non-palette RGB.
         if s.opcode == crate::sprm_operations::SPRM_C_ICO
-            && value == [0]
-            && fragment.get(2) == Some(&0)
-            && incoming
-                .iter()
-                .any(|n| n.opcode == crate::sprm_operations::SPRM_C_CV)
+            && (exact_color || (fragment.len() > 3 && fragment.get(2) == Some(&0)))
         {
             continue;
         }
         found = true;
-        let relative = !changing_base && s.opcode >> 13 == 0;
         same &= incoming.iter().any(|n| {
             n.opcode == s.opcode
                 && (n.operand_bytes() == value
-                    || relative
-                        && matches!((value, n.operand_bytes()), ([0x81], [1]) | ([0x80], [0])))
+                    || baseline.is_some_and(|base| match value {
+                        [0x80] => n.operand_byte() == Some(u8::from(base)),
+                        [0x81] => n.operand_byte() == Some(u8::from(!base)),
+                        _ => false,
+                    }))
         });
+    }
+    if ops
+        == [
+            crate::sprm_operations::SPRM_C_RG_FTC0,
+            crate::sprm_operations::SPRM_C_RG_FTC2,
+        ]
+    {
+        same &= ops
+            .iter()
+            .all(|op| existing.iter().any(|s| s.opcode == *op));
     }
     if found && same {
         return Ok(());
@@ -173,12 +191,73 @@ fn replace(group: &mut Vec<u8>, ops: &[u16], fragment: &[u8], changing_base: boo
     Ok(())
 }
 
+/// Current definitions and names during a consecutive set of style edits.
+/// Only the finished stylesheet is appended to the document.
+pub struct StyleEdits<'a> {
+    edit: &'a mut Edit,
+    sheet: StyleSheet,
+    names: HashSet<String>,
+    changes: usize,
+    property: Option<&'static str>,
+}
+
 impl Edit {
-    pub(crate) fn write_style(&mut self, index: u16, change: &StyleUpdate<'_>) -> Result<()> {
+    pub(crate) fn styles(&mut self) -> Result<StyleEdits<'_>> {
         let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
-        let kind = change
-            .validate_references(&sheet, index)
-            .map_err(|_key| INVALID)?;
+        let mut names = HashSet::new();
+        for s in sheet.styles().iter().flatten() {
+            names.insert(s.name.to_lowercase());
+            for a in &s.aliases {
+                names.insert(a.to_lowercase());
+            }
+        }
+        Ok(StyleEdits {
+            edit: self,
+            sheet,
+            names,
+            changes: 0,
+            property: None,
+        })
+    }
+    pub(crate) fn write_style(&mut self, index: u16, change: &StyleUpdate<'_>) -> Result<()> {
+        let mut styles = self.styles()?;
+        styles.stage(index, change)?;
+        styles.finish()
+    }
+}
+
+impl StyleEdits<'_> {
+    /// The sheet including earlier successful assignments.
+    #[must_use]
+    pub fn sheet(&self) -> &StyleSheet {
+        &self.sheet
+    }
+
+    /// The field responsible for the last staging error, if known.
+    #[must_use]
+    pub fn property(&self) -> Option<&'static str> {
+        self.property
+    }
+
+    /// Register a font for use by a later formatting operand.
+    ///
+    /// # Errors
+    /// Returns the underlying font table or registration limit error.
+    pub fn register_font(&mut self, name: &str) -> Result<bool> {
+        self.edit.register_fonts(&[name], &mut 0)
+    }
+
+    /// Stage a change and report whether the definition changed.
+    ///
+    /// # Errors
+    /// Rejects invalid relationships, conflicting formatting and overflows.
+    pub fn stage(&mut self, index: u16, change: &StyleUpdate<'_>) -> Result<bool> {
+        self.property = None;
+        let sheet = &self.sheet;
+        let kind = change.check(sheet, index, &self.names).map_err(|key| {
+            self.property = Some(key);
+            INVALID
+        })?;
         if kind != StyleKind::Paragraph && !change.paragraph.is_empty() {
             return Err(INVALID);
         }
@@ -253,7 +332,7 @@ impl Edit {
                     return Err(INVALID);
                 }
                 let (ops, fragment) = v.style_fragment(&pap)?;
-                replace(&mut pap, ops, &fragment, false)?;
+                replace(&mut pap, ops, &fragment, None)?;
             }
             let mut set = index.to_le_bytes().to_vec();
             set.extend(pap);
@@ -273,7 +352,64 @@ impl Edit {
                 .ok_or(INVALID)?;
             let mut chp = record.get(start..start + length).ok_or(INVALID)?.to_vec();
             for &v in change.character {
-                let mut fragment = self.character_value_fragment(v)?;
+                let prop = v.property();
+                self.property = Some(prop.wire_name());
+                let parent = change
+                    .based_on
+                    .or_else(|| original.and_then(|s| s.base_style));
+                if let CharacterValue::Effect(effect, true) = v {
+                    use CharacterEffect as E;
+                    let other = match effect {
+                        E::Strike => Some(E::DoubleStrike),
+                        E::DoubleStrike => Some(E::Strike),
+                        E::Caps => Some(E::SmallCaps),
+                        E::SmallCaps => Some(E::Caps),
+                        _ => None,
+                    };
+                    if let Some(other) = other {
+                        let opcode = other.opcodes()[0];
+                        let base = sheet.toggle(parent, opcode);
+                        let active = Grpprl::parse(&chp)
+                            .map_err(|_error| INVALID)?
+                            .iter()
+                            .filter(|s| s.opcode == opcode)
+                            .filter_map(|s| s.operand_byte())
+                            .last()
+                            .map_or(base, |v| {
+                                crate::parts::chp::CharacterProperties::get_toggle_value(
+                                    v,
+                                    Some(base),
+                                )
+                            });
+                        if active {
+                            return Err(INVALID);
+                        }
+                    }
+                }
+                let mut fragment = self.edit.character_value_fragment(v)?;
+                if let CharacterValue::Font(name)
+                | CharacterValue::ScriptFont(_, name)
+                | CharacterValue::HighAnsiFont(name) = v
+                    && let Some(bytes) = self
+                        .edit
+                        .editor
+                        .table_slice(crate::parts::fonts::FIB_INDEX)
+                        .map_err(Error::Invalid)?
+                {
+                    let fonts =
+                        crate::parts::fonts::FontTable::parse(bytes).map_err(Error::Invalid)?;
+                    for slot in fragment.chunks_exact_mut(4) {
+                        if let Some(ftc) = Grpprl::parse(&chp)
+                            .map_err(|_error| INVALID)?
+                            .iter()
+                            .find(|s| s.opcode == word(slot, 0))
+                            .and_then(|s| s.operand_word())
+                            && fonts.name(ftc) == Some(name)
+                        {
+                            put(slot, 2, ftc);
+                        }
+                    }
+                }
                 if matches!(v, CharacterValue::Color(_)) {
                     let [lo, hi] = crate::sprm_operations::SPRM_C_ICO.to_le_bytes();
                     if !fragment.starts_with(&[lo, hi]) {
@@ -282,74 +418,83 @@ impl Edit {
                 }
                 crate::parts::styles::validate_character_style_sprms(&fragment, false)
                     .map_err(Error::Invalid)?;
-                replace(&mut chp, v.property().opcodes(), &fragment, changing_base)?;
+                let ops = prop.opcodes();
+                let baseline = (!changing_base
+                    && matches!(
+                        v,
+                        CharacterValue::Bold(_)
+                            | CharacterValue::Italic(_)
+                            | CharacterValue::ComplexBold(_)
+                            | CharacterValue::ComplexItalic(_)
+                            | CharacterValue::Effect(..)
+                    ))
+                .then(|| sheet.toggle(parent, ops[0]));
+                replace(&mut chp, ops, &fragment, baseline)?;
             }
             rewrite_set(&mut record, &mut offset, Some(&chp))?;
         }
         let old_link = original.and_then(link);
         if original.is_some_and(|s| record == s.raw_std)
-            && change
-                .linked
-                .is_none_or(|i| Some(i) == old_link && sheet.get(i).and_then(link) == Some(index))
-        {
-            return Ok(());
-        }
-        let source = self
-            .editor
-            .table_slice(1)
-            .map_err(Error::Invalid)?
-            .ok_or(INVALID)?;
-        let mut data = source[..2 + usize::from(word(source, 0))].to_vec();
-        let count = sheet.header().style_count + u16::from(original.is_none());
-        put(&mut data, 2, count);
-        let promote = change.linked.is_some() && base == 10;
-        if promote {
-            put(&mut data, 4, 18);
-        }
-        for i in 0..count {
-            let style = sheet.get(i);
-            let bytes = if i == index {
-                &record[..]
-            } else if let Some(s) = style {
-                &s.raw_std
-            } else {
-                data.extend([0, 0]);
-                continue;
-            };
-            let len = bytes.len() + if promote { 8 } else { 0 };
-            data.extend(i16::try_from(len).map_err(|_error| INVALID)?.to_le_bytes());
-            let start = data.len();
-            data.extend(&bytes[..10]);
-            if promote {
-                data.extend([0; 8]);
-            }
-            data.extend(&bytes[10..]);
-            put(
-                &mut data,
-                start + 6,
-                u16::try_from(len).map_err(|_error| INVALID)?,
-            );
-            if let Some(other) = change.linked {
-                let target = if i == index {
-                    other
-                } else if i == other {
-                    index
-                } else if Some(i) == old_link && style.and_then(link) == Some(index) {
-                    0
+            && change.linked.is_none_or(|i| {
+                if i == 0 {
+                    old_link.is_none()
                 } else {
-                    word(&data, start + 10) & 0xfff
-                };
-                let info = word(&data, start + 10);
-                put(&mut data, start + 10, (info & 0xf000) | target);
-            }
-            if len % 2 != 0 {
-                data.push(style.and_then(|s| s.outer_padding).unwrap_or(0));
+                    Some(i) == old_link && sheet.get(i).and_then(link) == Some(index)
+                }
+            })
+        {
+            return Ok(false);
+        }
+        self.property = None;
+        let observed = self.edit.changes.len() + self.edit.auxiliary_operations + self.changes + 1;
+        let limit = self.edit.source.transaction_limits.operations;
+        if observed > limit {
+            return Err(Error::Refused(Refusal::OperationLimit { observed, limit }));
+        }
+        let prior = change
+            .name
+            .and_then(|_| original.map(|s| s.name.to_lowercase()));
+        self.sheet
+            .stage_record(index, record, change.linked)
+            .map_err(Error::Invalid)?;
+        if let Some(name) = prior {
+            // Word files can hold several styles of one name.
+            let shared = self.sheet.styles().iter().flatten().any(|s| {
+                std::iter::once(&s.name)
+                    .chain(&s.aliases)
+                    .any(|other| other.to_lowercase() == name)
+            });
+            if !shared {
+                self.names.remove(&name);
             }
         }
-        self.ensure_operation_capacity()?;
-        self.editor.publish_styles(&data).map_err(Error::Invalid)?;
-        self.auxiliary_changed = true;
-        self.auxiliary_operations += 1;
+        for name in [change.name, change.alias].into_iter().flatten() {
+            self.names.insert(name.to_lowercase());
+        }
+        self.changes += 1;
+        Ok(true)
+    }
+
+    /// Publish all staged definitions as one STSH.
+    ///
+    /// # Errors
+    /// Refuses a malformed or protected document.
+    pub fn finish(self) -> Result<()> {
+        if self.changes != 0 {
+            let source = self
+                .edit
+                .editor
+                .table_slice(1)
+                .map_err(Error::Invalid)?
+                .ok_or(INVALID)?;
+            let data = self.sheet.encode_records(source);
+            self.edit
+                .editor
+                .publish_styles(&data)
+                .map_err(Error::Invalid)?;
+            self.edit.auxiliary_changed = true;
+            self.edit.auxiliary_operations += self.changes;
+        }
         Ok(())
     }
 }
@@ -382,19 +527,22 @@ impl Edit {
             || target.invariant_id != 0xffe
             || !matches!(target.kind, StyleKind::Paragraph | StyleKind::Character)
         {
-            return Err(INVALID);
+            return Err(Error::Refused(Refusal::StyleRemoval(
+                "only unused custom paragraph or character styles can be removed".to_owned(),
+            )));
         }
         if let Some(user) = sheet.styles().iter().flatten().find(|s| {
             s.index != index
                 && (s.base_style == Some(index) || s.next_style == index || link(s) == Some(index))
         }) {
-            return Err(Error::Invalid(crate::package::Error::InvalidFormat(
-                format!("style '{}' uses this style", user.name),
-            )));
+            return Err(Error::Refused(Refusal::StyleRemoval(format!(
+                "style '{}' uses this style",
+                user.name
+            ))));
         }
-        self.editor
-            .check_style_users(index)
-            .map_err(Error::Invalid)?;
+        if let Some(user) = self.editor.style_user(index).map_err(Error::Invalid)? {
+            return Err(Error::Refused(Refusal::StyleRemoval(user)));
+        }
         let source = self
             .editor
             .table_slice(1)

@@ -120,7 +120,10 @@ impl Format {
             Self::Color(value) => {
                 run.color().map(|(red, green, blue)| [red, green, blue]) == *value
             },
-            Self::Font(value) => font == Some(value.as_str()),
+            Self::Font(value) => {
+                font == Some(value.as_str())
+                    && (!replay || run.properties().font_index_other == run.properties().font_index)
+            },
             // A resolved name cannot prove that the same direct modifiers
             // exist. The native edit compares the complete stored fragment.
             Self::FontSlots(_) => false,

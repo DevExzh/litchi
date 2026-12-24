@@ -546,14 +546,13 @@ impl<'f> Node<'f> {
                 let view = match view.get() {
                     Some(view) => view,
                     None => {
-                        let Some(style) = doc
-                            .reader()?
-                            .stylesheet()
-                            .and_then(|sheet| sheet.get(*istd))
-                        else {
+                        let Some(sheet) = doc.reader()?.stylesheet() else {
                             return Ok(Format::empty());
                         };
-                        let _ = view.set(Arc::new(super::parts::StyleView::of(style)));
+                        let Some(style) = sheet.get(*istd) else {
+                            return Ok(Format::empty());
+                        };
+                        let _ = view.set(Arc::new(super::parts::StyleView::of(sheet, style)));
                         view.get().ok_or_else(|| {
                             crate::Error::new(crate::Code::InternalError, "DOC style view missing")
                         })?

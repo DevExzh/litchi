@@ -2633,6 +2633,24 @@
           "set": true,
           "get": true
         },
+        "font.ascii": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.hAnsi": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "size": {
           "type": "font-size",
           "unit": "pt",

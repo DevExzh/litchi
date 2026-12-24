@@ -68,14 +68,7 @@ pub(super) fn style_ids(sheet: Option<&StyleSheet>) -> Box<[Box<str>]> {
         .collect()
 }
 
-fn base_id(style: &StyleDefinition) -> String {
-    if style.invariant_id == USER_STYLE
-        && let [alias] = style.aliases.as_slice()
-        && !alias.is_empty()
-        && alias.chars().all(|c| c.is_alphanumeric() || c == '_')
-    {
-        return alias.clone();
-    }
+pub(super) fn base_id(style: &StyleDefinition) -> String {
     let builtin = style.invariant_id != USER_STYLE;
     let mut id = String::with_capacity(style.name.len());
     for word in style.name.split_whitespace() {
@@ -119,44 +112,27 @@ pub(super) fn find_style(doc: &Doc, name: &str) -> Option<u16> {
 #[derive(Debug)]
 pub(crate) struct StyleView {
     flags: std::sync::OnceLock<litchi_doc::parts::pap::ParagraphFlags>,
-    explicit: u8,
+    pagination: [bool; 3],
+    underline: bool,
+    color: bool,
     paragraph: Option<ParagraphProperties>,
     character: Option<CharacterProperties>,
 }
 
-fn explicit_resets(style: &StyleDefinition) -> u8 {
-    use litchi_doc::sprm_operations as op;
-    let mut present = 0;
-    for bytes in [style.paragraph_sprms(), style.character_properties()]
-        .into_iter()
-        .flatten()
-    {
-        if let Ok(group) = litchi_doc::sprm::parse_sprms(bytes) {
-            for s in group {
-                present |= match s.opcode {
-                    op::SPRM_P_F_KEEP_FOLLOW => 1,
-                    op::SPRM_P_F_KEEP => 2,
-                    op::SPRM_P_F_PAGE_BREAK_BEFORE => 4,
-                    op::SPRM_C_KUL => 8,
-                    op::SPRM_C_ICO => 16,
-                    _ => 0,
-                }
-            }
-        }
-    }
-    present
-}
-
 impl StyleView {
-    pub(super) fn of(style: &StyleDefinition) -> Self {
-        let group = style.paragraph_sprms();
-        let paragraph = group.and_then(|grpprl| ParagraphProperties::from_sprm(grpprl).ok());
-        let character = style
-            .character_properties()
-            .and_then(|grpprl| CharacterProperties::from_sprm(grpprl).ok());
+    pub(super) fn of(sheet: &StyleSheet, style: &StyleDefinition) -> Self {
+        let paragraph = style
+            .paragraph_sprms()
+            .and_then(|group| ParagraphProperties::from_sprm(group).ok());
+        let (character, underline, color) = match sheet.character_settings(style.index) {
+            Ok((p, u, c)) => (Some(p), u, c),
+            Err(_) => (None, false, false),
+        };
         Self {
             flags: std::sync::OnceLock::new(),
-            explicit: explicit_resets(style),
+            pagination: style.pagination_settings(),
+            underline,
+            color,
             paragraph,
             character,
         }
@@ -223,7 +199,7 @@ keys! { spec::STYLE_PROPS;
     S_AUTO_REDEFINE = "autoRedefine", S_HIDDEN = "hidden", S_QUICK = "qFormat",
     S_PRIORITY = "uiPriority", S_SEMI_HIDDEN = "semiHidden",
     S_UNHIDE = "unhideWhenUsed", S_LOCKED = "locked", S_CUSTOM = "customStyle",
-    S_FONT = "font", S_FONT_EA = "font.ea", S_FONT_CS = "font.cs", S_SIZE = "size",
+    S_ASCII="font.ascii",S_ANSI="font.hAnsi",S_LATIN="font.latin",S_FONT = "font", S_FONT_EA = "font.ea", S_FONT_CS = "font.cs", S_SIZE = "size",
     S_SIZE_CS = "size.cs", S_BOLD = "bold", S_BOLD_CS = "bold.cs", S_ITALIC = "italic",
     S_ITALIC_CS = "italic.cs", S_COLOR = "color", S_UNDERLINE = "underline",
     S_STRIKE = "strike", S_DSTRIKE = "dstrike", S_CAPS = "caps",
@@ -407,7 +383,12 @@ pub(super) fn style_value<'a>(
         S_UNHIDE => style.flags.unhide_when_used.then_some(Value::Bool(true)),
         S_LOCKED => style.flags.locked.then_some(Value::Bool(true)),
         S_CUSTOM => (style.invariant_id == USER_STYLE).then_some(Value::Bool(true)),
-        S_FONT => character(CharacterKey::Font),
+        S_FONT | S_ASCII => character(CharacterKey::Font),
+        S_ANSI => font(doc, view.character.as_ref()?.font_index_other),
+        S_LATIN => font(
+            doc,
+            litchi_doc::body_text::ScriptFont::Latin.index(view.character.as_ref()?),
+        ),
         S_FONT_EA => character(CharacterKey::FontEastAsia),
         S_FONT_CS => character(CharacterKey::FontComplexScript),
         S_SIZE => character(CharacterKey::Size),
@@ -416,13 +397,12 @@ pub(super) fn style_value<'a>(
         S_BOLD_CS => character(CharacterKey::BoldComplexScript),
         S_ITALIC => character(CharacterKey::Italic),
         S_ITALIC_CS => character(CharacterKey::ItalicComplexScript),
-        S_COLOR if view.explicit & 16 != 0 && view.character.as_ref()?.color.is_none() => {
+        S_COLOR if view.color && view.character.as_ref()?.color.is_none() => {
             Some(Value::Color(Color::AUTO))
         },
         S_COLOR => character(CharacterKey::Color),
         S_UNDERLINE
-            if view.explicit & 8 != 0
-                && view.character.as_ref()?.underline == UnderlineStyle::None =>
+            if view.underline && view.character.as_ref()?.underline == UnderlineStyle::None =>
         {
             Some(Value::Token("none"))
         },
@@ -464,13 +444,13 @@ pub(super) fn style_value<'a>(
             .filter(|level| *level < 9)
             .map(|level| Value::Int(i64::from(level))),
         S_KEEP_NEXT => paragraph
-            .filter(|p| p.keep_with_next || view.explicit & 1 != 0)
+            .filter(|p| p.keep_with_next || view.pagination[0])
             .map(|p| Value::Bool(p.keep_with_next)),
         S_KEEP_LINES => paragraph
-            .filter(|p| p.keep_on_page || view.explicit & 2 != 0)
+            .filter(|p| p.keep_on_page || view.pagination[1])
             .map(|p| Value::Bool(p.keep_on_page)),
         S_PAGE_BREAK => paragraph
-            .filter(|p| p.page_break_before || view.explicit & 4 != 0)
+            .filter(|p| p.page_break_before || view.pagination[2])
             .map(|p| Value::Bool(p.page_break_before)),
         S_LINE_RULE => paragraph
             .filter(|p| p.line_spacing.is_some())

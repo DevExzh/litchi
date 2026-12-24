@@ -8,8 +8,10 @@
 //! - tests keeps focused byte-level and semantic coverage beside the owner.
 
 mod codec;
+mod edit;
 mod model;
 mod semantic;
+mod toggles;
 
 #[cfg(test)]
 mod tests;

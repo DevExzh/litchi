@@ -25,6 +25,9 @@ pub(crate) static STYLE_PROPS: &[PropSpec] = &[
     prop("font", ValueType::Text, READ_SET_ADD),
     prop("font.ea", ValueType::Text, READ_SET_ADD),
     prop("font.cs", ValueType::Text, READ_SET_ADD),
+    prop("font.ascii", ValueType::Text, READ_SET_ADD),
+    prop("font.hAnsi", ValueType::Text, READ_SET_ADD),
+    prop("font.latin", ValueType::Text, READ_SET_ADD),
     prop(
         "size",
         ValueType::Length(LengthSpec::FONT_SIZE),
@@ -91,4 +94,4 @@ pub(crate) static STYLE_PROPS: &[PropSpec] = &[
     prop("autoSpaceDN", ValueType::Bool, READ_SET_ADD),
 ];
 
-pub(crate) const STYLE_PARAGRAPH: usize = 38;
+pub(crate) const STYLE_PARAGRAPH: usize = 41;

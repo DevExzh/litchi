@@ -7,14 +7,28 @@ use crate::props::{Key, Props};
 use crate::transaction::{LimitKind, SemanticLimits};
 use crate::{NewNode, TargetArg};
 use litchi_core::selector::{Path, Step};
-use litchi_doc::body_text::{CharacterEffect, CharacterValue, StyleUpdate};
+use litchi_doc::body_text::{CharacterValue, StyleEdits, StyleUpdate};
 use litchi_doc::parts::styles::StyleKind;
+use std::collections::HashMap;
 
 fn unsupported(props: &Props<'_>, key: &str) -> Error {
     run::refused(
         props,
         key,
-        "this DOC style cannot store the requested property",
+        match key {
+            "name" | "id" => {
+                "use a unique DOC style name without commas, at most 253 UTF-16 units including aliases"
+            },
+            "basedOn" => {
+                "the parent must be a style of the same kind and cannot create an inheritance cycle"
+            },
+            "linked" => "link an available paragraph and character style, or use none to unlink",
+            "next" => "the next style must be a paragraph style",
+            "caps" | "smallcaps" | "strike" | "dstrike" => {
+                "disable the conflicting text effect first"
+            },
+            _ => "this DOC style cannot store the requested property",
+        },
     )
 }
 
@@ -67,180 +81,308 @@ impl Doc {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<WriteCommit> {
-        limit(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        limit(LimitKind::Operations, props.len(), limits.max_operations())?;
-        let sheet = self
-            .reader()?
-            .stylesheet()
-            .ok_or_else(|| unsupported(props, "name"))?;
-        let original = sheet.get(index);
-        let adding = original.is_none();
-        let mut update = StyleUpdate::default();
-        let kind = if let Some(s) = original {
-            s.kind
-        } else {
-            let kind = if let Some(value) = props.get(Key::wire("type")) {
-                match marks_write::token(
-                    value,
-                    crate::value::ValueType::Token(&spec::STYLE_TYPE),
-                    "type",
-                )? {
-                    "paragraph" => StyleKind::Paragraph,
-                    "character" => StyleKind::Character,
-                    _ => return Err(unsupported(props, "type")),
-                }
-            } else {
-                StyleKind::Paragraph
-            };
-            update.create = Some(kind);
-            kind
-        };
-        if props.is_empty() {
-            return Err(Error::new(
-                Code::InvalidArgument,
-                "a DOC style requires properties",
-            ));
-        }
-        let id = props.get(Key::wire("id")).and_then(|v| v.as_text());
-        let mut formatting = Props::new();
-        let mut seen = 0u128;
-        for (key, value) in props.iter() {
-            let name = key.as_str();
-            let Some((i, spec)) = spec::STYLE_PROPS
-                .iter()
-                .enumerate()
-                .find(|(_, s)| s.name.eq_ignore_ascii_case(name))
-            else {
-                return Err(unsupported(props, name));
-            };
-            if !(if adding {
-                spec.access.add
-            } else {
-                spec.access.set
-            }) || !matches!(kind, StyleKind::Paragraph | StyleKind::Character)
-            {
-                return Err(unsupported(props, name));
-            }
-            if seen & (1u128 << i) != 0 {
-                return Err(conflict(name, name));
-            }
-            seen |= 1u128 << i;
-            let text = || {
-                value
-                    .as_text()
-                    .filter(|s| !s.trim().is_empty())
-                    .ok_or_else(|| invalid("DOC styles require a non-empty name", spec.name))
-            };
-            match spec.name {
-                "type" => {},
-                "name" | "id" => {
-                    let new = text()?;
-                    if spec.name == "id" && !new.chars().all(|c| c.is_alphanumeric() || c == '_') {
-                        return Err(unsupported(props, name));
-                    }
-                    if new.contains([',', '\0'])
-                        || new.encode_utf16().count() > 253
-                        || parts::find_style(self, new).is_some_and(|v| v != index)
-                    {
-                        return Err(unsupported(props, name));
-                    }
-                    if spec.name == "name" {
-                        update.name = Some(new);
-                    }
-                },
-                "basedOn" | "next" | "linked" => {
-                    let target = text()?;
-                    let Some(other) = parts::find_style(self, target) else {
-                        if spec.name == "next"
-                            && kind == StyleKind::Paragraph
-                            && (id == Some(target)
-                                || props.get(Key::wire("name")).and_then(|v| v.as_text())
-                                    == Some(target))
-                        {
-                            update.next = Some(index);
-                            continue;
-                        }
-                        return Err(unsupported(props, name));
-                    };
-                    match spec.name {
-                        "basedOn" => update.based_on = Some(other),
-                        "next" => update.next = Some(other),
-                        _ => update.linked = Some(other),
-                    }
-                },
-                _ => {
-                    if kind == StyleKind::Character && i >= spec::STYLE_PARAGRAPH {
-                        return Err(unsupported(props, name));
-                    }
-                    let wire = if spec.name == "leftIndent" {
-                        "indent"
-                    } else {
-                        spec.name
-                    };
-                    formatting.push(Key::wire(wire), value.reborrow());
-                },
-            }
-        }
-        if adding {
-            let name = update
-                .name
-                .or(id)
-                .ok_or_else(|| invalid("a new DOC style needs a name or id", "name"))?;
-            update.name = Some(name);
-            // DOC has no separate id field. Keep a supplied identifier as
-            // a Word alias when it differs from the derived identifier.
-            update.alias =
-                id.filter(|&s| !name.chars().filter(|c| c.is_alphanumeric()).eq(s.chars()));
-        }
-        update
-            .validate_references(sheet, index)
-            .map_err(|key| unsupported(props, key))?;
-        let assignment = Assignment::parse(&formatting, false).map_err(|e| {
-            let Some(key) = e.property() else { return e };
-            if matches!(
-                e.code(),
-                Code::UnsupportedCapability | Code::UnsupportedProperty
-            ) {
-                run::refused(props, key.as_str(), e.message())
-            } else {
-                e
-            }
-        })?;
         let mut edit = self.native_edit(limits)?;
-        let mut values = Vec::new();
-        for format in &assignment.formats {
-            let value = format.style_value()?;
-            if let CharacterValue::Font(face) | CharacterValue::ScriptFont(_, face) = value {
-                edit.register_fonts(&[face])
-                    .map_err(|_| unsupported(props, value.property().wire_name()))?;
-            }
-            if let CharacterValue::Effect(effect, true) = value {
-                use CharacterEffect as E;
-                let opposite = match effect {
-                    E::Strike => Some(E::DoubleStrike),
-                    E::DoubleStrike => Some(E::Strike),
-                    E::Caps => Some(E::SmallCaps),
-                    E::SmallCaps => Some(E::Caps),
-                    _ => None,
-                };
-                if let Some(other) = opposite
-                    && values.contains(&CharacterValue::Effect(other, true))
-                {
-                    return Err(unsupported(props, effect.wire_name()));
-                }
-            }
-            values.push(value);
-        }
-        update.character = &values;
-        update.paragraph = &assignment.layout;
-        edit.write_style(index, &update).map_err(|e| {
-            if let Some((key, _)) = props.iter().next() {
-                run::unsupported(key.as_str(), &e.to_string())
-            } else {
-                Error::from(e)
-            }
-        })?;
+        let mut group = edit.styles()?;
+        let names = Names::new(group.sheet());
+        assign(&mut group, &names, index, props, limits)?;
+        group.finish()?;
         self.publish(edit, props.len(), limits)
+    }
+}
+
+fn assign(
+    group: &mut StyleEdits<'_>,
+    names: &Names,
+    index: u16,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<bool> {
+    limit(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+    limit(LimitKind::Operations, props.len(), limits.max_operations())?;
+    let sheet = group.sheet();
+    let original = sheet.get(index);
+    let adding = original.is_none();
+    let mut update = StyleUpdate::default();
+    let kind = if let Some(s) = original {
+        s.kind
+    } else {
+        let kind = if let Some(value) = props.get(Key::wire("type")) {
+            match marks_write::token(
+                value,
+                crate::value::ValueType::Token(&spec::STYLE_TYPE),
+                "type",
+            )? {
+                "paragraph" => StyleKind::Paragraph,
+                "character" => StyleKind::Character,
+                _ => return Err(unsupported(props, "type")),
+            }
+        } else {
+            StyleKind::Paragraph
+        };
+        update.create = Some(kind);
+        kind
+    };
+    if props.is_empty() {
+        return Err(Error::new(
+            Code::InvalidArgument,
+            "a DOC style requires properties",
+        ));
+    }
+    let id = props.get(Key::wire("id")).and_then(|v| v.as_text());
+    let mut formatting = Props::new();
+    let mut seen = 0u128;
+    for (key, value) in props.iter() {
+        let name = key.as_str();
+        let Some((i, spec)) = spec::STYLE_PROPS
+            .iter()
+            .enumerate()
+            .find(|(_, s)| s.name.eq_ignore_ascii_case(name))
+        else {
+            return Err(unsupported(props, name));
+        };
+        if !(if adding {
+            spec.access.add
+        } else {
+            spec.access.set
+        }) || !matches!(kind, StyleKind::Paragraph | StyleKind::Character)
+        {
+            return Err(unsupported(props, name));
+        }
+        if seen & (1u128 << i) != 0 {
+            return Err(conflict(name, name));
+        }
+        seen |= 1u128 << i;
+        let text = || {
+            value
+                .as_text()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| invalid("DOC styles require a non-empty name", spec.name))
+        };
+        match spec.name {
+            "type" => {},
+            "name" | "id" => {
+                let new = text()?;
+                if spec.name == "id" && !new.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                    return Err(unsupported(props, name));
+                }
+                if original.is_none_or(|s| s.name != new)
+                    && names.lookup(new).is_some_and(|v| v != index)
+                {
+                    return Err(unsupported(props, spec.name));
+                }
+                if spec.name == "name" {
+                    update.name = Some(new);
+                }
+            },
+            "basedOn" | "next" | "linked" => {
+                if spec.name == "linked"
+                    && value
+                        .as_text()
+                        .is_some_and(|t| t.is_empty() || t.eq_ignore_ascii_case("none"))
+                {
+                    update.linked = Some(0);
+                    continue;
+                }
+                let target = text()?;
+                let Some(other) = names.lookup(target) else {
+                    if spec.name == "next"
+                        && kind == StyleKind::Paragraph
+                        && (id == Some(target)
+                            || props.get(Key::wire("name")).and_then(|v| v.as_text())
+                                == Some(target))
+                    {
+                        update.next = Some(index);
+                        continue;
+                    }
+                    return Err(run::unsupported(
+                        name,
+                        "the referenced DOC style does not exist",
+                    ));
+                };
+                if other == 0 && spec.name == "linked" {
+                    return Err(unsupported(props, "linked"));
+                }
+                match spec.name {
+                    "basedOn" => update.based_on = Some(other),
+                    "next" => update.next = Some(other),
+                    _ => update.linked = Some(other),
+                }
+            },
+            _ => {
+                if kind == StyleKind::Character && i >= spec::STYLE_PARAGRAPH {
+                    return Err(unsupported(props, name));
+                }
+                let wire = if spec.name == "font" {
+                    "font.latin"
+                } else if spec.name == "leftIndent" {
+                    "indent"
+                } else {
+                    spec.name
+                };
+                formatting.push(Key::wire(wire), value.reborrow());
+            },
+        }
+    }
+    if adding {
+        let name = update
+            .name
+            .or(id)
+            .ok_or_else(|| invalid("a new DOC style needs a name or id", "name"))?;
+        update.name = Some(name);
+        // DOC has no separate id field. Keep a supplied identifier as
+        // a Word alias when it differs from the derived identifier.
+        update.alias = id.filter(|&s| !name.chars().filter(|c| c.is_alphanumeric()).eq(s.chars()));
+    }
+    fn wire<'a>(props: &Props<'_>, key: &'a str) -> &'a str {
+        match key {
+            "font.latin" if props.get(Key::wire("font")).is_some() => "font",
+            "indent" => "leftIndent",
+            _ => key,
+        }
+    }
+    let assignment = Assignment::parse(&formatting, false).map_err(|e| {
+        let Some(key) = e.property() else { return e };
+        if matches!(
+            e.code(),
+            Code::UnsupportedCapability | Code::UnsupportedProperty
+        ) {
+            run::refused(props, wire(props, key.as_str()), e.message())
+        } else {
+            e.with_property_wire(wire(props, key.as_str()))
+        }
+    })?;
+    let mut values = Vec::new();
+    for format in &assignment.formats {
+        let value = format.style_value()?;
+        if let CharacterValue::Font(face)
+        | CharacterValue::HighAnsiFont(face)
+        | CharacterValue::ScriptFont(_, face) = value
+        {
+            group.register_font(face).map_err(|error| {
+                let e = Error::from(error);
+                if e.code() == Code::DocumentProtected {
+                    e
+                } else {
+                    unsupported(props, wire(props, value.property().wire_name()))
+                }
+            })?;
+        }
+        values.push(value);
+    }
+    update.character = &values;
+    update.paragraph = &assignment.layout;
+    group.stage(index, &update).map_err(|error| {
+        if let Some(key) = group.property() {
+            unsupported(props, wire(props, key))
+        } else {
+            Error::from(error)
+        }
+    })
+}
+
+// The name lookup is separate from ids because a canonical id always
+// wins over a display name or alias. Index each new style as it is added.
+struct Names {
+    ids: HashMap<String, u16>,
+    labels: HashMap<String, u16>,
+}
+
+impl Names {
+    fn new(sheet: &litchi_doc::StyleSheet) -> Self {
+        let mut names = Self {
+            ids: HashMap::new(),
+            labels: HashMap::new(),
+        };
+        let ids = parts::style_ids(Some(sheet));
+        for (style, id) in sheet.styles().iter().zip(ids) {
+            let Some(style) = style else { continue };
+            names.ids.insert(id.into(), style.index);
+            names.labels(style);
+        }
+        names
+    }
+    fn labels(&mut self, s: &litchi_doc::StyleDefinition) {
+        for label in std::iter::once(&s.name).chain(&s.aliases) {
+            self.labels.entry(label.clone()).or_insert(s.index);
+        }
+    }
+    fn lookup(&self, name: &str) -> Option<u16> {
+        self.ids
+            .get(name)
+            .or_else(|| self.labels.get(name))
+            .copied()
+    }
+}
+
+impl Doc {
+    pub(crate) fn style_group(
+        &self,
+        items: &[crate::BatchItem<'_>],
+        limits: &SemanticLimits,
+        report: &mut dyn FnMut(bool, Option<Path<'static>>),
+    ) -> Option<(WriteCommit, usize)> {
+        self.check_source_for_write().ok()?;
+        let mut edit = self.native_edit(limits).ok()?;
+        let mut group = edit.styles().ok()?;
+        let mut names = Names::new(group.sheet());
+        let mut count = 0;
+        for item in items {
+            let Some((target, props)) = item.doc_style_assignment() else {
+                break;
+            };
+            let index = match target {
+                Some(key) => {
+                    let Some(index) = names.lookup(key) else {
+                        break;
+                    };
+                    index
+                },
+                None => group.sheet().header().style_count,
+            };
+            let changed = match assign(&mut group, &names, index, props, limits) {
+                Ok(changed) => changed,
+                Err(_) => {
+                    // A font registration is a separate native operation. If
+                    // the style failed after it, discard this private attempt.
+                    if props.iter().any(|(k, _)| {
+                        k.as_str()
+                            .get(..4)
+                            .is_some_and(|s| s.eq_ignore_ascii_case("font"))
+                    }) {
+                        return None;
+                    }
+                    break;
+                },
+            };
+            let path = if target.is_none() {
+                let style = group.sheet().get(index)?;
+                let mut id = parts::base_id(style);
+                if id.is_empty() || names.ids.contains_key(&id) {
+                    id.push_str(&index.to_string());
+                    while names.ids.contains_key(&id) {
+                        id.push('_');
+                    }
+                }
+                names.ids.insert(id.clone(), index);
+                names.labels(style);
+                Some(Path::from_steps([Step::new("styles"), Step::new(id)]))
+            } else {
+                None
+            };
+            report(changed, path);
+            count += 1;
+            // A rename can change ids disambiguated by slot.
+            if target.is_some() && changed && props.get(Key::wire("name")).is_some() {
+                names = Names::new(group.sheet());
+            }
+        }
+        if count == 0 {
+            return None;
+        }
+        group.finish().ok()?;
+        let commit = self.publish(edit, count, limits).ok()?;
+        self.check_source_for_write().ok()?;
+        Some((commit, count))
     }
 }
 
@@ -261,7 +403,8 @@ impl Format {
 
             Self::Size(v) => V::Size(*v),
             Self::Color(v) => V::Color(*v),
-            Self::Font(v) => V::Font(v),
+            Self::Font(v) | Self::Ascii(v) => V::Font(v),
+            Self::HighAnsi(v) => V::HighAnsiFont(v),
             _ => {
                 return Err(run::unsupported(
                     self.run_only_key().unwrap_or("style"),

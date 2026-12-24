@@ -983,7 +983,7 @@ impl CharacterProperties {
     /// - 1: true
     /// - 0x80: preserve old value
     /// - 0x81: toggle old value
-    pub(super) fn get_toggle_value(operand: u8, old_val: Option<bool>) -> bool {
+    pub(crate) fn get_toggle_value(operand: u8, old_val: Option<bool>) -> bool {
         match operand {
             0 => false,
             1 => true,

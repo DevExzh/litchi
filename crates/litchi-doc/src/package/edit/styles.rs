@@ -2,6 +2,14 @@
 use super::{Edit, Result, body_text::StyleUpdate};
 
 impl Edit<'_> {
+    /// Stage consecutive style changes against one parsed stylesheet.
+    ///
+    /// # Errors
+    /// Returns an error if the document cannot be edited or has no stylesheet.
+    pub fn styles(&mut self) -> Result<crate::body_text::StyleEdits<'_>> {
+        self.inner_mut()?.styles().map_err(Into::into)
+    }
+
     /// Update one paragraph or character style, or append at the current
     /// style count when the update supplies a kind and name.
     ///

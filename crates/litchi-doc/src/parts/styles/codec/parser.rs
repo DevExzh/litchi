@@ -209,7 +209,7 @@ fn drop_foreign_character_sprms(style: &mut StyleDefinition, tolerance: &mut Tol
     tolerance.record(StyleDefect::ForeignSprm, style.index);
 }
 
-fn parse_style(
+pub(in crate::parts::styles) fn parse_style(
     std: &[u8],
     index: u16,
     cb_std: u16,

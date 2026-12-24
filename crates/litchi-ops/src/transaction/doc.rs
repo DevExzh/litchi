@@ -8,7 +8,7 @@ impl Edit {
     pub(crate) fn doc_settings(
         &mut self,
         items: &[BatchItem<'_>],
-        report: &mut dyn FnMut(bool),
+        report: &mut dyn FnMut(bool, Option<crate::path::Path<'static>>),
     ) -> Option<usize> {
         let File::Doc(doc) = &self.current else {
             return None;
@@ -21,6 +21,13 @@ impl Edit {
                 .max_snapshot_bytes()
                 .saturating_sub(self.snapshot_bytes),
         );
+        if items.first()?.doc_style_assignment().is_some() {
+            let (commit, count) = doc.style_group(items, &limits, report)?;
+            let (step, ()) = wrap_doc(doc, commit, ()).ok()?;
+            self.admit_published(step, Vec::new()).ok()?;
+            self.operations += count;
+            return Some(count);
+        }
         let mut group = Settings::new(doc, limits);
         let mut count = 0;
         for item in items {
@@ -35,7 +42,7 @@ impl Edit {
             let Ok(changed) = group.stage(index, props) else {
                 break;
             };
-            report(changed);
+            report(changed, None);
             count += 1;
             if group.reopen {
                 break;
