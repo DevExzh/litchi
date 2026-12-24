@@ -233,6 +233,11 @@ impl<'a> Book<'a> {
         self.images.is_some()
     }
 
+    #[cfg(feature = "ods")]
+    pub(crate) fn object_label(&mut self, alt: String) -> Result<()> {
+        self.write_picture(Some(super::inline::EmbeddedImage::placeholder(alt)))
+    }
+
     pub(crate) fn picture(&mut self, hint: &str, data: &[u8], alt: &str) -> Result<()> {
         let Some(images) = self.images else {
             return self.placeholder("Image");
