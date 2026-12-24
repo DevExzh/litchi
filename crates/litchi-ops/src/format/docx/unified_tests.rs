@@ -1322,6 +1322,7 @@ fn capabilities_match_live_paths_queries_and_views() {
 mod foreign_values;
 mod native_paths;
 mod settings;
+mod story_positions;
 
 #[path = "breadth_tests.rs"]
 mod breadth;

@@ -155,6 +155,12 @@ impl<'f> Children<'f> {
         kinds: KindSet<Kind>,
         inline_controls: bool,
     ) -> Result<Self> {
+        // Paths reach only the paragraphs of a text box, not its tables.
+        let kinds = if parent.kind == Kind::TextBox && kinds.contains(Kind::Paragraph) {
+            KindSet::of(Kind::Paragraph)
+        } else {
+            kinds
+        };
         let source = match &parent.value {
             Value::Document if kinds.contains(Kind::Body) => Source::Root,
             Value::Document if super::parts::Children::wants_root(kinds) => Source::Parts {

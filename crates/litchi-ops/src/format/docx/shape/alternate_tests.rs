@@ -450,3 +450,92 @@ fn copies_that_differ_are_named_in_the_refusal() {
         assert!(cause.contains("copies of the text box differ"), "{cause}");
     }
 }
+
+fn child_paths(file: &crate::File) -> Vec<String> {
+    let node = file.get(BOX_PATH).unwrap();
+    let paths: Vec<_> = node
+        .view()
+        .children()
+        .map(|child| child.unwrap().path().to_string())
+        .collect();
+    assert_eq!(node.view().child_count().unwrap(), Some(paths.len() as u32));
+    for path in &paths {
+        file.get(path.as_str())
+            .unwrap_or_else(|e| panic!("{path}: {e}"));
+    }
+    paths
+}
+
+#[test]
+fn a_grouped_drawing_lists_the_paragraphs_of_every_shape() {
+    let shape = |text: &str| {
+        format!(
+            "<wps:wsp><wps:txbx><w:txbxContent>{text}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp>"
+        )
+    };
+    let p = |text: &str| format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>");
+    let (start, end) = (
+        DRAWING.find("<wps:wsp").unwrap(),
+        DRAWING.rfind("</wps:wsp>").unwrap(),
+    );
+    let body = format!(
+        "<w:p>{}<g:wgp xmlns:g=\"http://schemas.microsoft.com/office/word/2010/wordprocessingGroup\" \
+         xmlns:wps=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\">{}{}</g:wgp>{}</w:p>",
+        &DRAWING[..start],
+        shape(&(p("g1") + &p("g2"))),
+        shape(&p("g3")),
+        &DRAWING[end + "</wps:wsp>".len()..],
+    );
+    let file = open(&body, false);
+    assert_eq!(child_paths(&file).len(), 3);
+    for (index, text) in ["g1", "g2", "g3"].iter().enumerate() {
+        let path = format!("{BOX_PATH}/p[{}]", index + 1);
+        let node = file.get(path.as_str()).unwrap();
+        assert_eq!(node.view().text().unwrap().as_deref(), Some(*text));
+        assert!(
+            file.set(path.as_str(), props! {Key::wire("bold")=>true})
+                .is_err()
+        );
+        assert!(file.remove(path.as_str()).is_err());
+    }
+}
+
+#[test]
+fn a_text_box_lists_only_children_that_paths_reach() {
+    let table = "<w:tbl><w:tblPr/><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>";
+    let control = "<w:sdt><w:sdtContent><w:p/></w:sdtContent></w:sdt>";
+    let body = alternate_box().replace(
+        "<w:txbxContent>",
+        &format!("<w:txbxContent>{table}{control}"),
+    );
+    assert_eq!(
+        child_paths(&open(&body, false)),
+        [format!("{BOX_PATH}/p[1]")]
+    );
+}
+
+#[test]
+fn edits_beside_an_equation_change_the_named_paragraph() {
+    let equation = r#"<w:p><m:oMathPara xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:oMath><m:r><m:t>q</m:t></m:r></m:oMath></m:oMathPara></w:p>"#;
+    let body = alternate_box().replace("<w:txbxContent>", &format!("<w:txbxContent>{equation}"));
+    let file = open(&body, false);
+    let path = format!("{BOX_PATH}/p[1]");
+    assert_eq!(child_paths(&file), [path.as_str()]);
+
+    let set = put(&file, &path, "align", "center");
+    assert_eq!(super::values(&set, &path)["align"], "center");
+    let commit = file
+        .add(
+            BOX_PATH,
+            crate::NewNode::wire("paragraph").prop(Key::wire("text"), "Second"),
+        )
+        .unwrap();
+    let added = commit.path.to_string();
+    assert_eq!(added, format!("{BOX_PATH}/p[2]"));
+    let node = commit.file.get(added.as_str()).unwrap();
+    assert_eq!(node.view().text().unwrap().as_deref(), Some("Second"));
+
+    let xml = doc_xml(&commit.file.remove(&path).unwrap());
+    assert!(!xml.contains(">Old<"));
+    assert_eq!(xml.matches("<m:t>q<").count(), 2);
+}

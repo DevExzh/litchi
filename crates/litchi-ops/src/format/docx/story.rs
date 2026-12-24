@@ -52,6 +52,20 @@ pub(super) fn story_key(node: &Node<'_>) -> Result<StoryKey> {
     Ok(super::parts::story_of(node.docx, step.kind, step.ordinal as usize)?.0)
 }
 
+/// The path position of a block just added to `parent`, a story as it was
+/// before. `direct` counts elements: a paragraph that holds a display equation
+/// counts there, but is no `p` of a path.
+pub(super) fn added_position(parent: &Node<'_>, kind: Kind, direct: Position) -> Result<Position> {
+    let count = super::nav::container_of(parent)?.map_or(0, |blocks| {
+        blocks
+            .iter()
+            .filter(|block| Kind::of_block(block.kind()) == Some(kind))
+            .take_while(|block| block.direct_position().is_none_or(|at| at < direct))
+            .count()
+    });
+    Ok(Position::new(count))
+}
+
 impl Docx {
     fn story_edit(&self, editor: DocxEditor) -> Result<WorkEdit> {
         self.owner().check_source()?;
@@ -145,6 +159,7 @@ impl Docx {
             Ok(raw)
         })?;
         let commit = edit.commit(self)?;
+        let position = added_position(parent, kind, position)?;
         Ok((commit, path_with(parent, Some((kind, position)))))
     }
 

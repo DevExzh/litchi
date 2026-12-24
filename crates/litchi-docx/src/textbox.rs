@@ -245,7 +245,7 @@ struct ShapeBuilder {
     in_run_properties: bool,
     in_text: bool,
     in_content: bool,
-    story: Option<Span>,
+    stories: Vec<Span>,
 }
 
 impl ShapeBuilder {
@@ -327,37 +327,41 @@ pub(crate) fn load_with_stories(
     }
     Ok(parse_text_boxes(xml)?
         .into_iter()
-        .map(|(text_box, span)| {
-            let xml = std::sync::Arc::clone(xml);
-            (text_box, span.map(|span| Story { xml, span }))
+        .map(|(text_box, spans)| {
+            let story = (!spans.is_empty()).then(|| Story {
+                xml: std::sync::Arc::clone(xml),
+                spans,
+            });
+            (text_box, story)
         })
         .collect())
 }
 
 /// The story of a text box: its place in the main document, indexed when
-/// [`Self::blocks`] asks for it. `WordArt` may have no story.
+/// [`Self::blocks`] asks for it. `WordArt` may have no story; a grouped
+/// drawing holds the stories of all its shapes.
 #[derive(Clone, Debug)]
 pub struct Story {
     xml: std::sync::Arc<Vec<u8>>,
-    span: Span,
+    spans: Vec<Span>,
 }
 
 impl Story {
-    /// The paragraphs and tables of the story.
+    /// The paragraphs and tables of the story, for a grouped drawing those
+    /// of each shape in document order.
     ///
     /// # Errors
     /// Returns an error for malformed markup.
     pub fn blocks(&self) -> Result<crate::Blocks> {
-        crate::Blocks::index(
-            std::sync::Arc::clone(&self.xml),
-            self.span.start,
-            self.span.length,
-            &self.span.scope,
+        crate::Blocks::index_all(
+            &self.xml,
+            self.spans
+                .iter()
+                .map(|span| (span.start, span.length, &span.scope)),
             crate::document::ContainerRoot::Element {
                 names: &[b"txbxContent"],
                 properties: None,
             },
-            crate::parts::memo::RawPositions::Unproven,
         )
     }
 }
@@ -370,7 +374,7 @@ struct Span {
     scope: crate::namespace::NamespaceBindings,
 }
 
-fn parse_text_boxes(xml: &[u8]) -> Result<Vec<(TextBox, Option<Span>)>> {
+fn parse_text_boxes(xml: &[u8]) -> Result<Vec<(TextBox, Vec<Span>)>> {
     let mut reader = NsReader::from_reader(xml);
     reader.config_mut().trim_text(false);
     let mut stack: Vec<ShapeBuilder> = Vec::new();
@@ -402,7 +406,7 @@ fn parse_text_boxes(xml: &[u8]) -> Result<Vec<(TextBox, Option<Span>)>> {
                     && is_wordprocessing_namespace(&namespace)
                     && let Some(builder) = stack.last_mut()
                 {
-                    builder.story = Some(Span {
+                    builder.stories.push(Span {
                         start: offset(origin.offset(at))?,
                         length: 0,
                         scope: scopes.capture(resolver)?,
@@ -479,7 +483,7 @@ fn parse_text_boxes(xml: &[u8]) -> Result<Vec<(TextBox, Option<Span>)>> {
                         b"txbxContent" => {
                             if let Some(builder) = stack.last_mut() {
                                 builder.in_content = false;
-                                if let Some(story) = &mut builder.story {
+                                if let Some(story) = builder.stories.last_mut() {
                                     let end = offset(origin.offset(reader.buffer_position()))?;
                                     story.length = end - story.start;
                                 }
@@ -487,12 +491,12 @@ fn parse_text_boxes(xml: &[u8]) -> Result<Vec<(TextBox, Option<Span>)>> {
                         },
                         b"drawing" | b"pict" => {
                             if let Some(mut builder) = stack.pop() {
-                                let story = builder.story.take();
+                                let stories = std::mem::take(&mut builder.stories);
                                 if let Some(text_box) = builder.finish() {
                                     if text_boxes.len() >= MAX_TEXT_BOXES {
                                         return Err(limit("text box count"));
                                     }
-                                    text_boxes.push((text_box, story));
+                                    text_boxes.push((text_box, stories));
                                 }
                             }
                         },

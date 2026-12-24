@@ -1,5 +1,5 @@
 //! The paragraph paths of a text box are local to its Word story.
-use super::super::{shape::text_box, structure::new_paragraph};
+use super::super::{shape::text_box, story::added_position, structure::new_paragraph};
 use super::{
     Code, Commit, Docx, DocxEditor, Error, Kind, Node, Position, Props, Result, TargetKind,
     WorkEdit, admit_assignments, apply_story,
@@ -41,6 +41,7 @@ impl Docx {
             Ok(())
         })?;
         let position = position.ok_or_else(|| refusal("the text box has no story"))?;
+        let position = added_position(parent, Kind::Paragraph, position)?;
         Ok((
             edit.commit(self)?,
             path_with(parent, Some((Kind::Paragraph, position))),
@@ -81,13 +82,27 @@ impl Docx {
             return Err(refusal("a text box requires the owning package"));
         };
         for group in nodes.chunk_by(|a, b| a.address.steps()[1] == b.address.steps()[1]) {
-            let id = drawing(self, group[0].address.steps()[1].ordinal)?;
+            let index = group[0].address.steps()[1].ordinal;
+            let id = drawing(self, index)?;
+            let blocks = text_box(self, index as usize)?
+                .blocks()?
+                .ok_or_else(|| refusal("the text box has no story"))?;
+            // A display equation is a paragraph of the file, but no `p` of a path.
+            let positions = group
+                .iter()
+                .map(|node| {
+                    let ordinal = Position::new(node.address.steps()[2].ordinal as usize);
+                    blocks
+                        .nth(litchi_docx::BlockKind::Paragraph, ordinal)
+                        .and_then(|block| block.direct_position())
+                        .ok_or_else(|| refusal("the text box paragraph is inside a wrapper"))
+                })
+                .collect::<Result<Vec<_>>>()?;
             let mut failure = None;
             let mut copies = 0;
             let result = owner.edit_text_box(id, &mut |tree| {
                 copies += 1;
-                for node in group.iter().rev() {
-                    let pos = Position::new(node.address.steps()[2].ordinal as usize);
+                for &pos in positions.iter().rev() {
                     let path = ElementPath::new([ElementStep::Paragraph(pos)]);
                     if let Some(items) = &assignments {
                         for a in items.iter() {
