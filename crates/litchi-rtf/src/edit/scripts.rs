@@ -24,6 +24,7 @@ pub(super) static FIELDS: [P; 11] = [
 pub(super) struct Scripts {
     values: [u16; FIELDS.len()],
     present: u16,
+    pub(super) themes: u8,
     pub(super) active: Option<T>,
     pub(super) grid: Option<crate::CharacterGrid>,
     rtl: bool,
@@ -34,6 +35,7 @@ impl Scripts {
     pub(super) const EMPTY: Self = Self {
         values: [0; FIELDS.len()],
         present: 0,
+        themes: 0,
         active: None,
         grid: None,
         rtl: false,
@@ -99,7 +101,11 @@ impl Scripts {
                 continue;
             };
             let current = Self::capture(&style.formatting);
-            if current.get(i) == Some(n)
+            if (current.get(i) == Some(n)
+                || matches!(i, 6 | 7)
+                    && style.formatting.no_proof
+                    && current.get(i) == Some(LanguageId::UNDEFINED.value())
+                    && current.get(i + 3) == Some(n))
                 && !(matches!(i, 6 | 7) && current.get(i + 3).is_some_and(|v| v != n))
             {
                 self.present &= !(1 << i);
@@ -206,7 +212,7 @@ impl Scripts {
     pub(super) fn restyle(&mut self, before: Self, current: Self) {
         for i in 0..FIELDS.len() {
             if let Some(n) = current.get(i)
-                && Some(n) != before.get(i)
+                && Some(n) != before.get(i).or_else(|| (i == 5).then_some(0))
                 && self.get(i).is_some()
             {
                 self.set(i, n);
@@ -255,20 +261,45 @@ impl RunFormatPatch {
             || self.associated_italic().is_some()
     }
 
+    // Different selected runs may already use variants of the requested
+    // role. Keep the original charset of each matching run.
+    pub(super) fn for_run(mut self, source: &Package, f: &Formatting) -> Self {
+        if self.scripts.themes != 0 {
+            let fonts = source.model().font_table();
+            for (i, slot) in f.script_fonts.iter().enumerate() {
+                if self.scripts.themes & (1 << i) != 0
+                    && let Some(old) = slot
+                    && let Some(theme) = self.scripts.get(i).and_then(|id| fonts.get(id)?.theme)
+                    && fonts.get(old.get() - 1).and_then(|font| font.theme) == Some(theme)
+                {
+                    self.scripts.set(i, old.get() - 1);
+                }
+            }
+        }
+        self.resolved(f)
+    }
+
     pub(super) fn resolve_scripts(&mut self, f: &Formatting) {
+        self.scripts.themes = 0;
         if !self.scripts.is_empty() || self.associated() {
             self.scripts.active = f.character_type;
-            if let Some(n) = self.scripts.get(6)
-                && self.scripts.get(9).is_none()
-                && f.language_no_proof.is_some()
-            {
-                self.scripts.set(9, n);
-            }
-            if let Some(n) = self.scripts.get(7)
-                && self.scripts.get(10).is_none()
-                && f.east_asian_language_no_proof.is_some()
-            {
-                self.scripts.set(10, n);
+            // Word uses 1024 in the main slot while proofing is disabled.
+            // Keep the sentinel and change the retained language instead.
+            for (i, language, copy) in [
+                (6, f.language, f.language_no_proof),
+                (7, f.east_asian_language, f.east_asian_language_no_proof),
+            ] {
+                if let Some(n) = self.scripts.get(i)
+                    && self.scripts.get(i + 3).is_none()
+                    && copy.is_some()
+                {
+                    self.scripts.set(i + 3, n);
+                    if self.no_proof().unwrap_or(f.no_proof)
+                        && language == Some(LanguageId::UNDEFINED)
+                    {
+                        self.scripts.set(i, LanguageId::UNDEFINED.value());
+                    }
+                }
             }
             self.scripts.rtl = self
                 .rtl()
@@ -468,11 +499,20 @@ impl crate::text::Format<'_> {
     #[must_use]
     pub fn script_value(self, key: P) -> Option<u16> {
         let f = self.raw();
+        let language = |main, copy: Option<LanguageId>| {
+            if f.no_proof && main == Some(LanguageId::UNDEFINED) {
+                copy.or(main)
+            } else {
+                main
+            }
+        };
         Some(match key {
             P::ComplexSize => f.associated.font_size?.get(),
             P::Kerning if f.kerning != 0 || f.kerning_disabled => self.kerning_half_points(),
-            P::Language => f.language?.value(),
-            P::EastAsianLanguage => f.east_asian_language?.value(),
+            P::Language => language(f.language, f.language_no_proof)?.value(),
+            P::EastAsianLanguage => {
+                language(f.east_asian_language, f.east_asian_language_no_proof)?.value()
+            },
             P::ComplexLanguage => f.associated.language?.value(),
             P::ComplexBold => f.associated.bold?.into(),
             P::ComplexItalic => f.associated.italic?.into(),

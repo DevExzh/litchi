@@ -3586,7 +3586,9 @@ impl Edit {
                             paragraph,
                             run: requested_run,
                             before,
-                            after: update.patch.resolved(selected_run.format().raw()),
+                            after: update
+                                .patch
+                                .for_run(&self.source, selected_run.format().raw()),
                             text_before: None,
                             text_after: None,
                         });
@@ -3719,7 +3721,9 @@ impl Edit {
                         );
                         let mut target_format = *selected_run.format().raw();
                         if let Some(patch) = replacement.format {
-                            patch.resolved(&target_format).apply_to(&mut target_format);
+                            patch
+                                .for_run(&self.source, &target_format)
+                                .apply_to(&mut target_format);
                         }
                         let after_format =
                             RunFormatPatch::all_from_format(&target_format, replacement.format);

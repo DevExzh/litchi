@@ -133,7 +133,7 @@ impl RunTables {
     /// Select an existing theme font without changing its fallback name or charset.
     ///
     /// # Errors
-    /// Refuses a missing or ambiguous theme role.
+    /// Refuses a missing or ambiguous base font for a theme role.
     pub fn theme_font(
         &mut self,
         mut patch: RunFormatPatch,
@@ -142,18 +142,37 @@ impl RunTables {
     ) -> Result<RunFormatPatch, Error> {
         let roles = self.themes.get_or_insert_with(|| {
             let mut roles = [None; 8];
-            let mut seen = 0u16;
-            let fonts = self.source.model().font_table();
+            // Word repeats each role for different code pages. Prefer
+            // the ANSI base entry, then the document's default charset.
+            let mut ranks = [0; 8];
+            let model = self.source.model();
+            let fonts = model.font_table();
+            let default = model
+                .default_formatting()
+                .fonts
+                .primary
+                .and_then(|id| fonts.get(id)?.charset);
             for (i, font) in fonts.fonts().iter().enumerate() {
-                if let Some(theme) = font.theme
-                    && let Ok(id) = u16::try_from(i)
-                    && fonts.is_defined(id)
+                let (Some(theme), Ok(id)) = (font.theme, u16::try_from(i)) else {
+                    continue;
+                };
+                if !fonts.is_defined(id) {
+                    continue;
+                }
+                use crate::FontCharset::{Ansi, Default};
+                let rank = match font.charset {
+                    None | Some(Ansi) => 3,
+                    Some(Default) => 2,
+                    charset if charset == default => 2,
+                    _ => 1,
+                };
+                if let Some((best, role)) = ranks
+                    .get_mut(theme as usize)
+                    .zip(roles.get_mut(theme as usize))
+                    && rank >= *best
                 {
-                    let bit = 1 << theme as usize;
-                    if let Some(role) = roles.get_mut(theme as usize) {
-                        *role = if seen & bit == 0 { slot(id) } else { None };
-                    }
-                    seen |= bit;
+                    *role = if rank > *best { slot(id) } else { None };
+                    *best = rank;
                 }
             }
             roles
@@ -163,11 +182,12 @@ impl RunTables {
             .copied()
             .flatten()
             .ok_or(Error::unsupported_source(
-                "expected a unique matching theme font in the RTF font table",
+                "expected an unambiguous base theme font in the RTF font table",
             ))?;
         let i = super::scripts::key_index(key)
             .filter(|i| *i < 4)
             .ok_or(Error::unsupported_source("expected an RTF script font"))?;
+        patch.scripts.themes |= 1 << i;
         patch.scripts.set(i, id.get() - 1);
         Ok(patch)
     }
