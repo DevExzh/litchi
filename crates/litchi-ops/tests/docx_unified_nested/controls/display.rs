@@ -240,3 +240,117 @@ fn nested_controls_honor_ancestor_binding_and_content_models() {
         ("lock", "sdtLocked"),
     );
 }
+
+#[test]
+fn word_control_values_are_noops_even_when_editing_the_wrapper_is_unsafe() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data");
+    for (fixture, path) in [
+        ("microsoft-office/word/word-math-navigation.docx", BLOCK),
+        (
+            "libreoffice-core/sw/qa/extras/ooxmlexport/data/multi-page-toc.docx",
+            BLOCK,
+        ),
+        (
+            "libreoffice-core/sw/qa/extras/ooxmlexport/data/testTOCFlag_u.docx",
+            BLOCK,
+        ),
+        (
+            "libreoffice-core/sw/qa/extras/ooxmlexport/data/custom-styles-TOC-comma.docx",
+            BLOCK,
+        ),
+        (
+            "libreoffice-core/sw/qa/extras/ooxmlexport/data/tdf157011_ins_del_empty_cols.docx",
+            "/body/tbl[1]/tr[1]/tc[1]/sdt[1]/p[1]/sdt[1]",
+        ),
+    ] {
+        let file = open(false, std::fs::read(root.join(fixture)).unwrap());
+        unchanged(&file, path, "text", &text(&file, path));
+    }
+}
+
+#[test]
+fn dump_warns_once_for_controls_in_hyperlinks_but_ignores_plain_letters() {
+    let paragraph = |body: &str| {
+        open(
+            false,
+            package(&format!(
+                r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>{body}</w:p><w:sectPr/></w:body></w:document>"#
+            )),
+        )
+    };
+    let count = |file: File| {
+        file.dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .filter(|w| w.message().contains("inline content controls"))
+            .count()
+    };
+    assert_eq!(
+        count(paragraph(
+            "<w:r><w:t>the word sdt and w:sdt here</w:t></w:r>"
+        )),
+        0
+    );
+    let link = r#"<w:hyperlink w:anchor="x"><w:sdt><w:sdtPr/><w:sdtContent><w:r><w:t>link</w:t></w:r></w:sdtContent></w:sdt></w:hyperlink>"#;
+    assert_eq!(count(paragraph(&link.repeat(2))), 1);
+}
+
+#[test]
+fn batch_adds_reserve_word_story_ids_after_an_unrelated_edit() {
+    use std::io::{Cursor, Read as _, Write as _};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data");
+    let input = std::fs::File::open(root.join("poi/test-data/document/Bug54849.docx")).unwrap();
+    let mut original = zip::ZipArchive::new(input).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    // Put the four existing story controls in the allocator's first slots.
+    let stories = [
+        "word/header1.xml",
+        "word/footer1.xml",
+        "word/footnotes.xml",
+        "word/endnotes.xml",
+    ];
+    for i in 0..original.len() {
+        let mut member = original.by_index(i).unwrap();
+        let name = member.name().unwrap().to_owned();
+        out.start_file(&name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        if let Some(n) = stories.iter().position(|&s| s == name) {
+            let mut xml = String::new();
+            member.read_to_string(&mut xml).unwrap();
+            let start = xml.find(r#"<w:id w:val=""#).unwrap() + r#"<w:id w:val=""#.len();
+            let end = start + xml[start..].find('"').unwrap();
+            xml.replace_range(start..end, &(n + 1).to_string());
+            out.write_all(xml.as_bytes()).unwrap();
+        } else {
+            std::io::copy(&mut member, &mut out).unwrap();
+        }
+    }
+    let input = out.finish().unwrap().into_inner();
+    for eager in [false, true] {
+        let file = open(eager, input.clone());
+        let items = litchi_ops::batch::from_bytes(
+            br#"[
+          {"command":"set","path":"/body/sdt[1]","props":{"alias":"Name"}},
+          {"command":"add","parent":"/body","type":"sdt"},
+          {"command":"add","parent":"/body","type":"sdt"}
+        ]"#,
+            &Default::default(),
+        )
+        .unwrap();
+        let edit = file.batch(items, BatchMode::Atomic).unwrap();
+        let xml = document_xml(edit.file());
+        for id in [5, 6] {
+            assert!(xml.contains(&format!(r#"<w:id w:val="{id}"/>"#)));
+        }
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+    }
+}
