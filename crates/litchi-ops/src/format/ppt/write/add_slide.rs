@@ -37,7 +37,9 @@ impl Slide {
                     match (setter, value) {
                         (SlideSetter::DuplicateFrom, Some(Scalar::Int(n))) => {
                             if props.len() != 1 {
-                                return Err(invalid_geometry("use duplicateFrom alone"));
+                                return Err(invalid_geometry(
+                                    "use duplicateFrom alone, without a slide name, layout or text",
+                                ));
                             }
                             slide.duplicate = Some(Position::new((n - 1) as usize));
                         },
