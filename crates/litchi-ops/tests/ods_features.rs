@@ -960,3 +960,6 @@ mod structure;
 
 #[path = "ods_features/sheet_views.rs"]
 mod sheet_views;
+
+#[path = "ods_features/sheet_references.rs"]
+mod sheet_references;
