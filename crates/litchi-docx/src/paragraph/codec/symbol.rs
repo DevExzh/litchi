@@ -7,9 +7,11 @@ use quick_xml::events::{BytesStart, Event};
 /// The code of a `w:sym` in its symbol font, private-use characters
 /// included. `word` decides by the prefix of an attribute whether it belongs
 /// to the Word namespace.
+// Symbols are rare, and many readers call this: keep one copy of the code.
+#[inline(never)]
 pub(super) fn symbol(
     element: &BytesStart<'_>,
-    word: impl Fn(Option<&[u8]>) -> bool,
+    word: &dyn Fn(Option<&[u8]>) -> bool,
 ) -> Option<char> {
     let attr = element.checked_attributes().flatten().find(|a| {
         let (prefix, local) = split_qualified_name(a.key.into_inner());
@@ -22,9 +24,10 @@ pub(super) fn symbol(
 
 /// [`symbol`] for an element known to be a `w:sym`, whose attributes use the
 /// prefix of the element.
+#[inline(never)]
 pub(crate) fn run_symbol(element: &BytesStart<'_>) -> Option<char> {
     let (prefix, _) = split_qualified_name(element.name().into_inner());
-    symbol(element, |p| p == prefix)
+    symbol(element, &|p| p == prefix)
 }
 
 /// Whether a Word element holds the old text of a tracked change.
@@ -39,6 +42,7 @@ pub(crate) struct Removed(usize);
 
 impl Removed {
     /// Follow one event of the scan.
+    #[inline(never)]
     pub(crate) fn observe(&mut self, event: &Event<'_>) {
         match event {
             Event::Start(e) if is_removed(e.local_name().as_ref()) => self.0 += 1,

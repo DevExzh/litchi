@@ -275,7 +275,7 @@ where
                 } else if tabs_depth.is_none()
                     && let Some(character) = character.or_else(|| {
                         let shown = is_symbol.then_some(element)?;
-                        symbol(shown, |attr| {
+                        symbol(shown, &|attr| {
                             let namespace = tracker.resolve_prefix_bytes(attr);
                             is_fragment_word_local_name(
                                 &namespace,
@@ -1592,7 +1592,7 @@ fn oracle_symbol(
     if !is_fragment_word_name(namespace, element.name(), b"sym", fragment_prefix) {
         return None;
     }
-    symbol(element, |prefix| {
+    symbol(element, &|prefix| {
         let mut name = prefix.map_or_else(Vec::new, |prefix| [prefix, b":"].concat());
         name.extend_from_slice(b"char");
         let name = QName(&name);
