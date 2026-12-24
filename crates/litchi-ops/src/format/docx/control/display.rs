@@ -58,7 +58,6 @@ fn attribute(reader: &NsReader<&[u8]>, e: &BytesStart<'_>, key: &[u8]) -> Option
 struct Mark {
     range: Range<usize>,
     glyph: char,
-    font: Option<String>,
     start: usize,
     // A symbol element carries the code and font directly. Keep everything
     // except those two attribute values intact.
@@ -216,7 +215,6 @@ impl Display {
                                         d.mark(Mark {
                                             range: begin..end,
                                             glyph: c,
-                                            font: attribute(&reader, &e, b"font"),
                                             start: begin,
                                             attributes: code.zip(face),
                                         });
@@ -259,7 +257,6 @@ impl Display {
                         d.mark(Mark {
                             range: begin..begin + len,
                             glyph: c,
-                            font: None,
                             start,
                             attributes: None,
                         });
@@ -348,7 +345,6 @@ pub(super) fn repaint(
     let Some(Mark {
         range: r,
         glyph: old,
-        font,
         start,
         attributes,
     }) = display.mark.filter(|_| !display.ambiguous)
@@ -365,63 +361,60 @@ pub(super) fn repaint(
         return Ok(None);
     }
     let symbolic = state.is_some_and(State::symbol_font);
-    let code = if symbolic && glyph as u32 <= 255 {
-        0xf000 + glyph as u32
-    } else {
-        glyph as u32
-    };
+    let code = glyph as u32
+        + if symbolic && glyph <= '\u{ff}' {
+            0xf000
+        } else {
+            0
+        };
     let face = state.and_then(|s| s.font.as_deref());
-    if start == r.start && face.is_some() && !symbolic {
-        // Back to an ordinary font: text readers see the box again.
-        let uri = markup::word_uri(xml, scope)?;
-        let token = quick_xml::escape::escape(glyph.to_string());
-        let mut out = xml.to_vec();
-        out.splice(
-            r,
-            format!(r#"<w:t xmlns:w="{uri}">{token}</w:t>"#).into_bytes(),
-        );
-        return Ok(Some(out));
-    }
-    if start == r.start {
+    let sym = start == r.start;
+    let mut out = xml.to_vec();
+    if sym && (symbolic || face.is_none()) {
         let (code_range, font_range) = attributes
             .ok_or_else(|| unsupported("the symbol needs a character code and a font"))?;
-        let mut edits = vec![(code_range, format!("{code:04X}").into_bytes())];
-        if let Some(face) = face
-            && font.as_deref() != Some(face)
-        {
-            edits.push((
-                font_range,
-                quick_xml::escape::escape(face).as_bytes().to_vec(),
-            ));
+        let mut edits = [
+            Some((code_range, format!("{code:04X}"))),
+            face.map(|face| (font_range, quick_xml::escape::escape(face).into_owned())),
+        ];
+        // The later attribute first, so that the earlier range stays valid.
+        edits.sort_unstable_by_key(|e| std::cmp::Reverse(e.as_ref().map(|(r, _)| r.start)));
+        for (range, value) in edits.into_iter().flatten() {
+            out.splice(range, value.bytes());
         }
-        return Ok(Some(std::sync::Arc::unwrap_or_clone(
-            super::super::review::splice(xml, edits, usize::MAX)?,
-        )));
-    }
-    let mut out = xml.to_vec();
-    let Some(face) = face.filter(|_| symbolic) else {
-        out.splice(r, quick_xml::escape::escape(glyph.to_string()).bytes());
         return Ok(Some(out));
-    };
+    }
+    let token = quick_xml::escape::escape(glyph.to_string());
+    if !sym && !symbolic {
+        out.splice(r, token.bytes());
+        return Ok(Some(out));
+    }
     let uri = markup::word_uri(xml, scope)?;
-    let s = format!(
-        r#"<w:sym xmlns:w="{uri}" w:font="{}" w:char="{code:04X}"/>"#,
-        quick_xml::escape::escape(face)
-    );
-    let rest = &xml[r.end..];
-    if rest.starts_with(b"</") {
-        // The symbol was the whole text element.
-        let end = memchr::memchr(b'>', rest).map_or(r.end, |n| r.end + n + 1);
-        out.splice(start..end, s.bytes());
-        return Ok(Some(out));
-    }
-    // The label now begins at the start of its text element.
-    if rest.starts_with(b" ") && !xml[start..r.start].windows(9).any(|b| b == b"xml:space") {
-        let pos = r.start - 1;
-        out.splice(pos..r.end, r#" xml:space="preserve">"#.bytes());
+    let element = if sym {
+        // Back to an ordinary font: text readers see the box again.
+        format!(r#"<w:t xmlns:w="{uri}">{token}</w:t>"#)
     } else {
-        out.drain(r);
-    }
-    out.splice(start..start, s.bytes());
+        format!(
+            r#"<w:sym xmlns:w="{uri}" w:font="{}" w:char="{code:04X}"/>"#,
+            quick_xml::escape::escape(face.unwrap_or_default())
+        )
+    };
+    let rest = &xml[r.end..];
+    let end = if sym {
+        r.end
+    } else if rest.starts_with(b"</") {
+        // The symbol was the whole text element.
+        memchr::memchr(b'>', rest).map_or(r.end, |n| r.end + n + 1)
+    } else {
+        // The label now begins at the start of its text element.
+        if rest.starts_with(b" ") && !xml[start..r.start].windows(9).any(|b| b == b"xml:space") {
+            let pos = r.start - 1;
+            out.splice(pos..r.end, r#" xml:space="preserve">"#.bytes());
+        } else {
+            out.drain(r);
+        }
+        start
+    };
+    out.splice(start..end, element.bytes());
     Ok(Some(out))
 }
