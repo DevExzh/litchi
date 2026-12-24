@@ -3,6 +3,7 @@
 
 use super::{Code, ElementKind, Error, FileFormat, Out, Props};
 use crate::{Key, format::rtf::Node, transaction::SemanticLimits};
+use litchi_rtf::{TableCellBorders, TableRowBorders, TableRowHeight};
 
 #[derive(Default)]
 pub(super) struct Tables {
@@ -21,6 +22,27 @@ pub(super) fn table(out: &mut Out, node: &Node<'_>, parent: &str) {
             )
             .with_format(FileFormat::Rtf),
         );
+    }
+}
+
+/// Half the space between cells that `add table` writes, in twips.
+const ADDED_HALF_GAP: u16 = 108;
+
+/// The cell borders `add table` writes for a table with these row borders.
+fn added_borders(
+    row: &TableRowBorders,
+    r: usize,
+    last_row: usize,
+    c: usize,
+    last_col: usize,
+) -> TableCellBorders {
+    let side = |outer: bool, edge, inner| if outer { edge } else { inner };
+    TableCellBorders {
+        top: side(r == 0, row.top, row.horizontal),
+        bottom: side(r == last_row, row.bottom, row.horizontal),
+        left: side(c == 0, row.left, row.vertical),
+        right: side(c == last_col, row.right, row.vertical),
+        ..Default::default()
     }
 }
 
@@ -86,13 +108,21 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
         }
     }
     let mut size = cells * 512;
+    let last_row = table.row_count() - 1;
     for (r, row) in table.rows().iter().enumerate() {
+        let geometry = row.geometry();
         exact &= row.cell_count() == cols
             && row.borders() == borders
             && row.table_style().is_none()
             && *row.padding() == Default::default()
             && *row.spacing() == Default::default()
             && row.direction().is_none()
+            && geometry.height() == TableRowHeight::Automatic
+            && geometry.left_edge_twips().unwrap_or(0) == 0
+            && geometry.indent().is_none_or(|i| i.value() == 0)
+            && geometry.half_gap_twips() == Some(ADDED_HALF_GAP)
+            && row.positioning().is_empty()
+            && row.shading() == Default::default()
             && *row.layout() == Default::default();
         if r != 0 {
             data.push(';');
@@ -110,6 +140,7 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
                 && *c.padding() == Default::default()
                 && *c.spacing() == Default::default()
                 && c.shading() == Default::default()
+                && *c.borders() == added_borders(borders, r, last_row, i, cols - 1)
                 && first
                     .cells()
                     .get(i)

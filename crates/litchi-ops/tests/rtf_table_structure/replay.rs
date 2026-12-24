@@ -94,7 +94,7 @@ fn rich_cells_warn_once() {
         r"{\pict\pngblip\picw10\pich10 89504e470d0a1a0a}",
         r"a{\footnote\pard f}",
     ] {
-        let row = format!(r"\trowd\cellx2000\pard\intbl {content}\cell\row ");
+        let row = format!(r"\trowd\trgaph108\cellx2000\pard\intbl {content}\cell\row ");
         let input = format!(r"{{\rtf1\ansi {row}\pard\par {row}}}");
         let source = open_bytes(input.as_bytes().to_vec()).unwrap();
         let dump = source.dump().unwrap();
@@ -111,9 +111,102 @@ fn rich_cells_warn_once() {
 
 #[test]
 fn contiguous_rows_from_different_stories_do_not_become_a_body_table() {
-    let input=br"{\rtf1\ansi\trowd\cellx1440\pard\intbl body\cell\row {\header\trowd\cellx1440\pard\intbl header\cell\row\pard\par}}";
+    let input=br"{\rtf1\ansi\trowd\trgaph108\cellx1440\pard\intbl body\cell\row {\header\trowd\trgaph108\cellx1440\pard\intbl header\cell\row\pard\par}}";
     let file = open_bytes(input.to_vec()).unwrap();
     let dump = file.dump().unwrap();
     assert!(!dump.warnings().is_empty());
     assert!(cells(&replay(input)).len() <= 1);
+}
+
+fn table_warnings(file: &File) -> usize {
+    file.dump()
+        .unwrap()
+        .warnings()
+        .iter()
+        .filter(|w| w.message().contains("RTF tables"))
+        .count()
+}
+
+#[test]
+fn added_tables_replay_without_a_warning() {
+    let blank = create(FileFormat::Rtf).unwrap();
+    let plain = || NewNode::wire("table").prop(Key::wire("data"), "a,b,c;d,e,f;g,h,i");
+    for table in [
+        plain(),
+        plain().prop(Key::wire("border.all"), "single;8;"),
+        plain()
+            .prop(Key::wire("border.top"), "double;12;FF0000")
+            .prop(Key::wire("border.bottom"), "single;4;")
+            .prop(Key::wire("border.left"), "single;6;")
+            .prop(Key::wire("border.right"), "single;8;00FF00")
+            .prop(Key::wire("border.horizontal"), "dotted;4;")
+            .prop(Key::wire("border.vertical"), "dashed;4;"),
+        NewNode::wire("table").prop(Key::wire("data"), "one"),
+    ] {
+        let file = blank.add("/body", table).unwrap().file;
+        assert_eq!(table_warnings(&file), 0);
+        let bytes = file.to_bytes().unwrap();
+        assert_eq!(table_warnings(&replay(&bytes)), 0);
+    }
+}
+
+#[test]
+fn row_and_cell_settings_missing_from_the_dump_warn() {
+    let row = |row: &str, cell: &str| {
+        let input = format!(
+            r"{{\rtf1\ansi\trowd\trgaph108\trleft0{row}{cell}\cellx2000\pard\intbl a\cell\row\pard\par}}"
+        );
+        table_warnings(&open_bytes(input.into_bytes()).unwrap())
+    };
+    assert_eq!(row("", ""), 0);
+    for setting in [
+        r"\trrh900",
+        r"\trrh-900",
+        r"\trleft500",
+        r"\tblind500\tblindtype3",
+        r"\trgaph70",
+        r"\tposx400",
+        r"\tphmrg",
+        r"\trcbpat1",
+        r"\trbrdrt\brdrs\brdrw10",
+    ] {
+        assert_eq!(row(setting, ""), 1, "{setting}");
+    }
+    for side in [
+        "clbrdrt", "clbrdrb", "clbrdrl", "clbrdrr", "cldglu", "cldgll",
+    ] {
+        assert_eq!(row("", &format!(r"\{side}\brdrs\brdrw10")), 1, "{side}");
+    }
+}
+
+#[test]
+fn settings_made_after_adding_a_table_warn() {
+    let file = create(FileFormat::Rtf)
+        .unwrap()
+        .add("/body", sample())
+        .unwrap()
+        .file;
+    let cell = format!("{ROW}/tc[1]");
+    for (path, key, value) in [
+        (ROW, "height", "40pt"),
+        (TABLE, "indent", "500"),
+        (cell.as_str(), "border.top", "single;12;"),
+    ] {
+        let changed = file.set(path, Props::new().with(Key::wire(key), value));
+        assert_eq!(table_warnings(&changed.unwrap()), 1, "{key}");
+    }
+}
+
+#[test]
+fn text_before_the_first_cell_stays_in_front() {
+    for (middle, expected) in [(r"\pard mid\par", 7), (r"\pard\par mid\par", 8)] {
+        let input = format!(
+            r"{{\rtf1\ansi\pard p1\par\trowd\cellx1440 {middle}\pard\intbl a\cell\row\pard end\par}}"
+        );
+        let bytes = replay(input.as_bytes()).to_bytes().unwrap();
+        let package = litchi_rtf::Package::from_bytes(&bytes).unwrap();
+        let text = package.text();
+        assert_eq!(offsets(&bytes), [expected], "{text:?}");
+        assert!(text[..expected].contains("mid") && text[expected..].contains("end"));
+    }
 }

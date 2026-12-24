@@ -39,7 +39,8 @@ pub(crate) struct InlinePicture {
     pub(crate) wrapper: Option<crate::PictureCompatibilityKind>,
 }
 
-/// Position and ownership captured when a top-level row opens. A paragraph
+/// Position and ownership captured when a top-level row opens. The number of
+/// preceding body paragraphs is updated at the first cell. A paragraph
 /// mark closing a table is structural and has no matching body paragraph.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TableSource {

@@ -5,19 +5,22 @@ use super::{
 };
 
 impl<'a> Parser<'a> {
+    fn preceding_body_paragraphs(&self) -> usize {
+        self.body_paragraph_breaks
+            + usize::from(self.body_text_len > self.body_after_last_paragraph_break)
+    }
+
     /// Start a table if not already started.
     pub(super) fn start_table_if_needed(&mut self) {
         if self.current_table.is_none() {
             // A paragraph mark can still be buffered when the row starts.
             self.body_story_events
                 .push(super::ParsedBodyStoryEvent::TableStart(self.tables.len()));
+            let paragraphs = self.preceding_body_paragraphs();
             self.text_provenance.set_table_start(
                 self.tables.len(),
                 self.body_text_len.max(self.body_after_last_paragraph_break),
-                Some(
-                    self.body_paragraph_breaks
-                        + usize::from(self.body_text_len > self.body_after_last_paragraph_break),
-                ),
+                Some(paragraphs),
             );
             self.current_table = Some(super::super::super::table::Table::new());
         }
@@ -553,6 +556,19 @@ impl<'a> Parser<'a> {
                         .as_ref()
                         .map_or(0, crate::content::table::Table::row_count);
                     self.record_cell_source(table, row, index);
+                    // Text between the row definition and the first cell
+                    // stands in front of the table.
+                    if (row, index) == (0, 0) {
+                        let paragraphs = self.preceding_body_paragraphs();
+                        if let Some(body) = self
+                            .text_provenance
+                            .table_starts
+                            .get_mut(table)
+                            .and_then(|start| start.body.as_mut())
+                        {
+                            *body = paragraphs;
+                        }
+                    }
                 }
                 if let Some(row) = &mut self.current_row {
                     row.add_cell(cell);
