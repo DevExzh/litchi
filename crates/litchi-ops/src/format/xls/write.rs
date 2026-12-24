@@ -139,6 +139,7 @@ struct SheetSettings {
     rtl: Option<bool>,
     freeze: Option<FrozenPanes>,
     page: Option<PageChange>,
+    filter: Option<(String, String)>,
 }
 
 impl SheetSettings {
@@ -150,6 +151,9 @@ impl SheetSettings {
         }
         if let Some(panes) = self.freeze {
             edit.set_frozen_panes(sheet, panes).map_err(native)?;
+        }
+        if let Some((key, value)) = &self.filter {
+            super::feature_write::filter::stage(edit, sheet, key, value)?;
         }
         if let Some(page) = &self.page {
             edit.set_sheet_page(sheet, page).map_err(native)?;
@@ -505,6 +509,11 @@ fn admit_sheet_property(
                 SheetSetter::Page(i) => {
                     if std::mem::replace(&mut seen[i], true) {
                         return Err(duplicate_sheet_property().with_property_wire(entry.spec.name));
+                    }
+                    if i == super::spec::AUTO_FILTER {
+                        let raw = value.map_or_else(String::new, |v| v.to_string());
+                        settings(&mut assignment)?.filter = Some((key.as_str().to_owned(), raw));
+                        return Ok(());
                     }
                     let page = settings(&mut assignment)?.page.get_or_insert_default();
                     let invalid = || {

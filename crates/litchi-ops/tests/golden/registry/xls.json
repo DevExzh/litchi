@@ -430,6 +430,13 @@
           "set": true,
           "get": true
         },
+        "autoFilter": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "password": {
           "type": "string",
           "clearable": true,
@@ -2498,14 +2505,9 @@
         },
         "criteria0": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "XLS auto-filter column criteria",
-            "reason": "XLS auto-filter column criteria (AutoFilter/AutoFilter12 records) are kept but not authored; the filter range is"
-          }
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {

@@ -105,6 +105,7 @@ pub(crate) fn add_sheet(
     require_workbook(file, parent)?;
     let mut name = None;
     let mut color = None;
+    let mut filter = None;
     for (key, value) in node.props().iter() {
         let (_, entry) = SHEET_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
             error
@@ -114,6 +115,19 @@ pub(crate) fn add_sheet(
         let entry = *entry;
         entry
             .prepare(Operation::Add, value, |setter, value| match setter {
+                SheetSetter::Page(super::spec::AUTO_FILTER) => {
+                    if filter.is_some() {
+                        return Err(refusal(
+                            Code::InvalidArgument,
+                            "duplicate XLS worksheet filter",
+                        ));
+                    }
+                    filter = Some((
+                        key.as_str(),
+                        value.map_or_else(String::new, |v| v.to_string()),
+                    ));
+                    Ok(())
+                },
                 SheetSetter::Page(super::spec::TAB_COLOR) => {
                     if color.is_some() {
                         return Err(refusal(
@@ -179,15 +193,20 @@ pub(crate) fn add_sheet(
         .map_err(native_edit_error)?;
     let native = edit.commit().map_err(native_edit_error)?;
     let mut commit = finish_commit(file, native, 1, limits)?;
-    if let Some(Some(color)) = color {
+    if color.flatten().is_some() || filter.is_some() {
         use super::feature_write::native;
         let mut page = litchi_xls::sheet_features::edit::PageChange::default();
-        page.tab_color = Some(Some(color));
+        page.tab_color = color;
         let max = limits.max_snapshot_bytes();
         let mut edit = commit
             .after
             .feature_edit(max.saturating_sub(commit.snapshot_bytes))?;
-        edit.set_sheet_page(position, &page).map_err(native)?;
+        if let Some((key, value)) = filter {
+            super::feature_write::filter::stage(&mut edit, position, key, &value)?;
+        }
+        if color.is_some() {
+            edit.set_sheet_page(position, &page).map_err(native)?;
+        }
         commit = commit.with_features(edit, limits)?;
     }
     Ok((commit, sheet_path(position)))

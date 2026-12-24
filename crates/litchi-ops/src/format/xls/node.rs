@@ -715,6 +715,9 @@ impl<'a> Props<'a> {
                 12 if !print.header.is_empty() => Some(Value::Text(print.header.clone().into())),
                 13 if !print.footer.is_empty() => Some(Value::Text(print.footer.clone().into())),
                 super::spec::TAB_COLOR => print.tab_color.map(super::style::color),
+                super::spec::AUTO_FILTER => settings
+                    .auto_filter
+                    .map(|area| Value::Text(super::features::area_label(area).into())),
                 _ => None,
             },
             Self::Sheet {

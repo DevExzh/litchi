@@ -42,6 +42,7 @@ pub(crate) static SHEET_PROPS: &[PropSpec] = &[
         "tabColor",
         ValueType::Color(crate::value::ColorContext::Spreadsheet),
     ),
+    PropSpec::new("autoFilter", ValueType::Text),
 ];
 
 const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
@@ -67,6 +68,7 @@ pub(crate) enum SheetSetter {
 }
 
 pub(super) const TAB_COLOR: usize = 14;
+pub(super) const AUTO_FILTER: usize = 15;
 
 const fn page_entry(index: usize) -> Entry<SheetSetter> {
     Entry {
@@ -75,7 +77,7 @@ const fn page_entry(index: usize) -> Entry<SheetSetter> {
         } else {
             SHEET_PROPS[index]
         },
-        access: if index == TAB_COLOR {
+        access: if index == TAB_COLOR || index == AUTO_FILTER {
             Access::SetAndAdd(SheetSetter::Page(index))
         } else {
             Access::Set(SheetSetter::Page(index))
@@ -85,7 +87,7 @@ const fn page_entry(index: usize) -> Entry<SheetSetter> {
     }
 }
 
-pub(crate) static SHEET_WRITE_TABLE: Table<SheetSetter, 14, 1> = Table::new(
+pub(crate) static SHEET_WRITE_TABLE: Table<SheetSetter, 15, 1> = Table::new(
     [
         Entry {
             spec: PropSpec::new("name", ValueType::Text),
@@ -130,6 +132,7 @@ pub(crate) static SHEET_WRITE_TABLE: Table<SheetSetter, 14, 1> = Table::new(
         page_entry(12),
         page_entry(13),
         page_entry(TAB_COLOR),
+        page_entry(AUTO_FILTER),
         page_entry(SHEET_PROPS.len()),
     ],
     [Alias {
