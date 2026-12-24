@@ -13,6 +13,7 @@ use crate::header_footer::Role;
 use litchi_opc::PackURI;
 use shape::invalid;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 pub(in crate::document) use headers::implicit_section;
 pub use shape::WatermarkShape;
@@ -164,22 +165,19 @@ impl Edit<Package> {
         if let Some(media) = shared {
             let uri = PackURI::new(name.to_owned()).map_err(crate::Error::Uri)?;
             let target = media.relative_ref(uri.base_uri());
-            return self.relate_from_part(owner, name.to_owned(), &kind, target, None);
+            return self.stage_relationship_of(owner, &kind, target, Arc::new([]));
         }
         let format = image.format();
-        let id = self.add_owner_part(
+        let extension = format!(".{}", format.extension());
+        let (media, id) = self.stage_part_of(
             owner,
-            (
-                &kind,
-                "media/",
-                "image",
-                &format!(".{}", format.extension()),
-            ),
+            &kind,
+            ("media/", "image", &extension),
+            false,
             format.mime_type(),
             image.data().to_vec(),
         )?;
-        let target = self.owner_target(owner, &id)?.ok_or_else(invalid)?;
-        *shared = Some(PackURI::new(target).map_err(crate::Error::Uri)?);
+        *shared = Some(PackURI::new(media).map_err(crate::Error::Uri)?);
         Ok(id)
     }
 }

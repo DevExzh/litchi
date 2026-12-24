@@ -181,17 +181,9 @@ fn read_native(
         .ok_or_else(|| "the object names no embedded part".to_owned())?;
     let part = source_part(node).map_err(|error| error.to_string())?;
     let docx = node.docx;
-    let payload = match docx.owner() {
-        super::super::DocxOwner::Eager(package) => package
-            .related_part_payload(part.as_deref(), id)
-            .map_err(Error::from),
-        super::super::DocxOwner::Source(package) => package
-            .related_part_payload(part.as_deref(), id)
-            .map_err(Error::from),
-    };
     let payload = docx
         .owner()
-        .finish(payload)
+        .related_payload(part.as_deref(), id)
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "the object's embedded part is missing".to_owned())?;
     litchi_equation::equation_object_native(&payload)

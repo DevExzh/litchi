@@ -25,8 +25,8 @@ pub(super) fn insert(
     let tree = &shape::scan(xml)?;
     let w = stories::word_namespace(strict);
     let r = stories::relationships_namespace(strict);
-    let (prefix, kind, definition, content, width, height, angle) = if let Some((image, id)) =
-        picture
+    let value = |given: &Option<String>, default: &str| escape(given.as_deref().unwrap_or(default));
+    let (prefix, kind, definition, content, fill, size, angle) = if let Some((image, id)) = picture
     {
         let (x, y) = image.dimensions_pt();
         let scale = (440.0 / x).min(1.0);
@@ -35,24 +35,24 @@ pub(super) fn insert(
             "_x0000_t75",
             shape_types::PICTURE,
             format!(r#"<v:imagedata r:id="{id}" o:title="" gain="19661f" blacklevel="22938f"/>"#),
-            format!("{}pt", x * scale),
-            format!("{}pt", y * scale),
+            String::new(),
+            [x, y].map(|side| format!("{}pt", side * scale)),
             0.,
         )
     } else {
-        let opacity = escape(p.opacity.as_deref().unwrap_or(".5"));
-        let font = escape(p.font.as_deref().unwrap_or("Cambria"));
-        let size = escape(p.size.as_deref().unwrap_or("1pt"));
-        let text = escape(p.text.as_deref().unwrap_or("DRAFT"));
         (
             TEXT,
             "_x0000_t136",
             shape_types::TEXT,
             format!(
-                r#"<v:fill opacity="{opacity}"/><v:textpath style="font-family:&quot;{font}&quot;;font-size:{size}" string="{text}"/>"#
+                r#"<v:fill opacity="{}"/><v:textpath style="font-family:&quot;{}&quot;;font-size:{}" string="{}"/>"#,
+                value(&p.opacity, ".5"),
+                value(&p.font, "Cambria"),
+                value(&p.size, "1pt"),
+                value(&p.text, "DRAFT"),
             ),
-            "439.9pt".to_owned(),
-            "219.95pt".to_owned(),
+            format!(r#"fillcolor="{}" "#, value(&p.color, "#C0C0C0")),
+            ["439.9pt", "219.95pt"].map(str::to_owned),
             315.,
         )
     };
@@ -65,17 +65,9 @@ pub(super) fn insert(
     } else {
         definition
     };
-    let width = escape(p.width.as_deref().unwrap_or(&width));
-    let height = escape(p.height.as_deref().unwrap_or(&height));
+    let width = value(&p.width, &size[0]);
+    let height = value(&p.height, &size[1]);
     let angle = p.rotation.unwrap_or(angle);
-    let fill = if picture.is_none() {
-        format!(
-            r#"fillcolor="{}" "#,
-            escape(p.color.as_deref().unwrap_or("#C0C0C0"))
-        )
-    } else {
-        String::new()
-    };
     let spid = 2048 + number;
     let run = format!(
         concat!(
@@ -102,22 +94,23 @@ pub(super) fn insert(
     );
     // A paragraph of the header itself first, then one of a table or a content
     // control: a paragraph of its own would make the header higher.
-    let paragraph = |i: &usize| {
-        tree.elements[*i].is(b"p")
-            && namespace(tree, *i, &tree.elements[*i].prefix) == Some(w.as_bytes())
-    };
-    let para = tree.children(0).find(paragraph).or_else(|| {
-        (0..tree.elements.len()).filter(paragraph).find(|&i| {
-            std::iter::successors(tree.elements[i].parent, |&at| tree.elements[at].parent).all(
-                |at| {
-                    matches!(
-                        tree.elements[at].local.as_ref(),
-                        b"hdr" | b"sdt" | b"sdtContent" | b"customXml" | b"tbl" | b"tr" | b"tc"
-                    )
-                },
-            )
+    let para = (1..tree.elements.len())
+        .filter(|&i| {
+            let paragraph = &tree.elements[i];
+            let mut outer = paragraph.parent;
+            while let Some(at) = outer
+                && matches!(
+                    tree.elements[at].local.as_ref(),
+                    b"hdr" | b"sdt" | b"sdtContent" | b"customXml" | b"tbl" | b"tr" | b"tc"
+                )
+            {
+                outer = tree.elements[at].parent;
+            }
+            outer.is_none()
+                && paragraph.is(b"p")
+                && namespace(tree, i, &paragraph.prefix) == Some(w.as_bytes())
         })
-    });
+        .min_by_key(|&i| tree.elements[i].parent != Some(0));
     let container = &tree.elements[para.unwrap_or(0)];
     let body = if para.is_some() {
         run

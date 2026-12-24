@@ -85,41 +85,50 @@ impl<'a> Mark<'a> {
     ) -> Result<()> {
         let (tree, old) = (self.tree, &self.values);
         let sizes = [
-            ("cx", "width", &p.width, &old.width),
-            ("cy", "height", &p.height, &old.height),
+            ("width", &p.width, &old.width),
+            ("height", &p.height, &old.height),
         ];
+        let mut next = [("cx", None, false), ("cy", None, false)];
+        for (slot, (_, value, before)) in next.iter_mut().zip(&sizes) {
+            slot.1 = value.as_deref().map(extent).transpose()?;
+            slot.2 = value == before;
+        }
+        let turn = p.rotation.map(|angle| angle * 60_000.);
+        let turn = [("rot", turn, p.rotation == old.rotation), ("", None, true)];
         let (mut extents, mut transforms) = (0, 0);
         let mut pictures = Vec::new();
         let mut texts = Vec::new();
         for (i, e) in descendants(tree, choice) {
             let under = |local: &[u8]| e.parent.is_some_and(|j| tree.elements[j].is(local));
-            if (e.is(b"extent") && (under(b"anchor") || under(b"inline")))
+            let (values, tolerance) = if (e.is(b"extent") && (under(b"anchor") || under(b"inline")))
                 || (e.is(b"ext") && under(b"xfrm"))
             {
                 extents += 1;
-                let mut next = [("cx", None), ("cy", None)];
-                for (slot, (attr, _, value, before)) in next.iter_mut().zip(&sizes) {
-                    if let Some(value) = value {
-                        let same = Some(value) == before.as_ref();
-                        slot.1 = number(e.attribute(attr.as_bytes()), extent(value)?, same, 1270.);
-                    }
-                }
-                let [(x, cx), (y, cy)] = &next;
-                tag(xml, edits, e, [(x, cx.as_deref()), (y, cy.as_deref())])?;
+                (&next, 1270.)
             } else if e.is(b"xfrm") {
                 transforms += 1;
-                if let Some(angle) = p.rotation {
-                    let same = p.rotation == old.rotation;
-                    let rot = number(e.attribute(b"rot"), angle * 60_000., same, 1000.);
-                    tag(xml, edits, e, [("rot", rot.as_deref()), ("", None)])?;
-                }
+                (&turn, 1000.)
             } else if e.is(b"blip") {
                 pictures.push(i);
-            } else if e.is(b"t") && under(b"r") {
-                texts.push(e);
-            }
+                continue;
+            } else {
+                if e.is(b"t") && under(b"r") {
+                    texts.push(e);
+                }
+                continue;
+            };
+            let [x, y] = values.map(|(key, value, same)| {
+                let stored = e.attribute(key.as_bytes());
+                (key, value.and_then(|v| number(stored, v, same, tolerance)))
+            });
+            tag(
+                xml,
+                edits,
+                e,
+                [(x.0, x.1.as_deref()), (y.0, y.1.as_deref())],
+            )?;
         }
-        for (_, key, value, before) in &sizes {
+        for (key, value, before) in &sizes {
             if value.is_some() && value != before && extents != 2 {
                 return Err(Error::Watermark(key));
             }

@@ -278,6 +278,20 @@ impl DocxOwner {
         normalize_transaction_limit(result)
     }
 
+    /// The bytes of the part that relationship `id` of `part`, or of the
+    /// main part for `None`, leads to.
+    #[inline(never)]
+    pub(crate) fn related_payload(
+        &self,
+        part: Option<&str>,
+        id: &str,
+    ) -> Result<Option<Arc<Vec<u8>>>> {
+        self.finish(match self {
+            Self::Eager(package) => package.related_part_payload(part, id).map_err(Error::from),
+            Self::Source(package) => package.related_part_payload(part, id).map_err(Error::from),
+        })
+    }
+
     /// Validate every retained source before or after a public read; inside
     /// a fenced step of this owner, the step's own check covers it.
     pub(crate) fn check_source(&self) -> Result<()> {

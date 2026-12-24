@@ -1,6 +1,6 @@
 //! OfficeCLI's singleton watermark, backed by one VML shape per header part.
 use super::{
-    Docx, DocxEditor, DocxOwner, parts, picture,
+    Docx, DocxEditor, parts, picture,
     write::{Commit, WorkEdit},
 };
 use crate::node::{Value, spec::PropSpec};
@@ -304,11 +304,8 @@ impl Docx {
             }
         }
         if let Some(id) = &mark.image_id {
-            let bytes = match self.owner() {
-                DocxOwner::Eager(p) => p.related_part_payload(Some(part), id)?,
-                DocxOwner::Source(p) => p.related_part_payload(Some(part), id)?,
-            }
-            .ok_or_else(unsupported)?;
+            let bytes = self.owner().related_payload(Some(part), id)?;
+            let bytes = bytes.ok_or_else(unsupported)?;
             use base64::Engine as _;
             if bytes.len() > 1024 * 1024 {
                 return Err(unsupported());
