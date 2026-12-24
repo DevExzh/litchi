@@ -3470,12 +3470,12 @@ impl Element {
                     #[allow(unreachable_patterns)]
                     _ => false,
                 });
-        // XLSX cells are added, not removed: a cell is cleared.
+        // XLSX cells and worksheet tables support creation.
         #[cfg(feature = "xlsx")]
         let add = add
             || (self.adapter == Adapter::Xlsx
                 && self.retains_source != Some(false)
-                && self.data().canonical == "cell"
+                && matches!(self.data().canonical, "cell" | "table")
                 && readable);
         // DOCX pictures, charts, equations and SmartArt graphics and nodes
         // are addable and removable.

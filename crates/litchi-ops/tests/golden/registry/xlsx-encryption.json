@@ -2629,7 +2629,7 @@
         "set": true,
         "get": true,
         "query": true,
-        "remove": true
+        "remove": false
       },
       "paths": {
         "stable": [

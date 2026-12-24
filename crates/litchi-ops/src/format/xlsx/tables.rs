@@ -1,4 +1,4 @@
-//! Worksheet ListObject creation and removal.
+//! Worksheet ListObject creation.
 
 use super::feature_write::part_edit_options;
 use super::node::{Item, Node, has_content};
@@ -72,15 +72,28 @@ pub(super) static TABLE: Table<usize, 13, 18> = {
 pub(super) static PROPS: &[PropSpec] = &TABLE.readable();
 pub(crate) static ALIASES: &[PropAlias] = &TABLE.prop_aliases();
 
+#[cold]
 fn invalid(key: &str, reason: &'static str) -> Error {
     Error::new(Code::InvalidValue, reason).with_property_wire(key)
 }
 
-fn unsupported(key: &str, reason: impl Into<String>) -> Error {
-    Error::new(Code::UnsupportedProperty, reason.into()).with_property_wire(key)
+#[cold]
+fn unsupported(key: &str, reason: &str) -> Error {
+    Error::new(Code::UnsupportedProperty, reason.to_owned()).with_property_wire(key)
+}
+
+fn next_field<'a>(list: &mut Option<&'a str>) -> Option<&'a str> {
+    let value = list.take()?;
+    if let Some((first, rest)) = value.split_once(',') {
+        *list = Some(rest);
+        Some(first)
+    } else {
+        Some(value)
+    }
 }
 
 impl Xlsx {
+    #[cold]
     pub(super) fn add_table(
         &self,
         parent: &Node<'_>,
@@ -188,12 +201,12 @@ impl Xlsx {
                 "totals functions require totalRow=true",
             ));
         }
-        let mut headings = text[10].into_iter().flat_map(|s| s.split(','));
-        let mut functions = text[12].into_iter().flat_map(|s| s.split(','));
+        let mut headings = text[10];
+        let mut functions = text[12];
         for i in 0..area.columns() {
             let at = Cell::at(area.start().row().get(), area.start().column().get() + i)
                 .map_err(|_| invalid(range_key, "invalid table range"))?;
-            let title = match headings.next() {
+            let title = match next_field(&mut headings) {
                 Some(s) => s.to_owned(),
                 None if flags[8] => match grid.cell(at)?.stored() {
                     Some(cell) => {
@@ -207,7 +220,7 @@ impl Xlsx {
                 None => String::new(),
             };
             let mut column = xlsx::TableColumn::new(i + 1, title);
-            if let Some(f) = functions.next().map(str::trim)
+            if let Some(f) = next_field(&mut functions).map(str::trim)
                 && f != "none"
             {
                 let function = xlsx::TotalsRowFunction::parse(f)
@@ -216,13 +229,13 @@ impl Xlsx {
             }
             table.columns.push(column);
         }
-        if headings.next().is_some() {
+        if headings.is_some() {
             return Err(invalid(
                 keys[10].unwrap_or("columns"),
                 "too many headings for the table width",
             ));
         }
-        if functions.next().is_some() {
+        if functions.is_some() {
             return Err(invalid(func_key, "too many functions for the table width"));
         }
         let sheet = sheet.position;
@@ -250,7 +263,7 @@ impl Xlsx {
                     } else {
                         range_key
                     };
-                    unsupported(key, e.to_string())
+                    unsupported(key, &e.to_string())
                 },
                 xlsx::Error::Invalid(message) => {
                     Error::new(Code::InvalidValue, message.clone()).with_property_wire(range_key)
@@ -266,18 +279,5 @@ impl Xlsx {
                 Step::new("table").with(Predicate::Index(Position::new(index))),
             ]),
         ))
-    }
-
-    pub(super) fn remove_table(&self, node: &Node<'_>, limits: &SemanticLimits) -> Result<Commit> {
-        let Item::Table(table) = node.item() else {
-            return Err(Error::new(Code::UnsupportedType, "expected a table"));
-        };
-        let max = limits.max_snapshot_bytes();
-        let base = self.editor_for_write_with_snapshot_limit(max)?;
-        let mut edit = base.edit_worksheet_settings(part_edit_options(&base, max))?;
-        edit.remove_table(node.sheet_position(), table.index)?;
-        let commit = edit.commit()?;
-        let charge = commit.patch().retained_bytes();
-        self.publish_with_limit(base, commit.into_package(), true, charge, max)
     }
 }

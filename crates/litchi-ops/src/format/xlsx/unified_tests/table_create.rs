@@ -50,18 +50,6 @@ fn headings_use_cached_text_and_expand_only_through_contiguous_rows() {
                 .unwrap(),
             bytes
         );
-        let removed = commit.file().remove("/Data/table[1]").unwrap();
-        assert!(removed.get("/Data/table[1]").is_err());
-        assert_eq!(
-            removed
-                .get("/Data/C1")
-                .unwrap()
-                .view()
-                .text()
-                .unwrap()
-                .unwrap(),
-            "Region2"
-        );
     }
 }
 

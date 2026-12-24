@@ -190,15 +190,6 @@ impl Xlsx {
     }
 
     fn remove_inner<'p>(&self, target: TargetArg<'p>, limits: &SemanticLimits) -> Result<Commit> {
-        if let Some(path) = target.path()
-            && path
-                .path()
-                .steps()
-                .last()
-                .is_some_and(|s| super::tables::is_table(s.name()))
-        {
-            return self.remove_table(&resolve_path(self, path)?, limits);
-        }
         if let Some(commit) = self.edit_name(&target, None, limits)? {
             return Ok(commit);
         }

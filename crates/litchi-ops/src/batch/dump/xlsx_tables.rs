@@ -13,6 +13,7 @@ pub(super) struct Tables {
 }
 
 impl Tables {
+    #[inline(never)]
     pub(super) fn collect(&mut self, sheet: &Node<'_>, index: usize, out: &mut Out) {
         let Some(node) = sheet.as_xlsx() else { return };
         let (tables, columns) = node.dump_omissions();
@@ -111,6 +112,7 @@ fn overlaps(a: Rect, b: Rect) -> bool {
         && b.start().column().get() < a.end().1
 }
 
+#[cold]
 fn properties(
     sheet: &crate::format::xlsx::Node<'_>,
     table: &Table,

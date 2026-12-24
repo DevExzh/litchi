@@ -10,10 +10,21 @@ use super::{MAX_OUTPUT_BYTES, limit, xml_error};
 
 /// Write a validated table part using the transitional `SpreadsheetML` namespace.
 pub fn write_table_xml(table: &Table) -> Result<Vec<u8>> {
+    write_in(table, false, table.sort_state.as_ref())
+}
+
+#[inline]
+pub(crate) fn write_in(table: &Table, strict: bool, sort: Option<&SortState>) -> Result<Vec<u8>> {
     validate_table(table)?;
     let mut output = BoundedXml::new();
-    output.literal(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main""#,
+    output.literal(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><table"#)?;
+    output.attribute(
+        "xmlns",
+        if strict {
+            "http://purl.oclc.org/ooxml/spreadsheetml/main"
+        } else {
+            "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+        },
     )?;
     output.attribute_display("id", table.id)?;
     output.attribute("name", &table.name)?;
@@ -41,7 +52,7 @@ pub fn write_table_xml(table: &Table) -> Result<Vec<u8>> {
 
     if let Some(auto_filter_range) = table.auto_filter_range.as_deref() {
         output.attribute_element_start("autoFilter", &[("ref", auto_filter_range)])?;
-        if let Some(sort_state) = table.sort_state.as_ref() {
+        if let Some(sort_state) = sort {
             output.literal(">")?;
             write_sort_state(&mut output, sort_state)?;
             output.literal("</autoFilter>")?;
@@ -186,6 +197,7 @@ impl BoundedXml {
         }
     }
 
+    #[inline(never)]
     fn append(&mut self, bytes: &[u8]) -> Result<()> {
         let length = self
             .bytes
@@ -223,6 +235,7 @@ impl BoundedXml {
         Ok(())
     }
 
+    #[inline(never)]
     fn attribute(&mut self, name: &str, value: &str) -> Result<()> {
         self.literal(" ")?;
         self.literal(name)?;
