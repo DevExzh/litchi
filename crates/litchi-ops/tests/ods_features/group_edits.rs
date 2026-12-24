@@ -570,6 +570,9 @@ fn named_database_and_relative_fields_follow_logical_columns() {
             "{expected} missing in {changed}"
         );
     }
+    let before = part(&change.remove("/Data/row[1]").must(), "content.xml");
+    assert!(before.contains("Data.B1:Data.E5"));
+    assert!(before.contains("$Data.$B$1:.$E$5"));
     let removed = part(&change.remove("/Data/row[2]").must(), "content.xml");
     assert!(
         removed.contains(r#"table:name="Database" table:target-range-address="Data.B2:Data.E5""#)

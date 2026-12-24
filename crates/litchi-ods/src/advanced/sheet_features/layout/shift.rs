@@ -64,6 +64,7 @@ pub(in crate::advanced) struct Grid<'a> {
 }
 
 impl Grid<'_> {
+    #[inline(never)]
     pub(in crate::advanced) fn plan(&self, change: Change<'_>) -> Result<Vec<Splice>> {
         let Self {
             xml, spans, table, ..
@@ -169,93 +170,84 @@ impl Grid<'_> {
     fn addresses(&self, value: &str, change: Change<'_>, local: bool) -> Result<String> {
         let mut out = String::new();
         for addr in sf::split_unquoted(value, ' ') {
-            if !out.is_empty() {
-                out.push(' ');
-            }
             if addr.is_empty() {
                 continue;
             }
+            if !out.is_empty() {
+                out.push(' ');
+            }
             let parts = sf::split_unquoted(&addr, ':');
-            let Some((owner, mut r)) = sf::parse_address(&addr) else {
-                return invalid("unsupported ODS range address");
+            let parse = |part: &str| {
+                sf::address_cell(part)
+                    .ok_or_else(|| super::invalid_error("unsupported ODS range address"))
             };
-            if parts.len() > 2
-                || parts
-                    .get(1)
-                    .and_then(|p| sf::address_cell(p)?.0)
-                    .is_some_and(|n| Some(&n) != owner.as_ref())
-            {
+            let (owner, mut a) = parse(&parts[0])?;
+            let (other, mut b) = match parts.get(1) {
+                Some(part) => parse(part)?,
+                None => (None, a),
+            };
+            if parts.len() > 2 || other.is_some() && other != owner {
                 return invalid("unsupported ODS cross-sheet range endpoints");
             }
             if !owner
                 .as_deref()
-                .map_or(local, |name| name.eq_ignore_ascii_case(self.sheet))
+                .map_or(local, |n| n.eq_ignore_ascii_case(self.sheet))
             {
                 out.push_str(&addr);
                 continue;
             }
             if let Change::Line { rows, action } = change {
-                let (a, b) = if rows {
-                    (&mut r.0, &mut r.2)
+                let (x, y) = if rows {
+                    (&mut a.0, &mut b.0)
                 } else {
-                    (&mut r.1, &mut r.3)
+                    (&mut a.1, &mut b.1)
                 };
-                let Some(pair) = action.range(*a, *b) else {
+                let (lo, hi) = if x <= y { (x, y) } else { (y, x) };
+                let Some(pair) = action.range(*lo, *hi) else {
                     return invalid("ODS edit would delete a referenced range");
                 };
                 if pair.1 >= if rows { MAX_ROWS } else { MAX_COLUMNS } {
                     return invalid("ODS range would exceed the grid");
                 }
-                if pair == (*a, *b) {
+                if pair == (*lo, *hi) {
                     out.push_str(&addr);
                     continue;
                 }
-                (*a, *b) = pair;
-                if let Some((_, (row, col))) = sf::address_cell(&parts[0]) {
-                    if row > r.0 {
-                        std::mem::swap(&mut r.0, &mut r.2);
-                    }
-                    if col > r.1 {
-                        std::mem::swap(&mut r.1, &mut r.3);
-                    }
+                (*lo, *hi) = pair;
+            }
+            for (i, part) in parts.iter().enumerate() {
+                if i != 0 {
+                    out.push(':');
                 }
-                for (i, part) in parts.iter().enumerate() {
-                    if i > 0 {
-                        out.push(':');
-                    }
-                    let (prefix, cell) = part
-                        .rsplit_once('.')
-                        .map_or(("", part.as_str()), |(p, c)| (&part[..p.len() + 1], c));
-                    out.push_str(prefix);
-                    if cell.starts_with('$') {
-                        out.push('$');
-                    }
-                    out.push_str(&sf::column_letters(if i == 0 { r.1 } else { r.3 }));
-                    if cell.trim_start_matches('$').contains('$') {
-                        out.push('$');
-                    }
-                    out.push_str(&(1 + if i == 0 { r.0 } else { r.2 }).to_string());
-                }
-            } else if let Change::Rename(name) = change {
-                for (i, part) in parts.iter().enumerate() {
-                    if i > 0 {
-                        out.push(':');
-                    }
-                    if let Some((sheet, cell)) = part.rsplit_once('.')
+                let cell = if let Some((sheet, cell)) = part.rsplit_once('.') {
+                    if let Change::Rename(name) = change
                         && !sheet.is_empty()
                     {
                         if sheet.starts_with('$') {
                             out.push('$');
                         }
                         out.push_str(&sf::quoted_sheet(name));
-                        out.push('.');
-                        out.push_str(cell);
                     } else {
-                        out.push_str(part);
+                        out.push_str(sheet);
                     }
+                    out.push('.');
+                    cell
+                } else {
+                    part
+                };
+                if !matches!(change, Change::Line { .. }) {
+                    out.push_str(cell);
+                    continue;
                 }
-            } else {
-                out.push_str(&addr);
+                let (row, col) = if i == 0 { a } else { b };
+                if cell.starts_with('$') {
+                    out.push('$');
+                }
+                out.push_str(&sf::column_letters(col));
+                if cell.trim_start_matches('$').contains('$') {
+                    out.push('$');
+                }
+                out.push_str(&(row + 1).to_string());
             }
         }
         Ok(out)
