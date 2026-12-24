@@ -1,13 +1,22 @@
-//! Replace only a reproducible main sequence. Unknown behaviors, media,
-//! timing extensions and interactive sequences must never be flattened.
+//! Edit the main animation sequence on physical slide bytes.
+mod change;
+mod index;
+mod splice;
 use super::Edit;
+use crate::animations::unsupported;
 use crate::animations::{self, Limits, Playback, Sequence};
 use crate::opened::xml;
 use crate::{Error, Result};
 use std::collections::{BTreeSet, HashMap};
 
 fn read(xml: &[u8], limits: Limits) -> Result<(Vec<Playback>, String)> {
-    reproducible(Sequence::parse_slide_xml(xml, limits)?, limits)
+    let seq = Sequence::parse_slide_xml(xml, limits)?;
+    let raw = seq
+        .preserved_timing_xml()
+        .unwrap_or_default()
+        .trim_start()
+        .to_owned();
+    Ok((targets(seq)?, raw))
 }
 
 fn targets(seq: Sequence) -> Result<Vec<Playback>> {
@@ -18,36 +27,77 @@ fn targets(seq: Sequence) -> Result<Vec<Playback>> {
             .iter()
             .any(|d| seq.animations.iter().any(|e| e.shape_id == d.context))
     {
-        return Err(animations::unsupported());
+        return Err(unsupported());
     }
     Ok(seq.into_playback())
 }
 
-fn reproducible(seq: Sequence, limits: Limits) -> Result<(Vec<Playback>, String)> {
-    let raw = seq.preserved_timing_xml().unwrap_or_default().to_owned();
-    let effects = targets(seq)?;
-    if animations::render(&effects, limits.max_output_bytes)? != raw {
-        return Err(animations::unsupported());
-    }
-    Ok((effects, raw))
-}
-
-fn replace(xml: &[u8], raw: &str, effects: &[Playback], limits: Limits) -> Result<Vec<u8>> {
+fn replace(
+    xml: &[u8],
+    raw: &str,
+    old: &[Playback],
+    next: &[Playback],
+    limits: Limits,
+) -> Result<Vec<u8>> {
     let start = crate::presentation::transition::timing_position(xml)?;
     if !xml[start..].starts_with(raw.as_bytes()) {
-        return Err(animations::unsupported());
+        return Err(unsupported());
     }
     let range = start..start + raw.len();
-    let replacement = animations::render(effects, limits.max_output_bytes)?;
-    if xml.len() - raw.len() + replacement.len() > limits.max_output_bytes {
-        return Err(animations::unsupported());
+    let split = next
+        .iter()
+        .position(|p| p.timing.order == 0)
+        .unwrap_or(next.len());
+    let (kept, new) = next.split_at(split);
+    let mut added = new.to_vec();
+    let mut groups = HashMap::<u32, u32>::new();
+    for p in kept {
+        if let Some(g) = p.timing.group_id {
+            let value = groups.entry(p.timing.shape_id).or_default();
+            *value = (*value).max(g.value().saturating_add(1));
+        }
     }
-    let (out, _) = xml::splice(xml, &range, range.clone(), replacement.as_bytes())?;
+    for p in &mut added {
+        if p.timing.group_id.is_some() {
+            let next = groups.entry(p.timing.shape_id).or_default();
+            p.timing.group_id = Some((*next).into());
+            *next = next.checked_add(1).ok_or_else(unsupported)?;
+        }
+    }
+    let replacement = if raw.is_empty() || matches!(raw, "<p:timing/>" | "<p:timing></p:timing>") {
+        animations::render(&added, limits.max_output_bytes)?.into_bytes()
+    } else {
+        index::Index::read(raw.as_bytes())?.splice(old, kept, &added, limits.max_output_bytes)?
+    };
+    if xml.len() - raw.len() + replacement.len() > limits.max_output_bytes {
+        return Err(unsupported());
+    }
+    let (out, _) = xml::splice(xml, &range, range.clone(), &replacement)?;
     let parsed = targets(Sequence::parse_slide_xml(&out, limits)?)?;
-    if parsed != effects {
-        return Err(animations::unsupported());
+    if parsed.len() != next.len() {
+        return Err(unsupported());
+    }
+    let mut actual = parsed.into_iter();
+    let mut check = |expected: &Playback| -> Result<()> {
+        let mut p = actual.next().ok_or_else(unsupported)?;
+        p.timing.order = expected.timing.order;
+        if &p != expected {
+            return Err(unsupported());
+        }
+        Ok(())
+    };
+    let at = append_position(kept);
+    for p in kept[..at].iter().chain(&added).chain(&kept[at..]) {
+        check(p)?;
     }
     Ok(out)
+}
+
+fn append_position(effects: &[Playback]) -> usize {
+    effects
+        .iter()
+        .rposition(|p| p.timing.sequence_context == animations::SequenceContext::Main)
+        .map_or(effects.len(), |i| i + 1)
 }
 
 impl Edit {
@@ -81,7 +131,7 @@ impl Edit {
                 "the presentation is modification protected",
             ));
         }
-        let xml = replace(owner.blob(), &raw, effects, limits)?;
+        let xml = replace(owner.blob(), &raw, &old, effects, limits)?;
         self.working
             .get_part_mut(&selected.part_name)?
             .set_blob(xml);
@@ -99,20 +149,14 @@ pub(in crate::opened) fn remove(
         max_output_bytes: max.min(Limits::DEFAULT.max_output_bytes),
         ..Limits::DEFAULT
     };
-    let (mut next, raw) = read(xml, limits)?;
+    let (old, raw) = read(xml, limits)?;
+    let mut next = old.clone();
     let len = next.len();
     next.retain(|e| !ids.contains(&e.timing.shape_id));
     if len == next.len() {
-        return Err(animations::unsupported());
+        return Err(unsupported());
     }
-    renumber(&mut next);
-    replace(candidate, &raw, &next, limits)
-}
-
-fn renumber(effects: &mut [Playback]) {
-    for (index, e) in effects.iter_mut().enumerate() {
-        e.timing.order = index as u32 + 1;
-    }
+    replace(candidate, &raw, &old, &next, limits)
 }
 
 pub(super) fn copy(
@@ -132,15 +176,35 @@ pub(super) fn copy(
     {
         return Ok(());
     }
-    let (effects, _) = reproducible(sequence, limits)?;
-    let (mut next, raw) = read(dest, limits)?;
+    let effects = targets(sequence)?;
+    let (old, raw) = read(dest, limits)?;
+    let mut next = old.clone();
     for mut e in effects {
         if let Some(id) = map.get(&e.timing.shape_id) {
             e.timing.shape_id = *id;
+            e.timing.order = 0;
             next.push(e);
         }
     }
-    renumber(&mut next);
-    *dest = replace(dest, &raw, &next, limits)?;
+    *dest = replace(dest, &raw, &old, &next, limits)?;
     Ok(())
+}
+
+/// The timing splice must account for all removed identities. The ordinary
+/// connector and unknown-reference checks still run on the actual result.
+pub(in crate::opened) fn remove_targets(
+    xml: &[u8],
+    candidate: Vec<u8>,
+    ids: &BTreeSet<u32>,
+    max: usize,
+) -> Result<Vec<u8>> {
+    if let Err(err) = xml::validate_shape_removal_dependencies(&candidate, ids) {
+        if memchr::memmem::find(&candidate, b"timing").is_none() {
+            return Err(err);
+        }
+        let next = remove(xml, &candidate, ids, max).map_err(|_| err)?;
+        xml::validate_shape_removal_dependencies(&next, ids)?;
+        return Ok(next);
+    }
+    Ok(candidate)
 }

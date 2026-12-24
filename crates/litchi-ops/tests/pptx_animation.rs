@@ -280,11 +280,11 @@ fn native_copy_remaps_the_shape_target() {
 }
 
 #[test]
-fn a_preserved_ink_effect_names_the_requested_key() {
+fn ink_behavior_accepts_a_timing_only_edit() {
     let bytes =
         include_bytes!("../../../test-data/microsoft-office/powerpoint/powerpoint-ink-replay.pptx");
     let f = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
-    let err = f.set(FIRST, wire_entries(["DuR=400"])).unwrap_err();
-    assert_eq!(err.code(), Code::UnsupportedProperty);
-    assert_eq!(err.property_wire(), Some("DuR"));
+    let updated = f.set(FIRST, wire_entries(["DuR=400"])).unwrap();
+    assert_eq!(get(&updated, FIRST, "duration"), "400");
+    assert_eq!(get(&updated, FIRST, "presetId"), "63");
 }

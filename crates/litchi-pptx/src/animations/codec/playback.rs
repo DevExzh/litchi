@@ -7,7 +7,7 @@ use crate::animations::{
     SequenceContext, Trigger,
 };
 use crate::{Error, Result};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt::Write;
 
 /// A timed effect including the target details of its child behaviors.
@@ -52,6 +52,7 @@ impl Sequence {
                 chart_build: charts.get(&timing.shape_id).and_then(|i| {
                     match self.graphic_builds[*i].mode {
                         GraphicBuildMode::Chart { build_type, .. } => Some(build_type),
+                        GraphicBuildMode::AsOne => Some(GraphicChartBuildType::AllAtOnce),
                         _ => None,
                     }
                 }),
@@ -74,6 +75,25 @@ pub(crate) fn unsupported() -> Error {
     )
 }
 
+impl Trigger {
+    pub(crate) fn node_type(self) -> &'static str {
+        match self {
+            Self::OnClick => "clickEffect",
+            Self::WithPrevious => "withEffect",
+            Self::AfterPrevious => "afterEffect",
+        }
+    }
+}
+
+pub(crate) const NAVIGATION: &str = r#"<p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst>"#;
+const HEAD: &str = r#"<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>"#;
+pub(crate) fn empty_shell(xml: &[u8]) -> bool {
+    xml.strip_prefix(HEAD.as_bytes())
+        .and_then(|s| s.strip_prefix(b"</p:childTnLst></p:cTn>"))
+        .and_then(|s| s.strip_prefix(NAVIGATION.as_bytes()))
+        == Some(b"</p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>".as_slice())
+}
+
 const END: &str = "</p:childTnLst></p:cTn></p:par>";
 
 #[inline(never)]
@@ -85,10 +105,34 @@ pub(crate) fn render(effects: &[Playback], limit: usize) -> Result<String> {
         return Err(unsupported());
     }
     let mut xml = BoundedXml::new(limit);
-    xml.push_str(r#"<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>"#);
-    let mut id = 2;
+    xml.push_str(HEAD);
+    xml.push_str(&groups(effects, 2, 0, 0, limit)?);
+    xml.push_str("</p:childTnLst></p:cTn>");
+    xml.push_str(NAVIGATION);
+    xml.push_str("</p:seq></p:childTnLst></p:cTn></p:par></p:tnLst>");
+    let entries = builds(effects);
+    if !entries.is_empty() {
+        xml.push_str("<p:bldLst>");
+        xml.push_str(&entries);
+        xml.push_str("</p:bldLst>");
+    }
+    xml.push_str("</p:timing>");
+    xml.finish()
+}
+
+// depth is the number of open parallel groups on entry. The caller
+// provides the surrounding end tags when extending an existing click.
+pub(crate) fn groups(
+    effects: &[Playback],
+    mut id: u32,
+    depth: u8,
+    previous: u64,
+    limit: usize,
+) -> Result<String> {
+    let mut xml = BoundedXml::new(limit);
+
     let mut start = 0u64;
-    let mut end = 0u64;
+    let mut end = previous;
     let mut buf = String::new();
     for (i, p) in effects.iter().enumerate() {
         let e = &p.timing;
@@ -97,7 +141,7 @@ pub(crate) fn render(effects: &[Playback], limit: usize) -> Result<String> {
         }
         let dur = e.duration.as_milliseconds().ok_or_else(unsupported)?;
         buf.clear();
-        if i == 0 || e.trigger == Trigger::OnClick {
+        if (i == 0 && depth == 0) || e.trigger == Trigger::OnClick {
             if i != 0 {
                 buf.push_str(END);
                 buf.push_str(END);
@@ -115,13 +159,15 @@ pub(crate) fn render(effects: &[Playback], limit: usize) -> Result<String> {
             start = 0;
             end = 0;
         } else if e.trigger == Trigger::AfterPrevious {
-            buf.push_str(END);
+            if i > 0 {
+                buf.push_str(END);
+            }
             start = end;
         }
         if start > u64::from(super::MAX_TIMING_MILLISECONDS) {
             return Err(unsupported());
         }
-        if i == 0 || e.trigger != Trigger::WithPrevious {
+        if (i == 0 && depth < 2) || e.trigger != Trigger::WithPrevious {
             id += 1;
             write!(buf, r#"<p:par><p:cTn id="{id}" fill="hold"><p:stCondLst><p:cond delay="{start}"/></p:stCondLst><p:childTnLst>"#).unwrap();
         }
@@ -137,43 +183,46 @@ pub(crate) fn render(effects: &[Playback], limit: usize) -> Result<String> {
         p.write(&mut buf, &mut id, dur)?;
         xml.push_str(&buf);
     }
-    xml.push_str(END);
-    xml.push_str(END);
-    xml.push_str(r#"</p:childTnLst></p:cTn><p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst>"#);
-    let mut seen = HashSet::new();
-    for p in effects {
-        let sp = p.timing.shape_id;
-        if p.timing.group_id.is_none() || !seen.insert(sp) {
-            continue;
-        }
-        if seen.len() == 1 {
-            xml.push_str("<p:bldLst>");
-        }
-        if let Some(mode) = p.chart_build {
-            xml.push_str(&format!(r#"<p:bldGraphic spid="{sp}" grpId="0"><p:bldSub><a:bldChart xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" bld="{}"/></p:bldSub></p:bldGraphic>"#,mode.as_str()));
-        } else {
-            xml.push_str(&format!(r#"<p:bldP spid="{sp}" grpId="0"/>"#));
-        }
+    if depth < 2 {
+        xml.push_str(END);
     }
-    if !seen.is_empty() {
-        xml.push_str("</p:bldLst>");
+    if depth < 1 {
+        xml.push_str(END);
     }
-    xml.push_str("</p:timing>");
     xml.finish()
 }
 
+pub(crate) fn builds(effects: &[Playback]) -> String {
+    let mut xml = String::new();
+
+    for p in effects {
+        let sp = p.timing.shape_id;
+        let Some(group) = p.timing.group_id else {
+            continue;
+        };
+        let group = group.value();
+        if p.chart_build.is_some() {
+            xml.push_str(&format!(
+                r#"<p:bldGraphic spid="{sp}" grpId="{group}"><p:bldAsOne/></p:bldGraphic>"#
+            ));
+        } else {
+            let extra = if p.paragraph.is_some() {
+                r#" build="p""#
+            } else {
+                r#" animBg="1""#
+            };
+            xml.push_str(&format!(r#"<p:bldP spid="{sp}" grpId="{group}"{extra}/>"#));
+        }
+    }
+    xml
+}
+
 impl Playback {
-    #[inline(never)]
-    fn write(&self, out: &mut String, id: &mut u32, dur: u32) -> Result<()> {
+    pub(crate) fn subtype(&self) -> Result<u32> {
         let e = &self.timing;
         let class = e.effect.preset_class();
         let preset = e.effect.preset_id();
-        let trigger = match e.trigger {
-            Trigger::OnClick => "clickEffect",
-            Trigger::WithPrevious => "withEffect",
-            Trigger::AfterPrevious => "afterEffect",
-        };
-        let subtype = match e.direction.as_ref() {
+        Ok(match e.direction.as_ref() {
             Some(dir) => {
                 direction_subtype(&Effect::from_preset_id(preset), dir).ok_or_else(unsupported)?
             },
@@ -183,11 +232,23 @@ impl Playback {
                 ("entr" | "exit", 3 | 5 | 19) => 10,
                 _ => 0,
             },
-        };
+        })
+    }
+
+    #[inline(never)]
+    pub(crate) fn write(&self, out: &mut String, id: &mut u32, dur: u32) -> Result<()> {
+        let e = &self.timing;
+        let class = e.effect.preset_class();
+        let preset = e.effect.preset_id();
+        let trigger = e.trigger.node_type();
+        let subtype = self.subtype()?;
         *id += 1;
         write!(out, r#"<p:par><p:cTn id="{id}" presetID="{preset}" presetClass="{class}" presetSubtype="{subtype}" fill="hold""#).unwrap();
-        if e.group_id.is_some() {
-            out.push_str(r#" grpId="0""#);
+        if let Some(group) = e.group_id {
+            write!(out, r#" grpId="{}""#, group.value()).unwrap();
+        }
+        if (preset == 1 && matches!(class, "entr" | "exit")) || dur == 0 {
+            write!(out, r#" dur="{dur}""#).unwrap();
         }
         if let Some(v) = e.restart {
             write!(out, r#" restart="{}""#, v.as_str()).unwrap();
@@ -212,10 +273,10 @@ impl Playback {
             None => format!(r#"<p:tgtEl><p:spTgt spid="{sp}"/></p:tgtEl>"#),
         };
         let exit = class == "exit";
-        if class == "entr" || (exit && preset == 1) {
+        if class == "entr" {
             *id += 1;
-            let visible = if exit { "hidden" } else { "visible" };
-            let ms = if preset == 1 { dur } else { 1 };
+            let visible = "visible";
+            let ms = 1;
             write!(out,r#"<p:set><p:cBhvr><p:cTn id="{id}" dur="{ms}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn>{target}<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="{visible}"/></p:to></p:set>"#).unwrap();
         }
         match (class, preset) {
@@ -278,8 +339,12 @@ impl Playback {
             },
             _ => {
                 *id += 1;
-                let behavior =
-                    format!(r#"<p:cBhvr><p:cTn id="{id}" dur="{dur}" fill="hold"/>{target}"#);
+                let fill = if matches!(class, "entr" | "exit") && preset != 23 {
+                    ""
+                } else {
+                    r#" fill="hold""#
+                };
+                let behavior = format!(r#"<p:cBhvr><p:cTn id="{id}" dur="{dur}"{fill}/>{target}"#);
                 match (class,preset) {
                     ("emph",8) => write!(out,r#"<p:animRot by="21600000">{behavior}<p:attrNameLst><p:attrName>r</p:attrName></p:attrNameLst></p:cBhvr></p:animRot>"#).unwrap(),
                     ("emph",6) => write!(out,r#"<p:animScale>{behavior}</p:cBhvr><p:by x="150000" y="150000"/></p:animScale>"#).unwrap(),
@@ -305,6 +370,10 @@ impl Playback {
                     _=>return Err(unsupported()),
                 }
             },
+        }
+        if exit {
+            *id += 1;
+            write!(out,r#"<p:set><p:cBhvr><p:cTn id="{id}" dur="1" fill="hold"><p:stCondLst><p:cond delay="{}"/></p:stCondLst></p:cTn>{target}<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="hidden"/></p:to></p:set>"#,dur.saturating_sub(1)).unwrap();
         }
         out.push_str(END);
         Ok(())

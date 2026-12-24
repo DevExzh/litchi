@@ -212,7 +212,7 @@ impl Restart {
         }
     }
 
-    pub(in crate::animations) const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Always => "always",
             Self::WhenNotActive => "whenNotActive",
@@ -356,7 +356,7 @@ impl SyncBehavior {
 }
 
 impl Repeat {
-    pub(in crate::animations) fn write_value(self) -> String {
+    pub(crate) fn write_value(self) -> String {
         match self {
             Self::Finite(value) => value.to_string(),
             Self::Indefinite => "indefinite".to_string(),

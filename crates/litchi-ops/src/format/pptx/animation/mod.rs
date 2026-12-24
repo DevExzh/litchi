@@ -154,7 +154,10 @@ impl Pptx {
                 .unwrap_or_default()
         });
         let mut effect = new_effect(id, paragraph, chart);
-        effect.timing.order = index as u32 + 1;
+        effect.timing.order = 0;
+        if tree.kind == Kind::Picture {
+            effect.timing.group_id = None;
+        }
         effects.push(effect);
         update(&mut effects, index, node.props())?;
         let commit = self.publish_effects(slide, &effects, limits, Some(node.props()))?;
@@ -180,9 +183,6 @@ impl Pptx {
             update(&mut effects, a.effect, props)?;
         } else {
             effects.remove(a.effect);
-            for (i, e) in effects.iter_mut().enumerate().skip(a.effect) {
-                e.timing.order = i as u32 + 1;
-            }
         }
         self.publish_effects(a.slide as usize, &effects, limits, props)
     }

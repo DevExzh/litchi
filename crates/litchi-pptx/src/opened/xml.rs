@@ -2617,24 +2617,12 @@ pub(super) fn remove_selected(
         max_output_bytes,
         reference.map(|bytes| (bytes, shape_limits)),
     )?;
-    let candidate = match validate_shape_removal_dependencies(&candidate, removed_identities) {
-        Err(err) if memchr::memmem::find(&candidate, b"timing").is_some() => {
-            let next = super::transaction::animation::remove(
-                xml,
-                &candidate,
-                removed_identities,
-                max_output_bytes,
-            )
-            .map_err(|_| err)?;
-            validate_shape_removal_dependencies(&next, removed_identities)?;
-            next
-        },
-        result => {
-            result?;
-            candidate
-        },
-    };
-
+    let candidate = super::transaction::animation::remove_targets(
+        xml,
+        candidate,
+        removed_identities,
+        max_output_bytes,
+    )?;
     let published = crate::shape::Scene::read(&candidate, shape_limits)?;
     if published.is_rewritten()
         || published.len().checked_add(removed_identities.len()) != Some(original.len())

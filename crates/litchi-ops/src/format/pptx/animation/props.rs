@@ -234,92 +234,96 @@ fn assign(p: &mut Playback, fields: &[Option<String>; 15]) -> std::result::Resul
             .transpose()
     };
     let e = &mut p.timing;
-    let class = match get(1) {
-        Some("entrance") => "entr",
-        Some("exit") => "exit",
-        Some("emphasis") => "emph",
-        Some("motion") => "path",
-        Some(_) => return Err(bad(1)),
-        None => e.effect.preset_class(),
-    };
-    let direction = get(6).map(|v| match v {
-        "l" => "left",
-        "r" => "right",
-        "u" | "top" => "up",
-        "d" | "bottom" => "down",
-        _ => v,
-    });
-    if direction.is_some_and(|d| !DIRECTIONS.iter().any(|x| x.1 == d)) {
-        return Err(bad(6));
-    }
-    let preset = num(2, u32::MAX)?;
-    if class == "path" {
-        if fields[0].is_some() {
-            return Err(bad(0));
-        }
-        if fields[12].is_none()
-            && fields[13].is_none()
-            && preset.is_none()
-            && p.motion_path.is_none()
-        {
-            return Err(unsupported(1));
-        }
-        super::motion::apply(p, get(12), get(13), direction, preset)
-            .map_err(|i| if i == 13 { bad(i) } else { unsupported(i) })?;
-    } else {
-        for i in [12, 13] {
-            if fields[i].is_some() {
-                return Err(unsupported(i));
-            }
-        }
-        let mut id = preset.unwrap_or(e.effect.preset_id());
-        if let Some(name) = get(0) {
-            let name = if name == "grow" { "growShrink" } else { name };
-            id = names(class)
-                .iter()
-                .find(|x| x.1.eq_ignore_ascii_case(name))
-                .ok_or_else(|| unsupported(0))?
-                .0;
-            if preset.is_some_and(|v| v != id) {
-                return Err(bad(2));
-            }
-        }
-        if !names(class).iter().any(|x| x.0 == id) {
-            return Err(unsupported(if preset.is_some() { 2 } else { 1 }));
-        }
-        if id != e.effect.preset_id() || class != e.effect.preset_class() {
-            e.direction = None;
-            p.motion_path = None;
-            e.effect = Effect::from_preset_parts(class, id);
-        }
-        let allowed = match (e.effect.preset_class(), id) {
-            ("entr" | "exit", 2 | 22) => 0..4,
-            (_, 23) => 4..6,
-            (_, 16) => 6..8,
-            _ => 0..0,
+    if [0, 1, 2, 6, 12, 13].iter().any(|&i| fields[i].is_some()) {
+        let class = match get(1) {
+            Some("entrance") => "entr",
+            Some("exit") => "exit",
+            Some("emphasis") => "emph",
+            Some("motion") => "path",
+            Some(_) => return Err(bad(1)),
+            None => e.effect.preset_class(),
         };
-        if let Some(dir) = direction {
-            e.direction = Some(
-                DIRECTIONS[allowed]
+        let direction = get(6).map(|v| match v {
+            "l" => "left",
+            "r" => "right",
+            "u" | "top" => "up",
+            "d" | "bottom" => "down",
+            _ => v,
+        });
+        if direction.is_some_and(|d| !DIRECTIONS.iter().any(|x| x.1 == d)) {
+            return Err(bad(6));
+        }
+        let preset = num(2, u32::MAX)?;
+        if class == "path" {
+            if fields[0].is_some() {
+                return Err(bad(0));
+            }
+            if fields[12].is_none()
+                && fields[13].is_none()
+                && preset.is_none()
+                && p.motion_path.is_none()
+            {
+                return Err(unsupported(1));
+            }
+            super::motion::apply(p, get(12), get(13), direction, preset)
+                .map_err(|i| if i == 13 { bad(i) } else { unsupported(i) })?;
+        } else {
+            for i in [12, 13] {
+                if fields[i].is_some() {
+                    return Err(unsupported(i));
+                }
+            }
+            let mut id = preset.unwrap_or(e.effect.preset_id());
+            if let Some(name) = get(0) {
+                let name = if name == "grow" { "growShrink" } else { name };
+                id = names(class)
                     .iter()
-                    .find(|x| x.1 == dir)
-                    .ok_or_else(|| unsupported(6))?
-                    .0
-                    .clone(),
-            );
-        } else if e.direction.is_none() && !allowed.is_empty() {
-            e.direction = Some(match id {
-                2 => Direction::Down,
-                22 => Direction::Right,
-                16 => Direction::HorizontalIn,
-                _ => {
-                    if e.effect.preset_class() == "exit" {
-                        Direction::Out
-                    } else {
-                        Direction::In
-                    }
-                },
-            });
+                    .find(|x| x.1.eq_ignore_ascii_case(name))
+                    .ok_or_else(|| unsupported(0))?
+                    .0;
+                if preset.is_some_and(|v| v != id) {
+                    return Err(bad(2));
+                }
+            }
+            if !names(class).iter().any(|x| x.0 == id) {
+                return Err(unsupported(if preset.is_some() { 2 } else { 1 }));
+            }
+            if id != e.effect.preset_id() || class != e.effect.preset_class() {
+                if id != e.effect.preset_id() {
+                    e.direction = None;
+                }
+                p.motion_path = None;
+                e.effect = Effect::from_preset_parts(class, id);
+            }
+            let allowed = match (e.effect.preset_class(), id) {
+                ("entr" | "exit", 2 | 22) => 0..4,
+                (_, 23) => 4..6,
+                (_, 16) => 6..8,
+                _ => 0..0,
+            };
+            if let Some(dir) = direction {
+                e.direction = Some(
+                    DIRECTIONS[allowed]
+                        .iter()
+                        .find(|x| x.1 == dir)
+                        .ok_or_else(|| unsupported(6))?
+                        .0
+                        .clone(),
+                );
+            } else if e.direction.is_none() && !allowed.is_empty() {
+                e.direction = Some(match id {
+                    2 => Direction::Down,
+                    22 => Direction::Right,
+                    16 => Direction::HorizontalIn,
+                    _ => {
+                        if e.effect.preset_class() == "exit" {
+                            Direction::Out
+                        } else {
+                            Direction::In
+                        }
+                    },
+                });
+            }
         }
     }
     let e = &mut p.timing;

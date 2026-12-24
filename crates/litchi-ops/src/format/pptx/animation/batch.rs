@@ -54,7 +54,7 @@ impl Pptx {
                 return None;
             }
             let mut effect = new_effect((*ids.get(i.get())?)?, None, None);
-            effect.timing.order = effects.len() as u32 + 1;
+            effect.timing.order = 0;
             props::apply(&mut effect, node.props()).ok()?;
             paths.push(Some(Box::new(path(n.get(), effects.len()))));
             effects.push(effect);

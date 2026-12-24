@@ -65,7 +65,7 @@ impl Pptx {
             .unwrap_or(effects.len());
         if index == effects.len() {
             let mut p = new_effect(id, None, None);
-            p.timing.order = index as u32 + 1;
+            p.timing.order = 0;
             p.timing.duration = 400u32.into();
             effects.push(p);
         }
