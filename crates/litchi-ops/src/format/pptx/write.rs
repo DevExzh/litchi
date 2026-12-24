@@ -308,7 +308,7 @@ impl Pptx {
         } else {
             self.check_source()?;
         }
-        let result = (|| self.set_inner(target, Props::from_props(props)?, limits))()
+        let result = (|| self.set_any(target, Props::from_props(props)?, limits))()
             .map_err(|error| error.with_format(FileFormat::Pptx));
         result.and_then(|commit| {
             // Every native proof retains source/target endpoints, including
@@ -364,16 +364,6 @@ impl Pptx {
         limits: &SemanticLimits,
     ) -> Result<Commit> {
         let kind = request::target_kind(&target).unwrap_or(Kind::Shape);
-        if kind == Kind::Animation {
-            return self.edit_animation(&target, Some(&props), limits);
-        }
-        if kind == Kind::Shape
-            && props
-                .iter()
-                .any(|(k, _)| k.eq_ignore_ascii_case("animation"))
-        {
-            return self.set_short_animation(target, props, limits);
-        }
         let mut request =
             Request::admit(kind, &props, limits).map_err(|e| request::spelled(&props, e))?;
         self.apply_request(target, props, limits, &mut request)

@@ -124,6 +124,26 @@ impl Pptx {
         self.commit_native(source, edit)
     }
 
+    /// Assign to any element, an effect and the short form of a shape included.
+    pub(super) fn set_any(
+        &self,
+        target: TargetArg<'_>,
+        props: Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<Commit> {
+        match super::write::request::target_kind(&target).unwrap_or(Kind::Shape) {
+            Kind::Animation => self.edit_animation(&target, Some(&props), limits),
+            Kind::Shape
+                if props
+                    .iter()
+                    .any(|(k, _)| k.eq_ignore_ascii_case("animation")) =>
+            {
+                self.set_short_animation(target, props, limits)
+            },
+            _ => self.set_inner(target, props, limits),
+        }
+    }
+
     #[inline(never)]
     pub(super) fn add_animation(
         &self,
