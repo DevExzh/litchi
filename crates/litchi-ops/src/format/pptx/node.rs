@@ -1349,6 +1349,15 @@ impl<'f> Node<'f> {
         Ok(Some(u32::try_from(count).unwrap_or(u32::MAX)))
     }
 
+    pub(super) fn inherited(&self, index: usize) -> bool {
+        match &self.item {
+            Item::Presentation => index >= PRESENTATION_PROPS.len(),
+            Item::Run(_) => index >= RUN_PROPS.len(),
+            Item::Tree(t) if t.kind == Kind::Shape => index >= SHAPE_READ_PROPS.len(),
+            _ => false,
+        }
+    }
+
     /// The value at `index` of the node's property table: what
     /// [`Self::format_member`] gives there. A shape-tree element other than
     /// a table reads only that key's inputs (its transform, alternative
@@ -1356,13 +1365,7 @@ impl<'f> Node<'f> {
     /// does not decode the text body; a read error of an input
     /// the key does not use is not reported here, but by `format`.
     pub(super) fn prop_member(&self, index: usize) -> Result<Option<Value<'_>>> {
-        let inherited = match &self.item {
-            Item::Presentation => index >= PRESENTATION_PROPS.len(),
-            Item::Run(_) => index >= RUN_PROPS.len(),
-            Item::Tree(t) if t.kind == Kind::Shape => index >= SHAPE_READ_PROPS.len(),
-            _ => false,
-        };
-        if inherited {
+        if self.inherited(index) {
             return Ok(self.project_format(true)?.get(index));
         }
         if let Item::Cell(cell) = &self.item
