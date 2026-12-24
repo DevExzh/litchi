@@ -10,6 +10,7 @@
 //! current-only.
 
 use core::mem::size_of;
+use litchi_iwa_protos::buffa_package_metadata_generated::LitchiIwaPackageMetadataProjection as projection;
 
 use super::{
     Budget, ComponentSelector, InvalidReason, RewriteError, RewriteExecutionLimits,
@@ -395,7 +396,7 @@ fn scan_component_removal_metadata(
         .filter(|identifier| *identifier != 0)
         .ok_or_else(|| RewriteError::invalid(InvalidReason::InvalidIdentifier))?;
     budget.message(source, 1)?;
-    let view: super::projection::PackageMetadataArchiveLazyView<'_> = budget
+    let view: projection::PackageMetadataArchiveLazyView<'_> = budget
         .options
         .buffa()
         .decode_lazy_view(source)
@@ -471,7 +472,7 @@ fn component_removal_header<'source>(
 ) -> Result<(u64, &'source str), RewriteError> {
     let (identifier, locator) = component_header(source, budget, depth)?;
     budget.message(source, depth)?;
-    let view: super::projection::ComponentInfoArchiveLazyView<'_> = budget
+    let view: projection::ComponentInfoArchiveLazyView<'_> = budget
         .options
         .buffa()
         .decode_lazy_view(source)
@@ -722,7 +723,7 @@ fn rewrite_component_removal_payload(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::package_metadata_codec::PackageMetadataVisitor;
+    use crate::package::metadata::PackageMetadataVisitor;
 
     fn key(output: &mut Vec<u8>, number: u32, wire: u8) {
         varint(output, (u64::from(number) << 3) | u64::from(wire));

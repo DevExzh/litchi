@@ -2333,7 +2333,7 @@ impl super::chart_axis_support::AxisSupportBudget for ValueAxisBudget {
         &self,
         package: &Package,
     ) -> Result<
-        litchi_iwa_protos::package_metadata_codec::RewriteOptions,
+        litchi_iwa_codecs::package::metadata::RewriteOptions,
         super::chart_axis_support::AxisSupportError,
     > {
         let limits = package
@@ -2345,30 +2345,28 @@ impl super::chart_axis_support::AxisSupportBudget for ValueAxisBudget {
                 .map(|value| value.min(limits.max_input_bytes()))
                 .ok_or(super::chart_axis_support::AxisSupportError::InvalidSource)
         };
-        Ok(
-            litchi_iwa_protos::package_metadata_codec::RewriteOptions::new(
-                remaining(self.maximum_input, self.input)?,
-                remaining(self.maximum_output, self.output)?,
-                remaining(self.maximum_fields, self.fields)?,
-                remaining(self.maximum_work, self.work)?,
-                u32::try_from(limits.max_nesting())
-                    .map_err(|_| super::chart_axis_support::AxisSupportError::InvalidSource)?,
-                self.maximum_references
-                    .checked_sub(self.references)
-                    .ok_or(super::chart_axis_support::AxisSupportError::InvalidSource)?,
-                self.maximum_references
-                    .checked_sub(self.references)
-                    .ok_or(super::chart_axis_support::AxisSupportError::InvalidSource)?,
-                self.maximum_allocations
-                    .checked_sub(self.allocations)
-                    .ok_or(super::chart_axis_support::AxisSupportError::InvalidSource)?,
-            ),
-        )
+        Ok(litchi_iwa_codecs::package::metadata::RewriteOptions::new(
+            remaining(self.maximum_input, self.input)?,
+            remaining(self.maximum_output, self.output)?,
+            remaining(self.maximum_fields, self.fields)?,
+            remaining(self.maximum_work, self.work)?,
+            u32::try_from(limits.max_nesting())
+                .map_err(|_| super::chart_axis_support::AxisSupportError::InvalidSource)?,
+            self.maximum_references
+                .checked_sub(self.references)
+                .ok_or(super::chart_axis_support::AxisSupportError::InvalidSource)?,
+            self.maximum_references
+                .checked_sub(self.references)
+                .ok_or(super::chart_axis_support::AxisSupportError::InvalidSource)?,
+            self.maximum_allocations
+                .checked_sub(self.allocations)
+                .ok_or(super::chart_axis_support::AxisSupportError::InvalidSource)?,
+        ))
     }
 
     fn charge_metadata_report(
         &mut self,
-        report: litchi_iwa_protos::package_metadata_codec::RewriteReport,
+        report: litchi_iwa_codecs::package::metadata::RewriteReport,
     ) -> Result<(), super::chart_axis_support::AxisSupportError> {
         self.input(report.input_bytes()).map_err(map_budget_error)?;
         self.output(report.output_bytes())

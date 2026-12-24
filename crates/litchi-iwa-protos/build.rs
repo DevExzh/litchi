@@ -38,8 +38,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed={PROTO_DIRECTORY}");
     println!("cargo:rerun-if-changed={BUFFA_PROJECTION_DIRECTORY}");
     println!("cargo:rerun-if-changed=src/archive_codec.rs");
-    println!("cargo:rerun-if-changed=src/package_metadata_codec.rs");
-    println!("cargo:rerun-if-changed=src/package_metadata_codec/component_removal.rs");
     println!("cargo:rerun-if-changed=src/package_metadata_media_codec.rs");
     println!("cargo:rerun-if-changed=src/production_codec_guard.rs");
     println!("cargo:rerun-if-changed=src/lib.rs");
@@ -2289,11 +2287,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "src/archive_codec.rs",
             "buffa_archive_header_generated::LitchiIwaArchiveHeaderProjection",
             "mod buffa_archive_header_generated {",
-        ),
-        (
-            "src/package_metadata_codec.rs",
-            "crate::buffa_package_metadata_generated::",
-            "mod buffa_package_metadata_generated {",
         ),
         (
             "src/package_metadata_media_codec.rs",
@@ -5240,30 +5233,6 @@ message UUIDArchive {
 required uint64 lower = 1;
 required uint64 upper = 2;
 }"#;
-    const CODEC_SYMBOLS: &[&str] = &[
-        "pub struct RewriteOptions",
-        "pub struct ComponentSelector",
-        "pub struct SaveTokenBatch",
-        "pub struct ObjectUuidAddition",
-        "pub struct ExternalReferenceAddition",
-        "pub struct Batch",
-        "pub struct ObjectUuidRemoval",
-        "pub struct ExternalReferenceRemoval",
-        "pub struct DataReferenceOwnerRemoval",
-        "pub struct RemovalBatch",
-        "pub struct ComponentDescriptor",
-        "pub struct ObjectUuidDescriptor",
-        "pub struct ExternalReferenceDescriptor",
-        "pub trait PackageMetadataVisitor",
-        "pub fn inspect_package_metadata_with_visitor",
-        "pub fn rewrite_package_metadata",
-        "pub fn rewrite_package_metadata_save_tokens",
-        "pub fn remove_package_metadata",
-        "precharge_rewrite_and_verification",
-        "try_reserve_exact",
-    ];
-    let codec = fs::read_to_string("src/package_metadata_codec.rs")?;
-    let production = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if !CANONICAL
         .iter()
@@ -5272,21 +5241,9 @@ required uint64 upper = 2;
         || projection.contains("repeated ")
         || projection.len() > 2 * 1024
         || lib
-            .matches("mod buffa_package_metadata_generated {")
+            .matches("#[doc(hidden)]\npub mod buffa_package_metadata_generated {")
             .count()
             != 1
-        || lib.matches("pub mod package_metadata_codec;").count() != 1
-        || lib.contains("pub mod buffa_package_metadata_generated")
-        || !CODEC_SYMBOLS
-            .iter()
-            .all(|symbol| production.contains(symbol))
-        || production.contains("RepeatedView")
-        || production.contains("LazyRepeatedView")
-        || production.contains("prost::")
-        || production.contains("to_owned_message")
-        || production.contains("encode_to_vec")
-        || production.contains("try_encode")
-        || production.contains(".encode(")
     {
         return Err("PackageMetadata projection/codec drifted from canonical TSP registry fields, exceeded its source budget, exposed generated repeated storage, or introduced generated/Prost encoding".into());
     }

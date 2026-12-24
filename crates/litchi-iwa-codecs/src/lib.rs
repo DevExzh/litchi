@@ -4,6 +4,7 @@
 //!
 //! Pages, Numbers and Keynote share the following record families.
 //!
+//! - [`package`] handles the package metadata registry.
 //! - [`text`] handles [hyperlinks](text::hyperlink), [number attachments](text::number_attachment),
 //!   `storage`, `annotation_author` and `comment_storage`, including comment lifecycle operations.
 //! - [`drawable`] handles `parent`, `container`, `image_adjustments`, `movie_playback`,
@@ -35,6 +36,7 @@ pub mod drawable;
 mod fill;
 pub mod keynote;
 pub mod numbers;
+pub mod package;
 pub mod pages;
 pub mod table;
 pub mod text;

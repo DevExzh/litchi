@@ -1522,7 +1522,7 @@ impl AxisSupportBudget for ChartFontSelectionBudget<'_> {
     fn metadata_options(
         &self,
         package: &Package,
-    ) -> Result<litchi_iwa_protos::package_metadata_codec::RewriteOptions, AxisSupportError> {
+    ) -> Result<litchi_iwa_codecs::package::metadata::RewriteOptions, AxisSupportError> {
         let wire = self
             .budget
             .residual(package)
@@ -1530,31 +1530,29 @@ impl AxisSupportBudget for ChartFontSelectionBudget<'_> {
             .map_err(map_selection_budget_error)?;
         let recursion =
             u32::try_from(wire.max_nesting()).map_err(|_| AxisSupportError::InvalidSource)?;
-        Ok(
-            litchi_iwa_protos::package_metadata_codec::RewriteOptions::new(
-                wire.max_input_bytes(),
-                wire.max_output_bytes(),
-                self.fields
-                    .remaining()
-                    .map_err(map_selection_budget_error)?,
-                wire.max_rewrite_work(),
-                recursion,
-                package.state.source.components().len(),
-                self.budget
-                    .remaining_references()
-                    .map_err(map_transaction_error)
-                    .map_err(map_selection_budget_error)?,
-                self.budget
-                    .remaining_allocations()
-                    .map_err(map_transaction_error)
-                    .map_err(map_selection_budget_error)?,
-            ),
-        )
+        Ok(litchi_iwa_codecs::package::metadata::RewriteOptions::new(
+            wire.max_input_bytes(),
+            wire.max_output_bytes(),
+            self.fields
+                .remaining()
+                .map_err(map_selection_budget_error)?,
+            wire.max_rewrite_work(),
+            recursion,
+            package.state.source.components().len(),
+            self.budget
+                .remaining_references()
+                .map_err(map_transaction_error)
+                .map_err(map_selection_budget_error)?,
+            self.budget
+                .remaining_allocations()
+                .map_err(map_transaction_error)
+                .map_err(map_selection_budget_error)?,
+        ))
     }
 
     fn charge_metadata_report(
         &mut self,
-        report: litchi_iwa_protos::package_metadata_codec::RewriteReport,
+        report: litchi_iwa_codecs::package::metadata::RewriteReport,
     ) -> Result<(), AxisSupportError> {
         map_selection_budget_result(
             self.budget
@@ -4088,40 +4086,37 @@ fn map_codec_error(error: litchi_iwa_codecs::chart::style::Error) -> Error {
     }
 }
 
-fn map_registry_error(error: litchi_iwa_protos::package_metadata_codec::RewriteError) -> Error {
+fn map_registry_error(error: litchi_iwa_codecs::package::metadata::RewriteError) -> Error {
     if let Some(amount) = error.allocation_request() {
         return Error::Allocation { amount };
     }
     if let Some(limit) = error.resource_limit() {
         let (kind, observed, maximum) = match limit {
-            litchi_iwa_protos::package_metadata_codec::RewriteLimit::InputBytes {
+            litchi_iwa_codecs::package::metadata::RewriteLimit::InputBytes {
                 observed,
                 maximum,
             } => (LimitKind::InputBytes, observed, maximum),
-            litchi_iwa_protos::package_metadata_codec::RewriteLimit::OutputBytes {
+            litchi_iwa_codecs::package::metadata::RewriteLimit::OutputBytes {
                 observed,
                 maximum,
             } => (LimitKind::OutputBytes, observed, maximum),
-            litchi_iwa_protos::package_metadata_codec::RewriteLimit::Fields {
-                observed,
-                maximum,
-            } => (LimitKind::WireFields, observed, maximum),
-            litchi_iwa_protos::package_metadata_codec::RewriteLimit::Work { observed, maximum } => {
+            litchi_iwa_codecs::package::metadata::RewriteLimit::Fields { observed, maximum } => {
+                (LimitKind::WireFields, observed, maximum)
+            },
+            litchi_iwa_codecs::package::metadata::RewriteLimit::Work { observed, maximum } => {
                 (LimitKind::WireWork, observed, maximum)
             },
-            litchi_iwa_protos::package_metadata_codec::RewriteLimit::Nesting {
-                observed,
-                maximum,
-            } => (LimitKind::WireNesting, observed as usize, maximum as usize),
-            litchi_iwa_protos::package_metadata_codec::RewriteLimit::Components {
+            litchi_iwa_codecs::package::metadata::RewriteLimit::Nesting { observed, maximum } => {
+                (LimitKind::WireNesting, observed as usize, maximum as usize)
+            },
+            litchi_iwa_codecs::package::metadata::RewriteLimit::Components {
                 observed,
                 maximum,
             }
-            | litchi_iwa_protos::package_metadata_codec::RewriteLimit::Additions {
-                observed,
-                maximum,
-            } => (LimitKind::Entries, observed, maximum),
-            litchi_iwa_protos::package_metadata_codec::RewriteLimit::References {
+            | litchi_iwa_codecs::package::metadata::RewriteLimit::Additions { observed, maximum } => {
+                (LimitKind::Entries, observed, maximum)
+            },
+            litchi_iwa_codecs::package::metadata::RewriteLimit::References {
                 observed,
                 maximum,
             } => (LimitKind::References, observed, maximum),

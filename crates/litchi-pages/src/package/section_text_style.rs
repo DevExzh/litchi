@@ -19,12 +19,12 @@ use std::sync::Arc;
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::{EntryEdit, OwnedExactArtifacts, SharedBytes};
-use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
-use litchi_iwa_protos::package_metadata_codec::{
+use litchi_iwa_codecs::package::metadata::{
     Batch, ComponentDescriptor, ComponentSelector, ExternalReferenceAddition, ObjectUuidAddition,
     ObjectUuidDescriptor, PackageMetadataVisitor, RewriteError, RewriteLimit, RewriteOptions,
     UuidBits, inspect_package_metadata_with_visitor, rewrite_package_metadata,
 };
+use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
 use litchi_iwa_text::TextSpan;
 use litchi_iwa_text_wire::CharacterProperties;
 use thiserror::Error as ThisError;
@@ -1275,7 +1275,7 @@ mod verification_tests {
 #[cfg(test)]
 mod wire_error_tests {
     use super::{Error, LimitKind, Registry, RewriteOptions, map_rewrite};
-    use litchi_iwa_protos::package_metadata_codec::inspect_package_metadata_with_visitor;
+    use litchi_iwa_codecs::package::metadata::inspect_package_metadata_with_visitor;
 
     #[test]
     fn registry_limits_keep_the_codec_resource_and_counts() {

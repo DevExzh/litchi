@@ -18,10 +18,10 @@ use std::{
 };
 
 use litchi_iwa_archive::package::EntryEdit;
+use litchi_iwa_codecs::package::metadata as package_metadata_codec;
 use litchi_iwa_codecs::pages::header_footer as pages_header_footer_codec;
 use litchi_iwa_codecs::pages::section as pages_section_codec;
 use litchi_iwa_core::{RawMessage, SnappyStream};
-use litchi_iwa_protos::package_metadata_codec;
 use thiserror::Error as ThisError;
 
 use super::{

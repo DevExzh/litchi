@@ -11,6 +11,9 @@
 use std::sync::Arc;
 
 use litchi_iwa_archive::package::{EntryEdit, OwnedExactArtifacts};
+use litchi_iwa_codecs::package::metadata::{
+    CombinedBatch, CombinedSaveTokenBatch, RewriteOptions as MetadataRewriteOptions, SaveTokenBatch,
+};
 use litchi_iwa_codecs::table::cells::storage as numbers_table_cell_storage_codec;
 use litchi_iwa_codecs::text::comment_storage::{
     CommentStorageLeafWrite, DateSnapshot, DecodeOptions, UuidSnapshot,
@@ -25,9 +28,6 @@ use litchi_iwa_common::{
 };
 use litchi_iwa_core::archive::{FieldObjectReferenceTransition, ObjectReferenceTransition};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, FieldType, RawMessage, SnappyStream};
-use litchi_iwa_protos::package_metadata_codec::{
-    CombinedBatch, CombinedSaveTokenBatch, RewriteOptions as MetadataRewriteOptions, SaveTokenBatch,
-};
 
 use crate::{SheetSelector, TableSelector};
 

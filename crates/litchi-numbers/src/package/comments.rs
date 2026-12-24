@@ -22,6 +22,10 @@ use std::{
 
 use litchi_iwa_archive::package::OwnedExactArtifacts;
 use litchi_iwa_archive::{SourceCatalog, package::EntryEdit};
+use litchi_iwa_codecs::package::metadata::{
+    RewriteOptions as MetadataRewriteOptions, SaveTokenBatch,
+    inspect_package_metadata_with_visitor, rewrite_package_metadata_save_tokens,
+};
 use litchi_iwa_codecs::table::cells::storage as numbers_table_cell_storage_codec;
 use litchi_iwa_codecs::table::info as table_info_codec;
 use litchi_iwa_codecs::text::comment_storage as comment_storage_codec;
@@ -35,13 +39,7 @@ use litchi_iwa_core::{
     Archive, ArchiveReferenceKind, ArchiveReferenceOccurrence, ArchiveReferencePolicy,
     ArchiveReferenceVisitor, RawMessage, SnappyStream,
 };
-use litchi_iwa_protos::{
-    package_metadata_codec::{
-        RewriteOptions as MetadataRewriteOptions, SaveTokenBatch,
-        inspect_package_metadata_with_visitor, rewrite_package_metadata_save_tokens,
-    },
-    tst,
-};
+use litchi_iwa_protos::tst;
 use thiserror::Error as ThisError;
 
 use crate::{SheetSelector, TableSelector, table::At};
@@ -3350,8 +3348,8 @@ fn prepare_metadata_uuid_removal_entry(
         .touched_selectors(&components)
         .map_err(|_| Error::Refused(Refusal::UnsupportedDependency { path }))?;
     let removals = [removal];
-    let batch = litchi_iwa_protos::package_metadata_codec::RemovalSaveTokenBatch::new(
-        litchi_iwa_protos::package_metadata_codec::RemovalBatch::new(
+    let batch = litchi_iwa_codecs::package::metadata::RemovalSaveTokenBatch::new(
+        litchi_iwa_codecs::package::metadata::RemovalBatch::new(
             registry.last_object_identifier(),
             &removals,
             &[],

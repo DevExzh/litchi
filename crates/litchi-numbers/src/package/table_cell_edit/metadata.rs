@@ -2,7 +2,7 @@
 
 use core::mem::size_of;
 
-use litchi_iwa_protos::package_metadata_codec::{
+use litchi_iwa_codecs::package::metadata::{
     ComponentDescriptor, ComponentSelector, ObjectUuidDescriptor, PackageMetadataVisitor,
     RewriteError, RewriteOptions, RewriteReport, UuidBits, inspect_package_metadata_with_visitor,
 };

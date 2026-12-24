@@ -17,6 +17,8 @@ mod keynote;
 mod lexed_source;
 #[path = "source_rules/numbers.rs"]
 mod numbers;
+#[path = "source_rules/package.rs"]
+mod package;
 #[path = "source_rules/pages.rs"]
 mod pages;
 #[path = "source_rules/projections.rs"]

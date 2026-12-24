@@ -10,6 +10,14 @@ use std::sync::{Arc, OnceLock};
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::{Catalog, Entry, EntryEdit};
+use litchi_iwa_codecs::package::metadata::{
+    self as metadata_codec, CombinedBatch, CombinedSaveTokenBatch, ComponentSelector,
+    ExternalReferenceAddition, ExternalReferenceRemoval, ObjectUuidAddition,
+    PackageMetadataVisitor, RewriteError as MetadataRewriteError,
+    RewriteOptions as MetadataRewriteOptions, SaveTokenBatch, UuidBits,
+    inspect_package_metadata_with_visitor,
+    prepare_package_metadata_combined_additions_and_removals_and_save_tokens,
+};
 use litchi_iwa_codecs::table::appearance as appearance_codec;
 use litchi_iwa_codecs::table::info as table_info_codec;
 use litchi_iwa_common::{
@@ -20,14 +28,6 @@ use litchi_iwa_core::{
     Archive, ArchiveObject, ArchiveReferenceKind, ArchiveReferenceOccurrence,
     ArchiveReferencePolicy, ArchiveReferenceScope, ArchiveReferenceVisitor, FieldType, RawMessage,
     SnappyStream,
-};
-use litchi_iwa_protos::package_metadata_codec::{
-    self as metadata_codec, CombinedBatch, CombinedSaveTokenBatch, ComponentSelector,
-    ExternalReferenceAddition, ExternalReferenceRemoval, ObjectUuidAddition,
-    PackageMetadataVisitor, RewriteError as MetadataRewriteError,
-    RewriteOptions as MetadataRewriteOptions, SaveTokenBatch, UuidBits,
-    inspect_package_metadata_with_visitor,
-    prepare_package_metadata_combined_additions_and_removals_and_save_tokens,
 };
 use thiserror::Error as ThisError;
 

@@ -10,7 +10,7 @@
 use std::{fmt, sync::Arc};
 
 use litchi_iwa_archive::package::OwnedExactArtifacts;
-use litchi_iwa_protos::package_metadata_codec::RewriteOptions as MetadataRewriteOptions;
+use litchi_iwa_codecs::package::metadata::RewriteOptions as MetadataRewriteOptions;
 use thiserror::Error as ThisError;
 
 use crate::{SheetSelector, TableSelector, table::At};

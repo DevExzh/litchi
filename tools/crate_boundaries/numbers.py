@@ -4876,13 +4876,13 @@ NUMBERS_NAMES_SAVE_TOKEN_ROUTE_FORBIDDEN_PATTERNS = (
 )
 NUMBERS_NAMES_SAVE_TOKEN_MODULE_IMPORT = re.compile(
     r"^[ \t]*(?:pub[ \t\r\n]+)?use[ \t\r\n]+"
-    r"litchi_iwa_protos[ \t\r\n]*::[ \t\r\n]*"
-    r"package_metadata_codec\b(?P<tail>[^;]*);",
+    r"litchi_iwa_codecs[ \t\r\n]*::[ \t\r\n]*package[ \t\r\n]*::[ \t\r\n]*"
+    r"metadata\b(?P<tail>[^;]*);",
     re.MULTILINE,
 )
 NUMBERS_NAMES_SAVE_TOKEN_IWA_USE = re.compile(
     r"^[ \t]*(?:pub[ \t\r\n]+)?use[ \t\r\n]+"
-    r"litchi_iwa_protos[ \t\r\n]*::[ \t\r\n]*(?P<path>[^;]+);",
+    r"litchi_iwa_codecs[ \t\r\n]*::[ \t\r\n]*package[ \t\r\n]*::[ \t\r\n]*(?P<path>[^;]+);",
     re.MULTILINE,
 )
 NUMBERS_NAMES_SAVE_TOKEN_MODULE_ALIAS = re.compile(
@@ -4891,7 +4891,7 @@ NUMBERS_NAMES_SAVE_TOKEN_MODULE_ALIAS = re.compile(
 NUMBERS_NAMES_SAVE_TOKEN_FORBIDDEN_NORMAL_DEPENDENCIES = frozenset(
     {"prost", "prost-types"}
 )
-NUMBERS_NAMES_SAVE_TOKEN_REQUIRED_NORMAL_DEPENDENCY = "litchi-iwa-protos"
+NUMBERS_NAMES_SAVE_TOKEN_REQUIRED_NORMAL_DEPENDENCY = "litchi-iwa-codecs"
 NUMBERS_SHEET_ORDER_SEMANTIC_SOURCE = NUMBERS_SOURCE_ROOT / "sheet" / "order.rs"
 NUMBERS_SHEET_ORDER_OWNER_SOURCE = NUMBERS_SOURCE_ROOT / "package" / "sheet_order.rs"
 NUMBERS_SHEET_ORDER_OWNER_HELPER_ROOT = NUMBERS_SOURCE_ROOT / "package" / "sheet_order"
@@ -5296,17 +5296,17 @@ def _numbers_names_codec_aliases(source: str) -> frozenset[str]:
     masked_source = _mask_rust_non_code(source)
     for import_match in NUMBERS_NAMES_SAVE_TOKEN_IWA_USE.finditer(masked_source):
         imported_path = import_match.group("path")
-        if "package_metadata_codec" not in imported_path:
+        if "metadata" not in imported_path:
             continue
         alias_match = re.search(
-            r"\bpackage_metadata_codec[ \t\r\n]+as[ \t\r\n]+"
+            r"\bmetadata[ \t\r\n]+as[ \t\r\n]+"
             r"(?:r#)?(?P<alias>[A-Za-z_][A-Za-z0-9_]*)\b",
             imported_path,
         )
         aliases.add(
             alias_match.group("alias")
             if alias_match is not None
-            else "package_metadata_codec"
+            else "metadata"
         )
     return frozenset(aliases)
 
@@ -5888,7 +5888,7 @@ def audit_numbers_names_facade_source_topology(root: Path = ROOT) -> list[str]:
         masked_source = _mask_rust_non_code(source)
         public_codec_module = re.compile(
             r"^[ \t]*pub(?:[ \t\r\n]*\([^()]*\))?[ \t\r\n]+"
-            r"mod[ \t\r\n]+(?:r#)?package_metadata_codec\b",
+            r"mod[ \t\r\n]+(?:r#)?(?:metadata|package_metadata_codec)\b",
             re.MULTILINE,
         )
         for module_match in public_codec_module.finditer(masked_source):
@@ -5917,8 +5917,8 @@ def audit_numbers_names_facade_source_topology(root: Path = ROOT) -> list[str]:
             if public_declaration:
                 codec_reexport = bool(
                     re.search(
-                        r"(?<![A-Za-z0-9_:#.])litchi_iwa_protos"
-                        r"[ \t\r\n]*::[ \t\r\n]*package_metadata_codec\b",
+                        r"(?<![A-Za-z0-9_:#.])litchi_iwa_codecs[ \t\r\n]*::[ \t\r\n]*package"
+                        r"[ \t\r\n]*::[ \t\r\n]*metadata\b",
                         declaration,
                     )
                 )
@@ -15724,15 +15724,15 @@ def _numbers_names_save_token_call_patterns(
     """Build canonical save-token call patterns from production imports.
 
     A publication route may import the hidden codec module or the one function
-    directly.  The import must originate in ``litchi_iwa_protos``; accepting an
-    arbitrary local module called ``package_metadata_codec`` would let a legacy
+    directly.  The import must originate in ``litchi_iwa_codecs::package``; accepting an
+    arbitrary local module called ``metadata`` would let a legacy
     host adapter satisfy the ratchet by name alone.
     """
 
     patterns: list[re.Pattern[str]] = [
         re.compile(
-            r"(?<![A-Za-z0-9_:#.])litchi_iwa_protos"
-            r"[ \t\r\n]*::[ \t\r\n]*package_metadata_codec"
+            r"(?<![A-Za-z0-9_:#.])litchi_iwa_codecs[ \t\r\n]*::[ \t\r\n]*package"
+            r"[ \t\r\n]*::[ \t\r\n]*metadata"
             r"[ \t\r\n]*::[ \t\r\n]*"
             + re.escape(NUMBERS_NAMES_SAVE_TOKEN_REWRITE)
             + r"[ \t\r\n]*\("
@@ -15744,13 +15744,13 @@ def _numbers_names_save_token_call_patterns(
     for _path, source in production_sources:
         masked_source = _mask_rust_non_code(source)
         # Also accept grouped imports such as
-        # ``use litchi_iwa_protos::{package_metadata_codec, ...};``.  The
+        # ``use litchi_iwa_codecs::package::{metadata, ...};``.  The
         # direct-module regex below intentionally stays narrow for the common
         # path form, while this pass handles Rust's brace import grammar.
         for use_match in NUMBERS_NAMES_SAVE_TOKEN_IWA_USE.finditer(masked_source):
             imported_path = use_match.group("path")
             module_match = re.search(
-                r"(?<![A-Za-z0-9_])package_metadata_codec\b"
+                r"(?<![A-Za-z0-9_])metadata\b"
                 r"(?P<suffix>[ \t\r\n]*(?:::|as)[^,}]*)?",
                 imported_path,
             )
@@ -15764,7 +15764,7 @@ def _numbers_names_save_token_call_patterns(
             if alias_match is not None and "{" not in suffix:
                 module_aliases.add(alias_match.group("alias"))
             if "::" not in suffix:
-                module_aliases.add("package_metadata_codec")
+                module_aliases.add("metadata")
             if NUMBERS_NAMES_SAVE_TOKEN_REWRITE in imported_path:
                 bare_function_imported = True
         for import_match in NUMBERS_NAMES_SAVE_TOKEN_MODULE_IMPORT.finditer(
@@ -15793,14 +15793,14 @@ def _numbers_names_save_token_call_patterns(
                         bare_function_aliases.add(function_match.group("alias"))
             if "*" in tail:
                 bare_function_imported = True
-        # ``use ...::package_metadata_codec;`` has no ``as`` clause and is
+        # ``use ...::metadata;`` has no ``as`` clause and is
         # consequently handled explicitly above rather than by the alias regex.
         for import_match in NUMBERS_NAMES_SAVE_TOKEN_MODULE_IMPORT.finditer(
             masked_source
         ):
             tail = import_match.group("tail").strip()
-            if tail in {"", "as package_metadata_codec"}:
-                module_aliases.add("package_metadata_codec")
+            if tail in {"", "as metadata"}:
+                module_aliases.add("metadata")
 
     for alias in sorted(module_aliases):
         patterns.append(
@@ -16005,7 +16005,7 @@ def audit_numbers_package_no_eager_prost_source_topology(
     This is intentionally scoped to ``package.rs`` and the focused
     ``litchi-numbers`` manifest.  Generated Prost fixtures remain available in
     test-only modules, while production metadata/native readers use the normal
-    ``litchi-iwa-protos`` owner and cannot regain the ``prost-types`` edge
+    ``litchi-iwa-codecs`` owner and cannot regain the ``prost-types`` edge
     without a boundary review.
     The production source slice excludes cfg(test)-gated items individually;
     cfg(test)-gated imports and helpers cannot hide later production code.
@@ -17918,7 +17918,7 @@ def audit_numbers_comment_clear_metadata_prerequisite_source_topology(
             f"codec source: {PACKAGE_METADATA_CODEC_SOURCE}"
         ]
 
-    raw_codec = codec_path.read_text(encoding="utf-8")
+    raw_codec = iwa_codec_source(codec_path)
     codec_source = _mask_rust_cfg_test_items(raw_codec)
     codec_code = _mask_rust_non_code(codec_source)
 
@@ -19273,7 +19273,6 @@ def audit_iwa_numbers_table_cell_dependency_removal_source_topology(
         prepared_pattern=IWA_NUMBERS_DEPENDENCY_REMOVAL_PUBLIC_PREPARED,
         prepare_pattern=IWA_NUMBERS_DEPENDENCY_REMOVAL_PREPARE_FUNCTION,
         marker_groups=IWA_NUMBERS_DEPENDENCY_REMOVAL_MARKER_GROUPS,
-        build_marker=None,
         guard_marker="src/table/cells/dependency/removal.rs raw",
     )
 

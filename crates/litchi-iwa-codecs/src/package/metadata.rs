@@ -9,7 +9,7 @@ use core::{fmt, mem::size_of, str};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_package_metadata_generated::LitchiIwaPackageMetadataProjection as projection;
+use litchi_iwa_protos::buffa_package_metadata_generated::LitchiIwaPackageMetadataProjection as projection;
 
 mod component_removal;
 

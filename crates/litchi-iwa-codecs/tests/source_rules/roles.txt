@@ -226,6 +226,9 @@ src/numbers/mod.rs structural
 src/numbers/names.rs lazy buffa_numbers_names_generated
 src/numbers/sheet_order.rs lazy buffa_numbers_sheet_order_generated
 src/numbers/sheet_order/tests.rs test
+src/package/metadata.rs lazy buffa_package_metadata_generated
+src/package/metadata/component_removal.rs lazy buffa_package_metadata_generated
+src/package/mod.rs structural
 src/pages/body.rs wire
 src/pages/body/read.rs lazy buffa_pages_body_generated
 src/pages/body/tests.rs test
@@ -462,6 +465,7 @@ tests/source_rules/chart.rs test
 tests/source_rules/hidden_state.rs test
 tests/source_rules/keynote.rs test
 tests/source_rules/numbers.rs test
+tests/source_rules/package.rs test
 tests/source_rules/pages.rs test
 tests/source_rules/projections.rs test
 tests/source_rules/table.rs test

@@ -887,9 +887,9 @@ pub mod buffa_numbers_table_cell_dependency_generated {
     ));
 }
 
-/// Private lazy-view roots for raw-preserving PackageMetadata publication.
+/// Hidden lazy-view roots for raw-preserving PackageMetadata publication.
 #[doc(hidden)]
-mod buffa_package_metadata_generated {
+pub mod buffa_package_metadata_generated {
     #![allow(
         unreachable_pub,
         non_snake_case,
@@ -1304,10 +1304,6 @@ pub mod buffa_keynote_slide_background_generated {
 /// focused format API.
 #[doc(hidden)]
 pub mod archive_codec;
-
-/// Strict raw-preserving PackageMetadata sparse-publication codec.
-#[doc(hidden)]
-pub mod package_metadata_codec;
 
 /// Strict, lazy, raw-preserving PackageMetadata DataInfo and media-owner
 /// lifecycle codec. Generated Buffa values remain private to this crate.

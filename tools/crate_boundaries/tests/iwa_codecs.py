@@ -71,9 +71,6 @@ class IwaCodecBoundaryTests(unittest.TestCase):
         for source in Path(common.__file__).parent.glob("*.py"):
             module = importlib.import_module(f"tools.crate_boundaries.{source.stem}")
             for name, rule in vars(module).items():
-                # This matcher collects valid aliases for package_metadata_codec.
-                if rule is numbers.NUMBERS_NAMES_SAVE_TOKEN_IWA_USE:
-                    continue
                 with self.subTest(module=source.stem, rule=name):
                     if isinstance(rule, re.Pattern):
                         for probe in ("{}", "{}::Item", "use {}::text::hyperlink;", "pub use {}::*;"):

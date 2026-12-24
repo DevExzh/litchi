@@ -9,7 +9,7 @@
 //! raw-preserving rewrite and candidate verification to the neutral identity
 //! codec.
 
-use litchi_iwa_protos::package_metadata_codec as identity_codec;
+use litchi_iwa_codecs::package::metadata as identity_codec;
 use std::mem::size_of;
 
 use super::super::super::Package;

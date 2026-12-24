@@ -9811,7 +9811,7 @@ fn rewrite_movie_title_operation(
             source = root / boundaries.NUMBERS_NAMES_PACKAGE_SOURCE
             source.parent.mkdir(parents=True)
             source.write_text(
-                "use litchi_iwa_protos::package_metadata_codec as metadata_codec;\n"
+                "use litchi_iwa_codecs::package::metadata as metadata_codec;\n"
                 "fn rewrite_metadata() {\n"
                 "    metadata_codec::rewrite_package_metadata_save_tokens(\n"
                 "        source, batch, options\n"
@@ -9843,7 +9843,7 @@ fn rewrite_movie_title_operation(
             source = root / boundaries.NUMBERS_NAMES_PACKAGE_SOURCE
             source.parent.mkdir(parents=True)
             source.write_text(
-                "use litchi_iwa_protos::package_metadata_codec as metadata_codec;\n"
+                "use litchi_iwa_codecs::package::metadata as metadata_codec;\n"
                 "fn unreachable() {\n"
                 "    metadata_codec::rewrite_package_metadata_save_tokens(source, batch, options);\n"
                 "}\n"
@@ -9889,7 +9889,7 @@ fn rewrite_movie_title_operation(
                     source = root / boundaries.NUMBERS_NAMES_PACKAGE_SOURCE
                     source.parent.mkdir(parents=True)
                     source.write_text(
-                        "use litchi_iwa_protos::package_metadata_codec as metadata_codec;\n"
+                        "use litchi_iwa_codecs::package::metadata as metadata_codec;\n"
                         "fn rewrite_metadata() {\n"
                         + marker
                         + "    metadata_codec::rewrite_package_metadata_save_tokens(source, batch, options);\n"
@@ -9926,7 +9926,7 @@ fn rewrite_movie_title_operation(
             )
             helper.parent.mkdir(parents=True)
             helper.write_text(
-                "use litchi_iwa_protos::package_metadata_codec::{\n"
+                "use litchi_iwa_codecs::package::metadata::{\n"
                 "    rewrite_package_metadata_save_tokens,\n"
                 "};\n"
                 "fn rewrite_metadata_tokens() {\n"
@@ -9960,14 +9960,14 @@ fn rewrite_movie_title_operation(
                     manifest.write_text(
                         "[dependencies]\n"
                         + dependency
-                        + ("litchi-iwa-protos = { workspace = true }\n" if label != "missing codec" else "")
+                        + ("litchi-iwa-codecs = { workspace = true }\n" if label != "missing codec" else "")
                         + "\n[dev-dependencies]\nprost = { workspace = true }\n",
                         encoding="utf-8",
                     )
                     source = root / boundaries.NUMBERS_NAMES_PACKAGE_SOURCE
                     source.parent.mkdir(parents=True, exist_ok=True)
                     source.write_text(
-                        "use litchi_iwa_protos::package_metadata_codec as metadata_codec;\n"
+                        "use litchi_iwa_codecs::package::metadata as metadata_codec;\n"
                         "fn rewrite_names() {\n"
                         "    metadata_codec::rewrite_package_metadata_save_tokens(source, batch, options);\n"
                         "}\n",
@@ -9978,7 +9978,7 @@ fn rewrite_movie_title_operation(
                         root
                     )
                     if label == "missing codec":
-                        self.assertTrue(any("missing normal litchi-iwa-protos" in item for item in violations))
+                        self.assertTrue(any("missing normal litchi-iwa-codecs" in item for item in violations))
                     else:
                         self.assertTrue(any(dependency.strip().split(" ")[0] in item for item in violations))
 
@@ -10012,7 +10012,7 @@ fn rewrite_movie_title_operation(
             lib = root / boundaries.NUMBERS_NAMES_EXPORT_SOURCES[0]
             lib.parent.mkdir(parents=True, exist_ok=True)
             lib.write_text(
-                "use litchi_iwa_protos::package_metadata_codec as codec;\n"
+                "use litchi_iwa_codecs::package::metadata as codec;\n"
                 "pub use codec::{Batch, RemovalBatch};\n"
                 "pub type PublicRewrite = codec::PreparedPackageMetadataRewrite;\n"
                 "pub mod package_metadata_codec;\n",
@@ -10021,7 +10021,7 @@ fn rewrite_movie_title_operation(
             package = root / boundaries.NUMBERS_NAMES_EXPORT_SOURCES[1]
             package.parent.mkdir(parents=True, exist_ok=True)
             package.write_text(
-                "pub use litchi_iwa_protos::package_metadata_codec::RewriteLimit;\n",
+                "pub use litchi_iwa_codecs::package::metadata::RewriteLimit;\n",
                 encoding="utf-8",
             )
 
@@ -10059,7 +10059,7 @@ fn rewrite_movie_title_operation(
             manifest.write_text(
                 "[dependencies]\n"
                 "thiserror = { workspace = true }\n"
-                "litchi-iwa-protos = { workspace = true }\n"
+                "litchi-iwa-codecs = { workspace = true }\n"
                 "# prost = { workspace = true }\n"
                 "\n"
                 "[dev-dependencies]\n"
@@ -10086,7 +10086,7 @@ fn rewrite_movie_title_operation(
                     manifest.parent.mkdir(parents=True)
                     manifest.write_text(
                         f"{section}\nprost = {{ workspace = true }}\n"
-                        "litchi-iwa-protos = { workspace = true }\n\n"
+                        "litchi-iwa-codecs = { workspace = true }\n\n"
                         "[dev-dependencies]\nprost = { workspace = true }\n",
                         encoding="utf-8",
                     )
@@ -10170,7 +10170,7 @@ fn rewrite_movie_title_operation(
                 "[dependencies]\n"
                 "# prost = { workspace = true }\n"
                 "# \"prost\" = { workspace = true }\n"
-                "litchi-iwa-protos = { workspace = true }\n",
+                "litchi-iwa-codecs = { workspace = true }\n",
                 encoding="utf-8",
             )
 
@@ -19034,8 +19034,7 @@ fn rewrite_movie_title_operation(
                 "    let _ = buffa.decode_lazy_view(source);\n"
                 "}\n"
             )
-            build_marker = boundaries.IWA_PACKAGE_METADATA_COMPONENT_REMOVAL_BUILD_MARKER
-            guard_marker = 'include_str!("package_metadata_codec/component_removal.rs")'
+            guard_marker = "src/package/metadata/component_removal.rs lazy buffa_package_metadata_generated"
 
         parent_absolute = root / parent_path
         parent_absolute.parent.mkdir(parents=True, exist_ok=True)
@@ -19043,13 +19042,7 @@ fn rewrite_movie_title_operation(
         child_absolute = root / child_path
         child_absolute.parent.mkdir(parents=True, exist_ok=True)
         child_absolute.write_text(child, encoding="utf-8")
-        if dependency:
-            guard = root / boundaries.IWA_CODEC_ROLES.relative_to(boundaries.ROOT)
-        else:
-            build = root / boundaries.IWA_CODEC_BUILD_SOURCE
-            build.parent.mkdir(parents=True, exist_ok=True)
-            build.write_text(build_marker + "\n", encoding="utf-8")
-            guard = root / boundaries.IWA_CODEC_PRODUCTION_GUARD_SOURCE
+        guard = root / boundaries.IWA_CODEC_ROLES.relative_to(boundaries.ROOT)
         guard.parent.mkdir(parents=True, exist_ok=True)
         guard.write_text(guard_marker + "\n", encoding="utf-8")
         return parent_path, child_path
@@ -19233,10 +19226,7 @@ fn rewrite_movie_title_operation(
                     ),
                     encoding="utf-8",
                 )
-                guard = root / (
-                    boundaries.IWA_CODEC_ROLES.relative_to(boundaries.ROOT)
-                    if dependency else boundaries.IWA_CODEC_PRODUCTION_GUARD_SOURCE
-                )
+                guard = root / boundaries.IWA_CODEC_ROLES.relative_to(boundaries.ROOT)
                 guard.write_text("", encoding="utf-8")
                 violations = audit(root)
                 self.assertTrue(any("production inventory registration" in item for item in violations), violations)

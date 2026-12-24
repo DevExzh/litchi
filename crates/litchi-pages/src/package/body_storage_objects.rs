@@ -12,16 +12,16 @@
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
+use litchi_iwa_codecs::package::metadata::{
+    self as package_metadata_codec, Batch, ComponentDescriptor, ComponentSelector,
+    ExternalReferenceDescriptor, ObjectUuidAddition, ObjectUuidDescriptor, PackageMetadataVisitor,
+    RewriteError as MetadataError, RewriteOptions, UuidBits,
+};
 use litchi_iwa_common::wire::{
     WireView, patch_varint_field, remove_repeated_length_delimited_field_where,
     repeated_length_delimited_payloads, transform_length_delimited_fields_at_path,
 };
 use litchi_iwa_core::{Archive, ArchiveObject};
-use litchi_iwa_protos::package_metadata_codec::{
-    self, Batch, ComponentDescriptor, ComponentSelector, ExternalReferenceDescriptor,
-    ObjectUuidAddition, ObjectUuidDescriptor, PackageMetadataVisitor,
-    RewriteError as MetadataError, RewriteOptions, UuidBits,
-};
 
 use super::Package;
 use super::body_drawable_graph::{
