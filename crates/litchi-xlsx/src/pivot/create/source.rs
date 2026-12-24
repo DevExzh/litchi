@@ -1,6 +1,7 @@
 //! Resolve a local worksheet source once and intern each column independently.
 
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 
 use super::{bad, unsupported};
 use crate::cell::{Cell, Value};
@@ -91,32 +92,33 @@ impl Source {
     /// numbers and dates, text without regard to case, false, true, errors
     /// and blanks.
     pub(super) fn sorted(&self, field: usize) -> Vec<u32> {
-        let mut order: Vec<_> = self.cache.cache_fields[field]
+        // The bits of a float in the order of `f64::total_cmp`.
+        let bits = |n: f64| {
+            let bits = n.to_bits().cast_signed();
+            bits ^ ((bits >> 63) & i64::MAX)
+        };
+        // A heap yields the order with far less code than another sort.
+        let mut order = BinaryHeap::new();
+        for (item, index) in self.cache.cache_fields[field]
             .shared_items
             .iter()
             .zip(0u32..)
-            .map(|(item, index)| {
-                let (rank, number, text) = match item {
-                    Item::Number(n) => (0, *n, None),
-                    Item::DateTime(d) => match self.serials[field].get(index as usize) {
-                        Some(Some((n, _))) => (0, *n, None),
-                        _ => (1, 0.0, Some(key(d))),
-                    },
-                    Item::String(s) => (2, 0.0, Some(key(s))),
-                    Item::Boolean(b) => (3, f64::from(*b), None),
-                    Item::Missing => (5, 0.0, None),
-                    _ => (4, 0.0, None),
-                };
-                (rank, number, text, index)
-            })
-            .collect();
-        order.sort_unstable_by(|a, b| {
-            (a.0.cmp(&b.0))
-                .then(a.1.total_cmp(&b.1))
-                .then_with(|| a.2.cmp(&b.2))
-                .then(a.3.cmp(&b.3))
-        });
-        order.into_iter().map(|(_, _, _, index)| index).collect()
+        {
+            let (rank, number, text) = match item {
+                Item::Number(n) => (0, bits(*n), None),
+                Item::DateTime(d) => match self.serials[field].get(index as usize) {
+                    Some(Some((n, _))) => (0, bits(*n), None),
+                    _ => (1, 0, Some(d)),
+                },
+                Item::String(s) => (2, 0, Some(s)),
+                Item::Boolean(b) => (3, i64::from(*b), None),
+                Item::Missing => (5, 0, None),
+                _ => (4, 0, None),
+            };
+            let text = text.map_or_else(Box::default, |text| key(text));
+            order.push(Reverse((rank, number, text, index)));
+        }
+        std::iter::from_fn(|| order.pop().map(|item| item.0.3)).collect()
     }
 
     pub(super) fn read(book: &Workbook, target: &Worksheet, text: &str) -> Result<Self> {
@@ -223,7 +225,7 @@ impl Source {
                     // Excel numbers repeated headings from the second one on.
                     field.name.clone_from(&label);
                     let mut suffix = 1;
-                    while headings.contains_key(&key(&field.name)) {
+                    while *headings.entry(key(&field.name)).or_insert(i as u32) != i as u32 {
                         suffix += 1;
                         field.name = format!("{label}{suffix}");
                     }
@@ -236,7 +238,6 @@ impl Source {
                             "pivot headings must be nonempty and at most 255 characters",
                         ));
                     }
-                    headings.insert(key(&field.name), i as u32);
                     continue;
                 }
                 let kind = match item {
