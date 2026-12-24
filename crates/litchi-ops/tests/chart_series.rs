@@ -510,7 +510,9 @@ fn chart_properties_suggest_known_spellings_and_require_axes_for_gridlines() {
             );
         }
         for key in ["gridlines", "minorGridlines"] {
-            for value in ["false", "true", "008844:1"] {
+            let off = pie.set(&path, props! {Key::wire(key) => "false"}).unwrap();
+            assert_eq!(off.to_bytes().unwrap(), pie.to_bytes().unwrap());
+            for value in ["true", "008844:1"] {
                 let err = file
                     .add(parent, chart("pie").prop(Key::wire(key), value))
                     .unwrap_err();

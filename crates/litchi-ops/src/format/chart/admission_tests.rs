@@ -182,6 +182,14 @@ fn matrix(format: FileFormat, parent: &str, child: Option<(&str, &str)>) {
         "percentStackedLine3d",
         "percentStackedArea3d",
     ] {
+        // Exercise every family on each host. The shared variant checks
+        // need the full grouping and dimension cross product only once.
+        if format != FileFormat::Xlsx
+            && (family.starts_with("stacked") || family.starts_with("percentStacked"))
+            && family != "stackedBar"
+        {
+            continue;
+        }
         let data = match family {
             "stock" => "A:3,4;B:1,2;C:2,3",
             "combo" | "bubble" | "scatter" => "A:1,2;B:2,3",
