@@ -212,10 +212,12 @@ impl Source {
         };
         cache.cache_fields.resize_with(width, Field::default);
         let mut records = Records::default();
-        let mut serials = vec![Vec::new(); width];
+        let mut serials = Vec::new();
+        serials.resize_with(width, Vec::new);
         let mut unusable = vec![false; width];
         let date_1904 = book.date_system() == DateSystem::Excel1904;
-        let mut dictionaries = vec![HashMap::new(); width];
+        let mut dictionaries = Vec::new();
+        dictionaries.resize_with(width, HashMap::new);
         let mut cells = sheet.cells(area)?.peekable();
         let mut headings = HashMap::new();
         let mut bytes = 0;
@@ -261,10 +263,10 @@ impl Source {
                             let style = sheet.style(at)?;
                             if heading {
                                 // A field is named as its heading is displayed.
-                                Item::String(match &style {
-                                    Some(style) => shown(style, n, date_1904)?,
-                                    None => n.to_string(),
-                                })
+                                match &style {
+                                    Some(style) => Item::String(shown(style, n, date_1904)?),
+                                    None => Item::Number(n),
+                                }
                             } else {
                                 let mut date = None;
                                 if let Some(style) = style {
@@ -318,7 +320,7 @@ impl Source {
                     let index = field.shared_items.len() as u32;
                     bytes += label.len();
                     if serial.is_some() {
-                        serials[i].resize(index as usize + 1, None);
+                        serials[i].resize_with(index as usize + 1, || None);
                         serials[i][index as usize] = serial.take();
                     }
                     field.shared_items.push(item);

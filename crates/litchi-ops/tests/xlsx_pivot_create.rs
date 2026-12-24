@@ -474,6 +474,7 @@ fn every_aggregate_name_is_accepted() {
         "Price:sum:running_total",
         "Price:percent",
         "Price:sum:name=Net",
+        "Price:sum:normal:Net",
     ] {
         let node = NewNode::wire("pivottable")
             .prop(Key::wire("source"), "A1:D4")

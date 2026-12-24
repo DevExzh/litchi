@@ -1,8 +1,7 @@
 //! Bind headings to cache columns and build the view's field and item lists.
 
-use std::collections::HashSet;
-
 use super::{Create, Source, bad, calculate::Axis, unsupported};
+use crate::Result;
 use crate::pivot::{
     AxisType, ItemType, Layout,
     cache::Field as CacheField,
@@ -10,7 +9,6 @@ use crate::pivot::{
     styles::{Location, TableLayout},
     writer::{TableDefinition, write_pivot_table_with_layout},
 };
-use crate::{Result, sheet::equivalent};
 
 #[derive(Default)]
 pub(super) struct View {
@@ -42,7 +40,8 @@ impl View {
             exact
                 .map(|&i| i as usize)
                 .or_else(|| {
-                    let same = |c: &CacheField| equivalent(c.name.trim(), name.trim());
+                    let name = crate::sheet::key(name.trim());
+                    let same = |c: &CacheField| crate::sheet::key(c.name.trim()) == name;
                     columns.iter().position(same)
                 })
                 .or_else(|| name.parse().ok().filter(|&i| i < columns.len()))
@@ -132,7 +131,7 @@ impl View {
                 }
             }
         }
-        let mut captions = HashSet::new();
+        let mut captions = Vec::new();
         for (name, subtotal) in &request.values {
             let i = find("values", name)?;
             let function = match subtotal {
@@ -151,13 +150,14 @@ impl View {
             // Excel numbers a caption that a field or measure already has.
             let base = format!("{function} of {}", columns[i].name);
             let mut caption = base.clone();
+            let mut folded = crate::sheet::key(&caption);
             let mut suffix = 1;
-            while !captions.insert(crate::sheet::key(&caption))
-                || source.headings.contains_key(&crate::sheet::key(&caption))
-            {
+            while captions.contains(&folded) || source.headings.contains_key(&folded) {
                 suffix += 1;
                 caption = format!("{base}{suffix}");
+                folded = crate::sheet::key(&caption);
             }
+            captions.push(folded);
             if caption.encode_utf16().count() > 255 {
                 return Err(unsupported("values", "pivot caption is too long"));
             }

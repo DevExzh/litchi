@@ -295,34 +295,47 @@ fn function(text: &str, key: &'static str) -> Result<Subtotal> {
 /// Split `Field:function:display` from the right, since a heading may hold
 /// colons. Anything unknown stays in the name, which then matches no heading.
 fn measure(tuple: &str) -> Result<(&str, Option<Subtotal>)> {
-    let known = |part: &str| function(part, "values").ok();
+    static DISPLAYS: &[&str] = &[
+        "normal",
+        "percent",
+        "percentOfTotal",
+        "percentOfRow",
+        "percentOfCol",
+        "percentOfColumn",
+        "runningTotal",
+        "runTotal",
+    ];
     let display = |part: &str| {
-        let part = part.trim().replace('_', "").to_ascii_lowercase();
-        ["percent", "percentoftotal", "percentofrow", "percentofcol"].contains(&part.as_str())
-            || ["percentofcolumn", "runningtotal", "runtotal"].contains(&part.as_str())
+        let part = part.trim().replace('_', "");
+        DISPLAYS.iter().position(|d| d.eq_ignore_ascii_case(&part))
     };
-    let normal = |part: &str| part.trim().eq_ignore_ascii_case("normal");
-    let parts: Vec<_> = tuple.split(':').collect();
-    let captioned = parts[1..].iter().any(|part| {
+    let mut name = tuple;
+    let mut subtotal = None;
+    let mut unavailable = false;
+    // A display mode, then an aggregate, each of them optional.
+    if let Some((rest, last)) = name.rsplit_once(':') {
+        if let Some(mode) = display(last) {
+            unavailable = mode > 0;
+            name = rest;
+        } else if let Some((rest, mode)) = rest.rsplit_once(':') {
+            // A caption follows both or is marked by `name=`.
+            unavailable = display(mode).is_some()
+                && function(last, "values").is_err()
+                && (rest.rsplit(':').next()).is_some_and(|f| function(f, "values").is_ok());
+        }
+    }
+    unavailable |= tuple.split(':').skip(1).any(|part| {
         (part.trim().get(..5)).is_some_and(|start| start.eq_ignore_ascii_case("name="))
-    }) || matches!(parts[1..], [.., f, d, last]
-        if known(f).is_some() && (normal(d) || display(d)) && !normal(last) && !display(last) && known(last).is_none());
-    if captioned || parts[1..].last().is_some_and(|last| display(last)) {
+    });
+    if unavailable {
         return Err(error(
             Code::UnsupportedProperty,
             "pivot display modes and custom captions are unavailable",
         )
         .with_property_wire("values"));
     }
-    let mut name = tuple;
-    if let Some((rest, last)) = name.rsplit_once(':')
-        && normal(last)
-    {
-        name = rest;
-    }
-    let mut subtotal = None;
     if let Some((rest, last)) = name.rsplit_once(':') {
-        subtotal = known(last);
+        subtotal = function(last, "values").ok();
         if subtotal.is_some() || last.trim().is_empty() {
             name = rest;
         }
