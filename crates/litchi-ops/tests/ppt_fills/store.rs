@@ -163,7 +163,7 @@ fn conversion_preserves_both_the_frame_and_the_replacement_fill() {
     let mut media = Vec::new();
     for i in 0..archive.len() {
         let mut part = archive.by_index(i).unwrap();
-        if part.name().starts_with("ppt/media/") {
+        if part.name().unwrap().starts_with("ppt/media/") {
             let mut data = Vec::new();
             part.read_to_end(&mut data).unwrap();
             media.push(data);
