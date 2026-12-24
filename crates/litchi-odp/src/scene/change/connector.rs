@@ -2,7 +2,7 @@
 use super::{
     Fragment, Object, ObjectKind, Planner, Result, Scene, StartTag, Story, invalid, unsupported,
 };
-use crate::scene::parts::{property_value, raw_attributes, unescape};
+use crate::scene::parts::{property_value, reserved_ids};
 use litchi_odf_common::value::parse_length;
 
 const AXES: [&str; 4] = ["x1", "y1", "x2", "y2"];
@@ -65,26 +65,15 @@ impl Scene {
     }
 }
 
-// A shape, paragraph or animation can already own the proposed XML ID.
-// Only an edit that attaches an unnamed target needs this document-wide scan.
-fn reserved_ids(xml: &str) -> std::collections::HashSet<String> {
-    use quick_xml::{Reader, events::Event};
-    let mut ids = std::collections::HashSet::new();
-    let mut reader = Reader::from_str(xml);
-    while let Ok(event) = reader.read_event() {
-        match event {
-            Event::Start(tag) | Event::Empty(tag) => {
-                for (key, value) in raw_attributes(tag.as_ref()) {
-                    if key.ends_with(b":id") {
-                        ids.insert(unescape(value));
-                    }
-                }
-            },
-            Event::Eof => break,
-            _ => {},
-        }
-    }
-    ids
+// Share one qualified-attribute encoder for both endpoints and their route.
+#[inline(never)]
+fn attribute(
+    attrs: &mut Vec<(String, Option<String>)>,
+    prefix: &str,
+    local: &str,
+    value: Option<String>,
+) {
+    attrs.push((format!("{prefix}:{local}"), value));
 }
 
 impl Planner<'_> {
@@ -105,9 +94,13 @@ impl Planner<'_> {
             crate::model::media::validate_ncname(id, "connector target")?;
             id.to_owned()
         } else {
+            if self.connector_ids.is_none() {
+                self.connector_ids = Some(reserved_ids(self.xml)?);
+            }
             let ids = self
                 .connector_ids
-                .get_or_insert_with(|| reserved_ids(self.xml));
+                .as_ref()
+                .expect("indexed connector targets");
             let mut id = format!("lc{page}_{index}");
             let mut suffix = 0;
             while ids.contains(&id) {
@@ -135,12 +128,12 @@ impl Planner<'_> {
         let is_line = object.is_none_or(|o| o.kind() == ObjectKind::Line)
             && edit.ends == [None; 2]
             && matches!(edit.route, None | Some("line"));
-        let mut attrs = Vec::new();
+        let mut attrs = Vec::with_capacity(14);
         if let Some(name) = &edit.name {
-            attrs.push((format!("{draw}:name"), Some(name.clone())));
+            attribute(&mut attrs, draw, "name", Some(name.clone()));
         }
         if let Some(name) = style {
-            attrs.push((format!("{draw}:style-name"), Some(name.to_owned())));
+            attribute(&mut attrs, draw, "style-name", Some(name.to_owned()));
         }
         let mut route = edit.route;
         if !is_line {
@@ -151,15 +144,18 @@ impl Planner<'_> {
                 if !matches!(kind, "line" | "standard" | "lines" | "curve") {
                     return Err(invalid("invalid connector type"));
                 }
-                attrs.push((format!("{draw}:type"), Some(kind.to_owned())));
+                attribute(&mut attrs, draw, "type", Some(kind.to_owned()));
             }
-            for (side, target) in ["start", "end"].into_iter().zip(edit.ends) {
-                if let Some((index, site)) = target {
-                    attrs.push((
-                        format!("{draw}:{side}-shape"),
-                        Some(self.endpoint_id(page, index, draw)?),
-                    ));
-                    attrs.push((format!("{draw}:{side}-glue-point"), Some(site.to_string())));
+            for (i, target) in edit.ends.iter().enumerate() {
+                if let Some((index, site)) = *target {
+                    let id = self.endpoint_id(page, index, draw)?;
+                    attribute(&mut attrs, draw, ["start-shape", "end-shape"][i], Some(id));
+                    attribute(
+                        &mut attrs,
+                        draw,
+                        ["start-glue-point", "end-glue-point"][i],
+                        Some(site.to_string()),
+                    );
                 }
             }
         }
@@ -171,7 +167,7 @@ impl Planner<'_> {
                     parse_length(value).map_err(|_| invalid("invalid connector coordinate"))?;
                 // Impress records paths in hundredths of a millimetre.
                 coords[i] = length.to_pixels(2540)?.value().round() as i64;
-                attrs.push((format!("{svg}:{}", AXES[i]), Some(value.clone())));
+                attribute(&mut attrs, svg, AXES[i], Some(value.clone()));
             }
             if !is_line {
                 let old = object.and_then(|o| self.scene.connector_attribute(self.xml, o, "type"));
@@ -186,16 +182,14 @@ impl Planner<'_> {
                     ),
                     _ => format!("M{x} {y}H{mid}V{v}H{u}"),
                 };
-                attrs.push((format!("{svg}:d"), Some(path)));
-                attrs.push((
-                    format!("{svg}:viewBox"),
-                    Some(format!(
-                        "0 0 {} {}",
-                        x.abs_diff(u).saturating_add(1),
-                        y.abs_diff(v).saturating_add(1)
-                    )),
-                ));
-                attrs.push((format!("{draw}:line-skew"), None));
+                attribute(&mut attrs, svg, "d", Some(path));
+                let view = format!(
+                    "0 0 {} {}",
+                    x.abs_diff(u).saturating_add(1),
+                    y.abs_diff(v).saturating_add(1)
+                );
+                attribute(&mut attrs, svg, "viewBox", Some(view));
+                attribute(&mut attrs, draw, "line-skew", None);
             }
         }
         let local = if is_line { "line" } else { "connector" };
@@ -244,7 +238,9 @@ impl Planner<'_> {
         } else {
             markup.push_str(inner);
         }
-        markup.push_str(&format!("</{name}>"));
+        markup.push_str("</");
+        markup.push_str(&name);
+        markup.push('>');
         if let Some(o) = object {
             self.push(o.range.clone(), Fragment::Markup(markup));
         } else {

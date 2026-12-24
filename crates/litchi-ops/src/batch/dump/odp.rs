@@ -2,12 +2,22 @@
 //! slide's positions, since its XML identifiers are allocated on attachment.
 use super::{Code, ElementKind, Error, Out, Props, Result};
 use crate::{
-    Key,
+    Key, PropValue,
     format::odp::{Node, connector},
+    node::Value,
     value::{Length, LengthContext},
 };
-use litchi_odp::scene::ObjectKind;
+use litchi_odp::scene::{Object, ObjectKind};
 use std::collections::HashMap;
+
+#[inline(never)]
+fn put(props: &mut Props<'static>, key: &'static str, value: PropValue<'static>) {
+    props.push(Key::canonical(key), value);
+}
+
+fn is_connector(object: &Object) -> bool {
+    matches!(object.kind(), ObjectKind::Line | ObjectKind::Connector)
+}
 
 pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     let file = root.file();
@@ -45,7 +55,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             .filter(|s| !s.is_empty() && names.insert((*s).to_owned()))
         {
             if index != 0 || name != "page1" {
-                props.push(Key::wire("name"), name.to_owned());
+                put(&mut props, "name", name.to_owned().into());
             }
         } else {
             let mut name = format!("Slide {}", index + 1);
@@ -53,7 +63,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                 name.push('_');
             }
             names.insert(name.clone());
-            props.push(Key::wire("name"), name);
+            put(&mut props, "name", name.into());
             omitted = true;
         }
         if index == 0 {
@@ -63,59 +73,26 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         }
         let mut ids = HashMap::new();
         let mut number = 0usize;
-        for object in page.objects() {
-            if matches!(object.kind(), ObjectKind::Line | ObjectKind::Connector) {
-                continue;
+        // Attachments may refer to later shapes. Publish the boxes first.
+        let objects = page.objects();
+        let boxes = objects.iter().filter(|o| !is_connector(o));
+        let lines = objects.iter().filter(|o| is_connector(o));
+        for object in boxes.chain(lines) {
+            if full(out) {
+                return file.check_source();
             }
-            if !object.children().is_empty()
-                || object.table().is_some()
-                || object.href().is_some()
-                || object.transform().is_some()
+            let line = is_connector(object);
+            let points = if line {
+                connector::points(scene, xml, object)
+            } else if object.children().is_empty()
+                && object.table().is_none()
+                && object.href().is_none()
             {
-                omitted = true;
-                continue;
-            }
-            let [Some(w), Some(h)] = [object.width(), object.height()]
-                .map(|s| Length::parse_in(s?, LengthContext::Extent).ok())
-            else {
-                omitted = true;
-                continue;
+                connector::rectangle(object)
+            } else {
+                None
             };
-            if full(out) {
-                return file.check_source();
-            }
-            number += 1;
-            if let Some(id) = object.id() {
-                ids.insert(id, number);
-            }
-            let mut props = Props::new();
-            props.push(Key::wire("width"), w);
-            props.push(Key::wire("height"), h);
-            for (key, value) in [("x", object.x()), ("y", object.y())] {
-                if let Some(len) = value.and_then(|s| Length::parse(s).ok()) {
-                    props.push(Key::wire(key), len);
-                }
-            }
-            if let Some(name) = object.name().filter(|s| !s.is_empty()) {
-                props.push(Key::wire("name"), name.to_owned());
-            }
-            let label = object.text();
-            if !label.is_empty() {
-                props.push(Key::wire("text"), label);
-            }
-            omitted |= object.kind() != ObjectKind::Frame || object.style_name().is_some();
-            out.add(&path, ElementKind::Shape, props);
-        }
-        for object in page
-            .objects()
-            .iter()
-            .filter(|o| matches!(o.kind(), ObjectKind::Line | ObjectKind::Connector))
-        {
-            if full(out) {
-                return file.check_source();
-            }
-            let Some(bounds) = connector::points(scene, xml, object).and_then(connector::bounds)
-            else {
+            let Some(bounds) = points.and_then(connector::bounds) else {
                 omitted = true;
                 continue;
             };
@@ -124,25 +101,37 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                 omitted = true;
                 continue;
             }
-            let mut props = Props::new();
+            let mut props = Props::with_capacity(13);
             for (key, v) in ["x", "y", "width", "height"].into_iter().zip(bounds) {
-                props.push(Key::wire(key), Length::from_emu(v));
+                put(&mut props, key, PropValue::Length(Length::from_emu(v)));
             }
             if let Some(name) = object.name().filter(|s| !s.is_empty()) {
-                props.push(Key::wire("name"), name.to_owned())
+                put(&mut props, "name", name.to_owned().into());
+            }
+            let label = object.text();
+            if !label.is_empty() {
+                put(&mut props, "text", label.into());
+            }
+            if !line {
+                number += 1;
+                if let Some(id) = object.id() {
+                    ids.insert(id, number);
+                }
+                omitted |= object.kind() != ObjectKind::Frame || object.style_name().is_some();
+                out.add(&path, ElementKind::Shape, props);
+                continue;
             }
             let cache = connector::Properties::default();
             for key in ["shape", "color", "lineWidth"] {
-                if let Some(value) = cache.get(file, object, key) {
-                    match value {
-                        crate::node::Value::Text(t) => props.push(Key::wire(key), t.into_owned()),
-                        crate::node::Value::Length(l)
-                            if l.coerced_in(LengthContext::LineWidth).is_some() =>
-                        {
-                            props.push(Key::wire(key), l)
-                        },
-                        _ => omitted = true,
-                    }
+                let Some(value) = cache.get(file, object, key) else {
+                    continue;
+                };
+                match value {
+                    Value::Text(t) => put(&mut props, key, PropValue::Text(t)),
+                    Value::Length(l) if l.coerced_in(LengthContext::LineWidth).is_some() => {
+                        put(&mut props, key, PropValue::Length(l))
+                    },
+                    _ => omitted = true,
                 }
             }
             let mut first = None;
@@ -162,15 +151,12 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                     continue;
                 };
                 first = Some(n);
-                props.push(Key::wire(["from", "to"][i]), n.to_string());
-                props.push(
-                    Key::wire(["fromIdx", "toIdx"][i]),
-                    i64::from(connector::reverse(site)),
+                put(&mut props, ["from", "to"][i], n.to_string().into());
+                put(
+                    &mut props,
+                    ["fromIdx", "toIdx"][i],
+                    PropValue::Int(i64::from(connector::reverse(site))),
                 );
-            }
-            let label = object.text();
-            if !label.is_empty() {
-                props.push(Key::wire("text"), label);
             }
             out.add(&path, ElementKind::Connector, props);
         }

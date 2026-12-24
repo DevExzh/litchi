@@ -32,7 +32,7 @@ fn local(name: &[u8]) -> &[u8] {
 
 /// The `(qualified name, raw value)` pairs of a start tag's content (the
 /// bytes after `<`), in source order: one linear pass, no map.
-pub(super) fn raw_attributes(tag: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+fn raw_attributes(tag: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     let name_end = tag
         .iter()
         .position(|byte| byte.is_ascii_whitespace() || *byte == b'/' || *byte == b'>')
@@ -56,7 +56,7 @@ pub(super) fn raw_attributes(tag: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])>
 }
 
 /// Decode the predefined entities and numeric references of a raw value.
-pub(super) fn unescape(raw: &[u8]) -> String {
+fn unescape(raw: &[u8]) -> String {
     let raw = String::from_utf8_lossy(raw);
     if !raw.contains('&') {
         return raw.into_owned();
@@ -630,6 +630,20 @@ pub(super) fn property_value<'a>(tag: &'a str, prefix: &str, local: &str) -> Opt
 
 /// Include style uses inside notes, groups and opaque drawing content.
 pub(super) fn style_references(xml: &str, mut visit: impl FnMut(&str)) -> litchi_core::Result<()> {
+    references(xml, b"style-name", &mut visit)
+}
+
+pub(super) fn reserved_ids(xml: &str) -> litchi_core::Result<std::collections::HashSet<String>> {
+    let mut ids = std::collections::HashSet::new();
+    references(xml, b":id", &mut |id| {
+        ids.insert(id.to_owned());
+    })?;
+    Ok(ids)
+}
+
+// Include identifiers and style uses in opaque XML without constructing a second scene.
+#[inline(never)]
+fn references(xml: &str, suffix: &[u8], visit: &mut dyn FnMut(&str)) -> litchi_core::Result<()> {
     let mut reader = Reader::from_str(xml);
     loop {
         match reader
@@ -638,11 +652,11 @@ pub(super) fn style_references(xml: &str, mut visit: impl FnMut(&str)) -> litchi
         {
             Event::Start(tag) | Event::Empty(tag) => {
                 for (key, value) in raw_attributes(tag.as_ref()) {
-                    if local(key) == b"class-names" {
+                    if suffix == b"style-name" && local(key) == b"class-names" {
                         for name in unescape(value).split_ascii_whitespace() {
                             visit(name);
                         }
-                    } else if key.ends_with(b"style-name") {
+                    } else if key.ends_with(suffix) {
                         if value.contains(&b'&') {
                             visit(&unescape(value));
                         } else if let Ok(name) = std::str::from_utf8(value) {

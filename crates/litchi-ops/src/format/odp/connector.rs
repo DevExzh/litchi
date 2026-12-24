@@ -49,6 +49,22 @@ pub(crate) fn points(scene: &Scene, xml: &str, object: &Object) -> Option<[i64; 
     Some([x?, y?, u?, v?])
 }
 
+#[inline(never)]
+pub(crate) fn rectangle(object: &Object) -> Option<[i64; 4]> {
+    if object.transform().is_some() {
+        return None;
+    }
+    let [x, y, w, h] = [
+        object.x().unwrap_or("0cm"),
+        object.y().unwrap_or("0cm"),
+        object.width()?,
+        object.height()?,
+    ]
+    .map(|s| Length::parse(s).ok().map(Length::emu));
+    let (x, y, w, h) = (x?, y?, w?, h?);
+    Some([x, y, x.checked_add(w)?, y.checked_add(h)?])
+}
+
 pub(crate) fn bounds([x, y, u, v]: [i64; 4]) -> Option<[i64; 4]> {
     Some([
         x.min(u),

@@ -1,5 +1,5 @@
 //! Resolve endpoint references against the original slide before moving either end.
-use super::super::connector::{IDS, SITES, bounds, points, reverse, route};
+use super::super::connector::{IDS, SITES, bounds, points, rectangle, reverse, route};
 use super::{
     Item, Kind, Nav, Node, Odp, Plan, SemanticLimits, Values, WriteCommit, admit, commit_changes,
     object_kind, owned_path,
@@ -81,21 +81,6 @@ fn resolve(file: &Odp, objects: &[Object], page: usize, value: &str) -> Option<u
         .filter(|(_, o)| o.id() == Some(value));
     let (n, _) = hits.next()?;
     hits.next().is_none().then_some(n)
-}
-
-fn rectangle(object: &Object) -> Option<[i64; 4]> {
-    if object.transform().is_some() {
-        return None;
-    }
-    let [x, y, w, h] = [
-        object.x().unwrap_or("0cm"),
-        object.y().unwrap_or("0cm"),
-        object.width()?,
-        object.height()?,
-    ]
-    .map(|s| Length::parse(s).ok().map(Length::emu));
-    let (x, y, w, h) = (x?, y?, w?, h?);
-    Some([x, y, x.checked_add(w)?, y.checked_add(h)?])
 }
 
 fn center([x, y, u, v]: [i64; 4]) -> [i64; 2] {
@@ -362,6 +347,7 @@ pub(super) fn add(
     Ok((commit, owned_path(&steps)))
 }
 
+#[inline(never)]
 pub(super) fn insertion(
     file: &Odp,
     page: usize,

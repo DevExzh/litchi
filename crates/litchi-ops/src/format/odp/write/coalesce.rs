@@ -250,6 +250,7 @@ impl Run {
     /// A different kind goes through ordinary dispatch so new endpoints can
     /// resolve the shapes in the preceding run. Any refusal also takes that
     /// path, including the original property spelling in warning mode.
+    #[inline(never)]
     pub(crate) fn append(
         &mut self,
         parent: &crate::path::PathArg<'_>,
@@ -320,11 +321,7 @@ impl Run {
         self.append = Some((page, kind, ordinal + 1));
         let mut steps = slide.steps().to_vec();
         steps.push(crate::node::PathStep::at(
-            if kind == Kind::Connector {
-                "connector"
-            } else {
-                "shape"
-            },
+            kind.name(),
             litchi_core::Position::new(ordinal),
         ));
         Some(super::owned_path(&steps))
