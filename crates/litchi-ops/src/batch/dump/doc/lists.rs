@@ -6,7 +6,8 @@ use litchi_doc::parts::numbering::{NumberFormat, ParagraphListBinding};
 
 #[derive(Default)]
 pub(in crate::batch::dump) struct Bindings {
-    items: Vec<(String, u32, u8, bool, u32)>,
+    items: Vec<(String, u32, u8, bool, u32, bool)>,
+    started: std::collections::HashSet<u32>,
     skipped: bool,
 }
 
@@ -26,18 +27,26 @@ impl Bindings {
             self.skipped = true;
             return;
         }
+        // DOC counters belong to the definition. Only an LFO's first
+        // paragraph can apply its own level's start override.
+        let restart = self.started.insert(b.lfo_id) && b.has_start_at_override();
         self.items.push((
             path.to_owned(),
-            b.lfo_id,
+            b.definition.list_id,
             b.level,
             level.is_bullet(),
             b.effective_start_at(),
+            restart,
         ));
     }
 }
 
 pub(in crate::batch::dump) fn emit(out: &mut Out, source: &crate::format::doc::Doc) {
-    let Bindings { items, mut skipped } = std::mem::take(&mut out.doc_lists);
+    let Bindings {
+        items,
+        started,
+        mut skipped,
+    } = std::mem::take(&mut out.doc_lists);
     let limits = SemanticLimits::default();
     if !items.is_empty() {
         let history = super::estimated_history(out, &Props::new(), &limits);
@@ -47,21 +56,24 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, source: &crate::format::doc::D
             skipped = true;
         } else {
             let mut ids = std::collections::HashMap::new();
-            for (path, id, level, bullet, start) in items {
+            let mut number = 0i64;
+            for (path, id, level, bullet, start, restart) in items {
                 let mut props = Props::new().with(Key::wire("numLevel"), i64::from(level));
-                if let Some(&(number, kind, depth, first)) = ids.get(&id) {
-                    if kind != bullet || start != if level == depth { first } else { 1 } {
+                if let Some(&(number, kind, depth)) = ids.get(&id)
+                    && !restart
+                {
+                    if kind != bullet || level != depth && start != 1 {
                         skipped = true;
                         continue;
                     }
                     props.push(Key::wire("numId"), number);
                 } else {
-                    let number = ids.len() as i64 + 1;
+                    number += 1;
                     if number > 2046 {
                         skipped = true;
                         break;
                     }
-                    ids.insert(id, (number, bullet, level, start));
+                    ids.insert(id, (number, bullet, level));
                     props.push(
                         Key::wire("listStyle"),
                         if bullet { "bullet" } else { "ordered" },
@@ -70,10 +82,9 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, source: &crate::format::doc::D
                 }
                 out.set(&path, props);
             }
-            skipped |= source
-                .parsed()
-                .list_tables()
-                .is_some_and(|t| t.overrides().len() != ids.len());
+            skipped |= source.parsed().list_tables().is_some_and(|t| {
+                t.overrides().len() != started.len() || t.structures().len() != ids.len()
+            });
         }
     }
     if skipped {

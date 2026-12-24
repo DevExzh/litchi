@@ -482,6 +482,14 @@ const MP4: &str = "data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDJpc29t";
 const MP3: &str = "data:audio/mpeg;base64,SUQzAwAAAAAAAA==";
 
 const RECIPES: &[Recipe] = &[
+    Recipe {
+        format: "doc",
+        element: "num",
+        fixture: "ole/doc/Lists.doc",
+        parent: "/numbering",
+        props: &[("abstractNumId", "0")],
+        start: false,
+    },
     // The web template already declares the generic "Litchi" name and
     // references both paragraph styles. Add an unused character style.
     Recipe {

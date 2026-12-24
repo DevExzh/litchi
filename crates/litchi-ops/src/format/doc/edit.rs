@@ -17,6 +17,7 @@
 
 mod assignment;
 pub(crate) mod decoration;
+mod instance;
 pub(super) mod lists;
 mod run;
 pub(super) mod story;
@@ -932,6 +933,17 @@ impl Doc {
             if let Some(commit) = self.set_equation(&target, &props, limits)? {
                 return Ok(commit);
             }
+            if let Some(path) = target.path()
+                && path
+                    .path()
+                    .last()
+                    .is_some_and(|step| step.name().eq_ignore_ascii_case("num"))
+            {
+                let node = crate::path::resolve::get(&Nav::new(self), path)?;
+                if let super::node::Item::Num(index) = node.item() {
+                    return instance::write(self, Some(*index), &props, limits);
+                }
+            }
             if let Some(commit) = self.set_mark(&target, &props, limits)? {
                 return Ok(commit);
             }
@@ -1272,6 +1284,22 @@ impl Doc {
             let parent = crate::path::resolve::get(&nav, &parent)?;
             if let Some(added) = self.add_equation(&parent, &node, limits)? {
                 return Ok(added);
+            }
+            if parent.element_kind() == super::spec::Kind::Numbering
+                && node.kind_name().eq_ignore_ascii_case("num")
+            {
+                if !matches!(node.placement(), None | Some(Placement::End)) {
+                    return Err(Error::new(
+                        Code::UnsupportedCapability,
+                        "DOC list instances are appended in id order",
+                    ));
+                }
+                let index = super::parts::num_count(self);
+                let path = Path::from_steps([
+                    Step::new("numbering"),
+                    Step::new("num").with(Predicate::Index(Position::new(index))),
+                ]);
+                return Ok((instance::write(self, None, node.props(), limits)?, path));
             }
             if let Some(added) = self.add_mark(&parent, &node, limits)? {
                 return Ok(added);

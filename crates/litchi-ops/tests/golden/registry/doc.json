@@ -519,6 +519,13 @@
             "ordered",
             "none"
           ],
+          "valueAliases": {
+            "clear": "none",
+            "decimal": "ordered",
+            "remove": "none",
+            "ul": "bullet",
+            "unordered": "bullet"
+          },
           "add": true,
           "set": true,
           "get": true
@@ -3089,8 +3096,8 @@
       "element": "num",
       "parent": "numbering",
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -3103,63 +3110,75 @@
       "properties": {
         "abstractNumId": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "startOverride.0": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "startOverride.1": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "startOverride.2": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "startOverride.3": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "startOverride.4": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "startOverride.5": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "startOverride.6": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "startOverride.7": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "startOverride.8": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
+        },
+        "start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "continue": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {

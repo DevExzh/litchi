@@ -261,3 +261,56 @@ fn batch_reports_the_first_unavailable_binding() {
     assert_eq!(error.code(), Code::UnsupportedProperty);
     assert_eq!(labels(&input), ["", "", "", ""]);
 }
+
+#[test]
+fn list_instance_uses_its_own_start_and_retargets_only_its_users() {
+    let file = plain()
+        .set(FIRST, Props::from_wire([("listStyle", "ordered")]))
+        .unwrap()
+        .set("/body/p[4]", Props::from_wire([("listStyle", "bullet")]))
+        .unwrap();
+    let added = file
+        .add(
+            "/numbering",
+            NewNode::wire("num")
+                .prop(Key::wire("abstractNumId"), 0i64)
+                .prop(Key::wire("start"), 8i64)
+                .prop(Key::wire("startOverride.2"), 12i64),
+        )
+        .unwrap();
+    let instance = "/numbering/num[3]";
+    assert_eq!(
+        prop(&added, instance, "startOverride.2").as_deref(),
+        Some("12")
+    );
+    let linked = added
+        .set(SECOND, Props::from_wire([("numId", "3")]))
+        .unwrap();
+    assert_eq!(labels(&linked), ["1.", "8.", "", "•"]);
+    let same = linked
+        .set(instance, Props::from_wire([("abstractNumId", "0")]))
+        .unwrap();
+    assert!(linked.to_bytes().unwrap() == same.to_bytes().unwrap());
+    let changed = linked
+        .set(instance, Props::from_wire([("abstractNumId", "1")]))
+        .unwrap();
+    assert_eq!(labels(&changed), ["1.", "•", "", "•"]);
+    let continued = changed
+        .add(
+            "/numbering",
+            NewNode::wire("num")
+                .prop(Key::wire("abstractNumId"), 0i64)
+                .prop(Key::wire("continue"), true),
+        )
+        .unwrap();
+    let linked = continued
+        .set("/body/p[3]", Props::from_wire([("numId", "4")]))
+        .unwrap();
+    assert_eq!(labels(&linked), ["1.", "•", "2.", "•"]);
+    let dump = linked.dump().unwrap();
+    let replay = create(FileFormat::Doc)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(labels(replay.file()), labels(&linked));
+}

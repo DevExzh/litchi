@@ -570,18 +570,23 @@ pub(crate) const ABSTRACT_NUM_PROPS: &[PropSpec] = &[
 ];
 
 /// A list instance (`LFO`): the definition it uses and its start overrides.
-pub(crate) const NUM_PROPS: &[PropSpec] = &[
-    raw("id", ValueType::Int),
-    read("abstractNumId", ValueType::Int),
-    read("startOverride.0", ValueType::Int),
-    read("startOverride.1", ValueType::Int),
-    read("startOverride.2", ValueType::Int),
-    read("startOverride.3", ValueType::Int),
-    read("startOverride.4", ValueType::Int),
-    read("startOverride.5", ValueType::Int),
-    read("startOverride.6", ValueType::Int),
-    read("startOverride.7", ValueType::Int),
-    read("startOverride.8", ValueType::Int),
+pub(crate) static NUM_PROPS: &[PropSpec] = &[
+    PropSpec {
+        access: READ_ADD,
+        ..raw("id", ValueType::Int)
+    },
+    prop("abstractNumId", ValueType::Int, READ_SET_ADD),
+    prop("startOverride.0", ValueType::Int, READ_ADD),
+    prop("startOverride.1", ValueType::Int, READ_ADD),
+    prop("startOverride.2", ValueType::Int, READ_ADD),
+    prop("startOverride.3", ValueType::Int, READ_ADD),
+    prop("startOverride.4", ValueType::Int, READ_ADD),
+    prop("startOverride.5", ValueType::Int, READ_ADD),
+    prop("startOverride.6", ValueType::Int, READ_ADD),
+    prop("startOverride.7", ValueType::Int, READ_ADD),
+    prop("startOverride.8", ValueType::Int, READ_ADD),
+    prop("start", ValueType::Int, ADD_ONLY),
+    prop("continue", ValueType::Bool, ADD_ONLY),
 ];
 
 /// A list level (`LVL`), in the DOCX level order.
@@ -1259,6 +1264,7 @@ const _: () = assert!(
 /// Elements the unified DOC writer sets (including hyperlinks,
 /// bookmarks, tab stops and sections).
 pub(crate) const SETTABLE: &[&str] = &[
+    "num",
     "footnote",
     "endnote",
     "document",
@@ -1276,7 +1282,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "equation",
 ];
 /// Elements the unified DOC writer creates.
-pub(crate) const ADDABLE: &[&str] = &["p", "r", "hyperlink", "bookmark", "tab", "equation"];
+pub(crate) const ADDABLE: &[&str] = &["num", "p", "r", "hyperlink", "bookmark", "tab", "equation"];
 /// Elements the unified DOC writer removes.
 pub(crate) const REMOVABLE: &[&str] = &["p", "r", "hyperlink", "bookmark", "tab", "equation"];
 

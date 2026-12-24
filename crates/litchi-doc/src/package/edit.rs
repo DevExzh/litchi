@@ -14,6 +14,7 @@
 //! protection, and full-candidate validation gates remain authoritative at
 //! every publication boundary.
 
+mod lists;
 mod paragraph;
 mod settings;
 mod story;

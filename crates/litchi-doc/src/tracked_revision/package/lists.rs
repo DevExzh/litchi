@@ -129,3 +129,88 @@ impl RevisionEditor {
         Ok(())
     }
 }
+
+impl RevisionEditor {
+    /// Keep all other LFOData (including variable-length formatting LVLs)
+    /// byte-identical. The LFO index is its position in the header array.
+    pub(crate) fn write_list_override(
+        &mut self,
+        index: usize,
+        definition: usize,
+        starts: &[(u8, u32)],
+    ) -> Result<bool> {
+        use crate::writer::numbering::NumberingWriter;
+        let invalid = || corrupted("invalid DOC numbering instance");
+        let tables = self.list_tables()?;
+        let def = tables.structures().get(definition).ok_or_else(invalid)?;
+        let id = def.list_id;
+        let count = tables.overrides().len();
+        if index > count
+            || index >= 2046
+            || tables
+                .find_structure(id)
+                .is_none_or(|d| !std::ptr::eq(d, def))
+        {
+            return Err(invalid());
+        }
+        let (a, len) = fib_pair(&self.word, 73)?;
+        let (b, size) = fib_pair(&self.word, 74)?;
+        let lfo = slice(&self.table, b, size, "PlfLfo")?;
+        let mut updated = lfo.to_vec();
+        if let Some(old) = tables.overrides().get(index) {
+            if !starts.is_empty() {
+                return Err(invalid());
+            }
+            if old.list_id == id {
+                return Ok(false);
+            }
+            // Retargeting must not orphan deeper paragraph or style references.
+            if def.is_simple
+                && tables
+                    .find_structure(old.list_id)
+                    .is_none_or(|d| !d.is_simple)
+            {
+                return Err(invalid());
+            }
+            let pos = 4 + 16 * index;
+            updated[pos..pos + 4].copy_from_slice(&id.to_le_bytes());
+        } else {
+            if starts.iter().any(|(level, _)| def.level(*level).is_none()) {
+                return Err(invalid());
+            }
+            let mut writer = NumberingWriter::new();
+            let next = u32::try_from(index + 1).map_err(|_| invalid())?;
+            writer
+                .add_override_start_values(ListFormatOverride::new(id, next), starts)
+                .map_err(|_| invalid())?;
+            let record = writer.build_plflfo();
+            let pos = 4 + 16 * count;
+            if lfo.len() < pos {
+                return Err(invalid());
+            }
+            updated[..4].copy_from_slice(&next.to_le_bytes());
+            updated.truncate(pos);
+            updated.extend_from_slice(&record[4..20]);
+            updated.extend_from_slice(&lfo[pos..]);
+            updated.extend_from_slice(&record[20..]);
+        }
+        let mut candidate = self.clone();
+        let end = a.checked_add(len).ok_or_else(invalid)?;
+        append_table_block(
+            &mut candidate.word,
+            &mut candidate.table,
+            73,
+            slice(&self.table, a, len, "PlfLst")?,
+        )?;
+        candidate.table.extend_from_slice(slice(
+            &self.table,
+            end,
+            b.checked_sub(end).ok_or_else(invalid)?,
+            "LVL",
+        )?);
+        append_table_block(&mut candidate.word, &mut candidate.table, 74, &updated)?;
+        candidate.commit()?;
+        *self = candidate;
+        Ok(true)
+    }
+}

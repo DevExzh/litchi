@@ -271,6 +271,18 @@ existing list after a break, read its one-based `numId` and set that ID
 on the next paragraph. `numLevel` (also `ilvl`) selects level 0 through 8
 of a multilevel list. Single-level lists accept only level 0.
 
+To add a numbering instance under `/numbering`, supply `abstractNumId`,
+the zero-based index of an existing definition. The new `num` takes the
+next one-based ID. It restarts at the definition’s first value unless you
+supply `continue=true`. Use `start` for a level-zero override or
+`startOverride.0` through `startOverride.8` for individual levels. Starts
+range from 0 through 32767. Setting `abstractNumId` on `/numbering/num[N]`
+changes the definition used by that instance.
+
+DOC dumps recreate decimal lists with a period and standard bullets.
+Custom labels and numbering that would exceed the replay limits produce
+a warning.
+
 You can apply a paragraph style and override its character formatting in
 one assignment. For example, setting `bold` to `false` alongside `style`
 keeps the paragraph nonbold even when the new style supplies bold.
