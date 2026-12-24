@@ -556,8 +556,10 @@ fn builtin_number_format(code: &str) -> Option<u16> {
 // Check the structure of a newly authored column format before interning it.
 // Existing cell codes may contain producer-specific syntax.
 fn validate_column_code(code: &str) -> Result<()> {
-    if code.chars().any(|c| matches!(c, '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')) {
-        return Err(Error::InvalidFormat("invalid character in column number format"));
+    if !litchi_core::xml::is_xml_text(code) {
+        return Err(Error::InvalidFormat(
+            "invalid character in column number format",
+        ));
     }
     let mut chars = code.chars();
     let mut sections = 1;
