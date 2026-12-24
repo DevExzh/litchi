@@ -84,8 +84,8 @@ impl Index<'_> {
     ) -> Result<()> {
         if self.main == 0 {
             let list = self.child(self.root, b"p:childTnLst")?;
-            id += 1;
-            let steps = animations::groups(added, id, 0, 0, limit)?;
+            id = id.checked_add(1).ok_or_else(unsupported)?;
+            let steps = animations::groups(added, id, 0, 0, id, &[], limit)?;
             let seq = format!(
                 r#"<p:seq concurrent="1" nextAc="seek"><p:cTn id="{id}" dur="indefinite" nodeType="mainSeq"><p:childTnLst>{steps}</p:childTnLst></p:cTn>{}</p:seq>"#,
                 animations::NAVIGATION
@@ -99,14 +99,7 @@ impl Index<'_> {
             Trigger::WithPrevious => 2,
         };
         let main_id = number(self.attr(self.main, b"id").ok_or_else(unsupported)?)?;
-        let mut steps = animations::groups(added, id, depth, end, limit)?;
-        if depth == 0 && added[0].timing.trigger != Trigger::OnClick && main_id != 2 {
-            steps = steps.replacen(
-                r#"<p:tn val="2"/>"#,
-                &format!(r#"<p:tn val="{main_id}"/>"#),
-                1,
-            );
-        }
+        let steps = animations::groups(added, id, depth, end, main_id, &[], limit)?;
         if let Ok(list) = self.child(self.main, b"p:childTnLst") {
             let to = match depth {
                 2 => self.ancestor(last, 2),
@@ -135,17 +128,7 @@ impl Index<'_> {
         added: &[Playback],
         limit: usize,
     ) -> Result<Vec<u8>> {
-        if self.effects.len() != old.len()
-            || self.max_id > u32::MAX - 100_000
-                && (!added.is_empty()
-                    || kept.len() == old.len()
-                        && old.iter().zip(kept).any(|(a, b)| {
-                            a.timing.trigger != b.timing.trigger
-                                || a.timing.effect != b.timing.effect
-                                || a.timing.direction != b.timing.direction
-                                || a.motion_path != b.motion_path
-                        }))
-        {
+        if self.effects.len() != old.len() {
             return Err(unsupported());
         }
         let mut edits = Vec::new();
@@ -166,6 +149,9 @@ impl Index<'_> {
                 return Err(unsupported());
             }
             let Some(q) = keep else {
+                if self.children(self.tags[i].parent).any(|j| j != i) {
+                    return Err(unsupported());
+                }
                 drop[self.tags[i].parent] = true;
                 dirty = true;
                 continue;
@@ -192,7 +178,10 @@ impl Index<'_> {
                     self.set(&mut edits, cond, "delay", start.to_string());
                 }
             }
-            dirty |= p != q;
+            dirty |= p.timing.duration != q.timing.duration
+                || p.timing.delay != q.timing.delay
+                || p.timing.auto_reverse != q.timing.auto_reverse
+                || p.timing.repeat != q.timing.repeat;
             let e = &q.timing;
             let count = match e.repeat {
                 Some(Repeat::Finite(n)) => u64::from(n) / 1000,
@@ -235,31 +224,68 @@ impl Index<'_> {
         if kept.is_empty() && added.is_empty() && animations::empty_shell(&patched) {
             return Ok(Vec::new());
         }
-        if regroup {
-            return self.regroup(&patched, kept, id, limit);
+        let out = if regroup {
+            Self::regroup(&patched, kept, id, limit).map_err(|_| {
+                crate::Error::refused(
+                    litchi_core::edit::RefusalKind::UnsupportedContent,
+                    "trigger",
+                    "the trigger cannot replace custom timing groups or conditions",
+                )
+            })?
+        } else {
+            patched
+        };
+        // A condition outside the edited group may still refer to an
+        // effect or behavior that was removed.
+        if memchr::memmem::find(&out, b"<p:tn ").is_some() {
+            let ix = Index::read(&out)?;
+            let mut ids = HashSet::new();
+            let mut refs = Vec::new();
+            for (i, t) in ix.tags.iter().enumerate() {
+                match t.name {
+                    b"p:cTn" => {
+                        if let Some(raw) = ix.attr(i, b"id") {
+                            ids.insert(number(raw)?);
+                        }
+                    },
+                    b"p:tn" => refs.push(number(ix.attr(i, b"val").ok_or_else(unsupported)?)?),
+                    _ => {},
+                }
+            }
+            if refs.iter().any(|n| !ids.contains(n)) {
+                return Err(unsupported());
+            }
         }
-        Ok(patched)
+        Ok(out)
     }
 
-    fn regroup(&self, patched: &[u8], kept: &[Playback], id: u32, limit: usize) -> Result<Vec<u8>> {
+    fn regroup(patched: &[u8], kept: &[Playback], id: u32, limit: usize) -> Result<Vec<u8>> {
         let ix = Index::read(patched)?;
         let list = ix.child(ix.main, b"p:childTnLst")?;
-        if !ix.effects.iter().all(|&i| ix.in_main(i)) || ix.effects.len() != kept.len() {
-            return Err(unsupported());
+        let main_id = number(ix.attr(ix.main, b"id").ok_or_else(unsupported)?)?;
+        let mut original = Vec::new();
+        let mut main = Vec::new();
+        let mut cursor = list + 1;
+        for (&i, p) in ix.effects.iter().zip(kept) {
+            if !ix.in_main(i) {
+                continue;
+            }
+            let par = ix.tags[i].parent;
+            if ix.ancestor(i, 8) != list
+                || ix.tags[par].name != b"p:par"
+                || matches!(p.timing.effect.preset_class(), "mediacall" | "verb")
+            {
+                return Err(unsupported());
+            }
+            ix.check_wrappers(cursor..par)?;
+            cursor = ix.tags[par].next;
+            let raw = &patched[ix.tags[par].range()];
+            original.push(std::str::from_utf8(raw).map_err(|_| unsupported())?);
+            main.push(p.clone());
         }
-        let generated = animations::groups(kept, id, 0, 0, limit)?;
-        let container = format!("<p:timing>{generated}</p:timing>");
-        let groups = Index::read(container.as_bytes())?;
-        let mut changes = Vec::new();
-        for (&from, &to) in ix.effects.iter().zip(&groups.effects) {
-            let original = ix.tags[ix.tags[from].parent].range();
-            changes.push((
-                groups.tags[groups.tags[to].parent].range(),
-                patched[original].to_vec(),
-            ));
-        }
-        let out = super::super::action_extras::splice(container.as_bytes(), changes)?;
+        ix.check_wrappers(cursor..ix.tags[list].next)?;
+        let out = animations::groups(&main, id, 0, 0, main_id, &original, limit)?;
         let range = ix.tags[list].body();
-        Ok(crate::opened::xml::splice(patched, &range, range.clone(), &out[10..out.len() - 11])?.0)
+        Ok(crate::opened::xml::splice(patched, &range, range.clone(), out.as_bytes())?.0)
     }
 }

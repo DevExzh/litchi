@@ -2,6 +2,7 @@
 //! reader provides values. A range never owns or reserializes its contents.
 use super::super::picture::unqualified_attribute;
 use super::{Result, unsupported};
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::Event;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -104,6 +105,101 @@ impl<'a> Index<'a> {
             return Err(unsupported());
         }
         Ok(ix)
+    }
+
+    // Trigger edits replace only the two levels of parallel groups.
+    // Do not discard extensions, media, custom conditions or attributes.
+    pub(super) fn check_wrappers(&self, range: Range<usize>) -> Result<()> {
+        for i in range {
+            let t = self.tags[i];
+            let keys: &[&[u8]] = match t.name {
+                b"p:par" | b"p:childTnLst" | b"p:stCondLst" => &[],
+                b"p:cTn" => &[b"id", b"fill"],
+                b"p:cond" if matches!(self.attr(i, b"evt"), None | Some(b"onBegin")) => {
+                    &[b"delay", b"evt"]
+                },
+                b"p:tn" => &[b"val"],
+                _ => return Err(unsupported()),
+            };
+            self.check_attributes(t, keys)?;
+        }
+        Ok(())
+    }
+
+    // A new preset replaces its old playback primitives. An extension in a
+    // primitive cannot be moved to the new behavior without its semantics.
+    pub(super) fn check_behaviors(&self, list: usize) -> Result<()> {
+        static TAGS: &[&[u8]] = &[
+            b"p:set",
+            b"p:anim",
+            b"p:animScale",
+            b"p:animRot",
+            b"p:animEffect",
+            b"p:animMotion",
+            b"p:cBhvr",
+            b"p:cTn",
+            b"p:stCondLst",
+            b"p:cond",
+            b"p:tgtEl",
+            b"p:spTgt",
+            b"p:txEl",
+            b"p:pRg",
+            b"p:attrNameLst",
+            b"p:attrName",
+            b"p:to",
+            b"p:by",
+            b"p:from",
+            b"p:tavLst",
+            b"p:tav",
+            b"p:val",
+            b"p:strVal",
+            b"p:fltVal",
+        ];
+        static KEYS: &[&[u8]] = &[
+            b"id",
+            b"dur",
+            b"fill",
+            b"delay",
+            b"val",
+            b"tm",
+            b"x",
+            b"y",
+            b"by",
+            b"additive",
+            b"calcmode",
+            b"valueType",
+            b"transition",
+            b"filter",
+            b"origin",
+            b"path",
+            b"pathEditMode",
+            b"spid",
+            b"st",
+            b"end",
+        ];
+        for &t in &self.tags[list + 1..self.tags[list].next] {
+            if !TAGS.contains(&t.name) {
+                return Err(unsupported());
+            }
+            self.check_attributes(t, KEYS)?;
+        }
+        Ok(())
+    }
+
+    fn check_attributes(&self, t: Tag<'_>, keys: &[&[u8]]) -> Result<()> {
+        let mut reader = quick_xml::Reader::from_reader(&self.xml[t.lo..t.head]);
+        let (Event::Start(tag) | Event::Empty(tag)) =
+            reader.read_event().map_err(|_| unsupported())?
+        else {
+            return Err(unsupported());
+        };
+        if tag
+            .checked_attributes()
+            .any(|a| !a.is_ok_and(|a| keys.contains(&a.key.as_ref())))
+        {
+            return Err(unsupported());
+        }
+        Ok(())
     }
 
     pub(super) fn attr(&self, i: usize, key: &[u8]) -> Option<&'a [u8]> {

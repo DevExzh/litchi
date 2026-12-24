@@ -101,14 +101,15 @@ impl Pptx {
         let base = self.eager_base(&source)?;
         let mut edit = base.edit_with_options(opened_edit_options(limits.max_snapshot_bytes()))?;
         edit.set_animations(slide, effects).map_err(|err| {
-            if err.refusal().is_some()
-                && let Some((k, _)) = props.and_then(|p| p.iter().next())
+            if let Some(refusal) = err.refusal()
+                && let Some(props) = props
+                && let Some((k, _)) = props
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(refusal.operation()))
+                    .or_else(|| props.iter().next())
             {
-                return error(
-                    Code::UnsupportedProperty,
-                    "the slide timing tree or presentation protection prevents this animation edit",
-                )
-                .with_property_wire(k.as_str().to_owned());
+                return error(Code::UnsupportedProperty, refusal.reason())
+                    .with_property_wire(k.as_str().to_owned());
             }
             super::write::native_error(err)
         })?;

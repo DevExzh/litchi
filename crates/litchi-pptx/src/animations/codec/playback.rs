@@ -110,7 +110,7 @@ pub(crate) fn render(effects: &[Playback], limit: usize) -> Result<String> {
     }
     let mut xml = BoundedXml::new(limit);
     xml.push_str(HEAD);
-    xml.push_str(&groups(effects, 2, 0, 0, limit)?);
+    xml.push_str(&groups(effects, 2, 0, 0, 2, &[], limit)?);
     xml.push_str("</p:childTnLst></p:cTn>");
     xml.push_str(NAVIGATION);
     xml.push_str("</p:seq></p:childTnLst></p:cTn></p:par></p:tnLst>");
@@ -131,6 +131,8 @@ pub(crate) fn groups(
     mut id: u32,
     depth: u8,
     previous: u64,
+    main_id: u32,
+    original: &[&str],
     limit: usize,
 ) -> Result<String> {
     let mut xml = BoundedXml::new(limit);
@@ -138,6 +140,9 @@ pub(crate) fn groups(
     let mut start = 0u64;
     let mut end = previous;
     let mut buf = String::new();
+    if effects.len() > MAX_ANIMATIONS || id > u32::MAX - 6 * effects.len() as u32 {
+        return Err(unsupported());
+    }
     for (i, p) in effects.iter().enumerate() {
         let e = &p.timing;
         if e.sequence_context != SequenceContext::Main {
@@ -157,7 +162,11 @@ pub(crate) fn groups(
             )
             .unwrap();
             if e.trigger != Trigger::OnClick {
-                buf.push_str(r#"<p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond>"#);
+                write!(
+                    buf,
+                    r#"<p:cond evt="onBegin" delay="0"><p:tn val="{main_id}"/></p:cond>"#
+                )
+                .unwrap();
             }
             buf.push_str("</p:stCondLst><p:childTnLst>");
             start = 0;
@@ -169,7 +178,11 @@ pub(crate) fn groups(
             start = end;
         }
         if start > u64::from(super::MAX_TIMING_MILLISECONDS) {
-            return Err(unsupported());
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                "trigger",
+                "afterPrevious starts beyond the supported timing range",
+            ));
         }
         if (i == 0 && depth < 2) || e.trigger != Trigger::WithPrevious {
             id += 1;
@@ -184,7 +197,11 @@ pub(crate) fn groups(
                 + u64::from(e.delay)
                 + u64::from(dur) * u64::from(count) * if e.auto_reverse { 2 } else { 1 },
         );
-        p.write(&mut buf, &mut id, dur)?;
+        if let Some(raw) = original.get(i) {
+            buf.push_str(raw);
+        } else {
+            p.write(&mut buf, &mut id, dur)?;
+        }
         xml.push_str(&buf);
     }
     if depth < 2 {
@@ -244,6 +261,9 @@ impl Playback {
         let e = &self.timing;
         let class = e.effect.preset_class();
         let preset = e.effect.preset_id();
+        if *id > u32::MAX - 4 {
+            return Err(unsupported());
+        }
         let trigger = e.trigger.node_type();
         let subtype = self.subtype()?;
         *id += 1;
@@ -321,6 +341,20 @@ impl Playback {
                     );
                 }
             },
+            ("entr" | "exit", 23) => {
+                for (attr, normal, large, small) in [
+                    ("ppt_w", "#ppt_w", "2*#ppt_w", "2/3*#ppt_w"),
+                    ("ppt_h", "#ppt_h", "2*#ppt_h", "2/3*#ppt_h"),
+                ] {
+                    let off = match subtype {
+                        32 => large,
+                        272 => small,
+                        16 => "0",
+                        _ => return Err(unsupported()),
+                    };
+                    axis(out, id, dur, &target, attr, &[off, normal], exit);
+                }
+            },
             ("entr" | "exit", 2) => {
                 let (x, y) = match e.direction {
                     Some(Direction::Left) => ("0-#ppt_w/2", "#ppt_y"),
@@ -343,7 +377,7 @@ impl Playback {
             },
             _ => {
                 *id += 1;
-                let fill = if matches!(class, "entr" | "exit") && preset != 23 {
+                let fill = if matches!(class, "entr" | "exit") {
                     ""
                 } else {
                     r#" fill="hold""#
@@ -352,10 +386,6 @@ impl Playback {
                 match (class,preset) {
                     ("emph",8) => write!(out,r#"<p:animRot by="21600000">{behavior}<p:attrNameLst><p:attrName>r</p:attrName></p:attrNameLst></p:cBhvr></p:animRot>"#).unwrap(),
                     ("emph",6) => write!(out,r#"<p:animScale>{behavior}</p:cBhvr><p:by x="150000" y="150000"/></p:animScale>"#).unwrap(),
-                    ("entr"|"exit",23) => {
-                        let (from,to) = match (exit,subtype){(true,32)=>(100000,0),(true,_)=>(100000,200000),(false,32)=>(200000,100000),_=>(0,100000)};
-                        write!(out,r#"<p:animScale>{behavior}</p:cBhvr><p:from x="{from}" y="{from}"/><p:to x="{to}" y="{to}"/></p:animScale>"#).unwrap();
-                    },
                     ("path",_) => {
                         let path = self.motion_path.as_deref().ok_or_else(unsupported)?;
                         write!(out,r#"<p:animMotion origin="layout" path="{}" pathEditMode="relative">{behavior}<p:attrNameLst><p:attrName>ppt_x</p:attrName><p:attrName>ppt_y</p:attrName></p:attrNameLst></p:cBhvr></p:animMotion>"#, quick_xml::escape::escape(path)).unwrap();
@@ -364,6 +394,8 @@ impl Playback {
                         let transition = if exit {"out"} else {"in"};
                         let filter = match preset {
                             3 => "blinds(horizontal)",4=>"box(in)",5=>"checkerboard(across)",6=>"circle(in)",8=>"diamond(in)",9=>"dissolve",10=>"fade",13=>"plus(in)",
+                            16 if subtype == 21 => "barn(inVertical)",
+                            16 if subtype == 37 => "barn(outVertical)",
                             16 if subtype == 42 => "barn(outHorizontal)",
                             16 => "barn(inHorizontal)",20=>"wedge",21=>"wheel(4)",
                             22 => match subtype { 1=>"wipe(up)",2=>"wipe(right)",4=>"wipe(down)",8=>"wipe(left)",_=>return Err(unsupported()) },

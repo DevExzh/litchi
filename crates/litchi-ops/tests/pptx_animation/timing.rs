@@ -136,3 +136,19 @@ fn add_a_main_sequence_beside_interactive_effects() {
     assert!(xml(&d).contains(before));
     assert_eq!(get(&d, "/slide[1]/animation[4]", "effect"), "fade");
 }
+
+#[test]
+fn a_trigger_edit_preserves_foreign_effect_metadata_but_cannot_discard_group_metadata() {
+    let d = add(&deck(), SHAPE, &["effect=fade"]);
+    let hint = r#"xmlns:z="urn:producer" z:hint="preserve""#;
+    let d = rewrite(&d, |s| s.replace(r#"id="5""#, &format!(r#"id="5" {hint}"#)));
+    let changed = d.set(FIRST, wire_entries(["trigger=with"])).unwrap();
+    assert!(xml(&changed).contains(hint));
+    assert!(xml(&changed).contains(r#"<p:tn val="2"/>"#));
+    let custom = rewrite(&d, |s| s.replace(r#"id="3""#, &format!(r#"id="3" {hint}"#)));
+    let err = custom
+        .set(FIRST, wire_entries(["trigger=with"]))
+        .unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedProperty);
+    assert!(xml(&custom.set(FIRST, wire_entries(["delay=200"])).unwrap()).contains(hint));
+}

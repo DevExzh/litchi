@@ -72,21 +72,13 @@ impl Index<'_> {
             self.set(edits, i, "dur", dur.to_string());
         }
         if preset {
-            // Replacing a preset changes its playback primitives. Do not drop
-            // application-specific behaviors or references to their time IDs.
-            for j in self.children(list) {
-                if !matches!(
-                    self.tags[j].name,
-                    b"p:set"
-                        | b"p:anim"
-                        | b"p:animScale"
-                        | b"p:animRot"
-                        | b"p:animEffect"
-                        | b"p:animMotion"
-                ) {
-                    return Err(unsupported());
-                }
-            }
+            self.check_behaviors(list).map_err(|_| {
+                crate::Error::refused(
+                    litchi_core::edit::RefusalKind::UnsupportedContent,
+                    "effect",
+                    "the source behavior has properties the replacement preset cannot preserve",
+                )
+            })?;
             let mut buf = String::new();
             new.write(&mut buf, id, dur)?;
             self.set(edits, i, "presetID", b.effect.preset_id().to_string());

@@ -129,3 +129,18 @@ fn alternating_slides_and_paragraphs_share_a_patch() {
         "fade"
     );
 }
+
+#[test]
+fn after_previous_reports_the_trigger_that_overflows() {
+    let f = add(&deck(), SHAPE, &["duration=1000000", "repeat=100000"]);
+    let e = f
+        .add(
+            SHAPE,
+            NewNode::wire("animation")
+                .with_props(wire_entries(["effect=fade", "TrIgGer=after"]))
+                .unwrap(),
+        )
+        .unwrap_err();
+    assert_eq!(e.code(), Code::UnsupportedProperty);
+    assert_eq!(e.property_wire(), Some("TrIgGer"));
+}
