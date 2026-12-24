@@ -1,4 +1,5 @@
-use super::{Budget, DecodeError, DecodeOptions, MIN_SIGN_EXTENDED_INT32, take_exact, take_varint};
+use super::{Budget, DecodeError, DecodeOptions, MIN_SIGN_EXTENDED_INT32};
+use crate::input::{take_exact, take_varint};
 
 pub(super) fn require_canonical_bool(value: u64) -> Result<bool, DecodeError> {
     match value {
@@ -117,14 +118,7 @@ fn parse_strict_field<'source>(
         return Err(DecodeError::noncanonical("protobuf field key"));
     }
     budget.charge_field()?;
-    let raw_tag =
-        u32::try_from(encoded_tag).map_err(|_conversion| buffa::DecodeError::InvalidFieldNumber)?;
-    let field_number = raw_tag >> 3;
-    if field_number == 0 || field_number > buffa::encoding::MAX_FIELD_NUMBER {
-        return Err(buffa::DecodeError::InvalidFieldNumber.into());
-    }
-    let raw_wire_type = raw_tag & 7;
-    let wire_type = buffa::encoding::WireType::from_u32(raw_wire_type)?;
+    let (field_number, wire_type) = crate::input::decode_tag(encoded_tag)?;
     let value = match wire_type {
         buffa::encoding::WireType::Varint => {
             let (value, canonical) = take_varint(source)?;
@@ -164,7 +158,7 @@ fn parse_strict_field<'source>(
                     .map_err(|_| buffa::DecodeError::UnexpectedEof)?,
             )
         },
-        _ => return Err(buffa::DecodeError::InvalidWireType(raw_wire_type).into()),
+        _ => return Err(buffa::DecodeError::InvalidWireType((encoded_tag & 7) as u32).into()),
     };
     Ok(Some(ParseItem::Field(StrictField {
         number: field_number,

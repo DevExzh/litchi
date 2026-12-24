@@ -1,5 +1,9 @@
 //! Exact-source transactions for rooted Numbers sheet and table names.
 
+use litchi_iwa_archive::locality::{
+    selected_central_record_preserved, selected_local_record_preserved,
+};
+use litchi_iwa_core::rewrite::validate_canonical_object_length_prefixes;
 use std::collections::HashSet;
 use std::fmt;
 use std::sync::Arc;
@@ -9,6 +13,7 @@ use litchi_iwa_archive::{
     package::{Entry, EntryEdit, SharedBytes},
 };
 use litchi_iwa_codecs::numbers::names as numbers_names_codec;
+use litchi_iwa_codecs::table::cells::dependency as dependency_codec;
 use litchi_iwa_codecs::table::info as table_info_codec;
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes,
@@ -19,12 +24,9 @@ use litchi_iwa_common::{
     },
 };
 use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
-use litchi_iwa_protos::{
-    numbers_table_cell_dependency_codec as dependency_codec,
-    package_metadata_codec::{
-        RewriteOptions, SaveTokenBatch, inspect_package_metadata_with_visitor,
-        rewrite_package_metadata_save_tokens,
-    },
+use litchi_iwa_protos::package_metadata_codec::{
+    RewriteOptions, SaveTokenBatch, inspect_package_metadata_with_visitor,
+    rewrite_package_metadata_save_tokens,
 };
 use thiserror::Error as ThisError;
 
@@ -2291,7 +2293,8 @@ fn rewrite_names(
         .map_err(map_core_error)?;
         let mut archive =
             Archive::parse(stream.as_bytes(), archive_limits).map_err(map_core_error)?;
-        validate_canonical_object_length_prefixes(stream.as_bytes(), &archive)?;
+        validate_canonical_object_length_prefixes(stream.as_bytes(), &archive.objects)
+            .ok_or(Error::InvalidSource)?;
         drop(stream);
         for operation in &operations[begin..end] {
             rewrite_native_operation(&mut archive, operation, archive_limits)?;
@@ -2507,78 +2510,6 @@ fn central_record_preserved(source: &[u8], candidate: &[u8]) -> bool {
     source.len() == candidate.len()
         && source.len() >= LOCAL_HEADER_OFFSET.end
         && source[..LOCAL_HEADER_OFFSET.start] == candidate[..LOCAL_HEADER_OFFSET.start]
-        && source[LOCAL_HEADER_OFFSET.end..] == candidate[LOCAL_HEADER_OFFSET.end..]
-}
-
-fn selected_local_record_preserved(source: &Entry, candidate: &Entry) -> bool {
-    const CRC_AND_SIZES: std::ops::Range<usize> = 14..26;
-    let source_record = source.raw_record().local_record();
-    let candidate_record = candidate.raw_record().local_record();
-    let Some(source_header) = zip_local_header_length(source_record) else {
-        return false;
-    };
-    let Some(candidate_header) = zip_local_header_length(candidate_record) else {
-        return false;
-    };
-    if source_header != candidate_header
-        || source_record[..CRC_AND_SIZES.start] != candidate_record[..CRC_AND_SIZES.start]
-        || source_record[CRC_AND_SIZES.end..source_header]
-            != candidate_record[CRC_AND_SIZES.end..candidate_header]
-    {
-        return false;
-    }
-    let Some(source_payload_end) = source_header
-        .checked_add(source.raw_record().compressed_data().len())
-        .filter(|end| *end <= source_record.len())
-    else {
-        return false;
-    };
-    let Some(candidate_payload_end) = candidate_header
-        .checked_add(candidate.raw_record().compressed_data().len())
-        .filter(|end| *end <= candidate_record.len())
-    else {
-        return false;
-    };
-    selected_local_suffix_preserved(
-        source.metadata().local().flags(),
-        &source_record[source_payload_end..],
-        &candidate_record[candidate_payload_end..],
-    )
-}
-
-fn zip_local_header_length(record: &[u8]) -> Option<usize> {
-    if record.get(..4)? != b"PK\x03\x04" {
-        return None;
-    }
-    let name = usize::from(u16::from_le_bytes(record.get(26..28)?.try_into().ok()?));
-    let extra = usize::from(u16::from_le_bytes(record.get(28..30)?.try_into().ok()?));
-    30usize
-        .checked_add(name)?
-        .checked_add(extra)
-        .filter(|length| *length <= record.len())
-}
-
-fn selected_local_suffix_preserved(flags: u16, source: &[u8], candidate: &[u8]) -> bool {
-    if flags & 0x0008 == 0 {
-        return source == candidate;
-    }
-    let source_prefix = usize::from(source.starts_with(b"PK\x07\x08")) * 4;
-    let candidate_prefix = usize::from(candidate.starts_with(b"PK\x07\x08")) * 4;
-    source_prefix == candidate_prefix
-        && source.len() == candidate.len()
-        && source.len() >= source_prefix + 12
-        && source[..source_prefix] == candidate[..candidate_prefix]
-        && source[source_prefix + 12..] == candidate[candidate_prefix + 12..]
-}
-
-fn selected_central_record_preserved(source: &[u8], candidate: &[u8]) -> bool {
-    const CRC_AND_SIZES: std::ops::Range<usize> = 16..28;
-    const LOCAL_HEADER_OFFSET: std::ops::Range<usize> = 42..46;
-    source.len() == candidate.len()
-        && source.len() >= LOCAL_HEADER_OFFSET.end
-        && source[..CRC_AND_SIZES.start] == candidate[..CRC_AND_SIZES.start]
-        && source[CRC_AND_SIZES.end..LOCAL_HEADER_OFFSET.start]
-            == candidate[CRC_AND_SIZES.end..LOCAL_HEADER_OFFSET.start]
         && source[LOCAL_HEADER_OFFSET.end..] == candidate[LOCAL_HEADER_OFFSET.end..]
 }
 
@@ -2883,35 +2814,6 @@ pub(super) fn preflight_table_name(source: &[u8]) -> Result<&str, Error> {
 fn decode_table_info(source: &[u8]) -> Result<table_info_codec::TableInfoSnapshot, Error> {
     table_info_codec::decode_table_info(source, table_info_decode_options(source))
         .map_err(map_table_info_error)
-}
-
-fn validate_canonical_object_length_prefixes(
-    source: &[u8],
-    archive: &Archive,
-) -> Result<(), Error> {
-    for object in &archive.objects {
-        let offset =
-            usize::try_from(object.header_offset).map_err(|_error| Error::InvalidSource)?;
-        let remaining = source.get(offset..).ok_or(Error::InvalidSource)?;
-        let (header_bytes, prefix_bytes) =
-            decode_varint_from_bytes(remaining).map_err(|_error| Error::InvalidSource)?;
-        if prefix_bytes != encoded_len(header_bytes) {
-            return Err(Error::InvalidSource);
-        }
-        let framed = header_bytes
-            .checked_add(u64::try_from(prefix_bytes).map_err(|_error| Error::InvalidSource)?)
-            .ok_or(Error::InvalidSource)?;
-        if framed != object.header_length
-            || object
-                .header_offset
-                .checked_add(object.header_length)
-                .ok_or(Error::InvalidSource)?
-                != object.data_offset
-        {
-            return Err(Error::InvalidSource);
-        }
-    }
-    Ok(())
 }
 
 fn physical_source(package: &Package) -> Result<&SourceCatalog, Error> {

@@ -1,5 +1,6 @@
 //! Bounded namespace-aware InkML XML reader and source-preserving writer.
 
+use litchi_core::xml::is_xml_char;
 use std::{fmt, io::Write, sync::Arc};
 
 use litchi_core::xml::ReaderOrigin;
@@ -1662,10 +1663,6 @@ fn validate_xml_characters(value: &str, what: &str) -> Result<()> {
     }
 }
 
-fn is_xml10_character(value: char) -> bool {
-    matches!(value, '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
-}
-
 fn validate_text<'a>(value: &'a [u8], what: &str) -> Result<&'a str> {
     let value = std::str::from_utf8(value).map_err(xml_error)?;
     validate_xml_characters(value, what)?;
@@ -1685,7 +1682,7 @@ fn validate_reference(reference: &BytesRef<'_>) -> Result<()> {
                 .map_err(|_| invalid("InkML hexadecimal character reference is invalid"))?;
             let character = char::from_u32(codepoint)
                 .ok_or_else(|| invalid("InkML character reference is invalid"))?;
-            if is_xml10_character(character) {
+            if is_xml_char(character) {
                 Ok(())
             } else {
                 Err(invalid(
@@ -1703,7 +1700,7 @@ fn validate_reference(reference: &BytesRef<'_>) -> Result<()> {
                 .map_err(|_| invalid("InkML decimal character reference is invalid"))?;
             let character = char::from_u32(codepoint)
                 .ok_or_else(|| invalid("InkML character reference is invalid"))?;
-            if is_xml10_character(character) {
+            if is_xml_char(character) {
                 Ok(())
             } else {
                 Err(invalid(

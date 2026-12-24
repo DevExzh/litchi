@@ -280,7 +280,7 @@ pub(crate) fn remove_worksheet_query_table(
         .get_part_mut(worksheet_part)?
         .rels_mut()
         .remove(relationship_id);
-    if !package_part_is_referenced(package, &part_name) {
+    if !package.inbound(&part_name).any() {
         package.remove_part(&part_name);
     }
     Ok(true)
@@ -442,20 +442,4 @@ fn next_query_table_relationship_id(
         }
     }
     Err(invalid("no free query-table relationship ID"))
-}
-
-fn package_part_is_referenced(package: &OpcPackage, target: &PackURI) -> bool {
-    package.iter_parts().any(|part| {
-        part.rels().iter().any(|relationship| {
-            !relationship.is_external()
-                && relationship
-                    .target_partname()
-                    .is_ok_and(|name| name == *target)
-        })
-    }) || package.rels().iter().any(|relationship| {
-        !relationship.is_external()
-            && relationship
-                .target_partname()
-                .is_ok_and(|name| name == *target)
-    })
 }

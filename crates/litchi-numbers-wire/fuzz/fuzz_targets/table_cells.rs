@@ -3,7 +3,7 @@
 use std::hint::black_box;
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::numbers_table_cell_storage_codec::{DecodeOptions, DecodeReport};
+use litchi_iwa_codecs::table::cells::storage::{DecodeOptions, DecodeReport};
 use litchi_numbers_wire::table_cells::{
     AllocationTarget, CellSource, CellValueSink, Message, TILE_MESSAGE_KIND, TableCellIssue,
     TableCellReadBudget, TableDimensions, TileReference, read_table_cells,

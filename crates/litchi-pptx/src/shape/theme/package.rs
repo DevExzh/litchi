@@ -317,14 +317,7 @@ pub(crate) fn remove_override(package: &mut OpcPackage, parent_name: &str) -> Re
     let id = relationship.r_id().to_owned();
     refuse_signed_change(package)?;
     package.get_part_mut(&parent_uri)?.rels_mut().remove(&id);
-    let still_used = package.iter_parts().any(|part| {
-        part.rels().iter().any(|r| {
-            is_override_rel(r.reltype())
-                && !r.is_external()
-                && r.target_partname().ok().as_ref() == Some(&target)
-        })
-    });
-    if !still_used {
+    if !package.inbound(&target).any() {
         package.remove_part(&target);
     }
     settle_unsigned_change(package)?;

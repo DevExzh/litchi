@@ -94,9 +94,8 @@ pub(super) fn encode_shared_reference(
     base_col: u32,
 ) -> Result<(u32, u16)> {
     let row = if reference.row_relative {
-        let offset = i64::from(reference.row) - i64::from(base_row);
-        i32::try_from(offset).map_err(|_| Error::InvalidFormula("shared row offset overflow"))?
-            as u32
+        // Excel wraps negative offsets within the 20-bit worksheet row field.
+        reference.row.wrapping_sub(base_row) & 0x000f_ffff
     } else {
         reference.row
     };

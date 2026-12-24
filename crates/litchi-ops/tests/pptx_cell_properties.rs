@@ -95,7 +95,7 @@ fn cell_fill_takes_theme_colours_and_none() {
                 props! { litchi_ops::Key::wire("fill") => "accent1+lumMod75" },
             )
             .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
+        assert_eq!(error.code(), Code::UnsupportedProperty, "{error}");
     }
 }
 

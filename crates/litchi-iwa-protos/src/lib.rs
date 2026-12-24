@@ -746,9 +746,9 @@ pub mod buffa_numbers_table_title_generated {
     ));
 }
 
-/// Private lazy-view roots for Numbers table-cell storage envelopes.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_numbers_table_cell_storage_generated {
+pub mod buffa_numbers_table_cell_storage_generated {
     #![allow(
         unreachable_pub,
         non_snake_case,
@@ -774,11 +774,9 @@ pub mod buffa_table_physical_sort_generated {
     ));
 }
 
-/// Private lazy-view roots for singular Numbers popup-menu cell envelopes.
-/// Repeated menu values and control-cell list entries stay on handwritten
-/// source-preserving paths and never cross the generated boundary.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_numbers_table_cell_pop_up_menu_generated {
+pub mod buffa_numbers_table_cell_pop_up_menu_generated {
     #![allow(
         unreachable_pub,
         non_snake_case,
@@ -790,11 +788,9 @@ mod buffa_numbers_table_cell_pop_up_menu_generated {
     ));
 }
 
-/// Private lazy-view roots for the scalar Numbers currency-format envelope.
-/// The complete `FormatStructArchive` and all unknown fields remain owned by
-/// the caller's source bytes; this sidecar is parity-only.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_numbers_table_cell_currency_format_generated {
+pub mod buffa_numbers_table_cell_currency_format_generated {
     #![allow(
         unreachable_pub,
         non_snake_case,
@@ -806,11 +802,9 @@ mod buffa_numbers_table_cell_currency_format_generated {
     ));
 }
 
-/// Private lazy-view roots for the scalar Numbers fraction-format envelope.
-/// The handwritten decoder owns strict field policy and keeps every unknown
-/// source span authoritative; this sidecar is parity-only.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_numbers_table_cell_fraction_format_generated {
+pub mod buffa_numbers_table_cell_fraction_format_generated {
     #![allow(
         unreachable_pub,
         non_snake_case,
@@ -822,11 +816,9 @@ mod buffa_numbers_table_cell_fraction_format_generated {
     ));
 }
 
-/// Private lazy-view roots for the scalar Numbers Text-format envelope.
-/// The handwritten decoder owns strict field policy and keeps every unknown
-/// source span authoritative; this sidecar is parity-only.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_numbers_table_cell_text_format_generated {
+pub mod buffa_numbers_table_cell_text_format_generated {
     #![allow(
         unreachable_pub,
         non_snake_case,
@@ -838,11 +830,9 @@ mod buffa_numbers_table_cell_text_format_generated {
     ));
 }
 
-/// Private lazy-view roots for the scalar Numbers date-and-time format
-/// envelope. The handwritten decoder owns the complete source payload,
-/// including unknown fields and groups; this sidecar is parity-only.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_numbers_table_cell_date_time_format_generated {
+pub mod buffa_numbers_table_cell_date_time_format_generated {
     #![allow(
         unreachable_pub,
         non_snake_case,
@@ -854,12 +844,9 @@ mod buffa_numbers_table_cell_date_time_format_generated {
     ));
 }
 
-/// Private lazy-view roots for the Numbers custom-format registry and its
-/// selected `FormatStructArchive` scalar fields.  Repeated registry entries
-/// and nested condition payloads are represented as borrowed bytes; the
-/// strict custom-format codec owns their complete validation and rewrites.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_numbers_table_cell_custom_format_generated {
+pub mod buffa_numbers_table_cell_custom_format_generated {
     #![allow(
         unreachable_pub,
         non_snake_case,
@@ -871,11 +858,9 @@ mod buffa_numbers_table_cell_custom_format_generated {
     ));
 }
 
-/// Private lazy-view roots for the scalar Numbers duration-format envelope.
-/// The handwritten decoder owns the complete source payload, including
-/// unknown fields and groups; this sidecar is parity-only.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_numbers_table_cell_duration_format_generated {
+pub mod buffa_numbers_table_cell_duration_format_generated {
     #![allow(
         unreachable_pub,
         non_snake_case,
@@ -887,9 +872,9 @@ mod buffa_numbers_table_cell_duration_format_generated {
     ));
 }
 
-/// Private lazy-view roots for Numbers formula dependency envelopes.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_numbers_table_cell_dependency_generated {
+pub mod buffa_numbers_table_cell_dependency_generated {
     #![allow(
         clippy::all,
         unreachable_pub,
@@ -1320,108 +1305,6 @@ pub mod buffa_keynote_slide_background_generated {
 #[doc(hidden)]
 pub mod archive_codec;
 
-/// Strict generated-free Numbers table-cell storage projection.
-#[doc(hidden)]
-pub mod numbers_table_cell_storage_codec;
-
-/// Strict generated-free Numbers control-cell popup-menu projection.
-#[doc(hidden)]
-pub mod numbers_table_cell_pop_up_menu_codec;
-
-/// Neutral strict Numbers checkbox/star-rating/slider/stepper CellSpec and
-/// FormatStruct projection.  The implementation aliases the audited popup
-/// parser/writer so control packages cannot accidentally create a second wire
-/// policy or bypass prepared resource limits.
-#[doc(hidden)]
-pub mod numbers_table_cell_control_codec;
-
-/// Neutral strict plain-number `FormatStructArchive` projection and measured
-/// source-preserving rewrite. Generated Buffa values remain private to the
-/// shared table-cell implementation.
-#[doc(hidden)]
-pub mod numbers_table_cell_number_format_codec;
-
-/// Neutral strict plain-percentage `FormatStructArchive` projection and
-/// measured source-preserving rewrite. The wire implementation reuses the
-/// shared table-cell decimal-format core and the existing scalar Buffa view.
-#[doc(hidden)]
-pub mod numbers_table_cell_percentage_format_codec;
-
-/// Neutral strict native-currency `FormatStructArchive` projection and
-/// measured source-preserving rewrite. Generated Buffa values remain private
-/// to the shared table-cell implementation.
-#[doc(hidden)]
-pub mod numbers_table_cell_currency_format_codec;
-
-/// Neutral strict native-fraction `FormatStructArchive` projection and
-/// measured source-preserving rewrite. Generated Buffa values remain private
-/// to the shared table-cell implementation.
-#[doc(hidden)]
-pub mod numbers_table_cell_fraction_format_codec;
-
-/// Neutral strict native-scientific `FormatStructArchive` projection and
-/// measured source-preserving rewrite. The four scalar fields use the shared
-/// private Number/Percentage Buffa projection.
-#[doc(hidden)]
-pub mod numbers_table_cell_scientific_format_codec;
-
-/// Neutral strict native-Text `FormatStructArchive` projection and measured
-/// source-preserving rewrite. Generated Buffa values remain private to the
-/// shared table-cell implementation.
-#[doc(hidden)]
-pub mod numbers_table_cell_text_format_codec;
-
-/// Neutral strict native date-and-time `FormatStructArchive` projection and
-/// measured source-preserving rewrite. Generated Buffa values remain private
-/// to the shared table-cell implementation.
-#[doc(hidden)]
-pub mod numbers_table_cell_date_time_format_codec;
-
-/// Strict source-preserving native Numbers custom-format registry codec.
-/// Generated lazy views remain private to this crate; callers receive only
-/// source-borrowed snapshots and measured rewrite plans.
-#[doc(hidden)]
-pub mod numbers_table_cell_custom_format_codec;
-
-/// Strict source-preserving native Numbers Duration format codec.
-#[doc(hidden)]
-pub mod numbers_table_cell_duration_format_codec;
-
-/// Format-neutral spelling for the Numbers interactive-cell control seam.
-#[doc(hidden)]
-pub mod table_cell_control_codec {
-    pub use super::numbers_table_cell_control_codec::*;
-}
-
-/// Format-neutral strict table-dimension/header-bucket seam.
-///
-/// The implementation remains in [`numbers_table_cell_storage_codec`] so
-/// Numbers' existing storage reader and attached-table adapters continue to
-/// share one source-authoritative parser. This alias deliberately exposes
-/// only the dimension-relevant borrowed snapshots, visitor, and plan/execute
-/// APIs; generated repeated storage never crosses the protos boundary.
-#[doc(hidden)]
-pub mod table_dimension_codec {
-    pub use super::numbers_table_cell_storage_codec::{
-        DataStoreSnapshot, DecodeError, DecodeLimit, DecodeOptions, DecodeReport,
-        DecodeResourceUpperBound, HeaderRecord, HeaderSizeEdit, HeaderSizeRewritePlan,
-        HeaderSizeRewriteReport, HeaderSizeRewriteRequirements, HeaderSnapshot,
-        HeaderStorageBucketSnapshot, HeaderStorageSnapshot, ReferenceRecord, ReferenceSnapshot,
-        StorageVisitor, TableModelSnapshot, decode_data_store, decode_data_store_with_report,
-        decode_data_store_with_visitor, decode_header, decode_header_storage,
-        decode_header_storage_bucket, decode_header_storage_bucket_with_report,
-        decode_header_storage_bucket_with_visitor, decode_header_storage_with_report,
-        decode_header_storage_with_visitor, decode_header_with_report, decode_table_model,
-        decode_table_model_with_report, decode_table_model_with_visitor,
-        execute_header_storage_bucket_size_plan, plan_header_storage_bucket_sizes,
-        rewrite_header_storage_bucket_sizes,
-    };
-}
-
-/// Strict generated-free Numbers table-cell dependency/cache projection.
-#[doc(hidden)]
-pub mod numbers_table_cell_dependency_codec;
-
 /// Strict raw-preserving PackageMetadata sparse-publication codec.
 #[doc(hidden)]
 pub mod package_metadata_codec;
@@ -1430,10 +1313,6 @@ pub mod package_metadata_codec;
 /// lifecycle codec. Generated Buffa values remain private to this crate.
 #[doc(hidden)]
 pub mod package_metadata_media_codec;
-
-/// Strict generated-free streaming reader for table-local scalar formulas.
-#[doc(hidden)]
-pub mod numbers_formula_codec;
 
 // Keep only schema modules with current workspace consumers at the crate root.
 // The generated collaboration/change-set modules (`*_sos`) and `tsck` remain

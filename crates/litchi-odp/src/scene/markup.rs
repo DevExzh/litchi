@@ -1,5 +1,6 @@
 //! Text encoding and start-tag rewriting for scene splices.
 
+use litchi_core::xml::is_xml_char;
 use litchi_core::{Error, Result};
 pub(super) use litchi_odf_common::drawing::style::{StartTag, escape_attribute};
 
@@ -16,11 +17,6 @@ fn invalid(message: impl Into<String>) -> Error {
     Error::InvalidFormat(message.into())
 }
 
-/// Whether `character` may appear in XML 1.0 character data.
-const fn xml_char(character: char) -> bool {
-    matches!(character, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
-}
-
 /// Encode `text` as paragraph content that projects back to exactly
 /// `text` under the slide parser's whitespace rules: a space run becomes a
 /// literal space plus `text:s` where collapsing would drop it, `\t` is
@@ -35,7 +31,7 @@ pub(super) fn encode(prefix: &str, text: &str) -> Result<Encoded> {
     let mut after_space = true;
     while index < characters.len() {
         let character = characters[index];
-        if !xml_char(character) {
+        if !is_xml_char(character) {
             return Err(invalid(format!(
                 "ODP text cannot contain the control character U+{:04X}",
                 u32::from(character)
@@ -118,4 +114,20 @@ pub(super) fn open_tag(raw: &str) -> Result<String> {
 /// A copy of a start tag for a new sibling: open form, identities dropped.
 pub(super) fn template(raw: &str) -> Result<String> {
     Ok(StartTag::parse(raw)?.write(&[], false, true))
+}
+
+/// An XML text token may occupy at most 4 MiB in an authored fragment.
+/// Bound the escaped text (at most five bytes per input byte) and keep a
+/// long label in the same paragraph with adjacent, unstyled spans.
+pub(super) fn append_text(out: &mut String, prefix: &str, mut line: &str) -> Result<()> {
+    const CHUNK: usize = 4 * 1024 * 1024 / 5;
+    while line.len() > CHUNK {
+        let (piece, rest) = line.split_at(line.floor_char_boundary(CHUNK));
+        out.push_str(&format!("<{prefix}:span>"));
+        out.push_str(&encode(prefix, piece)?.markup);
+        out.push_str(&format!("</{prefix}:span>"));
+        line = rest;
+    }
+    out.push_str(&encode(prefix, line)?.markup);
+    Ok(())
 }

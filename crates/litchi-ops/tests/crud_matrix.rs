@@ -520,10 +520,27 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         format: "xlsb",
+        element: "table",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("ref", "A1:B3")],
+        start: false,
+    },
+    Recipe {
+        format: "xlsb",
         element: "cell",
         fixture: "create()",
         parent: "/sheet[1]",
         props: &[("ref", "H8"), ("value", "added"), ("font.bold", "true")],
+        start: false,
+    },
+    // A table names its range, a header row included.
+    Recipe {
+        format: "xlsx",
+        element: "table",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("ref", "A1:B3")],
         start: false,
     },
     // A DOC hyperlink names exactly one of `url` and `anchor`.
@@ -923,6 +940,14 @@ const RECIPES: &[Recipe] = &[
         fixture: "create()",
         parent: "/Sheet1",
         props: &[("col", "4")],
+        start: false,
+    },
+    Recipe {
+        format: "xlsb",
+        element: "table",
+        fixture: "create()",
+        parent: "/Sheet1",
+        props: &[("ref", "A1:B4"), ("columns", "Product,Quantity")],
         start: false,
     },
     // The XLSB worksheet features take the XLSX recipes.
@@ -1919,6 +1944,11 @@ fn try_set(
         for value in values {
             let props = Props::new().with(litchi_ops::Key::wire(property.name()), value.as_str());
             match guarded(|| file.set(path, &props)).and_then(|file| republish(&file)) {
+                // Another spelling of the present value (a layout by its
+                // position instead of its name) changes nothing.
+                Ok(file)
+                    if changed && now.is_some() && current(&file, path, property.name()) == now => {
+                },
                 Ok(_) => {
                     let unchanged = now.as_deref() == Some(value.as_str());
                     return Some((property.name().to_owned(), value, unchanged));
@@ -2710,7 +2740,11 @@ fn transaction_atomic(
         // rolls a real change back.
         let alone = guarded(|| origin.batch([first.clone()], BatchMode::Atomic))?;
         if guarded(|| alone.file().to_bytes())? == before {
-            return Err("item 0 alone does not change the document".to_owned());
+            return Err(format!(
+                "item 0 alone does not change the document ({} {})",
+                candidate.path,
+                candidate.json()
+            ));
         }
         let code = match attempt(|| origin.batch([first, second], BatchMode::Atomic)) {
             Ok(_) => {
