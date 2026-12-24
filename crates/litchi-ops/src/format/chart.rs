@@ -24,6 +24,8 @@
 )]
 
 mod admission;
+#[cfg(any(feature = "docx", feature = "pptx"))]
+pub(crate) use admission::unsupported_categories;
 #[cfg(all(test, feature = "docx", feature = "pptx", feature = "xlsx"))]
 mod admission_tests;
 pub(crate) mod axis;
@@ -2477,7 +2479,11 @@ impl ChartEdit {
     /// embedded workbook; without one, replaced data is written inline.
     pub(crate) fn apply(mut self, xml: Vec<u8>, embedded: bool) -> Result<Option<Edited>> {
         let extended = litchi_drawingml::chart::chartex::is_chartex(&xml);
-        if extended && self.rebuild.is_none() && !self.is_empty() {
+        if extended && self.rebuild.is_none() {
+            // A warning retry can leave only a frame edit in the host.
+            if self.is_empty() {
+                return Ok(None);
+            }
             let summary = Summary::read(&xml)?;
             self.rebuild(&summary, "chart")?;
         }

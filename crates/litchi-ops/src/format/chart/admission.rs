@@ -11,6 +11,14 @@ pub(super) fn unsupported(property: &'static str, message: &'static str) -> Erro
     Error::new(Code::UnsupportedProperty, message).with_property_wire(property)
 }
 
+#[cfg(any(feature = "docx", feature = "pptx"))]
+pub(crate) fn unsupported_categories() -> Error {
+    unsupported(
+        "categories",
+        "the chart's embedded workbook cannot follow this category change",
+    )
+}
+
 impl<S: Copy, const N: usize, const A: usize> ChartTable<S, N, A> {
     /// Delayed validation works with canonical names. Warning retries must see
     /// the original key, including aliases such as series.shadow.

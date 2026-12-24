@@ -829,6 +829,7 @@ impl Docx {
             .map_err(Error::from)?
             .ok_or_else(|| error(Code::CorruptFile, "the chart names no chart part"))?;
         edit.resolve_theme(|| self.chart_has_theme())?;
+        let categories = edit.categories.is_some();
         if let Some(edited) = edit.apply(xml, true)? {
             let workbook = match workbook {
                 Some(_) if edited.data_changed || edited.names_changed => {
@@ -845,6 +846,7 @@ impl Docx {
                         Some(spec) => Some(
                             litchi_docx::document::chart_workbook(&spec).map_err(Error::from)?,
                         ),
+                        None if categories => return Err(shared::unsupported_categories()),
                         None if edited.data_changed => {
                             return Err(error(
                                 Code::UnsupportedCapability,

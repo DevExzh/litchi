@@ -82,6 +82,49 @@ fn matrix(format: FileFormat, parent: &str, child: Option<(&str, &str)>) {
             .unwrap()
             .file;
     }
+    for (family, key, value, other, kept) in [
+        (
+            "waterfall",
+            "DataTable",
+            "true",
+            "width",
+            if format == FileFormat::Xlsx {
+                "4"
+            } else {
+                "3cm"
+            },
+        ),
+        ("column", "Categories", "A,B", "title", "Survived"),
+    ] {
+        if family == "column" && format == FileFormat::Xlsx {
+            continue;
+        }
+        let chart = source
+            .add(
+                parent,
+                NewNode::wire("chart")
+                    .prop(Key::wire("chartType"), family)
+                    .prop(Key::wire("data"), "A:1,2"),
+            )
+            .unwrap();
+        let mut item = BatchItem::new("set");
+        item.path = Some(chart.path.to_string().into());
+        item.props = Some(Props::from_wire([(key, value), (other, kept)]));
+        let applied = chart.file.apply_with(&item, &options).unwrap();
+        assert_eq!(applied.value().warnings.len(), 1);
+        assert_eq!(applied.value().warnings[0].property_wire(), Some(key));
+        let node = applied.file().get(chart.path.to_string().as_str()).unwrap();
+        assert_eq!(
+            node.view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == other)
+                .unwrap()
+                .value()
+                .to_string(),
+            kept
+        );
+    }
     let mut duplicate = BatchItem::new("add");
     duplicate.parent = Some(parent.into());
     duplicate.kind = Some("chart".into());

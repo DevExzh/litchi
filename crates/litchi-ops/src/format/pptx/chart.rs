@@ -343,6 +343,7 @@ impl Pptx {
         }
         let (xml, workbook) = native.chart(slide as usize, position)?;
         edit.resolve_theme(|| Ok(shared::has_theme(base.opc()?)))?;
+        let categories = edit.categories.is_some();
         if let Some(edited) = edit.apply(xml, true)? {
             // The embedded workbook follows a data or series-name edit when
             // the chart refers to the authored layout; a data edit of any
@@ -358,6 +359,7 @@ impl Pptx {
                             litchi_pptx::presentation::embedded::excel::Workbook::from_spec(&spec)?
                                 .into_bytes(),
                         ),
+                        None if categories => return Err(shared::unsupported_categories()),
                         None if edited.data_changed => {
                             return Err(error(
                                 Code::UnsupportedCapability,
