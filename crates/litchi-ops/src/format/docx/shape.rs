@@ -465,17 +465,25 @@ impl Docx {
                 }
             }
             owner.set_shape(id, &adjusted).map_err(|error| {
+                // Name the property, so that a caller who allows unsupported
+                // properties still gets the others applied.
+                if node.kind == Kind::TextBox
+                    && adjusted.text.is_some()
+                    && let Some((key, _)) = props
+                        .iter()
+                        .find(|(key, _)| key.eq_ignore_ascii_case("text"))
+                    && let Some(message) = super::write::text_box::blocked_text(
+                        self,
+                        node.address.steps()[1].ordinal,
+                        &error,
+                    )
+                {
+                    return super::structure::property_error(
+                        Error::new(Code::UnsupportedProperty, message),
+                        key,
+                    );
+                }
                 if let litchi_docx::document::Error::Refused { reason, .. } = error {
-                    if node.kind == Kind::TextBox
-                        && adjusted.text.is_some()
-                        && reason == litchi_docx::document::Refusal::ComplexContent
-                    {
-                        return super::write::text_box::box_error(
-                            self,
-                            node.address.steps()[1].ordinal,
-                            error,
-                        );
-                    }
                     let path = path_with(node, None);
                     Error::new(
                         crate::error::refusal_code(reason.kind()),

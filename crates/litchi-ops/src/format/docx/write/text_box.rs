@@ -21,37 +21,42 @@ fn drawing(docx: &Docx, index: u32) -> Result<u32> {
         .ok_or_else(|| refusal("editing a text box requires a unique drawing identifier"))
 }
 
-/// Enrich an existing refusal without loading another story on successful edits.
-pub(in super::super) fn box_error(
+/// Why the text of a box cannot change when the edit was refused for a table
+/// or a content control. Reads the box only after a refusal.
+pub(in super::super) fn blocked_text(
     docx: &Docx,
     index: u32,
-    error: litchi_docx::document::Error,
-) -> Error {
+    error: &litchi_docx::document::Error,
+) -> Option<String> {
     use litchi_docx::{
         BlockKind,
         document::{Error::Refused, Refusal},
     };
-    if let Refused {
+    let Refused {
         reason: Refusal::ComplexContent,
         ..
     } = error
-        && let Ok(Some(blocks)) = text_box(docx, index as usize).and_then(|item| item.blocks())
-        && let Some(child) = blocks.iter().find_map(|block| match block.kind() {
-            BlockKind::Table => Some("table"),
-            BlockKind::ContentControl => Some("content control"),
-            _ => None,
-        })
-    {
-        return Error::new(
-            Code::UnsupportedCapability,
-            format!(
-                "/body/textbox[{}] contains a {child}, so its text cannot be edited",
-                index + 1
-            ),
-        )
-        .with_format(litchi_core::FileFormat::Docx);
+    else {
+        return None;
+    };
+    let blocks = text_box(docx, index as usize).ok()?.blocks().ok()??;
+    let child = blocks.iter().find_map(|block| match block.kind() {
+        BlockKind::Table => Some("table"),
+        BlockKind::ContentControl => Some("content control"),
+        _ => None,
+    })?;
+    Some(format!(
+        "/body/textbox[{}] contains a {child}, so its text cannot be edited",
+        index + 1
+    ))
+}
+
+fn box_error(docx: &Docx, index: u32, error: litchi_docx::document::Error) -> Error {
+    match blocked_text(docx, index, &error) {
+        Some(message) => Error::new(Code::UnsupportedCapability, message)
+            .with_format(litchi_core::FileFormat::Docx),
+        None => error.into(),
     }
-    error.into()
 }
 
 impl Docx {
