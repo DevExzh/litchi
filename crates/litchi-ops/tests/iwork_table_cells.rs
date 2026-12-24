@@ -102,6 +102,27 @@ fn count(file: &File, path: &str, key: &str) -> u64 {
 
 #[cfg(feature = "keynote")]
 #[test]
+fn equal_keynote_cell_keeps_previews() {
+    let bytes = include_bytes!("../../../test-data/iwork/keynote/slide-table-read-native.key");
+    let file = open_bytes(bytes.as_slice()).unwrap();
+    for path in [
+        "/slide[1]/table[1]/tr[2]/tc[1]",
+        "/slide[1]/table[1]/row[2]/cell[1]",
+    ] {
+        let cell = file.get(path).unwrap();
+        let text = cell.view().text().unwrap().unwrap();
+        let same = file
+            .set(
+                path,
+                litchi_ops::props! {litchi_ops::Key::wire("text") => text.as_ref()},
+            )
+            .unwrap();
+        assert!(same.to_bytes().unwrap() == bytes);
+    }
+}
+
+#[cfg(feature = "keynote")]
+#[test]
 fn keynote_direct_cells_match_the_general_route() {
     let mut compared = (0, 0);
     for path in fixtures("key") {
