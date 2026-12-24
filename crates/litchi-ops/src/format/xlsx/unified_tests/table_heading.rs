@@ -73,9 +73,7 @@ lines</t></is></c></row><row r="2"><c r="A2"><v>1</v></c></row>"#;
 #[test]
 fn typed_headings_become_the_text_that_the_cell_shows() {
     for file in both(&grid(TYPED)).map(File::Xlsx) {
-        let commit = file
-            .apply(&add(props! {Key::wire("ref")=>"A1:E2"}))
-            .unwrap();
+        let commit = file.apply(add(props! {Key::wire("ref")=>"A1:E2"})).unwrap();
         let names = headings(commit.file(), "Table1");
         assert_eq!(names[..2], ["2020", "TRUE"]);
         assert!(
@@ -85,7 +83,7 @@ fn typed_headings_become_the_text_that_the_cell_shows() {
         assert_eq!(names[3..], ["2", "Two\nlines"]);
         undone(&file, &commit);
         let explicit = file
-            .apply(&add(
+            .apply(add(
                 props! {Key::wire("ref")=>"A1:E2",Key::wire("columns")=>"2020,TRUE,45000,2,x"},
             ))
             .unwrap();
@@ -119,12 +117,12 @@ fn a_formula_without_a_result_is_not_replaced_by_a_heading() {
     }
     // Showing the totals row must not take over a formula below the table.
     let table = file
-        .apply(&add(props! {Key::wire("ref")=>"B1:C2"}))
+        .apply(add(props! {Key::wire("ref")=>"B1:C2"}))
         .unwrap()
         .into_file();
     assert!(
         table
-            .apply(&set("/Data/table[1]", props! {Key::wire("totalRow")=>true}))
+            .apply(set("/Data/table[1]", props! {Key::wire("totalRow")=>true}))
             .is_err()
     );
 }
@@ -139,7 +137,7 @@ fn completed_headings_leave_later_names_alone() {
         ("Column1,,", ["Column1", "Column2", "Column3"]),
     ] {
         let commit = file
-            .apply(&add(
+            .apply(add(
                 props! {Key::wire("ref")=>"A1:C3",Key::wire("columns")=>columns},
             ))
             .unwrap();
@@ -165,7 +163,7 @@ fn a_heading_cell_renames_its_column() {
     // A table that was already in the file.
     for file in both(&kitchen()).map(File::Xlsx) {
         let changed = file
-            .apply(&value("/Data/A1", "Area & \"zone\""))
+            .apply(value("/Data/A1", "Area & \"zone\""))
             .unwrap()
             .into_file();
         assert_eq!(
@@ -173,7 +171,7 @@ fn a_heading_cell_renames_its_column() {
             ["Area & \"zone\"", "Sales", "Status"]
         );
         let back = changed
-            .apply(&value("/Data/A1", "Region"))
+            .apply(value("/Data/A1", "Region"))
             .unwrap()
             .into_file();
         let table = |file: &File| {
@@ -244,7 +242,7 @@ fn a_refused_heading_names_its_key_and_applies_the_rest() {
         }
     }
     // Only the case differs, so the formula still names the column.
-    book = book.apply(&value("/Data/B1", "SALES")).unwrap().into_file();
+    book = book.apply(value("/Data/B1", "SALES")).unwrap().into_file();
     assert_eq!(headings(&book, "Sales"), ["Region", "SALES", "Status"]);
 }
 
@@ -280,7 +278,7 @@ fn a_batch_counts_the_formulas_that_it_has_already_changed() {
 fn data_with_reference() -> File {
     crate::open_bytes(kitchen())
         .unwrap()
-        .apply(&set(
+        .apply(set(
             "/Notes/H1",
             props! {Key::wire("formula")=>"SUM(Sales[Sales])"},
         ))
@@ -294,24 +292,24 @@ fn a_table_cannot_cover_arrays_data_tables_or_pivots() {
     let file = crate::open_bytes(grid(rows)).unwrap();
     for area in ["A1:B3", "B2:C3", "A3:A6", "E3:F9", "F1:F2"] {
         let error = file
-            .apply(&add(props! {Key::wire("Ref")=>area}))
+            .apply(add(props! {Key::wire("Ref")=>area}))
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty, "{area}");
         assert_eq!(error.property_wire(), Some("Ref"));
     }
     let table = file
-        .apply(&add(props! {Key::wire("ref")=>"A4:A6"}))
+        .apply(add(props! {Key::wire("ref")=>"A4:A6"}))
         .unwrap()
         .into_file();
     let error = table
-        .apply(&set("/Data/table[1]", props! {Key::wire("raNge")=>"A3:A6"}))
+        .apply(set("/Data/table[1]", props! {Key::wire("raNge")=>"A3:A6"}))
         .unwrap_err();
     assert_eq!(error.property_wire(), Some("raNge"));
     // One cell with an array formula is allowed below the headings.
     let below = grid(r#"<row r="2"><c r="A2"><f t="array" ref="A2">1</f><v>1</v></c></row>"#);
     let below = crate::open_bytes(below).unwrap();
     below
-        .apply(&add(props! {Key::wire("ref")=>"A1:A3"}))
+        .apply(add(props! {Key::wire("ref")=>"A1:A3"}))
         .unwrap();
 }
 
@@ -343,12 +341,12 @@ fn both_stored_names_can_be_set_again_when_they_differ() {
         let same = pairs
             .into_iter()
             .fold(Props::new(), |p, (k, v)| p.with(Key::wire(k), v));
-        let commit = file.apply(&set("/Data/table[1]", same)).unwrap();
+        let commit = file.apply(set("/Data/table[1]", same)).unwrap();
         assert!(!commit.value().changed);
         assert_eq!(commit.file().to_bytes().unwrap(), file.to_bytes().unwrap());
     }
     let mixed = props! {Key::wire("name")=>"Sales",Key::wire("displayName")=>"Third"};
-    let error = file.apply(&set("/Data/table[1]", mixed)).unwrap_err();
+    let error = file.apply(set("/Data/table[1]", mixed)).unwrap_err();
     assert_eq!(error.property_wire(), Some("displayName"));
 }
 
@@ -358,7 +356,7 @@ fn removal_keeps_the_cells_and_other_tables() {
     remove.path = Some("/Data/table[1]".into());
     for file in both(&kitchen()).map(File::Xlsx) {
         let two = file
-            .apply(&add(
+            .apply(add(
                 props! {Key::wire("ref")=>"H1:I3",Key::wire("name")=>"Other"},
             ))
             .unwrap()
@@ -379,7 +377,7 @@ fn removal_keeps_the_cells_and_other_tables() {
         };
         assert_eq!(text(&last), text(&file));
         // Without its table, the former heading is an ordinary cell.
-        last.apply(&value("/Data/B1", "Region")).unwrap();
+        last.apply(value("/Data/B1", "Region")).unwrap();
     }
     let error = data_with_reference().apply(&remove).unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
