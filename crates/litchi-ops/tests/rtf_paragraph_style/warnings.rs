@@ -67,12 +67,25 @@ fn warn_keeps_the_supported_subset_and_the_original_spelling() {
     let align = ("align", "right");
     let fill = ("FiLl", "FF0000");
     check(
-        include_bytes!("../../../../test-data/microsoft-office/word/word-embedded-fonts.rtf"),
+        br"{\rtf1{\stylesheet{\s1\outl Heading;}}\pard X\par}",
         P,
         align,
         ("StyleID", "1"),
     );
     check(PLAIN, P, align, ("styleName", "absent"));
+    for skip in [
+        ("Lang.CS", "xx-ZZ"),
+        ("font.EATheme", "majorEastAsia"),
+        ("Font.Latin", "a;b"),
+    ] {
+        check(PLAIN, "/body/p[1]/r[1]", ("bold", "true"), skip);
+    }
+    check(
+        PLAIN,
+        "/body/p[1]/r[1]",
+        ("font.ascii", "Arial"),
+        ("Font.Latin", "Times"),
+    );
     check(b"{\\rtf1\\ansi\\pard A\xe9\\par B\\par}", P, align, fill);
     check(
         br"{\rtf1\pard A\par B\sect\sectd C\par}",
@@ -258,5 +271,97 @@ fn a_reset_refuses_only_the_property_that_needs_it() {
         ] {
             check(source, P, keep, unsupported);
         }
+    }
+}
+
+#[test]
+fn repeated_spelling_retries_with_the_last_value() {
+    let item = set(
+        P,
+        &[("fill", "FF0000"), ("align", "right"), ("FiLl", "00FF00")],
+    );
+    let file = open_bytes(PLAIN).unwrap();
+    assert_eq!(
+        file.apply(&item).unwrap_err().code(),
+        Code::UnsupportedProperty
+    );
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let edit = file.apply_with(&item, &warn).unwrap();
+    assert_eq!(edit.value().warnings[0].property_wire(), Some("FiLl"));
+    assert_eq!(value(edit.file(), P, "fill"), "#00FF00");
+    assert_eq!(value(edit.file(), P, "align"), "right");
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let batch = file.batch_with([&item], &warn.mode(mode)).unwrap();
+        assert_eq!(
+            batch.file().to_bytes().unwrap(),
+            edit.file().to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn the_primary_font_follows_the_selected_repertoire() {
+    let input =
+        br"{\rtf1{\fonttbl{\f0 Arial;}{\f1 Mincho;}{\f2 Gothic;}}\pard\loch\f0 A{\dbch\f1 B}\par}";
+    let a = ("font", "Arial");
+    let b = ("Font.EA", "Gothic");
+    for (first, second) in [(a, b), (b, a)] {
+        check(input, "/body/p[1]/r[2]", first, second);
+        check(input, "/body/p[1]/*", first, second);
+    }
+}
+
+#[test]
+fn a_failed_font_splice_names_its_item_and_keeps_the_other_properties() {
+    let src=br"{\rtf1\ansi\ansicpg1252{\fonttbl{\f0 Arial;}{\f1\fcharset128 Mincho;}}\pard A{\dbch\f1 \'82\'a0}C\par}";
+    let file = open_bytes(src.as_slice()).unwrap();
+    let run = "/body/p[1]/r[2]";
+    check(src, run, ("italic", "true"), ("Font.EA", "Arial"));
+    check(src, run, ("font.cs", "Arial"), ("Font.EA", "Arial"));
+    let items = [
+        set("/body/p[1]/r[1]", &[("kern", "8")]),
+        set(
+            run,
+            &[("kern", "12"), ("Font.EA", "Arial"), ("italic", "true")],
+        ),
+        set("/body/p[1]/r[3]", &[("bold.cs", "true")]),
+    ];
+    let error = file.batch(&items, BatchMode::Atomic).unwrap_err();
+    assert_eq!(
+        (error.item(), error.property_wire()),
+        (Some(1), Some("Font.EA"))
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let batch = file
+            .batch_with(
+                &items,
+                &Options::new().unsupported(Unsupported::Warn).mode(mode),
+            )
+            .unwrap();
+        let ItemResult::Applied(applied) = &batch.value()[1] else {
+            panic!("font retry failed")
+        };
+        assert_eq!(applied.warnings.len(), 1);
+        assert_eq!(applied.warnings[0].item(), Some(1));
+        assert_eq!(applied.warnings[0].property_wire(), Some("Font.EA"));
+        assert_eq!(value(batch.file(), run, "italic"), "true");
+        assert_eq!(value(batch.file(), run, "kern"), "12");
+        assert_eq!(file.text().unwrap(), batch.file().text().unwrap());
+    }
+}
+
+#[test]
+fn protected_run_keeps_the_error_class_and_original_key() {
+    let input =
+        include_bytes!("../../../../test-data/microsoft-office/word/word-document-protection.rtf");
+    let file = open_bytes(input.as_slice()).unwrap();
+    let item = set("/body/p[1]/r[1]", &[("KeRn", "20")]);
+    let warning = Options::new().unsupported(Unsupported::Warn);
+    for error in [
+        file.apply_with(&item, &warning).unwrap_err(),
+        file.batch_with([&item], &warning).unwrap_err(),
+    ] {
+        assert_eq!(error.code(), Code::DocumentProtected);
+        assert_eq!(error.property_wire(), Some("KeRn"));
     }
 }

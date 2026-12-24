@@ -104,7 +104,7 @@ pub(super) fn publish(
             let Some(item) = items.get(failed) else {
                 return e.into();
             };
-            appearance::refusal(e, item.appearance_key.as_deref().unwrap_or("style"))
+            appearance::refusal(e, item.property_key.as_deref().unwrap_or("style"))
                 .with_item(item.index)
         })?;
     let commit = publish_format(&base, native, limits)?;

@@ -480,7 +480,7 @@ impl IconSet14 {
             icon_set_type,
             custom: flags & 0x01 != 0,
             show_value: flags & 0x02 == 0,
-            reverse: flags & 0x04 == 0,
+            reverse: flags & 0x04 != 0,
             unused_flags: flags & 0x78,
         })
     }
@@ -492,7 +492,8 @@ impl IconSet14 {
         let mut flags = self.unused_flags;
         flags |= u16::from(self.custom_icons.is_some());
         flags |= u16::from(!self.show_value) << 1;
-        flags |= u16::from(!self.reverse) << 2;
+        // Use the same fReverse polarity as Excel's classic icon set.
+        flags |= u16::from(self.reverse) << 2;
         let mut data = Vec::with_capacity(10);
         data.extend_from_slice(&0u32.to_le_bytes());
         data.extend_from_slice(&u32::from(self.icon_set_type).to_le_bytes());
