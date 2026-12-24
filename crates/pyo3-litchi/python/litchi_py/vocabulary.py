@@ -3471,7 +3471,28 @@ RunProps = TypedDict(
 )
 """The properties ``add`` takes for ``ElementKind.Run``."""
 
-SdtProps = TypedDict("SdtProps", {}, total=False)
+SdtProps = TypedDict(
+    "SdtProps",
+    {
+        "alias": str,
+        "checked": bool,
+        "comboBox.lastValue": str,
+        "date.calendar": str,
+        "date.fullDate": str,
+        "date.lid": str,
+        "date.storeMappedDataAs": str,
+        "dropDown.lastValue": str,
+        "format": str,
+        "items": str,
+        "lock": Literal["contentLocked", "sdtContentLocked", "sdtLocked", "unlocked"],
+        "placeholder": bool,
+        "placeholderText": str,
+        "tag": str,
+        "text": str,
+        "type": str,
+    },
+    total=False,
+)
 """The properties ``add`` takes for ``ElementKind.Sdt``."""
 
 SectionProps = TypedDict(

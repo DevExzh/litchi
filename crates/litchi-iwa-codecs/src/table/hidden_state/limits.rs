@@ -1,4 +1,5 @@
 use super::{DecodeError, DecodeLimit, DecodeOptions, MAX_CONSTRUCTED_STATES, MAX_RECURSION};
+use crate::table::physical_sort;
 use litchi_iwa_protos as proto;
 
 /// Exact strict traversal accounting.
@@ -375,7 +376,7 @@ impl Budget {
 
     pub(super) fn merge_uid_map_report(
         &mut self,
-        report: proto::numbers_table_physical_sort_codec::DecodeReport,
+        report: physical_sort::DecodeReport,
     ) -> Result<(), DecodeError> {
         self.fields = self
             .fields

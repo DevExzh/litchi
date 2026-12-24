@@ -5,6 +5,7 @@
 //! replacement unsafe, so the operation rejects them instead of silently
 //! discarding producer data.
 
+mod cell_text;
 mod wrapped;
 
 use super::{Cell, CellValue, Sheet, codec, validation};
@@ -937,6 +938,39 @@ fn changed_row_edits(
             ));
         }
 
+        // When row boundaries are stable, replace only the affected cells.
+        // Keep the row writer for structural changes or a whole-row rewrite.
+        if new_end == old_end
+            && before.rows[prefix..old_end]
+                .iter()
+                .zip(&after.rows[prefix..new_end])
+                .all(|(old, new)| old.repeat() == new.repeat())
+        {
+            let checkpoint = edits.len();
+            for (i, &row) in rows.iter().enumerate().take(old_end).skip(prefix) {
+                if before.rows[i] == after.rows[i] {
+                    continue;
+                }
+                let Some(edit) = cell_text::splice(
+                    xml,
+                    spans,
+                    row,
+                    &before.rows[i],
+                    &after.rows[i],
+                    mode,
+                    max_output_bytes,
+                )?
+                else {
+                    edits.truncate(checkpoint);
+                    break;
+                };
+                edits.push(edit);
+            }
+            if edits.len() != checkpoint {
+                continue;
+            }
+        }
+
         // Cell edits can split a repeated row. Map visibility by logical
         // position within the splice, leaving unrelated rows untouched.
         let mut attrs = RowAttributes::default();
@@ -953,21 +987,13 @@ fn changed_row_edits(
             }
             start = end;
         }
-        if let ([old], [new]) = (&before.rows[prefix..old_end], &after.rows[prefix..new_end])
-            && old.repeat() == new.repeat()
-            && let Some(edit) =
-                wrapped::splice(xml, spans, rows[prefix], old, new, max_output_bytes)?
-        {
-            edits.push(edit);
-            continue;
-        }
         edits.push(RowEdit {
             start: spans[rows[prefix]].start,
             end: spans[rows[old_end - 1]].end,
             replacement: codec::write_rows_with_calcext_bounded(
                 &after.rows[prefix..new_end],
                 max_output_bytes,
-                attrs.calcext,
+                attrs.source,
                 &visibility,
             )?,
         });
@@ -1146,7 +1172,7 @@ fn restates_office_value_type(
 
 #[derive(Default)]
 struct RowAttributes {
-    calcext: bool,
+    source: codec::SourceAttributes,
     visibility: Option<Visibility>,
 }
 
@@ -1201,6 +1227,13 @@ fn validate_rewritable_row(
                             || is_element(cell, TABLE_NAMESPACE, "covered-table-cell"))
                 })
             })
+        {
+            continue;
+        }
+        if child.namespace.as_deref() == Some(codec::TEXT_NAMESPACE)
+            && matches!(child.local.as_str(), "s" | "tab" | "line-break")
+            && parent.namespace.as_deref() == Some(codec::TEXT_NAMESPACE)
+            && matches!(parent.local.as_str(), "p" | "a")
         {
             continue;
         }
@@ -1486,7 +1519,8 @@ fn is_modeled_row_element(namespace: Option<&str>, local: &str, mode: RowRewrite
             "table-row" | "table-cell" | "covered-table-cell" | "cell-range-source"
         ))
         || (namespace == Some(codec::TEXT_NAMESPACE)
-            && (local == "p" || (allows_direct_hyperlinks(mode) && local == "a")))
+            && (matches!(local, "p" | "s" | "tab" | "line-break")
+                || (allows_direct_hyperlinks(mode) && local == "a")))
 }
 
 fn allows_direct_hyperlinks(mode: RowRewriteMode) -> bool {
@@ -1527,7 +1561,7 @@ fn validate_modeled_attributes(
             ) if attribute_local == "value-type" && attrs.is_some() => {
                 let restated = restates_office_value_type(reader, element, &attribute)?;
                 if restated && let Some(seen) = attrs.as_deref_mut() {
-                    seen.calcext = true;
+                    seen.source.calcext = true;
                 }
                 restated
             },
@@ -1563,6 +1597,12 @@ fn validate_modeled_attributes(
                 "table-cell" | "covered-table-cell",
                 Some(OFFICE_NAMESPACE),
             ) => {
+                if let Some(seen) = attrs.as_deref_mut()
+                    && attribute_local == "string-value"
+                {
+                    seen.source.string_value = true;
+                    continue;
+                }
                 matches!(
                     attribute_local.as_str(),
                     "value-type"
@@ -1572,6 +1612,9 @@ fn validate_modeled_attributes(
                         | "boolean-value"
                         | "currency"
                 )
+            },
+            (Some(codec::TEXT_NAMESPACE), "s", Some(codec::TEXT_NAMESPACE)) => {
+                attribute_local == "c"
             },
             (Some(codec::TEXT_NAMESPACE), "p", Some(XML_NAMESPACE)) => attribute_local == "space",
             (Some(codec::TEXT_NAMESPACE), "p", _) => false,

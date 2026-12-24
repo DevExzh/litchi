@@ -9,12 +9,14 @@ use std::fmt;
 use std::sync::Arc;
 
 use litchi_iwa_archive::package::EntryEdit;
+use litchi_iwa_codecs::table::title::{
+    self as numbers_table_title_codec, DecodeLimit, TableTitleSettingsSnapshot,
+};
 use litchi_iwa_common::{
     WireLimits,
     wire::{NestedFieldEdit, NestedFieldReplacement, patch_nested_fields_batched},
 };
 use litchi_iwa_core::RawMessage;
-use litchi_iwa_protos::numbers_table_title_codec::{self, DecodeLimit, TableTitleSettingsSnapshot};
 use thiserror::Error as ThisError;
 
 use super::{Package, PackageError, page_layout, table_lock};
