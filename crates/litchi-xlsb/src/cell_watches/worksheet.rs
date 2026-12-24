@@ -5,6 +5,7 @@ use super::model::{Item, Reference, UnknownRecord, Watch, Watches};
 use super::phonetic::Info;
 use super::validation;
 use crate::package::error::{Error, Result};
+use crate::part_edit::{Rank, SheetLayout};
 use crate::raw::kind;
 use std::sync::Arc;
 
@@ -288,24 +289,33 @@ fn render(
     let mut output = Vec::with_capacity(parsed.source.len());
     let mut index = 0usize;
     let existing_block = parsed.watch_block;
-    let mut watch_inserted = false;
-    let mut phonetic_inserted = false;
-    while index < parsed.records.len() {
-        if index == parsed.end_sheet_index {
-            if existing_block.is_none() && (collection || !items.is_empty()) {
-                append_watch_block(&mut output, parsed, items, limits)?;
-                watch_inserted = true;
-            }
-            if parsed.phonetic_index.is_none() && !phonetic_inserted {
-                if let Some(value) = phonetic {
-                    output.extend_from_slice(&codec::encode_record(
-                        kind::PHONETIC_INFO,
-                        &codec::write_phonetic(value, limits)?,
-                        limits,
-                    )?);
-                    phonetic_inserted = true;
-                }
-            }
+    let add_watches = existing_block.is_none() && !items.is_empty();
+    let add_phonetic = parsed.phonetic_index.is_none() && phonetic.is_some();
+    let layout = (add_watches || add_phonetic)
+        .then(|| SheetLayout::scan_with_limits(&parsed.source, limits))
+        .transpose()?;
+    let watch_at = layout
+        .as_ref()
+        .filter(|_| add_watches)
+        .map(|sheet| sheet.insertion(Rank::CellWatches));
+    let phonetic_at = layout
+        .as_ref()
+        .filter(|_| add_phonetic)
+        .map(|sheet| sheet.insertion(Rank::PhoneticInfo));
+    while let Some(span) = parsed.records.get(index) {
+        // Both insertions can share a boundary. The phonetic default comes first.
+        let replace_phonetic = parsed.phonetic_index == Some(index);
+        if (phonetic_at == Some(span.start) || replace_phonetic)
+            && let Some(value) = phonetic
+        {
+            output.extend_from_slice(&codec::encode_record(
+                kind::PHONETIC_INFO,
+                &codec::write_phonetic(value, limits)?,
+                limits,
+            )?);
+        }
+        if watch_at == Some(span.start) {
+            append_watch_block(&mut output, parsed, items, limits)?;
         }
 
         if let Some((begin, end)) = existing_block
@@ -318,35 +328,10 @@ fn render(
             continue;
         }
 
-        if parsed.phonetic_index == Some(index) {
-            if let Some(value) = phonetic {
-                output.extend_from_slice(&codec::encode_record(
-                    kind::PHONETIC_INFO,
-                    &codec::write_phonetic(value, limits)?,
-                    limits,
-                )?);
-            }
-            index = index.saturating_add(1);
-            continue;
+        if !replace_phonetic {
+            output.extend_from_slice(span.raw(&parsed.source));
         }
-
-        let span = parsed.records.get(index).ok_or_else(|| {
-            validation::invalid(
-                "cell-watch worksheet render",
-                "record index is out of bounds",
-            )
-        })?;
-        output.extend_from_slice(span.raw(&parsed.source));
-        index = index.saturating_add(1);
-    }
-
-    if existing_block.is_none() && !items.is_empty() && !watch_inserted {
-        // `end_sheet_index` is required by parse_stream, so reaching this
-        // branch indicates only a future internal layout bug.
-        return Err(validation::invalid(
-            "cell-watch worksheet render",
-            "watch collection insertion boundary was not reached",
-        ));
+        index += 1;
     }
     Ok(output)
 }

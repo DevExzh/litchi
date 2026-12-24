@@ -330,11 +330,7 @@ fn break_ids(collection: Option<&xlsx::page_breaks::Collection>) -> Option<Value
 }
 
 impl SheetSettings {
-    pub(crate) fn implicit_fit(&self) -> bool {
-        self.fit_enabled && self.fit.is_none()
-    }
-
-    pub(super) fn active_fit(&self) -> Option<(u16, u16)> {
+    pub(crate) fn active_fit(&self) -> Option<(u16, u16)> {
         self.fit_enabled.then_some(self.fit.unwrap_or((1, 1)))
     }
 

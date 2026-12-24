@@ -42,6 +42,27 @@ impl ViewCollection {
                 kind::END_TIMELINES_EX,
             ),
         };
+        if let Some((start, stop)) = existing {
+            // Only remove a complete, otherwise empty top-level wrapper.
+            // Its product version and record header widths are producer choices.
+            let mut span = start..stop;
+            if let Ok(sheet) = SheetLayout::scan_with_limits(data, Limits::DEFAULT) {
+                let pair = |bytes: &[u8], first, last| {
+                    Records::new(bytes, Limits::DEFAULT)
+                        .map(|r| r.ok().map(|r| r.kind()))
+                        .eq([Some(first), Some(last)])
+                };
+                if let Some(unit) = sheet.units_of(kind::FRT_BEGIN).find(|unit| {
+                    unit.span.start < start
+                        && stop < unit.span.end
+                        && pair(&data[unit.span.start..start], kind::FRT_BEGIN, begin)
+                        && pair(&data[stop..unit.span.end], end, kind::FRT_END)
+                }) {
+                    span = unit.span.clone();
+                }
+            }
+            return Ok(splice(data, span, &[]));
+        }
         let mut prefix = Vec::new();
         let mut writer = Encoder::new(&mut prefix, Limits::DEFAULT);
         writer.write_record(kind::FRT_BEGIN, &version)?;
@@ -51,19 +72,6 @@ impl ViewCollection {
         writer.write_record(end, &[])?;
         writer.write_record(kind::FRT_END, &[])?;
 
-        if let Some((start, end)) = existing {
-            // A matching byte suffix inside an opaque record is not a wrapper.
-            let span = if data[..start].ends_with(&prefix)
-                && data[end..].starts_with(&suffix)
-                && SheetLayout::is_top_level_boundary(data, Limits::DEFAULT, start - prefix.len())
-                    .unwrap_or(false)
-            {
-                start - prefix.len()..end + suffix.len()
-            } else {
-                start..end
-            };
-            return Ok(splice(data, span, &[]));
-        }
         let Some(bytes) = replacement else {
             return Ok(data.to_vec());
         };
