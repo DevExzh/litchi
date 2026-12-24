@@ -76,7 +76,7 @@ pub fn write_text_with(conformance: Conformance, text: &str, limits: Limits) -> 
             maximum: limits.max_text_bytes,
         });
     }
-    if !text.chars().all(is_xml_char) {
+    if !litchi_core::xml::is_xml_text(text) {
         return Err(invalid("speaker notes contain an invalid XML character"));
     }
     let escaped_len = escaped_text_len(text)?;
@@ -116,14 +116,6 @@ pub fn write_text_with(conformance: Conformance, text: &str, limits: Limits) -> 
     xml.push_str(&escaped);
     xml.push_str(NOTES_XML_SUFFIX);
     Ok(xml.into_bytes())
-}
-
-/// # Errors
-///
-/// Returns an error if the operation fails.
-fn is_xml_char(value: char) -> bool {
-    matches!(value, '\u{9}' | '\u{A}' | '\u{D}')
-        || matches!(value as u32, 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x1_0000..=0x10_FFFF)
 }
 
 fn escaped_text_len(text: &str) -> Result<usize> {

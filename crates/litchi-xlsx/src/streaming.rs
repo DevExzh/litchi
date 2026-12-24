@@ -6,6 +6,7 @@
 //! workbook model: formulas, shared strings, styles, drawings, protection,
 //! macros, encryption, and signing are outside this writer's contract.
 
+use litchi_core::xml::is_xml_char;
 use std::io::{self, Write};
 use std::mem;
 use std::sync::{
@@ -1041,7 +1042,7 @@ fn append_column(buffer: &mut Vec<u8>, maximum: u64, mut column: u32) -> Result<
 fn push_escaped(buffer: &mut Vec<u8>, maximum: u64, value: &str) -> Result<()> {
     let mut run_start = 0;
     for (offset, character) in value.char_indices() {
-        if !is_xml_character(character) {
+        if !is_xml_char(character) {
             if run_start < offset {
                 push_bytes(buffer, maximum, &value.as_bytes()[run_start..offset])?;
             }
@@ -1068,11 +1069,6 @@ fn push_escaped(buffer: &mut Vec<u8>, maximum: u64, value: &str) -> Result<()> {
         push_bytes(buffer, maximum, &value.as_bytes()[run_start..])?;
     }
     Ok(())
-}
-
-const fn is_xml_character(character: char) -> bool {
-    let value = character as u32;
-    matches!(value, 0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
 }
 
 #[cfg(test)]
@@ -1272,7 +1268,7 @@ mod tests {
         value: &str,
     ) -> Result<()> {
         for character in value.chars() {
-            if !is_xml_character(character) {
+            if !is_xml_char(character) {
                 return Err(invalid(format!(
                     "streaming XLSX text contains XML-invalid character U+{:04X}",
                     character as u32

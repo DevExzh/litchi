@@ -1,5 +1,6 @@
 //! Exact-source, selector-first Keynote title and body text transactions.
 
+use litchi_iwa_core::rewrite::validate_canonical_object_length_prefixes;
 use std::fmt;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
@@ -1434,7 +1435,8 @@ fn rewrite_owned_storage_matches(
         .map_err(map_core_error)?;
         let mut archive =
             Archive::parse(stream.as_bytes(), archive_limits).map_err(map_core_error)?;
-        validate_canonical_object_length_prefixes(stream.as_bytes(), &archive)?;
+        validate_canonical_object_length_prefixes(stream.as_bytes(), &archive.objects)
+            .ok_or(Error::InvalidSource)?;
         if let Some(object) = archive.object(storage_identifier) {
             let (message_index, message) = one_message(&object.messages, STORAGE_MESSAGE_TYPE)?;
             validate_selected_storage_metadata(object, message_index)?;
@@ -2249,35 +2251,6 @@ fn one_message(messages: &[RawMessage], message_type: u32) -> Result<(usize, &Ra
         return Err(Error::InvalidSource);
     }
     Ok(item)
-}
-
-fn validate_canonical_object_length_prefixes(
-    source: &[u8],
-    archive: &Archive,
-) -> Result<(), Error> {
-    for object in &archive.objects {
-        let offset =
-            usize::try_from(object.header_offset).map_err(|_error| Error::InvalidSource)?;
-        let remaining = source.get(offset..).ok_or(Error::InvalidSource)?;
-        let (header_bytes, prefix_bytes) =
-            decode_varint_from_bytes(remaining).map_err(|_error| Error::InvalidSource)?;
-        if prefix_bytes != encoded_len(header_bytes) {
-            return Err(Error::InvalidSource);
-        }
-        let framed_header_bytes = header_bytes
-            .checked_add(u64::try_from(prefix_bytes).map_err(|_error| Error::InvalidSource)?)
-            .ok_or(Error::InvalidSource)?;
-        if framed_header_bytes != object.header_length
-            || object
-                .header_offset
-                .checked_add(object.header_length)
-                .ok_or(Error::InvalidSource)?
-                != object.data_offset
-        {
-            return Err(Error::InvalidSource);
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn storage_rewrite_limits(

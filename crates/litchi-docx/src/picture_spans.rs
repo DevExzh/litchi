@@ -355,18 +355,9 @@ pub(crate) fn without_attribute(tag: &[u8], key: &str) -> Option<Vec<u8>> {
 
 fn escape(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
-    for character in value.chars() {
-        match character {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\t' => escaped.push_str("&#9;"),
-            '\n' => escaped.push_str("&#10;"),
-            '\r' => escaped.push_str("&#13;"),
-            other => escaped.push(other),
-        }
-    }
+    litchi_core::xml::AttributeEscapes::WITH_GREATER_THAN
+        .decimal()
+        .write_string(&mut escaped, value);
     escaped
 }
 

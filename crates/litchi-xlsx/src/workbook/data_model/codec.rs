@@ -1,5 +1,6 @@
 //! Bounded XML codec for the inline MS-XLDM workbook descriptor.
 
+use litchi_core::xml::is_xml_char;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
@@ -2946,21 +2947,13 @@ fn bounded_nonempty(value: &str, label: &str) -> Result<()> {
     if value.len() > MAX_STRING_BYTES {
         return Err(limit(LimitKind::StringBytes, value.len(), MAX_STRING_BYTES));
     }
-    if let Some(character) = value.chars().find(|character| !is_xml_10_char(*character)) {
+    if let Some(character) = value.chars().find(|character| !is_xml_char(*character)) {
         return Err(invalid(format!(
             "{label} contains XML 1.0-forbidden character U+{:04X}",
             u32::from(character)
         )));
     }
     Ok(())
-}
-
-fn is_xml_10_char(character: char) -> bool {
-    matches!(character, '\u{9}' | '\u{A}' | '\u{D}')
-        || matches!(
-            u32::from(character),
-            0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
-        )
 }
 
 fn add_strings(total: &mut usize, size: usize) -> Result<()> {
