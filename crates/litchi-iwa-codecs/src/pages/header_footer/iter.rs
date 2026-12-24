@@ -1,6 +1,6 @@
 use super::{
     MIN_SIGN_EXTENDED_INT32, REFERENCE_DEPRECATED_EXTERNAL_FIELD, REFERENCE_DEPRECATED_TYPE_FIELD,
-    REFERENCE_IDENTIFIER_FIELD, ReferenceSnapshot, encoded_varint_len,
+    REFERENCE_IDENTIFIER_FIELD, ReferenceSnapshot,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -107,21 +107,7 @@ pub(super) fn parse_unmetered_reference<'source>(
 }
 
 fn read_varint_unmetered(source: &mut &[u8]) -> Result<(u64, bool), ()> {
-    let original = *source;
-    let mut value = 0u64;
-    for index in 0..10usize {
-        let byte = *original.get(index).ok_or(())?;
-        if index == 9 && byte > 1 {
-            return Err(());
-        }
-        value |= u64::from(byte & 0x7f) << (index * 7);
-        if byte & 0x80 == 0 {
-            let consumed = index + 1;
-            *source = &original[consumed..];
-            return Ok((value, encoded_varint_len(value) == consumed));
-        }
-    }
-    Err(())
+    crate::input::take_varint(source).map_err(|_| ())
 }
 
 fn decode_int32_unmetered(value: u64) -> Result<i32, ()> {
@@ -135,12 +121,7 @@ fn take_exact_unmetered<'source>(
     source: &mut &'source [u8],
     length: usize,
 ) -> Result<&'source [u8], ()> {
-    if source.len() < length {
-        return Err(());
-    }
-    let (selected, remaining) = source.split_at(length);
-    *source = remaining;
-    Ok(selected)
+    crate::input::take_exact(source, length).map_err(|_| ())
 }
 
 fn skip_group_unmetered(source: &mut &[u8], expected: u32) -> Result<(), ()> {

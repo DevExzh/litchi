@@ -311,7 +311,17 @@ fn ordinary_reports_hide_native_selection_fields() {
                     assert!(!property.get(), "{}", property.name());
                     assert_eq!(
                         property.set(),
-                        property.name() == "font",
+                        matches!(
+                            property.name(),
+                            "font"
+                                | "size"
+                                | "bold"
+                                | "italic"
+                                | "underline"
+                                | "strike"
+                                | "highlight"
+                                | "color"
+                        ),
                         "{}",
                         property.name()
                     );
@@ -1109,9 +1119,9 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
             property.name()
         );
     }
-    // Table settings are editable; tables are not added through the facade.
+    // Worksheet tables support both structural and property edits.
     let table = caps.element(litchi_ops::ElementKind::Table).unwrap();
-    assert!(table.operations().set);
+    assert!(table.operations().set && table.operations().add && table.operations().remove);
     for key in [
         "name",
         "displayName",
@@ -1125,7 +1135,10 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
         "lastCol",
     ] {
         let property = table.property(litchi_ops::Key::wire(key)).expect(key);
-        assert!(property.get() && property.set(), "table.{key}");
+        assert!(
+            property.get() && property.set() && property.add(),
+            "table.{key}"
+        );
     }
     let pivot = caps.element(litchi_ops::ElementKind::PivotTable).unwrap();
     let operations = pivot.operations();
@@ -1618,6 +1631,7 @@ fn pptx_reports_selection_and_structural_writes() {
                     "layout"
                         | "name"
                         | "hidden"
+                        | "transition"
                         | "title"
                         | "text"
                         | "advanceTime"
@@ -1700,6 +1714,7 @@ fn pptx_reports_selection_and_structural_writes() {
                 "layout"
                     | "name"
                     | "hidden"
+                    | "transition"
                     | "title"
                     | "text"
                     | "advanceTime"

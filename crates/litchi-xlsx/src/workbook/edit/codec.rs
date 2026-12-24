@@ -768,32 +768,17 @@ pub(super) fn ensure_exclusive_incoming_relationship(
     expected_source: &PackURI,
     expected_id: &str,
 ) -> Result<()> {
-    let targets = |relationship: &Relationship| -> Result<bool> {
-        if relationship.is_external() {
-            return Ok(false);
-        }
-        relationship
-            .target_partname()
-            .map(|candidate| candidate.as_str().eq_ignore_ascii_case(target.as_str()))
-            .map_err(Into::into)
-    };
-    for relationship in package.rels().iter() {
-        if targets(relationship)? {
-            return Err(invalid(format!(
-                "calculation-chain part '{target}' has another incoming relationship"
-            )));
-        }
-    }
-    for source in package.iter_parts() {
-        for relationship in source.rels().iter() {
-            if targets(relationship)?
-                && !(source.partname() == expected_source && relationship.r_id() == expected_id)
-            {
-                return Err(invalid(format!(
-                    "calculation-chain part '{target}' has another incoming relationship"
-                )));
-            }
-        }
+    if package
+        .inbound(target)
+        .excluding(litchi_opc::Exclude::Relationship(
+            expected_source,
+            expected_id,
+        ))
+        .try_any()?
+    {
+        return Err(invalid(format!(
+            "calculation-chain part '{target}' has another incoming relationship"
+        )));
     }
     Ok(())
 }

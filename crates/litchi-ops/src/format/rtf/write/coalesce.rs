@@ -293,7 +293,7 @@ impl SourceRef<'_> {
 
 struct Item {
     plan: Plan,
-    appearance_key: Option<Box<str>>,
+    property_key: Option<Box<str>>,
     index: usize,
 }
 
@@ -568,15 +568,22 @@ impl Run {
         self.native_operations = self
             .native_operations
             .saturating_add(plan.native_operations);
-        let appearance_key = if matches!(plan.family, Family::Appearance(_)) {
+        let property_key = if matches!(plan.family, Family::Appearance(_)) {
             props.as_slice().first().map(|(k, _)| Box::from(k.as_str()))
+        } else if let Target::Run { paragraph, run } = plan.target {
+            let active = self
+                .source
+                .get()
+                .and_then(|s| s.run(paragraph, run).ok())
+                .map_or(0, |r| 1 << r.format.primary_repertoire() as u8);
+            super::scripts::key(props, active).map(Box::from)
         } else {
             None
         };
         self.items.push(Item {
             plan,
             index,
-            appearance_key,
+            property_key,
         });
         Ok(changed)
     }
@@ -615,8 +622,9 @@ impl Run {
     }
 }
 
-pub(crate) fn appearance_set(props: &Props<'_>) -> bool {
+pub(crate) fn deferred_set(props: &Props<'_>) -> bool {
     matches!(props.as_slice(),[(key,_)] if matches!(super::appearance::field(key.as_str()), Some((10|20,_))))
+        || super::scripts::key(props, 0).is_some()
 }
 
 fn text_or_body_target(path: &Path<'_>, props: &Props<'_>) -> Option<Target> {

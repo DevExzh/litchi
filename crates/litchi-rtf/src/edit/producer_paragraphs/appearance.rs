@@ -302,6 +302,7 @@ impl Edit {
             let mut prefix = controls::controls(&source, &scope, original, p, room)?;
             room = room.saturating_sub(prefix.len() + 1);
             let mark = scope.close;
+            let first_insert = inserts.len();
             if run.new.is_empty() {
                 inserts.push((scope.at..scope.at, prefix));
             } else if let Some(map) = &run_map
@@ -333,6 +334,18 @@ impl Edit {
                     .map_or(run.new, |r| run.for_text(r.format().raw()));
                 prefix.extend(edit::encoded_run_format_controls(effect, source.limits())?);
                 inserts.push((scope.at..scope.at, prefix));
+            }
+            // The marker is a fallback for readers that do not understand
+            // list overrides. It can precede or follow the paragraph reset.
+            if original.list_override.is_some_and(|n| n > 0)
+                && p.list_override.unwrap_or(0) == 0
+                && let Some(marker) = scope.list_text
+            {
+                let at = inserts
+                    .get(first_insert..)
+                    .unwrap_or_default()
+                    .partition_point(|(span, _)| span.start <= marker.start);
+                inserts.insert(first_insert + at, (marker, Vec::new()));
             }
             if let Some(end) = mark {
                 inserts.push((end..end, b"}".to_vec()));

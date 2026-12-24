@@ -905,9 +905,7 @@ fn push_escaped_xml_text(output: &mut String, text: &str) {
 }
 
 fn validate_xml_text(text: &str) -> Result<()> {
-    if text.chars().any(|character| {
-        !matches!(character, '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
-    }) {
+    if !litchi_core::xml::is_xml_text(text) {
         return invalid("flat ODT paragraph text contains an invalid XML character");
     }
     Ok(())

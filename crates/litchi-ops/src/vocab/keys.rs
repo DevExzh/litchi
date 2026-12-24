@@ -81,6 +81,9 @@ pub const ARRAYREF: PropKey<Text> = PropKey::new("arrayref");
 /// `author` (string): comment, database, document, drawing, metadata, modernComment, presentation, reply, revision, workbook in doc, docx, odb, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const AUTHOR: PropKey<Text> = PropKey::new("author");
 
+/// `autoExpand` (bool): table in xlsx.
+pub const AUTO_EXPAND: PropKey<bool> = PropKey::new("autoExpand");
+
 /// `autoFilter` (string): sheet in ods, xlsb, xlsx.
 pub const AUTO_FILTER: PropKey<Text> = PropKey::new("autoFilter");
 
@@ -948,7 +951,7 @@ pub const KEEP_LINES: PropKey<bool> = PropKey::new("keepLines");
 /// `keepNext` (bool): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
 pub const KEEP_NEXT: PropKey<bool> = PropKey::new("keepNext");
 
-/// `kern` (int): placeholder, run, shape in doc, docx, pptx.
+/// `kern` (int): paragraph, placeholder, run, shape, style in doc, docx, pptx, rtf.
 pub const KERN: PropKey<i64> = PropKey::new("kern");
 
 /// `kerning` (bool): placeholder, run, shape in odp.
@@ -1599,7 +1602,7 @@ pub const RTL_GUTTER: PropKey<bool> = PropKey::new("rtlGutter");
 /// `runStart` (int): comment in docx.
 pub const RUN_START: PropKey<i64> = PropKey::new("runStart");
 
-/// `runs` (string): cell, comment, range in xlsx.
+/// `runs` (string): cell, comment, range in xls, xlsx.
 pub const RUNS: PropKey<Text> = PropKey::new("runs");
 
 /// `saveSubsetFonts` (bool): document in docx.
@@ -1970,6 +1973,9 @@ pub const TOTAL_COLOR: PropKey<Text> = PropKey::new("totalColor");
 
 /// `totalRow` (bool): table in xls, xlsb, xlsx.
 pub const TOTAL_ROW: PropKey<bool> = PropKey::new("totalRow");
+
+/// `totalsRowFunction` (string): table in xlsx.
+pub const TOTALS_ROW_FUNCTION: PropKey<Text> = PropKey::new("totalsRowFunction");
 
 /// `trackRevisions` (bool): document in docx.
 pub const TRACK_REVISIONS: PropKey<bool> = PropKey::new("trackRevisions");
@@ -2477,7 +2483,7 @@ pub mod body_font {
 pub mod bold {
     use super::*;
 
-    /// `bold.cs` (bool): endnote, footnote, heading, paragraph, run, style in doc, docx, odm, odt, oth.
+    /// `bold.cs` (bool): endnote, footnote, heading, paragraph, run, style in doc, docx, odm, odt, oth, rtf.
     pub const CS: PropKey<bool> = PropKey::new("bold.cs");
 }
 
@@ -2774,7 +2780,7 @@ pub mod cell {
     pub const ROWSPAN: PropKey<i64> = PropKey::new("rowspan");
 
     /// `runs` (string), scoped to the `cell` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsx.
     pub const RUNS: PropKey<Text> = PropKey::new("runs");
 
     /// `shading` (color), scoped to the `cell` element.
@@ -5114,7 +5120,7 @@ pub mod fill {
 pub mod font {
     use super::*;
 
-    /// `font.ascii` (string): paragraph, run, style in doc, docx.
+    /// `font.ascii` (string): paragraph, run, style in doc, docx, rtf.
     pub const ASCII: PropKey<Text> = PropKey::new("font.ascii");
 
     /// `font.bold` (bool): cell, comment, conditionalFormatting, paragraph, range in numbers, ods, pages, xls, xlsb, xlsx.
@@ -5129,10 +5135,10 @@ pub mod font {
     /// `font.condense` (bool): cell, range in xlsb, xlsx.
     pub const CONDENSE: PropKey<bool> = PropKey::new("font.condense");
 
-    /// `font.cs` (string): endnote, footnote, heading, hyperlink, paragraph, placeholder, run, shape, style in doc, docx, odm, odp, odt, oth, pptx.
+    /// `font.cs` (string): endnote, footnote, heading, hyperlink, paragraph, placeholder, run, shape, style in doc, docx, odm, odp, odt, oth, pptx, rtf.
     pub const CS: PropKey<Text> = PropKey::new("font.cs");
 
-    /// `font.ea` (string): endnote, footnote, heading, paragraph, placeholder, run, shape, style in doc, docx, odm, odp, odt, oth, ppt, pptx.
+    /// `font.ea` (string): endnote, footnote, heading, paragraph, placeholder, run, shape, style in doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
     pub const EA: PropKey<Text> = PropKey::new("font.ea");
 
     /// `font.extend` (bool): cell, range in xlsb, xlsx.
@@ -5141,13 +5147,13 @@ pub mod font {
     /// `font.family` (int): cell, range in xlsb, xlsx.
     pub const FAMILY: PropKey<i64> = PropKey::new("font.family");
 
-    /// `font.hAnsi` (string): paragraph, run, style in doc, docx.
+    /// `font.hAnsi` (string): paragraph, run, style in doc, docx, rtf.
     pub const H_ANSI: PropKey<Text> = PropKey::new("font.hAnsi");
 
     /// `font.italic` (bool): cell, comment, conditionalFormatting, paragraph, range in numbers, ods, pages, xls, xlsb, xlsx.
     pub const ITALIC: PropKey<bool> = PropKey::new("font.italic");
 
-    /// `font.latin` (string): endnote, footnote, heading, paragraph, placeholder, run, shape, style in doc, docx, keynote, odm, odp, odt, oth, ppt, pptx.
+    /// `font.latin` (string): endnote, footnote, heading, paragraph, placeholder, run, shape, style in doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf.
     pub const LATIN: PropKey<Text> = PropKey::new("font.latin");
 
     /// `font.name` (string): cell, comment, conditionalFormatting, paragraph, range in numbers, ods, pages, xls, xlsb, xlsx.
@@ -5946,7 +5952,7 @@ pub mod inset {
 pub mod italic {
     use super::*;
 
-    /// `italic.cs` (bool): endnote, footnote, heading, paragraph, run, style in doc, docx, odm, odt, oth.
+    /// `italic.cs` (bool): endnote, footnote, heading, paragraph, run, style in doc, docx, odm, odt, oth, rtf.
     pub const CS: PropKey<bool> = PropKey::new("italic.cs");
 }
 
@@ -5971,13 +5977,13 @@ pub mod label_font {
 pub mod lang {
     use super::*;
 
-    /// `lang.cs` (string): heading, paragraph, run, style in doc, docx, odm, odt, oth.
+    /// `lang.cs` (string): heading, paragraph, run, style in doc, docx, odm, odt, oth, rtf.
     pub const CS: PropKey<Text> = PropKey::new("lang.cs");
 
-    /// `lang.ea` (string): heading, paragraph, run, style in doc, docx, odm, odt, oth.
+    /// `lang.ea` (string): heading, paragraph, run, style in doc, docx, odm, odt, oth, rtf.
     pub const EA: PropKey<Text> = PropKey::new("lang.ea");
 
-    /// `lang.latin` (string): heading, paragraph, run, style in doc, docx, odm, odt, oth.
+    /// `lang.latin` (string): heading, paragraph, run, style in doc, docx, odm, odt, oth, rtf.
     pub const LATIN: PropKey<Text> = PropKey::new("lang.latin");
 }
 
@@ -7164,6 +7170,10 @@ pub mod paragraph {
     /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const KEEP_NEXT: PropKey<bool> = PropKey::new("keepNext");
 
+    /// `kern` (int), scoped to the `paragraph` element.
+    /// Declared by rtf.
+    pub const RUN_KERN: PropKey<i64> = PropKey::new("kern");
+
     /// `kinsoku` (bool), scoped to the `paragraph` element.
     /// Declared by doc, docx.
     pub const KINSOKU: PropKey<bool> = PropKey::new("kinsoku");
@@ -7401,7 +7411,7 @@ pub mod paragraph {
     pub const WORD_WRAP: PropKey<bool> = PropKey::new("wordWrap");
 
     /// `bold.cs` (bool), scoped to the `paragraph` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const CS: PropKey<bool> = PropKey::new("bold.cs");
 
     /// `border.bar` (string), scoped to the `paragraph` element.
@@ -7429,31 +7439,31 @@ pub mod paragraph {
     pub const TOP: PropKey<Text> = PropKey::new("border.top");
 
     /// `font.ascii` (string), scoped to the `paragraph` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const ASCII: PropKey<Text> = PropKey::new("font.ascii");
 
     /// `font.asciiTheme` (enum), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const ASCII_THEME: PropKey<tokens::paragraph::ThemeFont> = PropKey::new("font.asciiTheme");
 
     /// `font.csTheme` (enum), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const CS_THEME: PropKey<tokens::paragraph::ThemeFont> = PropKey::new("font.csTheme");
 
     /// `font.ea` (string), scoped to the `paragraph` element.
-    /// Declared by doc, docx, odm, odt, oth, ppt.
+    /// Declared by doc, docx, odm, odt, oth, ppt, rtf.
     pub const EA: PropKey<Text> = PropKey::new("font.ea");
 
     /// `font.eaTheme` (enum), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const EA_THEME: PropKey<tokens::paragraph::ThemeFont> = PropKey::new("font.eaTheme");
 
     /// `font.hAnsi` (string), scoped to the `paragraph` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const H_ANSI: PropKey<Text> = PropKey::new("font.hAnsi");
 
     /// `font.hAnsiTheme` (enum), scoped to the `paragraph` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const H_ANSI_THEME: PropKey<tokens::paragraph::ThemeFont> = PropKey::new("font.hAnsiTheme");
 
     /// `font.hint` (enum), scoped to the `paragraph` element.
@@ -7461,7 +7471,7 @@ pub mod paragraph {
     pub const HINT: PropKey<tokens::paragraph::Hint> = PropKey::new("font.hint");
 
     /// `font.latin` (string), scoped to the `paragraph` element.
-    /// Declared by doc, docx, odm, odt, oth, ppt.
+    /// Declared by doc, docx, odm, odt, oth, ppt, rtf.
     pub const LATIN: PropKey<Text> = PropKey::new("font.latin");
 
     /// `font.name` (string), scoped to the `paragraph` element.
@@ -9166,7 +9176,7 @@ pub mod run {
     pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 
     /// `kern` (int), scoped to the `run` element.
-    /// Declared by doc, docx, pptx.
+    /// Declared by doc, docx, pptx, rtf.
     pub const KERN: PropKey<i64> = PropKey::new("kern");
 
     /// `kerning` (bool), scoped to the `run` element.
@@ -9234,7 +9244,7 @@ pub mod run {
     pub const SPEC_VANISH: PropKey<bool> = PropKey::new("specVanish");
 
     /// `strike` (bool | enum), scoped to the `run` element.
-    /// Declared by doc, docx, odm, odp, ods, odt, oth, pptx, rtf, xlsb, xlsx.
+    /// Declared by doc, docx, odm, odp, ods, odt, oth, pptx, rtf, xls, xlsb, xlsx.
     pub const STRIKE: PropKey<tokens::run::Strike> = PropKey::new("strike");
 
     /// `style` (string), scoped to the `run` element.
@@ -9258,7 +9268,7 @@ pub mod run {
     pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
 
     /// `underline` (bool | enum), scoped to the `run` element.
-    /// Declared by doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xlsb, xlsx.
+    /// Declared by doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const UNDERLINE: PropKey<tokens::run::Underline> = PropKey::new("underline");
 
     /// `vanish` (bool), scoped to the `run` element.
@@ -9270,35 +9280,35 @@ pub mod run {
     pub const VERT_ALIGN: PropKey<tokens::run::VertAlign> = PropKey::new("vertAlign");
 
     /// `bold.cs` (bool), scoped to the `run` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const CS: PropKey<bool> = PropKey::new("bold.cs");
 
     /// `font.ascii` (string), scoped to the `run` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const ASCII: PropKey<Text> = PropKey::new("font.ascii");
 
     /// `font.asciiTheme` (enum), scoped to the `run` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const ASCII_THEME: PropKey<tokens::run::ThemeFont> = PropKey::new("font.asciiTheme");
 
     /// `font.csTheme` (enum), scoped to the `run` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const CS_THEME: PropKey<tokens::run::ThemeFont> = PropKey::new("font.csTheme");
 
     /// `font.ea` (string), scoped to the `run` element.
-    /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx.
+    /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
     pub const EA: PropKey<Text> = PropKey::new("font.ea");
 
     /// `font.eaTheme` (enum), scoped to the `run` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const EA_THEME: PropKey<tokens::run::ThemeFont> = PropKey::new("font.eaTheme");
 
     /// `font.hAnsi` (string), scoped to the `run` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const H_ANSI: PropKey<Text> = PropKey::new("font.hAnsi");
 
     /// `font.hAnsiTheme` (enum), scoped to the `run` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const H_ANSI_THEME: PropKey<tokens::run::ThemeFont> = PropKey::new("font.hAnsiTheme");
 
     /// `font.hint` (enum), scoped to the `run` element.
@@ -9306,7 +9316,7 @@ pub mod run {
     pub const HINT: PropKey<tokens::run::Hint> = PropKey::new("font.hint");
 
     /// `font.latin` (string), scoped to the `run` element.
-    /// Declared by doc, docx, keynote, odm, odp, odt, oth, ppt, pptx.
+    /// Declared by doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf.
     pub const LATIN: PropKey<Text> = PropKey::new("font.latin");
 
     /// `shading.val` (string, read only), scoped to the `run` element.
@@ -10753,7 +10763,7 @@ pub mod show {
 pub mod size {
     use super::*;
 
-    /// `size.cs` (font-size): endnote, footnote, heading, paragraph, run, style in doc, docx, odm, odt, oth.
+    /// `size.cs` (font-size): endnote, footnote, heading, paragraph, run, style in doc, docx, odm, odt, oth, rtf.
     pub const CS: PropKey<Length> = PropKey::new("size.cs");
 }
 
@@ -11275,6 +11285,10 @@ pub mod style {
     /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const KEEP_NEXT: PropKey<bool> = PropKey::new("keepNext");
 
+    /// `kern` (int), scoped to the `style` element.
+    /// Declared by rtf.
+    pub const KERN: PropKey<i64> = PropKey::new("kern");
+
     /// `kinsoku` (bool), scoped to the `style` element.
     /// Declared by doc, docx.
     pub const KINSOKU: PropKey<bool> = PropKey::new("kinsoku");
@@ -11464,7 +11478,7 @@ pub mod style {
     pub const PATH: PropKey<Text> = PropKey::new("basedOn.path");
 
     /// `bold.cs` (bool), scoped to the `style` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const CS: PropKey<bool> = PropKey::new("bold.cs");
 
     /// `border.bottom` (string), scoped to the `style` element.
@@ -11484,39 +11498,39 @@ pub mod style {
     pub const BORDER_TOP: PropKey<Text> = PropKey::new("border.top");
 
     /// `font.ascii` (string), scoped to the `style` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const ASCII: PropKey<Text> = PropKey::new("font.ascii");
 
     /// `font.asciiTheme` (enum), scoped to the `style` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const ASCII_THEME: PropKey<tokens::style::ThemeFont> = PropKey::new("font.asciiTheme");
 
     /// `font.csTheme` (enum), scoped to the `style` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const CS_THEME: PropKey<tokens::style::ThemeFont> = PropKey::new("font.csTheme");
 
     /// `font.ea` (string), scoped to the `style` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const EA: PropKey<Text> = PropKey::new("font.ea");
 
     /// `font.eaTheme` (enum), scoped to the `style` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const EA_THEME: PropKey<tokens::style::ThemeFont> = PropKey::new("font.eaTheme");
 
     /// `font.hAnsi` (string), scoped to the `style` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const H_ANSI: PropKey<Text> = PropKey::new("font.hAnsi");
 
     /// `font.hAnsiTheme` (enum), scoped to the `style` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const H_ANSI_THEME: PropKey<tokens::style::ThemeFont> = PropKey::new("font.hAnsiTheme");
 
     /// `font.latin` (string), scoped to the `style` element.
-    /// Declared by odm, odt, oth.
+    /// Declared by odm, odt, oth, rtf.
     pub const FONT_LATIN: PropKey<Text> = PropKey::new("font.latin");
 
     /// `lang.latin` (string), scoped to the `style` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const LATIN: PropKey<Text> = PropKey::new("lang.latin");
 
     /// `padding.bottom` (length), scoped to the `style` element.
@@ -11601,6 +11615,10 @@ pub mod table {
     /// `alt` (string), scoped to the `table` element.
     /// Declared by odp, ppt, pptx.
     pub const ALT: PropKey<Text> = PropKey::new("alt");
+
+    /// `autoExpand` (bool), scoped to the `table` element.
+    /// Declared by xlsx.
+    pub const AUTO_EXPAND: PropKey<bool> = PropKey::new("autoExpand");
 
     /// `bandedCols` (bool), scoped to the `table` element.
     /// Declared by docx, odp, pptx, xls, xlsb, xlsx.
@@ -11745,6 +11763,10 @@ pub mod table {
     /// `totalRow` (bool), scoped to the `table` element.
     /// Declared by xls, xlsb, xlsx.
     pub const TOTAL_ROW: PropKey<bool> = PropKey::new("totalRow");
+
+    /// `totalsRowFunction` (string), scoped to the `table` element.
+    /// Declared by xlsx.
+    pub const TOTALS_ROW_FUNCTION: PropKey<Text> = PropKey::new("totalsRowFunction");
 
     /// `width` (length | string), scoped to the `table` element.
     /// Declared by doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf.
@@ -13723,6 +13745,12 @@ pub mod xls {
         /// `width` in `xls`'s `column` element.
         /// Declared by the format-qualified schema domain.
         pub const WIDTH: PropKey<f64> = PropKey::new("width");
+    }
+    pub mod run {
+        use super::super::*;
+        /// `strike` in `xls`'s `run` element.
+        /// Declared by the format-qualified schema domain.
+        pub const STRIKE: PropKey<bool> = PropKey::new("strike");
     }
     pub mod shape {
         use super::super::*;

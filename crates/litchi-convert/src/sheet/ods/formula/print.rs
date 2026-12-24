@@ -12,30 +12,102 @@ use crate::Reason;
 type Printed<T> = Result<T, Reason>;
 
 pub(in crate::sheet::ods) fn formula(expr: &Expr) -> Printed<String> {
-    let mut output = String::from("of:=");
-    expression(&mut output, expr, 0)?;
-    if !output.chars().all(crate::shared::odf::xml::is_xml_char) {
+    let mut output = String::with_capacity(32);
+    output.push_str("of:=");
+    let mut pending = Vec::with_capacity(16);
+    expression(&mut output, expr, 0, &mut pending)?;
+    while let Some(step) = pending.pop() {
+        match step {
+            Step::Expr(expr, minimum) => expression(&mut output, expr, minimum, &mut pending)?,
+            Step::Text(text) => output.push_str(text),
+        }
+    }
+    // Printable ASCII, the usual case, needs no look at each character.
+    let printable = output
+        .bytes()
+        .fold(true, |all, byte| all & (b' '..=b'~').contains(&byte));
+    if !printable && !output.chars().all(crate::shared::odf::xml::is_xml_char) {
         return Err(Reason::FormulaNotTranslatable);
     }
     Ok(output)
 }
 
-fn expression(out: &mut String, expr: &Expr, minimum: u8) -> Printed<()> {
-    let precedence = match expr {
-        Expr::Binary(op, ..) => op.precedence(),
-        Expr::Unary(..) => 7,
-        Expr::Percent(_) => 6,
-        _ => 11,
-    };
-    let wrap = precedence < minimum;
-    if wrap {
-        out.push('(');
+/// What remains to be written, last first: an expression with the lowest
+/// precedence it can have without parentheses, or text.
+enum Step<'a> {
+    Expr(&'a Expr, u8),
+    Text(&'static str),
+}
+
+/// Write an expression down to the end of its first operand and queue the
+/// rest.
+#[inline(never)]
+fn expression<'a>(
+    out: &mut String,
+    mut expr: &'a Expr,
+    mut minimum: u8,
+    pending: &mut Vec<Step<'a>>,
+) -> Printed<()> {
+    loop {
+        let precedence = match expr {
+            Expr::Binary(op, ..) => op.precedence(),
+            Expr::Unary(..) => 7,
+            Expr::Percent(_) => 6,
+            _ => 11,
+        };
+        if precedence < minimum {
+            out.push('(');
+            pending.push(Step::Text(")"));
+        }
+        let first: (&Expr, u8) = match expr {
+            Expr::Call(Function::Named(name), args) => {
+                function(out, name)?;
+                out.push('(');
+                pending.push(Step::Text(")"));
+                let Some((first, rest)) = args.split_first() else {
+                    return Ok(());
+                };
+                for arg in rest.iter().rev() {
+                    pending.push(Step::Expr(arg, 0));
+                    pending.push(Step::Text(";"));
+                }
+                (first, 0)
+            },
+            Expr::Unary(op, arg) => {
+                out.push(if *op == UnaryOp::Minus { '-' } else { '+' });
+                (arg, precedence)
+            },
+            Expr::Percent(arg) => {
+                pending.push(Step::Text("%"));
+                (arg, precedence)
+            },
+            Expr::Binary(op, left, right) => {
+                pending.push(Step::Expr(right, precedence + 1));
+                pending.push(Step::Text(match op {
+                    BinaryOp::Intersect => "!",
+                    BinaryOp::Union => "~",
+                    _ => op.text(),
+                }));
+                (left, precedence)
+            },
+            Expr::Paren(inner) => {
+                out.push('(');
+                pending.push(Step::Text(")"));
+                (inner, 0)
+            },
+            operand => return self::operand(out, operand),
+        };
+        (expr, minimum) = first;
     }
+}
+
+/// Write an expression without operands.
+fn operand(out: &mut String, expr: &Expr) -> Printed<()> {
     match expr {
         Expr::Number(value) => number(out, *value)?,
         Expr::Text(value) => string(out, value),
         Expr::Bool(value) => boolean(out, *value),
-        Expr::Error(value) => out.push_str(error_literal(*value)?),
+        Expr::Error(value) => error(out, *value)?,
         Expr::Missing => {},
         Expr::Array(rows) => {
             let columns = rows.first().map_or(0, Vec::len);
@@ -55,7 +127,7 @@ fn expression(out: &mut String, expr: &Expr, minimum: u8) -> Printed<()> {
                         Constant::Number(n) => number(out, *n)?,
                         Constant::Text(s) => string(out, s),
                         Constant::Bool(b) => boolean(out, *b),
-                        Constant::Error(e) => out.push_str(error_literal(*e)?),
+                        Constant::Error(e) => error(out, *e)?,
                         Constant::Empty => return Err(Reason::FormulaNotTranslatable),
                     }
                 }
@@ -65,47 +137,12 @@ fn expression(out: &mut String, expr: &Expr, minimum: u8) -> Printed<()> {
         Expr::Reference(reference) => reference_text(out, reference)?,
         Expr::Name(name) => defined_name(out, name)?,
         Expr::Structured(_) => return Err(Reason::ReferenceNotTranslatable),
-        Expr::Call(Function::Custom(_), _) => return Err(Reason::FunctionNotAvailable),
-        Expr::Call(Function::Named(name), args) => {
-            function(out, name)?;
-            out.push('(');
-            for (index, arg) in args.iter().enumerate() {
-                if index > 0 {
-                    out.push(';');
-                }
-                expression(out, arg, 0)?;
-            }
-            out.push(')');
-        },
-        Expr::Unary(op, arg) => {
-            out.push(if *op == UnaryOp::Minus { '-' } else { '+' });
-            expression(out, arg, precedence)?;
-        },
-        Expr::Percent(arg) => {
-            expression(out, arg, precedence)?;
-            out.push('%');
-        },
-        Expr::Binary(op, left, right) => {
-            expression(out, left, precedence)?;
-            out.push_str(match op {
-                BinaryOp::Intersect => "!",
-                BinaryOp::Union => "~",
-                _ => op.text(),
-            });
-            expression(out, right, precedence + 1)?;
-        },
-        Expr::Paren(inner) => {
-            out.push('(');
-            expression(out, inner, 0)?;
-            out.push(')');
-        },
-    }
-    if wrap {
-        out.push(')');
+        _ => return Err(Reason::FunctionNotAvailable),
     }
     Ok(())
 }
 
+#[inline(never)]
 fn number(out: &mut String, n: f64) -> Printed<()> {
     if !n.is_finite() {
         return Err(Reason::FormulaNotTranslatable);
@@ -114,6 +151,7 @@ fn number(out: &mut String, n: f64) -> Printed<()> {
     Ok(())
 }
 
+#[inline(never)]
 fn boolean(out: &mut String, value: bool) {
     out.push_str(if value { "TRUE()" } else { "FALSE()" });
 }
@@ -127,6 +165,13 @@ pub(in crate::sheet::ods) fn error_literal(value: ErrorValue) -> Printed<&'stati
     }
 }
 
+#[inline(never)]
+fn error(out: &mut String, value: ErrorValue) -> Printed<()> {
+    out.push_str(error_literal(value)?);
+    Ok(())
+}
+
+#[inline(never)]
 fn string(out: &mut String, value: &str) {
     out.push('"');
     out.push_str(&value.replace('"', "\"\""));

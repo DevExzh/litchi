@@ -1473,7 +1473,7 @@ static XLSX_ELEMENTS: [ElementSpec<Kind>; 28] = [
         &workbook::SPEC.elements[5],
         workbook::SPEC.elements[5].props,
     ),
-    with_props(&workbook::SPEC.elements[6], super::names::TABLE_PROPS),
+    with_props(&workbook::SPEC.elements[6], super::tables::PROPS),
     with_props(&workbook::SPEC.elements[7], super::names::PROPS),
     feature(8, super::features::COMMENT_PROPS),
     XLSX_CHART,

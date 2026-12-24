@@ -3304,19 +3304,9 @@ fn bounded(value: Vec<u8>, limits: Limits) -> Result<Vec<u8>> {
 }
 
 fn escape<T: XmlSink>(output: &mut T, value: &str) {
-    for character in value.chars() {
-        match character {
-            '&' => output.push_str("&amp;"),
-            '<' => output.push_str("&lt;"),
-            '>' => output.push_str("&gt;"),
-            '"' => output.push_str("&quot;"),
-            '\'' => output.push_str("&apos;"),
-            '\t' => output.push_str("&#x9;"),
-            '\n' => output.push_str("&#xA;"),
-            '\r' => output.push_str("&#xD;"),
-            character => output.push(character),
-        }
-    }
+    litchi_core::xml::AttributeEscapes::ALL
+        .pieces(value)
+        .for_each(|piece| output.push_str(piece));
 }
 
 fn invalid(message: impl Into<String>) -> Error {

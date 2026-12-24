@@ -60,6 +60,7 @@ use crate::{Error, Result};
 mod read;
 mod workbook;
 
+pub use litchi_core::selector::column_letters_usize as column_name;
 pub use read::{Parsed, read};
 
 /// The most series one authored chart may carry (the spreadsheet limit).
@@ -1884,21 +1885,6 @@ fn quote_sheet(name: &str) -> String {
     } else {
         format!("'{}'", name.replace('\'', "''"))
     }
-}
-
-/// The spreadsheet column name of a zero-based column index (`0` is `A`).
-#[must_use]
-pub fn column_name(mut index: usize) -> String {
-    let mut name = Vec::new();
-    loop {
-        name.push(b'A' + (index % 26) as u8);
-        if index < 26 {
-            break;
-        }
-        index = index / 26 - 1;
-    }
-    name.reverse();
-    String::from_utf8(name).unwrap_or_default()
 }
 
 #[cfg(test)]

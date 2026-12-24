@@ -220,12 +220,7 @@ impl<'a> IntoIterator for &'a Features {
 }
 
 fn validate_xml_string(value: &str) -> Result<()> {
-    if value.chars().any(|character| {
-        !matches!(
-            character,
-            '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}'
-        )
-    }) {
+    if !litchi_core::xml::is_xml_text(value) {
         return Err(invalid(
             "calculation feature name contains an invalid XML 1.0 character",
         ));

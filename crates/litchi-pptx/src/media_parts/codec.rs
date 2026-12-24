@@ -463,7 +463,7 @@ fn write_office_extension(output: &mut BoundedXml, value: &Extension) -> Result<
 
 /// Loads media pictures and validates their complete internal OPC resource graph.
 fn parse_document(xml: &[u8], limits: Limits) -> Result<Node> {
-    Ok(read_document::<true>(xml, limits)?.0)
+    Ok(read_document::<true>(xml, limits, usize::MAX)?.0)
 }
 
 #[derive(Clone, Copy)]
@@ -475,7 +475,11 @@ pub(crate) struct XmlUsage {
 
 /// Conformance uses the same validation as the media tree reader. Only the
 /// root's expanded name survives that traversal.
-fn read_document<const TREE: bool>(xml: &[u8], limits: Limits) -> Result<(Node, XmlUsage)> {
+fn read_document<const TREE: bool>(
+    xml: &[u8],
+    limits: Limits,
+    attribute_limit: usize,
+) -> Result<(Node, XmlUsage)> {
     if xml.len() > limits.max_input_bytes {
         return Err(limit(
             crate::error::CodecLimitKind::XmlBytes,
@@ -543,7 +547,7 @@ fn read_document<const TREE: bool>(xml: &[u8], limits: Limits) -> Result<(Node, 
                     element,
                     reader.decoder(),
                     &mut strings,
-                    limits.max_string_bytes,
+                    (limits.max_string_bytes, attribute_limit),
                     parent_namespace_context,
                     stack.is_empty(),
                 )?;
@@ -632,7 +636,7 @@ fn make_node<const TREE: bool>(
     element: &BytesStart<'_>,
     decoder: quick_xml::encoding::Decoder,
     strings: &mut usize,
-    max_string_bytes: usize,
+    (max_string_bytes, attribute_limit): (usize, usize),
     parent_namespace_context: &Arc<NamespaceContext>,
     root: bool,
 ) -> Result<Node> {
@@ -657,6 +661,13 @@ fn make_node<const TREE: bool>(
     let mut expanded_names = SeenNames::new();
     for item in element.checked_attributes() {
         let item = item.map_err(xml_error)?;
+        if item.value.len() > attribute_limit {
+            return Err(limit(
+                crate::error::CodecLimitKind::StringBytes,
+                item.value.len(),
+                attribute_limit,
+            ));
+        }
         let value = item
             .decoded_and_normalized_value(XmlVersion::Implicit1_0, decoder)
             .map_err(xml_error)?;
@@ -759,17 +770,30 @@ pub(crate) fn document_conformance_with_limits(xml: &[u8], limits: Limits) -> Re
     Ok(slide_conformance_usage(xml, limits)?.0)
 }
 
+/// Source limits bound each raw attribute. The media codec separately
+/// budgets all decoded strings, including a namespace for every element.
+pub(crate) fn edit_conformance(
+    xml: &[u8],
+    policy: Limits,
+    source: litchi_opc::SourceLimits,
+) -> Result<Conformance> {
+    let mut limits = policy.constrained_by_source(source);
+    limits.max_string_bytes = policy.max_string_bytes;
+    let (root, _) = read_document::<false>(xml, limits, source.max_xml_attribute_bytes())?;
+    conformance(&root)
+}
+
 pub(crate) fn slide_conformance_usage(
     xml: &[u8],
     limits: Limits,
 ) -> Result<(Conformance, XmlUsage)> {
-    let (root, usage) = read_document::<false>(xml, limits)?;
+    let (root, usage) = read_document::<false>(xml, limits, usize::MAX)?;
     Ok((conformance(&root)?, usage))
 }
 
 /// Resource charges of a self-contained, generated shape subtree.
 pub(crate) fn fragment_usage(xml: &[u8]) -> Result<XmlUsage> {
-    Ok(read_document::<false>(xml, Limits::DEFAULT)?.1)
+    Ok(read_document::<false>(xml, Limits::DEFAULT, usize::MAX)?.1)
 }
 
 fn conformance(root: &Node) -> Result<Conformance> {
@@ -1197,21 +1221,7 @@ fn escaped_len(value: &str) -> Option<usize> {
 }
 
 fn write_escaped(output: &mut Vec<u8>, value: &str) {
-    for character in value.chars() {
-        match character {
-            '&' => output.extend_from_slice(b"&amp;"),
-            '<' => output.extend_from_slice(b"&lt;"),
-            '>' => output.extend_from_slice(b"&gt;"),
-            '"' => output.extend_from_slice(b"&quot;"),
-            '\t' => output.extend_from_slice(b"&#x9;"),
-            '\n' => output.extend_from_slice(b"&#xA;"),
-            '\r' => output.extend_from_slice(b"&#xD;"),
-            _ => {
-                let mut bytes = [0; 4];
-                output.extend_from_slice(character.encode_utf8(&mut bytes).as_bytes());
-            },
-        }
-    }
+    litchi_core::xml::AttributeEscapes::WITH_GREATER_THAN.write_bytes(output, value);
 }
 pub(crate) fn xml_error(error: impl std::fmt::Display) -> Error {
     Error::Xml(error.to_string())

@@ -941,10 +941,7 @@ fn validate_string(value: &str) -> Result<()> {
     if value.len() > MAX_STRING {
         return invalid("form string exceeds size limit");
     }
-    if value
-        .chars()
-        .any(|ch| matches!(ch as u32, 0..=8 | 11 | 12 | 14..=31 | 0xFFFE | 0xFFFF))
-    {
+    if !litchi_core::xml::is_xml_text(value) {
         return invalid("form string contains an XML-prohibited character");
     }
     Ok(())

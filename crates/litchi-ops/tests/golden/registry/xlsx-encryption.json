@@ -2641,11 +2641,11 @@
         "listobject"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -2659,70 +2659,116 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "displayName": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "ref": {
           "type": "string",
-          "add": false,
+          "aliases": [
+            "range"
+          ],
+          "add": true,
           "set": true,
           "get": true
         },
         "style": {
           "type": "string",
+          "aliases": [
+            "tableStyle",
+            "tableStyleId"
+          ],
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bandedRows": {
           "type": "bool",
-          "add": false,
+          "aliases": [
+            "showRowStripes",
+            "showBandedRows",
+            "bandRows"
+          ],
+          "add": true,
           "set": true,
           "get": true
         },
         "bandedCols": {
           "type": "bool",
-          "add": false,
+          "aliases": [
+            "showColumnStripes",
+            "showBandedColumns",
+            "bandedColumns",
+            "showColStripes",
+            "bandCols"
+          ],
+          "add": true,
           "set": true,
           "get": true
         },
         "firstCol": {
           "type": "bool",
-          "add": false,
+          "aliases": [
+            "showFirstColumn",
+            "firstColumn"
+          ],
+          "add": true,
           "set": true,
           "get": true
         },
         "lastCol": {
           "type": "bool",
-          "add": false,
+          "aliases": [
+            "showLastColumn",
+            "lastColumn"
+          ],
+          "add": true,
           "set": true,
           "get": true
         },
         "headerRow": {
           "type": "bool",
-          "add": false,
+          "aliases": [
+            "showHeader"
+          ],
+          "add": true,
           "set": true,
           "get": true
         },
         "totalRow": {
           "type": "bool",
-          "add": false,
+          "aliases": [
+            "totalsRow",
+            "showTotals"
+          ],
+          "add": true,
           "set": true,
           "get": true
         },
         "columns": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
+        },
+        "autoExpand": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "totalsRowFunction": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {

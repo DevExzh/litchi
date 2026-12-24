@@ -9,7 +9,10 @@ pub(super) fn bad(message: impl Into<String>) -> Error {
     Error::InvalidFormat(message.into())
 }
 pub(super) fn validate_text(value: &str, context: &str, empty: bool) -> Result<()> {
-    if (!empty && value.is_empty()) || value.len() > MAX_VALUE || value.chars().any(|c| matches!(c, '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')) {
+    if (!empty && value.is_empty())
+        || value.len() > MAX_VALUE
+        || !litchi_core::xml::is_xml_text(value)
+    {
         return Err(bad(format!("invalid {context}")));
     }
     Ok(())

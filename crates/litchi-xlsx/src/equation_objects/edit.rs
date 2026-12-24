@@ -365,21 +365,10 @@ fn free_name(opc: &OpcPackage, prefix: &str, suffix: &str) -> Result<PackURI> {
     Err(invalid("no free part name is left"))
 }
 
-/// Whether any relationship of the package still targets `part`.
-fn referenced(opc: &OpcPackage, part: &PackURI) -> bool {
-    let targets = |relationship: &litchi_opc::Relationship| {
-        !relationship.is_external() && relationship.target_partname().ok().as_ref() == Some(part)
-    };
-    opc.rels().iter().any(targets)
-        || opc
-            .iter_parts()
-            .any(|candidate| candidate.rels().iter().any(targets))
-}
-
 /// Remove each part of `parts` no relationship targets any more.
 fn drop_orphans(opc: &mut OpcPackage, parts: impl IntoIterator<Item = PackURI>) {
     for part in parts {
-        if !referenced(opc, &part) {
+        if !opc.inbound(&part).any() {
             opc.remove_part(&part);
         }
     }
@@ -863,23 +852,16 @@ fn only_users(
     worksheet_id: Option<&str>,
     vml: Option<&(PackURI, Range<usize>, String)>,
 ) -> bool {
-    let targets = |relationship: &litchi_opc::Relationship| {
-        !relationship.is_external() && relationship.target_partname().ok().as_ref() == Some(part)
-    };
-    if opc.rels().iter().any(targets) {
-        return false;
-    }
-    opc.iter_parts().all(|owner| {
-        owner
-            .rels()
-            .iter()
-            .filter(|r| targets(r))
-            .all(|relationship| {
-                let id = relationship.r_id();
-                (owner.partname() == worksheet && worksheet_id == Some(id))
-                    || vml.is_some_and(|(name, _, relid)| owner.partname() == name && relid == id)
-            })
-    })
+    opc.inbound(part)
+        .matches(litchi_opc::BrokenTarget::Skip)
+        .all(|edge| {
+            let Ok((Some(owner), relationship)) = edge else {
+                return false;
+            };
+            let id = relationship.r_id();
+            (owner.is_equivalent_to(worksheet) && worksheet_id == Some(id))
+                || vml.is_some_and(|(name, _, relid)| owner.is_equivalent_to(name) && relid == id)
+        })
 }
 
 /// The edits that point the `objectPr` of a worksheet entry at the
@@ -1042,7 +1024,7 @@ fn remove_object(opc: &mut OpcPackage, worksheet: &PackURI, shape_id: u32) -> Re
     // A VML drawing or drawing that is dropped releases its own targets.
     let mut released = Vec::new();
     for part in &orphans {
-        if !referenced(opc, part)
+        if !opc.inbound(part).any()
             && let Ok(owner) = opc.get_part(part)
         {
             released.extend(
