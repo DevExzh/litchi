@@ -107,6 +107,10 @@ mod comments {
         for part in package.iter_parts() {
             if part.content_type() == MODERN_COMMENT_CONTENT_TYPE
                 && !targets.contains(part.partname().as_str())
+                && !package
+                    .inbound(part.partname())
+                    .excluding(litchi_opc::Exclude::Owners(&[part.partname()]))
+                    .any()
             {
                 return Err(invalid(format!(
                     "package contains orphan modern Comment part '{}'",
@@ -399,7 +403,7 @@ mod comments {
             .get_part_mut(slide_part_name)?
             .rels_mut()
             .remove(&removed.relationship_id);
-        if !modern_comment_part_is_referenced(package, &part_name) {
+        if !package.inbound(&part_name).any() {
             package.remove_part(&part_name);
         }
         settle_unsigned_change(package)?;
@@ -858,22 +862,6 @@ mod comments {
         }
         Err(invalid("no free modern comment relationship ID"))
     }
-
-    fn modern_comment_part_is_referenced(package: &OpcPackage, target: &PackURI) -> bool {
-        package.iter_parts().any(|part| {
-            part.rels().iter().any(|relationship| {
-                !relationship.is_external()
-                    && relationship
-                        .target_partname()
-                        .is_ok_and(|name| name == *target)
-            })
-        }) || package.rels().iter().any(|relationship| {
-            !relationship.is_external()
-                && relationship
-                    .target_partname()
-                    .is_ok_and(|name| name == *target)
-        })
-    }
 }
 
 mod authors {
@@ -1000,10 +988,13 @@ mod authors {
             ));
         }
         let Some(relationship) = relationships.first().copied() else {
-            if package
-                .iter_parts()
-                .any(|part| part.content_type() == MODERN_COMMENT_AUTHOR_CONTENT_TYPE)
-            {
+            if package.iter_parts().any(|part| {
+                part.content_type() == MODERN_COMMENT_AUTHOR_CONTENT_TYPE
+                    && !package
+                        .inbound(part.partname())
+                        .excluding(litchi_opc::Exclude::Owners(&[part.partname()]))
+                        .any()
+            }) {
                 return Err(invalid(
                     "package contains an orphan modern Comment Author part",
                 ));
@@ -1025,7 +1016,11 @@ mod authors {
         }
         if package.iter_parts().any(|candidate| {
             candidate.content_type() == MODERN_COMMENT_AUTHOR_CONTENT_TYPE
-                && candidate.partname() != &target
+                && !candidate.partname().is_equivalent_to(&target)
+                && !package
+                    .inbound(candidate.partname())
+                    .excluding(litchi_opc::Exclude::Owners(&[candidate.partname()]))
+                    .any()
         }) {
             return Err(invalid(
                 "package contains an orphan modern Comment Author part",
@@ -1335,7 +1330,7 @@ mod authors {
             .get_part_mut(&presentation_name)?
             .rels_mut()
             .remove(&part.relationship_id);
-        if !modern_author_part_is_referenced(package, &part_name) {
+        if !package.inbound(&part_name).any() {
             package.remove_part(&part_name);
         }
         settle_unsigned_change(package)?;
@@ -1452,22 +1447,6 @@ mod authors {
             }
         }
         Err(invalid("no free modern comment author relationship ID"))
-    }
-
-    fn modern_author_part_is_referenced(package: &OpcPackage, target: &PackURI) -> bool {
-        package.iter_parts().any(|part| {
-            part.rels().iter().any(|relationship| {
-                !relationship.is_external()
-                    && relationship
-                        .target_partname()
-                        .is_ok_and(|name| name == *target)
-            })
-        }) || package.rels().iter().any(|relationship| {
-            !relationship.is_external()
-                && relationship
-                    .target_partname()
-                    .is_ok_and(|name| name == *target)
-        })
     }
 }
 

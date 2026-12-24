@@ -143,13 +143,13 @@ pub(crate) fn remove_from_worksheet(
 
     let mut binary_candidates = Vec::new();
     for item in &loaded.controls {
-        if !transaction::part_has_inbound_relationship(package, &item.descriptor_uri)? {
+        if !package.inbound(&item.descriptor_uri).try_any()? {
             package.remove_part(&item.descriptor_uri);
             binary_candidates.extend(item.binaries.iter().map(|b| b.part_uri.clone()));
         }
     }
     for uri in binary_candidates {
-        if !transaction::part_has_inbound_relationship(package, &uri)? {
+        if !package.inbound(&uri).try_any()? {
             package.remove_part(&uri);
         }
     }
@@ -158,7 +158,7 @@ pub(crate) fn remove_from_worksheet(
         .iter()
         .filter_map(|item| item.preview.as_ref())
     {
-        if !transaction::part_has_inbound_relationship(package, &preview.part_uri)? {
+        if !package.inbound(&preview.part_uri).try_any()? {
             package.remove_part(&preview.part_uri);
         }
     }

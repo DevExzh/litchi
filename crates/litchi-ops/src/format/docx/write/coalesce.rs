@@ -105,7 +105,8 @@ impl Docx {
                         | Kind::Node
                         | Kind::Column
                         | Kind::Equation
-                ) || super::super::parts::is_part_kind(node.element_kind())
+                ) || super::text_box::inside(node)
+                    || super::super::parts::is_part_kind(node.element_kind())
                     || super::super::marks::is_mark_kind(node.element_kind())
             }) {
                 return Ok(None);
