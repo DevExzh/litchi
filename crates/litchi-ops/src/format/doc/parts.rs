@@ -86,14 +86,13 @@ pub(super) fn base_id(style: &StyleDefinition) -> String {
 fn derived_id(name: &str, capitals: bool) -> String {
     let mut id = String::with_capacity(name.len());
     for word in name.split_whitespace() {
-        let mut characters = word.chars().filter(|character| character.is_alphanumeric());
-        if let Some(first) = characters.next() {
-            if capitals {
-                id.extend(first.to_uppercase());
+        let mut capital = capitals;
+        for character in word.chars().filter(|c| c.is_alphanumeric()) {
+            if std::mem::take(&mut capital) {
+                id.extend(character.to_uppercase());
             } else {
-                id.push(first);
+                id.push(character);
             }
-            id.extend(characters);
         }
     }
     id

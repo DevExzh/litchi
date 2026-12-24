@@ -133,19 +133,13 @@ pub(super) fn one_effect(
         // a run is possible then, and the text shows the one of its styles.
         let warned = if both { kept } else { lost };
         if !both || shown != inherited {
-            out.warnings.push(
-                Error::new(
-                    Code::UnsupportedProperty,
-                    format!(
-                        "dump skipped `{warned}` of the {} at {}, which excludes `{}`",
-                        node.kind(),
-                        node.positional_path(),
-                        if both { lost } else { kept }
-                    ),
-                )
-                .with_property_wire(warned)
-                .with_format(FileFormat::Doc),
+            let message = format!(
+                "dump skipped `{warned}` of the {} at {}, which excludes `{}`",
+                node.kind(),
+                node.positional_path(),
+                if both { lost } else { kept }
             );
+            warn_key(out, message, warned);
         }
         props.retain(&mut |key, value| {
             if key.eq_ignore_ascii_case(lost) {
@@ -156,6 +150,16 @@ pub(super) fn one_effect(
             }
         });
     }
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn warn_key(out: &mut Out, message: String, key: &'static str) {
+    out.warnings.push(
+        Error::new(Code::UnsupportedProperty, message)
+            .with_property_wire(key)
+            .with_format(FileFormat::Doc),
+    );
 }
 
 #[cold]

@@ -233,6 +233,8 @@ fn assign(
         // a Word alias when it differs from the derived identifier.
         update.alias = id.filter(|&s| !name.chars().filter(|c| c.is_alphanumeric()).eq(s.chars()));
     }
+    #[cold]
+    #[inline(never)]
     fn wire<'a>(props: &Props<'_>, key: &'a str) -> &'a str {
         match key {
             "font.latin" if props.get(Key::wire("font")).is_some() => "font",
@@ -258,14 +260,13 @@ fn assign(
         | CharacterValue::HighAnsiFont(face)
         | CharacterValue::ScriptFont(_, face) = value
         {
-            group.register_font(face).map_err(|error| {
-                let e = Error::from(error);
-                if e.code() == Code::DocumentProtected {
-                    e
-                } else {
-                    unsupported(props, wire(props, value.property().wire_name()))
-                }
-            })?;
+            // It refuses only a name or a table that cannot hold the font.
+            if group.register_font(face).is_err() {
+                return Err(unsupported(
+                    props,
+                    wire(props, value.property().wire_name()),
+                ));
+            }
         }
         values.push(value);
     }

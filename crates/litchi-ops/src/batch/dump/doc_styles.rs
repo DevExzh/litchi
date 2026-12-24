@@ -1,12 +1,10 @@
 //! Rebuild style definitions before any body assignments. A second pass
 //! resolves forward references and pairs linked styles only once.
 
-use super::{
-    Code, Command, ElementKind, Error, FileFormat, Node, Out, Props, Result, children, doc,
-    style_id,
-};
+use super::{Command, ElementKind, Node, Out, Props, Result, children, doc, style_id};
 use crate::Key;
 use litchi_doc::{StyleDefinition, StyleKind};
+use std::collections::HashSet;
 
 // The two styles of a new document, by name.
 const TEMPLATE: [&str; 2] = ["Normal", "Default Paragraph Font"];
@@ -27,9 +25,9 @@ pub(super) fn emit(
     };
     // Names and ids the replay has taken, without regard to case. A new
     // style keeps its id as an alternate name, so both must stay unique.
-    let mut names = std::collections::HashSet::new();
+    let mut names = HashSet::new();
     for name in ["normal", "defaultparagraphfont", "default paragraph font"] {
-        names.insert(name.to_owned());
+        take(&mut names, name.to_owned());
     }
     let styles = Node::Doc(root.styles_node());
     // The two template slots precede all user-defined styles, which can
@@ -88,9 +86,9 @@ pub(super) fn emit(
             continue;
         }
         if !duplicate {
-            names.insert(name);
+            take(&mut names, name);
         }
-        names.insert(lower);
+        take(&mut names, lower);
         let mut props = out.props(
             &node,
             ElementKind::Style,
@@ -177,34 +175,29 @@ pub(super) fn emit(
         out.set(&format!("/styles/{id}"), props);
     }
     if let Some((style, key)) = skipped {
-        out.warnings.push(
-            Error::new(
-                Code::UnsupportedProperty,
-                format!("dump skipped parts of DOC styles, the first `{key}` of `{style}`"),
-            )
-            .with_property_wire(key)
-            .with_format(FileFormat::Doc),
-        );
+        let message = format!("dump skipped parts of DOC styles, the first `{key}` of `{style}`");
+        doc::warn_key(out, message, key);
     }
     Ok(())
+}
+
+#[inline(never)]
+fn take(names: &mut HashSet<String>, name: String) {
+    names.insert(name);
 }
 
 // The first setting no assignment writes, mostly of the style list in Word.
 fn lost(s: &StyleDefinition) -> Option<&'static str> {
     let f = &s.flags;
-    [
-        (s.invariant_id != 0xffe, "customStyle"),
-        (
-            s.post_2000.as_ref().is_some_and(|p| p.priority != 0),
-            "uiPriority",
-        ),
-        (f.quick_format, "qFormat"),
-        (f.semi_hidden, "semiHidden"),
-        (f.unhide_when_used, "unhideWhenUsed"),
-        (f.locked, "locked"),
-        (f.hidden, "hidden"),
-        (f.auto_redefine, "autoRedefine"),
-    ]
-    .iter()
-    .find_map(|&(set, key)| set.then_some(key))
+    Some(match () {
+        () if s.invariant_id != 0xffe => "customStyle",
+        () if s.post_2000.as_ref().is_some_and(|p| p.priority != 0) => "uiPriority",
+        () if f.quick_format => "qFormat",
+        () if f.semi_hidden => "semiHidden",
+        () if f.unhide_when_used => "unhideWhenUsed",
+        () if f.locked => "locked",
+        () if f.hidden => "hidden",
+        () if f.auto_redefine => "autoRedefine",
+        () => return None,
+    })
 }

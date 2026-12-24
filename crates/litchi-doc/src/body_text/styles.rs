@@ -461,13 +461,8 @@ impl StyleEdits<'_> {
         self.sheet
             .stage_record(index, record, change.linked)
             .map_err(Error::Invalid)?;
-        if let (Some(name), Some(alias)) = (change.name, change.alias) {
-            // The id of a built-in style differs from the id of a user style
-            // of that name only in case, so an id of another length needs no
-            // mark.
-            if name.chars().filter(|c| c.is_alphanumeric()).count() == alias.chars().count() {
-                self.sheet.mark_identified(index);
-            }
+        if change.alias.is_some() {
+            self.sheet.mark_identified(index);
         }
         if change.name.is_some()
             && let Some(style) = self.sheet.get(index)
