@@ -239,12 +239,6 @@ fn root_properties_are_reversible_and_replay_with_text() {
             .unwrap(),
         file.to_bytes().unwrap()
     );
-    for key in ["title", "autoHyphenation", "docGrid.charSpace"] {
-        assert!(
-            file.set("/", Props::from_wire([(key, "1"), (key, "1")]))
-                .is_err()
-        );
-    }
 }
 
 #[test]
@@ -481,29 +475,33 @@ fn producer_dop_extension_survives_field_edits() {
 #[test]
 fn a_box_supplies_only_unspecified_edges() {
     let doc = create(litchi_core::FileFormat::Doc).unwrap();
-    let mut settings = [
-        ("pgBorders", "box"),
-        ("pgBorders.left", "double;8;aa8800;10"),
-    ];
-    for _ in 0..2 {
-        settings.reverse();
-        let changed = doc.set(FIRST, Props::from_wire(settings)).unwrap();
-        assert_eq!(
-            prop(&changed, FIRST, "pgBorders.top").as_deref(),
-            Some("single;32;;0")
-        );
-        assert_eq!(
-            prop(&changed, FIRST, "pgBorders.left").as_deref(),
-            Some("double;8;AA8800;10")
-        );
-        assert_eq!(
-            changed
-                .set(FIRST, Props::from_wire(settings))
-                .unwrap()
-                .to_bytes()
-                .unwrap(),
-            changed.to_bytes().unwrap()
-        );
+    for all in ["box", "all"] {
+        let mut settings = [
+            ("pgBorders", all),
+            ("pgBorders", all),
+            ("pgBorders.left", "double;8;aa8800;10"),
+            ("pgBorders.left", "double;8;aa8800;10"),
+        ];
+        for _ in 0..2 {
+            settings.reverse();
+            let changed = doc.set(FIRST, Props::from_wire(settings)).unwrap();
+            assert_eq!(
+                prop(&changed, FIRST, "pgBorders.top").as_deref(),
+                Some("single;32;;0")
+            );
+            assert_eq!(
+                prop(&changed, FIRST, "pgBorders.left").as_deref(),
+                Some("double;8;AA8800;10")
+            );
+            assert_eq!(
+                changed
+                    .set(FIRST, Props::from_wire(settings))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                changed.to_bytes().unwrap()
+            );
+        }
     }
 }
 
@@ -554,7 +552,7 @@ fn unsupported_word_settings_report_the_input_key_and_keep_siblings() {
         (FIRST, "endnotePr.pos", "garbage"),
         ("/", "DEFAULTTabStop", "40000"),
         ("/", "DOCGRID.linePitch", "0"),
-        ("/", "docGrid.charSpace", "9999999"),
+        ("/", "docGrid.charSpace", "2147483648"),
     ] {
         let mut item = BatchItem::new("set");
         item.path = Some(path.into());

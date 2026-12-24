@@ -25,7 +25,7 @@ pub(crate) static SECTION_PROPS: &[PropSpec] = &[
     prop("direction", ValueType::Token(&DIRECTION), READ_SET),
     prop("rtlGutter", ValueType::Bool, READ_SET),
     prop("vAlign", ValueType::Token(&SECTION_VALIGN), READ_SET),
-    prop("pgBorders", ValueType::Token(&BORDERS), SET_ONLY),
+    prop("pgBorders", ValueType::Token(&PAGE_BORDERS), SET_ONLY),
     prop("pgBorders.top", ValueType::Text, READ_SET),
     prop("pgBorders.left", ValueType::Text, READ_SET),
     prop("pgBorders.bottom", ValueType::Text, READ_SET),
@@ -76,6 +76,7 @@ pub(crate) static SECTION_PROPS: &[PropSpec] = &[
 use crate::format::word::{
     BORDER_DISPLAY, BORDER_OFFSET, BORDER_ORDER, BORDERS, END_POSITION, NOTE_RESTART,
 };
+static PAGE_BORDERS: Tokens = Tokens::new(BORDERS.name(), BORDERS.values(), &[("all", 0)]);
 static FLOW: Tokens = Tokens::new(
     "text direction",
     &["lrTb", "tbRl", "btLr"],

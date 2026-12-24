@@ -141,7 +141,7 @@ pub(super) struct Layout<'a> {
     source: (ApplyTo, Depth, Offset),
     lines: Option<&'a Lines>,
     borders: Borders,
-    seen: u64,
+    first: [Option<&'a PropValue<'a>>; SECTION_PROPS.len()],
     edges: Lines,
     all: Option<Border>,
 }
@@ -152,7 +152,7 @@ impl<'a> Layout<'a> {
             source: (source.apply_to, source.depth, source.offset_from),
             lines,
             borders: source,
-            seen: 0,
+            first: [None; SECTION_PROPS.len()],
             edges: [None; 4],
             all: None,
         }
@@ -162,7 +162,7 @@ impl<'a> Layout<'a> {
     pub(super) fn apply(
         &mut self,
         name: &str,
-        value: &PropValue<'_>,
+        value: &'a PropValue<'a>,
         out: &mut Vec<V>,
     ) -> Result<()> {
         let Some((i, spec)) = SECTION_PROPS
@@ -174,10 +174,9 @@ impl<'a> Layout<'a> {
         };
         // The original page-setup setter accepts repeated assignments.
         // Its SEPX encoder selects the last value of each property.
-        if matches!(i, 17..=19 | 23..) && self.seen & (1 << i) != 0 {
-            return Err(refused(name, "repeated DOC section setting"));
+        if matches!(i, 17..=19 | 23..) && repeated(&mut self.first[i], name, value)? {
+            return Ok(());
         }
-        self.seen |= 1 << i;
         let key = name;
         if matches!(i, 33 | 34)
             && (value.is_null()
@@ -389,7 +388,7 @@ impl<'a> Layout<'a> {
     #[inline(never)]
     pub(super) fn finish(self, values: &mut Vec<V>, props: &Props<'_>) -> Result<()> {
         if values.iter().any(|v| matches!(v, V::LineInterval(0)))
-            && self.seen & ((1 << 17) | (1 << 19)) != 0
+            && (self.first[17].is_some() || self.first[19].is_some())
         {
             return Err(refused(
                 spelling(props, "lineNumberCountBy"),
@@ -398,7 +397,7 @@ impl<'a> Layout<'a> {
         }
         let b = self.borders;
         if self.all.is_some_and(|line| line.style == BorderStyle::None)
-            && self.seen & (0x7f << 24) != 0
+            && self.first[24..=30].iter().any(Option::is_some)
         {
             return Err(refused(
                 spelling(props, "pgBorders"),
@@ -435,6 +434,26 @@ impl<'a> Layout<'a> {
     }
 }
 
+/// Remember the first wire value by property index. A matching repeat
+/// contributes no second assignment, even when the key changes case.
+pub(in crate::format::doc) fn repeated<'a>(
+    first: &mut Option<&'a PropValue<'a>>,
+    key: &str,
+    value: &'a PropValue<'a>,
+) -> Result<bool> {
+    match first {
+        Some(previous) if *previous != value => Err(refused(
+            key,
+            "the values for this repeated DOC property differ",
+        )),
+        Some(_) => Ok(true),
+        None => {
+            *first = Some(value);
+            Ok(false)
+        },
+    }
+}
+
 #[cold]
 #[inline(never)]
 pub(in crate::format::doc) fn refused(key: &str, message: &'static str) -> Error {
@@ -458,7 +477,13 @@ pub(in crate::format::doc) fn spelling<'p>(
 #[cold]
 pub(in crate::format::doc) fn state_error(error: Error, key: &str) -> Error {
     match error.code() {
-        Code::DocumentProtected => refused(key, "the DOC is protected against this change"),
+        Code::DocumentProtected => {
+            let refusal = refused(key, "the DOC is protected against this change");
+            match error.suggestion() {
+                Some(hint) => refusal.with_suggestion(hint.to_owned()),
+                None => refusal,
+            }
+        },
         Code::UnsupportedCapability | Code::UnsupportedProperty => {
             refused(key, "the current DOC cannot store this property")
         },

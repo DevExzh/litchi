@@ -134,7 +134,7 @@ impl Doc {
     }
 }
 
-use super::marks_write::section::{layout_error, refused, state_error};
+use super::marks_write::section::{layout_error, refused, repeated, state_error};
 use super::spec::DOCUMENT_PROPS;
 use crate::node::Value;
 use std::borrow::Cow;
@@ -360,11 +360,11 @@ struct Root<'a> {
 
 impl<'a> Root<'a> {
     fn parse(props: &'a Props<'_>) -> Result<Self> {
-        use super::marks_write::{boolean, int, token, unsigned_twips};
+        use super::marks_write::{boolean, int, invalid, token, unsigned_twips};
         use litchi_doc::section::PageGridMode as Grid;
         let mut settings = DocumentSettings::default();
         let mut grid = Vec::new();
-        let mut seen = 0u32;
+        let mut first = [None; DOCUMENT_PROPS.len()];
         let mut mapped = Props::new();
         let mut layout_key = None;
         let mut grid_key = None;
@@ -377,10 +377,9 @@ impl<'a> Root<'a> {
             else {
                 return Err(refused(name, "unknown or read-only DOC document property"));
             };
-            if seen & (1 << index) != 0 {
-                return Err(refused(name, "duplicate DOC document property"));
+            if repeated(&mut first[index], name, v)? {
+                continue;
             }
-            seen |= 1 << index;
             if index >= 18 {
                 layout_key.get_or_insert(name);
             }
@@ -393,16 +392,15 @@ impl<'a> Root<'a> {
                 19 => settings.auto_hyphenation = Some(boolean(v, key)?),
                 20 => settings.facing_pages = Some(boolean(v, key)?),
                 21 => {
-                    let interval = match v.to_string().parse::<u16>() {
-                        Ok(n) => n,
-                        Err(_) => unsigned_twips(v, key)?,
-                    };
-                    if interval > 32767 {
-                        return Err(super::marks_write::invalid(
-                            "the DOC tab interval must be 0 through 32767 twips",
-                            key,
-                        ));
-                    }
+                    let interval = v
+                        .to_string()
+                        .parse::<u16>()
+                        .ok()
+                        .or_else(|| unsigned_twips(v, key).ok())
+                        .filter(|&n| n <= 32767)
+                        .ok_or_else(|| {
+                            invalid("the DOC tab interval must be 0 through 32767 twips", key)
+                        })?;
                     settings.default_tab_stop = Some(interval);
                 },
                 22 => grid.push(V::GridMode(match token(v, spec.ty, key)? {
@@ -411,25 +409,35 @@ impl<'a> Root<'a> {
                     "snapToChars" => Grid::EnforceCharacterGrid,
                     _ => Grid::Disabled,
                 })),
-                23 => {
-                    let pitch = int(v, key)?;
-                    if !(1..=31680).contains(&pitch) {
-                        return Err(super::marks_write::invalid(
+                23 | 24 => {
+                    let (min, max, message) = if index == 23 {
+                        (
+                            1,
+                            31680,
                             "the DOC grid line pitch must be 1 through 31680 twips",
-                            key,
-                        ));
-                    }
-                    grid.push(V::GridLinePitch(pitch as u16));
-                },
-                24 => {
-                    let space = int(v, key)?;
-                    if !(-670925..=6488064).contains(&space) {
-                        return Err(super::marks_write::invalid(
+                        )
+                    } else {
+                        (
+                            -670925,
+                            6488064,
                             "the DOC grid character spacing must be -670925 through 6488064",
-                            key,
-                        ));
+                        )
+                    };
+                    // DOCX permits a positive signed integer for the pitch
+                    // and any signed integer for character spacing.
+                    let n = int(v, key)
+                        .ok()
+                        .and_then(|n| i32::try_from(n).ok())
+                        .filter(|&n| index != 23 || n > 0)
+                        .ok_or_else(|| invalid(message, key))?;
+                    if !(min..=max).contains(&n) {
+                        return Err(refused(key, message));
                     }
-                    grid.push(V::GridCharSpace(space as i32));
+                    grid.push(if index == 23 {
+                        V::GridLinePitch(n as u16)
+                    } else {
+                        V::GridCharSpace(n)
+                    });
                 },
                 _ => mapped.push(
                     crate::Key::wire(if index == 10 {
