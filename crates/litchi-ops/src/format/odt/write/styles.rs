@@ -127,7 +127,7 @@ fn update(
 ) -> Result<NamedStyleUpdate> {
     let mut change = NamedStyleUpdate::default();
     let mut seen = 0u64;
-    let mut paragraph_seen = 0u64;
+    let mut paragraph_seen = 0u128;
     let mut bytes = size_of::<NamedStyleUpdate>();
     for (name, value) in props.iter() {
         let (index, property) = spec::STYLE_PROPS
@@ -298,15 +298,21 @@ pub(crate) fn replayable(key: &str, value: &crate::node::Value<'_>) -> bool {
     use litchi_odf_common::value::LineHeight;
     match (key, value) {
         ("font", Value::Text(s)) => !s.is_empty() && s.len() <= 256,
+        ("font.latin" | "font.ea" | "font.cs", Value::Text(s)) => {
+            !s.trim().is_empty() && s.len() <= 256
+        },
+        ("lang.latin" | "lang.ea" | "lang.cs", Value::Text(s)) => {
+            litchi_odt::body::ScriptUpdate::valid_language(s)
+        },
         ("lineSpacing", Value::Text(raw)) => match raw.parse::<LineHeight>() {
             Ok(LineHeight::Length(v)) => (0.0..1e6).contains(&v.value()),
             Ok(LineHeight::Percent(v)) => v.value() > 0.0,
             _ => false,
         },
-        ("spaceBefore" | "spaceAfter" | "size", Value::Length(v)) => {
+        ("spaceBefore" | "spaceAfter" | "size" | "size.cs", Value::Length(v)) => {
             (0..12_700_000_000i64).contains(&v.emu())
         },
-        ("indent" | "rightIndent" | "firstLineIndent", Value::Length(v)) => {
+        ("indent" | "rightIndent" | "firstLineIndent" | "charSpacing", Value::Length(v)) => {
             v.emu().unsigned_abs() < 12_700_000_000
         },
         _ => true,

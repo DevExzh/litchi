@@ -5,7 +5,7 @@
 //! it would either discard extension bytes or require an input-width generated
 //! repeated graph. This module keeps the complete wrapper and base source
 //! bytes authoritative, validates the native wire shape with finite limits,
-//! and uses a private lazy Buffa view as an independent check for the
+//! and uses a hidden lazy Buffa view as an independent check for the
 //! singular envelope and identifier fields. Format-focused builders may
 //! provide complete encoded preset records for a new package; live catalog
 //! edits use the bounded typed reference-list rewrite below, so the host does

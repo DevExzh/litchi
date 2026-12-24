@@ -11,7 +11,8 @@ fn production(codec: &str) -> String {
         let mut fields = row.split_ascii_whitespace();
         let path = fields.next().unwrap();
         // Sibling codecs can share a leaf module with their own local types.
-        let shared = (path == "src/input.rs" && root.contains("#[path = \"../input.rs\"]"))
+        let shared = matches!(path, "src/input.rs" | "src/scalar.rs" | "src/reference.rs")
+            && root.contains(&format!("#[path = \"../{}\"]", &path[4..]))
             || Path::new(&file)
                 .parent()
                 .and_then(|parent| Path::new(path).strip_prefix(parent).ok())
