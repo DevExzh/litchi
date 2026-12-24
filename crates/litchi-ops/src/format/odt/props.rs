@@ -62,7 +62,7 @@ type CellText = (litchi_odt::body::TextPropertyUpdate, Option<TextAlign>);
 pub(crate) struct Groups<'a> {
     cell: Option<Option<Box<CellText>>>,
     paragraph: Option<&'a ParagraphProperties<'static>>,
-    text: Option<&'a TextProperties<'static>>,
+    pub(super) text: Option<&'a TextProperties<'static>>,
     numbering: Option<Option<litchi_odt::body::Numbering>>,
 }
 
@@ -177,8 +177,21 @@ impl<'a> Props<'a> {
         }
     }
 
-    /// Skip contiguous blocks of absent layout and list keys during iteration.
-    pub(crate) fn next_paragraph_property(&mut self, index: usize) -> usize {
+    /// Skip contiguous blocks of absent properties. The leading style
+    /// lookup has already cached the style, including a missing one.
+    pub(crate) fn next_styled_property(&mut self, index: usize) -> usize {
+        if let Self::Body(Kind::Run, leaf) = self {
+            return match index {
+                2 if leaf.effective().is_none() => super::spec::RUN_PROPS.len(),
+                14 if !leaf.effective().is_some_and(Style::has_extended_text) => {
+                    super::spec::RUN_PROPS.len()
+                },
+                _ => index,
+            };
+        }
+        if index == 14 {
+            return index;
+        }
         let Self::Body(Kind::Paragraph | Kind::Heading, leaf) = self else {
             return index;
         };
@@ -199,7 +212,13 @@ impl<'a> Props<'a> {
                 return 26;
             }
         }
-        if leaf.node.is_numbered() { 42 } else { 46 }
+        if index <= 42 && leaf.node.is_numbered() {
+            42
+        } else if leaf.effective().is_some_and(Style::has_extended_text) {
+            super::spec::PARAGRAPH_CHARACTER
+        } else {
+            super::spec::PARAGRAPH_PROPS.len()
+        }
     }
 
     /// The value at `index` of the kind's property table.
@@ -337,6 +356,16 @@ fn character<'a>(properties: &TextProperties<'a>, index: usize) -> Option<Value<
     }
 }
 
+fn vertical(properties: &TextProperties<'_>) -> Option<Value<'static>> {
+    Some(Value::Token(if properties.superscript()? {
+        "superscript"
+    } else if properties.subscript()? {
+        "subscript"
+    } else {
+        "baseline"
+    }))
+}
+
 // The character properties have the same order in all three tables.
 fn styled_value<'a>(
     kind: Kind,
@@ -358,7 +387,10 @@ fn styled_value<'a>(
                 index,
             );
         },
-        (Kind::Run, 2..=13) => index - 2,
+        (Kind::Run, 2..) => index - 2,
+        (Kind::Paragraph | Kind::Heading, i) if i >= super::spec::PARAGRAPH_CHARACTER => {
+            i + 12 - (super::spec::PARAGRAPH_CHARACTER)
+        },
         (Kind::Paragraph | Kind::Heading, 12..=23) => index - 12,
         (Kind::Paragraph | Kind::Heading, 27) => {
             return super::write::tabs::value(leaf.effective()?.inherited_tab_stops()?);
@@ -379,6 +411,37 @@ fn styled_value<'a>(
         9 => properties.subscript().map(Value::Bool),
         10 => properties.caps().map(Value::Bool),
         11 => properties.small_caps().map(Value::Bool),
+        12 => character(properties, 6),
+        13 | 14 => {
+            properties.script_fonts()[slot - 13].map(|s| Value::Text(Cow::Owned(s.to_owned())))
+        },
+        15 => properties.complex_bold().map(Value::Bool),
+        16 => properties.complex_italic().map(Value::Bool),
+        17 => typed_length(properties.complex_size(), font_size),
+        18..=20 => properties
+            .language(slot - 18)
+            .map(|s| Value::Text(Cow::Owned(s))),
+        21 => typed_length(properties.letter_spacing(), length),
+        22 => properties.effects().double_strike.map(Value::Bool),
+        23 => properties.effects().hidden.map(Value::Bool),
+        24 => properties.effects().outline.map(Value::Bool),
+        25 => properties.effects().shadow.map(Value::Bool),
+        26 => properties.effects().emboss.map(Value::Bool),
+        27 => properties.effects().imprint.map(Value::Bool),
+        28 => vertical(properties),
+        29 => rgb(properties.effects().underline_color),
+        30 => {
+            use litchi_odt::body::Emphasis;
+            Some(Value::Token(match properties.effects().emphasis? {
+                Emphasis::None => "none",
+                Emphasis::Dot => "dot",
+                Emphasis::Accent => "comma",
+                Emphasis::Circle => "circle",
+                Emphasis::UnderDot => "underDot",
+                _ => return None,
+            }))
+        },
+        31 | 32 => rgb(properties.highlight()),
         _ => character(properties, slot),
     }
 }
@@ -592,13 +655,7 @@ pub(super) fn style_value(style: Style<'_>, index: usize) -> Option<Value<'_>> {
                 24 => properties.caps().map(Value::Bool),
                 25 => properties.small_caps().map(Value::Bool),
                 26 => character(&properties, 6),
-                30 => Some(Value::Token(if properties.superscript()? {
-                    "superscript"
-                } else if properties.subscript()? {
-                    "subscript"
-                } else {
-                    "baseline"
-                })),
+                30 => vertical(&properties),
                 _ => character(&properties, index - 16),
             }
         },
