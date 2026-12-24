@@ -77,6 +77,9 @@ pub(crate) fn convert(
         return Err(Error::not_implemented(source, target));
     }
     let mut recorder = Recorder::new(options);
+    if target == FileFormat::Xlsb {
+        recorder.track_xlsb_losses();
+    }
     #[cfg(feature = "ods")]
     if target == FileFormat::Ods {
         recorder.track_ods_sources();
