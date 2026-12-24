@@ -83,7 +83,9 @@ pub(super) fn append_manifest(
     let mut publication = XmlSplicePublication::new(part);
     publication.replace(proof, AuthoredXmlFragment::markup(entries.into_bytes())?)?;
     let (_, manifest, _) = publication.assemble()?;
-    preserve(source, ODF_MANIFEST, manifest, false, additions).ok_or_else(|| {
-        Error::Unsupported("cannot preserve package members while adding pictures".into())
+    preserve(source, ODF_MANIFEST, manifest, false, additions, None).ok_or_else(|| {
+        Error::Unsupported(
+            "cannot preserve package members while appending manifest entries".into(),
+        )
     })
 }
