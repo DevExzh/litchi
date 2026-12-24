@@ -1301,11 +1301,10 @@ impl Edit {
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(owner.blob(), shape_limits)?;
         let shape_id = next_shape_id(&scene, "text box")?;
-        let conformance = crate::media_parts::document_conformance_with_limits(
+        let conformance = crate::media_parts::edit_conformance(
             owner.blob(),
-            self.semantic_limits()
-                .media_parts()
-                .constrained_by_source(self.working.read_limits()),
+            self.semantic_limits().media_parts(),
+            self.working.read_limits(),
         )?;
         let fragment = text_shape_fragment(
             preset,
@@ -1341,11 +1340,10 @@ impl Edit {
         let xml = self.working.get_part(&selected.part_name)?.blob();
         let limits = self.semantic_limits().shape();
         let id = next_shape_id(&crate::shape::Scene::read(xml, limits)?, "connector")?;
-        let conformance = crate::media_parts::document_conformance_with_limits(
+        let conformance = crate::media_parts::edit_conformance(
             xml,
-            self.semantic_limits()
-                .media_parts()
-                .constrained_by_source(self.working.read_limits()),
+            self.semantic_limits().media_parts(),
+            self.working.read_limits(),
         )?;
         let (pml, dml, _) = conformance_namespaces(conformance);
         let (x, y, cx, cy) = bounds;
@@ -2130,11 +2128,10 @@ impl Edit {
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(owner.blob(), shape_limits)?;
         let shape_id = next_shape_id(&scene, "table")?;
-        let conformance = crate::media_parts::document_conformance_with_limits(
+        let conformance = crate::media_parts::edit_conformance(
             owner.blob(),
-            self.semantic_limits()
-                .media_parts()
-                .constrained_by_source(self.working.read_limits()),
+            self.semantic_limits().media_parts(),
+            self.working.read_limits(),
         )?;
         let fragment = table_fragment(
             cells,
