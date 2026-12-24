@@ -3,6 +3,9 @@ use super::{
     Code, Command, ElementKind, Error, FileFormat, Node, Out, Props, Result, children, text,
 };
 
+#[cfg(feature = "pptx")]
+mod history;
+
 #[derive(Default)]
 struct Omissions {
     paint: bool,
@@ -14,6 +17,10 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
     let blank = crate::create(format)?;
     let mut layouts: Vec<(String, Vec<String>)> = Vec::new();
     let mut slides = 0_usize;
+    #[cfg(feature = "pptx")]
+    let mut animations = Vec::new();
+    #[cfg(feature = "pptx")]
+    let mut sizes = Vec::new();
     for child in children(root) {
         let child = child?;
         if child.kind() != ElementKind::Slide {
@@ -112,6 +119,16 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             }
         }
         props.push(crate::Key::wire("layout"), layout);
+        #[cfg(feature = "pptx")]
+        if let Some(slide) = child.as_pptx() {
+            let (content, timing) = slide.replay_sizes().unwrap_or_default();
+            sizes.push(history::Slide {
+                first: out.items.len(),
+                content,
+                timing,
+                effects: 0,
+            });
+        }
         out.add("/", ElementKind::Slide, props);
         let path = format!("/slide[{slides}]");
         let mut slide_props = out.props(
@@ -137,6 +154,11 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         }
         out.set(&path, slide_props);
         let mut added = Vec::new();
+        #[cfg(feature = "pptx")]
+        let mut targets = child
+            .as_pptx()
+            .filter(|s| s.has_timing())
+            .map(|_| Vec::new());
         for shape in children(&child) {
             let shape = shape?;
             match shape.kind() {
@@ -223,6 +245,12 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                         ).with_property_wire("x"));
                     }
                     let text = shape_text(&shape)?;
+                    #[cfg(feature = "pptx")]
+                    if let Some(targets) = &mut targets
+                        && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id())
+                    {
+                        targets.push((id, slot, text.split_terminator('\n').count()));
+                    }
                     if !text.is_empty() {
                         props.push(crate::Key::wire("text"), text);
                     }
@@ -239,6 +267,15 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             }
         }
         let mut count = placeholders.iter().filter(|(_, used)| *used).count();
+        #[cfg(feature = "pptx")]
+        if let Some(targets) = &mut targets {
+            for (_, slot, _) in targets.iter_mut() {
+                *slot = placeholders[..=*slot]
+                    .iter()
+                    .filter(|(_, used)| *used)
+                    .count();
+            }
+        }
         for shape in added {
             let props = shape_props(
                 out,
@@ -250,12 +287,52 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             )?;
             out.add(&path, ElementKind::Shape, props);
             count += 1;
-            // Text goes through `set`, whose `\n` separates paragraphs.
             let text = shape_text(&shape)?;
+            #[cfg(feature = "pptx")]
+            if let Some(targets) = &mut targets
+                && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id())
+            {
+                targets.push((id, count, text.split_terminator('\n').count()));
+            }
+            // Text goes through `set`, whose `\n` separates paragraphs.
             if !text.is_empty() {
                 out.set(
                     &format!("{path}/shape[{count}]"),
                     Props::new().with(crate::Key::wire("text"), text),
+                );
+            }
+        }
+        #[cfg(feature = "pptx")]
+        if let Some(targets) = targets
+            && let Some(slide) = child.as_pptx()
+        {
+            let first = out.items.len();
+            let complete = slide.dump_animations(&mut |id, paragraph, props| {
+                let Some((_, i, paragraphs)) = targets.iter().find(|t| t.0 == id) else {
+                    return false;
+                };
+                let mut parent = format!("{path}/shape[{i}]");
+                if let Some(n) = paragraph {
+                    if n as usize >= *paragraphs {
+                        return false;
+                    }
+                    parent.push_str(&format!("/paragraph[{}]", u64::from(n) + 1));
+                }
+                out.add(&parent, ElementKind::Animation, props);
+                true
+            });
+            if let Some(size) = sizes.last_mut() {
+                size.effects = out.items.len() - first;
+            }
+            animations.extend(out.items.drain(first..));
+            if !complete {
+                out.warnings.push(
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        format!("dump omitted unsupported animation timing on {path}"),
+                    )
+                    .with_format(FileFormat::Pptx)
+                    .with_property_wire("animation"),
                 );
             }
         }
@@ -283,6 +360,29 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 .with_format(FileFormat::Pptx),
             );
         }
+    }
+    // Prioritize the shapes, including those on later slides. Dropping
+    // only the last effects could also break a chain of relative triggers.
+    #[cfg(feature = "pptx")]
+    if !animations.is_empty() {
+        let limit = if out.items.len() + animations.len()
+            > crate::transaction::SemanticLimits::default().max_operations()
+        {
+            "operation"
+        } else if !history::fits(out, &sizes) {
+            "history"
+        } else {
+            out.items.extend(animations);
+            return Ok(());
+        };
+        out.warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                format!("dump omitted animations to fit the batch {limit} limit"),
+            )
+            .with_format(FileFormat::Pptx)
+            .with_property_wire("animation"),
+        );
     }
     Ok(())
 }

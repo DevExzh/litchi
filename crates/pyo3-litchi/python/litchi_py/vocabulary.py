@@ -421,6 +421,7 @@ PropertyKey: TypeAlias = Literal[
     "anchorMode",
     "anchorType",
     "anchoredTo",
+    "animation",
     "application",
     "areafill",
     "arrayformula",
@@ -431,6 +432,7 @@ PropertyKey: TypeAlias = Literal[
     "autoFit",
     "autoHyphenation",
     "autoRedefine",
+    "autoReverse",
     "autoSpaceDE",
     "autoSpaceDN",
     "autoTitleDeleted",
@@ -574,6 +576,7 @@ PropertyKey: TypeAlias = Literal[
     "cells",
     "charSpacing",
     "charSpacingControl",
+    "chartBuild",
     "chartFill",
     "chartType",
     "chartareafill",
@@ -705,6 +708,8 @@ PropertyKey: TypeAlias = Literal[
     "duplicateFrom",
     "duration",
     "dxfId",
+    "easein",
+    "easeout",
     "ed",
     "edGrp",
     "editable",
@@ -1212,6 +1217,7 @@ PropertyKey: TypeAlias = Literal[
     "miterLimit",
     "mode",
     "modified",
+    "motionPath",
     "mtef",
     "mute",
     "name",
@@ -1390,10 +1396,12 @@ PropertyKey: TypeAlias = Literal[
     "removePersonalInfo",
     "removePersonalInformation",
     "removepersonalinfoonsave",
+    "repeat",
     "repeatLabels",
     "replace",
     "resolved",
     "resourceCount",
+    "restart",
     "result",
     "reverse",
     "revisionNumber",
@@ -2007,7 +2015,27 @@ AbstractNumProps = TypedDict(
 )
 """The properties ``add`` takes for ``ElementKind.AbstractNum``."""
 
-AnimationProps = TypedDict("AnimationProps", {}, total=False)
+AnimationProps = TypedDict(
+    "AnimationProps",
+    {
+        "autoReverse": bool,
+        "chartBuild": str,
+        "class": str,
+        "delay": int,
+        "direction": str,
+        "duration": int,
+        "easein": int,
+        "easeout": int,
+        "effect": str,
+        "motionPath": str,
+        "path": str,
+        "presetId": int,
+        "repeat": str,
+        "restart": str,
+        "trigger": str,
+    },
+    total=False,
+)
 """The properties ``add`` takes for ``ElementKind.Animation``."""
 
 AudioProps = TypedDict(
@@ -3843,7 +3871,7 @@ SparklineProps = TypedDict(
 StyleProps = TypedDict(
     "StyleProps",
     {
-        "align": Literal["both", "center", "distribute", "end", "highKashida", "justify", "left", "lowKashida", "mediumKashida", "numTab", "right", "start", "thaiDistribute"],
+        "align": Literal["both", "center", "distribute", "end", "highKashida", "indented", "justify", "left", "lowKashida", "mediumKashida", "numTab", "right", "start", "thaiDistribute"],
         "autoRedefine": bool,
         "autoSpaceDE": bool,
         "autoSpaceDN": bool,

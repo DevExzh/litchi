@@ -1536,6 +1536,7 @@ fn pptx_write_only(element: &str, property: &str) -> bool {
                         | "vmerge"
                 )
         },
+        "shape" => property == "animation",
         "slide" => matches!(property, "notes" | "title" | "text"),
         "picture" => property == "src",
         "tr" => property != "height" && pptx_row_add(property),
@@ -1601,12 +1602,16 @@ fn pptx_reports_selection_and_structural_writes() {
                 "{}",
                 property.name()
             );
+            let animation =
+                element.name() == "animation" && !matches!(property.name(), "order" | "shapeId");
             let shape_geometry_write = matches!(element.name(), "shape" | "placeholder")
                 && matches!(property.name(), "x" | "y" | "width" | "height");
             assert_eq!(
                 property.set(),
                 text_write
                     || shape_geometry_write
+                    || animation
+                    || (element.name() == "shape" && property.name() == "animation")
                     || pptx_text_format_set(element.name(), property.name())
                     || (element.name() == "slide"
                         && matches!(property.name(), "name" | "hidden" | "layout"))
@@ -1658,6 +1663,7 @@ fn pptx_reports_selection_and_structural_writes() {
             assert_eq!(
                 property.add(),
                 slide_add
+                    || animation
                     || (element.name() == "connector"
                         && pptx_text_format_set("connector", property.name()))
                     || shape_add
@@ -2090,8 +2096,10 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
     {
         let add = pptx_shape_add(property.name());
         assert_eq!(property.add(), add, "{}", property.name());
-        let set = matches!(property.name(), "text" | "x" | "y" | "width" | "height")
-            || pptx_text_format_set("shape", property.name());
+        let set = matches!(
+            property.name(),
+            "text" | "x" | "y" | "width" | "height" | "animation"
+        ) || pptx_text_format_set("shape", property.name());
         assert_eq!(property.set(), set, "{}", property.name());
     }
     // Placeholder insertion follows shape insertion.
@@ -2156,6 +2164,7 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
                     | "comment"
                     | "modernComment"
                     | "reply"
+                    | "animation"
                     | "equation"
             ),
             "{}",
@@ -2215,6 +2224,7 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
                     | "comment"
                     | "modernComment"
                     | "reply"
+                    | "animation"
                     | "equation"
             ),
             "{}",
@@ -2243,8 +2253,10 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
     {
         let add = pptx_shape_add(property.name());
         assert_eq!(property.add(), add, "{}", property.name());
-        let set = matches!(property.name(), "text" | "x" | "y" | "width" | "height")
-            || pptx_text_format_set("shape", property.name());
+        let set = matches!(
+            property.name(),
+            "text" | "x" | "y" | "width" | "height" | "animation"
+        ) || pptx_text_format_set("shape", property.name());
         assert_eq!(property.set(), set, "{}", property.name());
     }
     assert!(

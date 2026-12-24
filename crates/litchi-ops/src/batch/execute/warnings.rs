@@ -276,7 +276,7 @@ pub(super) fn style_warning<'a>(
 
 /// `props` without the property `error` refused, when `error` is an
 /// `unsupported_property` refusal naming one of them.
-fn without_refused<'a>(
+pub(super) fn without_refused<'a>(
     format: Option<litchi_core::FileFormat>,
     props: &Props<'a>,
     error: &Error,

@@ -56,6 +56,21 @@ impl ParagraphLayouts {
             self.edit.set_paragraph_values(position, values)?;
             return Ok(self.edit.changes()?.len() != before);
         }
+        self.set_with_style(position, None, values)
+    }
+
+    /// Stage a paragraph style and its direct layout together.
+    ///
+    /// # Errors
+    ///
+    /// Refuses invalid style references and the same dependencies as [`Self::set`].
+    #[inline(never)]
+    pub fn set_with_style(
+        &mut self,
+        position: Position,
+        style: Option<u16>,
+        values: &[body_text::ParagraphValue],
+    ) -> Result<bool> {
         self.flush_direct()?;
         let inner = self.edit.inner_mut()?;
         let pending = match &mut self.pending {
@@ -64,7 +79,7 @@ impl ParagraphLayouts {
                 .pending
                 .insert(Box::new(body_text::Layouts::new(inner)?)),
         };
-        Ok(pending.stage(inner, position, None, values)?)
+        Ok(pending.stage(inner, position, style, values)?)
     }
 
     fn flush_direct(&mut self) -> Result<()> {

@@ -958,6 +958,13 @@ impl<'a> Props<'a> {
         self
     }
 
+    /// Drops the assignments `keep` declines. It may change the values.
+    #[cfg(feature = "doc")]
+    pub(crate) fn retain(&mut self, keep: &mut dyn FnMut(&str, &mut PropValue<'a>) -> bool) {
+        self.pairs
+            .retain_mut(|(key, value)| keep(key.as_str(), value));
+    }
+
     /// The number of assignments, repeated keys included.
     #[must_use]
     pub fn len(&self) -> usize {

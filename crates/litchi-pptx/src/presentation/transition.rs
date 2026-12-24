@@ -2332,7 +2332,16 @@ fn effect_attributes(local: &[u8]) -> &'static [&'static [u8]] {
     }
 }
 
-fn presentation_is_protected(
+pub(crate) fn timing_position(xml: &[u8]) -> Result<usize> {
+    let layout = locate_with(xml, "edit_animation", ShapeMce::Tree, Default::default())?;
+    if layout.prefix.as_ref() != "p" || layout.namespace.as_ref() != crate::media_parts::PML {
+        return Err(crate::animations::unsupported());
+    }
+    Ok(layout.insertion)
+}
+
+#[inline(never)]
+pub(crate) fn presentation_is_protected(
     xml: &[u8],
     limits: crate::presentation_properties::metadata::protection::Limits,
 ) -> Result<bool> {

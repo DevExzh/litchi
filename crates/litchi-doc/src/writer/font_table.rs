@@ -85,7 +85,20 @@ pub struct FontDefinition<'a> {
     pub panose: [u8; 10],
 }
 
-impl FontDefinition<'_> {
+impl<'a> FontDefinition<'a> {
+    /// A font known by name only.
+    pub(crate) fn plain(name: &'a str) -> Self {
+        use crate::parts::fonts::{FontFamily, FontPitch};
+        Self {
+            name,
+            alternate: None,
+            family: FontFamily::Roman,
+            pitch: FontPitch::Variable,
+            charset: 0,
+            panose: [0; 10],
+        }
+    }
+
     pub(crate) fn encode(&self) -> Option<Vec<u8>> {
         use crate::parts::fonts::{FontFamily as F, FontPitch as P};
         if self.name.is_empty()
