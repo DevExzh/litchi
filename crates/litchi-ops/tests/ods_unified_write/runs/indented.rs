@@ -269,3 +269,28 @@ fn splitting_preserves_comment_and_paragraph_line_endings() {
         );
     }
 }
+
+#[test]
+fn repeated_plain_text_edit_keeps_the_indented_note() {
+    let rows = r#"<table:table-column table:number-columns-repeated="3"/><table:table-row><table:table-cell table:number-columns-repeated="3" office:value-type="string"><office:annotation><text:p>memo<text:tab/>here</text:p></office:annotation><text:p>one<text:s/>two</text:p></table:table-cell></table:table-row>"#;
+    for bytes in indented(rows) {
+        let file = open_bytes(bytes.clone()).must();
+        let edit = file
+            .edit(|tx| tx.set("/S/B1", props! {Key::wire("value")=>" a  b\n"}))
+            .must();
+        let xml = content_xml(edit.file());
+        assert_eq!(xml.matches("memo<text:tab/>here").count(), 3);
+        assert_eq!(text(edit.file(), "/S/A1"), "one two");
+        assert_eq!(text(edit.file(), "/S/B1"), " a  b\n");
+        assert_eq!(text(edit.file(), "/S/C1"), "one two");
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .must()
+                .to_bytes()
+                .must(),
+            bytes
+        );
+    }
+}
