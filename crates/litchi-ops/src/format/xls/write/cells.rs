@@ -42,7 +42,7 @@ pub(super) fn set_cells_with_limits(
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
     if spec::has_link(props) {
-        let targets = resolve_cell_targets(file, &target, limits, None)?;
+        let targets = resolve_cell_targets(file, &target, limits, None, super::Nav::new(file))?;
         let [cell] = targets.as_slice() else {
             return Err(
                 Error::new(Code::InvalidArgument, "a hyperlink edit needs one cell")
@@ -56,7 +56,19 @@ pub(super) fn set_cells_with_limits(
         CellAssignment::Formula(text) => Some(text.as_str()),
         _ => None,
     };
-    let targets = resolve_cell_targets(file, &target, limits, expression)?;
+    // Range formatting needs coordinates only. The native XF writer already
+    // locates the target cells, including any packed blanks, in one pass.
+    let range_format = matches!(&plan.assignment, CellAssignment::Format(c) if c.format.quote_prefix.is_none())
+        && target
+            .path()
+            .and_then(|p| p.path().steps().last())
+            .is_some_and(|s| s.name().contains(':'));
+    let nav = if range_format {
+        super::Nav::coordinates(file)
+    } else {
+        super::Nav::new(file)
+    };
+    let targets = resolve_cell_targets(file, &target, limits, expression, nav)?;
     let staged = targets
         .len()
         .checked_mul(plan.staged_bytes)
@@ -84,9 +96,10 @@ pub(super) fn set_cells_with_limits(
         }
         // Large sets of stored cells can use the same XF remap as a font
         // change. Keep the scalar path for layouts it cannot represent.
-        if targets.len() > 4096
-            && change.format.fill_foreground.is_some()
-            && targets.iter().all(|cell| cell.present)
+        if range_format
+            || (targets.len() > 4096
+                && change.format.fill_foreground.is_some()
+                && targets.iter().all(|cell| cell.present))
         {
             let cells: Vec<_> = targets.iter().map(|t| (t.sheet, t.reference)).collect();
             if let Ok(commit) = file.set_appearance(&cells, change, limits) {

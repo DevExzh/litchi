@@ -802,12 +802,13 @@ fn resolve_cell_targets(
     target: &TargetArg<'_>,
     limits: &SemanticLimits,
     formula: Option<&str>,
+    nav: Nav<'_>,
 ) -> Result<Vec<CellTarget>> {
     let mut targets = Vec::new();
     let mut seen = HashSet::new();
     let mut non_cell = false;
     if let Some(path) = target.path() {
-        let node = crate::path::resolve::get(&Nav::new(file), path)?;
+        let node = crate::path::resolve::get(&nav, path)?;
         append_cell_node(
             &mut targets,
             &mut seen,
@@ -850,7 +851,7 @@ fn resolve_removal_targets(
     target: &TargetArg<'_>,
     limits: &SemanticLimits,
 ) -> Result<Vec<CellTarget>> {
-    resolve_cell_targets(file, target, limits, None).map_err(|error| {
+    resolve_cell_targets(file, target, limits, None, Nav::new(file)).map_err(|error| {
         if error.code() == Code::UnsupportedElement {
             Error::new(
                 Code::UnsupportedCapability,

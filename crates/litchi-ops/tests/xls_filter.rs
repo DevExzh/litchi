@@ -155,3 +155,93 @@ fn filter_rejections_name_the_authored_key() {
         assert_eq!(err.property_wire(), Some(key));
     }
 }
+
+#[test]
+fn range_format_applies_to_each_target_even_if_the_first_already_matches() {
+    let format = || {
+        Props::from_wire([
+            ("font.bold", "true"),
+            ("fill", "#FFFF00"),
+            ("numberformat", "0.00"),
+            ("alignment.horizontal", "center"),
+        ])
+    };
+    let book = sample().set("/Sheet1/B2", format()).unwrap();
+    let changed = book.set("/Sheet1/B2:B4", format()).unwrap();
+    for key in ["font.bold", "fill", "numberformat", "alignment.horizontal"] {
+        let expected = read(&book, "/Sheet1/B2", key);
+        assert!(!expected.is_empty(), "{key}");
+        for cell in ["B2", "B3", "B4"] {
+            assert_eq!(
+                read(&changed, &format!("/Sheet1/{cell}"), key),
+                expected,
+                "{key}"
+            );
+        }
+        assert_eq!(
+            read(&changed, "/Sheet1/B5", key),
+            read(&book, "/Sheet1/B5", key)
+        );
+    }
+    assert_eq!(
+        changed
+            .set("/Sheet1/B2:B4", format())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        changed.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn sparse_filter_moves_the_row_blocks_once_and_leaves_neighbours_untouched() {
+    let file = sample()
+        .set("/Sheet1/B70", props! {Key::wire("value")=>33})
+        .unwrap();
+    let book = file
+        .add(
+            SHEET,
+            NewNode::wire("autofilter")
+                .prop(Key::wire("range"), "B1:B68")
+                .prop(Key::wire("criteria0.nonBlanks"), true),
+        )
+        .unwrap()
+        .file;
+    assert_eq!(read(&book, "/Sheet1/row[67]", "hidden"), "true");
+    assert_eq!(read(&book, "/Sheet1/B70", "display"), "33");
+    let saved = book.to_bytes().unwrap();
+    let book = litchi_ops::open_bytes(saved.clone()).unwrap();
+    let changed = book
+        .edit(|edit| {
+            edit.set(FILTER, Props::from_wire([("criteria0.gt", "8")]))?;
+            edit.set(FILTER, Props::from_wire([("criteria0.nonBlanks", "true")]))
+        })
+        .unwrap();
+    assert_eq!(read(changed.file(), FILTER, "criteria0"), "nonBlanks=true");
+    assert_eq!(read(changed.file(), "/Sheet1/row[2]", "hidden"), "");
+    let replay = create(FileFormat::Xls)
+        .unwrap()
+        .batch(book.dump().unwrap().items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(read(replay.file(), "/Sheet1/row[67]", "hidden"), "true");
+}
+
+#[test]
+fn sheet_filter_and_multiple_columns_resolve_against_the_whole_request() {
+    for fields in [
+        [("range", "A1:B5"), ("criteria1.gt", "10")],
+        [("criteria1.gt", "10"), ("range", "A1:B5")],
+    ] {
+        let empty = sample()
+            .set(SHEET, Props::from_wire([("autoFilter", "A1:A5")]))
+            .unwrap();
+        let edited = empty.set(FILTER, Props::from_wire(fields)).unwrap();
+        assert_eq!(hidden(&edited), [2, 5]);
+        assert_eq!(read(&edited, SHEET, "autoFilter"), "A1:B5");
+        let cleared = edited
+            .set(SHEET, Props::from_wire([("autoFilter", "false")]))
+            .unwrap();
+        assert_eq!(read(&cleared, SHEET, "autoFilter"), "");
+        assert!(hidden(&cleared).is_empty());
+    }
+}

@@ -167,6 +167,30 @@ pub(super) static RANGE_PROPS: &[PropSpec] = &[Entry {
 }
 .readable()];
 
+/// A range broadcasts these format assignments to its cells. Only merge
+/// has a single value to read for the entire rectangle.
+const fn range_format(name: &'static str) -> PropSpec {
+    let mut i = 0;
+    while i < cell::CELL_WRITE_PROPS.len() {
+        let mut prop = cell::CELL_WRITE_PROPS[i];
+        if same_name(prop.name, name) {
+            prop.access.add = false;
+            prop.access.get = false;
+            return prop;
+        }
+        i += 1;
+    }
+    panic!("missing XLS range format")
+}
+
+static RANGE_CAPABILITIES: &[PropSpec] = &[
+    RANGE_PROPS[0],
+    range_format("font.bold"),
+    range_format("fill"),
+    range_format("numberformat"),
+    range_format("alignment.horizontal"),
+];
+
 /// Sheet read properties with their corresponding mutation flags.
 const fn sheet_capability_array() -> [PropSpec; SHEET_PROPS.len() + 2] {
     let mut props = [PropSpec::new("", ValueType::Text); SHEET_PROPS.len() + 2];
@@ -270,6 +294,7 @@ pub(crate) fn capability_props(element: &str) -> Option<&'static [PropSpec]> {
         "workbook" => Some(WORKBOOK_PROPS),
         "namedrange" => Some(&NAME_CAPABILITIES),
         "cell" => Some(CELL_CAPABILITY_PROPS),
+        "range" => Some(RANGE_CAPABILITIES),
         "sheet" => Some(SHEET_CAPABILITY_PROPS),
         "row" => Some(&ROW_CAPABILITY_PROPS),
         "col" => Some(&COLUMN_CAPABILITY_PROPS),
