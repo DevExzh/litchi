@@ -53,8 +53,8 @@ pub(super) fn inserted(change: Change<'_>, p: &str) -> String {
     out
 }
 
-// Vertical shifts cross row containers. Keep one insertion slot per stored row
-// and collect just the moving cells. A missing destination needs a new row.
+// A cell moving up always has a destination before its source. Keep the
+// insertion offsets of visited rows, and advance through them in row order.
 struct Slot {
     row: u32,
     start: usize,
@@ -65,7 +65,10 @@ struct Slot {
 #[derive(Default)]
 pub(super) struct Up {
     slots: Vec<Slot>,
-    moves: Vec<(u32, String)>,
+    cursor: usize,
+    edits: Edits,
+    last: Option<u32>,
+    close: bool,
 }
 
 impl Up {
@@ -89,36 +92,57 @@ impl Up {
         span: Range<usize>,
         address: Range<usize>,
         dest: Cell,
-    ) {
+        p: &str,
+    ) -> GridResult<()> {
         let row = dest.row().get();
-        if self.moves.last().is_none_or(|(r, _)| *r != row) {
-            self.moves.push((row, String::new()));
+        if self.last != Some(row) {
+            while self
+                .slots
+                .get(self.cursor)
+                .is_some_and(|slot| slot.row < row)
+            {
+                self.cursor += 1;
+            }
+            self.finish(p);
+            let &Slot {
+                row: r,
+                start,
+                at,
+                empty,
+            } = self.slots.get(self.cursor).ok_or(INVALID)?;
+            let (where_, body) = if row != r {
+                (start..start, format!(r#"<{p}row r="{}">"#, row + 1))
+            } else if empty {
+                (at - 2..at, ">".to_owned())
+            } else {
+                (at..at, String::new())
+            };
+            self.close = !body.is_empty();
+            self.edits.push((where_, body));
+            self.last = Some(row);
         }
-        let out = &mut self.moves.last_mut().unwrap().1;
+        let out = &mut self.edits.0.last_mut().ok_or(INVALID)?.1;
         out.push_str(&xml[span.start..address.start]);
         out.push_str(&dest.a1());
         out.push_str(&xml[address.end..span.end]);
+        Ok(())
     }
 
-    pub(super) fn place(self, p: &str, edits: &mut Edits) -> GridResult<()> {
-        let mut rows = self.slots.into_iter().peekable();
-        for (row, cells) in self.moves {
-            while rows.peek().is_some_and(|s| s.row < row) {
-                rows.next();
-            }
-            let slot = rows.peek().ok_or(INVALID)?;
-            if slot.row != row {
-                edits.push((
-                    slot.start..slot.start,
-                    format!(r#"<{p}row r="{}">{cells}</{p}row>"#, row + 1),
-                ));
-            } else if slot.empty {
-                edits.push((slot.at - 2..slot.at, format!(">{cells}</{p}row>")));
-            } else {
-                edits.push((slot.at..slot.at, cells));
-            }
+    fn finish(&mut self, p: &str) {
+        if self.close
+            && let Some((_, body)) = self.edits.0.last_mut()
+        {
+            write!(body, "</{p}row>").unwrap();
         }
-        Ok(())
+    }
+
+    pub(super) fn place(mut self, p: &str, edits: &mut Edits) {
+        if self.edits.0.is_empty() {
+            return;
+        }
+        self.finish(p);
+        self.edits.0.append(&mut edits.0);
+        *edits = self.edits;
     }
 }
 

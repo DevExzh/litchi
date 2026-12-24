@@ -120,7 +120,7 @@ fn scan(
                     },
                     b"c" => {
                         if let Some((begin, address, dest)) = moving.take() {
-                            up.take(xml, begin..end, address, dest);
+                            up.take(xml, begin..end, address, dest, &prefix)?;
                         }
                         if band.is_some()
                             && shift.rows
@@ -299,7 +299,7 @@ fn scan(
                             .map_err(|_| INVALID)?;
                             if band.is_some() && shift.rows {
                                 if empty {
-                                    up.take(xml, start..end, r, cell);
+                                    up.take(xml, start..end, r, cell, &prefix)?;
                                 } else {
                                     moving = Some((start, r, cell));
                                 }
@@ -471,11 +471,7 @@ fn scan(
     }
     // At equal offsets a moved cell must precede removal of the old
     // occupant. splice sorts by start, retaining this order for ties.
-    let removals = edits.0.len();
-    up.place(&prefix, &mut edits)?;
-    if edits.0.len() != removals {
-        edits.0.rotate_left(removals);
-    }
+    up.place(&prefix, &mut edits);
     if edits.0.is_empty() {
         return Ok(edits);
     }
