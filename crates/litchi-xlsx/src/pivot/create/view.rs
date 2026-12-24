@@ -17,6 +17,8 @@ pub(super) struct View {
     pub cols: Vec<AxisField>,
     pub pages: Vec<PageField>,
     pub data: Vec<DataField>,
+    // Position of each shared item in the sorted items of an axis field.
+    pub ranks: Vec<Vec<u32>>,
     pub row_items: Vec<AxisItem>,
     pub col_items: Vec<AxisItem>,
 }
@@ -44,6 +46,7 @@ impl View {
             ));
         }
         let mut view = Self::default();
+        view.ranks.resize_with(columns.len(), Vec::new);
         view.fields.resize_with(columns.len(), || Field {
             show_all: false,
             compact: layout == Layout::Compact,
@@ -79,9 +82,11 @@ impl View {
                 }
                 field.num_fmt_id = columns[i].num_fmt_id;
                 field.default_subtotal = subtotals || axis == AxisType::AxisPage;
-                for j in 0..columns[i].shared_items.len() {
+                view.ranks[i].resize(columns[i].shared_items.len(), 0);
+                for (position, index) in source.sorted(i).into_iter().enumerate() {
+                    view.ranks[i][index as usize] = position as u32;
                     field.items.push(FieldItem {
-                        index: Some(j as u32),
+                        index: Some(index),
                         ..FieldItem::default()
                     });
                 }
@@ -138,6 +143,13 @@ impl View {
         Ok(view)
     }
 
+    /// The shared item at a position of an axis field.
+    pub(super) fn member(&self, field: u32, position: u32) -> usize {
+        self.fields[field as usize].items[position as usize]
+            .index
+            .unwrap_or_default() as usize
+    }
+
     pub(super) fn xml(mut self, name: &str, cache_id: u32, request: &Create) -> Result<String> {
         if self.data.len() > 1 {
             self.cols.push(AxisField::DATA_LAYOUT);
@@ -157,6 +169,17 @@ impl View {
         };
         let mut style = s.style.clone();
         style.name.get_or_insert_with(|| "PivotStyleLight16".into());
+        // Absent flags mean false to Excel, which stores all five and turns
+        // on both headers and the last column in a new report.
+        for (flag, default) in [
+            (&mut style.show_row_headers, true),
+            (&mut style.show_col_headers, true),
+            (&mut style.show_row_stripes, false),
+            (&mut style.show_col_stripes, false),
+            (&mut style.show_last_column, true),
+        ] {
+            flag.get_or_insert(default);
+        }
         let definition = TableDefinition {
             name,
             cache_id,
@@ -207,7 +230,8 @@ pub(super) fn items(
                 };
                 item.r = repeated as u32;
                 item.x.extend_from_slice(&path[repeated..]);
-                if measures > 1 {
+                // Totals name their measure in i alone.
+                if measures > 1 && path.len() == depth {
                     item.x.push(i as u32);
                 }
             }

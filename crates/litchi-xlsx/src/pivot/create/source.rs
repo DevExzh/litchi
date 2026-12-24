@@ -15,9 +15,10 @@ pub(super) struct Source {
     pub cache: Definition,
     pub records: Records,
     pub headings: HashMap<Box<str>, u32>,
-    // A date-formatted number keeps its serial for arithmetic, while its
-    // cached member uses the ISO representation required by SpreadsheetML.
-    pub serials: Vec<Vec<Option<f64>>>,
+    // A date-formatted number keeps its serial and cell style for arithmetic
+    // and labels, while its cached member uses the ISO representation
+    // required by SpreadsheetML.
+    pub serials: Vec<Vec<Option<(f64, u32)>>>,
 }
 
 #[inline(never)]
@@ -86,6 +87,38 @@ fn resolve(
 }
 
 impl Source {
+    /// The members of a field in the order in which Excel lists them:
+    /// numbers and dates, text without regard to case, false, true, errors
+    /// and blanks.
+    pub(super) fn sorted(&self, field: usize) -> Vec<u32> {
+        let mut order: Vec<_> = self.cache.cache_fields[field]
+            .shared_items
+            .iter()
+            .zip(0u32..)
+            .map(|(item, index)| {
+                let (rank, number, text) = match item {
+                    Item::Number(n) => (0, *n, None),
+                    Item::DateTime(d) => match self.serials[field].get(index as usize) {
+                        Some(Some((n, _))) => (0, *n, None),
+                        _ => (1, 0.0, Some(key(d))),
+                    },
+                    Item::String(s) => (2, 0.0, Some(key(s))),
+                    Item::Boolean(b) => (3, f64::from(*b), None),
+                    Item::Missing => (5, 0.0, None),
+                    _ => (4, 0.0, None),
+                };
+                (rank, number, text, index)
+            })
+            .collect();
+        order.sort_unstable_by(|a, b| {
+            (a.0.cmp(&b.0))
+                .then(a.1.total_cmp(&b.1))
+                .then_with(|| a.2.cmp(&b.2))
+                .then(a.3.cmp(&b.3))
+        });
+        order.into_iter().map(|(_, _, _, index)| index).collect()
+    }
+
     pub(super) fn read(book: &Workbook, target: &Worksheet, text: &str) -> Result<Self> {
         let (sheet, area, name) = resolve(book, target, text)?;
         let width = area.columns() as usize;
@@ -176,7 +209,7 @@ impl Source {
                                     )
                                     .to_string();
                                     crate::cell::Date::new(date.clone())?;
-                                    serial = Some(n);
+                                    serial = Some((n, style.raw()));
                                     item = Item::DateTime(date);
                                 }
                             }
@@ -187,17 +220,23 @@ impl Source {
                 }
                 let mut label = item.as_string();
                 if row == area.start().row().get() {
-                    field.name = label;
+                    // Excel numbers repeated headings from the second one on.
+                    field.name.clone_from(&label);
+                    let mut suffix = 1;
+                    while headings.contains_key(&key(&field.name)) {
+                        suffix += 1;
+                        field.name = format!("{label}{suffix}");
+                    }
                     if field.name.trim().is_empty()
                         || field.name.chars().any(char::is_control)
                         || field.name.encode_utf16().count() > 255
-                        || headings.insert(key(&field.name), i as u32).is_some()
                     {
                         return Err(bad(
                             "source",
-                            "pivot headings must be nonempty, unique and at most 255 characters",
+                            "pivot headings must be nonempty and at most 255 characters",
                         ));
                     }
+                    headings.insert(key(&field.name), i as u32);
                     continue;
                 }
                 let kind = match item {

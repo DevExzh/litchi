@@ -113,11 +113,15 @@ fn saved_cells_cache_relationships_and_undo() {
         for (at, value) in [
             ("F1", "Channel"),
             ("G1", "(All)"),
-            ("G5", "10"),
-            ("H5", "20"),
-            ("I5", "30"),
+            ("F5", "East"),
+            ("H5", "40"),
+            ("F6", "West"),
+            ("G6", "10"),
+            ("H6", "20"),
+            ("I6", "30"),
             ("I7", "70"),
-            ("G11", "15"),
+            ("G11", "40"),
+            ("G12", "15"),
         ] {
             assert_eq!(
                 prop(&file, &format!("/Sheet1/{at}"), "display"),
@@ -158,12 +162,11 @@ fn invalid_sources_axes_and_overlaps_are_atomic() {
         assert_eq!(err.code(), Code::InvalidValue, "{err}");
         assert_eq!(err.property_wire(), Some(key));
     }
-    for name in ["", "YEAR"] {
-        let bad = file
-            .set("/Sheet1/A1", props! {Key::wire("value")=>name})
-            .unwrap();
-        assert!(bad.add("/Sheet1", pivot()).is_err());
-    }
+    let unnamed = file
+        .set("/Sheet1/D1", props! {Key::wire("value")=>""})
+        .unwrap();
+    let err = unnamed.add("/Sheet1", pivot()).err().unwrap();
+    assert_eq!(err.property_wire(), Some("source"));
     let added = file.add("/Sheet1", pivot()).unwrap();
     assert_eq!(added.path.to_string(), "/sheet[1]/pivottable[1]");
     assert!(added.file.add("/Sheet1", pivot()).is_err());
@@ -180,8 +183,8 @@ fn staged_sources_multiple_values_and_noop_followup() {
     ]"#;
     let items = batch::from_bytes(input, &batch::SourceLimits::default()).unwrap();
     let edit = source().batch(&items, BatchMode::Atomic).unwrap();
-    assert_eq!(prop(edit.file(), "/Report/C5", "display"), "50");
-    assert_eq!(prop(edit.file(), "/Report/D5", "display"), "25");
+    assert_eq!(prop(edit.file(), "/Report/C7", "display"), "50");
+    assert_eq!(prop(edit.file(), "/Report/D7", "display"), "25");
     assert_eq!(prop(edit.file(), "/Report/C8", "display"), "90");
     assert_eq!(prop(edit.file(), "/Report/D8", "display"), "30");
     assert!(matches!(&edit.value()[3],litchi_ops::ItemResult::Applied(a) if !a.changed));
@@ -239,7 +242,7 @@ fn warning_retries_keep_the_other_settings_and_aggregate_order() {
                 prop(commit.file(), "/Sheet1/pivottable[1]", "values"),
                 "Price:avg,Price:max"
             );
-            assert_eq!(prop(commit.file(), "/Sheet1/G3", "display"), "15");
+            assert_eq!(prop(commit.file(), "/Sheet1/G4", "display"), "15");
         }
     }
     let err = file
@@ -253,4 +256,54 @@ fn warning_retries_keep_the_other_settings_and_aggregate_order() {
         .unwrap();
     assert_eq!(err.code(), Code::UnsupportedProperty);
     assert_eq!(err.property_wire(), Some("valueFields"));
+}
+
+#[test]
+fn members_are_sorted_and_repeated_headings_numbered() {
+    let file = source();
+    let input = br#"[
+        {"command":"set","path":"/Sheet1/D1","props":{"value":"YEAR"}},
+        {"command":"set","path":"/Sheet1/B2","props":{"value":45300,"numFmt":"yyyy-mm-dd"}},
+        {"command":"set","path":"/Sheet1/B3","props":{"value":45200,"numFmt":"yyyy-mm-dd"}},
+        {"command":"set","path":"/Sheet1/B4","props":{"value":"late"}},
+        {"command":"set","path":"/Sheet1/D2","props":{"value":"b"}},
+        {"command":"set","path":"/Sheet1/D3","props":{"value":"A"}},
+        {"command":"set","path":"/Sheet1/D4","props":{"value":7}},
+        {"command":"add","parent":"/","type":"sheet","props":{"name":"Report"}},
+        {"command":"add","parent":"/Report","type":"pivot","props":{"source":"Sheet1!A1:D4","rows":"Year","values":"Price:sum,Price:max","cols":"Sales region,year2"}},
+        {"command":"add","parent":"/Report","type":"pivot","props":{"source":"Sheet1!A1:D5","rows":"YEAR2","values":"Price","position":"A20"}}
+    ]"#;
+    let items = batch::from_bytes(input, &batch::SourceLimits::default()).unwrap();
+    let edit = file.batch(&items, BatchMode::Atomic).unwrap();
+    let file = edit.file();
+    // Dates keep the format of their source cells and precede text.
+    for (at, value) in [
+        ("A5", "2023-10-01"),
+        ("A6", "2024-01-09"),
+        ("A7", "late"),
+        ("A21", "7"),
+        ("A22", "A"),
+        ("A23", "b"),
+        ("A24", "(blank)"),
+    ] {
+        assert_eq!(
+            prop(file, &format!("/Report/{at}"), "display"),
+            value,
+            "{at}"
+        );
+    }
+    let bytes = file.to_bytes().unwrap();
+    let package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let name = litchi_opc::PackURI::new("/xl/pivotTables/pivotTable1.xml").unwrap();
+    let xml = std::str::from_utf8(package.get_part(&name).unwrap().blob()).unwrap();
+    for expected in [
+        // East and West, then 7, A and b, as positions in the cache.
+        r#"<items count="3"><item x="1"/><item x="0"/><item t="default"/></items>"#,
+        r#"<items count="4"><item x="2"/><item x="1"/><item x="0"/><item t="default"/></items>"#,
+        // Totals name the measure in i without another member.
+        r#"<i t="default"><x/></i><i t="default" i="1"><x/></i>"#,
+        r#"showRowHeaders="1" showColHeaders="1" showRowStripes="0" showColStripes="0" showLastColumn="1""#,
+    ] {
+        assert!(xml.contains(expected), "{expected}\n{xml}");
+    }
 }

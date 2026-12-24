@@ -75,7 +75,8 @@ anything is written; a write never applies part of a change.
 ## Creating an XLSX pivot table
 
 Add the report to the destination sheet. The source needs a header row
-with unique, nonempty headings and at least one data row. Use a local A1
+with nonempty headings and at least one data row. A repeated heading is
+numbered as in Excel: `Price`, then `Price2`. Use a local A1
 range, a sheet-qualified range, a table name or a defined name referring
 to one worksheet range. The output includes saved cells and a copy of the
 source data in the pivot cache, including fields omitted from the report.
@@ -96,7 +97,8 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
-List fields in display order, separated by commas. Use `rows` and `cols`
+Items are sorted in ascending order: numbers and dates, text, logical
+values, errors and blanks. List fields in display order, separated by commas. Use `rows` and `cols`
 to group values and `filters` to add report filters initially set to all
 items. Each field in `values` takes an optional aggregate after a colon.
 Use at most two different measures per source field so that LibreOffice

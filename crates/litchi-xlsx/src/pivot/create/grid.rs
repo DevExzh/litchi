@@ -23,22 +23,78 @@ fn member(row: &[Item], field: u32) -> u32 {
     index
 }
 
-fn key(row: &[Item], fields: &[AxisField], out: &mut Vec<u32>) {
+fn key(row: &[Item], fields: &[AxisField], ranks: &[Vec<u32>], out: &mut Vec<u32>) {
     out.clear();
     for field in fields {
-        out.push(member(row, field.x));
+        out.push(ranks[field.x as usize][member(row, field.x) as usize]);
     }
 }
 
-fn label(item: &Item) -> Result<Value> {
-    Ok(match item {
+/// The label of an axis member. A date keeps the number and the style of its
+/// source cell, so that it is displayed the same way.
+fn label(source: &Source, field: u32, index: usize) -> Result<(Value, Option<u32>)> {
+    let field = field as usize;
+    if let Some(Some((serial, style))) = source.serials[field].get(index) {
+        let number = Number::new(serial.to_string())?;
+        return Ok((Value::Number(number), Some(*style)));
+    }
+    let value = match &source.cache.cache_fields[field].shared_items[index] {
         Item::Missing => Value::text("(blank)"),
         Item::Number(n) => Value::Number(Number::new(n.to_string())?),
         Item::Boolean(b) => Value::Bool(*b),
         Item::DateTime(d) => Value::date(d.clone())?,
         Item::Error(e) => Value::Error(ErrorValue::parse(e)),
-        _ => Value::text(item.as_string()),
-    })
+        item => Value::text(item.as_string()),
+    };
+    Ok((value, None))
+}
+
+fn total_label(source: &Source, field: u32, index: usize) -> Value {
+    let item = &source.cache.cache_fields[field as usize].shared_items[index];
+    let name = if matches!(item, Item::Missing) {
+        "(blank)".into()
+    } else {
+        item.as_string()
+    };
+    let name = name.trim_end_matches("T00:00:00");
+    Value::text(format!("{name} Total"))
+}
+
+/// The result cells, addressed by worksheet row and by column of the report.
+struct Output {
+    left: usize,
+    bytes: usize,
+    cells: BTreeMap<Address, Action>,
+}
+
+impl Output {
+    fn put(&mut self, y: usize, x: usize, value: Value) -> Result<()> {
+        self.put_styled(y, x, (value, None))
+    }
+
+    fn put_styled(
+        &mut self,
+        y: usize,
+        x: usize,
+        (value, style): (Value, Option<u32>),
+    ) -> Result<()> {
+        if let Value::Text(t) = &value {
+            self.bytes += t.as_str().len();
+            if self.bytes > 32 * 1024 * 1024 {
+                return Err(unsupported(
+                    "source",
+                    "pivot result text exceeds the output budget",
+                ));
+            }
+        }
+        let mut action = Action::set(Content::Value(value));
+        if let Some(style) = style {
+            action.merge(Action::style(style));
+        }
+        let at = Address::at(y as u32, (self.left + x) as u32)?;
+        self.cells.insert(at, action);
+        Ok(())
+    }
 }
 
 impl Grid {
@@ -70,9 +126,9 @@ impl Grid {
         }
         let mut path = Vec::new();
         for record in records {
-            key(&record.values, &view.rows, &mut path);
+            key(&record.values, &view.rows, &view.ranks, &mut path);
             rows.include(&path);
-            key(&record.values, &view.cols, &mut path);
+            key(&record.values, &view.cols, &view.ranks, &mut path);
             cols.include(&path);
         }
         let row_ids = rows.order(outline);
@@ -126,9 +182,9 @@ impl Grid {
         let (mut r, mut c) = (Vec::new(), Vec::new());
         for record in records {
             let row = &record.values;
-            key(row, &view.rows, &mut path);
+            key(row, &view.rows, &view.ranks, &mut path);
             rows.contributors(&path, &mut r);
-            key(row, &view.cols, &mut path);
+            key(row, &view.cols, &view.ranks, &mut path);
             cols.contributors(&path, &mut c);
             for (m, data) in view.data.iter().enumerate() {
                 let field = data.fld as usize;
@@ -139,7 +195,7 @@ impl Grid {
                     Item::Number(n) => Datum::Number(*n),
                     Item::Boolean(b) => Datum::Number(f64::from(*b)),
                     Item::DateTime(_) => match source.serials[field].get(index) {
-                        Some(Some(n)) => Datum::Number(*n),
+                        Some(Some((n, _))) => Datum::Number(*n),
                         _ if matches!(
                             data.subtotal,
                             crate::pivot::fields::Subtotal::Count
@@ -165,59 +221,46 @@ impl Grid {
                 }
             }
         }
-        let mut cells = BTreeMap::new();
-        let mut bytes = 0usize;
-        let mut put = |y: usize, x: usize, value: Value| -> Result<()> {
-            if let Value::Text(t) = &value {
-                bytes += t.as_str().len();
-                if bytes > 32 * 1024 * 1024 {
-                    return Err(unsupported(
-                        "source",
-                        "pivot result text exceeds the output budget",
-                    ));
-                }
-            }
-            cells.insert(
-                Address::at(y as u32, (left + x) as u32)?,
-                Action::set(Content::Value(value)),
-            );
-            Ok(())
+        let mut cells = Output {
+            left,
+            bytes: 0,
+            cells: BTreeMap::new(),
         };
         let heading = |i: u32| Value::text(columns[i as usize].name.clone());
         let caption = |m: usize| Value::text(view.data[m].name.clone().unwrap_or_default());
         let total = s.grand_total_caption.as_deref().unwrap_or("Grand Total");
         for (i, f) in view.pages.iter().enumerate() {
             let y = anchor.row().get() as usize + i;
-            put(y, 0, heading(f.fld))?;
-            put(y, 1, Value::text("(All)"))?;
+            cells.put(y, 0, heading(f.fld))?;
+            cells.put(y, 1, Value::text("(All)"))?;
         }
         let y = top + dy - 1;
         if nr > 0 {
             if compact {
-                put(y, 0, Value::text("Row Labels"))?;
+                cells.put(y, 0, Value::text("Row Labels"))?;
             } else {
                 for (i, f) in view.rows.iter().enumerate() {
-                    put(y, i, heading(f.x))?;
+                    cells.put(y, i, heading(f.x))?;
                 }
             }
         }
         if nc > 0 {
             if !multi && nr > 0 {
-                put(top, 0, caption(0))?;
+                cells.put(top, 0, caption(0))?;
             }
             if compact {
-                put(top, dx, Value::text("Column Labels"))?;
+                cells.put(top, dx, Value::text("Column Labels"))?;
             } else {
                 for (i, f) in view.cols.iter().enumerate() {
-                    put(top, dx + i, heading(f.x))?;
+                    cells.put(top, dx + i, heading(f.x))?;
                 }
             }
         }
         if nc == 0 && multi {
-            put(top, dx, Value::text("Values"))?;
+            cells.put(top, dx, Value::text("Values"))?;
         }
         if nr == 0 && !multi {
-            put(y + usize::from(nc > 0), 0, caption(0))?;
+            cells.put(y + usize::from(nc > 0), 0, caption(0))?;
         }
         let mut previous: &[u32] = &[];
         for (j, &id) in col_ids.iter().enumerate() {
@@ -225,32 +268,26 @@ impl Grid {
             let group = cols.path(id);
             if nc > 0 && id == 0 {
                 if !multi {
-                    put(top + 1, x, Value::text(total))?;
+                    cells.put(top + 1, x, Value::text(total))?;
                 }
             } else if group.len() < nc {
                 let depth = group.len() - 1;
-                let value =
-                    &columns[view.cols[depth].x as usize].shared_items[group[depth] as usize];
-                put(
-                    top + 1 + depth,
-                    x,
-                    Value::text(format!("{} Total", value.as_string())),
-                )?;
+                let field = view.cols[depth].x;
+                let member = view.member(field, group[depth]);
+                cells.put(top + 1 + depth, x, total_label(source, field, member))?;
             } else {
                 for (i, &v) in group.iter().enumerate() {
                     if previous.get(..=i) != Some(&group[..=i]) {
-                        put(
-                            top + 1 + i,
-                            x,
-                            label(&columns[view.cols[i].x as usize].shared_items[v as usize])?,
-                        )?;
+                        let field = view.cols[i].x;
+                        let value = label(source, field, view.member(field, v))?;
+                        cells.put_styled(top + 1 + i, x, value)?;
                     }
                 }
             }
             if multi || (nc == 0 && nr > 0) {
                 for m in 0..measures {
                     if nc > 0 && id == 0 {
-                        put(
+                        cells.put(
                             top + 1,
                             x + m,
                             Value::text(format!(
@@ -259,7 +296,7 @@ impl Grid {
                             )),
                         )?;
                     } else {
-                        put(y, x + m, caption(m))?;
+                        cells.put(y, x + m, caption(m))?;
                     }
                 }
             }
@@ -270,14 +307,19 @@ impl Grid {
             let y = top + dy + i;
             let group = rows.path(id);
             if nr > 0 && id == 0 {
-                put(y, 0, Value::text(total))?;
+                cells.put(y, 0, Value::text(total))?;
             }
             for (d, &v) in group.iter().enumerate() {
-                let item = &columns[view.rows[d].x as usize].shared_items[v as usize];
+                let field = view.rows[d].x;
+                let member = view.member(field, v);
                 if !outline && group.len() < nr && d + 1 == group.len() {
-                    put(y, d, Value::text(format!("{} Total", item.as_string())))?;
+                    cells.put(y, d, total_label(source, field, member))?;
                 } else if previous.get(..=d) != Some(&group[..=d]) {
-                    put(y, if compact { 0 } else { d }, label(item)?)?;
+                    cells.put_styled(
+                        y,
+                        if compact { 0 } else { d },
+                        label(source, field, member)?,
+                    )?;
                 }
             }
             previous = group;
@@ -289,10 +331,14 @@ impl Grid {
                         Datum::Error(e) => Value::Error(ErrorValue::parse(e)),
                         _ => continue,
                     };
-                    put(y, dx + j * measures + m, value)?;
+                    cells.put(y, dx + j * measures + m, value)?;
                 }
             }
         }
-        Ok(Self { area, cells, view })
+        Ok(Self {
+            area,
+            cells: cells.cells,
+            view,
+        })
     }
 }
