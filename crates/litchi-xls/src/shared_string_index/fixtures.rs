@@ -104,3 +104,41 @@ fn old_litchi_placeholders_are_repaired_only_on_a_real_change() {
         .unwrap();
     assert_eq!(restored.package().to_bytes().unwrap(), bytes.as_slice());
 }
+
+#[test]
+fn fixed_numbers_leave_the_old_index_for_the_next_edit() {
+    use crate::cell_values::{Reference, Value};
+
+    let bytes = include_bytes!("../../../../test-data/workbook-display/formatted-sheets.xls");
+    let package = crate::Package::from_bytes(bytes).unwrap();
+    let mut edit = package.edit().unwrap();
+    for (column, value) in [(1, 5.0), (2, 6.0)] {
+        edit.set_value(
+            "Summary",
+            Reference::new(3, column).unwrap(),
+            Value::Number(value),
+        )
+        .unwrap();
+    }
+    let saved = edit.commit().unwrap();
+    assert!(
+        saved
+            .package()
+            .reader_ref()
+            .unwrap()
+            .shared_string_index()
+            .is_err()
+    );
+    let restored = saved.package().apply(&saved.patch().inverse()).unwrap();
+    assert_eq!(restored.package().to_bytes().unwrap(), bytes.as_slice());
+
+    let mut edit = saved.package().edit().unwrap();
+    edit.set_value(
+        "Summary",
+        Reference::new(2, 1).unwrap(),
+        Value::Text("Day".into()),
+    )
+    .unwrap();
+    let saved = edit.commit().unwrap().into_package();
+    verify_stream(&saved.workbook_stream().unwrap());
+}

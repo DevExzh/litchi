@@ -4796,9 +4796,19 @@ impl Edit {
             }
             write_cell_value(&mut workbook_bytes, entry, change, &shared_strings)?;
         }
-        // Fixed fields use source offsets. Repair the index after patching
-        // those fields and before any structural edits move the SST.
-        let repaired = crate::sheet_features::repair_legacy_index(&workbook_bytes);
+        // A fixed numeric commit carries the source inventory and may only
+        // change the number fields. Other edits can relocate the SST now
+        // that the fixed fields have been written at their source offsets.
+        let fixed_numeric = fixed_cells != 0
+            && self.structural_changes.is_empty()
+            && self.resource_changes.is_empty()
+            && layout.is_empty()
+            && changes_are_fixed_numeric(&self.source, &self.changes);
+        let repaired = if fixed_numeric {
+            None
+        } else {
+            crate::sheet_features::repair_legacy_index(&workbook_bytes)
+        };
         if let Some(bytes) = &repaired {
             workbook_bytes.clone_from(bytes);
         }
@@ -4899,12 +4909,7 @@ impl Edit {
         let mut editor = package.edit()?;
         editor.put_stream_shared(&self.source.inner.workbook_path, workbook)?;
         let package = editor.commit()?.into_package();
-        let snapshot = if fixed_cells != 0
-            && self.structural_changes.is_empty()
-            && self.resource_changes.is_empty()
-            && layout.is_empty()
-            && changes_are_fixed_numeric(&self.source, &self.changes)
-        {
+        let snapshot = if fixed_numeric {
             Snapshot::from_fixed_numeric_package_editor(package, &self.source, &self.changes)?
         } else {
             Snapshot::open_package(package, None, self.source.inner.external_link_limits)?
