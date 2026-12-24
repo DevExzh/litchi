@@ -58,6 +58,21 @@ fn projection(bytes: Vec<u8>, formatting: &mut Sha256) -> String {
                         | "kern"
                         | "position"
                         | "fill"
+                        | "font.ascii"
+                        | "font.hAnsi"
+                        | "font.hint"
+                        | "lang.latin"
+                        | "lang.ea"
+                        | "lang.cs"
+                        | "scale"
+                        | "underline.color"
+                        | "bdr"
+                        | "em"
+                        | "snapToGrid"
+                        | "shading"
+                        | "shading.val"
+                        | "shading.fill"
+                        | "shading.color"
                 ) {
                     record(&mut hash, property.key());
                     record(&mut hash, &value);
@@ -110,7 +125,7 @@ fn run_addresses_text_and_markdown() {
     let observed = golden(&mut formatting);
     assert_eq!(
         hex_digest(formatting),
-        "71fe4f13099d6e370fa854ab7d7bc7eff9840c5960249b1bd99647682d422aa5"
+        "940f9fe8f4c4383f4485c8deabbeca1b12bad6e18c9a7305cf0640a14844e42c"
     );
     let expected = include_str!("projection.tsv");
     let differences: Vec<_> = observed

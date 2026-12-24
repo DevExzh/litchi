@@ -11,6 +11,9 @@ use litchi_ops::{Code, EditOptions, File, NewNode, OpenOptions, SourceMode, prop
 #[path = "xlsx_features/data_bars.rs"]
 mod data_bars;
 
+#[path = "xlsx_features/effects.rs"]
+mod effects;
+
 #[path = "xlsx_features/picture.rs"]
 mod picture;
 

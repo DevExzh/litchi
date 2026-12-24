@@ -693,7 +693,9 @@ mod table;
 pub use layout::SlideLayout;
 pub use table::TableChange;
 mod link_cache;
-pub use drawing::{DrawingChange, DrawingDefaults, LinearGradient, TableEdge};
+pub use drawing::{
+    BackgroundEdit, BackgroundTarget, DrawingChange, DrawingDefaults, LinearGradient, TableEdge,
+};
 pub use elements::Preferences;
 pub(crate) mod records;
 
@@ -4090,7 +4092,7 @@ impl Patch {
     }
 
     pub(crate) fn changes_persist_membership(&self) -> bool {
-        self.formatting.iter().any(|change| matches!(change,FormattingChange::Element(element) if element.rewrites.iter().any(|r|r.before.is_empty() || r.after.is_empty())))
+        self.formatting.iter().any(|change| matches!(change,FormattingChange::Element(element) if element.rewrites.iter().any(|r|matches!(r.owner, records::Owner::Persist(_)) && (r.before.is_empty() || r.after.is_empty()))))
     }
 
     /// Converts this patch to the common bounded deterministic-JSON envelope.
@@ -6913,20 +6915,19 @@ fn rewrite_officeart_bstore(
         let mut payload = bytes[payload_start..end].to_vec();
         let mut rewritten_instance = instance;
         if kind == 0xF001 {
-            if version != 0x0F {
-                return Err(PackageError::Corrupted(
-                    "OfficeArt BStore has an invalid record version".into(),
-                )
-                .into());
-            }
-            rewritten_instance = instance
-                .checked_add(u16::try_from(entries.len()).map_err(|_error| {
-                    PackageError::ResourceLimit("too many transferred PPT pictures".into())
-                })?)
-                .filter(|count| *count <= 0x0FFF)
-                .ok_or_else(|| {
-                    PackageError::ResourceLimit("PPT BStore exceeds 4095 entries".into())
-                })?;
+            // LibreOffice can advertise one slot even for an empty store
+            // or a store containing many pictures. IDs follow child order.
+            rewritten_instance =
+                litchi_odraw::image::Store::parse(&bytes[offset..end], Default::default())
+                    .map_err(PackageError::from)?
+                    .len()
+                    .checked_add(u16::try_from(entries.len()).map_err(|_error| {
+                        PackageError::ResourceLimit("too many transferred PPT pictures".into())
+                    })?)
+                    .filter(|count| *count <= 0x0FFF)
+                    .ok_or_else(|| {
+                        PackageError::ResourceLimit("PPT BStore exceeds 4095 entries".into())
+                    })?;
             for entry in entries {
                 payload.extend_from_slice(entry);
             }

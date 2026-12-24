@@ -1,5 +1,7 @@
 //! Shared units for direct OfficeArt properties on shapes, frames and cells.
 
+pub(super) mod background;
+pub(super) mod bitmap;
 mod gradient;
 
 use crate::node::Value;
@@ -309,7 +311,12 @@ pub(super) fn border(
     ))
 }
 
-pub(super) fn admit(changes: &mut Vec<Change>, key: &str, value: Option<Scalar<'_>>) -> Result<()> {
+pub(super) fn admit(
+    changes: &mut Vec<Change>,
+    key: &str,
+    value: Option<Scalar<'_>>,
+    limit: usize,
+) -> Result<()> {
     use Change::*;
     let dimension = |len: Length| {
         i32::try_from(super::write::master_from_emu(len.emu(), "table")?)
@@ -338,10 +345,19 @@ pub(super) fn admit(changes: &mut Vec<Change>, key: &str, value: Option<Scalar<'
         ("keepAspect", crate::value::Scalar::Bool(b)) => LockAspect(b),
         ("autoFit", crate::value::Scalar::Token(t)) => FitShapeToText(t == "shape"),
         ("shadow", crate::value::Scalar::Text(s)) => shadow(changes, s)?,
+        ("image", crate::value::Scalar::Text(s)) if s.trim().eq_ignore_ascii_case("none") => {
+            ClearImage
+        },
+        ("pattern", crate::value::Scalar::Text(s)) if s.trim().eq_ignore_ascii_case("none") => {
+            ClearPattern
+        },
         ("gradient", crate::value::Scalar::Text(s)) if s.trim().eq_ignore_ascii_case("none") => {
             ClearGradient
         },
-        ("gradient", crate::value::Scalar::Text(s)) => Gradient(gradient::parse(s)?),
+        ("gradient", crate::value::Scalar::Text(s)) => gradient::parse(s)?,
+        ("image", crate::value::Scalar::Text(s)) => bitmap::image(s, limit)?,
+        ("pattern", crate::value::Scalar::Text(s)) => bitmap::pattern(s)?,
+        ("fill", crate::value::Scalar::Text(s)) if s.eq_ignore_ascii_case("image") => KeepImage,
         ("fill", crate::value::Scalar::Text(s)) => Fill(paint(s)?),
         ("line" | "color", crate::value::Scalar::Text(s)) => Line(paint(s)?),
         ("geometry", crate::value::Scalar::Text(s)) => {
@@ -349,7 +365,12 @@ pub(super) fn admit(changes: &mut Vec<Change>, key: &str, value: Option<Scalar<'
         },
         ("margin", crate::value::Scalar::Text(s)) => {
             let len = Length::parse(s).map_err(|_| invalid())?;
-            return admit(changes, "padding", Some(crate::value::Scalar::Length(len)));
+            return admit(
+                changes,
+                "padding",
+                Some(crate::value::Scalar::Length(len)),
+                limit,
+            );
         },
         ("valign", crate::value::Scalar::Text(s)) => {
             return admit(
@@ -358,6 +379,7 @@ pub(super) fn admit(changes: &mut Vec<Change>, key: &str, value: Option<Scalar<'
                 Some(crate::value::Scalar::Token(
                     VERTICAL.parse(s).map_err(|_| invalid())?,
                 )),
+                limit,
             );
         },
         ("opacity", crate::value::Scalar::Text(s)) => {
@@ -433,14 +455,14 @@ pub(super) fn admit(changes: &mut Vec<Change>, key: &str, value: Option<Scalar<'
     push(changes, next)
 }
 fn push(changes: &mut Vec<Change>, change: Change) -> Result<()> {
-    if matches!(change, Change::Fill(_) | Change::Gradient(_))
+    if (matches!(change, Change::Fill(_) | Change::KeepImage) || change.is_shape_fill())
         && changes
             .iter()
-            .any(|c| matches!(c, Change::Fill(_) | Change::Gradient(_)))
+            .any(|c| matches!(c, Change::Fill(_) | Change::KeepImage) || c.is_shape_fill())
     {
         return Err(Error::new(
             Code::InvalidArgument,
-            "set either fill or gradient",
+            "choose one shape fill, gradient, pattern or image",
         ));
     }
     if let Change::Scalar(id, _) = change
@@ -457,13 +479,33 @@ fn push(changes: &mut Vec<Change>, change: Change) -> Result<()> {
     Ok(())
 }
 
+// LibreOffice reads fillColor and fillBackColor even when a shade
+// array is present. An equal stop list may have to repair those values.
+pub(super) fn stale_shade(node: &super::node::Node<'_>) -> Result<bool> {
+    let (Some(position), Some(shape)) = (node.slide(), node.shape()) else {
+        return Ok(false);
+    };
+    let reader = node.file().reader()?;
+    let Some(slide) = reader.slide_at(position.get())? else {
+        return Ok(false);
+    };
+    Ok(node
+        .file()
+        .0
+        .styles
+        .read(&slide, shape.id(), reader)?
+        .stale_shade)
+}
+
 pub(super) fn read(
     props: &Props<'_>,
     defaults: &litchi_ppt::slide_order::DrawingDefaults,
 ) -> Vec<(&'static str, Value<'static>)> {
     let mut values = Vec::new();
-    if let Some(shade) = litchi_ppt::slide_order::LinearGradient::read(props, defaults) {
-        values.push(("gradient", Value::Text(gradient::format(shade).into())));
+    if let Some(shade) = Change::read_gradient(props, defaults)
+        && let Some(value) = gradient::format(&shade)
+    {
+        values.push(("gradient", Value::Text(value.into())));
     }
     for (key, id, unit) in PROPERTIES {
         let raw = if *id == Id::FillOpacity {

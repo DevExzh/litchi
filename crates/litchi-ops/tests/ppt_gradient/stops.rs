@@ -37,7 +37,10 @@ fn three_stops() -> File {
 }
 
 fn stops(file: &File, percent: &str) -> Vec<u8> {
-    assert_eq!(gradient(file, RECT), None);
+    assert_eq!(
+        gradient(file, RECT).as_deref(),
+        Some("linear;0000FF;00FF00;FF0000;90")
+    );
     let node = file.get(RECT).unwrap();
     assert!(
         node.view()
@@ -73,7 +76,11 @@ fn opacity_is_independent_of_color_stops() {
             .unwrap()
             == original
     );
-    assert!(file.set(RECT, wire_entries(&[SHADE][..])).is_err());
+    let replaced = file.set(RECT, wire_entries(&[SHADE][..])).unwrap();
+    assert_eq!(
+        gradient(&replaced, RECT).as_deref(),
+        Some("linear;F01852;041BD3;45")
+    );
     for fields in [["opacity=50%", "name=Tint"], ["name=Tint", "opacity=50%"]] {
         let change = file
             .edit(|edit| edit.set(RECT, wire_entries(&fields[..])))
@@ -111,7 +118,7 @@ fn warning_mode_skips_only_the_unrepresentable_gradient() {
     let colors = stops(&file, "100%");
     let items = batch::from_bytes(
         br#"[{"command":"set","path":"/slide[1]/shape[3]",
-           "props":{"GrADient":"112233-445566-0","OPACITY":"50%"}}]"#,
+           "props":{"GrADient":"radial:112233-445566","OPACITY":"50%"}}]"#,
         &batch::SourceLimits::default(),
     )
     .unwrap();

@@ -478,6 +478,8 @@ const SLIDE_PROPS: &[PropSpec] = &[
     raw("persistId", ValueType::Int),
     PropSpec::new("hidden", ValueType::Bool),
     PropSpec::new("background", ValueType::Text),
+    PropSpec::new("background.alpha", ValueType::Int),
+    PropSpec::new("background.mode", ValueType::Text),
     PropSpec::new("transition", ValueType::Text),
     PropSpec::new("advanceTime", ValueType::Int),
     PropSpec::new("advanceClick", ValueType::Bool),
@@ -513,6 +515,12 @@ const SHAPE_PROPS: &[PropSpec] = &[
     PropSpec::new("hidden", ValueType::Bool),
     PropSpec::new("fill", ValueType::Text),
     PropSpec::new("gradient", ValueType::Text),
+    PropSpec::new("pattern", ValueType::Text),
+    {
+        let mut image = PropSpec::new("image", ValueType::Text);
+        image.access.get = false;
+        image
+    },
     PropSpec::new("line", ValueType::Text),
     length("lineWidth", LengthSpec::EXTENT),
     PropSpec::new("geometry", ValueType::Text),
@@ -940,6 +948,7 @@ const PARAGRAPH_FORMAT: &[PropSpec] = &[
     PropSpec::new("level", ValueType::Int),
     length("indent", LengthSpec::POSITION),
     length("marginLeft", LengthSpec::POSITION),
+    PropSpec::new("tabs", ValueType::List),
 ];
 
 const fn paragraph_entries() -> [crate::registry::Entry<()>; PARAGRAPH_FORMAT.len()] {
@@ -948,6 +957,7 @@ const fn paragraph_entries() -> [crate::registry::Entry<()>; PARAGRAPH_FORMAT.le
     while i < entries.len() {
         entries[i] = crate::registry::Entry::read(PARAGRAPH_FORMAT[i]);
         entries[i].access = crate::registry::Access::Set(());
+        entries[i].clear = same_name(PARAGRAPH_FORMAT[i].name, "tabs");
         if same_name(PARAGRAPH_FORMAT[i].name, "level") {
             entries[i].constraint = crate::registry::Constraint::Int { min: 0, max: 4 };
         } else if same_name(PARAGRAPH_FORMAT[i].name, "marginLeft")
@@ -983,6 +993,7 @@ const PARAGRAPH_PROPS: &[PropSpec] = &[
     ),
     length("indent", LengthSpec::POSITION),
     length("marginLeft", LengthSpec::POSITION),
+    PARAGRAPH_FORMAT[9],
     PropSpec::new("level", ValueType::Int),
     RUN_PROPS[0],
     RUN_PROPS[1],
@@ -1086,16 +1097,20 @@ static MODEL3D_GAP: GapSpec = element_gap(
     "wontfix: PPTX-only",
     "3D models are PowerPoint 2019 OOXML objects; the legacy binary format has no 3D-model record",
 );
+const fn master_property(name: &'static str, ty: ValueType) -> PropSpec {
+    let mut entry = PropSpec::new(name, ty);
+    entry.access.set = true;
+    entry.admission.clear = same_name(name, "background");
+    entry
+}
 static MASTER_PROPS: &[PropSpec] = &[
-    {
-        let mut bg = PropSpec::new("background", ValueType::Text);
-        bg.access.set = true;
-        bg
-    },
+    master_property("background", ValueType::Text),
+    master_property("background.alpha", ValueType::Int),
+    master_property("background.mode", ValueType::Text),
     PropSpec::new("masterId", ValueType::Int),
     PropSpec::new("masterType", ValueType::Text),
     PropSpec::new("parentMasterId", ValueType::Int),
-    PropSpec::new("name", ValueType::Text),
+    master_property("name", ValueType::Text),
     PropSpec::new("persistId", ValueType::Int),
     PropSpec::new("titleSizePt", ValueType::Int),
     PropSpec::new("bodySizePt", ValueType::Int),
@@ -1603,6 +1618,8 @@ const fn drawing_key(name: &str) -> bool {
         "alt",
         "fill",
         "gradient",
+        "pattern",
+        "image",
         "line",
         "lineWidth",
         "geometry",
@@ -1929,7 +1946,11 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
             entries[index].access = WriteAccess::Set(SlideSetter::Hidden);
         } else if same_name(SLIDE_PROPS[index].name, "title") {
             entries[index].access = WriteAccess::Set(SlideSetter::Title);
-        } else if same_name(SLIDE_PROPS[index].name, "background") {
+        } else if same_name(SLIDE_PROPS[index].name, "background")
+            || same_name(SLIDE_PROPS[index].name, "background.alpha")
+            || same_name(SLIDE_PROPS[index].name, "background.mode")
+        {
+            entries[index].clear = same_name(SLIDE_PROPS[index].name, "background");
             entries[index].access = WriteAccess::Set(SlideSetter::Background);
         } else if same_name(SLIDE_PROPS[index].name, "layout") {
             entries[index].access = WriteAccess::SetAndAdd(SlideSetter::Layout);

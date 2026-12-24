@@ -509,6 +509,16 @@ impl From<litchi_drawingml::math::Error> for Error {
 impl From<litchi_spreadsheet_drawing::Error> for Error {
     fn from(error: litchi_spreadsheet_drawing::Error) -> Self {
         match error {
+            litchi_spreadsheet_drawing::Error::ProtectedPaint(key, reason) => Self::refused(
+                litchi_core::edit::RefusalKind::UnsupportedProperty,
+                key,
+                reason,
+            ),
+            litchi_spreadsheet_drawing::Error::UnsupportedEffect => Self::refused(
+                litchi_core::edit::RefusalKind::UnsupportedProperty,
+                "effects",
+                "drawing effects require a single effect list without an effect graph",
+            ),
             litchi_spreadsheet_drawing::Error::Drawing(error) => Self::Drawing(error),
             litchi_spreadsheet_drawing::Error::Mce(error) => Self::MarkupCompatibility(error),
             litchi_spreadsheet_drawing::Error::Limit {
