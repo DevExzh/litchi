@@ -46,7 +46,7 @@ pub(in crate::format::rtf::write) fn path(target: Target) -> Path<'static> {
 
 pub(in crate::format::rtf::write) fn columns(props: &Props<'_>, default: usize) -> Result<usize> {
     let mut cols = None;
-    for (key, value) in props.iter() {
+    for (key, value) in props.as_slice().iter().rev() {
         let err = |e: Error| {
             e.with_property_wire(key.as_str().to_owned())
                 .with_format(FileFormat::Rtf)
@@ -54,8 +54,11 @@ pub(in crate::format::rtf::write) fn columns(props: &Props<'_>, default: usize) 
         if !key.eq_ignore_ascii_case("cols") {
             return Err(err(unsupported()));
         }
+        if cols.is_some() {
+            continue;
+        }
         let n = marks::integer(spec::ROW_PROPS, "cols", value).map_err(err)?;
-        if cols.is_some() || !(1..=MAX_TABLE_CELLS_PER_ROW as i64).contains(&n) {
+        if !(1..=MAX_TABLE_CELLS_PER_ROW as i64).contains(&n) {
             return Err(err(invalid()));
         }
         cols = Some(n as usize);
@@ -83,7 +86,7 @@ fn table(
     let mut widths = Vec::new();
     let mut borders = [None; 6];
     let mut seen = 0u32;
-    for (key, value) in props.iter() {
+    for (key, value) in props.as_slice().iter().rev() {
         let mut parse = || {
             let (index, entry) = spec::TABLE_PROPS
                 .iter()
@@ -91,7 +94,7 @@ fn table(
                 .find(|(_, p)| p.access.add && key.eq_ignore_ascii_case(p.name))
                 .ok_or_else(unsupported)?;
             if seen & (1 << index) != 0 {
-                return Err(invalid());
+                return Ok(());
             }
             seen |= 1 << index;
             let text = || value.as_text().ok_or_else(invalid);
@@ -170,12 +173,27 @@ fn table(
     }
     let conflict = |key: &'static str| {
         let name = props
+            .as_slice()
             .iter()
+            .rev()
             .find(|(k, _)| k.eq_ignore_ascii_case(key))
             .map_or(key, |(k, _)| k.as_str());
-        invalid().with_property_wire(name.to_owned())
+        Error::new(
+            Code::UnsupportedProperty,
+            "RTF table dimensions, widths and data disagree",
+        )
+        .with_property_wire(name.to_owned())
     };
     let n = data.iter().map(Vec::len).max();
+    if rows.is_some_and(|r| r < data.len()) {
+        return Err(conflict("rows"));
+    }
+    if cols.is_some_and(|c| n.is_some_and(|n| n > c)) {
+        return Err(conflict("cols"));
+    }
+    if !widths.is_empty() && n.is_some_and(|n| n > widths.len()) {
+        return Err(conflict("colWidths"));
+    }
     let cols = cols
         .or_else(|| (!widths.is_empty()).then_some(widths.len()))
         .or(n)
@@ -186,9 +204,6 @@ fn table(
     let rows = rows
         .or_else(|| (!data.is_empty()).then_some(data.len()))
         .ok_or_else(|| missing("rows"))?;
-    if rows < data.len() || n.is_some_and(|v| v > cols) {
-        return Err(conflict("data"));
-    }
     if widths.is_empty() {
         widths.resize(cols, 8640 / cols as u16);
     }
@@ -206,7 +221,7 @@ fn cell<'a>(props: &'a Props<'_>, right: i32) -> Result<(&'a str, u16)> {
     let space = 31680i32.saturating_sub(right).clamp(0, 31680) as u16;
     let mut width = None;
     let mut text = None;
-    for (key, value) in props.iter() {
+    for (key, value) in props.as_slice().iter().rev() {
         let err = |e: Error| e.with_property_wire(key.as_str().to_owned());
         if key.eq_ignore_ascii_case("text") && text.is_none() {
             text = Some(
@@ -233,9 +248,7 @@ fn cell<'a>(props: &'a Props<'_>, right: i32) -> Result<(&'a str, u16)> {
                 return Err(err(unsupported()));
             }
             width = Some(n);
-        } else if key.eq_ignore_ascii_case("text") || key.eq_ignore_ascii_case("width") {
-            return Err(err(invalid()));
-        } else {
+        } else if !key.eq_ignore_ascii_case("text") && !key.eq_ignore_ascii_case("width") {
             return Err(err(unsupported()));
         }
     }

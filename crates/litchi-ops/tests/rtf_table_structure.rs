@@ -133,13 +133,12 @@ fn word_rows_and_neighbouring_paragraphs() {
 }
 
 #[test]
-fn refuse_ambiguous_or_conflicting_inputs() {
+fn refuse_ambiguous_or_invalid_inputs() {
     let file = create(FileFormat::Rtf).unwrap();
     for props in [
-        [("rows", "1"), ("data", "a;b")],
-        [("cols", "1"), ("data", "a,b")],
-        [("colWidths", "10,20"), ("cols", "3")],
-        [("cols", "2"), ("COLS", "1")],
+        [("rows", "0"), ("data", "a;b")],
+        [("cols", "-1"), ("data", "a,b")],
+        [("colWidths", "10,bad"), ("cols", "3")],
         [("data", "a,b"), ("border.top", "unknown")],
     ] {
         for order in [props, [props[1], props[0]]] {
@@ -308,4 +307,83 @@ fn warning_retries_create_one_cell_with_the_supported_keys() {
             assert_eq!(cells(result.file()), ["A", r"\{水}", "added", "🍊", "D"]);
         }
     }
+}
+
+#[test]
+fn conflicting_dimensions_warn_using_the_supplied_spelling() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let blank = create(FileFormat::Rtf).unwrap();
+    for (key, v, data) in [
+        ("rOWs", "1", "a;b"),
+        ("COLS", "1", "a,b"),
+        ("ColWidths", "100,200", "a,b,c"),
+    ] {
+        for reverse in [false, true] {
+            let mut item = BatchItem::new("add");
+            item.kind = Some("table".into());
+            item.parent = Some("/body".into());
+            let mut props = vec![("data", data), (key, v)];
+            if key == "ColWidths" {
+                props.push(("cols", "3"));
+            }
+            if reverse {
+                props.reverse();
+            }
+            item.props = Some(Props::from_wire(props));
+            let e = blank.apply(&item).unwrap_err();
+            assert_eq!(e.code(), Code::UnsupportedProperty);
+            assert_eq!(e.property_wire(), Some(key));
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let result = blank
+                    .batch_with(
+                        [&item],
+                        &Options::new().mode(mode).unsupported(Unsupported::Warn),
+                    )
+                    .unwrap();
+                assert_eq!(
+                    cells(result.file()),
+                    data.split([',', ';']).collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn last_assignment_wins_and_cells_accept_paragraphs() {
+    let source = create(FileFormat::Rtf)
+        .unwrap()
+        .add(
+            "/body",
+            NewNode::wire("table")
+                .with_props(Props::from_wire([
+                    ("data", "bad"),
+                    ("DATA", "ok"),
+                    ("COLS", "1"),
+                    ("cols", "2"),
+                ]))
+                .unwrap(),
+        )
+        .unwrap()
+        .file;
+    let source = source
+        .add(
+            TABLE,
+            NewNode::wire("row")
+                .with_props(Props::from_wire([("cols", "2"), ("Cols", "1")]))
+                .unwrap(),
+        )
+        .unwrap()
+        .file;
+    let mut item = BatchItem::new("add");
+    item.kind = Some("tc".into());
+    item.parent = Some(ROW.into());
+    item.props = Some(Props::from_wire([
+        ("text", "before"),
+        ("TEXT", "one\r\ntwo"),
+        ("width", "auto"),
+        ("Width", "72pt"),
+    ]));
+    let added = source.apply(item).unwrap();
+    assert_eq!(cells(added.file()), ["ok", "", "one\ntwo", ""]);
 }

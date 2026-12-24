@@ -81,8 +81,8 @@ impl Appends {
         replay: bool,
     ) -> Result<Option<Self>> {
         let rows = row(parent, node).filter(|&t| t < base.0.package.tables().len());
-        // On a newly created document, plain paragraphs joined with a
-        // newline have the same wire form as successive end insertions.
+        // Joining plain paragraphs preserves their text and breaks. The
+        // native writer can spell Unicode escapes differently in a batch.
         let text = plain(parent, node).is_some()
             && base.0.package.is_empty()
             && base.validation_report().counts().source_bytes() < 256
