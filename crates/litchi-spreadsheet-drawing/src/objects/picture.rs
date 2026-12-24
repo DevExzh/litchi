@@ -471,7 +471,7 @@ fn locate<'a>(
     let mut link_type = rt::HYPERLINK;
     loop {
         let pos = reader.buffer_position();
-        let (ns, event) = reader.read_resolved_event().map_err(|_| ambiguous())?;
+        let event = reader.read_event().map_err(|_| ambiguous())?;
         let start = origin.offset(pos).ok_or_else(ambiguous)?;
         let empty = matches!(event, Event::Empty(_));
         let tag = match event {
@@ -489,7 +489,10 @@ fn locate<'a>(
             Event::Eof => break,
             _ => continue,
         };
-        let uri = match ns {
+        if inspect && stack.len() < 4 && tag.attributes_raw().contains(&b'&') {
+            source::resolve_paint_bindings(reader.resolver_mut(), &tag).map_err(|_| ambiguous())?;
+        }
+        let uri = match reader.resolver().resolve_element(tag.name()).0 {
             ResolveResult::Bound(ns) => ns.into_inner(),
             _ => b"".as_slice(),
         };

@@ -6,13 +6,14 @@ use crate::objects::{Color, Element, Limits, Result, resolve, scan};
 use litchi_core::xml::ReaderOrigin;
 use litchi_drawingml::chart::edit::formatting::StopColor;
 use litchi_opc::{
-    PackURI, PartData, Relationships, xml_attributes::BytesStartExt as _,
-    xml_namespace::decoded_uri,
+    PackURI, PartData, Relationships,
+    xml_attributes::BytesStartExt as _,
+    xml_namespace::{decoded_uri, push_bindings},
 };
 use quick_xml::{
     NsReader,
     events::{BytesStart, Event},
-    name::{DEFAULT_MAX_DECLARATIONS_PER_ELEMENT, Namespace, QName, ResolveResult},
+    name::{DEFAULT_MAX_DECLARATIONS_PER_ELEMENT, Namespace, ResolveResult},
 };
 use std::{
     collections::HashMap,
@@ -55,52 +56,69 @@ impl DrawingSource {
     }
 }
 
-// Only the qualified name and namespace declarations affect how a paint
-// is resolved. In particular, links to different cells share this context.
-#[derive(Default, Eq, Hash, PartialEq)]
-struct Tag {
-    name: Vec<u8>,
-    bindings: Vec<(Box<[u8]>, String)>,
-}
-
-impl Tag {
-    fn read(&mut self, tag: &BytesStart<'_>) -> Option<()> {
-        self.name.clear();
-        self.name.extend_from_slice(tag.name().as_ref());
-        self.bindings.clear();
-        if tag.attributes_raw().is_empty() {
-            return Some(());
-        }
+// XML names and namespace values cannot contain NUL. Separate fields and
+// levels explicitly so an inner redeclaration never aliases an outer one.
+fn scope_key(key: &mut String, tags: &[BytesStart<'_>]) -> Option<()> {
+    key.clear();
+    let mut declarations = Vec::new();
+    for tag in tags {
+        key.push_str(std::str::from_utf8(tag.name().as_ref()).ok()?);
+        key.push('\0');
         for attr in tag.unchecked_attributes() {
             let Ok(attr) = attr else { break };
             if attr.key.as_namespace_binding().is_none() {
                 continue;
             }
-            if self.bindings.len() == DEFAULT_MAX_DECLARATIONS_PER_ELEMENT {
+            if declarations.len() == DEFAULT_MAX_DECLARATIONS_PER_ELEMENT {
                 return None;
             }
             let name = attr.key.as_ref();
-            let uri = decoded_uri(&attr.value, tag.decoder()).ok()?;
-            // Attribute order is immaterial. Preserve the order of any
-            // duplicate declaration so the resolver still sees the last one.
-            let at = self
-                .bindings
-                .partition_point(|(key, _)| key.as_ref() <= name);
-            self.bindings.insert(at, (name.into(), uri.into_owned()));
+            let at =
+                declarations.partition_point(|a: &quick_xml::events::attributes::Attribute<'_>| {
+                    a.key.as_ref() <= name
+                });
+            declarations.insert(at, attr);
         }
-        Some(())
+        for attr in declarations.drain(..) {
+            key.push_str(std::str::from_utf8(attr.key.as_ref()).ok()?);
+            key.push('\0');
+            key.push_str(&decoded_uri(&attr.value, tag.decoder()).ok()?);
+            key.push('\0');
+        }
+        key.push('\0');
     }
+    Some(())
+}
+
+// The edit lookup also needs the resolved names that the inventory uses.
+// Quick-xml keeps lexical bindings. Override only escaped drawing bindings
+// at this level, leaving relationship and extension namespaces untouched.
+pub(super) fn resolve_paint_bindings(
+    resolver: &mut quick_xml::name::NamespaceResolver,
+    tag: &BytesStart<'_>,
+) -> quick_xml::Result<()> {
+    for attr in tag.unchecked_attributes() {
+        let Ok(attr) = attr else { break };
+        if let Some(prefix) = attr.key.as_namespace_binding()
+            && attr.value.contains(&b'&')
+            && let Ok(uri) = decoded_uri(&attr.value, tag.decoder())
+            && matches!(uri.as_ref(), DML | STRICT_DML | XDR | STRICT_XDR)
+        {
+            resolver.add(prefix, Namespace(uri.as_bytes()))?;
+        }
+    }
+    Ok(())
 }
 
 struct Root {
     source: DrawingSource,
-    tag: Tag,
+    name: String,
 }
 
 struct Scope {
     root: Arc<Root>,
-    parents: Arc<[Tag; 3]>,
-    reader: OnceLock<Option<Reader>>,
+    parents: String,
+    reader: Option<Reader>,
 }
 
 struct Reader {
@@ -108,25 +126,14 @@ struct Reader {
     dml: &'static str,
 }
 
-impl Scope {
-    fn prepare(&self) -> Option<Reader> {
+impl Reader {
+    fn prepare(stack: &[BytesStart<'_>]) -> Option<Self> {
         let mut reader = NsReader::from_reader(&[][..]);
         let (mut xdr, mut dml) = (XDR, DML);
-        for (i, tag) in std::iter::once(&self.root.tag)
-            .chain(self.parents.iter())
-            .enumerate()
-        {
+        for (i, tag) in stack.iter().enumerate() {
             let resolver = reader.resolver_mut();
-            resolver.set_level(i as u16 + 1);
-            for (key, uri) in &tag.bindings {
-                resolver
-                    .add(
-                        QName(key).as_namespace_binding()?,
-                        Namespace(uri.as_bytes()),
-                    )
-                    .ok()?;
-            }
-            let ResolveResult::Bound(ns) = resolver.resolve_element(QName(&tag.name)).0 else {
+            push_bindings(resolver, tag, tag.decoder()).ok()?;
+            let ResolveResult::Bound(ns) = resolver.resolve_element(tag.name()).0 else {
                 return None;
             };
             if i == 0 && ns.as_ref() == STRICT_XDR.as_bytes() {
@@ -148,9 +155,9 @@ impl Scope {
 pub(in crate::objects) struct Cache {
     start: Option<usize>,
     gradient: bool,
-    root: Option<Option<Arc<Root>>>,
-    parents: [Tag; 3],
-    scopes: HashMap<Arc<[Tag; 3]>, Recent>,
+    key: String,
+    scopes: HashMap<String, usize>,
+    recent: Vec<Recent>,
 }
 
 struct Recent {
@@ -173,7 +180,7 @@ impl fmt::Debug for Paint {
 
 impl PartialEq for Paint {
     fn eq(&self, other: &Self) -> bool {
-        self.scope.root.tag == other.scope.root.tag
+        self.scope.root.name == other.scope.root.name
             && self.scope.parents == other.scope.parents
             && self.fragment() == other.fragment()
     }
@@ -197,39 +204,37 @@ impl Cache {
         let origin = ReaderOrigin::of(xml);
         let span = origin.offset(start as u64)?..origin.offset(end as u64)?;
         let fragment = xml.get(span.clone())?;
-        for (parent, tag) in self.parents.iter_mut().zip(&stack[1..]) {
-            parent.read(tag)?;
-        }
-        let recent = match self.scopes.get_mut(&self.parents) {
-            Some(recent) => recent,
+        scope_key(&mut self.key, &stack[1..])?;
+        let index = match self.scopes.get(&self.key) {
+            Some(&index) => index,
             None => {
-                // Resolve the root once, even for a malformed declaration.
-                let root = self
-                    .root
-                    .get_or_insert_with(|| {
-                        let mut tag = Tag::default();
-                        tag.read(&stack[0])?;
-                        Some(Arc::new(Root {
-                            // Only the borrowed-slice API lacks an owning handle.
-                            source: source
-                                .cloned()
-                                .unwrap_or_else(|| DrawingSource::Eager(Arc::new(xml.to_vec()))),
-                            tag,
-                        }))
+                let root = if let Some(first) = self.recent.first() {
+                    Arc::clone(&first.scope.root)
+                } else {
+                    let mut name = String::new();
+                    scope_key(&mut name, &stack[..1])?;
+                    Arc::new(Root {
+                        // Only the borrowed-slice API lacks an owning handle.
+                        source: source
+                            .cloned()
+                            .unwrap_or_else(|| DrawingSource::Eager(Arc::new(xml.to_vec()))),
+                        name,
                     })
-                    .as_ref()?;
-                let parents = Arc::new(std::mem::take(&mut self.parents));
-                let scope = Arc::new(Scope {
-                    root: Arc::clone(root),
-                    parents: Arc::clone(&parents),
-                    reader: OnceLock::new(),
-                });
-                self.scopes.entry(parents).or_insert(Recent {
-                    scope,
+                };
+                let index = self.recent.len();
+                self.scopes.insert(self.key.clone(), index);
+                self.recent.push(Recent {
+                    scope: Arc::new(Scope {
+                        root,
+                        parents: self.key.clone(),
+                        reader: Reader::prepare(stack),
+                    }),
                     paints: [None, None],
-                })
+                });
+                index
             },
         };
+        let recent = &mut self.recent[index];
         // Bound the fragment comparisons even for a sheet of unique paints.
         for paint in recent.paints.iter().flatten() {
             if paint.fragment() == fragment {
@@ -258,11 +263,7 @@ impl Paint {
     }
 
     fn read(&self, color: StopColor) -> Option<Effects> {
-        let reader = self
-            .scope
-            .reader
-            .get_or_init(|| self.scope.prepare())
-            .as_ref()?;
+        let reader = self.scope.reader.as_ref()?;
         let dml = reader.dml;
         let mut r = reader.template.clone();
         *r.get_mut() = self.fragment();
@@ -366,5 +367,32 @@ mod tests {
         assert_eq!(visible.effects(color).soft_edge, Some(Some(12700)));
         assert_eq!(hidden.effects(color).soft_edge, None);
         assert_eq!(inherited.effects(color).soft_edge, Some(Some(12700)));
+    }
+
+    #[test]
+    fn setting_an_effect_with_an_escaped_parent_binding_is_byte_identical() {
+        use super::super::{PictureFormat, format_shape};
+        let xml = concat!(
+            "<x:wsDr xmlns:x='http://schemas.openxmlformats.org/drawingml/2006/spreadsheet&#68;rawing'>",
+            "<x:oneCellAnchor><x:sp><x:nvSpPr><x:cNvPr id='1'/></x:nvSpPr>",
+            "<x:spPr xmlns:d='http://schemas.openxmlformats.org/drawingml/2006/mai&#110;'>",
+            "<d:effectLst><d:softEdge rad='12700'/></d:effectLst>",
+            "</x:spPr></x:sp></x:oneCellAnchor></x:wsDr>",
+        );
+        let mut effects = Effects::default();
+        effects.soft_edge = Some(Some(12700));
+        let change = PictureFormat {
+            effects: Some(Box::new(effects)),
+            ..Default::default()
+        };
+        let result = format_shape(
+            xml.as_bytes(),
+            &Relationships::new("/xl/drawings".into()),
+            0,
+            &change,
+            &Limits::DEFAULT,
+        )
+        .unwrap();
+        assert!(result.is_none());
     }
 }
