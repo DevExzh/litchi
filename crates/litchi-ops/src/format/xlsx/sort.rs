@@ -40,7 +40,9 @@ fn parse(text: &str) -> Result<Vec<(ColumnIndex, bool)>> {
     let mut keys = Vec::new();
     if !text.trim().eq_ignore_ascii_case("none") {
         for field in text.split(',') {
-            let mut words = field.split([' ', '\t', ':']).filter(|s| !s.is_empty());
+            let mut words = field
+                .split(|c: char| c == ':' || c.is_ascii_whitespace())
+                .filter(|s| !s.is_empty());
             let col = words.next().ok_or_else(invalid)?;
             if col.starts_with('$') || col.eq_ignore_ascii_case("asc") {
                 return Err(invalid());
@@ -64,30 +66,30 @@ fn parse(text: &str) -> Result<Vec<(ColumnIndex, bool)>> {
 pub(super) fn set(
     file: &Xlsx,
     target: TargetArg<'_>,
-    props: &Props<'_>,
+    props: Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     let mut rest = Props::new();
     let mut keys = None;
     let mut header = None;
-    let mut names = [None; 2];
-    for (key, value) in props.iter() {
+    let mut names = [None, None];
+    for (key, value) in props {
         let Some((i, entry)) = TABLE.lookup(key.as_str()) else {
-            rest.push(key.clone(), value.clone());
+            rest.push(key, value);
             continue;
         };
         let named = |e: Error| {
             e.with_property_wire(key.as_str().to_owned())
                 .with_format(FileFormat::Xlsx)
         };
-        if names[i].replace(key.as_str()).is_some() {
+        if names[i].replace(key.as_str().to_owned()).is_some() {
             return Err(named(Error::new(
                 Code::InvalidValue,
                 "duplicate sort property",
             )));
         }
         entry
-            .prepare(Operation::Set, value, |_, v| {
+            .prepare(Operation::Set, &value, |_, v| {
                 match v {
                     Some(Scalar::Text(text)) => keys = Some(parse(text)?),
                     Some(Scalar::Bool(b)) => header = Some(b),
@@ -99,7 +101,12 @@ pub(super) fn set(
     }
     let unsupported = |message| {
         Error::new(Code::UnsupportedProperty, message)
-            .with_property_wire(names[0].or(names[1]).unwrap_or("sort").to_owned())
+            .with_property_wire(
+                names[0]
+                    .as_deref()
+                    .or(names[1].as_deref())
+                    .unwrap_or("sort"),
+            )
             .with_format(FileFormat::Xlsx)
     };
     let keys = keys.ok_or_else(|| unsupported("sortHeader requires sort"))?;
@@ -137,7 +144,7 @@ pub(super) fn set(
         .map_err(|e| {
             Error::from(e)
                 .with_format(FileFormat::Xlsx)
-                .with_property_wire(names[0].unwrap_or("sort").to_owned())
+                .with_property_wire(names[0].as_deref().unwrap_or("sort"))
         })?;
     proof = proof.saturating_add(native.patch().retained_bytes());
     let after = native.into_package();

@@ -308,7 +308,7 @@ fn sqref(validation: &xlsx::data_validation::Validation) -> String {
 // Listing
 
 pub(crate) struct SheetSettings {
-    pub(crate) sort: Option<Result<(xlsx::Rect, String)>>,
+    sort: Option<Result<(xlsx::Rect, String)>>,
     common: super::spec::print::Settings,
     paper: Option<u32>,
     fit: Option<(u16, u16)>,
@@ -331,6 +331,15 @@ fn break_ids(collection: Option<&xlsx::page_breaks::Collection>) -> Option<Value
 }
 
 impl SheetSettings {
+    pub(crate) fn take_sort(&mut self) -> Option<Result<(xlsx::Rect, String)>> {
+        self.sort.take().map(|value| {
+            if self.protection.protected {
+                Err(Error::new(Code::UnsupportedProperty, "protected sort"))
+            } else {
+                value
+            }
+        })
+    }
     pub(crate) fn active_fit(&self) -> Option<(u16, u16)> {
         self.fit_enabled.then_some(self.fit.unwrap_or((1, 1)))
     }

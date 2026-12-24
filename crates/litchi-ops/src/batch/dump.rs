@@ -1864,7 +1864,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     #[cfg(feature = "xlsx")]
     let mut bars = data_bars::Bars::default();
     #[cfg(feature = "xlsx")]
-    let mut sorts = sorts::Sorts::default();
+    let mut sorted = false;
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
     let mut sheets = 0_usize;
@@ -1892,10 +1892,24 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             &["hidden"]
         };
         #[cfg(feature = "xlsx")]
-        let props = if format == FileFormat::Xlsx {
-            sorts.collect(out, &child, sheets, exclude)?
+        let (props, sort) = if format == FileFormat::Xlsx {
+            let mut view = child.view().format()?;
+            let sort = view.take_xlsx_sort();
+            (
+                out.props_from(
+                    &child,
+                    ElementKind::Sheet,
+                    Command::Add,
+                    exclude,
+                    Some(view),
+                )?,
+                sort,
+            )
         } else {
-            out.props(&child, ElementKind::Sheet, Command::Add, exclude)?
+            (
+                out.props(&child, ElementKind::Sheet, Command::Add, exclude)?,
+                None,
+            )
         };
         #[cfg(not(feature = "xlsx"))]
         let props = out.props(&child, ElementKind::Sheet, Command::Add, exclude)?;
@@ -1904,6 +1918,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             out.set("/sheet[1]", props);
         } else {
             out.add("/", ElementKind::Sheet, props);
+        }
+        #[cfg(feature = "xlsx")]
+        if let Some(sort) = sort {
+            sorted |= sorts::emit(out, sheets, sort);
         }
         if !separate && sheet_hidden(&child)? {
             hidden.push((sheets, Props::new().with(crate::Key::wire("hidden"), true)));
@@ -2062,7 +2080,9 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         out.set("/", settings);
         bars.emit(out);
-        sorts.emit(out);
+        if sorted {
+            sorts::check_limit(out);
+        }
     }
     Ok(())
 }

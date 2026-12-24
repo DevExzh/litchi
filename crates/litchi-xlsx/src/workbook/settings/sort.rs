@@ -60,6 +60,18 @@ impl Package {
         options: EditOptions,
     ) -> Result<crate::opc::Commit> {
         let mut staged = Staged::new_with_options(self, "sort", options)?;
+        self.apply_sort(&mut staged, position, range, keys, header)?;
+        Ok(crate::opc::Commit::new(staged.commit()?))
+    }
+
+    fn apply_sort(
+        &self,
+        staged: &mut Staged,
+        position: usize,
+        range: Option<Rect>,
+        keys: &[Key],
+        header: Option<bool>,
+    ) -> Result<()> {
         let uri = staged.worksheet(position)?;
         let book = self.workbook_ref();
         let sheet = book
@@ -83,7 +95,7 @@ impl Package {
                     state::write(xml, Rect::from_a1(&state.ref_range)?, keys, false, false)?;
                 staged.replace_blob(&uri, after)?;
             }
-            return Ok(crate::opc::Commit::new(staged.commit()?));
+            return Ok(());
         }
         let filter = if memchr::memmem::find(xml, b"autoFilter").is_some() {
             sheet
@@ -135,14 +147,14 @@ impl Package {
             })
         };
         if previous.as_ref().is_some_and(equals) {
-            return Ok(crate::opc::Commit::new(staged.commit()?));
+            return Ok(());
         }
         let mut table = None;
-        for part in sheet.tables()? {
+        for part in &sheet.tables()? {
             let t = part.table();
             if overlaps(t.range()?, area) {
                 if t.sort_state.as_ref().is_some_and(equals) {
-                    return Ok(crate::opc::Commit::new(staged.commit()?));
+                    return Ok(());
                 }
                 if t.data_range()? != Some(area) || table.is_some() {
                     return Err(refused("select exactly the table's data rows"));
@@ -156,9 +168,9 @@ impl Package {
                 !Rect::from_a1(&s.ref_range).is_ok_and(|r| state::matches(requested, r))
             })
         {
-            return Ok(crate::opc::Commit::new(staged.commit()?));
+            return Ok(());
         }
-        for pivot in sheet.pivot_reports()? {
+        for pivot in &sheet.pivot_reports()? {
             if overlaps(Rect::from_a1(&pivot.table.location_ref)?, area) {
                 return Err(refused("cannot sort a pivot table result"));
             }
@@ -171,7 +183,7 @@ impl Package {
             {
                 bytes = order.references(&bytes)?;
             }
-            order.notes(&mut staged, &uri)?;
+            order.notes(staged, &uri)?;
             let main = guard::owner(self.opc())?;
             staged.replace_blob(main.partname(), raw::recalc::invalidate(main.blob())?)?;
             if main
@@ -194,6 +206,6 @@ impl Package {
             bytes = state::write(&bytes, area, keys, false, filtered)?;
         }
         staged.replace_blob(&uri, bytes)?;
-        Ok(crate::opc::Commit::new(staged.commit()?))
+        Ok(())
     }
 }
