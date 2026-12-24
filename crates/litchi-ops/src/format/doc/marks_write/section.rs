@@ -137,7 +137,7 @@ pub(super) fn number_format(name: &str, key: &str) -> Result<NumberFormat> {
 }
 
 pub(super) struct Layout<'a> {
-    source: &'a Section,
+    source: Borders,
     lines: Option<&'a Lines>,
     borders: Borders,
     seen: u64,
@@ -146,11 +146,11 @@ pub(super) struct Layout<'a> {
 }
 
 impl<'a> Layout<'a> {
-    pub(super) fn new(source: &'a Section, lines: Option<&'a Lines>) -> Self {
+    pub(super) fn new(source: Borders, lines: Option<&'a Lines>) -> Self {
         Self {
             source,
             lines,
-            borders: source.page_borders,
+            borders: source,
             seen: 0,
             edges: [None; 4],
             all: None,
@@ -170,6 +170,11 @@ impl<'a> Layout<'a> {
         else {
             return Ok(false);
         };
+        // The original page-setup setter accepts repeated assignments.
+        // Its SEPX encoder selects the last value of each property.
+        if matches!(i, 0..=16 | 20..=22) {
+            return Ok(false);
+        }
         if self.seen & (1 << i) != 0 {
             return Err(refused(name, "repeated DOC section setting"));
         }
@@ -359,7 +364,7 @@ impl<'a> Layout<'a> {
             }
             values.push(V::PageBorder(side as u8, line));
         }
-        if b != self.source.page_borders {
+        if b != self.source {
             values.push(V::BorderPlacement(b.apply_to, b.depth, b.offset_from));
         }
         Ok(())

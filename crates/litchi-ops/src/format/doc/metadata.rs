@@ -4,10 +4,13 @@ use litchi_core::{FileFormat, Metadata};
 use std::mem::size_of;
 
 use super::{Doc, StepPatch, WriteCommit};
+use litchi_ole_common::property_set::SummaryProperties;
+mod group;
 use crate::Props;
 use crate::error::{Code, Error, Result};
 use crate::format::ole_metadata;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
+pub(crate) use group::Settings;
 
 /// Author creation-time metadata on the leaf builder.
 pub(super) fn author(builder: &mut litchi_doc::Builder, metadata: &Metadata) -> Result<()> {
@@ -23,27 +26,15 @@ pub(super) fn author(builder: &mut litchi_doc::Builder, metadata: &Metadata) -> 
 
 pub(super) enum Change<'a> {
     Properties(&'a Props<'a>),
+    Staged(Box<SummaryProperties>),
     RemovePrint,
 }
 
 impl Doc {
-    pub(super) fn edit_metadata(
+    fn metadata_edit(
         &self,
-        change: Change<'_>,
         limits: &SemanticLimits,
-    ) -> Result<WriteCommit> {
-        let operations = match change {
-            Change::Properties(props) => props.len(),
-            Change::RemovePrint => 1,
-        };
-        if operations > limits.max_operations() {
-            return Err(TransactionError::Limit {
-                kind: LimitKind::Operations,
-                observed: operations,
-                maximum: limits.max_operations(),
-            }
-            .into());
-        }
+    ) -> Result<litchi_doc::package::metadata::Edit> {
         self.preflight_snapshot_bytes(
             limits.max_snapshot_bytes(),
             size_of::<litchi_doc::package::metadata::Edit>(),
@@ -56,11 +47,40 @@ impl Doc {
             .with_format(FileFormat::Doc)
             .with_suggestion("reopen the document without `OpenOptions::retain_source(false)`"));
         };
-        let mut edit = package.edit_metadata()?;
+        // Metadata can be the first edit in a dump. Preserve the same
+        // replacement limits as a primary edit on this package.
+        Ok(package.edit_metadata_with_options(super::edit_options(
+            super::body_transaction_limits_with_source(
+                *limits,
+                package.source_len() as usize,
+                limits.max_snapshot_bytes(),
+            ),
+        ))?)
+    }
+
+    pub(super) fn edit_metadata(
+        &self,
+        change: Change<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<WriteCommit> {
+        let operations = match change {
+            Change::Properties(props) => props.len(),
+            Change::RemovePrint | Change::Staged(_) => 1,
+        };
+        if operations > limits.max_operations() {
+            return Err(TransactionError::Limit {
+                kind: LimitKind::Operations,
+                observed: operations,
+                maximum: limits.max_operations(),
+            }
+            .into());
+        }
+        let mut edit = self.metadata_edit(limits)?;
         match change {
             Change::Properties(props) => {
                 ole_metadata::apply(edit.properties_mut()?, props, FileFormat::Doc)?;
             },
+            Change::Staged(properties) => *edit.properties_mut()? = *properties,
             Change::RemovePrint => edit.remove_print_metadata()?,
         }
         let commit = edit.commit()?;
@@ -193,9 +213,94 @@ impl Doc {
         {
             return Ok(None);
         }
+        let root = Root::parse(props)?;
+        let Some(key) = root.layout_key else {
+            return self.root_metadata(props, &root.mapped, limits).map(Some);
+        };
+        let mut group = Settings::new(self, *limits);
+        group.stage_document(&root, props)?;
+        let layout = group.commit().map_err(|e| state_error(e, key))?;
+        let mapped = root.mapped;
+        if mapped.is_empty() {
+            return Ok(Some(layout));
+        }
+
+        // No intermediate version escapes the operation. Bound the two
+        // staged patches together, then retain just the original and final
+        // images. A signed no-op can have a primary patch for both steps.
+        let remaining = limits
+            .max_snapshot_bytes()
+            .saturating_sub(layout.snapshot_bytes);
+        let result =
+            layout
+                .after
+                .root_metadata(props, &mapped, &limits.with_snapshot_budget(remaining))?;
+        combine(layout, result).map(Some)
+    }
+
+    fn root_metadata(
+        &self,
+        props: &Props<'_>,
+        mapped: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<WriteCommit> {
+        self.edit_metadata(Change::Properties(mapped), limits)
+            .map_err(|e| {
+                let Some((first, _)) = mapped.iter().next() else {
+                    return e;
+                };
+                let name = e.property_wire().unwrap_or(first.as_str());
+                let name = if name == "application" {
+                    "extended.application"
+                } else {
+                    name
+                };
+                let Some((key, value)) = props
+                    .iter()
+                    .find(|(k, _)| k.as_str().eq_ignore_ascii_case(name))
+                else {
+                    return e;
+                };
+                if e.code() == Code::InvalidValue
+                    && let Some(text) = value.as_text()
+                {
+                    if matches!(name, "created" | "modified")
+                        && litchi_core::metadata::Timestamp::parse_exact(text).is_some()
+                    {
+                        return refused(
+                            key.as_str(),
+                            "the timestamp cannot be represented exactly as a DOC file time",
+                        );
+                    }
+                    if !text.contains('\0')
+                        && !matches!(name, "created" | "modified" | "revisionNumber")
+                    {
+                        return refused(
+                            key.as_str(),
+                            "the DOC property set cannot store this text",
+                        );
+                    }
+                }
+                state_error(e, key.as_str())
+            })
+    }
+}
+
+use litchi_doc::{body_text::SectionValue as V, package::edit::DocumentSettings};
+
+struct Root<'a> {
+    settings: DocumentSettings,
+    grid: Vec<V>,
+    mapped: Props<'a>,
+    layout_key: Option<&'a str>,
+    grid_key: Option<&'a str>,
+}
+
+impl<'a> Root<'a> {
+    fn parse(props: &'a Props<'_>) -> Result<Self> {
         use super::marks_write::{boolean, int, token, unsigned_twips};
-        use litchi_doc::{body_text::SectionValue as V, section::PageGridMode as Grid};
-        let mut settings = litchi_doc::package::edit::DocumentSettings::default();
+        use litchi_doc::section::PageGridMode as Grid;
+        let mut settings = DocumentSettings::default();
         let mut grid = Vec::new();
         let mut seen = 0u32;
         let mut mapped = Props::new();
@@ -280,100 +385,27 @@ impl Doc {
                 ),
             }
         }
-        let Some(key) = layout_key else {
-            return self.root_metadata(props, &mapped, limits).map(Some);
-        };
-        let mut edit = self.native_edit(limits).map_err(|e| state_error(e, key))?;
-        if settings != Default::default() {
-            edit.set_document_settings(settings)
-                .map_err(|e| layout_error(e, props, key))?;
-        }
-        if let Some(name) = grid_key {
-            let position = self
-                .parsed()
-                .sections()
-                .len()
-                .checked_sub(1)
-                .ok_or_else(|| refused(name, "the DOC has no final section"))?;
-            edit.set_section_values(litchi_core::Position::new(position), &grid)
-                .map_err(|e| layout_error(e, props, name))?;
-        }
-        let layout = self
-            .publish(edit, props.len(), limits)
-            .map_err(|e| state_error(e, key))?;
-        if mapped.is_empty() {
-            return Ok(Some(layout));
-        }
 
-        // No intermediate version escapes the operation. Bound the two
-        // staged patches together, then retain just the original and final
-        // images. A signed no-op can have a primary patch for both steps.
-        let remaining = limits
-            .max_snapshot_bytes()
-            .saturating_sub(layout.snapshot_bytes);
-        let mut result =
-            layout
-                .after
-                .root_metadata(props, &mapped, &limits.with_snapshot_budget(remaining))?;
-        if let (StepPatch::Primary(first), StepPatch::Metadata(last)) =
-            (&layout.patch, result.patch)
-        {
-            let patch = last.after_document_edit(first)?;
-            result.snapshot_bytes =
-                ole_metadata::snapshot_bytes(patch.before_bytes(), patch.after_bytes());
-            result.patch = StepPatch::Metadata(patch);
-            result.before = layout.before;
-            result.operations = props.len();
-            Ok(Some(result))
-        } else {
-            Ok(Some(layout))
-        }
+        Ok(Self {
+            settings,
+            grid,
+            mapped,
+            layout_key,
+            grid_key,
+        })
     }
+}
 
-    fn root_metadata(
-        &self,
-        props: &Props<'_>,
-        mapped: &Props<'_>,
-        limits: &SemanticLimits,
-    ) -> Result<WriteCommit> {
-        self.edit_metadata(Change::Properties(mapped), limits)
-            .map_err(|e| {
-                let Some((first, _)) = mapped.iter().next() else {
-                    return e;
-                };
-                let name = e.property_wire().unwrap_or(first.as_str());
-                let name = if name == "application" {
-                    "extended.application"
-                } else {
-                    name
-                };
-                let Some((key, value)) = props
-                    .iter()
-                    .find(|(k, _)| k.as_str().eq_ignore_ascii_case(name))
-                else {
-                    return e;
-                };
-                if e.code() == Code::InvalidValue
-                    && let Some(text) = value.as_text()
-                {
-                    if matches!(name, "created" | "modified")
-                        && litchi_core::metadata::Timestamp::parse_exact(text).is_some()
-                    {
-                        return refused(
-                            key.as_str(),
-                            "the timestamp cannot be represented exactly as a DOC file time",
-                        );
-                    }
-                    if !text.contains('\0')
-                        && !matches!(name, "created" | "modified" | "revisionNumber")
-                    {
-                        return refused(
-                            key.as_str(),
-                            "the DOC property set cannot store this text",
-                        );
-                    }
-                }
-                state_error(e, key.as_str())
-            })
+fn combine(layout: WriteCommit, mut result: WriteCommit) -> Result<WriteCommit> {
+    if let (StepPatch::Primary(first), StepPatch::Metadata(last)) = (&layout.patch, result.patch) {
+        let patch = last.after_document_edit(first)?;
+        result.snapshot_bytes =
+            ole_metadata::snapshot_bytes(patch.before_bytes(), patch.after_bytes());
+        result.patch = StepPatch::Metadata(patch);
+        result.before = layout.before;
+        result.operations = layout.operations;
+        Ok(result)
+    } else {
+        Ok(layout)
     }
 }

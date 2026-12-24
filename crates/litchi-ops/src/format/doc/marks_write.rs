@@ -233,9 +233,9 @@ fn tab_props(stop: &mut TabStop, props: &Props<'_>) -> Result<()> {
 }
 
 /// The section values `props` set.
-fn section_values(
+pub(super) fn section_values(
     props: &Props<'_>,
-    section: &litchi_doc::section::Section,
+    section: litchi_doc::section::borders::Borders,
     lines: Option<&[Option<litchi_doc::parts::pap::Border>; 4]>,
 ) -> Result<Vec<SectionValue>> {
     use litchi_doc::section::{BreakKind, VerticalJustification};
@@ -406,21 +406,13 @@ impl Doc {
             .with_format(FileFormat::Doc));
         }
         limit(LimitKind::Operations, props.len(), limits.max_operations())?;
-        if let (Kind::Section, Item::Section(current)) = (kind, node.item()) {
+        if kind == Kind::Section {
             let section = node.own_position().unwrap_or(Position::new(0));
-            let values = section_values(
-                props,
-                current,
-                self.parsed().page_border_lines(section.get()),
-            )?;
             let key = props.iter().next().map_or("", |(k, _)| k.as_str());
-            let mut edit = self
-                .native_edit(limits)
-                .map_err(|e| section::state_error(e, key))?;
-            edit.set_section_values(section, &values)
-                .map_err(|e| section::layout_error(e, props, key))?;
-            return self
-                .publish(edit, props.len(), limits)
+            let mut group = super::Settings::new(self, *limits);
+            group.stage(Some(section.get()), props)?;
+            return group
+                .commit()
                 .map(Some)
                 .map_err(|e| section::state_error(e, key));
         }
