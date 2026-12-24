@@ -363,7 +363,7 @@ fn table_dump_budget_precedes_merge_validation_and_item_collection() {
 
     // These adjacent sizes straddle the preflight cost of two populated
     // columns. Inspect the walk before finish can discard any items.
-    for (rows, skip) in [(186, false), (187, true)] {
+    for (rows, skip) in [(185, false), (186, true)] {
         let table =
             crate::NewNode::wire("table").prop(Key::wire("data"), vec!["a,b"; rows].join(";"));
         let file = crate::create(FileFormat::Docx)
