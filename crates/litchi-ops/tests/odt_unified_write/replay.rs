@@ -338,6 +338,11 @@ fn inline_space_collapses_across_runs_and_survives_replay() {
             r#"<text:p>a<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>note </text:p></text:note-body></text:note> b</text:p>"#,
             r#"<text:p>a<text:span><text:page-number>1</text:page-number></text:span> b</text:p>"#,
             r#"<text:p>a<text:a xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="https://example.org"> b<text:tab/></text:a> c<text:s/><text:line-break/><text:s/>d</text:p>"#,
+            "<text:p>A<text:line-break/> B<text:s/> C<text:tab/> D</text:p>",
+            "<text:p><text:span><text:line-break/> X</text:span></text:p>",
+            "<text:p><text:s/>  <text:span> X</text:span></text:p>",
+            r#"<text:p>a <text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>note</text:p></text:note-body></text:note> b</text:p>"#,
+            "<text:p>p <text:page-number/> next</text:p>",
         ),
     );
     let dump = file.dump().unwrap();
@@ -348,10 +353,15 @@ fn inline_space_collapses_across_runs_and_survives_replay() {
     for (i, expected) in [
         "a LINK b",
         "a b c d",
-        "A B\t C\nD",
+        "A  B\t C\n D",
         "a b",
         "a1 b",
         "a b\t c \n d",
+        "A\n B  C\t D",
+        "\n X",
+        "  X",
+        "a  b",
+        "p  next",
     ]
     .iter()
     .enumerate()

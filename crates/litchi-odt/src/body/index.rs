@@ -246,15 +246,13 @@ impl Builder<'_> {
         };
         // White space elements extend the current character-data run.
         if ns == Ns::Text && matches!(local, b"s" | b"tab" | b"line-break" | b"soft-page-break") {
-            let space = match local {
-                b"soft-page-break" => self.last_space,
-                b"tab" => false,
-                _ => true,
-            };
-            self.character_data(start, end, false, space);
+            self.character_data(start, end, false, false);
             return Ok(if empty { Open::Plain } else { Open::Space });
         }
         self.segment = None;
+        if super::text::separates_spaces(ns, local) {
+            self.last_space = false;
+        }
         if excluded(ns, local) {
             return Ok(Open::Excluded);
         }
