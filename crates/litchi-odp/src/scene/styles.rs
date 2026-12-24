@@ -51,6 +51,8 @@ pub struct AutomaticStyle {
     pub(crate) projected: Option<Box<str>>,
     /// Local draw:stroke. A missing mode can inherit a named dash.
     stroke: Option<bool>,
+    dashed: bool,
+    markers: [Option<bool>; 2],
     cell_solid: Option<bool>,
     cell_color: Option<RGBColor>,
     cell_background: Option<Option<RGBColor>>,
@@ -532,6 +534,8 @@ pub(crate) fn parse(
                         text: TextProperties::default(),
                         projected: None,
                         stroke: None,
+                        dashed: false,
+                        markers: [None; 2],
                         cell_solid: None,
                         cell_color: None,
                         cell_background: None,
@@ -641,8 +645,15 @@ pub(crate) fn parse(
                         if name.strip_prefix(style_prefix.as_bytes()) == Some(b"graphic-properties")
                             && let Some(prefix) = prefixes.draw.as_deref()
                         {
-                            current.stroke = super::parts::property_value(raw, prefix, "stroke")
-                                .map(|mode| matches!(mode.as_ref(), "dash" | "solid"));
+                            let mode = super::parts::property_value(raw, prefix, "stroke");
+                            current.stroke = mode.as_deref().map(|m| matches!(m, "dash" | "solid"));
+                            current.dashed = mode.as_deref() == Some("dash");
+                            if raw.contains(":marker-") {
+                                current.markers = ["marker-start", "marker-end"].map(|name| {
+                                    super::parts::property_value(raw, prefix, name)
+                                        .map(|v| !v.is_empty())
+                                });
+                            }
                         }
                         if name.strip_prefix(style_prefix.as_bytes())
                             == Some(b"paragraph-properties")
@@ -770,6 +781,31 @@ impl super::Scene {
             "tb" | "tb-rl" => Some(true),
             _ => None,
         }
+    }
+
+    /// Whether the connector uses a dashed stroke and whether either end has a marker.
+    #[must_use]
+    pub fn connector_decorations(
+        &self,
+        xml: &str,
+        object: &super::Object,
+        styles: &AutomaticStyles,
+        common: &CommonStyles,
+    ) -> [bool; 2] {
+        let Some(family) = self.graphic_family(xml, object) else {
+            return [false; 2];
+        };
+        let mut dash = None;
+        let mut markers = [None; 2];
+        for style in styles.chain(common, family, object.style_name()) {
+            if style.stroke.is_some() {
+                dash.get_or_insert(style.dashed);
+            }
+            for (marker, local) in markers.iter_mut().zip(style.markers) {
+                *marker = marker.or(local);
+            }
+        }
+        [dash.unwrap_or(false), markers.contains(&Some(true))]
     }
 
     /// Whether an object's style chain already paints a solid or dashed outline.

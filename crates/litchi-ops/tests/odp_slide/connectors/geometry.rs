@@ -198,3 +198,29 @@ fn clearing_an_end_and_setting_its_index_is_a_named_conflict() {
         }
     }
 }
+
+#[test]
+fn dump_names_each_omitted_decoration_or_route_once_on_an_unstyled_slide() {
+    let styles = r#"<style:style style:name="S" style:family="graphic"><style:graphic-properties d:stroke="dash" d:marker-end="Arrow"/></style:style>"#;
+    let line = r#"<d:connector d:style-name="S" d:type="lines" d:line-skew="1cm" svg:x1="5cm" svg:y1="1cm" svg:x2="1cm" svg:y2="5cm"/>"#;
+    let source = deck()
+        .replace(" d:style-name=\"dp\"", "")
+        .replace(
+            "</office:automatic-styles>",
+            &format!("{styles}</office:automatic-styles>"),
+        )
+        .replace("</d:page>", &format!("{line}{line}</d:page>"));
+    for file in presentations(&source) {
+        let dump = file.dump().unwrap();
+        for loss in ["dash", "arrowhead", "direction", "type=lines", "line-skew"] {
+            assert_eq!(
+                dump.warnings()
+                    .iter()
+                    .filter(|e| e.message().contains(loss))
+                    .count(),
+                1,
+                "{loss}"
+            );
+        }
+    }
+}

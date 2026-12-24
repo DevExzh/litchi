@@ -141,3 +141,29 @@ impl<'a> Properties<'a> {
         }
     }
 }
+
+// Avoid indexing the common styles solely for warnings if the part does
+// not even mention a dash or marker. The normal automatic styles index
+// already supplies the direct stroke color and width.
+#[derive(Default)]
+pub(crate) struct Decorations<'a> {
+    common: OnceCell<Option<&'a litchi_odp::scene::CommonStyles>>,
+}
+
+impl<'a> Decorations<'a> {
+    pub(crate) fn get(&self, file: &'a Odp, xml: &str, object: &Object) -> [bool; 2] {
+        let common = self.common.get_or_init(|| {
+            let raw = file.styles_xml().ok()??;
+            (raw.contains(":marker-") || raw.contains("dash"))
+                .then(|| file.common_styles().ok())
+                .flatten()
+        });
+        let Ok(styles) = file.automatic_styles() else {
+            return [false; 2];
+        };
+        let Ok(scene) = file.scene() else {
+            return [false; 2];
+        };
+        scene.connector_decorations(xml, object, styles, common.unwrap_or(&Default::default()))
+    }
+}

@@ -33,8 +33,10 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     let xml = file.content_xml()?;
     let mut names = std::collections::HashSet::new();
     let mut budget = Budget::default();
+    let decorations = connector::Decorations::default();
     for (index, page) in scene.pages().iter().enumerate() {
         let path = format!("/slide[{}]", index + 1);
+        let mut lost = [false; 5];
         let mut omitted = page.notes().is_some() || page.style_name().is_some();
         let mut props = Props::new();
         if let Some(name) = page
@@ -71,6 +73,16 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         for object in boxes.chain(lines) {
             let line = is_connector(object);
             let points = if line {
+                if !lost[0] || !lost[1] {
+                    let [dash, markers] = decorations.get(file, xml, object);
+                    lost[0] |= dash;
+                    lost[1] |= markers;
+                }
+                lost[2] |=
+                    scene.connector_attribute(xml, object, "type").as_deref() == Some("lines");
+                lost[3] |= scene
+                    .connector_attribute(xml, object, "line-skew")
+                    .is_some();
                 connector::points(scene, xml, object)
             } else if object.children().is_empty()
                 && object.table().is_none()
@@ -117,12 +129,6 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                 continue;
             }
             let cache = connector::Properties::default();
-            if let Some([x, y, u, v]) = points
-                && (x > u || y > v)
-                && object.kind() == ObjectKind::Line
-            {
-                omitted = true;
-            }
             for key in ["shape", "color", "lineWidth"] {
                 let Some(value) = cache.get(file, object, key) else {
                     continue;
@@ -159,7 +165,22 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                     PropValue::Int(i64::from(connector::reverse(site))),
                 );
             }
+            lost[4] |= first.is_none() && points.is_some_and(|[x, y, u, v]| x > u || y > v);
             out.add(&path, ElementKind::Connector, props);
+        }
+        for (skip, what) in lost.into_iter().zip([
+            "dash patterns",
+            "arrowheads",
+            "draw:type=lines routing",
+            "draw:line-skew",
+            "free line direction",
+        ]) {
+            if skip {
+                out.warnings.push(Error::new(
+                    Code::UnsupportedProperty,
+                    format!("ODP dump omitted connector {what} on {path}"),
+                ));
+            }
         }
         if omitted {
             out.warnings.push(Error::new(
