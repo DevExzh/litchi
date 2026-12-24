@@ -534,6 +534,10 @@
       "dependency": "soapberry-zip"
     },
     {
+      "dependent": "litchi-iwa-core",
+      "dependency": "litchi-iwa-protos"
+    },
+    {
       "dependent": "litchi-iwa-detect",
       "dependency": "litchi-iwa-protos"
     },

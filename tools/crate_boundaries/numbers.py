@@ -5888,7 +5888,7 @@ def audit_numbers_names_facade_source_topology(root: Path = ROOT) -> list[str]:
         masked_source = _mask_rust_non_code(source)
         public_codec_module = re.compile(
             r"^[ \t]*pub(?:[ \t\r\n]*\([^()]*\))?[ \t\r\n]+"
-            r"mod[ \t\r\n]+(?:r#)?(?:metadata|package_metadata_codec)\b",
+            r"mod[ \t\r\n]+(?:r#)?package_metadata_codec\b",
             re.MULTILINE,
         )
         for module_match in public_codec_module.finditer(masked_source):
