@@ -291,6 +291,7 @@ src/table/cells/dependency/removal/tests.rs test
 src/table/cells/dependency/removal/wire_edit.rs raw
 src/table/cells/dependency/tests.rs test
 src/table/cells/duration_format.rs raw
+src/table/cells/duration_format/tests.rs test
 src/table/cells/fraction_format.rs raw
 src/table/cells/mod.rs structural
 src/table/cells/number_format.rs raw
