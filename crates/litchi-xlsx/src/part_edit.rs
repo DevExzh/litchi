@@ -39,10 +39,7 @@ pub(crate) fn internal_links(
 }
 
 pub(crate) fn is_referenced(package: &OpcPackage, target: &PackURI) -> bool {
-    internal_links(package).any(|link| {
-        link.target_partname()
-            .is_ok_and(|name| name.is_equivalent_to(target))
-    })
+    package.inbound(target).any()
 }
 
 /// Removal uses the stored member name, not an alias from a relationship.

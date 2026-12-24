@@ -1305,7 +1305,11 @@ impl Edit {
         let mut position = 0;
         while let Some(name) = removed.get(position).cloned() {
             position += 1;
-            if is_referenced(&staged, &name) {
+            if staged
+                .inbound(&name)
+                .excluding(litchi_opc::Exclude::Owners(&[&name]))
+                .any()
+            {
                 continue;
             }
             let part = staged.get_part(&name)?;
@@ -1408,22 +1412,6 @@ fn inventory_of(xml: &[u8]) -> Result<Vec<Frame>> {
 }
 
 /// Whether any part of the package still relates to `name`.
-fn is_referenced(package: &OpcPackage, name: &PackURI) -> bool {
-    package.iter_parts().any(|part| {
-        !part.partname().is_equivalent_to(name)
-            && part.rels().iter().any(|relationship| {
-                !relationship.is_external()
-                    && relationship
-                        .target_partname()
-                        .is_ok_and(|target| target.is_equivalent_to(name))
-            })
-    }) || package.rels().iter().any(|relationship| {
-        !relationship.is_external()
-            && relationship
-                .target_partname()
-                .is_ok_and(|target| target.is_equivalent_to(name))
-    })
-}
 
 fn anchor_xml(
     anchor: &Anchor,

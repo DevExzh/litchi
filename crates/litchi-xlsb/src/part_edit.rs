@@ -51,10 +51,7 @@ fn internal_links(package: &OpcPackage) -> impl Iterator<Item = &litchi_opc::Rel
 }
 
 pub(crate) fn is_referenced(package: &OpcPackage, target: &PackURI) -> bool {
-    internal_links(package).any(|link| {
-        link.target_partname()
-            .is_ok_and(|name| name.is_equivalent_to(target))
-    })
+    package.inbound(target).any()
 }
 
 // Ownership uses OPC equivalence. Separately, Calc may show an empty

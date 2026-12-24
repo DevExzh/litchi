@@ -263,7 +263,7 @@ fn removal_retains_a_calculation_chain_part_referenced_elsewhere() {
         ct::XML.into(),
         b"<reference/>".to_vec(),
     );
-    referring_part.relate_to("calcChain.xml", "urn:litchi:test:calc-chain-reference");
+    referring_part.relate_to("./CALCCHAIN.xml", "urn:litchi:test:calc-chain-reference");
     package.add_part(Box::new(referring_part));
 
     assert!(remove(&mut package).unwrap());
