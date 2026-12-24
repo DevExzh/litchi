@@ -2823,43 +2823,64 @@ impl Transaction {
         target: crate::text_edit::Target,
         anchor: crate::Anchor,
     ) -> Result<()> {
-        self.require_position(target.slide())?;
+        self.set_shape_anchors(&[(target, anchor)])
+    }
+
+    /// Moves shapes in order with one publication.
+    pub(crate) fn set_shape_anchors(
+        &mut self,
+        anchors: &[(crate::text_edit::Target, crate::Anchor)],
+    ) -> Result<()> {
         let projected = self.document.slides()?;
-        let persist_id = projected[target.slide().get()].persist_id();
-        let source_position = self
+        let positions = self
             .source
             .document
             .slides()
             .iter()
-            .position(|slide| slide.persist_id() == persist_id)
-            .map(Position::new)
-            .ok_or(Error::Refused(Refusal::UncommittedSlideDependency))?;
-        let source_target = crate::text_edit::Target::new(source_position, target.shape());
-        if self.source.has_signature {
-            let before = crate::text_edit::inspect_shape_anchor_readonly(
-                self.working.bytes(),
-                source_target,
-                self.source.open_options(),
-            )?;
-            if before == anchor {
-                return Ok(());
-            }
-            return Err(Error::Refused(Refusal::Signed));
+            .enumerate()
+            .map(|(position, slide)| (slide.persist_id(), Position::new(position)))
+            .collect::<BTreeMap<_, _>>();
+        let mut mapped = Vec::with_capacity(anchors.len());
+        for &(target, anchor) in anchors {
+            self.require_position(target.slide())?;
+            let position = positions
+                .get(&projected[target.slide().get()].persist_id())
+                .ok_or(Error::Refused(Refusal::UncommittedSlideDependency))?;
+            mapped.push((
+                crate::text_edit::Target::new(*position, target.shape()),
+                anchor,
+            ));
         }
-        let rewritten =
-            crate::text_edit::replace_shape_anchor(self.working.bytes(), source_target, anchor)?;
-        if rewritten.before == rewritten.after {
+        if self.source.has_signature {
+            for &(target, anchor) in &mapped {
+                let before = crate::text_edit::inspect_shape_anchor_readonly(
+                    self.working.bytes(),
+                    target,
+                    self.source.open_options(),
+                )?;
+                if before != anchor {
+                    return Err(Error::Refused(Refusal::Signed));
+                }
+            }
             return Ok(());
         }
-        self.working =
-            Snapshot::from_bytes_with_options(rewritten.bytes, self.source.open_options())?;
-        let change = ShapeAnchorChange {
-            target: source_target,
-            before: rewritten.before,
-            after: rewritten.after,
+        let rewritten = crate::text_edit::replace_shape_anchors(self.working.bytes(), &mapped)?;
+        let Some(bytes) = rewritten.bytes else {
+            return Ok(());
         };
-        self.anchor_changes.push(change);
-        self.formatting.push(FormattingChange::Anchor(change));
+        self.working = Snapshot::from_bytes_with_options(bytes, self.source.open_options())?;
+        for ((target, after), before) in mapped.into_iter().zip(rewritten.before) {
+            if before == after {
+                continue;
+            }
+            let change = ShapeAnchorChange {
+                target,
+                before,
+                after,
+            };
+            self.anchor_changes.push(change);
+            self.formatting.push(FormattingChange::Anchor(change));
+        }
         Ok(())
     }
 
@@ -5207,8 +5228,12 @@ fn apply_durable_anchor(
         )
         .into());
     }
-    let rewritten = crate::text_edit::replace_shape_anchor(snapshot.bytes(), target, replacement)?;
-    Snapshot::from_bytes_with_options(rewritten.bytes, snapshot.open_options())
+    let rewritten =
+        crate::text_edit::replace_shape_anchors(snapshot.bytes(), &[(target, replacement)])?;
+    match rewritten.bytes {
+        Some(bytes) => Snapshot::from_bytes_with_options(bytes, snapshot.open_options()),
+        None => Ok(snapshot.clone()),
+    }
 }
 
 fn apply_durable_slide_visibility(
@@ -9159,6 +9184,35 @@ mod tests {
         .unwrap();
         assert_eq!(limited_commit.snapshot(), &fully_reopened);
         assert_eq!(limited_commit.snapshot().limits(), limits);
+    }
+
+    #[test]
+    fn several_anchors_move_in_order_with_one_publication() {
+        let source = Snapshot::from_bytes(authored_fixture()).unwrap();
+        let target = |slide| crate::text_edit::Target::new(Position::new(slide), Position::new(0));
+        let anchor = |top| crate::Anchor::small(top, 30, 300, 200).unwrap();
+        let mut edit = source.edit().unwrap();
+        edit.set_shape_anchors(&[
+            (target(0), anchor(10)),
+            (target(1), anchor(11)),
+            (target(0), anchor(12)),
+        ])
+        .unwrap();
+        let commit = edit.commit().unwrap();
+        assert_eq!(commit.patch().shape_anchor_changes().len(), 3);
+        let read = |position| {
+            crate::text_edit::inspect_shape_anchor(commit.snapshot().bytes(), target(position))
+                .unwrap()
+        };
+        assert_eq!([read(0), read(1)], [anchor(12), anchor(11)]);
+
+        let missing = crate::text_edit::Target::new(Position::new(1), Position::new(99));
+        let mut edit = source.edit().unwrap();
+        assert!(
+            edit.set_shape_anchors(&[(target(0), anchor(10)), (missing, anchor(10))])
+                .is_err()
+        );
+        assert_eq!(edit.commit().unwrap().snapshot(), &source);
     }
 
     #[test]

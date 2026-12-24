@@ -753,6 +753,16 @@ impl Edit {
         self.stage(1, |inner| inner.set_shape_anchor(target, anchor))
     }
 
+    /// Move shapes in order. The package is rewritten once for all of them.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::set_shape_anchor`]. A failed call moves
+    /// no shape.
+    pub fn set_shape_anchors(&mut self, anchors: &[(Target, crate::Anchor)]) -> Result<()> {
+        self.stage(anchors.len(), |inner| inner.set_shape_anchors(anchors))
+    }
+
     /// Mirror a shape horizontally or vertically within its existing anchor.
     /// Each supplied flag sets one axis and an omitted axis keeps its value.
     ///
