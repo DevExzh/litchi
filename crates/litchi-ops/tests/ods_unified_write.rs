@@ -1795,3 +1795,6 @@ mod runs;
 
 #[path = "ods_unified_write/sheet_ranges.rs"]
 mod sheet_ranges;
+
+#[path = "ods_unified_write/whitespace.rs"]
+mod whitespace;
