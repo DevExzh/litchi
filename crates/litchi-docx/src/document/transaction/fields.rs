@@ -135,9 +135,24 @@ impl std::fmt::Debug for Paragraph {
 struct Marker {
     run: Range<usize>,
     parent: usize,
-    properties: Option<Range<usize>>,
+    /// Only the begin run supplies formatting for a newly inserted result.
+    properties: Option<Range<u32>>,
     /// The start tag or empty element of the field character.
-    character: Option<Range<usize>>,
+    character: Option<Range<u32>>,
+}
+
+impl Marker {
+    fn character(&self) -> Option<Range<usize>> {
+        self.character
+            .as_ref()
+            .map(|r| r.start as usize..r.end as usize)
+    }
+
+    fn properties(&self) -> Option<Range<usize>> {
+        self.properties
+            .as_ref()
+            .map(|r| r.start as usize..r.end as usize)
+    }
 }
 
 /// The markup of a simple field.
@@ -481,7 +496,7 @@ impl Fields {
                 if separate.parent != begin.parent {
                     return Err(Refusal::FieldInterior);
                 }
-                if let (Some(left), Some(right)) = (&separate.character, &end.character) {
+                if let (Some(left), Some(right)) = (separate.character(), end.character()) {
                     if separate.run == end.run {
                         let region = left.end..right.start;
                         self.check_shared(&region)?;
@@ -500,18 +515,18 @@ impl Fields {
                 self.check_plain(&region)?;
                 Ok(TextRegion::Replace {
                     region,
-                    properties: begin.properties.clone(),
+                    properties: begin.properties(),
                 })
             },
             None => {
-                if let Some(right) = &end.character
+                if let Some(right) = end.character()
                     && (begin.run == end.run || self.has_content(end.run.start..right.start))
                 {
                     return Ok(TextRegion::InlineSeparator(right.start));
                 }
                 Ok(TextRegion::Insert {
                     at: end.run.start,
-                    properties: begin.properties.clone(),
+                    properties: begin.properties(),
                 })
             },
         }
@@ -1449,8 +1464,11 @@ impl Scanner<'_> {
                     let marker = Marker {
                         run: run.start..end,
                         parent: run.parent,
-                        properties: run.properties.clone(),
-                        character: Some(character),
+                        properties: run
+                            .properties
+                            .as_ref()
+                            .map(|r| r.start as u32..r.end as u32),
+                        character: Some(character.start as u32..character.end as u32),
                     };
                     // Marker runs are only recorded for complex fields.
                     if let Markup::Complex { begin, stage } = &mut self.out.fields[field].markup {
@@ -1959,7 +1977,7 @@ impl Edit {
                             );
                         },
                         Markup::Complex { begin, stage } => {
-                            match (&begin.character, dirty) {
+                            match (begin.character(), dirty) {
                                 (Some(character), true) => {
                                     head.extend_from_slice(
                                         &xml[first.range.start..character.start],

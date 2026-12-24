@@ -211,7 +211,7 @@ impl Field {
         match &self.markup {
             Markup::Simple(simple) => Some(simple.element.clone()),
             Markup::Complex { begin, stage } => {
-                Some(begin.character.as_ref()?.start..stage.end()?.character.as_ref()?.end)
+                Some(begin.character()?.start..stage.end()?.character()?.end)
             },
         }
     }
@@ -389,7 +389,7 @@ impl Fields {
             Markup::Complex { begin, stage } => {
                 let Some(end) = stage.end() else { return false };
                 let next = stage.separate().unwrap_or(end);
-                let (Some(head), Some(tail)) = (&begin.character, &next.character) else {
+                let (Some(head), Some(tail)) = (begin.character(), next.character()) else {
                     return false;
                 };
                 !self.fields.get(index + 1).is_some_and(|child| {
@@ -409,9 +409,9 @@ impl Fields {
         let Markup::Complex { begin, stage } = &self.fields.get(index)?.markup else {
             return None;
         };
-        let mut at = begin.character.as_ref()?.end;
+        let mut at = begin.character()?.end;
         let end = stage.end()?;
-        let stop = stage.separate().unwrap_or(end).character.as_ref()?.start;
+        let stop = stage.separate().unwrap_or(end).character()?.start;
         let mut spans = Vec::new();
         for child in &self.fields[index + 1..] {
             if child.parent.is_none_or(|n| n < index) {
@@ -509,11 +509,11 @@ impl Fields {
                 Some(instruction),
             ),
             Markup::Complex { begin, stage } => {
-                let head = begin.character.as_ref().ok_or(Refusal::FieldInterior)?;
+                let head = begin.character().ok_or(Refusal::FieldInterior)?;
                 let tail = stage
                     .separate()
                     .or(stage.end())
-                    .and_then(|m| m.character.as_ref())
+                    .and_then(super::Marker::character)
                     .ok_or(Refusal::FieldInterior)?;
                 if self.accepts_instruction(index) {
                     self.rewrite_slots(head.end..tail.start, instruction, splices);
@@ -535,7 +535,7 @@ impl Fields {
                         }
                     }
                 }
-                (head.clone(), None)
+                (head, None)
             },
         };
         let patched = field.slots.patch(&self.xml[tag.clone()], code)?;
