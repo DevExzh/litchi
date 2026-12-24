@@ -70,21 +70,34 @@ impl Package {
         sheet: usize,
     ) -> crate::package::Result<impl Iterator<Item = (SeriesSource, crate::chart::ChartDetails)> + '_>
     {
-        Ok(self.read_sheet_charts(sheet, true)?.into_iter().map(|c| {
-            (
-                SeriesSource {
-                    package: self.clone(),
-                    entry: c.entry,
-                    range: c.start..c.end,
-                },
-                c.details,
-            )
-        }))
+        Ok(self
+            .read_sheet_charts(sheet, true)?
+            .into_iter()
+            .map(|mut c| {
+                // A query can retain every chart at once. Formatting and label
+                // payloads are already available in the shared workbook bytes.
+                let chart = &mut c.entry.chart;
+                chart.formatting = Vec::new();
+                chart.data_labels = Vec::new();
+                chart
+                    .unknown_records
+                    .retain(|r| r.record_type == crate::chart_3d::CHART_3D_RECORD_TYPE);
+                chart.unknown_records.shrink_to_fit();
+                (
+                    SeriesSource {
+                        package: self.clone(),
+                        entry: c.entry,
+                        range: c.start..c.end,
+                    },
+                    c.details,
+                )
+            }))
     }
 }
 
 impl SeriesSource {
-    /// The parsed chart and its host.
+    /// The chart summary and its host. For a full inventory including
+    /// formatting and opaque records use [Package::sheet_charts].
     #[must_use]
     pub fn entry(&self) -> &super::Entry {
         &self.entry
@@ -106,9 +119,17 @@ impl SeriesSource {
             links::resolve(reader, chart, &mut details);
         }
         // SIIndex cells are interleaved by row.
-        let mut cells = chart.cached_values.iter().collect::<Vec<_>>();
-        cells.sort_by_key(|v| v.point);
-        for cell in cells {
+        // Use the original slot as a tie breaker. A chart contains at
+        // most 32,000 cache cells, so both fields fit in a single key.
+        let mut cells: Vec<u32> = chart
+            .cached_values
+            .iter()
+            .enumerate()
+            .map(|(i, c)| u32::from(c.point) << 16 | i as u32)
+            .collect();
+        cells.sort_unstable();
+        for key in cells {
+            let cell = &chart.cached_values[key as u16 as usize];
             if let Some(d) = details.get_mut(cell.series as usize) {
                 d.linked[cell.kind as usize].push(cell.value.clone());
             }
