@@ -513,20 +513,9 @@ impl Request {
             fields.push(Field { key, value });
         }
         if fields.len() > 1 {
-            if matches!(kind, Kind::Slide | Kind::SlideMaster | Kind::SlideLayout)
-                && fields.iter().any(|f| f.key == "background.alpha")
-                && fields.iter().any(|f| {
-                    f.key == "background"
-                        && f.value
-                            .as_text()
-                            .and_then(super::super::background::rgba)
-                            .is_some()
-                })
-            {
-                return Err(error(
-                    Code::InvalidValue,
-                    "background already specifies an alpha channel",
-                ));
+            if matches!(kind, Kind::Slide | Kind::SlideMaster | Kind::SlideLayout) {
+                crate::format::presentation_values::check_background_alpha(props)
+                    .map_err(|e| e.with_format(FileFormat::Pptx))?;
             }
             // Explicit bounds and reflections override the frame inferred
             // from connector ends, even if they match the old frame.

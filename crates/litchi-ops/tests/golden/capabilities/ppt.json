@@ -671,6 +671,18 @@
           "set": true,
           "get": true
         },
+        "background.alpha": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.mode": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "duplicateFrom": {
           "type": "int",
           "add": true,
@@ -3138,6 +3150,12 @@
           "set": true,
           "type": "string"
         },
+        "tabs": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "list"
+        },
         "text": {
           "type": "string",
           "add": false,
@@ -3803,6 +3821,18 @@
           "set": true,
           "get": true
         },
+        "background.alpha": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "background.mode": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "bodySizePt": {
           "type": "int",
           "add": false,
@@ -3824,7 +3854,7 @@
         "name": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "parentMasterId": {
@@ -4551,9 +4581,9 @@
       "verb": "set",
       "element": "slide",
       "context": "background-fill",
-      "code": "unsupported_capability",
-      "followUp": "Use an opaque RGB color on a slide with a solid background",
-      "reason": "The background needs a unique rectangle, a solid opaque fill and a direct RGB color or valid scheme slot. Reads show the local color. A change to the visible color overrides background inheritance."
+      "code": "unsupported_property",
+      "followUp": "Use a direct fill on a page with a unique background rectangle",
+      "reason": "Reads show the local paint. A change to the visible fill overrides master background inheritance. Use none to follow the master again."
     },
     {
       "subject": "operation",

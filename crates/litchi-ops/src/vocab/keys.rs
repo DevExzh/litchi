@@ -369,6 +369,9 @@ pub const CITATION: PropKey<Text> = PropKey::new("citation");
 /// `clear` (bool): cell, range in ods, xls, xlsb, xlsx.
 pub const CLEAR: PropKey<bool> = PropKey::new("clear");
 
+/// `cnfStyle` (string): cell, row in docx.
+pub const CNF_STYLE: PropKey<Text> = PropKey::new("cnfStyle");
+
 /// `colBandSize` (int): table in docx.
 pub const COL_BAND_SIZE: PropKey<i64> = PropKey::new("colBandSize");
 
@@ -807,7 +810,7 @@ pub const GLOW: PropKey<Text> = PropKey::new("glow");
 /// `gradient` (string): chart, placeholder, shape in docx, ppt, pptx, xlsb, xlsx.
 pub const GRADIENT: PropKey<Text> = PropKey::new("gradient");
 
-/// `gradientFill` (string, read only): shape in ods, xls, xlsb, xlsx.
+/// `gradientFill` (string): shape in ods, xls, xlsb, xlsx.
 pub const GRADIENT_FILL: PropKey<Text> = PropKey::new("gradientFill");
 
 /// `gradients` (string): chart in docx, pptx, xlsb, xlsx.
@@ -816,10 +819,10 @@ pub const GRADIENTS: PropKey<Text> = PropKey::new("gradients");
 /// `grandTotalCaption` (string): pivottable in xlsx.
 pub const GRAND_TOTAL_CAPTION: PropKey<Text> = PropKey::new("grandTotalCaption");
 
-/// `gridAfter` (string, read only): row in docx.
+/// `gridAfter` (string): row in docx.
 pub const GRID_AFTER: PropKey<Text> = PropKey::new("gridAfter");
 
-/// `gridBefore` (string, read only): row in docx.
+/// `gridBefore` (string): row in docx.
 pub const GRID_BEFORE: PropKey<Text> = PropKey::new("gridBefore");
 
 /// `gridlines` (bool | string): chart, sheet in docx, ods, ppt, pptx, xls, xlsb, xlsx.
@@ -1320,7 +1323,7 @@ pub const OVERFLOW_PUNCT: PropKey<bool> = PropKey::new("overflowPunct");
 /// `overlap` (int): chart in docx, ods, ppt, pptx, xls, xlsx.
 pub const OVERLAP: PropKey<i64> = PropKey::new("overlap");
 
-/// `padding` (int | length): cell, table, tc in doc, odm, odp, odt, oth, ppt, pptx, rtf.
+/// `padding` (int | length): cell, table, tc in doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
 pub const PADDING: PropKey<Length> = PropKey::new("padding");
 
 /// `page` (int, read only): drawing in pages.
@@ -1908,13 +1911,13 @@ pub const TAB_COLOR: PropKey<Color> = PropKey::new("tabColor");
 /// `tableCount` (int, read only): database, document, sheet in numbers, odb, pages.
 pub const TABLE_COUNT: PropKey<i64> = PropKey::new("tableCount");
 
-/// `tabs` (list): heading, paragraph, style in doc, docx, odm, odt, oth, pptx, rtf.
+/// `tabs` (list): heading, paragraph, style in doc, docx, odm, odt, oth, ppt, pptx, rtf.
 pub const TABS: PropKey<List> = PropKey::new("tabs");
 
 /// `tag` (string): element, sdt in docx, odf.
 pub const TAG: PropKey<Text> = PropKey::new("tag");
 
-/// `tblLook` (string, read only): table in docx.
+/// `tblLook` (string): table in docx.
 pub const TBL_LOOK: PropKey<Text> = PropKey::new("tblLook");
 
 /// `tcFitText` (bool): cell in doc, docx, rtf.
@@ -2052,10 +2055,10 @@ pub const VISIBLE: PropKey<bool> = PropKey::new("visible");
 /// `volatile` (bool, read only): namedrange in xls, xlsx.
 pub const VOLATILE: PropKey<bool> = PropKey::new("volatile");
 
-/// `wAfter` (string, read only): row in docx.
+/// `wAfter` (string): row in docx.
 pub const W_AFTER: PropKey<Text> = PropKey::new("wAfter");
 
-/// `wBefore` (string, read only): row in docx.
+/// `wBefore` (string): row in docx.
 pub const W_BEFORE: PropKey<Text> = PropKey::new("wBefore");
 
 /// `widowControl` (bool): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
@@ -2432,10 +2435,10 @@ pub mod axis {
 pub mod background {
     use super::*;
 
-    /// `background.alpha` (int): slide, slideLayout, slideMaster in pptx.
+    /// `background.alpha` (int): slide, slideLayout, slideMaster in ppt, pptx.
     pub const ALPHA: PropKey<i64> = PropKey::new("background.alpha");
 
-    /// `background.mode` (string): slide, slideLayout, slideMaster in pptx.
+    /// `background.mode` (string): slide, slideLayout, slideMaster in ppt, pptx.
     pub const MODE: PropKey<Text> = PropKey::new("background.mode");
 
     /// `background.scale` (int): slide, slideLayout, slideMaster in pptx.
@@ -2658,6 +2661,10 @@ pub mod cell {
     /// Declared by ods, xls, xlsb, xlsx.
     pub const CLEAR: PropKey<bool> = PropKey::new("clear");
 
+    /// `cnfStyle` (string), scoped to the `cell` element.
+    /// Declared by docx.
+    pub const CNF_STYLE: PropKey<Text> = PropKey::new("cnfStyle");
+
     /// `colspan` (int), scoped to the `cell` element.
     /// Declared by docx, odm, odt, oth.
     pub const COLSPAN: PropKey<i64> = PropKey::new("colspan");
@@ -2718,7 +2725,7 @@ pub mod cell {
     /// Declared by doc, docx, odm, odt, oth.
     pub const HIGHLIGHT: PropKey<AnyValue> = PropKey::new("highlight");
 
-    /// `hmerge` (enum, read only), scoped to the `cell` element.
+    /// `hmerge` (enum), scoped to the `cell` element.
     /// Declared by doc, docx, rtf.
     pub const HMERGE: PropKey<tokens::cell::MergeState> = PropKey::new("hmerge");
 
@@ -2826,7 +2833,7 @@ pub mod cell {
     /// Declared by odm, odt, oth.
     pub const VALUE_TYPE: PropKey<Text> = PropKey::new("valueType");
 
-    /// `vmerge` (enum, read only), scoped to the `cell` element.
+    /// `vmerge` (enum), scoped to the `cell` element.
     /// Declared by doc, docx, rtf.
     pub const VMERGE: PropKey<tokens::cell::MergeState> = PropKey::new("vmerge");
 
@@ -7306,7 +7313,7 @@ pub mod paragraph {
     pub const SUPPRESS_OVERLAP: PropKey<bool> = PropKey::new("suppressOverlap");
 
     /// `tabs` (list), scoped to the `paragraph` element.
-    /// Declared by doc, docx, odm, odt, oth, pptx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, ppt, pptx, rtf.
     pub const TABS: PropKey<List> = PropKey::new("tabs");
 
     /// `text` (string), scoped to the `paragraph` element.
@@ -7693,7 +7700,7 @@ pub mod picture {
     /// Declared by ppt.
     pub const FRAME_KIND: PropKey<Text> = PropKey::new("frameKind");
 
-    /// `glow` (string, read only), scoped to the `picture` element.
+    /// `glow` (string), scoped to the `picture` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const GLOW: PropKey<Text> = PropKey::new("glow");
 
@@ -7741,7 +7748,7 @@ pub mod picture {
     /// Declared by doc.
     pub const PROG_ID: PropKey<Text> = PropKey::new("progId");
 
-    /// `reflection` (string, read only), scoped to the `picture` element.
+    /// `reflection` (string), scoped to the `picture` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const REFLECTION: PropKey<Text> = PropKey::new("reflection");
 
@@ -7761,7 +7768,7 @@ pub mod picture {
     /// Declared by ods, ppt, xls, xlsb, xlsx.
     pub const SHADOW: PropKey<Text> = PropKey::new("shadow");
 
-    /// `softEdge` (string, read only), scoped to the `picture` element.
+    /// `softEdge` (string), scoped to the `picture` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const SOFT_EDGE: PropKey<Text> = PropKey::new("softEdge");
 
@@ -8919,6 +8926,10 @@ pub mod row {
     /// Declared by odm, odt, oth.
     pub const CELLS: PropKey<i64> = PropKey::new("cells");
 
+    /// `cnfStyle` (string), scoped to the `row` element.
+    /// Declared by docx.
+    pub const CNF_STYLE: PropKey<Text> = PropKey::new("cnfStyle");
+
     /// `collapsed` (bool), scoped to the `row` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const COLLAPSED: PropKey<bool> = PropKey::new("collapsed");
@@ -8931,11 +8942,11 @@ pub mod row {
     /// Declared by xls, xlsb, xlsx.
     pub const CUSTOM_HEIGHT: PropKey<bool> = PropKey::new("customHeight");
 
-    /// `gridAfter` (string, read only), scoped to the `row` element.
+    /// `gridAfter` (string), scoped to the `row` element.
     /// Declared by docx.
     pub const GRID_AFTER: PropKey<Text> = PropKey::new("gridAfter");
 
-    /// `gridBefore` (string, read only), scoped to the `row` element.
+    /// `gridBefore` (string), scoped to the `row` element.
     /// Declared by docx.
     pub const GRID_BEFORE: PropKey<Text> = PropKey::new("gridBefore");
 
@@ -8967,11 +8978,11 @@ pub mod row {
     /// Declared by ods.
     pub const STYLE: PropKey<Text> = PropKey::new("style");
 
-    /// `wAfter` (string, read only), scoped to the `row` element.
+    /// `wAfter` (string), scoped to the `row` element.
     /// Declared by docx.
     pub const W_AFTER: PropKey<Text> = PropKey::new("wAfter");
 
-    /// `wBefore` (string, read only), scoped to the `row` element.
+    /// `wBefore` (string), scoped to the `row` element.
     /// Declared by docx.
     pub const W_BEFORE: PropKey<Text> = PropKey::new("wBefore");
 
@@ -10178,7 +10189,7 @@ pub mod shape {
     /// Declared by ppt, pptx.
     pub const GRADIENT: PropKey<Text> = PropKey::new("gradient");
 
-    /// `gradientFill` (string, read only), scoped to the `shape` element.
+    /// `gradientFill` (string), scoped to the `shape` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const GRADIENT_FILL: PropKey<Text> = PropKey::new("gradientFill");
 
@@ -10210,7 +10221,7 @@ pub mod shape {
     /// Declared by odp, pptx.
     pub const HIGHLIGHT: PropKey<Color> = PropKey::new("highlight");
 
-    /// `hyperlink` (string, read only), scoped to the `shape` element.
+    /// `hyperlink` (string), scoped to the `shape` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const HYPERLINK: PropKey<Text> = PropKey::new("hyperlink");
 
@@ -10792,11 +10803,11 @@ pub mod slide {
     pub const TRANSITION_SPEED: PropKey<tokens::slide::TransitionSpeed> = PropKey::new("transitionSpeed");
 
     /// `background.alpha` (int), scoped to the `slide` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const ALPHA: PropKey<i64> = PropKey::new("background.alpha");
 
     /// `background.mode` (string), scoped to the `slide` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const MODE: PropKey<Text> = PropKey::new("background.mode");
 
     /// `background.scale` (int), scoped to the `slide` element.
@@ -10918,11 +10929,11 @@ pub mod slide_master {
     pub const TITLE_SIZE_PT: PropKey<i64> = PropKey::new("titleSizePt");
 
     /// `background.alpha` (int), scoped to the `slideMaster` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const ALPHA: PropKey<i64> = PropKey::new("background.alpha");
 
     /// `background.mode` (string), scoped to the `slideMaster` element.
-    /// Declared by pptx.
+    /// Declared by ppt, pptx.
     pub const MODE: PropKey<Text> = PropKey::new("background.mode");
 
     /// `background.scale` (int), scoped to the `slideMaster` element.
@@ -11591,7 +11602,7 @@ pub mod table {
     /// Declared by docx.
     pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
 
-    /// `direction` (enum, read only), scoped to the `table` element.
+    /// `direction` (enum), scoped to the `table` element.
     /// Declared by docx.
     pub const DIRECTION: PropKey<tokens::table::Direction> = PropKey::new("direction");
 
@@ -11648,7 +11659,7 @@ pub mod table {
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `padding` (int | length), scoped to the `table` element.
-    /// Declared by doc, odm, odt, oth, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const PADDING: PropKey<Length> = PropKey::new("padding");
 
     /// `ref` (string), scoped to the `table` element.
@@ -11679,7 +11690,7 @@ pub mod table {
     /// Declared by doc, docx, odm, odp, odt, oth, pptx, xls, xlsb, xlsx.
     pub const STYLE: PropKey<Text> = PropKey::new("style");
 
-    /// `tblLook` (string, read only), scoped to the `table` element.
+    /// `tblLook` (string), scoped to the `table` element.
     /// Declared by docx.
     pub const TBL_LOOK: PropKey<Text> = PropKey::new("tblLook");
 
@@ -12905,6 +12916,9 @@ pub mod docx {
         /// `cols` in `docx`'s `table` element.
         /// Declared by the format-qualified schema domain.
         pub const COLS: PropKey<Text> = PropKey::new("cols");
+        /// `padding` in `docx`'s `table` element.
+        /// Declared by the format-qualified schema domain.
+        pub const PADDING: PropKey<i64> = PropKey::new("padding");
         /// `rows` in `docx`'s `table` element.
         /// Declared by the format-qualified schema domain.
         pub const ROWS: PropKey<Text> = PropKey::new("rows");
