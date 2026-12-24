@@ -524,7 +524,8 @@ impl Package {
 
     /// Find the closest declaration of a property, starting at a zero-based
     /// stylesheet position and following same-kind `\sbasedon` references.
-    /// An unset property or missing ancestor yields `None`.
+    /// An unset property, missing ancestor or omission in a complete Word
+    /// paragraph definition yields `None`.
     #[must_use]
     pub fn style_property_source(
         &self,
@@ -540,6 +541,9 @@ impl Package {
             let declared = self.inner.model.style_declarations.get(index)?;
             if declared.mask & property.bit() != 0 {
                 return Some(style);
+            }
+            if declared.complete {
+                return None;
             }
             let parent = style.based_on?;
             let next = declared.parent.get_or_init(|| {

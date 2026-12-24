@@ -141,7 +141,7 @@ fn apply_skipping(
             },
             _ => error,
         };
-        let Some(rest) = props.and_then(|props| without_refused(props, &error)) else {
+        let Some(rest) = props.and_then(|props| without_refused(format, props, &error)) else {
             // The command failed for another reason after skipping: the
             // error is that of the reduced command, so it carries what was
             // skipped (`Error::warnings`) rather than hiding the cause.
@@ -193,7 +193,11 @@ pub(super) fn style_warning<'a>(
 
 /// `props` without the property `error` refused, when `error` is an
 /// `unsupported_property` refusal naming one of them.
-fn without_refused<'a>(props: &Props<'a>, error: &Error) -> Option<Props<'a>> {
+fn without_refused<'a>(
+    format: Option<litchi_core::FileFormat>,
+    props: &Props<'a>,
+    error: &Error,
+) -> Option<Props<'a>> {
     if error.code() != Code::UnsupportedProperty {
         return None;
     }
@@ -204,10 +208,24 @@ fn without_refused<'a>(props: &Props<'a>, error: &Error) -> Option<Props<'a>> {
         // alias, or something that is not one of the props: never guess.
         return None;
     }
+    // RTF diagnoses repeated assignments. Retry with the last spelling
+    // and value so a repeated key does not lose both assignments.
+    let mut remaining = if format == Some(litchi_core::FileFormat::Rtf) {
+        props.iter().filter(|(key, _)| skipped(key)).count()
+    } else {
+        0
+    };
+    let keep_last = remaining > 1;
     Some(
         props
             .iter()
-            .filter(|(key, _)| !skipped(key))
+            .filter(|(key, _)| {
+                if !skipped(key) {
+                    return true;
+                }
+                remaining = remaining.saturating_sub(1);
+                keep_last && remaining == 0
+            })
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect(),
     )

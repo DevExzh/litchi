@@ -40,7 +40,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Find and replace text in Pages, Numbers and Keynote, including shapes and text boxes. Match case or whole words and undo all replacements in one step.
 - XLSB users can edit pattern fills, diagonal borders, cell locks, hyperlink labels, subscript, superscript and rich-text runs. As in XLSX, `fill` now reads and recolors the foreground of a patterned cell. `fill=null` clears the foreground but keeps the pattern. Use `fillPattern=none` to remove it.
 - Edit chart plot options in DOCX, PPTX, XLSX and XLSB, and position XLSX charts with cell ranges.
-- RTF paragraph edits support shading, borders, tabs, direction, line spacing and compatible styles. The Heading, Title and Subtitle styles Word normally writes still require unsupported script-specific fonts. Use `--unsupported warn` to skip unsupported properties and keep the rest of the edit.
+- RTF users can edit paragraph shading, borders, tabs, direction and line spacing, choose fonts by name or theme and set languages by script, and apply Word styles such as Title and TOC Heading with their spacing, kerning and numbering. Use `--unsupported warn` to skip unsupported properties and keep the rest of the edit.
 - RTF edits can add fonts and colors, apply run effects and fills, and set paragraph spacing, hanging indents, outline levels and widow control. Dumps now replay fonts, colors and highlights. Paragraphs under a document-wide `\widowctrl` now report widow control, and DOCX and ODT exports keep it.
 - RTF users can format existing tables, rows and cells, including column widths, borders, Word-compatible cell padding and exact or minimum row heights.
 - `litchi markdown` now prints embedded pictures from PowerPoint, Excel, OpenDocument, RTF and iWork as `data:` URIs on standard output. With `--output`, the Markdown links to image files under `assets/`.
@@ -845,6 +845,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- XLSB accepts the first custom number format in a workbook, validates new format codes and follows Excel’s icon order. Conversions to XLSB retain more conditional formats and long validation lists, and the CLI counts losses by sheet and content type.
 - ODS and FODS preserve significant spaces, tabs and line breaks in cells, formatted runs and comments.
 - New XLSB workbooks, including conversions from XLSX and XLS, now store conditional formats, data validations, hyperlinks and page settings in the order Excel expects. XLSX dumps warn when they skip page fitting, even with only one page count.
 - More XLSB edits, such as merges, sparklines, pictures, slicers and timelines, keep worksheet records in Excel order and preserve sheet and hyperlink identifiers. XLSX sheets with page fitting enabled and no page counts now report `fitToPage=1x1`.
