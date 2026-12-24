@@ -65,6 +65,9 @@ impl Xlsx {
         // The element kind first: a kind the
         // workbook cannot add is `unsupported_element` whatever its parent;
         // an addable kind under the wrong parent is `unsupported_type`.
+        if super::tables::is_table(node.kind_name()) {
+            return self.add_table(&resolve_path(self, &parent)?, node, source, limits);
+        }
         if node.kind_name().eq_ignore_ascii_case("namedrange") {
             let parent = resolve_path(self, &parent)?;
             return self.add_name(&parent, node, limits);
@@ -187,6 +190,15 @@ impl Xlsx {
     }
 
     fn remove_inner<'p>(&self, target: TargetArg<'p>, limits: &SemanticLimits) -> Result<Commit> {
+        if let Some(path) = target.path()
+            && path
+                .path()
+                .steps()
+                .last()
+                .is_some_and(|s| super::tables::is_table(s.name()))
+        {
+            return self.remove_table(&resolve_path(self, path)?, limits);
+        }
         if let Some(commit) = self.edit_name(&target, None, limits)? {
             return Ok(commit);
         }
