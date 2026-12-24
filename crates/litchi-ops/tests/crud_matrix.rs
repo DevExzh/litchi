@@ -660,6 +660,16 @@ const RECIPES: &[Recipe] = &[
         props: &[("url", "https://example.test/"), ("text", "link")],
         start: false,
     },
+    // Exercise a root-level tab definition even when the first paragraph
+    // candidates are grouped runs containing inline objects.
+    Recipe {
+        format: "rtf",
+        element: "tab",
+        fixture: "unified-ops/acceptance-fixtures/parts.rtf",
+        parent: "/body/p[1]",
+        props: &[("pos", "2880"), ("val", "decimal")],
+        start: false,
+    },
     Recipe {
         format: "rtf",
         element: "picture",
