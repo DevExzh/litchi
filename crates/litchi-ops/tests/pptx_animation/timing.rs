@@ -387,3 +387,15 @@ fn paragraphs_of_a_shape_share_a_build() {
         .unwrap();
     assert_eq!(builds(replay.file()), builds(&more));
 }
+
+#[test]
+fn an_effect_can_follow_the_empty_root_of_removed_effects() {
+    let root = r#"<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"/></p:par></p:tnLst></p:timing>"#;
+    let plain = deck();
+    let empty = rewrite(&plain, |s| {
+        s.replace("</p:sld>", &format!("{root}</p:sld>"))
+    });
+    let added = add(&empty, SHAPE, &["effect=fade"]);
+    assert_eq!(tree(&added), tree(&add(&plain, SHAPE, &["effect=fade"])));
+    assert_eq!(xml(&added.remove(FIRST).unwrap()), xml(&plain));
+}

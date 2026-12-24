@@ -108,14 +108,21 @@ impl Index<'_> {
         limit: usize,
     ) -> Plan<()> {
         if self.main == 0 {
-            let list = self.child(self.root, b"p:childTnLst")?;
             id = id.checked_add(1).ok_or(Issue::Structure)?;
             let steps = animations::groups(added, id, 0, 0, id, &[], limit)?;
             let seq = format!(
                 r#"<p:seq concurrent="1" nextAc="seek"><p:cTn id="{id}" dur="indefinite" nodeType="mainSeq"><p:childTnLst>{steps}</p:childTnLst></p:cTn>{}</p:seq>"#,
                 animations::NAVIGATION
             );
-            return self.append(edits, list, seq);
+            // PowerPoint leaves an empty root behind a removed animation.
+            return match self.child(self.root, b"p:childTnLst") {
+                Ok(list) => self.append(edits, list, seq),
+                Err(_) if self.root != 0 && self.children(self.root).next().is_none() => {
+                    let list = format!("<p:childTnLst>{seq}</p:childTnLst>");
+                    self.append(edits, self.root, list)
+                },
+                Err(e) => Err(e),
+            };
         }
         let depth = match added[0].timing.trigger {
             Trigger::OnClick => 0,
