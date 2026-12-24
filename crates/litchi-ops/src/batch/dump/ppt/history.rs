@@ -78,7 +78,7 @@ impl History {
         self.text += text;
         self.file += SLIDE + name;
         self.sizes.push(SLIDE + name);
-        self.list += 96 + outline;
+        self.list += 112 + outline;
         self.total() <= SemanticLimits::default().max_snapshot_bytes()
     }
 
