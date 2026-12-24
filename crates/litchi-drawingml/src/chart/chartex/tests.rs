@@ -288,22 +288,28 @@ fn extended_text_preserves_schema_order_and_escaping() {
 }
 
 #[test]
-fn binning_and_pareto_axis_ids_use_simple_content() {
-    let mut spec = sample(Kind::Pareto).with_categories(Vec::<String>::new());
-    spec.appearance_mut().bins = Some(Bins {
-        count: Some(4),
-        ..Bins::default()
-    });
-    let xml = String::from_utf8(spec.to_xml(None).unwrap()).unwrap();
-    assert!(xml.contains("<cx:binCount>4</cx:binCount>"));
-    assert!(xml.contains("<cx:axisId>2</cx:axisId>"));
-    let old = xml
-        .replace("<cx:binCount>4</cx:binCount>", r#"<cx:binCount val="4"/>"#)
-        .replace("<cx:axisId>1</cx:axisId>", r#"<cx:axisId val="1"/>"#)
-        .replace("<cx:axisId>2</cx:axisId>", r#"<cx:axisId val="2"/>"#);
-    for bytes in [xml.as_bytes(), old.as_bytes()] {
-        let parsed = read(bytes, &Limits::DEFAULT).unwrap();
-        assert_eq!(parsed.spec.appearance().bins.unwrap().count, Some(4));
-        assert!(parsed.is_authored(bytes, &Limits::DEFAULT));
+fn excel_uses_value_attributes_for_bins_and_pareto_axes() {
+    for (count, size, tag, value) in [
+        (Some(4), None, "binCount", "4"),
+        (None, Some(2.5), "binSize", "2.5"),
+    ] {
+        let mut spec = sample(Kind::Pareto).with_categories(Vec::<String>::new());
+        spec.appearance_mut().bins = Some(Bins {
+            count,
+            size,
+            ..Bins::default()
+        });
+        let xml = String::from_utf8(spec.to_xml(None).unwrap()).unwrap();
+        let mut alternate = xml.clone();
+        for (tag, value) in [(tag, value), ("axisId", "1"), ("axisId", "2")] {
+            let attr = format!(r#"<cx:{tag} val="{value}"/>"#);
+            assert!(xml.contains(&attr));
+            alternate = alternate.replace(&attr, &format!("<cx:{tag}>{value}</cx:{tag}>"));
+        }
+        for source in [xml.as_bytes(), alternate.as_bytes()] {
+            let parsed = read(source, &Limits::DEFAULT).unwrap();
+            assert_eq!(parsed.spec.appearance().bins, spec.appearance().bins);
+            assert_eq!(parsed.spec.to_xml(None).unwrap(), xml.as_bytes());
+        }
     }
 }

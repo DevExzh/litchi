@@ -312,16 +312,6 @@ fn write_labels(xml: &mut BoundedXml, labels: &Labels) {
     );
 }
 
-// Older authored parts stored these simple types as attributes. Retain that
-// spelling when replaying their spec so the lossless rebuild check still works.
-fn write_value(xml: &mut BoundedXml, spec: &Spec, tag: &str, value: &str) {
-    if spec.legacy_chartex_values {
-        let _ = write!(xml, r#"<cx:{tag} val="{value}"/>"#);
-    } else {
-        let _ = write!(xml, "<cx:{tag}>{value}</cx:{tag}>");
-    }
-}
-
 fn write_layout(xml: &mut BoundedXml, spec: &Spec) {
     let appearance = spec.appearance();
     match spec.variant().kind {
@@ -366,14 +356,10 @@ fn write_layout(xml: &mut BoundedXml, spec: &Spec) {
             }
             match (bins.count, bins.size) {
                 (Some(count), _) => {
-                    xml.push_str(">");
-                    write_value(xml, spec, "binCount", &count.to_string());
-                    xml.push_str("</cx:binning>");
+                    let _ = write!(xml, r#"><cx:binCount val="{count}"/></cx:binning>"#);
                 },
                 (None, Some(size)) => {
-                    xml.push_str(">");
-                    write_value(xml, spec, "binSize", &size.to_string());
-                    xml.push_str("</cx:binning>");
+                    let _ = write!(xml, r#"><cx:binSize val="{size}"/></cx:binning>"#);
                 },
                 (None, None) => xml.push_str("/>"),
             }
@@ -439,7 +425,7 @@ fn write_series(xml: &mut BoundedXml, spec: &Spec, index: usize, series: &Series
     let _ = write!(xml, r#"<cx:dataId val="{index}"/>"#);
     write_layout(xml, spec);
     if kind == Kind::Pareto {
-        write_value(xml, spec, "axisId", "1");
+        xml.push_str(r#"<cx:axisId val="1"/>"#);
     }
     xml.push_str("</cx:series>");
 }
@@ -546,9 +532,10 @@ pub(crate) fn write_with_limits(
         write_series(&mut xml, spec, index, series);
     }
     if kind == Kind::Pareto {
-        xml.push_str(r#"<cx:series layoutId="paretoLine" ownerIdx="0" uniqueId="{4C495443-4849-4000-8000-0000000000FF}">"#);
-        write_value(&mut xml, spec, "axisId", "2");
-        xml.push_str("</cx:series>");
+        xml.push_str(concat!(
+            r#"<cx:series layoutId="paretoLine" ownerIdx="0" uniqueId="{4C495443-4849-4000-8000-0000000000FF}">"#,
+            r#"<cx:axisId val="2"/></cx:series>"#
+        ));
     }
     xml.push_str("</cx:plotAreaRegion>");
     write_axes(&mut xml, spec);
@@ -1388,14 +1375,6 @@ pub fn read(xml: &[u8], limits: &Limits) -> Result<Parsed> {
     {
         spec = spec.with_title(title);
     }
-    spec.legacy_chartex_values = first
-        .child("axisId")
-        .is_some_and(|n| n.attribute("val").is_some())
-        || first
-            .child("layoutPr")
-            .and_then(|l| l.child("binning"))
-            .and_then(|b| b.child("binSize").or_else(|| b.child("binCount")))
-            .is_some_and(|n| n.attribute("val").is_some());
     formatting::read(&mut spec, chart, plot_area);
     let data_of = |node: &Node| {
         let id = node
