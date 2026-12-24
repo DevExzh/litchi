@@ -284,7 +284,11 @@ src/table/model_discovery/read.rs lazy buffa_numbers_names_generated buffa_numbe
 src/table/model_discovery/rewrite.rs raw
 src/table/model_discovery/tests.rs test
 src/table/physical_sort.rs lazy buffa_table_physical_sort_generated
-src/table/sort_order.rs lazy buffa_numbers_table_sort_order_generated
+src/table/sort_order.rs wire
+src/table/sort_order/read.rs lazy buffa_numbers_table_sort_order_generated
+src/table/sort_order/rewrite.rs raw
+src/table/sort_order/tests.rs test
+src/table/sort_order/wire.rs raw
 src/table/title.rs lazy buffa_numbers_sheet_order_generated buffa_numbers_table_title_generated
 src/table/title/tests.rs test
 src/text/annotation_author.rs wire
