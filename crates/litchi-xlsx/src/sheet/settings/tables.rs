@@ -406,16 +406,16 @@ impl Edit {
         let row = Rect::at(end, data.start().column().get(), end + 1, right)
             .map_err(|_| total_refused("the table ends at the last worksheet row"))?;
         let grown = Rect::new(data.start(), end + 1, right)?;
-        self.check_table_area(sheet, table, Some(data), grown)
-            .map_err(|error| match error {
-                Error::Unsupported { feature } => total_refused(feature),
-                error => error,
-            })?;
         let xml = self.staged.blob(&self.staged.worksheet(sheet)?)?;
         let occupied = crate::workbook::cell_search::occupied(xml, row)?;
         if occupied && !reuse {
             return Err(total_refused("the row below the table is occupied"));
         }
+        self.check_table_area(sheet, table, Some(data), grown)
+            .map_err(|error| match error {
+                Error::Unsupported { feature } => total_refused(feature),
+                error => error,
+            })?;
         Ok((grown, occupied))
     }
 
