@@ -1,6 +1,6 @@
 //! Structural worksheet edits and workbook-wide A1 dependencies.
 
-use super::{guard, splice, unsupported};
+use super::{guard, splice};
 use crate::part_edit::{Staged, exclusively_owned};
 use crate::{EditOptions, Package, Result, raw};
 use litchi_sheet::{COLUMNS, ROWS, Rect};
@@ -45,6 +45,14 @@ impl Shift {
     fn limit(self) -> u32 {
         if self.rows { ROWS } else { COLUMNS }
     }
+}
+
+fn unsupported(reason: &'static str) -> crate::Error {
+    crate::Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "edit_grid",
+        reason,
+    )
 }
 
 fn invalid() -> crate::Error {

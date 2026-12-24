@@ -217,3 +217,40 @@ fn invalid_and_unsupported_row_properties_remain_distinct() {
             .is_err()
     );
 }
+
+// Calc's insertByIndex/removeByIndex on the same rows and columns.
+#[test]
+fn cells_formulas_and_merges_follow_the_same_displacement() {
+    let source = new()
+        .set("/Sheet1/A1:C3", props! {Key::wire("value")=>12})
+        .unwrap()
+        .set("/Sheet1/D4", props! {Key::wire("formula")=>"SUM($A$1:C3)"})
+        .unwrap()
+        .set("/Sheet1/B7:C9", props! {Key::wire("merge")=>true})
+        .unwrap();
+    for (kind, path, formula, anchor, merged) in [
+        ("row", "D5", "SUM($A$1:C4)", "B8", Some("B8:C10")),
+        ("column", "E4", "SUM($A$1:D3)", "C7", Some("C7:D9")),
+        ("row[2]", "D3", "SUM($A$1:C2)", "B6", Some("B6:C8")),
+        ("col[B]", "C4", "SUM($A$1:B3)", "B7", None),
+    ] {
+        let file = if kind.contains('[') {
+            source.remove(format!("/Sheet1/{kind}").as_str()).unwrap()
+        } else {
+            source
+                .apply(add(kind, Some(1), Props::new()))
+                .unwrap()
+                .file()
+                .clone()
+        };
+        let file = litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            read(&file, &format!("/Sheet1/{path}"), "formula").as_deref(),
+            Some(formula)
+        );
+        assert_eq!(
+            read(&file, &format!("/Sheet1/{anchor}"), "merge").as_deref(),
+            merged
+        );
+    }
+}

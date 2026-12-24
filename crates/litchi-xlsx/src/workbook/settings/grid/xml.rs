@@ -71,7 +71,7 @@ pub(super) fn rewrite(
                 depth = depth.checked_sub(1).ok_or_else(invalid)?;
                 let end = bytes.len() - reader.get_ref().len();
                 match tag.local_name().as_ref() {
-                    b"mergeCells" if change.is_some() => {
+                    b"mergeCells" if change.is_some() && band.is_none() => {
                         let (begin, count, checkpoint) = merges.take().ok_or_else(invalid)?;
                         if kept == 0 {
                             edits.truncate(checkpoint);
@@ -330,7 +330,7 @@ pub(super) fn rewrite(
                 b"dimension" => {
                     dimension = Some(attr(b"ref")?);
                 },
-                b"mergeCells" if !empty => {
+                b"mergeCells" if !empty && band.is_none() => {
                     merges = Some((start, attr(b"count")?, edits.len()));
                     kept = 0;
                 },
@@ -416,11 +416,23 @@ pub(super) fn rewrite(
                     continue;
                 }
                 let selection = matches!(name, b"selection" | b"pane" | b"sheetView");
-                if band.is_some() {
-                    if !selection {
-                        return Err(unsupported(
-                            "cell shift intersects worksheet range metadata",
-                        ));
+                if let Some(area) = band {
+                    // Cell shifts never rewrite formulas or range metadata.
+                    // A merged cell in the moving band cannot be split.
+                    if name == b"mergeCell" {
+                        let merge = Rect::from_a1(&xml[range]).map_err(|_| invalid())?;
+                        let (r, c) = merge.end();
+                        if r > area.start().row().get()
+                            && c > area.start().column().get()
+                            && if shift.rows {
+                                merge.start().column().get() < area.end().1
+                            } else {
+                                merge.start().row().get() < area.end().0
+                            }
+                        {
+                            return Err(unsupported("cell shift intersects a merged range"));
+                        }
+                        include(merge);
                     }
                 } else if !remove && let Some(out) = shift.ranges(&xml[range.clone()], selection)? {
                     edits.push((range, out));
