@@ -37,6 +37,8 @@ use super::{
 };
 use crate::namespace::is_wordprocessing_namespace;
 
+mod authoring;
+use authoring::field_markup;
 mod forms;
 pub use forms::{FormChange, FormField, FormRefusal};
 
@@ -1600,37 +1602,6 @@ fn bookmark_markup(prefix: &str, id: i64, name: &str, text: Option<&str>) -> Res
 
 /// The markup of a new complex field: its begin, instruction, separate,
 /// result and end runs, each carrying `properties`.
-fn field_markup(
-    prefix: &str,
-    properties: &[u8],
-    instruction: &str,
-    result: Option<&str>,
-) -> Result<Vec<u8>> {
-    check_text(instruction).map_err(|reason| refused(0, reason))?;
-    if instruction.trim().is_empty() {
-        return Err(refused(0, Refusal::InvalidPropertyValue));
-    }
-    let properties = String::from_utf8_lossy(properties);
-    let marker = |kind: &str| {
-        format!(
-            "<{prefix}r>{properties}<{prefix}fldChar {prefix}fldCharType=\"{kind}\"/></{prefix}r>"
-        )
-    };
-    let mut out = marker("begin");
-    out.push_str(&format!(
-        "<{prefix}r>{properties}<{prefix}instrText xml:space=\"preserve\">"
-    ));
-    escape(&mut out, instruction);
-    out.push_str(&format!("</{prefix}instrText></{prefix}r>"));
-    out.push_str(&marker("separate"));
-    if let Some(result) = result.filter(|result| !result.is_empty()) {
-        check_text(result).map_err(|reason| refused(0, reason))?;
-        out.push_str(&text_run(prefix, properties.as_bytes(), result));
-    }
-    out.push_str(&marker("end"));
-    Ok(out.into_bytes())
-}
-
 /// A namespace prefix as the markup builders take it: `w:`, or empty.
 fn qualifier(prefix: &[u8]) -> String {
     if prefix.is_empty() {
