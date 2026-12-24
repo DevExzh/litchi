@@ -19,6 +19,8 @@ mod docx;
 mod ods;
 #[cfg(feature = "odt")]
 mod odt;
+#[cfg(feature = "ppt")]
+mod ppt;
 mod presentation;
 use presentation::presentation;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
@@ -141,7 +143,7 @@ const fn plan(format: FileFormat) -> Option<Plan> {
         FileFormat::Xlsx | FileFormat::Xlsb | FileFormat::Ods | FileFormat::Xls => {
             Some(Plan::Workbook)
         },
-        FileFormat::Pptx => Some(Plan::Presentation),
+        FileFormat::Pptx | FileFormat::Ppt => Some(Plan::Presentation),
         _ => None,
     }
 }
@@ -167,7 +169,7 @@ impl File {
     /// Supported: DOCX, ODT, RTF and DOC body paragraphs, runs (with
     /// hyperlinks, breaks and tabs) and tables; XLSX, XLSB, ODS and XLS
     /// sheets and cells, with row layout in XLSX and XLS. PPTX slides (by layout name),
-    /// placeholders and shapes.
+    /// placeholders and shapes. PPT slide names, layouts, titles and body text.
     ///
     /// # Errors
     /// Returns `unsupported_capability` naming the format for the other
@@ -227,6 +229,8 @@ impl File {
                 }
             },
             (Plan::Workbook, _) => workbook(&mut out, &root, self, format)?,
+            #[cfg(feature = "ppt")]
+            (Plan::Presentation, _) if format == FileFormat::Ppt => ppt::slides(&mut out, self)?,
             (Plan::Presentation, _) => presentation(&mut out, &root, format)?,
         }
         #[cfg(feature = "doc")]
@@ -343,7 +347,7 @@ fn refused(file: &File) -> Error {
         Code::UnsupportedCapability,
         "dump is not available for this format",
     )
-    .with_suggestion("dump covers DOCX, ODT, RTF, DOC, XLSX, XLSB, ODS, XLS and PPTX");
+    .with_suggestion("dump covers DOCX, ODT, RTF, DOC, XLSX, XLSB, ODS, XLS, PPT and PPTX");
     match file.format() {
         Some(format) => error.with_format(format),
         None => error,
