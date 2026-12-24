@@ -22,6 +22,7 @@ impl Node<'_> {
         props: &Props<'_>,
         dropped: &mut Vec<&'static str>,
         omitted_default_lock: &mut bool,
+        omitted_number_format: &mut bool,
     ) -> Result<bool> {
         let key = prop.key();
         // Repeating the workbook defaults on each value would split a
@@ -40,6 +41,12 @@ impl Node<'_> {
                     matches!(cell.state()?, CellState::Stored(record) if record.style_id() == 0);
                 *omitted_default_lock |= default_xf;
                 return Ok(default_xf);
+            },
+            ("numberformat", Value::Text(code))
+                if litchi_xlsb::cell_values::validate_number_format(code).is_err() =>
+            {
+                *omitted_number_format = true;
+                return Ok(true);
             },
             // A partial source style may lack a writable line or pattern.
             ("border.diagonalUp" | "border.diagonalDown", _)

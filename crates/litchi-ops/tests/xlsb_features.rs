@@ -2167,9 +2167,8 @@ fn autofit_counts_wide_characters_and_limits_the_longest_line() {
 }
 
 #[test]
-fn malformed_number_formats_are_rejected_only_for_columns() {
+fn cells_ranges_and_columns_validate_new_number_formats() {
     use litchi_ops::Key;
-    let col = "/Sheet1/col[C]";
     let file = workbook();
     for code in [
         "[Bad",
@@ -2181,16 +2180,18 @@ fn malformed_number_formats_are_rejected_only_for_columns() {
         "0_",
         "0\\",
     ] {
-        let error = file
-            .set(col, props! {Key::wire("numberformat") => code})
-            .unwrap_err();
-        assert_eq!(error.code(), Code::InvalidValue, "{code}: {error:?}");
+        for path in ["/Sheet1/col[C]", "/Sheet1/C1", "/Sheet1/C1:C2"] {
+            let error = file
+                .set(path, props! {Key::wire("numberformat") => code})
+                .unwrap_err();
+            assert_eq!(error.code(), Code::InvalidValue, "{path} {code}: {error:?}");
+        }
     }
     let code = r#"[Red]0.00;0";[";0;@"#;
-    let changed = file
-        .set(col, props! {Key::wire("numberformat") => code})
-        .unwrap();
-    assert_eq!(prop(&changed, col, "numberformat").as_deref(), Some(code));
-    file.set("/Sheet1/C1", props! {Key::wire("numberformat") => "[Bad"})
-        .unwrap();
+    for path in ["/Sheet1/col[C]", "/Sheet1/C1"] {
+        let changed = file
+            .set(path, props! {Key::wire("numberformat") => code})
+            .unwrap();
+        assert_eq!(prop(&changed, path, "numberformat").as_deref(), Some(code));
+    }
 }
