@@ -706,6 +706,12 @@
           "set": false,
           "get": true
         },
+        "sort": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "merge": {
           "type": "scalar",
           "clearable": true,
@@ -827,6 +833,12 @@
         },
         "printTitleCols": {
           "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "sortHeader": {
+          "type": "bool",
           "add": false,
           "set": true,
           "get": false
@@ -1699,6 +1711,12 @@
           "set": true,
           "get": true
         },
+        "sort": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "value": {
           "type": "scalar",
           "aliases": [
@@ -2419,6 +2437,12 @@
           ],
           "add": false,
           "set": false,
+          "get": false
+        },
+        "sortHeader": {
+          "type": "bool",
+          "add": false,
+          "set": true,
           "get": false
         }
       }
