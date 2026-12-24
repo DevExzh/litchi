@@ -49,6 +49,8 @@ pub(crate) enum StepPatch {
     Metadata(litchi_xls::package::metadata::Patch),
     /// A worksheet-feature edit.
     Features(litchi_xls::sheet_features::edit::Patch),
+    /// A worksheet filter, with the number of rows it could not judge.
+    Filtered(litchi_xls::sheet_features::edit::Patch, usize),
     /// One operation followed by its worksheet features, such as tab color or merged cells.
     WithFeatures(Box<StepPatch>, litchi_xls::sheet_features::edit::Patch),
 }
@@ -59,7 +61,7 @@ impl StepPatch {
             Self::Visibility(patch) => patch.before(),
             Self::Primary(patch) => patch.before(),
             Self::Metadata(patch) => patch.before_bytes(),
-            Self::Features(patch) => patch.before(),
+            Self::Features(patch) | Self::Filtered(patch, _) => patch.before(),
             Self::WithFeatures(insert, _) => insert.before(),
         }
     }
@@ -69,7 +71,9 @@ impl StepPatch {
             Self::Visibility(patch) => patch.after(),
             Self::Primary(patch) => patch.after(),
             Self::Metadata(patch) => patch.after_bytes(),
-            Self::Features(patch) | Self::WithFeatures(_, patch) => patch.after(),
+            Self::Features(patch) | Self::Filtered(patch, _) | Self::WithFeatures(_, patch) => {
+                patch.after()
+            },
         }
     }
 }
@@ -153,11 +157,16 @@ impl SheetSettings {
         if let Some(panes) = self.freeze {
             edit.set_frozen_panes(sheet, panes).map_err(native)?;
         }
-        if let Some((key, value)) = &self.filter {
-            value.stage(edit, sheet, key)?;
-        }
-        if let Some(page) = &self.page {
-            edit.set_sheet_page(sheet, page).map_err(native)?;
+        // A filter needs an unprotected sheet, in either order of the keys.
+        let unprotect = (self.page.as_ref()).is_some_and(|page| page.protect == Some(false));
+        for page in [unprotect, !unprotect] {
+            if page {
+                if let Some(page) = &self.page {
+                    edit.set_sheet_page(sheet, page).map_err(native)?;
+                }
+            } else if let Some((key, value)) = &self.filter {
+                value.stage(edit, sheet, key)?;
+            }
         }
         Ok(())
     }

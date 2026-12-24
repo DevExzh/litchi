@@ -85,6 +85,11 @@ pub(crate) fn render(c: &Column) -> Option<String> {
     serde_json::to_string(&[if c.or { "or" } else { "and" }, &a, &b]).ok()
 }
 
+/// Whether the column has no condition.
+pub(super) fn is_clear(c: &Column) -> bool {
+    c.extension.is_none() && c.rank.is_none() && matches!(c.conditions[0], Operand::None)
+}
+
 fn bad(key: &str) -> crate::error::Error {
     error(
         Code::InvalidValue,
@@ -93,12 +98,11 @@ fn bad(key: &str) -> crate::error::Error {
     .with_property_wire(key.to_owned())
 }
 
-pub(super) fn unsupported(key: &str) -> crate::error::Error {
-    error(
-        Code::UnsupportedProperty,
+fn unsupported(key: &str) -> crate::error::Error {
+    super::unsupported(
+        key,
         "this filter criterion cannot be stored in a classic XLS filter",
     )
-    .with_property_wire(key.to_owned())
 }
 
 fn operand(key: &str, op: usize, raw: &str) -> Result<Operand> {
@@ -164,7 +168,9 @@ fn operator(key: &str, name: &str) -> Result<usize> {
         .ok_or_else(|| unsupported(key))
 }
 
-pub(super) fn parse(key: &str, index: u16, op: Option<&str>, raw: &str) -> Result<Column> {
+/// A column without conditions stands for a filter to clear. `None` is an
+/// assignment without effect.
+pub(super) fn parse(key: &str, index: u16, op: Option<&str>, raw: &str) -> Result<Option<Column>> {
     let mut c = Column {
         index,
         or: false,
@@ -172,6 +178,9 @@ pub(super) fn parse(key: &str, index: u16, op: Option<&str>, raw: &str) -> Resul
         extension: None,
         conditions: [Operand::None, Operand::None],
     };
+    if op.is_none() && matches!(raw.trim(), "" | "none") {
+        return Ok(Some(c));
+    }
     let pair = |text: &str| {
         let (name, value) = text.split_once('=').ok_or_else(|| bad(key))?;
         operand(key, operator(key, name)?, value)
@@ -190,7 +199,7 @@ pub(super) fn parse(key: &str, index: u16, op: Option<&str>, raw: &str) -> Resul
             pair(a.as_str().ok_or_else(|| bad(key))?)?,
             pair(b.as_str().ok_or_else(|| bad(key))?)?,
         ];
-        return Ok(c);
+        return Ok(Some(c));
     }
     let (name, raw) = match op {
         Some(name) => (name, raw),
@@ -198,6 +207,14 @@ pub(super) fn parse(key: &str, index: u16, op: Option<&str>, raw: &str) -> Resul
     };
     let op = operator(key, name)?;
     match op {
+        17 | 18
+            if matches!(
+                raw.trim().to_ascii_lowercase().as_str(),
+                "0" | "false" | "no" | "off"
+            ) =>
+        {
+            return Ok(None);
+        },
         11 | 12 => {
             let (lo, hi) = raw.split_once(',').ok_or_else(|| bad(key))?;
             c.or = op == 12;
@@ -216,5 +233,5 @@ pub(super) fn parse(key: &str, index: u16, op: Option<&str>, raw: &str) -> Resul
         },
         _ => c.conditions[0] = operand(key, op, raw)?,
     }
-    Ok(c)
+    Ok(Some(c))
 }

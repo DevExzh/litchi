@@ -1,16 +1,34 @@
 //! Worksheet auto-filter assignments. Group column keys before applying the range.
 
 use super::{
-    Code, Data, Operation, Parent, Props, Result, SemanticLimits, WriteCommit, Xls, admit, error,
-    feature_path, features, missing, native, parse_area, sf,
+    Code, Data, Operation, Parent, Props, Result, SemanticLimits, StepPatch, WriteCommit, Xls,
+    admit, error, feature_path, features, missing, native, parse_area, sf,
 };
-use crate::format::xls::owner::SheetHandle;
+use crate::format::xls::{features::AutofilterKey, owner::SheetHandle};
 use litchi_xls::{
     sheet_features::edit::FilterColumn as Column, writer::AutoFilterConditionWrite as Operand,
 };
 
 pub(in crate::format::xls) mod criteria;
 mod evaluate;
+
+fn unsupported(key: &str, message: impl Into<String>) -> crate::error::Error {
+    error(Code::UnsupportedProperty, message).with_property_wire(key.to_owned())
+}
+
+/// Name the assignment that the state of the worksheet forbids, so that a
+/// caller can skip it. Limits and damaged files keep their own code.
+fn refusal(leaf: sf::edit::Error, key: &str) -> crate::error::Error {
+    let refused = matches!(leaf, sf::edit::Error::Refused(_));
+    let error = native(leaf);
+    if !refused {
+        return error;
+    }
+    if error.code() == Code::InvalidValue {
+        return error.with_property_wire(key.to_owned());
+    }
+    unsupported(key, error.message())
+}
 
 fn range(key: &str, value: &str) -> Result<sf::Area> {
     parse_area(value)
@@ -74,7 +92,21 @@ impl Xls {
                 error(Code::InvalidValue, "XLS filter offsets run from 0 to 255")
                     .with_property_wire(k.to_owned())
             })?;
-            let c = criteria::parse(k, index, op, &value.to_string())?;
+            let raw = value.to_string();
+            // An extended filter can only be set to what a read reports.
+            let extended = columns.iter().find(|c| {
+                c.index == index
+                    && c.extension.is_some()
+                    && op.is_none()
+                    && criteria::render(c).as_deref() == Some(raw.as_str())
+            });
+            let c = match extended {
+                Some(c) => c.clone(),
+                None => match criteria::parse(k, index, op, &raw)? {
+                    Some(c) => c,
+                    None => continue,
+                },
+            };
             if let Some((prev, name)) = changes.iter_mut().find(|(p, _)| p.index == index) {
                 if op.is_none()
                     || !name.contains('.')
@@ -101,8 +133,13 @@ impl Xls {
         } else {
             Operation::Add
         };
-        for (_, name, arg) in admit(&features::AUTOFILTER_TABLE, operation, &rest)? {
-            area = Some(range(name, &arg.text().unwrap_or_default())?);
+        let mut reapply = None;
+        for (id, name, arg) in admit(&features::AUTOFILTER_TABLE, operation, &rest)? {
+            if id == AutofilterKey::Reapply {
+                reapply = Some(arg.flag());
+            } else {
+                area = Some(range(name, &arg.text().unwrap_or_default())?);
+            }
         }
         let area = area.ok_or_else(|| missing("range", "an auto-filter needs a range"))?;
         if area.first_row == u16::MAX
@@ -116,48 +153,84 @@ impl Xls {
             )
             .with_property_wire("range"));
         }
-        let key = changes.first().map_or_else(
-            || rest.iter().next().map_or("range", |(k, _)| k.as_str()),
-            |(_, k)| *k,
-        );
+        let width = area.last_column - area.first_column + 1;
+        if let Some((_, k)) = changes.iter().find(|(c, _)| c.index >= width) {
+            return Err(error(
+                Code::InvalidValue,
+                format!("the filter range has {width} columns, counted from criteria0"),
+            )
+            .with_property_wire((*k).to_owned()));
+        }
+        // Setting what the filter already holds changes nothing, not even
+        // the rows shown or hidden by hand since it was applied.
+        changes.retain(|(c, _)| match columns.iter().find(|p| p.index == c.index) {
+            Some(old) => {
+                let text = criteria::render(c);
+                text.is_none() || text != criteria::render(old)
+            },
+            None => !criteria::is_clear(c),
+        });
         let unchanged_range =
             matches!(current, Some(Data::Autofilter(f, _)) if f.area == Some(area));
-        if columns.iter().any(|c| c.extension.is_some())
-            && (!changes.is_empty() || !unchanged_range)
-        {
-            return Err(criteria::unsupported(key));
+        let idle = changes.is_empty() && unchanged_range && reapply != Some(true);
+        let range_key = rest
+            .iter()
+            .map(|(k, _)| k.as_str())
+            .find(|k| unchanged_range || !k.eq_ignore_ascii_case("reapply"))
+            .unwrap_or("range");
+        let key = changes.first().map_or(range_key, |(_, k)| *k);
+        if !idle && columns.iter().any(|c| c.extension.is_some()) {
+            return Err(unsupported(
+                key,
+                "the worksheet has an extended filter (a list, color, icon or date), which is read-only",
+            ));
         }
-        if changes.is_empty() && (columns.is_empty() || unchanged_range) {
+        if idle || changes.is_empty() && columns.is_empty() {
             let (commit, ()) = publish!(self, limits, |edit| edit
                 .set_auto_filter(sheet, Some(area))
-                .map_err(native)?);
+                .map_err(|e| refusal(e, key))?);
             return Ok(commit);
         }
-        for (c, k) in changes {
-            if c.index > area.last_column - area.first_column {
-                return Err(error(
-                    Code::InvalidValue,
-                    "the criterion is outside the XLS filter range",
-                )
-                .with_property_wire(k.to_owned()));
-            }
+        for (c, _) in changes {
             columns.retain(|p| p.index != c.index);
-            columns.push(c);
+            if !criteria::is_clear(&c) {
+                columns.push(c);
+            }
         }
-        if columns
-            .iter()
-            .any(|c| c.index > area.last_column - area.first_column)
-        {
-            return Err(criteria::unsupported(key));
+        if let Some(c) = columns.iter().find(|c| c.index >= width) {
+            return Err(unsupported(
+                range_key,
+                format!(
+                    "the new range leaves out the column of criteria{}: clear that criterion first",
+                    c.index
+                ),
+            ));
         }
         columns.sort_unstable_by_key(|c| c.index);
-        let handle = SheetHandle::at(self, sheet)?
-            .ok_or_else(|| error(Code::PathNotFound, "the worksheet is missing"))?;
-        let hidden = evaluate::hidden(&handle.value_grid()?, area, &mut columns);
         let mut edit = self.feature_edit(limits.max_snapshot_bytes())?;
+        let apply = reapply != Some(false);
+        let mut hidden = vec![None; usize::from(area.last_row - area.first_row)];
+        let mut unknown = 0;
+        // A ranking stores the number at its cutoff.
+        if apply || columns.iter().any(|c| c.rank.is_some()) {
+            let handle = SheetHandle::at(self, sheet)?
+                .ok_or_else(|| error(Code::PathNotFound, "the worksheet is missing"))?;
+            let uncalculated = edit.uncalculated(sheet, area).map_err(native)?;
+            let rows = evaluate::hidden(&handle.value_grid()?, area, &mut columns, &uncalculated);
+            if apply {
+                unknown = rows.iter().filter(|row| row.is_none()).count();
+                hidden = rows;
+            }
+        }
         edit.set_filter_columns(sheet, area, &columns, &hidden)
-            .map_err(|_| criteria::unsupported(key))?;
-        self.publish_features(edit.commit().map_err(native)?, limits)
+            .map_err(|e| refusal(e, key))?;
+        let mut commit = self.publish_features(edit.commit().map_err(native)?, limits)?;
+        if unknown > 0
+            && let StepPatch::Features(patch) = commit.patch
+        {
+            commit.patch = StepPatch::Filtered(patch, unknown);
+        }
+        Ok(commit)
     }
 }
 
@@ -191,7 +264,7 @@ impl SheetFilter {
                     .unwrap_or(sf::Area::cell(0, 0)),
             ),
         };
-        edit.set_filter_range(sheet,area)
-            .map_err(|_| error(Code::UnsupportedProperty,"the sheet filter cannot be changed here. Use the autofilter node to resize a range with criteria").with_property_wire(key))
+        edit.set_filter_range(sheet, area)
+            .map_err(|e| refusal(e, key))
     }
 }

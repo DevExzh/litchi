@@ -94,6 +94,27 @@ pub(super) fn apply_item(
             ..result
         });
     }
+    #[cfg(feature = "xls")]
+    if result.changed
+        && let Some(rows) = edit.unfiltered_rows()
+    {
+        let mut warnings = result.warnings.into_vec();
+        warnings.push(
+            Error::new(
+                Code::UnsupportedCapability,
+                format!(
+                    "the filter left {rows} rows as they are: their formulas have no stored result"
+                ),
+            )
+            .with_suggestion("save the file in a spreadsheet application, then set reapply=true on the autofilter")
+            .with_format(litchi_core::FileFormat::Xls)
+            .with_item(index),
+        );
+        return Ok(Applied {
+            warnings: warnings.into_boxed_slice(),
+            ..result
+        });
+    }
     #[cfg(feature = "xlsb")]
     if result.changed
         && let Some(message) = edit.dropped_warning()

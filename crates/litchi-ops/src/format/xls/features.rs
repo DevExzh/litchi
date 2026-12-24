@@ -249,7 +249,7 @@ impl Feature {
                 Some(AutofilterKey::Range) => filter.area.map(|area| owned(area_label(area))),
                 _ => columns
                     .iter()
-                    .find(|c| usize::from(c.index) == index - 1)
+                    .find(|c| usize::from(c.index) + 1 == index)
                     .and_then(super::feature_write::filter::criteria::render)
                     .map(owned),
             },
@@ -1351,11 +1351,13 @@ fn validation_value<'a>(
 pub(crate) enum AutofilterKey {
     Range,
     Criteria,
+    Reapply,
 }
 
 keyed!(AutofilterKey, AutofilterKey, AUTOFILTER_TABLE, AUTOFILTER_PROPS, AUTOFILTER_KEYS, [
     entry(read("range", TEXT), Access::SetAndAdd(AutofilterKey::Range)) => Range,
     entry(read("criteria0", TEXT), Access::SetAndAdd(AutofilterKey::Criteria)) => Criteria,
+    entry(write_only("reapply", BOOL), Access::SetAndAdd(AutofilterKey::Reapply)) => Reapply,
 ], [alias("ref", 0)]);
 
 /// Page-break keys; row breaks name their row, column breaks their column.

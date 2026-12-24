@@ -4,6 +4,7 @@ use super::{Area, Edit, Result, refused, stream, u16_at, u32_at};
 use crate::autofilter::{
     FilterCondition, FilterJoin, FilterOperator as Op, FilterValue, parse_autofilter,
 };
+use crate::cell::error_text;
 use crate::sheet_features::WorksheetRecords;
 use crate::writer::AutoFilterConditionWrite as Operand;
 use litchi_core::edit::RefusalKind;
@@ -22,6 +23,9 @@ pub struct FilterColumn {
     /// Read-only extended filter type, when the classic operands cannot represent it.
     pub extension: Option<u32>,
 }
+
+/// The error values that a cell and a condition can hold.
+static ERRORS: [u8; 7] = [0x00, 0x07, 0x0f, 0x17, 0x1d, 0x24, 0x2a];
 
 fn operand(c: FilterCondition, kind: u8) -> Option<Operand> {
     let operator = match c.operator {
@@ -43,6 +47,10 @@ fn operand(c: FilterCondition, kind: u8) -> Option<Operand> {
             _ => Operand::String { operator, value },
         },
         FilterValue::Bool(value) => Operand::Bool { operator, value },
+        FilterValue::Error(code) if ERRORS.contains(&code) => Operand::String {
+            operator,
+            value: error_text(code),
+        },
         FilterValue::MatchAll => Operand::MatchAll {
             operator: if kind == 0x0e { 5 } else { 2 },
         },
@@ -90,7 +98,8 @@ impl FilterColumn {
             && let Some(second) = operand(c.condition2, data[14])
         {
             column.conditions = [first, second];
-            column.or = c.join == FilterJoin::Or;
+            // Excel can leave the join bit set beside a single condition.
+            column.or = c.join == FilterJoin::Or && !matches!(column.conditions[1], Operand::None);
             column.rank = c
                 .is_top10
                 .then_some((flags & 32 != 0, flags & 64 != 0, flags >> 7));
@@ -101,16 +110,42 @@ impl FilterColumn {
 
     fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
         let start = out.len();
-        let [a, b] = &self.conditions;
+        let mut errors = [None; 2];
+        let mut operands = self.conditions.clone();
+        for (operand, error) in operands.iter_mut().zip(&mut errors) {
+            // An error value has its own operand form, without a string.
+            if let Operand::String { operator, value } = operand
+                && value.starts_with('#')
+                && let Some(code) = ERRORS.iter().find(|code| error_text(**code) == *value)
+            {
+                *error = Some(*code);
+                *operand = Operand::Bool {
+                    operator: *operator,
+                    value: false,
+                };
+            }
+        }
+        let [a, b] = &operands;
         crate::writer::biff::write_autofilter(out, self.index, self.or, false, false, false, a, b)?;
         let bytes = &mut out[start + 4..];
         if let Some((top, percent, n)) = self.rank {
             let flags = 16 | u16::from(top) << 5 | u16::from(percent) << 6 | n << 7;
             bytes[2..4].copy_from_slice(&flags.to_le_bytes());
+            return Ok(());
         }
-        for (slot, op) in self.conditions.iter().enumerate() {
+        for (slot, op) in operands.iter().enumerate() {
+            let at = 4 + 10 * slot;
             if matches!(op, Operand::MatchAll { operator: 5 }) {
-                bytes[4 + 10 * slot] = 0x0e;
+                bytes[at] = 0x0e;
+            }
+            if let Some(code) = errors[slot] {
+                bytes[at + 2] = code;
+                bytes[at + 3] = 1;
+            }
+            // fSimple1 and fSimple2: a string without wildcards (its
+            // fCompare byte is set), blanks or non-blanks.
+            if matches!(bytes[at], 0x0c | 0x0e) || bytes[at] == 6 && bytes[at + 7] != 0 {
+                bytes[2] |= 4 << slot;
             }
         }
         Ok(())
@@ -118,8 +153,32 @@ impl FilterColumn {
 }
 
 impl Edit {
-    /// Set the filter area and the complete set of column conditions. Row
-    /// visibility must correspond to the same snapshot of the worksheet.
+    /// The formula cells of `area` below its header that have no stored
+    /// result, in row order: an empty result marked for calculation.
+    ///
+    /// # Errors
+    /// Returns an error if the worksheet records cannot be read.
+    pub fn uncalculated(&mut self, sheet: usize, area: Area) -> Result<Vec<(u16, u16)>> {
+        self.ensure_ready()?;
+        let (_, layout) = self.sheet(sheet)?;
+        let mut cells: Vec<_> = layout.records[layout.dimensions + 1..layout.cells_end]
+            .iter()
+            .filter(|r| r.kind == 0x06)
+            .map(|r| r.payload(&self.stream))
+            .filter(|p| p.len() >= 16 && p[6] == 3 && p[12..14] == [0xff; 2] && p[14] & 1 != 0)
+            .map(|p| (u16_at(p, 0), u16_at(p, 2)))
+            .filter(|(row, column)| {
+                (area.first_row + 1..=area.last_row).contains(row)
+                    && (area.first_column..=area.last_column).contains(column)
+            })
+            .collect();
+        cells.sort_unstable();
+        Ok(cells)
+    }
+
+    /// Set the filter area and the complete set of column conditions. `hidden`
+    /// states for each row below the header whether the filter hides it;
+    /// `None` leaves the row as it is.
     ///
     /// # Errors
     /// Refuses columns outside the area, repeated columns and opaque extensions.
@@ -128,7 +187,7 @@ impl Edit {
         sheet: usize,
         area: Area,
         columns: &[FilterColumn],
-        hidden: &[bool],
+        hidden: &[Option<bool>],
     ) -> Result<()> {
         self.ensure_ready()?;
         let (_, layout) = self.sheet(sheet)?;
@@ -136,7 +195,7 @@ impl Edit {
         if header.iter().any(|r| r.kind == stream::AUTO_FILTER12) {
             return Err(refused(
                 RefusalKind::UnsupportedOperation,
-                "XLS extended filter criteria are read-only",
+                "the worksheet has an extended filter (a list, color, icon or date), which is read-only",
             ));
         }
         let mut bytes = Vec::new();
@@ -169,9 +228,10 @@ impl Edit {
             if let Some(r) = original.next_if(|r| u16_at(r.payload(&self.stream), 0) == c.index) {
                 let old = FilterColumn::classic(r.payload(&self.stream));
                 let mut canonical = Vec::new();
+                // The conditions of a ranking filter are ignored.
                 if old.extension.is_none()
-                    && old.encode(&mut canonical).is_ok()
-                    && canonical == bytes[start..]
+                    && (old.rank.is_some() && old.rank == c.rank
+                        || old.encode(&mut canonical).is_ok() && canonical == bytes[start..])
                 {
                     bytes.truncate(start);
                     bytes.extend_from_slice(r.bytes(&self.stream));
@@ -197,6 +257,19 @@ impl Edit {
                 RefusalKind::Protected,
                 "the worksheet is protected",
             ));
+        }
+        // Moving the filter shows the rows of its old range.
+        let mut hidden = hidden.to_vec();
+        if hidden.contains(&None) {
+            for r in &layout.records[layout.dimensions + 1..layout.cells_end] {
+                let data = r.payload(&self.stream);
+                if r.kind == ROW && data.len() >= 16 {
+                    let i = usize::from(u16_at(data, 0).wrapping_sub(area.first_row + 1));
+                    if let Some(row) = hidden.get_mut(i).filter(|row| row.is_none()) {
+                        *row = Some(data[12] & 0x20 != 0);
+                    }
+                }
+            }
         }
         self.set_auto_filter(sheet, Some(area))?;
         let (_, layout) = self.sheet(sheet)?;
@@ -239,7 +312,7 @@ impl Edit {
         // itself change length when the filter hides previously empty rows.
         let (_, layout) = self.sheet(sheet)?;
         self.filter_arrows(&layout, area, columns)?;
-        self.filter_rows(&layout, area.first_row + 1, hidden)
+        self.filter_rows(&layout, area.first_row + 1, &hidden)
     }
 
     /// Apply the sheet's range shortcut without dropping active criteria.
@@ -284,7 +357,7 @@ impl Edit {
         {
             return Err(refused(
                 RefusalKind::UnsupportedProperty,
-                "resize a filtered worksheet on its auto-filter node",
+                "the filter has criteria: set the range on the autofilter node instead",
             ));
         }
         self.set_auto_filter(sheet, area)
@@ -309,10 +382,12 @@ impl Edit {
     }
 }
 
+const ROW: u16 = 0x208;
+
 // Excel stores the filtered state in the Row record's hidden bit.
 pub(super) fn clear_rows(bytes: &mut [u8], layout: &stream::Sheet, area: Area) {
     for r in &layout.records[layout.dimensions + 1..layout.cells_end] {
-        if r.kind == 0x208 && r.payload(bytes).len() >= 16 {
+        if r.kind == ROW && r.payload(bytes).len() >= 16 {
             let row = u16_at(r.payload(bytes), 0);
             if row > area.first_row && row <= area.last_row {
                 bytes[r.start + 16] &= !0x20;
@@ -360,33 +435,30 @@ impl Edit {
                 && u16_at(p, 50) == 0
             {
                 let active = columns.iter().any(|c| c.index == col - area.first_column);
-                // Calc marks an active arrow with 0x08 in the short FtLbsData
-                // form. Keep that convention on those objects.
-                let mask = if u16_at(&self.stream, obj.start + 4 + 48) == 16 {
-                    8
-                } else {
-                    4
-                };
                 let flags = &mut self.stream[obj.start + 4 + 60];
-                *flags = (*flags & !mask) | if active { mask } else { 0 };
+                *flags = *flags & !8 | u8::from(active) << 3;
             }
         }
         Ok(())
     }
 
-    // Only missing hidden rows need a new row-block layout. On an ordinary
-    // populated sheet leave every byte except the hidden bits in place.
-    fn filter_rows(&mut self, layout: &stream::Sheet, first: u16, hidden: &[bool]) -> Result<()> {
-        const ROW: u16 = 0x208;
+    // Only missing hidden rows need new records. On an ordinary populated
+    // sheet leave every byte except the hidden bits in place.
+    fn filter_rows(
+        &mut self,
+        layout: &stream::Sheet,
+        first: u16,
+        hidden: &[Option<bool>],
+    ) -> Result<()> {
         const DB_CELL: u16 = 0xd7;
         let unsupported = || {
             refused(
                 RefusalKind::UnsupportedContent,
-                "cannot rebuild the XLS filter row blocks",
+                "the row table of the worksheet cannot take the rows that the filter hides",
             )
         };
         let records = &layout.records[layout.dimensions + 1..layout.cells_end];
-        let mut absent = hidden.to_vec();
+        let mut absent: Vec<_> = hidden.iter().map(|h| *h == Some(true)).collect();
         for r in records.iter().filter(|r| r.kind == ROW) {
             if r.payload(&self.stream).len() < 16 {
                 return Err(unsupported());
@@ -394,7 +466,9 @@ impl Edit {
             let i = usize::from(u16_at(r.payload(&self.stream), 0).wrapping_sub(first));
             if let Some(flag) = absent.get_mut(i) {
                 let byte = &mut self.stream[r.start + 16];
-                *byte = (*byte & !0x20) | (u8::from(hidden[i]) << 5);
+                if let Some(hide) = hidden[i] {
+                    *byte = (*byte & !0x20) | (u8::from(hide) << 5);
+                }
                 *flag = false;
             }
         }
@@ -404,24 +478,40 @@ impl Edit {
         let header = &layout.records[..layout.dimensions];
         let find = |kind| header.iter().find(|r| r.kind == kind);
         let height = find(0x225).map_or(255, |r| u16_at(r.payload(&self.stream), 2) & 0x7fff);
+        let mut missing = (u32::from(first)..)
+            .zip(absent)
+            .filter(|(_, hide)| *hide)
+            .peekable();
         let mut staged = Vec::new();
-        let mut rows = records.iter().filter(|r| r.kind == ROW).peekable();
-        for (i, hide) in absent.into_iter().enumerate() {
-            if !hide {
-                continue;
+        let mut add = |staged: &mut Vec<u8>, before: u32| -> Result<()> {
+            while let Some((row, _)) = missing.next_if(|(row, _)| *row < before) {
+                crate::writer::biff::write_row(staged, row, 0, 0, height, true)?;
             }
-            let row = first + i as u16;
-            while let Some(r) = rows.next_if(|r| u16_at(r.payload(&self.stream), 0) < row) {
-                staged.extend_from_slice(r.bytes(&self.stream));
+            Ok(())
+        };
+        let index = find(stream::INDEX);
+        // An index needs its rows in front of the cells. Without one there
+        // are no offsets, and each row goes in front of the next higher one.
+        for r in records {
+            match r.kind {
+                ROW => add(&mut staged, u16_at(r.payload(&self.stream), 0).into())?,
+                DB_CELL => continue,
+                _ if index.is_some() => continue,
+                _ => {},
             }
-            crate::writer::biff::write_row(&mut staged, u32::from(row), 0, 0, height, true)?;
-        }
-        for r in rows.chain(records.iter().filter(|r| !matches!(r.kind, ROW | DB_CELL))) {
             staged.extend_from_slice(r.bytes(&self.stream));
         }
-        let index = find(stream::INDEX).ok_or_else(unsupported)?;
-        let width = find(0x55).ok_or_else(unsupported)?;
+        add(&mut staged, u32::MAX)?;
         let dim = layout.records[layout.dimensions];
+        let end = records.last().map_or(dim.end, |r| r.end);
+        let Some(index) = index else {
+            stream::splice(&mut self.stream, dim.end, end, &staged)?;
+            return Ok(());
+        };
+        for r in records.iter().filter(|r| !matches!(r.kind, ROW | DB_CELL)) {
+            staged.extend_from_slice(r.bytes(&self.stream));
+        }
+        let width = find(0x55).ok_or_else(unsupported)?;
         if width.start < index.end || dim.payload(&self.stream).len() != 14 {
             return Err(unsupported());
         }
@@ -435,8 +525,10 @@ impl Edit {
         let (mut bytes, table) = plan.into_records();
         bytes.extend_from_slice(&self.stream[index.end..dim.end]);
         bytes.extend_from_slice(&table);
-        let end = records.last().map_or(dim.end, |r| r.end);
         stream::splice(&mut self.stream, index.start, end, &bytes)?;
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

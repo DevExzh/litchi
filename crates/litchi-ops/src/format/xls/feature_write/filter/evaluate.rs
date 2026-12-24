@@ -17,13 +17,22 @@ fn number(value: &Value) -> Option<f64> {
 
 fn compare(value: &Value, condition: &Operand) -> bool {
     use std::cmp::Ordering::*;
-    let blank = matches!(value, Value::Empty) || value.as_str() == Some("");
     let (op, cmp) = match condition {
         Operand::None => return false,
-        Operand::MatchAll { operator } => return blank == (*operator == 2),
-        Operand::Number { operator, value: n } => {
-            (*operator, number(value).and_then(|a| a.partial_cmp(n)))
+        Operand::MatchAll { operator } => {
+            let blank = matches!(value, Value::Empty) || value.as_str() == Some("");
+            return blank == (*operator == 2);
         },
+        Operand::Number { operator, value: n } => (
+            *operator,
+            match value {
+                // A number stored as text equals the number it shows.
+                Value::String(text) if matches!(operator, 2 | 5) && *text == n.to_string() => {
+                    Some(Equal)
+                },
+                _ => number(value).and_then(|a| a.partial_cmp(n)),
+            },
+        ),
         Operand::Bool { operator, value: b } => (
             *operator,
             if let Value::Bool(a) = value {
@@ -33,15 +42,15 @@ fn compare(value: &Value, condition: &Operand) -> bool {
             },
         ),
         Operand::String { operator, value: s } => {
-            let Some(text) = value.as_str().filter(|_| !blank) else {
-                return *operator == 5 && !blank;
-            };
-            let text = text.to_lowercase();
             let pattern = s.to_lowercase();
-            if matches!(operator, 2 | 5) {
-                return wildcard(&text, &pattern) == (*operator == 2);
-            }
-            (*operator, Some(text.cmp(&pattern)))
+            let cmp = match value {
+                Value::String(text) | Value::Error(text) if matches!(operator, 2 | 5) => {
+                    wildcard(&text.to_lowercase(), &pattern).then_some(Equal)
+                },
+                Value::String(text) => Some(text.to_lowercase().cmp(&pattern)),
+                _ => None,
+            };
+            (*operator, cmp)
         },
     };
     match op {
@@ -49,7 +58,8 @@ fn compare(value: &Value, condition: &Operand) -> bool {
         2 => cmp == Some(Equal),
         3 => matches!(cmp, Some(Less | Equal)),
         4 => cmp == Some(Greater),
-        5 => !blank && cmp != Some(Equal),
+        // Whatever cannot be compared, blank cells included, is not equal.
+        5 => cmp != Some(Equal),
         6 => matches!(cmp, Some(Greater | Equal)),
         _ => false,
     }
@@ -92,25 +102,34 @@ fn wildcard(mut text: &str, mut pattern: &str) -> bool {
     pattern.trim_matches('*').is_empty()
 }
 
-/// The header is always visible. Ranking includes ties at the cutoff.
-pub(super) fn hidden(grid: &Grid, area: Area, columns: &mut [FilterColumn]) -> Vec<bool> {
-    let mut hidden = vec![false; usize::from(area.last_row - area.first_row)];
+/// Whether the filter hides each row below the header, and `None` for a row
+/// that depends on one of the `uncalculated` cells. Ranking includes ties at
+/// the cutoff.
+pub(super) fn hidden(
+    grid: &Grid,
+    area: Area,
+    columns: &mut [FilterColumn],
+    uncalculated: &[(u16, u16)],
+) -> Vec<Option<bool>> {
+    let mut hidden = vec![Some(false); usize::from(area.last_row - area.first_row)];
     for c in columns {
+        let column = area.first_column + c.index;
         let value = |i: usize| {
-            let at = (
-                u32::from(area.first_row) + 1 + i as u32,
-                u32::from(area.first_column + c.index),
-            );
-            match grid.record(at).map(|cell| &cell.value) {
-                Some(Value::Formula { cached_value, .. }) => {
-                    cached_value.as_deref().unwrap_or(Value::EMPTY)
-                },
+            let row = area.first_row + 1 + i as u16;
+            if uncalculated.binary_search(&(row, column)).is_ok() {
+                return None;
+            }
+            let cell = grid.record((row.into(), column.into()));
+            Some(match cell.map(|cell| &cell.value) {
+                Some(Value::Formula { cached_value, .. }) => cached_value.as_deref()?,
                 Some(value) => value,
                 None => Value::EMPTY,
-            }
+            })
         };
         if let Some((top, percent, n)) = c.rank {
-            let mut numbers: Vec<_> = (0..hidden.len()).filter_map(|i| number(value(i))).collect();
+            let mut numbers: Vec<_> = (0..hidden.len())
+                .filter_map(|i| number(value(i)?))
+                .collect();
             let count = if percent {
                 (numbers.len() * usize::from(n) / 100).max(1)
             } else {
@@ -132,20 +151,78 @@ pub(super) fn hidden(grid: &Grid, area: Area, columns: &mut [FilterColumn]) -> V
             };
         }
         for (i, hide) in hidden.iter_mut().enumerate() {
-            if *hide {
+            if *hide == Some(true) {
                 continue;
             }
-            let v = value(i);
+            let Some(v) = value(i) else {
+                *hide = None;
+                continue;
+            };
             let [first, second] = &c.conditions;
             let a = compare(v, first);
-            *hide = !if matches!(second, Operand::None) {
+            let shown = if matches!(second, Operand::None) {
                 a
             } else if c.or {
                 a || compare(v, second)
             } else {
                 a && compare(v, second)
             };
+            if !shown {
+                *hide = Some(true);
+            }
         }
     }
     hidden
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::criteria;
+    use super::*;
+
+    #[test]
+    fn operators_judge_blanks_texts_numbers_errors_and_booleans() {
+        let values = [
+            Value::String("Red".into()),
+            Value::Empty,
+            Value::String(String::new()),
+            Value::Int(8),
+            Value::String("8".into()),
+            Value::Bool(true),
+            Value::Error("#N/A".into()),
+        ];
+        // One letter for each value that the criterion shows.
+        let names = ['t', 'b', 'e', 'n', 'd', 'l', 'x'];
+        for (criterion, shown) in [
+            ("equals=red", "t"),
+            ("notEquals=Red", "bendlx"),
+            ("contains=e", "t"),
+            ("doesNotContain=e", "bendlx"),
+            ("beginsWith=R", "t"),
+            ("endsWith=d", "t"),
+            ("equals=8", "nd"),
+            ("notEquals=8", "tbelx"),
+            ("gte=8", "n"),
+            ("lt=9", "n"),
+            ("equals=true", "l"),
+            ("notEquals=true", "tbendx"),
+            ("equals=#N/A", "x"),
+            ("notEquals=#N/A", "tbendl"),
+            ("gt=Blue", "t"),
+            ("lte=Red", "ted"),
+            ("blanks=true", "be"),
+            ("nonBlanks=true", "tndlx"),
+        ] {
+            let column = criteria::parse("criteria0", 0, None, criterion)
+                .unwrap()
+                .unwrap();
+            let found: String = values
+                .iter()
+                .zip(names)
+                .filter(|(value, _)| compare(value, &column.conditions[0]))
+                .map(|(_, name)| name)
+                .collect();
+            assert_eq!(found, shown, "{criterion}");
+        }
+    }
 }
