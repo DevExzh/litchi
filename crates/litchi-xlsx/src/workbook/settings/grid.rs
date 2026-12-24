@@ -6,8 +6,13 @@ use crate::{EditOptions, Package, Result, raw};
 use litchi_sheet::{COLUMNS, ROWS, Rect};
 
 mod body;
+mod deletions;
+mod markup;
 mod references;
+mod rules;
 mod xml;
+#[cfg(test)]
+mod tests;
 
 /// A new blank row, including optional explicit blank cell records.
 #[derive(Clone, Copy, Debug, Default)]
@@ -29,19 +34,22 @@ pub enum Change<'a> {
     Column(u32, Option<crate::Width>, bool),
     /// Delete a contiguous row or column interval by start and length.
     Delete { rows: bool, start: u32, count: u32 },
+    /// Delete individual rows or columns in order, at their then-current positions.
+    DeleteLines { rows: bool, positions: &'a [u32] },
     /// Delete a rectangle and move its neighbors up or left within its band.
     Cells { area: Rect, up: bool },
 }
 
 #[derive(Clone, Copy)]
-struct Shift {
+struct Shift<'a> {
+    live: &'a [u32],
     at: u32,
     count: u32,
     rows: bool,
     insert: bool,
 }
 
-impl Shift {
+impl Shift<'_> {
     fn limit(self) -> u32 {
         if self.rows { ROWS } else { COLUMNS }
     }
@@ -77,6 +85,7 @@ impl Package {
         change: Change<'_>,
         options: EditOptions,
     ) -> Result<crate::opc::Commit> {
+        let mut live = Vec::new();
         let (rows, at, count, insert) = match change {
             Change::Rows(at, lines) => {
                 let mut minimum_bytes = 0usize;
@@ -96,6 +105,16 @@ impl Package {
             },
             Change::Column(at, ..) => (false, at, 1, true),
             Change::Delete { rows, start, count } => (rows, start, count, false),
+            Change::DeleteLines { rows, positions } => {
+                live = deletions::plan(positions, if rows { ROWS } else { COLUMNS })
+                    .map_err(unsupported)?;
+                (
+                    rows,
+                    *positions.iter().min().ok_or_else(invalid)?,
+                    positions.len() as u32,
+                    false,
+                )
+            },
             Change::Cells { area, up } => {
                 if up {
                     (true, area.start().row().get(), area.rows(), false)
@@ -105,6 +124,7 @@ impl Package {
             },
         };
         let shift = Shift {
+            live: &live,
             rows,
             at,
             count,
@@ -140,18 +160,7 @@ impl Package {
         }
         let whole = !matches!(change, Change::Cells { .. });
         if whole {
-            for part in self.opc().iter_parts() {
-                static BLOCKED: [(&str, &str); 3] = [
-                    ("pivot", "cannot shift pivot source ranges"),
-                    ("chart", "cannot shift chart references"),
-                    ("table+xml", "cannot shift table formulas"),
-                ];
-                for (kind, reason) in &BLOCKED {
-                    if part.content_type().contains(kind) {
-                        return Err(unsupported(reason));
-                    }
-                }
-            }
+            markup::check_parts(self.opc())?;
         }
         let mut changed = false;
         let mut strings = raw::strings::edit::References::default();

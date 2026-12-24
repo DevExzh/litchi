@@ -2,8 +2,10 @@
 
 use super::body::{self, Edits, Up};
 use super::{Change, GridResult, INVALID, Shift, guard};
+use super::{markup, rules::Rule};
 use crate::raw::namespace::is_spreadsheetml_name;
 use litchi_sheet::{Cell, Rect};
+use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::{NsReader, events::Event};
 
 #[inline(never)]
@@ -18,7 +20,7 @@ fn attribute(
 
 pub(super) fn rewrite(
     bytes: &[u8],
-    shift: Shift,
+    shift: Shift<'_>,
     change: Option<Change<'_>>,
     sheet: &str,
     index: usize,
@@ -46,7 +48,7 @@ fn number(value: &str) -> GridResult<u32> {
 #[cold]
 fn scan(
     bytes: &[u8],
-    shift: Shift,
+    shift: Shift<'_>,
     change: Option<Change<'_>>,
     sheet: &str,
     index: usize,
@@ -74,13 +76,18 @@ fn scan(
         }
     }
     let mut dimension = None;
-    let mut merges: Option<(usize, std::ops::Range<usize>, usize)> = None;
+    let mut group: Option<(usize, std::ops::Range<usize>, usize)> = None;
     let mut kept = 0;
+    let mut spans = Vec::new();
     let mut row = None;
     let mut column = None;
     let mut breaks = false;
     let mut data = false;
     let mut formula = None;
+    let mut rule: Option<Rule> = None;
+    let mut extended = false;
+    let selected = change.is_some();
+    let mut frozen_at_insert = false;
     let mut drop_at = None;
     let mut moving = None;
     let mut up = Up::default();
@@ -92,10 +99,24 @@ fn scan(
         let start = bytes.len() - reader.get_ref().len();
         let (ns, event) = reader.read_resolved_event().map_err(|_| INVALID)?;
         let empty = matches!(event, Event::Empty(_));
+        let mut foreign = false;
         let tag = match event {
             Event::Start(tag) | Event::Empty(tag) => {
                 if !is_spreadsheetml_name(&ns, tag.name(), tag.local_name().as_ref()) {
-                    return Err("extension or alternate markup may contain grid references");
+                    let local = tag.local_name();
+                    if workbook
+                        && depth == 1
+                        && !empty
+                        && local.as_ref() == b"AlternateContent"
+                        && matches!(ns, ResolveResult::Bound(Namespace(markup::MC)))
+                    {
+                        guard::direct(&tag).map_err(|_| INVALID)?;
+                        guard::folder_choice(&mut reader, false)
+                            .map_err(|_| "unsupported workbook alternate content")?;
+                        continue;
+                    }
+                    markup::extension(ns, local.as_ref(), workbook, empty)?;
+                    foreign = true;
                 }
                 tag
             },
@@ -103,12 +124,38 @@ fn scan(
                 depth = depth.checked_sub(1).ok_or(INVALID)?;
                 let end = bytes.len() - reader.get_ref().len();
                 if let Some((from, local)) = formula.take() {
-                    edits.formula(xml, from..start, shift, sheet, local)?;
+                    if let Some(rule) = &mut rule {
+                        if tag.local_name().as_ref() == b"sqref" {
+                            if !rule.area.is_empty() {
+                                return Err(INVALID);
+                            }
+                            rule.area = from..start;
+                        } else {
+                            rule.formulas.push(from..start);
+                        }
+                    } else {
+                        edits.formula(xml, from..start, shift, sheet, local, (0, 0))?;
+                    }
                     continue;
                 }
                 match tag.local_name().as_ref() {
-                    b"mergeCells" if change.is_some() && band.is_none() => {
-                        let (begin, count, checkpoint) = merges.take().ok_or(INVALID)?;
+                    b"extLst" => extended = false,
+                    b"dataValidation" | b"conditionalFormatting" if rule.is_some() => {
+                        if rule
+                            .take()
+                            .ok_or(INVALID)?
+                            .finish(xml, end, shift, sheet, &mut edits)?
+                        {
+                            kept += 1;
+                        }
+                    },
+                    b"mergeCells"
+                    | b"dataValidations"
+                    | b"hyperlinks"
+                    | b"conditionalFormattings"
+                        if selected && band.is_none() =>
+                    {
+                        let (begin, count, checkpoint) = group.take().ok_or(INVALID)?;
                         if kept == 0 {
                             edits.0.truncate(checkpoint);
                             edits.push((begin..end, String::new()));
@@ -182,7 +229,34 @@ fn scan(
             return Err("cannot shift R1C1 formulas");
         }
         if name == b"extLst" {
-            return Err("worksheet or workbook extension list may contain grid references");
+            extended = !empty;
+        }
+        if name == b"ext" && extended {
+            markup::uri(value(b"uri")?, workbook)?;
+        }
+        if !foreign && name == b"ext" && !extended {
+            return Err("unsupported extension");
+        }
+        if matches!(
+            name,
+            b"oleSize"
+                | b"oleObjects"
+                | b"oleObject"
+                | b"controls"
+                | b"controlPr"
+                | b"objectPr"
+                | b"scenarios"
+                | b"dataConsolidate"
+                | b"customSheetViews"
+                | b"dataRef"
+                | b"webPublishItem"
+                | b"cellWatch"
+                | b"cellSmartTags"
+                | b"pivotSelection"
+        ) {
+            return Err(
+                "unsupported reference in a view, watch, smart tag, scenario, publication, control or OLE object",
+            );
         }
         if name == b"row"
             && band.is_some()
@@ -191,17 +265,57 @@ fn scan(
         {
             return Err("cannot move cells between row-local XML namespaces");
         }
-        if name == b"f" && !matches!(value(b"t")?, "" | "normal") {
+        if name == b"f"
+            && (!matches!(value(b"t")?, "" | "normal")
+                || !value(b"ref")?.is_empty()
+                || !value(b"r1")?.is_empty()
+                || !value(b"r2")?.is_empty())
+        {
             return Err("cannot shift shared, array or data-table formulas");
         }
-        let selected = change.is_some();
         let mut remove = false;
+        if selected
+            && band.is_none()
+            && matches!(name, b"conditionalFormatting" | b"dataValidation")
+        {
+            if rule.is_some() {
+                return Err(INVALID);
+            }
+            let current = Rule {
+                start,
+                area: attr(b"sqref")?,
+                formulas: Vec::new(),
+            };
+            if empty {
+                if current.finish(xml, end, shift, sheet, &mut edits)? {
+                    kept += 1;
+                }
+            } else {
+                rule = Some(current);
+                depth += 1;
+            }
+            continue;
+        }
+        if name == b"cfvo" && band.is_none() {
+            let val = attr(b"val")?;
+            if !val.is_empty() && xml[val.clone()].parse::<f64>().is_err() {
+                if let Some(rule) = &mut rule {
+                    rule.formulas.push(val);
+                } else {
+                    edits.formula(xml, val, shift, sheet, Some(selected), (0, 0))?;
+                }
+            }
+        }
         if matches!(
             name,
             b"f" | b"formula" | b"formula1" | b"formula2" | b"definedName"
-        ) && !empty
-            && band.is_none()
+        ) && (!foreign || name == b"f")
+            || (name == b"sqref" && rule.is_some())
         {
+            if empty || band.is_some() {
+                depth += usize::from(!empty);
+                continue;
+            }
             let local = if workbook {
                 value(b"localSheetId")?
                     .parse::<usize>()
@@ -217,9 +331,22 @@ fn scan(
             continue;
         }
         if name == b"hyperlink" && band.is_none() {
-            let loc = attr(b"location")?;
-            if !loc.is_empty() {
-                edits.formula(xml, loc, shift, sheet, Some(selected))?;
+            if selected {
+                let span = attr(b"ref")?;
+                let (dest, _) = shift.ranges(&xml[span.clone()], false)?;
+                remove = dest.is_empty();
+                if !remove {
+                    kept += 1;
+                    if dest != xml[span.clone()] {
+                        edits.push((span, dest));
+                    }
+                }
+            }
+            if !remove {
+                let loc = attr(b"location")?;
+                if !loc.is_empty() {
+                    edits.formula(xml, loc, shift, sheet, Some(selected), (0, 0))?;
+                }
             }
         }
         if selected && drop_at.is_none() {
@@ -255,6 +382,15 @@ fn scan(
                         || row.is_some_and(|prev| prev >= n)
                     {
                         return Err(INVALID);
+                    }
+                    if !shift.rows || band.is_some() {
+                        let span = attr(b"spans")?;
+                        if !span.is_empty() {
+                            // The checked unqualified attribute ends immediately
+                            // after its closing quote, including with padded '='.
+                            let key = xml[start..span.start].rfind("spans").ok_or(INVALID)?;
+                            spans.push(start + key..span.end + 1);
+                        }
                     }
                     row = Some(n);
                     column = None;
@@ -327,32 +463,54 @@ fn scan(
                         return Err(INVALID);
                     }
                     if shift.insert && a < shift.at && b >= shift.at {
-                        return Err("column insertion would split a styled column interval");
-                    }
-                    if a >= shift.at
-                        && let Some(line) = pending.take()
-                    {
-                        edits.push((start..start, body::inserted(line, prefix)));
-                    }
-                    if let Some((first, last)) = shift.interval(a, b) {
-                        if last >= shift.limit() {
-                            return Err(INVALID);
+                        // Keep the exact tag on both sides of the insertion.
+                        // Only the two bounds differ. Do not clone child content.
+                        if !empty {
+                            return Err("cannot split a column with child content");
                         }
-                        if a != first {
-                            edits.number(lo, first);
+                        edits.number(hi.clone(), shift.at - 1);
+                        let mut added = body::inserted(pending.take().ok_or(INVALID)?, prefix);
+                        if shift.at + 1 < shift.limit() {
+                            let mut right = xml[start..end].to_owned();
+                            let offset = |r: std::ops::Range<usize>| r.start - start..r.end - start;
+                            let mut bounds = [(lo, shift.at + 2), (hi, (b + 2).min(shift.limit()))];
+                            if bounds[0].0.start < bounds[1].0.start {
+                                bounds.swap(0, 1);
+                            }
+                            for (range, value) in bounds {
+                                right.replace_range(offset(range), &value.to_string());
+                            }
+                            added.push_str(&right);
                         }
-                        if b != last {
-                            edits.number(hi, last);
-                        }
+                        edits.push((end..end, added));
                     } else {
-                        remove = true;
+                        if a >= shift.at
+                            && let Some(line) = pending.take()
+                        {
+                            edits.push((start..start, body::inserted(line, prefix)));
+                        }
+                        if let Some((first, last)) = shift.interval(a, b) {
+                            if first >= shift.limit() {
+                                return Err("column record would leave the grid");
+                            }
+                            if a != first {
+                                edits.number(lo, first);
+                            }
+                            if b != last {
+                                edits.number(hi, last.min(shift.limit() - 1));
+                            }
+                        } else {
+                            remove = true;
+                        }
                     }
                 },
                 b"dimension" => {
                     dimension = Some(attr(b"ref")?);
                 },
-                b"mergeCells" if !empty && band.is_none() => {
-                    merges = Some((start, attr(b"count")?, edits.0.len()));
+                b"mergeCells" | b"dataValidations" | b"hyperlinks" | b"conditionalFormattings"
+                    if !empty && band.is_none() =>
+                {
+                    group = Some((start, attr(b"count")?, edits.0.len()));
                     kept = 0;
                 },
                 b"mergeCell" => {
@@ -373,25 +531,13 @@ fn scan(
                         }
                         include(&mut extent, rect);
                     } else {
-                        remove = shift
-                            .point(if shift.rows {
-                                origin.row().get()
-                            } else {
-                                origin.column().get()
-                            })
-                            .is_none();
+                        let (new, _) = shift.ranges(&xml[r.clone()], false)?;
+                        remove = !new.contains(':');
                         if !remove {
-                            let out = shift.ranges(&xml[r.clone()], false)?;
-                            let new = Rect::from_a1(out.as_deref().unwrap_or(&xml[r.clone()]))
-                                .map_err(|_| INVALID)?;
-                            if new.rows() == 1 && new.columns() == 1 {
-                                remove = true;
-                            } else {
-                                include(&mut extent, new);
-                                kept += 1;
-                                if let Some(value) = out {
-                                    edits.push((r, value));
-                                }
+                            include(&mut extent, Rect::from_a1(&new).map_err(|_| INVALID)?);
+                            kept += 1;
+                            if new != xml[r.clone()] {
+                                edits.push((r, new));
                             }
                         }
                     }
@@ -412,6 +558,7 @@ fn scan(
                             return Err("cannot shift split panes");
                         }
                         let n = number(&xml[span.clone()])?;
+                        frozen_at_insert = pane && shift.insert && n + 1 == shift.at;
                         if n >= shift.limit() {
                             return Err(INVALID);
                         }
@@ -427,12 +574,8 @@ fn scan(
                 b"filterColumn" if !shift.rows && band.is_none() => {
                     return Err("cannot shift filter column indexes");
                 },
-                b"cfvo" if value(b"type")? == "formula" => {
-                    return Err("cannot shift conditional formatting thresholds");
-                },
-                b"scenarios" | b"dataConsolidate" | b"customSheetViews" | b"controls"
-                | b"oleObjects" | b"tableParts" | b"drawing" | b"legacyDrawing" => {
-                    return Err("worksheet has additional grid dependencies");
+                b"tableParts" | b"drawing" | b"legacyDrawing" => {
+                    return Err("unsupported drawing or table");
                 },
                 _ => {},
             }
@@ -440,15 +583,37 @@ fn scan(
                 && !remove
                 && !matches!(
                     name,
-                    b"dimension" | b"mergeCell" | b"row" | b"col" | b"c" | b"v" | b"t"
+                    b"dimension"
+                        | b"mergeCell"
+                        | b"row"
+                        | b"col"
+                        | b"c"
+                        | b"v"
+                        | b"t"
+                        | b"hyperlink"
                 )
             {
                 let selection = matches!(name, b"selection" | b"pane" | b"sheetView");
-                for key in [b"ref".as_slice(), b"sqref", b"activeCell", b"topLeftCell"] {
+                for key in [
+                    b"ref".as_slice(),
+                    b"sqref",
+                    b"activeCell",
+                    b"topLeftCell",
+                    b"syncRef",
+                ] {
                     let range = attr(key)?;
-                    if !range.is_empty()
-                        && let Some(out) = shift.ranges(&xml[range.clone()], selection)?
-                    {
+                    if range.is_empty() {
+                        continue;
+                    }
+                    let input = &xml[range.clone()];
+                    if key == b"topLeftCell" && name == b"pane" && frozen_at_insert {
+                        continue;
+                    }
+                    let (out, _) = shift.ranges(input, selection)?;
+                    if out.is_empty() {
+                        return Err("deleted range owns worksheet metadata");
+                    }
+                    if out != input {
                         edits.push((range, out));
                     }
                 }
@@ -474,6 +639,9 @@ fn scan(
     up.place(prefix, &mut edits);
     if edits.0.is_empty() {
         return Ok(edits);
+    }
+    for span in spans {
+        edits.push((span, String::new()));
     }
     if let Some(r) = dimension
         && !r.is_empty()

@@ -298,7 +298,7 @@ const REVISION: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2014
 // Excel stores the original folder in a choice between an empty absPath
 // and nothing. Admit only that entire physical shape. A fallback, wrapper
 // or additional choice could introduce an independent settings owner.
-fn folder_choice(reader: &mut NsReader<&[u8]>, calculation: bool) -> Result<()> {
+pub(super) fn folder_choice(reader: &mut NsReader<&[u8]>, calculation: bool) -> Result<()> {
     match reader.read_resolved_event().map_err(|_| ambiguous())? {
         (ResolveResult::Bound(Namespace(MC)), Event::Start(tag))
             if tag.local_name().as_ref() == b"Choice" =>

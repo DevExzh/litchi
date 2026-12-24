@@ -19,16 +19,17 @@ impl Edits {
         &mut self,
         xml: &str,
         range: Range<usize>,
-        shift: Shift,
+        shift: Shift<'_>,
         sheet: &str,
         local: Option<bool>,
+        delta: (i32, i32),
     ) -> GridResult<()> {
         let raw = xml.get(range.clone()).ok_or(INVALID)?;
         if raw.contains('<') {
             return Err("formula contains nested XML markup");
         }
         let input = quick_xml::escape::unescape(raw).map_err(|_| INVALID)?;
-        if let Some(out) = shift.formula(&input, sheet, local)? {
+        if let Some(out) = shift.formula(&input, sheet, local, delta)? {
             self.push((range, litchi_core::xml::escape_xml(&out)));
         }
         Ok(())
@@ -170,11 +171,15 @@ impl Up {
     }
 }
 
-impl Shift {
-    pub(super) fn ranges(self, value: &str, selection: bool) -> GridResult<Option<String>> {
+impl Shift<'_> {
+    pub(super) fn ranges(self, value: &str, selection: bool) -> GridResult<(String, (i32, i32))> {
+        let mut first = None;
+        let mut delta = (0, 0);
         let mut out = String::new();
         for range in value.split_ascii_whitespace() {
             let (mut r, mut c, mut bottom, mut right) = text::parse_range(range).ok_or(INVALID)?;
+            let (r0, c0) = *first.get_or_insert((r, c));
+            let (old_r, old_c) = (r, c);
             let (a, b) = if self.rows {
                 (&mut r, &mut bottom)
             } else {
@@ -184,19 +189,28 @@ impl Shift {
                 if lo >= self.limit() {
                     return Err(INVALID);
                 }
+                if out.is_empty() && !self.insert {
+                    let live = self.survivor(*a);
+                    let (dr, dc) = if self.rows {
+                        (live, old_c)
+                    } else {
+                        (old_r, live)
+                    };
+                    delta = (dr as i32 - r0 as i32, dc as i32 - c0 as i32);
+                }
                 *a = lo;
                 *b = hi.min(self.limit() - 1);
             } else if selection {
-                *a = self.at;
-                *b = self.at;
+                *a = self.boundary(*a);
+                *b = *a;
             } else {
-                return Err("deletion would remove an entire worksheet feature range");
+                continue;
             }
             if !out.is_empty() {
                 out.push(' ');
             }
             out.push_str(&text::range_text(r, c, bottom, right));
         }
-        Ok((out != value).then_some(out))
+        Ok((out, delta))
     }
 }

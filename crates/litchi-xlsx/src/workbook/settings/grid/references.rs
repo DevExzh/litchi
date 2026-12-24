@@ -4,7 +4,7 @@
 use super::{GridResult, Shift};
 use litchi_sheet::formula::{CellRef, ErrorValue, Expr, SheetScope, Target, text};
 
-impl Shift {
+impl Shift<'_> {
     #[inline(never)]
     pub(super) fn interval(self, a: u32, b: u32) -> Option<(u32, u32)> {
         if b < self.at {
@@ -13,18 +13,31 @@ impl Shift {
         if self.insert {
             return Some((if a < self.at { a } else { a + self.count }, b + self.count));
         }
-        let end = self.at + self.count;
-        if a >= self.at && b < end {
-            return None;
+        let start = self.boundary(a);
+        let end = self.boundary(b + 1);
+        (start < end).then(|| (start, end - 1))
+    }
+
+    pub(super) fn boundary(self, at: u32) -> u32 {
+        if self.live.is_empty() {
+            at - (at.saturating_sub(self.at)).min(self.count)
+        } else {
+            self.live
+                .get(at as usize)
+                .copied()
+                .unwrap_or_else(|| at.saturating_sub(self.count))
         }
-        Some((
-            if a < self.at {
-                a
-            } else {
-                a.max(end) - self.count
-            },
-            if b < end { self.at - 1 } else { b - self.count },
-        ))
+    }
+
+    pub(super) fn survivor(self, start: u32) -> u32 {
+        if self.point(start).is_some() {
+            return start;
+        }
+        if self.live.is_empty() {
+            return self.at + self.count;
+        }
+        let rank = self.boundary(start);
+        self.live.partition_point(|&n| n <= rank) as u32 - 1
     }
 
     #[inline(never)]
@@ -71,6 +84,7 @@ impl Shift {
         input: &str,
         sheet: &str,
         local: Option<bool>,
+        delta: (i32, i32),
     ) -> GridResult<Option<String>> {
         let invalid = "cannot shift this formula or defined name safely";
         // Bound the expression tree, including flat binary chains.
@@ -102,19 +116,46 @@ impl Shift {
                 },
                 _ => false,
             };
-            if applies {
-                let old = reference.target;
-                if !self.adjust(&mut reference.target) {
-                    *expr = Expr::Error(ErrorValue::Ref);
-                    changed = true;
-                } else {
-                    changed |= reference.target != old;
-                }
+            let old = reference.target;
+            if !translate(&mut reference.target, delta)
+                || (applies && !self.adjust(&mut reference.target))
+            {
+                *expr = Expr::Error(ErrorValue::Ref);
+                changed = true;
+            } else {
+                changed |= reference.target != old;
             }
         });
         if blocked {
             return Err(invalid);
         }
         Ok(changed.then(|| text::print(&expr)))
+    }
+}
+
+// Relative parts of a rule are offsets from the first cell of its first
+// area. Move to the first surviving cell in the original grid before
+// applying structural changes, including to absolute references.
+fn translate(target: &mut Target, (dr, dc): (i32, i32)) -> bool {
+    if (dr, dc) == (0, 0) {
+        return true;
+    }
+    let row = !matches!(target, Target::Columns(..));
+    let col = !matches!(target, Target::Rows(..));
+    let move_end = |c: &mut CellRef| {
+        if row && !c.row_absolute {
+            c.row = c.row.wrapping_add_signed(dr);
+        }
+        if col && !c.column_absolute {
+            c.column = c.column.wrapping_add_signed(dc);
+        }
+        c.row < litchi_sheet::ROWS && c.column < litchi_sheet::COLUMNS
+    };
+    match target {
+        Target::Cell(c) => move_end(c),
+        Target::Area(a, b) | Target::Rows(a, b) | Target::Columns(a, b) => {
+            move_end(a) && move_end(b)
+        },
+        Target::Error => true,
     }
 }
