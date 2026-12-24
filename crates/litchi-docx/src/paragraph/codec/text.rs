@@ -919,17 +919,7 @@ fn is_word_control_name(namespace: &ResolveResult<'_>, name: QName<'_>) -> bool 
 }
 
 fn validate_xml_characters(value: &str) -> Result<()> {
-    if value.chars().all(|character| {
-        matches!(
-            character,
-            '\u{9}'
-                | '\u{a}'
-                | '\u{d}'
-                | '\u{20}'..='\u{d7ff}'
-                | '\u{e000}'..='\u{fffd}'
-                | '\u{10000}'..='\u{10ffff}'
-        )
-    }) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(Error::InvalidFormat(

@@ -1693,7 +1693,14 @@ fn publish_resource_with_limits(
             )?;
         },
         (Some(binding), None) => {
-            if has_other_inbound(package, &binding.target, &source, &binding.relationship_id)? {
+            if package
+                .inbound(&binding.target)
+                .excluding(litchi_opc::Exclude::Relationship(
+                    &source,
+                    &binding.relationship_id,
+                ))
+                .try_any()?
+            {
                 return Err(invalid(format!(
                     "stylesWithEffects target '{}' has another inbound relationship",
                     binding.target
@@ -2666,67 +2673,26 @@ fn validate_exclusive_inbound(
     target: &PackURI,
     expected: &Binding,
 ) -> Result<()> {
-    for relationship in package
-        .rels()
-        .iter()
-        .filter(|relationship| !relationship.is_external())
+    if let Some((owner, _)) = package
+        .inbound(target)
+        .excluding(litchi_opc::Exclude::Relationship(
+            &expected.source,
+            &expected.relationship_id,
+        ))
+        .matches(litchi_opc::BrokenTarget::Report)
+        .next()
+        .transpose()?
     {
-        if same_uri(&relationship.target_partname()?, target) {
-            return Err(invalid(format!(
-                "stylesWithEffects part '{}' has an inbound package-root relationship",
-                target
-            )));
-        }
-    }
-    for source in package.iter_parts() {
-        for relationship in source
-            .rels()
-            .iter()
-            .filter(|relationship| !relationship.is_external())
-        {
-            if same_uri(&relationship.target_partname()?, target)
-                && !(same_uri(source.partname(), &expected.source)
-                    && relationship.r_id() == expected.relationship_id)
-            {
-                return Err(invalid(format!(
-                    "stylesWithEffects part '{}' has another inbound relationship",
-                    target
-                )));
-            }
-        }
+        let reason = if owner.is_none() {
+            "an inbound package-root relationship"
+        } else {
+            "another inbound relationship"
+        };
+        return Err(invalid(format!(
+            "stylesWithEffects part '{target}' has {reason}"
+        )));
     }
     Ok(())
-}
-
-fn has_other_inbound(
-    package: &OpcPackage,
-    target: &PackURI,
-    source: &PackURI,
-    relationship_id: &str,
-) -> Result<bool> {
-    for relationship in package
-        .rels()
-        .iter()
-        .filter(|relationship| !relationship.is_external())
-    {
-        if same_uri(&relationship.target_partname()?, target) {
-            return Ok(true);
-        }
-    }
-    for part in package.iter_parts() {
-        for relationship in part
-            .rels()
-            .iter()
-            .filter(|relationship| !relationship.is_external())
-        {
-            if same_uri(&relationship.target_partname()?, target)
-                && !(same_uri(part.partname(), source) && relationship.r_id() == relationship_id)
-            {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
 }
 
 fn next_part_name(package: &OpcPackage, owner: Owner) -> Result<PackURI> {

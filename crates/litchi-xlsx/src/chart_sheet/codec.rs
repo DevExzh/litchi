@@ -1484,20 +1484,9 @@ fn attr<T: XmlOutput>(out: &mut T, name: &str, value: &str) {
     out.push(b'\"');
 }
 fn escape<T: XmlOutput>(out: &mut T, value: &str) {
-    for c in value.chars() {
-        match c {
-            '&' => out.extend_from_slice(b"&amp;"),
-            '<' => out.extend_from_slice(b"&lt;"),
-            '"' => out.extend_from_slice(b"&quot;"),
-            '\t' => out.extend_from_slice(b"&#x9;"),
-            '\n' => out.extend_from_slice(b"&#xA;"),
-            '\r' => out.extend_from_slice(b"&#xD;"),
-            _ => {
-                let mut bytes = [0; 4];
-                out.extend_from_slice(c.encode_utf8(&mut bytes).as_bytes());
-            },
-        }
-    }
+    litchi_core::xml::AttributeEscapes::MINIMAL
+        .pieces(value)
+        .for_each(|piece| out.extend_from_slice(piece.as_bytes()));
 }
 fn escape_text<T: XmlOutput>(out: &mut T, value: &str) {
     for c in value.chars() {

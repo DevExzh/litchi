@@ -67,15 +67,37 @@ fn a_waterfall_chart_inserted_and_removed_leaves_no_trace() {
     });
 }
 
-#[test]
-fn a_picture_inserted_and_removed_leaves_no_trace() {
+fn png() -> Vec<u8> {
     // A 1x1 PNG.
-    let png = [
+    vec![
         0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0,
         0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89,
-    ];
+    ]
+}
+
+#[test]
+fn an_aliased_package_relationship_keeps_a_staged_image() {
+    let mut raw = base().opc_package().clone();
+    raw.relate_to("word/media/IMAGE1.PNG#preview", "urn:keep");
+    let base = Package::from_opc_package(raw).unwrap();
+    let mut edit = base.edit().unwrap();
+    edit.insert_picture_at(&paragraph(), None, &NewPicture::new(png()))
+        .unwrap();
+    edit.remove_picture_at(&paragraph(), Position::new(0))
+        .unwrap();
+    let (after, patch) = edit.commit().unwrap().into_parts();
+    let image = litchi_opc::PackURI::new("/word/media/image1.png").unwrap();
+    assert_eq!(after.opc_package().get_part(&image).unwrap().blob(), png());
+    assert_eq!(
+        save(&after.apply(&patch.inverse()).unwrap().into_package()),
+        save(&base)
+    );
+}
+
+#[test]
+fn a_picture_inserted_and_removed_leaves_no_trace() {
     leaves_no_trace(|edit| {
-        edit.insert_picture_at(&paragraph(), None, &NewPicture::new(png.to_vec()))
+        edit.insert_picture_at(&paragraph(), None, &NewPicture::new(png()))
             .unwrap();
         edit.remove_picture_at(&paragraph(), Position::new(0))
             .unwrap();

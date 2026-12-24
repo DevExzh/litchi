@@ -575,7 +575,7 @@ pub(crate) fn split_runs<'a>(
 }
 
 /// A BIFF8 `FormatRun` entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SharedStringFormatRun {
     pub character_index: u16,
     pub font_index: u16,

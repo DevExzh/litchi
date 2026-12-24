@@ -133,6 +133,8 @@ pub(super) fn child_count(node: &Node<'_>) -> Result<Option<u32>> {
                 + usize::from(super::nav::has_comments(node.docx)?)
         },
         Value::Part(value) => super::parts::child_count(node.docx, *value)?,
+        Value::Mark(_) if node.kind == Kind::TextBox => super::nav::container_of(node)?
+            .map_or(0, |blocks| blocks.count(litchi_docx::BlockKind::Paragraph)),
         Value::Mark(_) => 0,
         Value::Comments => super::nav::comments(node.docx)?.len(),
         Value::Body(lock) => match lock.get() {
