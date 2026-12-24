@@ -611,15 +611,15 @@ pub(crate) fn run_text(xml: &[u8], skip: &[&[u8]]) -> Result<String> {
     let mut skipped = false;
     let mut in_text = false;
     let mut fallback = 0usize;
-    let mut deleted = 0usize;
+    let mut removed = crate::paragraph::Removed::default();
     loop {
         let event = reader
             .read_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
+        removed.observe(&event);
         match event {
             Event::Start(element) => match element.local_name().as_ref() {
                 b"Fallback" => fallback += 1,
-                b"del" => deleted += 1,
                 b"r" if fallback == 0 => {
                     in_run += 1;
                     if in_run == 1 {
@@ -635,16 +635,12 @@ pub(crate) fn run_text(xml: &[u8], skip: &[&[u8]]) -> Result<String> {
                 skipped = true;
             },
             Event::Empty(element)
-                if fallback == 0
-                    && in_run > 0
-                    && deleted == 0
-                    && element.local_name().as_ref() == b"sym" =>
+                if fallback == 0 && in_run > 0 && element.local_name().as_ref() == b"sym" =>
             {
-                run.extend(crate::paragraph::run_symbol(&element));
+                run.extend(removed.symbol(&element));
             },
             Event::End(element) => match element.local_name().as_ref() {
                 b"Fallback" => fallback = fallback.saturating_sub(1),
-                b"del" => deleted = deleted.saturating_sub(1),
                 b"r" if fallback == 0 && in_run > 0 => {
                     in_run -= 1;
                     if in_run == 0 && !skipped {

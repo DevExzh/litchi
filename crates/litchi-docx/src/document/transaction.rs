@@ -4849,7 +4849,8 @@ impl Edit {
     }
 
     /// Replace only the first direct `w:t` child of one run while preserving
-    /// its attributes and every other run child byte-for-byte. Unlike
+    /// its attributes and every other run child byte-for-byte. The text the
+    /// whole run already shows changes nothing. Unlike
     /// [`Self::replace_run_text`], authored tabs, line feeds, and carriage
     /// returns remain literal text-node characters; carriage returns are
     /// written as numeric XML references so XML line-ending normalization
@@ -4907,6 +4908,10 @@ impl Edit {
         let run_start = checked_relative_start(paragraph_start, run_range)?;
         let run_end = checked_relative_end(paragraph_start, run_range)?;
         let run_xml = checked_slice(self.projected.xml_bytes(), run_start, run_end, "run")?;
+        if crate::paragraph::extract_word_text_with_bindings(run_xml, inherited_namespaces)? == text
+        {
+            return Ok(self);
+        }
         let Some(text_range) =
             first_direct_text_node(run_xml, inherited_namespaces).map_err(|reason| {
                 Error::Refused {

@@ -15,6 +15,7 @@ use smallvec::SmallVec;
 use std::sync::Arc;
 
 use super::super::model::{Paragraph, Run, XmlRef};
+use super::symbol::is_removed;
 use super::xml::is_fragment_word_name;
 
 impl Paragraph {
@@ -59,6 +60,7 @@ impl Paragraph {
         let mut runs = SmallVec::new();
         let mut run_start = None;
         let mut run_depth = 0usize;
+        let mut removed = 0usize;
         let mut fragment_prefix: Option<Option<Vec<u8>>> = None;
 
         loop {
@@ -93,6 +95,16 @@ impl Paragraph {
                         ) =>
                     {
                         RunEvent::Start
+                    },
+                    Event::Start(ref element) if is_removed(element.local_name().as_ref()) => {
+                        removed += 1;
+                        RunEvent::Other
+                    },
+                    Event::End(ref element)
+                        if run_start.is_none() && is_removed(element.local_name().as_ref()) =>
+                    {
+                        removed = removed.saturating_sub(1);
+                        RunEvent::Other
                     },
                     Event::Empty(element)
                         if run_start.is_none()
@@ -137,6 +149,7 @@ impl Paragraph {
                     Self::push_run_slice(&mut runs, &source, event_start, event_end)?;
                     if let Some(run) = runs.last_mut() {
                         run.namespaces = Some(namespaces.capture(reader.resolver())?);
+                        run.removed = removed > 0;
                     }
                 },
                 RunEvent::End => {
@@ -152,6 +165,7 @@ impl Paragraph {
                         Self::push_run_slice(&mut runs, &source, start, event_end)?;
                         if let Some(run) = runs.last_mut() {
                             run.namespaces = Some(namespaces.capture(reader.resolver())?);
+                            run.removed = removed > 0;
                         }
                     }
                 },

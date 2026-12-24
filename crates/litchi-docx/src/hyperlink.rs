@@ -175,10 +175,15 @@ impl Hyperlink {
         let mut current = None;
         let mut current_text = String::new();
         let mut in_text = false;
+        let mut removed = crate::paragraph::Removed::default();
 
         loop {
             let in_hyperlink = current.is_some();
-            match reader.read_event() {
+            let event = reader.read_event();
+            if let Ok(event) = &event {
+                removed.observe(event);
+            }
+            match event {
                 Ok(Event::Start(e)) => match e.local_name().as_ref() {
                     b"hyperlink" => {
                         if let Some(parent) = current.replace(hyperlinks.len()) {
@@ -219,7 +224,7 @@ impl Hyperlink {
                     b"noBreakHyphen" if in_hyperlink => current_text.push('\u{2011}'),
                     b"softHyphen" if in_hyperlink => current_text.push('\u{00ad}'),
                     b"sym" if in_hyperlink => {
-                        current_text.extend(crate::paragraph::run_symbol(&e));
+                        current_text.extend(removed.symbol(&e));
                     },
                     _ => {},
                 },

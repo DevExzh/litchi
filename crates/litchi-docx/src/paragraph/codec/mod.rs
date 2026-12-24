@@ -17,7 +17,7 @@ mod xml;
 pub use content::TextPiece;
 pub(super) use inlines::parse_inlines;
 pub(crate) use paragraph_properties::DirectNumbering;
-pub(crate) use symbol::run_symbol;
+pub(crate) use symbol::{Removed, run_symbol};
 pub(crate) use text::{
     extract_word_paragraph_text, extract_word_paragraph_text_with_bindings, extract_word_text,
     extract_word_text_with_bindings, for_each_word_text_chunk, semantic_text_raw_xml_limit,

@@ -4,7 +4,7 @@
 
 use std::io::{Cursor, Read as _, Write as _};
 
-use litchi_ops::{File, NewNode, Props};
+use litchi_ops::{BatchItem, BatchMode, File, Key, NewNode, Props};
 
 const SYMBOL: &str = r#"<w:sym w:font="Wingdings" w:char="F0FE"/>"#;
 
@@ -272,4 +272,115 @@ fn a_dump_says_that_symbols_lose_their_font() {
     let (plain, none) = dump("<w:t>symbol</w:t>");
     assert_eq!(none, 0);
     assert_eq!(dump(SYMBOL), (plain, 1));
+}
+
+fn command(path: &str, value: &str) -> BatchItem<'static> {
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.to_owned().into());
+    item.props = Some(Props::new().with(Key::wire("text"), value.to_owned()));
+    item
+}
+
+#[test]
+fn a_command_with_the_shown_text_of_a_run_changes_nothing() {
+    let word = |text: &str| format!(r#"<w:t xml:space="preserve">{text}</w:t>"#);
+    for (content, shown) in [
+        (format!("{SYMBOL}{}", word("cd")), "\u{f0fe}cd"),
+        (format!("{}{SYMBOL}", word("cd")), "cd\u{f0fe}"),
+        (
+            format!("{}{SYMBOL}{}", word("ab "), word(" cd")),
+            "ab \u{f0fe} cd",
+        ),
+        (format!("{}<w:tab/>{}", word("a"), word("b")), "a\tb"),
+        (format!("{}<w:br/>{}", word("a"), word("b")), "a\nb"),
+        (format!("{}{}", word("a"), word("b")), "ab"),
+        (SYMBOL.to_owned(), "\u{f0fe}"),
+    ] {
+        let run = format!("<w:r>{content}</w:r>");
+        for (paragraph, name) in [
+            (format!("<w:p>{run}</w:p>"), "direct"),
+            (
+                format!(r#"<w:p><w:ins w:id="9" w:author="x">{run}</w:ins></w:p>"#),
+                "inserted",
+            ),
+        ] {
+            let file = body(&paragraph);
+            let path = "/body/p[1]/r[1]";
+            assert_eq!(text(&file, path), shown);
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let same = file.batch([command(path, shown)], mode).unwrap();
+                assert!(!same.diagnostics().changed(), "{name} {shown:?}");
+                assert_eq!(
+                    same.file().to_bytes().unwrap(),
+                    file.to_bytes().unwrap(),
+                    "{name} {shown:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_command_compares_with_the_text_an_earlier_item_staged() {
+    let file = body(&format!("<w:p><w:r><w:t>ab</w:t>{SYMBOL}</w:r></w:p>"));
+    let path = "/body/p[1]/r[1]";
+    let first = file
+        .batch([command(path, "new")], BatchMode::Atomic)
+        .unwrap();
+    // Other text keeps what stands beside it, as with tabs and breaks.
+    assert_eq!(text(first.file(), path), "new\u{f0fe}");
+    let again = file
+        .batch(
+            [command(path, "new"), command(path, "new\u{f0fe}")],
+            BatchMode::Atomic,
+        )
+        .unwrap();
+    assert_eq!(xml(again.file()), xml(first.file()));
+    // The text of the source is a change once an item has staged another.
+    let back = file
+        .batch(
+            [command(path, "new"), command(path, "ab\u{f0fe}")],
+            BatchMode::Atomic,
+        )
+        .unwrap();
+    assert_eq!(text(back.file(), path), "ab\u{f0fe}\u{f0fe}");
+}
+
+#[test]
+fn removed_runs_hide_their_symbols_and_dumps_do_not_revive_them() {
+    for tag in ["del", "moveFrom"] {
+        let content = format!(
+            r#"<w:p><w:r><w:t>i</w:t></w:r><w:{tag} w:id="9" w:author="x"><w:r>{SYMBOL}<w:delText>k</w:delText></w:r></w:{tag}><w:r>{SYMBOL}<w:t> z</w:t></w:r></w:p>"#
+        );
+        let cell = format!(
+            r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr/>{content}</w:tc></w:tr></w:tbl><w:p/>"#
+        );
+        for (file, paragraph) in [
+            (body(&content), "/body/p[1]"),
+            (body(&cell), "/body/tbl[1]/tr[1]/tc[1]/p[1]"),
+        ] {
+            assert_eq!(text(&file, paragraph), "i\u{f0fe} z", "{tag}");
+            assert_eq!(text(&file, &format!("{paragraph}/r[2]")), "", "{tag}");
+            assert_eq!(text(&file, &format!("{paragraph}/r[3]")), "\u{f0fe} z");
+            let shown: Vec<_> = file
+                .query("run")
+                .unwrap()
+                .map(|run| {
+                    run.unwrap()
+                        .view()
+                        .text()
+                        .unwrap()
+                        .unwrap_or_default()
+                        .into_owned()
+                })
+                .collect();
+            assert_eq!(shown, ["i", "", "\u{f0fe} z"], "{tag}");
+            let dump = file.dump().unwrap();
+            let replay = litchi_ops::create(litchi_core::FileFormat::Docx)
+                .unwrap()
+                .batch(dump.items(), BatchMode::Atomic)
+                .unwrap();
+            assert_eq!(text(replay.file(), paragraph), "i\u{f0fe} z", "{tag}");
+        }
+    }
 }

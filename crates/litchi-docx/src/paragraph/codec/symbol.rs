@@ -2,7 +2,7 @@
 
 use litchi_ooxml_common::private::split_qualified_name;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
-use quick_xml::events::BytesStart;
+use quick_xml::events::{BytesStart, Event};
 
 /// The code of a `w:sym` in its symbol font, private-use characters
 /// included. `word` decides by the prefix of an attribute whether it belongs
@@ -25,4 +25,32 @@ pub(super) fn symbol(
 pub(crate) fn run_symbol(element: &BytesStart<'_>) -> Option<char> {
     let (prefix, _) = split_qualified_name(element.name().into_inner());
     symbol(element, |p| p == prefix)
+}
+
+/// Whether a Word element holds the old text of a tracked change.
+pub(super) fn is_removed(local: &[u8]) -> bool {
+    matches!(local, b"del" | b"moveFrom")
+}
+
+/// The open `w:del` and `w:moveFrom` elements of a forward scan. Their
+/// symbols are no visible text, as `w:delText` is none.
+#[derive(Default)]
+pub(crate) struct Removed(usize);
+
+impl Removed {
+    /// Follow one event of the scan.
+    pub(crate) fn observe(&mut self, event: &Event<'_>) {
+        match event {
+            Event::Start(e) if is_removed(e.local_name().as_ref()) => self.0 += 1,
+            Event::End(e) if is_removed(e.local_name().as_ref()) => {
+                self.0 = self.0.saturating_sub(1);
+            },
+            _ => {},
+        }
+    }
+
+    /// [`run_symbol`], or nothing inside a removal.
+    pub(crate) fn symbol(&self, element: &BytesStart<'_>) -> Option<char> {
+        (self.0 == 0).then(|| run_symbol(element)).flatten()
+    }
 }

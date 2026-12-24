@@ -19,7 +19,7 @@ use quick_xml::reader::Reader;
 use std::io::Write;
 
 use super::super::model::Paragraph;
-use super::symbol::{run_symbol, symbol};
+use super::symbol::{is_removed, run_symbol, symbol};
 use super::xml::is_fragment_word_local_name;
 #[cfg(test)]
 use super::xml::is_fragment_word_name;
@@ -34,7 +34,7 @@ const MAX_TEXT_DECODE_CHUNK_BYTES: usize = 4096;
 const MAX_TEXT_REFERENCE_BYTES: usize = 64 * 1024;
 
 pub(crate) fn extract_word_text(xml_bytes: &[u8]) -> Result<String> {
-    collect_word_text::<false, false>(xml_bytes, "", &[])
+    collect_word_text::<false, false>(xml_bytes, "", &[], false)
 }
 
 // Retained semantic owners know their root namespace. Only an unresolved
@@ -44,25 +44,42 @@ pub(crate) fn extract_word_text_with_bindings(
     xml_bytes: &[u8],
     bindings: &[(Option<Vec<u8>>, Vec<u8>)],
 ) -> Result<String> {
-    collect_word_text::<false, true>(xml_bytes, "", bindings)
+    collect_word_text::<false, true>(xml_bytes, "", bindings, false)
+}
+
+/// [`extract_word_text_with_bindings`] of a run; the symbols of a `removed`
+/// run, one inside a tracked deletion or the source of a move, are left out.
+pub(super) fn extract_run_text(
+    xml_bytes: &[u8],
+    bindings: &[(Option<Vec<u8>>, Vec<u8>)],
+    removed: bool,
+) -> Result<String> {
+    collect_word_text::<false, true>(xml_bytes, "", bindings, removed)
 }
 
 fn collect_word_text<const PARAGRAPHS: bool, const ROOT_ONLY: bool>(
     xml_bytes: &[u8],
     separator: &str,
     bindings: &[(Option<Vec<u8>>, Vec<u8>)],
+    removed: bool,
 ) -> Result<String> {
     let mut result = String::new();
-    scan_word_text::<PARAGRAPHS, ROOT_ONLY, _, _>(xml_bytes, separator, bindings, |chunk| {
-        result
-            .try_reserve(chunk.len())
-            .map_err(|source| Error::Allocation {
-                resource: "Word paragraph text",
-                source,
-            })?;
-        result.push_str(chunk);
-        Ok::<(), Error>(())
-    })?;
+    scan_word_text::<PARAGRAPHS, ROOT_ONLY, _, _>(
+        xml_bytes,
+        separator,
+        bindings,
+        removed,
+        |chunk| {
+            result
+                .try_reserve(chunk.len())
+                .map_err(|source| Error::Allocation {
+                    resource: "Word paragraph text",
+                    source,
+                })?;
+            result.push_str(chunk);
+            Ok::<(), Error>(())
+        },
+    )?;
     Ok(result)
 }
 
@@ -77,7 +94,7 @@ fn collect_word_text<const PARAGRAPHS: bool, const ROOT_ONLY: bool>(
 /// paragraph texts joined by `separator`; malformed XML fails exactly as
 /// [`extract_word_text`] fails.
 pub(crate) fn extract_word_paragraph_text(xml_bytes: &[u8], separator: &str) -> Result<String> {
-    collect_word_text::<true, false>(xml_bytes, separator, &[])
+    collect_word_text::<true, false>(xml_bytes, separator, &[], false)
 }
 
 /// Visible paragraphs in a fragment whose ancestors may bind more than
@@ -87,7 +104,7 @@ pub(crate) fn extract_word_paragraph_text_with_bindings(
     separator: &str,
     bindings: &[(Option<Vec<u8>>, Vec<u8>)],
 ) -> Result<String> {
-    collect_word_text::<true, true>(xml_bytes, separator, bindings)
+    collect_word_text::<true, true>(xml_bytes, separator, bindings, false)
 }
 
 pub(crate) fn for_each_word_text_chunk<F, E>(
@@ -98,7 +115,7 @@ where
     F: FnMut(&str) -> std::result::Result<(), E>,
     E: From<Error>,
 {
-    scan_word_text::<false, false, F, E>(xml_bytes, "", &[], append)
+    scan_word_text::<false, false, F, E>(xml_bytes, "", &[], false, append)
 }
 
 /// The visible-text scanner behind [`for_each_word_text_chunk`] and
@@ -109,6 +126,7 @@ fn scan_word_text<const PARAGRAPHS: bool, const ROOT_ONLY: bool, F, E>(
     xml_bytes: &[u8],
     separator: &str,
     bindings: &[(Option<Vec<u8>>, Vec<u8>)],
+    removed: bool,
     mut append: F,
 ) -> std::result::Result<(), E>
 where
@@ -155,7 +173,8 @@ where
     let mut nodes = 0usize;
     let mut text_depth = None;
     let mut tabs_depth = None;
-    let mut deleted_depth = None;
+    // Depth 0 lies outside the root, so nothing in the fragment ends it.
+    let mut deleted_depth = removed.then_some(0);
     // The element depth of the open top-level `w:p` (0 when none is open,
     // since every element is at depth 1 or more), and whether a paragraph has
     // started; read only with `PARAGRAPHS`. Elements inside an open
@@ -194,7 +213,7 @@ where
                     !empty && (!ROOT_ONLY || !saw_root) && fragment_prefix.is_none();
                 let reads_word = paragraph
                     || ((character.is_some() || is_symbol) && tabs_depth.is_none())
-                    || (!empty && matches!(local, b"t" | b"tabs" | b"del"));
+                    || (!empty && (matches!(local, b"t" | b"tabs") || is_removed(local)));
                 let is_word = if discover_prefix || reads_word {
                     let namespace = tracker.resolve_prefix_bytes(prefix);
                     if discover_prefix && !matches!(namespace, ResolveResult::Bound(_)) {
@@ -249,7 +268,7 @@ where
                 }
                 if !empty && local == b"tabs" {
                     tabs_depth = Some(depth);
-                } else if !empty && local == b"del" {
+                } else if !empty && is_removed(local) {
                     deleted_depth.get_or_insert(depth);
                 } else if !empty && local == b"t" && text_depth.is_none() {
                     text_depth = Some(depth);
@@ -969,7 +988,7 @@ struct SemanticTextParser {
     text_box_depth: Option<usize>,
     text_box_paragraph_depth: Option<usize>,
     tabs_depth: Option<usize>,
-    /// Depth of the outermost open `w:del`, whose symbols are no visible text.
+    /// Depth of the outermost open `w:del` or `w:moveFrom`, whose symbols are no visible text.
     deleted_depth: Option<usize>,
     text_depth: Option<usize>,
     /// Depth of the outermost open foreign `*:t` element (OMML `m:t`,
@@ -1066,7 +1085,10 @@ impl SemanticTextParser {
         if is_word_element(namespace, name, b"tabs") {
             self.tabs_depth = Some(self.budget.depth);
         }
-        if self.deleted_depth.is_none() && is_word_element(namespace, name, b"del") {
+        if self.deleted_depth.is_none()
+            && (is_word_element(namespace, name, b"del")
+                || is_word_element(namespace, name, b"moveFrom"))
+        {
             self.deleted_depth = Some(self.budget.depth);
         }
         if self.tabs_depth.is_none()
@@ -1667,7 +1689,9 @@ fn extract_word_text_base_oracle(xml_bytes: &[u8]) -> Result<String> {
                     tabs_depth = Some(depth);
                 }
                 if deleted_depth.is_none()
-                    && is_fragment_word_name(&namespace, element.name(), b"del", &fragment_prefix)
+                    && [&b"del"[..], b"moveFrom"].iter().any(|local| {
+                        is_fragment_word_name(&namespace, element.name(), local, &fragment_prefix)
+                    })
                 {
                     deleted_depth = Some(depth);
                 }
@@ -1809,7 +1833,9 @@ fn extract_word_text_nsreader_oracle(xml_bytes: &[u8]) -> Result<String> {
                     tabs_depth = Some(depth);
                 }
                 if deleted_depth.is_none()
-                    && is_fragment_word_name(&namespace, element.name(), b"del", &fragment_prefix)
+                    && [&b"del"[..], b"moveFrom"].iter().any(|local| {
+                        is_fragment_word_name(&namespace, element.name(), local, &fragment_prefix)
+                    })
                 {
                     deleted_depth = Some(depth);
                 }
