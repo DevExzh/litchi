@@ -501,7 +501,7 @@ pub const CUSTOM_STYLE: PropKey<bool> = PropKey::new("customStyle");
 /// `customWidth` (bool, read only): column in xls, xlsb, xlsx.
 pub const CUSTOM_WIDTH: PropKey<bool> = PropKey::new("customWidth");
 
-/// `data` (string): chart, table in docx, keynote, pages, pptx, xlsx.
+/// `data` (string): chart, table in docx, keynote, pages, pptx, rtf, xlsx.
 pub const DATA: PropKey<Text> = PropKey::new("data");
 
 /// `dataCaption` (string, read only): pivottable in xlsx.
@@ -3688,7 +3688,7 @@ pub mod column {
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
     /// `name` (string), scoped to the `column` element.
-    /// Declared by odb.
+    /// Declared by odb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `numberformat` (string), scoped to the `column` element.
@@ -9313,7 +9313,7 @@ pub mod row {
     pub const COLLAPSED: PropKey<bool> = PropKey::new("collapsed");
 
     /// `cols` (int), scoped to the `row` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf, xlsx.
     pub const COLS: PropKey<i64> = PropKey::new("cols");
 
     /// `customHeight` (bool, read only), scoped to the `row` element.
@@ -12193,7 +12193,7 @@ pub mod table {
     pub const COLUMNS: PropKey<i64> = PropKey::new("columns");
 
     /// `data` (string), scoped to the `table` element.
-    /// Declared by docx, keynote, pages, pptx.
+    /// Declared by docx, keynote, pages, pptx, rtf.
     pub const DATA: PropKey<Text> = PropKey::new("data");
 
     /// `description` (string), scoped to the `table` element.

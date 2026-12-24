@@ -924,7 +924,7 @@ impl Docx {
         let position =
             edit.insert_paragraph(anchor, &litchi_docx::document::NewParagraph::new())?;
         let path = ElementPath::new([ElementStep::Paragraph(position)]);
-        {
+        let ordinal = {
             let WorkEdit::Eager(eager) = &mut edit else {
                 return Err(refusal(
                     "a table of contents needs the owning package editor",
@@ -938,7 +938,32 @@ impl Docx {
                     Some("Update field to see table of contents"),
                 )
                 .map_err(Error::from)?;
-        }
+            // Equal field instructions cannot distinguish consecutive tables
+            // of contents. Use the field's owning paragraph before adding a title.
+            if before == 0 || anchor == litchi_docx::document::BodyAnchor::End {
+                None
+            } else {
+                eager.fields().ok().and_then(|index| {
+                    index
+                        .fields()
+                        .iter()
+                        .filter(|field| {
+                            field
+                                .instruction()
+                                .split_whitespace()
+                                .next()
+                                .is_some_and(|word| word.eq_ignore_ascii_case("TOC"))
+                        })
+                        .position(|field| {
+                            index
+                                .paragraphs()
+                                .get(field.paragraphs().0)
+                                .and_then(|paragraph| paragraph.body_position())
+                                == Some(position.get())
+                        })
+                })
+            }
+        };
         if let Some(title) = values.title.filter(|title| !title.is_empty()) {
             let mut heading = litchi_docx::document::NewParagraph::new()
                 .with_run(litchi_docx::document::NewRun::new(title));
@@ -957,6 +982,9 @@ impl Docx {
             .count();
         if count != before + 1 {
             return Err(refusal("the new table of contents did not read back"));
+        }
+        if let Some(ordinal) = ordinal.filter(|&i| i < count) {
+            return Ok((commit, mark_path("toc", ordinal)));
         }
         // Tables of contents before the new one keep their positions.
         let position = super::fields(commit.file())?

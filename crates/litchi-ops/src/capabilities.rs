@@ -3441,8 +3441,10 @@ impl Element {
         let structural = structural
             || (self.adapter == Adapter::Xlsx
                 && self.retains_source != Some(false)
-                && (matches!(self.data().canonical, "sheet" | "chart" | "run")
-                    || crate::format::xlsx::FEATURE_ELEMENTS.contains(&self.data().canonical))
+                && (matches!(
+                    self.data().canonical,
+                    "sheet" | "chart" | "run" | "cell" | "row" | "col"
+                ) || crate::format::xlsx::FEATURE_ELEMENTS.contains(&self.data().canonical))
                 && readable);
         #[cfg(feature = "pptx")]
         let add = structural
@@ -3473,13 +3475,6 @@ impl Element {
                     #[allow(unreachable_patterns)]
                     _ => false,
                 });
-        // XLSX cells are added, not removed: a cell is cleared.
-        #[cfg(feature = "xlsx")]
-        let add = add
-            || (self.adapter == Adapter::Xlsx
-                && self.retains_source != Some(false)
-                && self.data().canonical == "cell"
-                && readable);
         // DOCX pictures, charts, equations and SmartArt graphics and nodes
         // are addable and removable.
         #[cfg(feature = "docx")]
@@ -3580,6 +3575,12 @@ impl Element {
                 && readable);
         #[cfg(not(feature = "pptx"))]
         let remove = structural;
+        #[cfg(feature = "xlsx")]
+        let remove = remove
+            || (self.adapter == Adapter::Xlsx
+                && self.retains_source != Some(false)
+                && self.data().canonical == "range"
+                && readable);
         #[cfg(feature = "docx")]
         let remove = remove
             || (self.adapter == Adapter::Docx

@@ -2,8 +2,8 @@
 
 use super::{
     Code, Commit, Docx, DocxEditor, ElementPath, ElementStep, Error, Kind, MarkValues, NewNode,
-    Node, Operation, Path, PathStep, Position, Predicate, Props, Result, WorkEdit, admit_mark,
-    element_path, error, path_with, refusal,
+    Node, Operation, Path, Position, Props, Result, WorkEdit, admit_mark, element_path, error,
+    path_with, refusal,
 };
 
 use crate::format::docx::marks::{
@@ -355,13 +355,11 @@ impl Docx {
                     )
                     .map_err(Error::from)?;
                 let commit = edit.commit(self)?;
-                let paragraph = path_with(parent, Some((Kind::Paragraph, position)));
-                let mut steps = paragraph.steps().to_vec();
-                steps.push(
-                    PathStep::new(Kind::Run.step_name())
-                        .with(Predicate::Index(Position::new(offset))),
-                );
-                Ok((commit, Path::from_steps(steps)))
+                let paragraph = super::super::super::story::body_paragraph(self, anchor)?;
+                Ok((
+                    commit,
+                    super::super::super::structure::run_path(paragraph, Position::new(offset)),
+                ))
             },
             _ => Err(error(
                 Code::UnsupportedCapability,

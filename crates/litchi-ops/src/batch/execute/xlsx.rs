@@ -126,6 +126,10 @@ impl<'a, 'i> Input<'a, 'i> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Run {
     Rows,
+    Insert,
+    DeleteRow,
+    DeleteColumn,
+    RemoveCell,
     Drawing,
     Cell,
 }
@@ -140,6 +144,23 @@ fn candidate<'a>(item: &'a BatchItem<'_>) -> Option<(Run, &'a str)> {
         )
     } else {
         let (sheet, last) = item.path.as_deref()?.rsplit_once('/')?;
+        if verb == Verb::Remove && item.props.is_none() && !sheet.is_empty() {
+            if litchi_sheet::Cell::from_a1(last).is_ok() {
+                return Some((Run::RemoveCell, sheet));
+            }
+            if let Some((kind, slot)) = last.split_once('[')
+                && let Some(n) = slot.strip_suffix(']')
+            {
+                if kind.eq_ignore_ascii_case("row") && n.parse::<u32>().is_ok() {
+                    return Some((Run::DeleteRow, sheet));
+                }
+                if (kind.eq_ignore_ascii_case("col") || kind.eq_ignore_ascii_case("column"))
+                    && (litchi_sheet::Column::from_a1(n).is_ok() || n.parse::<u32>().is_ok())
+                {
+                    return Some((Run::DeleteColumn, sheet));
+                }
+            }
+        }
         let Some((name, ordinal)) = last.split_once('[') else {
             if verb == Verb::Set
                 && item.props.as_ref().is_some_and(|p| {
@@ -169,6 +190,9 @@ fn candidate<'a>(item: &'a BatchItem<'_>) -> Option<(Run, &'a str)> {
         }
         (sheet, name)
     };
+    if add && name.eq_ignore_ascii_case("row") {
+        return Some((Run::Insert, sheet));
+    }
     if matches!(verb, Verb::Set | Verb::Remove | Verb::Add)
         && !sheet.strip_prefix('/')?.contains('/')
         && xlsx::batch_drawing_keys(name, add, item.props.as_ref())
@@ -188,6 +212,8 @@ fn apply(
 ) -> Result<()> {
     let stage: xlsx::BatchStage = match run {
         Run::Rows => xlsx::row_batch,
+        Run::Insert => xlsx::insert_batch,
+        Run::RemoveCell | Run::DeleteRow | Run::DeleteColumn => xlsx::remove_batch,
         Run::Drawing => xlsx::drawing_batch,
         Run::Cell => unreachable!("cells only join row runs"),
     };
@@ -247,5 +273,32 @@ fn single(
         },
         Err(error) => return Err(error),
     });
+    Ok(())
+}
+
+pub(super) fn shift(edit: &mut Edit, item: &BatchItem<'_>, props: &crate::Props<'_>) -> Result<()> {
+    use super::{Code, Error, PathArg, fields, invalid, required};
+    item.validate()?;
+    fields(item, &["path", "props"])?;
+    let path = PathArg::parse(required(item.path.as_deref(), "remove requires path")?)?;
+    let [(key, value)] = props.as_slice() else {
+        return Err(invalid(
+            "XLSX cell removal accepts only one shift direction",
+        ));
+    };
+    if !key.as_str().eq_ignore_ascii_case("shift") {
+        return Err(
+            invalid("XLSX cell removal accepts only shift").with_property_wire(key.as_str())
+        );
+    }
+    let up = match value.as_text() {
+        Some(v) if v.eq_ignore_ascii_case("up") => true,
+        Some(v) if v.eq_ignore_ascii_case("left") => false,
+        _ => {
+            return Err(Error::new(Code::InvalidValue, "shift must be left or up")
+                .with_property_wire(key.as_str()));
+        },
+    };
+    edit.shift_cells(path, up)?;
     Ok(())
 }
