@@ -3,4 +3,4 @@
 pub(crate) mod read;
 pub(crate) mod write;
 
-mod rules;
+pub(super) mod rules;

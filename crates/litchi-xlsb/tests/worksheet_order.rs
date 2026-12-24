@@ -267,9 +267,7 @@ fn merges_follow_custom_views_and_precede_tables() {
     }
 }
 
-#[test]
-fn editing_binary_columns_orders_unsorted_and_overlapping_spans() {
-    use litchi_xlsb::sheet::settings::Layout;
+fn overlapping_columns() -> Package {
     let source = Package::new().unwrap();
     let data = sheet(&source);
     let at = Records::new(data, Limits::DEFAULT)
@@ -294,7 +292,13 @@ fn editing_binary_columns_orders_unsorted_and_overlapping_spans() {
     opc.get_part_mut(&PackURI::new("/xl/worksheets/sheet1.bin").unwrap())
         .unwrap()
         .set_blob(bytes);
-    let book = Package::from_opc(opc).unwrap();
+    Package::from_opc(opc).unwrap()
+}
+
+#[test]
+fn editing_binary_columns_orders_unsorted_and_overlapping_spans() {
+    use litchi_xlsb::sheet::settings::Layout;
+    let book = overlapping_columns();
     let mut edit = book
         .edit_worksheet_settings_with_options(Default::default())
         .unwrap();
@@ -335,4 +339,54 @@ fn editing_binary_columns_orders_unsorted_and_overlapping_spans() {
             (4, 5, 3072, 2)
         ]
     );
+}
+
+#[test]
+fn grouped_widths_normalize_only_when_a_column_changes() {
+    use litchi_sheet::{Column, Row};
+    use litchi_xlsb::sheet::settings::{Layout, Resize};
+
+    let book = overlapping_columns();
+    let start = || {
+        book.edit_worksheet_settings_with_options(Default::default())
+            .unwrap()
+    };
+    let width = |column, value| Resize::Column(Column::new(column).unwrap(), value);
+    let mut sizes = [width(3, 2048), Resize::Row(Row::FIRST, 400), width(2, 3072)];
+    for change in [false, true] {
+        if change {
+            sizes[2] = width(2, 4096);
+        }
+        let mut group = start();
+        assert_eq!(group.set_sizes(0, &sizes).unwrap(), [false, true, change]);
+        let mut single = start();
+        single
+            .set_row_layout(
+                0,
+                Row::FIRST,
+                &Layout {
+                    size: Some(Some(400)),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        if change {
+            single
+                .set_column_layout(
+                    0,
+                    Column::new(2).unwrap(),
+                    &Layout {
+                        size: Some(Some(4096)),
+                        ..Default::default()
+                    },
+                    None,
+                    None,
+                )
+                .unwrap();
+        }
+        assert_eq!(
+            sheet(group.commit().unwrap().package()),
+            sheet(single.commit().unwrap().package())
+        );
+    }
 }
