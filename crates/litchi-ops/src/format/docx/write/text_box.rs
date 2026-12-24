@@ -1,5 +1,5 @@
 //! The paragraph paths of a text box are local to its Word story.
-use super::super::{shape::story, structure::new_paragraph};
+use super::super::{shape::text_box, structure::new_paragraph};
 use super::{
     Code, Commit, Docx, DocxEditor, Error, Kind, Node, Position, Props, Result, TargetKind,
     WorkEdit, admit_assignments, apply_story,
@@ -15,8 +15,9 @@ pub(in super::super) fn inside(node: &Node<'_>) -> bool {
 }
 
 fn drawing(docx: &Docx, index: u32) -> Result<u32> {
-    story(docx, index as usize)?
-        .0
+    text_box(docx, index as usize)?
+        .shape
+        .id
         .ok_or_else(|| refusal("editing a text box requires a unique drawing identifier"))
 }
 
@@ -82,7 +83,9 @@ impl Docx {
         for group in nodes.chunk_by(|a, b| a.address.steps()[1] == b.address.steps()[1]) {
             let id = drawing(self, group[0].address.steps()[1].ordinal)?;
             let mut failure = None;
+            let mut copies = 0;
             let result = owner.edit_text_box(id, &mut |tree| {
+                copies += 1;
                 for node in group.iter().rev() {
                     let pos = Position::new(node.address.steps()[2].ordinal as usize);
                     let path = ElementPath::new([ElementStep::Paragraph(pos)]);
@@ -102,7 +105,10 @@ impl Docx {
                 }
                 Ok(())
             });
-            if let Some(error) = failure {
+            // A later copy only fails where it differs from the first.
+            if let Some(error) = failure
+                && copies == 1
+            {
                 return Err(error);
             }
             result?;

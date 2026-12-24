@@ -346,7 +346,9 @@ pub(super) fn container_of(node: &Node<'_>) -> Result<Option<Blocks>> {
                 .last()
                 .ok_or_else(missing_child)?
                 .ordinal;
-            super::shape::story(node.docx, index as usize)?.1.clone()
+            super::shape::text_box(node.docx, index as usize)?
+                .blocks()?
+                .cloned()
         },
         Value::Sdt(block) => match block.indexed()?.content_control() {
             Some(control) => Some(control.blocks()?),

@@ -415,3 +415,38 @@ fn alternate_text_box_paragraphs_are_one_story() {
         );
     }
 }
+
+#[test]
+fn a_box_and_its_paragraphs_come_from_one_read() {
+    use super::super::super::shape::BOX_READS;
+    let file = open(&alternate_box(), false);
+    BOX_READS.set(0);
+    for selector in ["textbox", "/body/textbox[1]/p"] {
+        assert_eq!(file.query(selector).unwrap().count(), 1);
+    }
+    file.get("/body/textbox[1]/p[1]").unwrap();
+    assert_eq!(BOX_READS.get(), 1);
+}
+
+#[test]
+fn copies_that_differ_are_named_in_the_refusal() {
+    let body = alternate_box();
+    let last = body.rfind("<w:p>").unwrap();
+    let mut text = body.clone();
+    text.replace_range(last.., &body[last..].replace("Old", "Other"));
+    let mut count = body.clone();
+    count.insert_str(
+        body.find("</w:txbxContent>").unwrap(),
+        "<w:p><w:r><w:t>B</w:t></w:r></w:p>",
+    );
+    for (body, path) in [
+        (text, "/body/textbox[1]/p[1]"),
+        (count, "/body/textbox[1]/p[2]"),
+    ] {
+        let error = open(&body, false)
+            .set(path, props! {Key::wire("bold")=>true})
+            .unwrap_err();
+        let cause = std::error::Error::source(&error).unwrap().to_string();
+        assert!(cause.contains("copies of the text box differ"), "{cause}");
+    }
+}

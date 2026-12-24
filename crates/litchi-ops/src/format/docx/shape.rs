@@ -25,22 +25,55 @@ use litchi_docx::{
 };
 use litchi_drawingml::{chart::edit::formatting::Fill, geom::Preset, line::PresetDash};
 
-pub(super) type Story = (Option<u32>, Option<litchi_docx::Blocks>);
+/// A text box of the main story and the blocks of its own story.
+pub(super) struct TextBox {
+    pub(super) shape: std::sync::Arc<litchi_docx::textbox::TextBox>,
+    story: Option<litchi_docx::textbox::Story>,
+    blocks: std::sync::OnceLock<litchi_docx::Blocks>,
+}
 
-pub(super) fn story(docx: &Docx, index: usize) -> Result<&Story> {
-    let cache = &docx.parts().text_stories;
-    docx.owner().check_source()?;
-    if cache.get().is_none() {
-        let snapshot = match docx.owner() {
-            super::DocxOwner::Eager(p) => p.document_snapshot(),
-            super::DocxOwner::Source(p) => p.document_snapshot(),
-        }?;
-        let stories = litchi_docx::textbox::story_blocks(snapshot.shared_xml()?)?;
-        cache.get_or_init(|| stories);
+impl TextBox {
+    /// The story's blocks, indexed on first use; `WordArt` may have none.
+    pub(super) fn blocks(&self) -> Result<Option<&litchi_docx::Blocks>> {
+        let Some(story) = &self.story else {
+            return Ok(None);
+        };
+        if let Some(blocks) = self.blocks.get() {
+            return Ok(Some(blocks));
+        }
+        let blocks = story.blocks()?;
+        Ok(Some(self.blocks.get_or_init(|| blocks)))
     }
-    cache
-        .get()
-        .and_then(|stories| stories.get(index))
+}
+
+/// The text boxes of the main story, read once per handle.
+pub(super) fn text_boxes(docx: &Docx) -> Result<&[TextBox]> {
+    let cache = &docx.parts().text_boxes;
+    if let Some(boxes) = cache.get() {
+        docx.owner().check_source()?;
+        return Ok(boxes);
+    }
+    #[cfg(test)]
+    BOX_READS.set(BOX_READS.get() + 1);
+    let loaded = super::marks::source_or(
+        docx,
+        |package| package.document()?.text_box_stories(),
+        |package| package.document()?.text_box_stories(),
+    )?;
+    let boxes = loaded
+        .into_iter()
+        .map(|(shape, story)| TextBox {
+            shape: std::sync::Arc::new(shape),
+            story,
+            blocks: std::sync::OnceLock::new(),
+        })
+        .collect();
+    Ok(cache.get_or_init(|| boxes))
+}
+
+pub(super) fn text_box(docx: &Docx, index: usize) -> Result<&TextBox> {
+    text_boxes(docx)?
+        .get(index)
         .ok_or_else(|| refusal("the text box has no story"))
 }
 
@@ -478,9 +511,9 @@ impl Docx {
         )?;
         let commit = edit.commit(self)?;
         let result = if kind == Kind::TextBox {
-            let i = super::marks::text_boxes(commit.file())?
+            let i = text_boxes(commit.file())?
                 .iter()
-                .position(|t| t.id == Some(id))
+                .position(|t| t.shape.id == Some(id))
                 .ok_or_else(invalid)?;
             path_with(parent, Some((kind, Position::new(i))))
         } else if let Some(raw) = new {

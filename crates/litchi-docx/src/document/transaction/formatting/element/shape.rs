@@ -593,9 +593,10 @@ impl ShapeChange {
             let first = story::edit_content(xml, tree, owner, w, edit, &mut edits)?;
             if let Some(vml) = fallback {
                 let legacy = child(vml, b"textbox", "urn:schemas-microsoft-com:vml")?;
-                let second = story::edit_content(xml, tree, legacy, w, edit, &mut edits)?;
-                if first != second {
-                    return Err(unsupported());
+                // The edit fits the first copy, so a failure here is a difference too.
+                let second = story::edit_content(xml, tree, legacy, w, edit, &mut edits);
+                if second.ok().as_ref() != Some(&first) {
+                    return Err(refusal(Refusal::TextBoxCopies));
                 }
                 if !edits.is_empty() {
                     alternate::sync(

@@ -20,7 +20,6 @@ use std::sync::Arc;
 use litchi_docx::bookmark::Bookmark;
 use litchi_docx::document::fields::FormField;
 use litchi_docx::properties::{self as direct, TabKind, TabLeader, TabStop};
-use litchi_docx::textbox::TextBox;
 use litchi_docx::{Field, RunBreakType, RunContent, Watermark, WatermarkLayout};
 
 use super::node::{Address, Node, Step, Value};
@@ -64,7 +63,7 @@ pub(crate) enum MarkValue {
     FormField(Box<FormField>),
     Toc(Field),
     Watermark(Watermark),
-    TextBox(TextBox),
+    TextBox(Arc<litchi_docx::textbox::TextBox>),
     Revision(Arc<litchi_docx::revision::Revision>),
     Shape(litchi_docx::drawing::Object),
     Ole(litchi_docx::object::EmbeddedObject),
@@ -162,7 +161,10 @@ pub(super) fn form_view(docx: &Docx) -> Result<Vec<crate::format::forms::Form>> 
             path: format!("/formfield[{}]", i + 1),
             kind: write::forms::type_name(form.kind).into(),
             name: form.name,
-            value: Some(form.text),
+            value: match form.result.and_then(|chosen| form.items.get(chosen)) {
+                Some(item) if form.text.is_empty() => Some(item.clone()),
+                _ => Some(form.text),
+            },
             checked: form.checked,
         })
         .collect())
@@ -170,16 +172,6 @@ pub(super) fn form_view(docx: &Docx) -> Result<Vec<crate::format::forms::Form>> 
 
 pub(super) fn is_toc(field: &Field) -> bool {
     field.field_type().eq_ignore_ascii_case("TOC")
-}
-
-pub(super) fn text_boxes(docx: &Docx) -> Result<Vec<TextBox>> {
-    #[cfg(test)]
-    super::shape::BOX_READS.set(super::shape::BOX_READS.get() + 1);
-    source_or(
-        docx,
-        |package| package.document()?.text_boxes(),
-        |package| package.document()?.text_boxes(),
-    )
 }
 
 /// The first text watermark of the headers, in header order.
@@ -460,13 +452,13 @@ pub(super) fn child<'f>(
             _ => Lookup::NotApplicable,
         },
         (Value::Body(_), Kind::TextBox) => {
-            let all = text_boxes(docx)?;
+            let all = super::shape::text_boxes(docx)?;
             found(pick(all.len(), select).map(|index| {
                 index.map(|index| {
                     node(
                         docx,
                         kind,
-                        MarkValue::TextBox(all[index].clone()),
+                        MarkValue::TextBox(all[index].shape.clone()),
                         address.with(Step::new(kind, ordinal(index))),
                     )
                 })
@@ -668,10 +660,10 @@ impl Children {
                 }
             },
             Pending::Body { address } => {
-                for (index, text_box) in text_boxes(docx)?.into_iter().enumerate() {
+                for (index, text_box) in super::shape::text_boxes(docx)?.iter().enumerate() {
                     nodes.push((
                         Kind::TextBox,
-                        MarkValue::TextBox(text_box),
+                        MarkValue::TextBox(text_box.shape.clone()),
                         address.with(Step::new(Kind::TextBox, ordinal(index))),
                     ));
                 }
