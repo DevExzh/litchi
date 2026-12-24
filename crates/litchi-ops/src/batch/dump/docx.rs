@@ -26,44 +26,48 @@ struct Table {
 
 impl Table {
     fn report(&self, out: &mut Out) {
-        for (n, unit, what) in [
-            (
-                self.bad_rows,
-                "row",
-                "with unsupported or unreadable formatting",
-            ),
-            (
-                self.bad_merges,
-                "cell",
-                "with merge markers outside a rectangular grid",
-            ),
-            (
-                self.budget,
-                "table, row or cell edit",
-                "to fit the replay history limit",
-            ),
-        ] {
+        let index = self.index;
+        let mut skipped = |n: usize, unit: &str, what: &str| {
             if n != 0 {
-                out.warnings.push(Error::new(
-                    Code::UnsupportedProperty,
-                    format!(
-                        "dump skipped {n} {unit}{} {what} at /body/tbl[{}]",
-                        if n == 1 { "" } else { "s" },
-                        self.index
-                    ),
-                ));
+                let s = if n == 1 { "" } else { "s" };
+                warn(
+                    out,
+                    format!("dump skipped {n} {unit}{s} {what} at /body/tbl[{index}]"),
+                );
             }
-        }
+        };
+        skipped(
+            self.bad_rows,
+            "row",
+            "with unsupported or unreadable formatting",
+        );
+        skipped(
+            self.bad_merges,
+            "cell",
+            "with merge markers outside a rectangular grid",
+        );
+        skipped(
+            self.budget,
+            "table, row or cell edit",
+            "to fit the replay history limit",
+        );
         if self.bad_cells != 0 {
-            out.warnings.push(Error::new(
-                Code::UnsupportedProperty,
+            warn(
+                out,
                 format!(
                     "dump skipped unreadable formatting in {} cells starting at {}",
                     self.bad_cells, self.first_bad
                 ),
-            ));
+            );
         }
     }
+}
+
+// Warnings are rare: keep their construction out of the callers.
+#[inline(never)]
+fn warn(out: &mut Out, message: String) {
+    out.warnings
+        .push(Error::new(Code::UnsupportedProperty, message));
 }
 
 #[derive(Default)]
@@ -105,15 +109,12 @@ impl Tables {
                 let Some(props) = out.items[entry.add].props.as_mut() else {
                     continue;
                 };
-                let keep = |k: &Key<'_>| !matches!(k.as_str(), "tblLook" | "direction");
-                let drop = props.iter().any(|(k, _)| !keep(k));
-                if drop {
-                    *props = std::mem::take(props)
-                        .into_iter()
-                        .filter(|(k, _)| keep(k))
-                        .collect();
-                }
-                entry.budget = pending + usize::from(drop || entry.changes_grid);
+                let before = props.len();
+                *props = std::mem::take(props)
+                    .into_iter()
+                    .filter(|(k, _)| !matches!(k.as_str(), "tblLook" | "direction"))
+                    .collect();
+                entry.budget = pending + usize::from(props.len() != before || entry.changes_grid);
             } else if pending != 0 || entry.grid {
                 text = projected;
                 // A cell which already has a layout command needs no extra
@@ -208,9 +209,10 @@ impl Tables {
             && let Some(node) = node.as_docx()
             && let Some(row) = node.as_row()?
         {
-            // In a conventional row these names share the row prefix and
-            // the first property is direct. Other spellings, including
-            // namespace changes, go through the typed reader.
+            // In a conventional row the common names share the row prefix
+            // and the first property is direct. Other properties and
+            // spellings, including namespace changes, go through the typed
+            // reader.
             let xml = row.xml_bytes();
             if memchr::memmem::find(xml, b"trPr").is_none() {
                 return Ok(());
@@ -222,18 +224,7 @@ impl Tables {
                     tag[..end]
                         .split(|b| b.is_ascii_whitespace() || *b == b'/')
                         .next(),
-                    Some(
-                        b"trHeight"
-                            | b"cnfStyle"
-                            | b"gridBefore"
-                            | b"gridAfter"
-                            | b"wBefore"
-                            | b"wAfter"
-                            | b"tblCellSpacing"
-                            | b"cantSplit"
-                            | b"tblHeader"
-                            | b"hidden"
-                    )
+                    Some(b"trHeight" | b"cnfStyle" | b"cantSplit" | b"tblHeader")
                 )
             {
                 report.row_edits += 1;
