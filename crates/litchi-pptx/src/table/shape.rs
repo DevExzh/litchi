@@ -4,7 +4,11 @@
 //! compact byte spans are allocated while indexing, so reading a large table
 //! does not duplicate its XML subtrees.
 
+mod index;
 mod scan;
+
+use index::CellScope;
+pub use index::TableIndex;
 
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::mce::{InScopeNamespaces, Limits as MceLimits};
@@ -48,9 +52,8 @@ impl Span {
 /// Table rows and cells are indexed from progressively smaller borrowed
 /// fragments. Keeping the owner and the absolute start of each fragment lets
 /// every scan restore the declarations that fragment inherits before its own
-/// root declarations are processed. The shared bounded owner walk is repeated
-/// for nested projections; this keeps the bridge allocation-free while leaving
-/// scope caching as a separate optimization.
+/// root declarations are processed. [`TableIndex`] shares the scope across
+/// cells when reading an entire frame.
 #[derive(Debug, Clone, Copy)]
 struct NamespaceContext<'a> {
     owner: &'a [u8],
@@ -83,6 +86,8 @@ pub(crate) fn inherited_scope(owner: &[u8], offset: usize) -> Result<NamespaceRe
 
 impl NamespaceContext<'_> {
     fn resolver(self) -> Result<NamespaceResolver> {
+        #[cfg(test)]
+        index::SCANS.with(|count| count.set(count.get() + 1));
         let scope = InScopeNamespaces::at_offset(self.owner, self.offset, &MceLimits::default())?;
         let mut resolver = NamespaceResolver::default();
         for (prefix, namespace) in scope.iter() {
@@ -318,7 +323,7 @@ impl<'a> Table<'a> {
             return Ok(out);
         };
         let scope = context.resolver()?;
-        let rows = scan_with_scope(table, b"tr", Some(scope.clone()), false)?;
+        let rows = scan_with_scope(table, b"tr", Some(scope.clone()), false, None)?;
         if rows.len() > MAX_ROWS {
             return Err(limit(
                 crate::error::CodecLimitKind::TableRows,
@@ -329,7 +334,7 @@ impl<'a> Table<'a> {
         let mut out = Vec::new();
         for row_span in rows {
             let row = row_span.get(table)?;
-            let spans = scan_with_scope(row, b"tc", Some(scope.clone()), false)?;
+            let spans = scan_with_scope(row, b"tc", Some(scope.clone()), false, None)?;
             if spans.len() > MAX_CELLS {
                 return Err(limit(
                     crate::error::CodecLimitKind::TableCells,
@@ -342,7 +347,7 @@ impl<'a> Table<'a> {
             for span in spans {
                 let cell = Cell {
                     xml: row,
-                    context: Some(row_context.child(span.start)?),
+                    context: Some(CellScope::Owner(row_context.child(span.start)?)),
                     span,
                 };
                 cells.push((
@@ -1361,7 +1366,7 @@ impl<'a> Row<'a> {
                 Ok(Cell {
                     xml: row,
                     span,
-                    context,
+                    context: context.map(CellScope::Owner),
                 })
             })
             .collect()
@@ -1376,7 +1381,7 @@ const DRAWINGML_MAIN: &[u8] = b"http://schemas.openxmlformats.org/drawingml/2006
 pub struct Cell<'a> {
     xml: &'a [u8],
     span: Span,
-    context: Option<NamespaceContext<'a>>,
+    context: Option<CellScope<'a>>,
 }
 
 impl<'a> Cell<'a> {
@@ -1466,7 +1471,13 @@ impl<'a> Cell<'a> {
         };
         let scope = match (shared, self.context) {
             (Some(shared), _) => shared.clone(),
-            (None, Some(context)) => context.child(start)?.resolver()?,
+            (None, Some(CellScope::Owner(context))) => context.child(start)?.resolver()?,
+            (None, Some(CellScope::Indexed(..))) => {
+                // The body inherits declarations on the cell itself as well.
+                let mut cell = self.scoped_reader(None)?;
+                cell.read_event()?;
+                cell.resolver().clone()
+            },
             // A fragment cut from its part: its own prefix is DrawingML's,
             // as the cell text reader assumes.
             (None, None) => {
@@ -2198,7 +2209,7 @@ pub(super) fn properties_from_switches(values: [Option<bool>; 6]) -> Option<Prop
     })
 }
 
-fn extract_text(xml: &[u8], context: Option<NamespaceContext<'_>>) -> Result<String> {
+fn extract_text(xml: &[u8], context: Option<CellScope<'_>>) -> Result<String> {
     if xml.len() > MAX_XML_BYTES {
         return Err(limit(
             crate::error::CodecLimitKind::XmlBytes,

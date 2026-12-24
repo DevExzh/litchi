@@ -16,7 +16,7 @@ pub(super) fn scan_with_context(
     context: Option<NamespaceContext<'_>>,
 ) -> Result<Vec<Span>> {
     let scope = context.map(NamespaceContext::resolver).transpose()?;
-    scan_with_scope(xml, target, scope, context.is_none())
+    scan_with_scope(xml, target, scope, context.is_none(), None)
 }
 
 /// [`scan_with_context`] with the scope at the start of `xml` already
@@ -26,6 +26,7 @@ pub(super) fn scan_with_scope(
     target: &[u8],
     scope: Option<NamespaceResolver>,
     allow_fragment_fallback: bool,
+    mut index: Option<&mut super::index::Builder>,
 ) -> Result<Vec<Span>> {
     enum ScanEvent {
         Start { local: Vec<u8>, matched: bool },
@@ -43,6 +44,8 @@ pub(super) fn scan_with_scope(
             MAX_XML_BYTES,
         ));
     }
+    #[cfg(test)]
+    super::index::SCANS.with(|count| count.set(count.get() + 1));
     let mut reader = NsReader::from_reader(xml);
     if let Some(scope) = scope {
         *reader.resolver_mut() = scope;
@@ -57,10 +60,23 @@ pub(super) fn scan_with_scope(
         let start = origin
             .offset(reader.buffer_position())
             .ok_or_else(|| invalid("table XML offset exceeds usize"))?;
+        let event = reader
+            .read_event()
+            .map_err(|error| Error::Xml(error.to_string()))?;
+        let end = origin
+            .offset(reader.buffer_position())
+            .ok_or_else(|| invalid("table XML offset exceeds usize"))?;
         let event = {
-            let (namespace, event) = reader
-                .read_resolved_event()
-                .map_err(|error| Error::Xml(error.to_string()))?;
+            let (namespace, event) = reader.resolver().resolve_event(event);
+            if let Some(index) = index.as_deref_mut() {
+                index.event(
+                    &event,
+                    super::Namespaced::of(&namespace),
+                    reader.resolver(),
+                    start,
+                    end,
+                );
+            }
             match event {
                 Event::Start(element) => {
                     if fragment_prefix.is_none() && !matches!(namespace, ResolveResult::Bound(_)) {
@@ -102,9 +118,6 @@ pub(super) fn scan_with_scope(
                 _ => ScanEvent::Other,
             }
         };
-        let end = origin
-            .offset(reader.buffer_position())
-            .ok_or_else(|| invalid("table XML offset exceeds usize"))?;
         nodes = nodes
             .checked_add(1)
             .ok_or_else(|| invalid("table XML node count overflow"))?;
