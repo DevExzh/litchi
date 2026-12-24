@@ -38,15 +38,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed={PROTO_DIRECTORY}");
     println!("cargo:rerun-if-changed={BUFFA_PROJECTION_DIRECTORY}");
     println!("cargo:rerun-if-changed=src/archive_codec.rs");
-    println!("cargo:rerun-if-changed=src/group_node_category_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_names_codec.rs");
-    println!("cargo:rerun-if-changed=src/table_model_discovery_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_sheet_order_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_table_header_settings_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_table_title_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_table_sort_order_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_table_cell_storage_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_table_physical_sort_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_table_cell_pop_up_menu_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_table_cell_control_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_table_cell_number_format_codec.rs");
@@ -65,11 +57,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/package_metadata_codec/component_removal.rs");
     println!("cargo:rerun-if-changed=src/package_metadata_media_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_formula_codec.rs");
-    println!("cargo:rerun-if-changed=src/table_merge_formula_codec.rs");
     println!("cargo:rerun-if-changed=src/production_codec_guard.rs");
-    println!("cargo:rerun-if-changed=src/table_info_codec.rs");
-    println!("cargo:rerun-if-changed=src/table_appearance_codec.rs");
-    println!("cargo:rerun-if-changed=src/text_storage_codec.rs");
     println!("cargo:rerun-if-changed=src/lib.rs");
     // `enforce_source_rules` also reads consumers of these codecs in the Pages
     // and Numbers crates. They are not listed, because an edit there would
@@ -2319,59 +2307,9 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_archive_header_generated {",
         ),
         (
-            "src/text_storage_codec.rs",
-            "crate::buffa_text_storage_generated::",
-            "mod buffa_text_storage_generated {",
-        ),
-        (
-            "src/group_node_category_codec.rs",
-            "crate::buffa_group_node_category_generated::",
-            "mod buffa_group_node_category_generated {",
-        ),
-        (
-            "src/numbers_names_codec.rs",
-            "crate::buffa_numbers_names_generated::",
-            "mod buffa_numbers_names_generated {",
-        ),
-        (
-            "src/table_model_discovery_codec.rs",
-            "crate::buffa_numbers_names_generated::",
-            "mod buffa_numbers_names_generated {",
-        ),
-        (
-            "src/table_model_discovery_codec.rs",
-            "crate::buffa_numbers_table_header_settings_generated::",
-            "mod buffa_numbers_table_header_settings_generated {",
-        ),
-        (
-            "src/numbers_sheet_order_codec.rs",
-            "crate::buffa_numbers_sheet_order_generated::",
-            "mod buffa_numbers_sheet_order_generated {",
-        ),
-        (
-            "src/numbers_table_header_settings_codec.rs",
-            "crate::buffa_numbers_table_header_settings_generated::",
-            "mod buffa_numbers_table_header_settings_generated {",
-        ),
-        (
-            "src/numbers_table_title_codec.rs",
-            "crate::buffa_numbers_table_title_generated::",
-            "mod buffa_numbers_table_title_generated {",
-        ),
-        (
-            "src/numbers_table_sort_order_codec.rs",
-            "crate::buffa_numbers_table_sort_order_generated::",
-            "mod buffa_numbers_table_sort_order_generated {",
-        ),
-        (
             "src/numbers_table_cell_storage_codec.rs",
             "crate::buffa_numbers_table_cell_storage_generated::",
             "mod buffa_numbers_table_cell_storage_generated {",
-        ),
-        (
-            "src/numbers_table_physical_sort_codec.rs",
-            "crate::buffa_table_physical_sort_generated::",
-            "mod buffa_table_physical_sort_generated {",
         ),
         (
             "src/numbers_table_cell_pop_up_menu_codec.rs",
@@ -2426,17 +2364,7 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
         (
             "src/numbers_formula_codec.rs",
             "crate::buffa_formula_generated::",
-            "mod buffa_formula_generated {",
-        ),
-        (
-            "src/table_merge_formula_codec.rs",
-            "crate::buffa_formula_generated::",
-            "mod buffa_formula_generated {",
-        ),
-        (
-            "src/table_info_codec.rs",
-            "crate::buffa_table_info_generated::",
-            "mod buffa_table_info_generated {",
+            "pub mod buffa_formula_generated {",
         ),
     ];
     // Not every focused codec needs a generated view.  Keep those raw-only
@@ -2445,7 +2373,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
     // for the same forbidden Prost/owned-view markers and for accidental
     // Buffa usage.
     const RAW_CODECS: &[&str] = &[
-        "src/table_appearance_codec.rs",
         "src/numbers_table_cell_control_codec.rs",
         "src/numbers_table_cell_number_format_codec.rs",
         "src/numbers_table_cell_percentage_format_codec.rs",
@@ -2538,6 +2465,10 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
 /// A plain substring search is insufficient here: `pub mod foo {` contains
 /// `mod foo {` and would otherwise satisfy the generated-boundary ratchet.
 fn has_expected_module_declaration(source: &str, declaration: &str) -> bool {
+    if let Some(module) = declaration.strip_prefix("pub ") {
+        return source.matches(module).count() == 1
+            && source.contains(&format!("#[doc(hidden)]\n{declaration}"));
+    }
     let private_count = source
         .lines()
         .filter(|line| line.trim() == declaration)
@@ -3011,22 +2942,12 @@ fn enforce_group_node_category_projection_provenance(
         "required string value = 1;",
         "message GroupNodeCategory {}",
     ];
-    const ROUTER_DECLARATIONS: [&str; 7] = [
-        "const GROUP_UID_FIELD: u32 = 1;",
-        "const GROUP_CHILD_FIELD: u32 = 3;",
-        "const GROUP_CELL_VALUE_FIELD: u32 = 7;",
-        "const BOOLEAN_VALUE_FIELD: u32 = 2;",
-        "const DATE_VALUE_FIELD: u32 = 3;",
-        "const NUMBER_VALUE_FIELD: u32 = 4;",
-        "const STRING_VALUE_FIELD: u32 = 5;",
-    ];
 
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
     let tsce = fs::read_to_string(proto_directory.join("TSCEArchives.proto"))?;
     let tst = fs::read_to_string(proto_directory.join("TSTArchives.proto"))?;
     let projection =
         fs::read_to_string(projection_directory.join("TSTGroupNodeCategoryArchive.proto"))?;
-    let router = fs::read_to_string("src/group_node_category_codec.rs")?;
     if !TSP_DECLARATIONS
         .iter()
         .all(|declaration| tsp.matches(declaration).count() == 1)
@@ -3039,9 +2960,6 @@ fn enforce_group_node_category_projection_provenance(
         || !PROJECTION_DECLARATIONS
             .iter()
             .all(|declaration| projection.matches(declaration).count() == 1)
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| router.matches(declaration).count() == 1)
     {
         return Err(
             "derived GroupNode category projection is out of sync with its canonical TSP/TSCE/TST fields"
@@ -3917,8 +3835,6 @@ required .LitchiIwaProjection.TableModelReference table_model = 2;\n\
         .filter(|line| !line.is_empty() && !line.starts_with("//"))
         .collect::<Vec<_>>()
         .join("\n");
-    let codec = fs::read_to_string("src/table_info_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     if tsp.matches(TSP_REFERENCE).count() != 1
         || tsd.matches(TSD_DRAWABLE).count() != 1
         || tsd.matches(TSD_DRAWABLE_LOCKED).count() != 1
@@ -3926,10 +3842,6 @@ required .LitchiIwaProjection.TableModelReference table_model = 2;\n\
         || projection_schema != PROJECTION_SCHEMA
         || projection.len() > 1024
         || projection.contains("repeated ")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err(
             "derived Numbers TableInfo projection drifted from TST.TableInfoArchive.super/tableModel, TSD.DrawableArchive.locked, or TSP.Reference.identifier; it may have exceeded its 1 KiB source budget, introduced generated repeated storage, or added production encoding"
@@ -3961,39 +3873,9 @@ message NumbersTableModelArchive {\n\
 required string table_id = 1;\n\
 required string table_name = 8;\n\
 }";
-    const ROUTER_DECLARATIONS: [&str; 5] = [
-        "const SHEET_NAME_FIELD: u32 = 1;",
-        "const FORM_SHEET_SUPER_FIELD: u32 = 1;",
-        "const TABLE_MODEL_ID_FIELD: u32 = 1;",
-        "const TABLE_MODEL_NAME_FIELD: u32 = 8;",
-        "const MAX_RECURSION: u32 = 64;",
-    ];
-    const PRIVATE_MODULE_DECLARATIONS: [&str; 2] = [
-        "#[doc(hidden)]\nmod buffa_numbers_names_generated {",
+    const SHARED_MODULE_DECLARATIONS: [&str; 2] = [
+        "#[doc(hidden)]\npub mod buffa_numbers_names_generated {",
         "\"/buffa-numbers-names/iwa_numbers_names_buffa_protos.rs\"",
-    ];
-    // `table_model_discovery_codec` deliberately reuses the existing
-    // singular-name projection for `table_name` instead of introducing a
-    // second Buffa schema. Keep that dependency explicit: a future edit must
-    // not silently fall back to an eager generated TableModel or drift field 8
-    // away from the canonical TST declaration.
-    const TABLE_MODEL_DISCOVERY_DECLARATIONS: [&str; 16] = [
-        "const TABLE_NAME_FIELD: u32 = 8;",
-        "pub const fn table_name(self)",
-        "pub fn decode_table_model(",
-        "pub fn decode_table_model_with_report(",
-        "names_projection::NumbersTableModelArchiveLazyView<'_>",
-        "names.table_name",
-        "pub struct TableModelNameWrite<'name>",
-        "pub struct TableModelNameRewriteReport",
-        "pub struct TableModelNameRewriteRequirements",
-        "pub struct TableModelNameRewriteLimits",
-        "pub struct TableModelNameRewriteOutput",
-        "pub struct PreparedTableModelNameRewrite<'source, 'name>",
-        "pub fn prepare_table_model_name_rewrite<'source, 'name>(",
-        "pub fn rewrite_table_model_name(",
-        "pub fn rewrite_table_model_name_with_report(",
-        "pub fn table_model_source_fingerprint(",
     ];
 
     let numbers = fs::read_to_string(proto_directory.join("TNArchives.proto"))?;
@@ -4005,10 +3887,6 @@ required string table_name = 8;\n\
         .filter(|line| !line.is_empty() && !line.starts_with("//"))
         .collect::<Vec<_>>()
         .join("\n");
-    let codec = fs::read_to_string("src/numbers_names_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
-    let discovery_codec = fs::read_to_string("src/table_model_discovery_codec.rs")?;
-    let discovery_production = production_codec_source(&discovery_codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if numbers.matches(TN_SHEET_NAME).count() != 1
         || numbers.matches(TN_FORM_SHEET_SUPER).count() != 1
@@ -4018,28 +3896,9 @@ required string table_name = 8;\n\
         || projection_schema != PROJECTION_SCHEMA
         || projection.len() > 1024
         || projection.contains("repeated ")
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| codec.matches(declaration).count() == 1)
-        || !PRIVATE_MODULE_DECLARATIONS
+        || !SHARED_MODULE_DECLARATIONS
             .iter()
             .all(|declaration| lib.matches(declaration).count() == 1)
-        || !TABLE_MODEL_DISCOVERY_DECLARATIONS
-            .iter()
-            .all(|declaration| discovery_production.matches(declaration).count() == 1)
-        || !discovery_production.contains(
-            "crate::buffa_numbers_names_generated::LitchiIwaProjection as names_projection;",
-        )
-        || FORBIDDEN_MESSAGE_MARKERS
-            .iter()
-            .any(|marker| discovery_production.contains(marker))
-        || FORBIDDEN_BUFFA_OWNERSHIP_MARKERS
-            .iter()
-            .any(|marker| discovery_production.contains(marker))
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err(
             "derived Numbers names/table-model discovery projection or codec drifted from TN sheet/form or TST table-model fields, exposed an eager/generated owner, exceeded its 1 KiB source budget, introduced generated repeated storage, or added production encoding"
@@ -4061,22 +3920,8 @@ required uint64 identifier = 1;\n\
 optional int32 deprecated_type = 2;\n\
 optional bool deprecated_is_external = 3;\n\
 }";
-    const ROUTER_DECLARATIONS: [&str; 12] = [
-        "const DOCUMENT_SHEETS_FIELD: u32 = 1;",
-        "const DOCUMENT_SIDEBAR_ORDER_FIELD: u32 = 5;",
-        "const TREE_NODE_CHILDREN_FIELD: u32 = 2;",
-        "const TREE_NODE_OBJECT_FIELD: u32 = 3;",
-        "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
-        "const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;",
-        "const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;",
-        "const MAX_RECURSION: u32 = 64;",
-        "pub fn decode_document_sheet_order(",
-        "pub fn decode_document_sheet_order_with_report(",
-        "pub fn decode_tree_node(",
-        "pub fn decode_tree_node_with_report(",
-    ];
-    const PRIVATE_MODULE_DECLARATIONS: [&str; 2] = [
-        "#[doc(hidden)]\nmod buffa_numbers_sheet_order_generated {",
+    const SHARED_MODULE_DECLARATIONS: [&str; 2] = [
+        "#[doc(hidden)]\npub mod buffa_numbers_sheet_order_generated {",
         "\"/buffa-numbers-sheet-order/iwa_numbers_sheet_order_buffa_protos.rs\"",
     ];
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
@@ -4090,8 +3935,6 @@ optional bool deprecated_is_external = 3;\n\
         .filter(|line| !line.is_empty() && !line.starts_with("//"))
         .collect::<Vec<_>>()
         .join("\n");
-    let codec = fs::read_to_string("src/numbers_sheet_order_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if tsp.matches(REFERENCE).count() != 1
         || tn.matches("repeated .TSP.Reference sheets = 1;").count() != 1
@@ -4104,17 +3947,9 @@ optional bool deprecated_is_external = 3;\n\
         || projection_schema != PROJECTION_SCHEMA
         || projection.contains("repeated ")
         || projection.len() > 1024
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| codec.matches(declaration).count() == 1)
-        || !PRIVATE_MODULE_DECLARATIONS
+        || !SHARED_MODULE_DECLARATIONS
             .iter()
             .all(|declaration| lib.matches(declaration).count() == 1)
-        || production_codec.contains("prost")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err("Numbers sheet-order projection/codec drifted from the exact TN/TSK/TSP reference routes, exposed generated code, introduced repeated storage, or added Prost/production encoding".into());
     }
@@ -4215,20 +4050,8 @@ optional bool header_columns_frozen = 13;\n\
 optional bool repeating_header_rows_enabled = 29;\n\
 optional bool repeating_header_columns_enabled = 32;\n\
 }";
-    const ROUTER_DECLARATIONS: [&str; 10] = [
-        "const TABLE_ROWS_FIELD: u32 = 6;",
-        "const TABLE_COLUMNS_FIELD: u32 = 7;",
-        "const HEADER_ROWS_FIELD: u32 = 9;",
-        "const HEADER_COLUMNS_FIELD: u32 = 10;",
-        "const FOOTER_ROWS_FIELD: u32 = 11;",
-        "const HEADER_ROWS_FROZEN_FIELD: u32 = 12;",
-        "const HEADER_COLUMNS_FROZEN_FIELD: u32 = 13;",
-        "const REPEATING_HEADER_ROWS_FIELD: u32 = 29;",
-        "const REPEATING_HEADER_COLUMNS_FIELD: u32 = 32;",
-        "const MAX_RECURSION: u32 = 64;",
-    ];
-    const PRIVATE_MODULE_DECLARATIONS: [&str; 2] = [
-        "#[doc(hidden)]\nmod buffa_numbers_table_header_settings_generated {",
+    const SHARED_MODULE_DECLARATIONS: [&str; 2] = [
+        "#[doc(hidden)]\npub mod buffa_numbers_table_header_settings_generated {",
         "\"/buffa-numbers-table-header-settings/iwa_numbers_table_header_settings_buffa_protos.rs\"",
     ];
 
@@ -4241,8 +4064,6 @@ optional bool repeating_header_columns_enabled = 32;\n\
         .filter(|line| !line.is_empty() && !line.starts_with("//"))
         .collect::<Vec<_>>()
         .join("\n");
-    let codec = fs::read_to_string("src/numbers_table_header_settings_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if !TST_FIELDS
         .iter()
@@ -4250,16 +4071,9 @@ optional bool repeating_header_columns_enabled = 32;\n\
         || projection_schema != PROJECTION_SCHEMA
         || projection.len() > 1024
         || projection_schema.contains("repeated ")
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| codec.matches(declaration).count() == 1)
-        || !PRIVATE_MODULE_DECLARATIONS
+        || !SHARED_MODULE_DECLARATIONS
             .iter()
             .all(|declaration| lib.matches(declaration).count() == 1)
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err(
             "derived Numbers table-header settings projection/codec drifted from TST.TableModelArchive scalar fields, exceeded its 1 KiB source budget, exposed generated code, introduced generated repeated storage, or added production encoding"
@@ -4288,27 +4102,10 @@ optional bool table_name_enabled = 22;\n\
 optional fixed64 table_name_height_bits = 33;\n\
 optional bool table_name_border_enabled = 37;\n\
 }";
-    const ROUTER_DECLARATIONS: [&str; 14] = [
-        "const TABLE_NAME_ENABLED_FIELD: u32 = 22;",
-        "const TABLE_NAME_STYLE_FIELD: u32 = 30;",
-        "const TABLE_NAME_HEIGHT_FIELD: u32 = 33;",
-        "const TABLE_NAME_SHAPE_STYLE_FIELD: u32 = 36;",
-        "const TABLE_NAME_BORDER_ENABLED_FIELD: u32 = 37;",
-        "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
-        "const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;",
-        "const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;",
-        "const MAX_RECURSION: u32 = 64;",
-        "const MAX_FIELD_NUMBER: u32 = 0x1fff_ffff;",
-        "const MIN_SIGN_EXTENDED_I32: u64 = 0xffff_ffff_8000_0000;",
-        "pub fn decode_table_title_settings(",
-        "pub fn decode_table_title_settings_with_report(",
-        "reference_projection::NumbersSheetReferenceArchiveLazyView<'_>",
-    ];
-    const PRIVATE_DECLARATIONS: [&str; 4] = [
-        "#[doc(hidden)]\nmod buffa_numbers_table_title_generated {",
+    const SHARED_DECLARATIONS: [&str; 3] = [
+        "#[doc(hidden)]\npub mod buffa_numbers_table_title_generated {",
         "\"/buffa-numbers-table-title/iwa_numbers_table_title_buffa_protos.rs\"",
-        "pub mod numbers_table_title_codec;",
-        "mod buffa_numbers_sheet_order_generated {",
+        "pub mod buffa_numbers_sheet_order_generated {",
     ];
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
     let canonical = fs::read_to_string(proto_directory.join("TSTArchives.proto"))?;
@@ -4320,8 +4117,6 @@ optional bool table_name_border_enabled = 37;\n\
         .filter(|line| !line.is_empty() && !line.starts_with("//"))
         .collect::<Vec<_>>()
         .join("\n");
-    let codec = fs::read_to_string("src/numbers_table_title_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if tsp.matches(TSP_REFERENCE).count() != 1
         || !TST_FIELDS
@@ -4330,21 +4125,9 @@ optional bool table_name_border_enabled = 37;\n\
         || projection_schema != PROJECTION_SCHEMA
         || projection.len() > 1024
         || projection_schema.contains("repeated ")
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| production_codec.matches(declaration).count() == 1)
-        || !PRIVATE_DECLARATIONS
+        || !SHARED_DECLARATIONS
             .iter()
             .all(|declaration| lib.matches(declaration).count() == 1)
-        || production_codec
-            .contains("buffa_numbers_sheet_order_generated::LitchiIwaProjection as projection")
-        || production_codec.contains("RepeatedView")
-        || production_codec.contains("LazyRepeatedView")
-        || production_codec.contains("prost::")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err("Numbers table-title projection/codec drifted from the exact TST/TSP scalar routes, lost its private generated boundary or shared reference lazy view, introduced generated repeated storage, or added Prost/production encoding".into());
     }
@@ -4355,28 +4138,13 @@ fn enforce_numbers_table_sort_order_projection_provenance(
     proto_directory: &Path,
     projection_directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
-    const ROUTER_MARKERS: [&str; 12] = [
-        "pub struct SortOrderSnapshot",
-        "pub struct SortRule",
-        "pub fn decode_table_sort_order(",
-        "pub fn decode_table_sort_order_with_report(",
-        "pub fn prepare_table_sort_order_rewrite",
-        "pub struct PreparedTableSortOrderRewrite",
-        "pub struct RewriteExecutionRequirements",
-        "pub struct RewriteExecutionLimits",
-        "pub fn rewrite_table_sort_order(",
-        "const SORT_ORDER_FIELD: u32 = 44;",
-        "const SORT_RULES_FIELD: u32 = 2;",
-        "unknown overlong",
-    ];
-    const PRIVATE_MARKERS: [&str; 2] = [
-        "mod buffa_numbers_table_sort_order_generated {",
+    const SHARED_MARKERS: [&str; 2] = [
+        "pub mod buffa_numbers_table_sort_order_generated {",
         "/buffa-numbers-table-sort-order/iwa_numbers_table_sort_order_buffa_protos.rs",
     ];
     let canonical = fs::read_to_string(proto_directory.join("TSTArchives.proto"))?;
     let projection =
         fs::read_to_string(projection_directory.join("TSTTableSortOrderArchive.proto"))?;
-    let codec = fs::read_to_string("src/numbers_table_sort_order_codec.rs")?;
     let lib = fs::read_to_string("src/lib.rs")?;
     let projection_schema = projection
         .lines()
@@ -4397,11 +4165,7 @@ fn enforce_numbers_table_sort_order_projection_provenance(
             != "syntax = \"proto2\";\npackage LitchiIwaNumbersTableSortOrderProjection;\nmessage TableSortOrderArchive {\nrequired int32 type = 1;\n}"
         || projection.len() > 1024
         || projection.contains("repeated ")
-        || !ROUTER_MARKERS.iter().all(|marker| codec.contains(marker))
-        || !PRIVATE_MARKERS.iter().all(|marker| lib.contains(marker))
-        || codec.contains("prost::")
-        || codec.contains("encode_to_vec")
-        || codec.contains("to_owned_message")
+        || !SHARED_MARKERS.iter().all(|marker| lib.contains(marker))
     {
         return Err(
             "Numbers table-sort-order projection/codec drifted from TST field 44 or exposed generated repeated storage"
@@ -6360,9 +6124,9 @@ optional uint32 end = 2;
         || projection_schema != EXPECTED_SCHEMA
         || projection.contains("repeated ")
         || projection.len() > 4 * 1024
-        || lib.matches("mod buffa_formula_generated {").count() != 1
+        || lib.matches("pub mod buffa_formula_generated {").count() != 1
         || lib.matches("pub mod numbers_formula_codec;").count() != 1
-        || lib.contains("pub mod buffa_formula_generated")
+        || !lib.contains("#[doc(hidden)]\npub mod buffa_formula_generated {")
         || !SYMBOLS.iter().all(|symbol| codec.contains(symbol))
         || production.contains("prost::")
         || production.contains("to_owned_message")
@@ -9618,31 +9382,16 @@ fn enforce_table_physical_sort_projection_provenance(
         .collect::<Vec<_>>()
         .join("\n");
     let expected = "syntax = \"proto2\";\npackage LitchiIwaTablePhysicalSortProjection;\nmessage TileArchive {\nrequired uint32 max_column = 1;\nrequired uint32 max_row = 2;\nrequired uint32 num_cells = 3;\nrequired uint32 num_rows = 4;\noptional uint32 storage_version = 6;\noptional bool last_saved_in_bnc = 7;\noptional bool should_use_wide_rows = 8;\n}\nmessage TileRowInfoArchive {\nrequired uint32 tile_row_index = 1;\nrequired uint32 cell_count = 2;\nrequired bytes cell_storage_buffer_pre_bnc = 3;\nrequired bytes cell_offsets_pre_bnc = 4;\noptional uint32 storage_version = 5;\noptional bytes cell_storage_buffer = 6;\noptional bytes cell_offsets = 7;\noptional bool has_wide_offsets = 8;\n}\nmessage HeaderStorageBucketArchive {\nrequired uint32 bucket_hash_function = 1;\n}\nmessage HeaderArchive {\nrequired uint32 index = 1;\nrequired fixed32 size_bits = 2;\nrequired uint32 hiding_state = 3;\nrequired uint32 number_of_cells = 4;\noptional bytes cell_style = 5;\noptional bytes text_style = 6;\n}\nmessage ColumnRowUidMapArchive {\n}\nmessage Uuid {\nrequired uint64 lower = 1;\nrequired uint64 upper = 2;\n}";
-    let codec = fs::read_to_string("src/numbers_table_physical_sort_codec.rs")?;
     let lib = fs::read_to_string("src/lib.rs")?;
     for marker in [
-        "pub struct DecodeOptions",
-        "pub fn plan_tile_rows_rewrite<",
-        "pub fn plan_header_storage_bucket_rows<",
-        "pub fn plan_column_row_uid_map_rewrite<",
-        "pub fn decode_column_row_uid_map(",
-        "fn parity_tile(",
-        "fn parity_uid_map(",
-        "mod buffa_table_physical_sort_generated {",
+        "pub mod buffa_table_physical_sort_generated {",
         "/buffa-table-physical-sort/iwa_table_physical_sort_buffa_protos.rs",
     ] {
-        if !codec.contains(marker) && !lib.contains(marker) {
+        if !lib.contains(marker) {
             return Err(format!("physical table-sort codec marker {marker:?} drifted").into());
         }
     }
-    if normalized != expected
-        || projection.contains("repeated ")
-        || projection.len() > 4 * 1024
-        || codec.contains("prost::")
-        || codec.contains("encode_to_vec")
-        || codec.contains("to_owned_message")
-        || codec.contains("try_encode")
-    {
+    if normalized != expected || projection.contains("repeated ") || projection.len() > 4 * 1024 {
         return Err(
             "physical table-sort projection/codec drifted, widened generated storage, or introduced Prost encoding"
                 .into(),
