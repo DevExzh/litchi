@@ -26,6 +26,8 @@ pub(super) struct Placed {
     pub(super) slot: usize,
     pub(super) layout: Layout,
     pub(super) bounds: Bounds,
+    /// The text, unless it is empty or does not fit in a text atom.
+    pub(super) text: Option<String>,
     pub(super) format: Option<Format>,
     /// The item that adds the slide.
     pub(super) item: usize,
@@ -256,32 +258,33 @@ pub(super) fn look(
 /// property that is not known to be harmless counts.
 pub(super) fn altered(shape: &odraw::Shape<'_>, vertical: bool) -> bool {
     let props = shape.props();
-    // Fits the shape to its text.
-    const FIT: u16 = 0x00be;
     shape
         .flags()
         .intersects(odraw::Flags::FLIP_H | odraw::Flags::FLIP_V)
-        || [Id::Filled, Id::AnyLine, Id::Shadow, Id::from(FIT)]
-            .into_iter()
-            .any(|id| props.get_bool(id) == Some(true))
         || props.iter().any(|prop| {
             let id = prop.id();
-            let value = props.get_int(id);
+            let value = props.get_int(id).unwrap_or(-1);
+            // A flag with its use bit.
+            let on = |flag: i32| value & flag == flag;
             match id.raw() {
                 // The rotation, and the default margins in EMU.
-                0x0004 => value != Some(0),
-                0x0081 | 0x0083 => value != Some(91_440),
-                0x0082 | 0x0084 => value != Some(45_720),
+                0x0004 => value != 0,
+                0x0081 | 0x0083 => value != 91_440,
+                0x0082 | 0x0084 => value != 45_720,
                 // `look` restores the wrapping.
-                0x0085 => !matches!(value, Some(0 | 2)),
+                0x0085 => value != 0 && value != 2,
                 // The text flow.
-                0x0088 => value != Some(i32::from(vertical)),
+                0x0088 => value != i32::from(vertical),
+                // The shape fits its text, is filled, has a line or a
+                // shadow.
+                0x00bf | 0x023f => on(0x0002_0002),
+                0x01bf => on(0x0010_0010),
+                0x01ff => on(0x0008_0008),
                 // Locks, the text ID, the master shape, the name, the
-                // description, the PowerPoint 2007 copy, the flags tested
-                // above, and colors that only a fill, line or shadow uses.
-                0x007f | 0x0080 | 0x00bf | 0x0181 | 0x0183 | 0x01bf | 0x01c0 | 0x01c2 | 0x01d6
-                | 0x01ff | 0x0201 | 0x023f | 0x0301 | 0x033f | 0x0380 | 0x0381 | 0x0388
-                | 0x03a9 | 0x03bf => false,
+                // description, the PowerPoint 2007 copy, and colors that
+                // only a fill, line or shadow uses.
+                0x007f | 0x0080 | 0x0181 | 0x0183 | 0x01c0 | 0x01c2 | 0x01d6 | 0x0201 | 0x0301
+                | 0x033f | 0x0380 | 0x0381 | 0x0388 | 0x03a9 | 0x03bf => false,
                 _ => true,
             }
         })

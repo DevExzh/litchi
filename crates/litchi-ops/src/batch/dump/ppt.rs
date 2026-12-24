@@ -4,17 +4,16 @@ mod history;
 mod losses;
 mod placeholder;
 
-use super::{Code, ElementKind, Error, File, FileFormat, Out, Props, Result};
+use super::{Code, ElementKind, File, FileFormat, Out, Props, Result};
 use crate::format::ppt::write::elements::replayed_link;
 use crate::transaction::SemanticLimits;
 use history::History;
 use litchi_ppt::shapes::shape::Shape as _;
 use litchi_ppt::shapes::{PlaceholderType as Kind, ShapeEnum};
 use litchi_ppt::writer::spec::SlideLayoutType as Layout;
-use litchi_ppt::{Presentation, Slide, text_edit::TextRuns};
+use litchi_ppt::{Presentation, Slide};
 use losses::{Kept, Loss, Losses};
-use placeholder::push;
-use std::sync::Arc;
+use placeholder::{Placed, push};
 
 pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     if let Some(error) = crate::format::ppt::powerpoint95_refusal(source, "dumping") {
@@ -58,24 +57,22 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             }
         }
         losses.slide(&page);
-        let bodies = bodies(reader, &page, index, layout, &mut losses)?;
-        for (key, body) in ["title", "text"].into_iter().zip(&bodies) {
-            if let Some(text) = body.as_ref().and_then(|body| body.text.as_deref()) {
-                push(&mut props, key, text.replace('\r', "\n"));
-            }
-        }
+        let mut bodies = bodies(reader, &page, index, layout, replayed + 1, &mut losses)?;
         let [has_title, has_body] =
             [0, 1].map(|slot: usize| bodies[slot].as_ref().is_some_and(|b| b.text.is_some()));
         let added = [
             layout != Layout::Blank || has_title || has_body,
             has_body || placeholder::has_body(layout),
         ];
+        for (key, body) in ["title", "text"].into_iter().zip(&mut bodies) {
+            if let Some(text) = body.as_mut().and_then(|body| body.text.take()) {
+                push(&mut props, key, text);
+            }
+        }
         if !history.admits(&props) || out.items.len() >= SemanticLimits::default().max_operations()
         {
-            out.warnings.push(Error::new(
-                Code::LimitExceeded,
-                "PPT dump stopped before exceeding replay history or batch limits",
-            ));
+            let message = "PPT dump stopped before exceeding replay history or batch limits";
+            losses::warning(out, Code::LimitExceeded, message.to_owned());
             break;
         }
         let item = out.items.len();
@@ -93,34 +90,15 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             }
         }
         for (slot, body) in bodies.into_iter().enumerate() {
-            let Some(body) = body else {
+            let Some(mut body) = body else {
                 continue;
             };
             if !added[slot] {
                 losses.add(Loss::Shapes);
                 continue;
             }
-            let format = match body.runs.filter(|_| body.text.is_some()) {
-                Some(runs) => {
-                    if !runs.links().is_empty() {
-                        losses.add(Loss::Links);
-                    }
-                    placeholder::format(reader, &page, &runs)?
-                },
-                None => None,
-            };
-            placed.push(placeholder::Placed {
-                slide: replayed,
-                slot,
-                layout,
-                bounds: body.bounds,
-                format,
-                item,
-                path: format!("/slide[{replayed}]/shape[{}]", slot + 1),
-                hidden: body.hidden,
-                look: body.look,
-                link: body.link,
-            });
+            body.item = item;
+            placed.push(body);
         }
     }
     let probe = placeholder::Probe::new(out, sized, &placed)?;
@@ -190,25 +168,16 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     file.check_source()
 }
 
-/// The first title or body placeholder of a slide.
-struct Body {
-    bounds: placeholder::Bounds,
-    /// The text, unless it is empty or does not fit in a text atom.
-    text: Option<String>,
-    runs: Option<Arc<TextRuns>>,
-    hidden: bool,
-    look: Props<'static>,
-    link: Option<Props<'static>>,
-}
-
+/// The first title and the first body placeholder of a slide.
 fn bodies(
     reader: &Presentation,
     page: &Slide<'_>,
     index: usize,
     layout: Layout,
+    slide: usize,
     losses: &mut Losses,
-) -> Result<[Option<Body>; 2]> {
-    let mut bodies: [Option<Body>; 2] = [None, None];
+) -> Result<[Option<Placed>; 2]> {
+    let mut bodies: [Option<Placed>; 2] = [None, None];
     let drawing = page.officeart_drawing().ok().flatten();
     for shape in page.shapes()? {
         let ShapeEnum::Placeholder(p) = shape else {
@@ -275,10 +244,25 @@ fn bodies(
         if !fits {
             losses.add(Loss::Text);
         }
-        bodies[slot] = Some(Body {
+        let text = (fits && !text.is_empty()).then(|| text.replace('\r', "\n"));
+        let mut format = None;
+        if let Some(runs) = &runs
+            && text.is_some()
+        {
+            if !runs.links().is_empty() {
+                losses.add(Loss::Links);
+            }
+            format = placeholder::format(reader, page, runs)?;
+        }
+        bodies[slot] = Some(Placed {
+            slide,
+            slot,
+            layout,
             bounds: p.bounds(),
-            text: (fits && !text.is_empty()).then(|| text.to_owned()),
-            runs,
+            text,
+            format,
+            item: 0,
+            path: format!("/slide[{slide}]/shape[{}]", slot + 1),
             hidden,
             look,
             link,
@@ -294,15 +278,19 @@ fn background(source: &File, number: usize) -> Result<Option<Props<'static>>> {
     let mut props = Props::new();
     let mut found = false;
     for prop in node.view().format()? {
-        if prop.key() == "background" {
-            let value = prop.value().to_string();
+        let alpha = prop.key() == "background.alpha";
+        if !alpha && prop.key() != "background" {
+            continue;
+        }
+        let value = prop.to_string();
+        if !alpha {
             if value == "image" {
                 return Ok(None);
             }
             push(&mut props, "background", value);
             found = true;
-        } else if prop.key() == "background.alpha" && prop.to_string() != "100" {
-            push(&mut props, "background.alpha", prop.to_string());
+        } else if value != "100" {
+            push(&mut props, "background.alpha", value);
         }
     }
     Ok(found.then_some(props))

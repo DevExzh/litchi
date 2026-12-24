@@ -1,6 +1,7 @@
 //! What a PPT replay leaves out, one warning for each kind of content.
 //! Every test here is a look at flags or at the presence of a record.
-use super::{Code, Error, FileFormat, Out};
+use super::{Code, FileFormat, Out};
+use crate::Error;
 use litchi_ppt::{Record, RecordType, Slide};
 
 #[derive(Clone, Copy)]
@@ -139,9 +140,7 @@ impl Losses {
     pub(super) fn warn(&self, out: &mut Out) {
         for (i, message) in MESSAGES.iter().enumerate() {
             if self.kinds & (1 << i) != 0 {
-                out.warnings.push(
-                    Error::new(Code::UnsupportedElement, *message).with_format(FileFormat::Ppt),
-                );
+                warning(out, Code::UnsupportedElement, (*message).to_owned());
             }
         }
         for (label, &n) in LABELS.iter().zip(&self.excess) {
@@ -149,11 +148,17 @@ impl Losses {
                 let message = format!(
                     "PPT dump leaves out {n} commands for the {label}, which exceed the replay limits"
                 );
-                out.warnings
-                    .push(Error::new(Code::LimitExceeded, message).with_format(FileFormat::Ppt));
+                warning(out, Code::LimitExceeded, message);
             }
         }
     }
+}
+
+/// One shared copy.
+#[inline(never)]
+pub(super) fn warning(out: &mut Out, code: Code, message: String) {
+    out.warnings
+        .push(Error::new(code, message).with_format(FileFormat::Ppt));
 }
 
 #[inline(never)]
