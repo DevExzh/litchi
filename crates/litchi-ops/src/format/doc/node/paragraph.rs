@@ -28,10 +28,12 @@ fn visible(p: &ParagraphProperties) -> usize {
 }
 
 impl Node<'_> {
-    pub(crate) fn has_list_binding(&self) -> Result<bool> {
+    pub(crate) fn list_binding(
+        &self,
+    ) -> Result<Option<litchi_doc::parts::numbering::ParagraphListBinding<'_>>> {
         Ok(self
             .native_paragraph()?
-            .is_some_and(|p| self.doc.parsed().paragraph_list_binding(p).is_some()))
+            .and_then(|p| self.doc.parsed().paragraph_list_binding(p)))
     }
 
     pub(super) fn paragraph_format(&self, dump: Option<DumpWarnings<'_>>) -> Result<Format<'_>> {
@@ -40,6 +42,7 @@ impl Node<'_> {
         };
         let p = paragraph.properties();
         let len = visible(p);
+        let reading = dump.is_none();
         let omit = if len < EDGES {
             // The same mask that omits duplicate names on replay also
             // skips all eight empty border and colour getters on reads.
@@ -77,6 +80,11 @@ impl Node<'_> {
             doc: self.doc,
             flags: None,
             omit,
+        };
+        let len = if reading && p.list_format_override.is_some() {
+            67
+        } else {
+            len
         };
         Ok(Format::new(&spec::PARAGRAPH_PROPS[..len], Source::Doc(source)).without(&["text"]))
     }

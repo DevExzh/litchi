@@ -263,6 +263,14 @@ across pieces. To change text and layout together, supply both in one
 a conflicting style selector, or competing layout controls such as
 automatic spacing on the side being changed.
 
+Use `listStyle=ordered` or `listStyle=bullet` when adding or setting an
+ordinary DOC body paragraph. A compatible preceding list continues
+automatically. Use `start=5` to start a separate sequence at five, or
+`listStyle=none` to take the paragraph out of its list. To continue an
+existing list after a break, read its one-based `numId` and set that ID
+on the next paragraph. `numLevel` (also `ilvl`) selects level 0 through 8
+of a multilevel list. Single-level lists accept only level 0.
+
 You can apply a paragraph style and override its character formatting in
 one assignment. For example, setting `bold` to `false` alongside `style`
 keeps the paragraph nonbold even when the new style supplies bold.

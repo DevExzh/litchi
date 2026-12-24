@@ -516,22 +516,23 @@
           "type": "enum",
           "values": [
             "bullet",
-            "ordered"
+            "ordered",
+            "none"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "start": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "numLevel": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "lineSpacing": {
@@ -801,6 +802,30 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "numId": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "ilvl": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "listLevel": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "level": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
         },
         "charSpacing": {
           "type": "length",

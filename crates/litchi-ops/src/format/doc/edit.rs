@@ -17,6 +17,7 @@
 
 mod assignment;
 pub(crate) mod decoration;
+pub(super) mod lists;
 mod run;
 pub(super) mod story;
 pub(super) use run::color;
@@ -952,12 +953,35 @@ impl Doc {
                 .with_format(FileFormat::Doc));
             }
             let paragraph_style = assignment.resolve_styles(self)?;
+            let numbering = matches!(assignment.layout.first(), Some(ParagraphValue::List { .. }));
             let mut targets = resolve_targets(
                 self,
                 &target,
                 limits.max_expanded_targets(),
                 !assignment.formats.is_empty() && paragraph_style.is_none(),
-            )?;
+            )
+            .map_err(|e| {
+                if numbering
+                    && e.code() == Code::UnsupportedCapability
+                    && let Some(key) = lists::key(&props)
+                {
+                    return run::unsupported(
+                        key,
+                        "DOC list assignments require ordinary body paragraphs",
+                    );
+                }
+                e
+            })?;
+            if numbering {
+                if matches!(targets.first(), Some(Target::Run { .. })) {
+                    return Err(run::unsupported(
+                        lists::key(&props).unwrap_or("listStyle"),
+                        "DOC list assignments require ordinary body paragraphs",
+                    ));
+                }
+                // Continuation sees the preceding assignment of this selection.
+                targets.reverse();
+            }
             if matches!(targets.first(), Some(Target::Paragraph { .. })) {
                 decoration::check_keys(&props)?;
                 assignment.paragraph_overrides();
@@ -1430,6 +1454,9 @@ impl Doc {
         }
         decoration::check_keys(props)?;
         let mut assignment = Assignment::parse(props, false)?;
+        if let Some(ParagraphValue::List { adding, .. }) = assignment.layout.first_mut() {
+            *adding = true;
+        }
         assignment.default_underline();
         assignment.paragraph_overrides();
         let style = assignment.resolve_styles(self)?;

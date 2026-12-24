@@ -2,6 +2,7 @@
 use super::{Code, Error, FileFormat, Out, Props};
 use crate::format::doc;
 use crate::transaction::SemanticLimits;
+pub(super) mod lists;
 
 pub(super) fn settings(out: &mut Out, source: &doc::Doc) {
     let (document, skipped) = doc::replay_document(source);

@@ -71,6 +71,8 @@ impl Assignment {
             } else if name.eq_ignore_ascii_case("tabs") {
                 decoration::tabs(name, value, &mut assignment.layout)?;
                 continue;
+            } else if super::lists::collect(&mut assignment.layout, name, value)? {
+                continue;
             } else if let Some(layout) = paragraph_value(name, value)? {
                 assignment.layout.push(layout);
                 continue;

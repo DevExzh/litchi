@@ -296,7 +296,17 @@ pub(crate) use paragraph::PARAGRAPH_PROPS;
 pub(super) use paragraph::{FLAG_START, FLAGS};
 
 /// A paragraph's list kind, as DOCX reports it.
-pub(crate) static LIST_STYLE: Tokens = Tokens::new("list style", &["bullet", "ordered"], &[]);
+pub(crate) static LIST_STYLE: Tokens = Tokens::new(
+    "list style",
+    &["bullet", "ordered", "none"],
+    &[
+        ("clear", 2),
+        ("decimal", 1),
+        ("remove", 2),
+        ("ul", 0),
+        ("unordered", 0),
+    ],
+);
 
 pub(super) static VERT_ALIGN: Tokens = Tokens::new(
     "vertical alignment",
