@@ -688,9 +688,9 @@ impl Namespace {
 
 fn scoped_ident(element: &str, name: &str) -> String {
     let last = name.rsplit('.').next().unwrap();
-    // sheet::SORT already controls protection.sort.
-    if (element, name) == ("sheet", "sort") {
-        return "ROW_SORT".to_owned();
+    // KERN already selects markRPr.kern. The bare key seeds the initial run.
+    if (element, name) == ("paragraph", "kern") {
+        return "RUN_KERN".to_owned();
     }
     // paragraph::RTL already selects the paragraph mark's character direction.
     if element == "paragraph" && name == "rtl" {
@@ -702,6 +702,10 @@ fn scoped_ident(element: &str, name: &str) -> String {
         || (matches!(element, "paragraph" | "heading" | "style") && name.starts_with("padding."))
     {
         return name.split('.').map(screaming).collect::<Vec<_>>().join("_");
+    }
+    // sheet::SORT already controls protection.sort.
+    if (element, name) == ("sheet", "sort") {
+        return "ROW_SORT".to_owned();
     }
     // Cell padding already publishes TOP, LEFT, BOTTOM and RIGHT.
     if element == "tc" && (name.starts_with("border.") || name.starts_with("merge.")) {

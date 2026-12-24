@@ -14,6 +14,7 @@ pub(super) struct Scope {
     pub at: usize,
     pub close: Option<usize>,
     pub active: Active,
+    pub list_text: Option<Range<usize>>,
 }
 
 struct Lead {
@@ -45,6 +46,8 @@ impl History {
         };
         let mut destination = 0usize;
         let mut mark = None;
+        let mut marker_start = None;
+        let mut list_text = None;
         for (token, span) in tokens.iter().zip(spans).skip(self.offset) {
             if span.start >= range.end {
                 break;
@@ -70,7 +73,14 @@ impl History {
             if destination != 0 {
                 match token {
                     Token::OpenBrace => destination += 1,
-                    Token::CloseBrace => destination -= 1,
+                    Token::CloseBrace => {
+                        destination -= 1;
+                        if destination == 0
+                            && let Some(start) = marker_start.take()
+                        {
+                            list_text = Some(start..span.end);
+                        }
+                    },
                     _ => {},
                 }
                 continue;
@@ -78,12 +88,11 @@ impl History {
             match token {
                 Token::OpenBrace => {
                     let after = bytes.get(span.end..).unwrap_or_default();
-                    if opens_destination(after)
-                        || matches!(
-                            control_name(after.trim_ascii_start()),
-                            b"listtext" | b"pntext"
-                        )
-                    {
+                    let name = control_name(after.trim_ascii_start());
+                    if name == b"listtext" {
+                        marker_start = Some(span.start);
+                    }
+                    if opens_destination(after) || matches!(name, b"listtext" | b"pntext") {
                         destination = 1;
                     } else {
                         groups.push(lead);
@@ -151,6 +160,7 @@ impl History {
             at: lead.at,
             close,
             active: self.active,
+            list_text,
         })
     }
 }

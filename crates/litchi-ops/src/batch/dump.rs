@@ -191,6 +191,10 @@ impl File {
         let mut out = Out::new(format);
         out.items.push(meta());
         #[cfg(feature = "rtf")]
+        if let File::Rtf(rtf) = self {
+            out.limit_rtf_scripts = rtf.near_replay_limit();
+        }
+        #[cfg(feature = "rtf")]
         if let File::Rtf(rtf) = self
             && rtf.has_section_settings()
         {
@@ -372,6 +376,10 @@ struct Out {
     omitted_cell_styles: bool,
     #[cfg(feature = "rtf")]
     omitted_paragraph_properties: bool,
+    #[cfg(feature = "rtf")]
+    warned_rtf_scripts: bool,
+    #[cfg(feature = "rtf")]
+    limit_rtf_scripts: bool,
     #[cfg(feature = "xls")]
     prefixes: sheet::Prefixes,
     format: FileFormat,
@@ -426,6 +434,10 @@ impl Out {
             omitted_cell_styles: false,
             #[cfg(feature = "rtf")]
             omitted_paragraph_properties: false,
+            #[cfg(feature = "rtf")]
+            warned_rtf_scripts: false,
+            #[cfg(feature = "rtf")]
+            limit_rtf_scripts: false,
             #[cfg(feature = "xls")]
             prefixes: sheet::Prefixes::default(),
             capabilities: Capabilities::of(format),
@@ -606,6 +618,18 @@ impl Out {
             if exclude.contains(&key) {
                 continue;
             }
+            #[cfg(feature = "rtf")]
+            if let Node::Rtf(rtf) = node
+                && element == ElementKind::Run
+                && rtf.skip_script_property(
+                    key,
+                    self.limit_rtf_scripts,
+                    &mut self.warned_rtf_scripts,
+                    &mut self.warnings,
+                )
+            {
+                continue;
+            }
             if self.format == FileFormat::Odt
                 && matches!(element, ElementKind::Run | ElementKind::Paragraph)
                 && (matches!(key, "font.latin" | "vertAlign")
@@ -748,7 +772,7 @@ impl Out {
                         && !text.starts_with('#');
                     #[cfg(feature = "rtf")]
                     if self.format == FileFormat::Rtf
-                        && key == "font"
+                        && (key == "font" || key.starts_with("font."))
                         && !litchi_rtf::edit::RunTables::can_append_font(&text)
                     {
                         dropped.push(key);
@@ -856,11 +880,9 @@ impl Out {
         let before = self.warnings.len();
         let add = self.props(node, element, Command::Add, exclude)?;
         // These elements accept all writable properties on add.
-        if matches!(
-            (self.format, element),
-            (FileFormat::Rtf, ElementKind::Paragraph)
-                | (FileFormat::Odt, ElementKind::Run | ElementKind::Paragraph)
-        ) {
+        if matches!(self.format, FileFormat::Rtf | FileFormat::Odt)
+            && matches!(element, ElementKind::Run | ElementKind::Paragraph)
+        {
             return Ok((add, Props::new()));
         }
         let middle = self.warnings.len();
