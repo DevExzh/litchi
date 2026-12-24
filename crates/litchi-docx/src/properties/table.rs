@@ -775,6 +775,7 @@ pub(crate) fn parse_table(xml: &[u8], inherited: &[(Option<Vec<u8>>, Vec<u8>)]) 
         |context, site, local, element| match site {
             Site::Property(container) => reader.property(context, container, local, element),
             Site::Nested(parent) => reader.nested(context, parent, local, element),
+            Site::Effect { .. } => Ok(()),
         },
     )?;
     Ok(reader.table)
@@ -982,6 +983,7 @@ pub(crate) fn parse_cell(xml: &[u8], inherited: &[(Option<Vec<u8>>, Vec<u8>)]) -
         |context, site, local, element| match site {
             Site::Property(_) => reader.property(context, local, element),
             Site::Nested(parent) => reader.nested(context, parent, local, element),
+            Site::Effect { .. } => Ok(()),
         },
     )?;
     Ok(reader.cell)

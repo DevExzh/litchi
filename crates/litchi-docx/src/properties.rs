@@ -24,8 +24,8 @@
 //! runs of a text box or phonetic guide it contains; a paragraph never
 //! reports its `w:pPrChange` or section break; and a cell never reports the
 //! `w:tcPr` of a cell in a table nested inside it. Elements of other
-//! namespaces (Word 2010 `w14:` effects, markup-compatibility wrappers) are
-//! skipped.
+//! namespaces (markup-compatibility wrappers, OpenType features) are skipped,
+//! except the Word 2010 text effects of a run ([`TextEffects`]).
 //!
 //! Retained XML views resolve namespace bindings inherited from their owner.
 //! Standalone fragments retain the established undeclared-root-prefix fallback.
@@ -71,6 +71,7 @@
 //! | run | `color`, `underline`, `underline.color`, `highlight` | [`Run::color`], [`Run::underline`], [`Run::highlight`] |
 //! | run | `superscript`, `subscript`, `direction`, `position`, `charSpacing`, `kern` | [`Run::vertical_align`], [`Run::right_to_left`], [`Run::position`], [`Run::character_spacing`], [`Run::kerning`] |
 //! | run | `lang.*`, `fill`, `shading.*`, `bdr`, `em`, `rStyle` | [`Run::language`], [`Run::shading`], [`Run::border`], [`Run::emphasis`], [`Run::style`] |
+//! | run | `textOutline`, `textFill`, `w14shadow`, `w14glow`, `w14reflection` | [`Run::text_effects`] |
 //! | paragraph | `style`, `align`, `outlineLvl`, `numId`, `numLevel` | [`Paragraph::style`], [`Paragraph::justification`], [`Paragraph::outline_level`], [`Paragraph::numbering`] |
 //! | paragraph | `spaceBefore`, `spaceAfter`, `lineSpacing`, `lineRule`, `space*Lines`, `space*Auto` | [`Paragraph::spacing`] |
 //! | paragraph | `indent`, `rightIndent`, `firstLineIndent`, `hangingIndent`, `*Chars` | [`Paragraph::indentation`] ([`Indentation`]) |
@@ -82,7 +83,7 @@
 //! | cell | `padding.*`, `nowrap`, `hideMark`, `tcFitText`, `fill`, `shading.*`, `border.*` | [`Cell::margins`], [`Cell::no_wrap`], [`Cell::hide_mark`], [`Cell::fit_text`], [`Cell::shading`], [`Cell::borders`] |
 //!
 //! Not covered: `OfficeCLI`'s read-only `effective.*` keys (they need style
-//! resolution), Word 2010 text effects and OpenType features (read by
+//! resolution), three-dimensional text and OpenType features (read by
 //! [`crate::Run::effects`] and [`crate::Run::open_type`]), East Asian layout,
 //! run `w:fitText`, paragraph frames, paragraph conditional-formatting stamps
 //! (`w:cnfStyle`), the paragraph `w:divId` (read by
@@ -95,6 +96,7 @@ mod paragraph;
 mod run;
 mod scan;
 mod table;
+mod text_effects;
 mod value;
 
 #[cfg(test)]
@@ -117,6 +119,7 @@ pub use table::{
     Cell, CellBorders, Height, HeightRule, Margins, Merge, Row, Table, TableBorders,
     TableJustification, TableLayout, TableLook, VerticalJc, Width,
 };
+pub use text_effects::TextEffects;
 pub use value::{
     Border, BorderStyle, Color, EighthPoints, Emphasis, FontHint, Fonts, HalfPoints, HexColor,
     Highlight, Language, Points, Shading, ShadingPattern, TextEffect, ThemeFont, Twips,

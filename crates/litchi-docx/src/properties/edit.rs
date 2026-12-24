@@ -58,6 +58,7 @@ use super::paragraph::{
 use super::run::Run;
 use super::scan::{Resolution, Root, resolve, split};
 use super::table::{Height, Row, Table, TableBorders};
+use super::text_effects::{is_bound, is_effect};
 use super::value::{
     Border, Color, Fonts, HexColor, Language, Shading, Sign, Unit, hex_byte, hex_color, integer,
     measure, on_off, text_scale,
@@ -69,7 +70,8 @@ use crate::paragraph::{ParagraphSpacing, RunUnderline, RunUnderlineColor};
 /// Deepest element nesting accepted in one fragment, as the readers accept.
 const MAX_DEPTH: usize = 128;
 
-/// `EG_RPrBase` in schema order, then the run's change-tracking snapshot.
+/// `EG_RPrBase` in schema order, then the Word 2010 extensions in the order
+/// Word writes them, then the run's change-tracking snapshot.
 const RUN_ORDER: &[&str] = &[
     "rStyle",
     "rFonts",
@@ -110,11 +112,23 @@ const RUN_ORDER: &[&str] = &[
     "eastAsianLayout",
     "specVanish",
     "oMath",
+    "w14:glow",
+    "w14:shadow",
+    "w14:reflection",
+    "w14:textOutline",
+    "w14:textFill",
+    "w14:scene3d",
+    "w14:props3d",
+    "w14:ligatures",
+    "w14:numForm",
+    "w14:numSpacing",
+    "w14:stylisticSets",
+    "w14:cntxtAlts",
     "rPrChange",
 ];
 
 /// `CT_ParaRPr`: the paragraph mark's tracked insertion, deletion and move
-/// markers, then `EG_RPrBase`, then the change-tracking snapshot.
+/// markers, then the properties of [`RUN_ORDER`].
 const MARK_ORDER: &[&str] = &[
     "ins",
     "del",
@@ -159,6 +173,18 @@ const MARK_ORDER: &[&str] = &[
     "eastAsianLayout",
     "specVanish",
     "oMath",
+    "w14:glow",
+    "w14:shadow",
+    "w14:reflection",
+    "w14:textOutline",
+    "w14:textFill",
+    "w14:scene3d",
+    "w14:props3d",
+    "w14:ligatures",
+    "w14:numForm",
+    "w14:numSpacing",
+    "w14:stylisticSets",
+    "w14:cntxtAlts",
     "rPrChange",
 ];
 
@@ -361,6 +387,8 @@ enum Children {
     },
     /// The tab stops of `w:tabs`, replaced as one list.
     Tabs(Vec<Plan>),
+    /// The complete element, of another namespace.
+    Raw(Vec<u8>),
 }
 
 /// The typed state one property element must have after the splice.
@@ -643,7 +671,8 @@ fn half_points(number: i64, sign: Sign) -> Result<Plan, Refusal> {
 }
 
 /// The property changes that turn `current` into `target`, in schema order.
-fn run_changes(current: &Run, target: &Run) -> Result<Vec<Change>, Refusal> {
+/// `w14` tells whether that prefix is bound where the changes land.
+fn run_changes(current: &Run, target: &Run, w14: bool) -> Result<Vec<Change>, Refusal> {
     let mut changes = Vec::new();
     field(
         &mut changes,
@@ -846,6 +875,15 @@ fn run_changes(current: &Run, target: &Run) -> Result<Vec<Change>, Refusal> {
         current.office_math,
         target.office_math,
     );
+    let effects = current.text_effects.changes(&target.text_effects, w14);
+    changes.extend(effects.map(|(local, element)| Change {
+        local,
+        plan: element.map(|xml| Plan {
+            attributes: SmallVec::new(),
+            children: Children::Raw(xml),
+        }),
+        holds: None,
+    }));
     Ok(changes)
 }
 
@@ -1139,13 +1177,13 @@ fn indentation_plan(indentation: &Indentation, strict: bool) -> Result<Plan, Ref
     ]))
 }
 
-fn mark_plan(current: Option<&Run>, target: &Run) -> Result<Plan, Refusal> {
+fn mark_plan(current: Option<&Run>, target: &Run, w14: bool) -> Result<Plan, Refusal> {
     let empty = Run::default();
     Ok(Plan {
         attributes: SmallVec::new(),
         children: Children::Container {
             order: MARK_ORDER,
-            changes: run_changes(current.unwrap_or(&empty), target)?,
+            changes: run_changes(current.unwrap_or(&empty), target, w14)?,
         },
     })
 }
@@ -1155,6 +1193,7 @@ fn paragraph_changes(
     current: &Paragraph,
     target: &Paragraph,
     strict: bool,
+    w14: bool,
 ) -> Result<Vec<Change>, Refusal> {
     let mut changes = Vec::new();
     field(
@@ -1366,7 +1405,7 @@ fn paragraph_changes(
             plan: target
                 .mark
                 .as_deref()
-                .map(|mark| mark_plan(current.mark.as_deref(), mark))
+                .map(|mark| mark_plan(current.mark.as_deref(), mark, w14))
                 .transpose()?,
             holds: Some(&super::run::ELEMENTS),
         });
@@ -1388,6 +1427,8 @@ struct Node {
     end: usize,
     empty: bool,
     word: bool,
+    /// One of the Word 2010 text effects.
+    effect: bool,
     local: SmallVec<[u8; 16]>,
     prefix: SmallVec<[u8; 8]>,
     /// Children, recorded only for the root, the property container and the
@@ -1401,7 +1442,10 @@ struct Node {
 
 impl Node {
     fn is(&self, local: &str) -> bool {
-        self.word && self.local.as_slice() == local.as_bytes()
+        match local.strip_prefix("w14:") {
+            Some(local) => self.effect && self.local.as_slice() == local.as_bytes(),
+            None => self.word && self.local.as_slice() == local.as_bytes(),
+        }
     }
 }
 
@@ -1519,6 +1563,7 @@ fn scan(
             end,
             empty,
             word,
+            effect: !word && is_effect(local, prefix, resolution),
             local: SmallVec::from_slice(local),
             prefix: SmallVec::from_slice(prefix.unwrap_or_default()),
             children: Vec::new(),
@@ -1591,19 +1636,27 @@ fn rank(order: &[&str], local: &[u8]) -> Option<usize> {
     order.iter().position(|name| name.as_bytes() == local)
 }
 
+/// The rank of a WordprocessingML element or of a text effect.
+fn node_rank(order: &[&str], node: &Node) -> Option<usize> {
+    if node.effect {
+        return order.iter().position(|name| node.is(name));
+    }
+    rank(order, &node.local).filter(|_| node.word)
+}
+
 /// Where a new element of `new_rank` goes among the container's children:
 /// immediately after the last known WordprocessingML sibling the schema puts
 /// before it, otherwise immediately before the first known one it puts after
 /// it, otherwise first.
 ///
 /// Preferring the lower sibling keeps the WordprocessingML properties ahead
-/// of trailing extension elements (Word 2010 `w14:` effects follow them), and
+/// of trailing extension elements that have no rank here, and
 /// change-tracking snapshots, which rank last, stay last.
 fn anchor(container: &Node, order: &[&str], new_rank: usize) -> usize {
     let mut after_lower = None;
     let mut before_higher = None;
-    for node in container.children.iter().filter(|node| node.word) {
-        let Some(node_rank) = rank(order, &node.local) else {
+    for node in &container.children {
+        let Some(node_rank) = node_rank(order, node) else {
             continue;
         };
         if node_rank < new_rank {
@@ -1647,7 +1700,7 @@ impl Run {
     /// the visible block reader can see a shorter spelling of the values.
     #[must_use]
     pub fn fits_replay_tokens(&self) -> bool {
-        let Ok(changes) = run_changes(&Self::default(), self) else {
+        let Ok(changes) = run_changes(&Self::default(), self, false) else {
             return false;
         };
         let limit = xml_minifier::audit::Limits::default().max_token_bytes();
@@ -1749,7 +1802,7 @@ fn writes_attributes(plan: &Plan) -> bool {
         .iter()
         .any(|attribute| matches!(attribute.want, Want::Value(_)))
         || match &plan.children {
-            Children::Keep => false,
+            Children::Keep | Children::Raw(_) => false,
             Children::Container { changes, .. } => changes
                 .iter()
                 .any(|change| change.plan.as_ref().is_some_and(writes_attributes)),
@@ -1767,6 +1820,10 @@ fn serialize(
 ) -> Result<(), SpliceError> {
     let bytes = serialized_bound(prefix, attribute_prefix, local, plan)?;
     reserve_output(output, bytes)?;
+    if let Children::Raw(xml) = &plan.children {
+        output.extend_from_slice(xml);
+        return Ok(());
+    }
     output.push(b'<');
     qualified(output, prefix, local.as_bytes())?;
     for attribute in &plan.attributes {
@@ -1795,7 +1852,7 @@ fn serialize_children(
     children: &Children,
 ) -> Result<(), SpliceError> {
     match children {
-        Children::Keep => {},
+        Children::Keep | Children::Raw(_) => {},
         Children::Container { changes, .. } => {
             for change in changes {
                 if let Some(plan) = &change.plan {
@@ -1966,6 +2023,11 @@ fn rewrite(
     let tag = rewrite_tag(context, node, &plan.attributes)?;
     let original = &context.xml[node.start..node.tag_end];
     match &plan.children {
+        Children::Raw(xml) => edits.push(Edit {
+            start: node.start,
+            end: node.end,
+            bytes: xml.clone(),
+        }),
         Children::Keep => {
             if let Some(tag) = tag {
                 edits.push(Edit {
@@ -2402,7 +2464,7 @@ pub(crate) fn splice_run(
         return Ok(None);
     }
     admit_run(target)?;
-    let changes = run_changes(current, target)?;
+    let changes = run_changes(current, target, is_bound(xml, inherited))?;
     if changes.is_empty() {
         return Ok(None);
     }
@@ -2438,7 +2500,7 @@ pub(crate) fn splice_paragraph(
         return Ok(None);
     }
     admit_paragraph(target)?;
-    let changes = paragraph_changes(current, target, strict)?;
+    let changes = paragraph_changes(current, target, strict, is_bound(xml, inherited))?;
     if changes.is_empty() {
         return Ok(None);
     }
@@ -2584,7 +2646,7 @@ pub(crate) fn run_properties_element(
     target: &Run,
 ) -> Result<Option<Vec<u8>>, SpliceError> {
     admit_run(target)?;
-    let changes = run_changes(&Run::default(), target)?;
+    let changes = run_changes(&Run::default(), target, false)?;
     container_element(prefix, "rPr", &changes)
 }
 
@@ -2596,7 +2658,7 @@ pub(crate) fn paragraph_properties_element(
     strict: bool,
 ) -> Result<Option<Vec<u8>>, SpliceError> {
     admit_paragraph(target)?;
-    let changes = paragraph_changes(&Paragraph::default(), target, strict)?;
+    let changes = paragraph_changes(&Paragraph::default(), target, strict, false)?;
     container_element(prefix, "pPr", &changes)
 }
 
@@ -2690,6 +2752,7 @@ fn serialized_bound(
     }
     match &plan.children {
         Children::Keep => {},
+        Children::Raw(xml) => size = bounded_add(size, xml.len())?,
         Children::Container { changes, .. } => {
             for change in changes {
                 if let Some(plan) = &change.plan {
@@ -2732,7 +2795,7 @@ pub(crate) fn admit_run(run: &Run) -> Result<usize, SpliceError> {
         text(&language.east_asia)?;
         text(&language.bidi)?;
     }
-    Ok(size)
+    bounded_add(size, run.text_effects.bytes())
 }
 pub(crate) fn admit_paragraph(paragraph: &Paragraph) -> Result<usize, SpliceError> {
     let mut size = 4096;

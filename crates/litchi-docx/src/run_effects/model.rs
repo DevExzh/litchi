@@ -35,8 +35,6 @@ pub const MAX_GRADIENT_STOPS: usize = 10;
 
 const MAX_WORD_COORDINATE: u64 = i32::MAX as u64;
 const MAX_POSITIVE_ANGLE: u32 = 21_600_000;
-const MIN_PERCENTAGE: i32 = -100_000;
-const MAX_PERCENTAGE: i32 = 100_000;
 const MAX_POSITIVE_PERCENTAGE: u32 = i32::MAX as u32;
 
 /// Ordered Word 2010 run-property effects.
@@ -930,17 +928,19 @@ impl Color {
                 ColorTransform::Tint(value)
                 | ColorTransform::Shade(value)
                 | ColorTransform::Alpha(value)
-                | ColorTransform::SaturationMod(value)
-                | ColorTransform::LuminanceMod(value)
                     if *value > 100_000 =>
                 {
                     return Err(Error::Invalid(
                         "positive DrawingML color transform exceeds 100000".into(),
                     ));
                 },
-                ColorTransform::HueMod(value) if *value > MAX_POSITIVE_PERCENTAGE => {
+                ColorTransform::HueMod(value)
+                | ColorTransform::SaturationMod(value)
+                | ColorTransform::LuminanceMod(value)
+                    if *value > MAX_POSITIVE_PERCENTAGE =>
+                {
                     return Err(Error::Invalid(
-                        "hueMod exceeds the positive percentage bound".into(),
+                        "a color modulation exceeds the positive percentage bound".into(),
                     ));
                 },
                 ColorTransform::Saturation(value)
@@ -981,10 +981,7 @@ impl Shadow {
         validate_required_color(&self.color, "shadow")?;
         validate_coordinate(self.blur_radius, "shadow blur radius")?;
         validate_coordinate(self.distance, "shadow distance")?;
-        validate_angle(self.direction, "shadow direction")?;
-        validate_signed_percentage(self.scale_x, "shadow sx")?;
-        validate_signed_percentage(self.scale_y, "shadow sy")?;
-        Ok(())
+        validate_angle(self.direction, "shadow direction")
     }
 }
 
@@ -1001,10 +998,7 @@ impl Reflection {
         }
         validate_coordinate(self.distance, "reflection distance")?;
         validate_angle(self.direction, "reflection direction")?;
-        validate_angle(self.fade_direction, "reflection fade direction")?;
-        validate_signed_percentage(self.scale_x, "reflection sx")?;
-        validate_signed_percentage(self.scale_y, "reflection sy")?;
-        Ok(())
+        validate_angle(self.fade_direction, "reflection fade direction")
     }
 }
 
@@ -1048,31 +1042,19 @@ impl Gradient {
                 self.stops.len()
             )));
         }
-        let mut previous = None;
+        // Word itself writes stops in any order.
         for stop in &self.stops {
-            if stop.position > 100_000 || previous.is_some_and(|value| value >= stop.position) {
+            if stop.position > 100_000 {
                 return Err(Error::Invalid(
-                    "gradient stops must be strictly increasing in 0..=100000".into(),
+                    "gradient stops must lie in 0..=100000".into(),
                 ));
             }
             stop.color.validate()?;
-            previous = Some(stop.position);
         }
         if let Some(shade) = &self.shade {
             match shade {
                 Shade::Linear { angle, .. } => validate_angle(*angle, "gradient angle")?,
-                Shade::Path { fill_to, .. } => {
-                    if let Some(rect) = fill_to {
-                        for (value, name) in [
-                            (rect.left, "gradient left"),
-                            (rect.top, "gradient top"),
-                            (rect.right, "gradient right"),
-                            (rect.bottom, "gradient bottom"),
-                        ] {
-                            validate_signed_percentage(value, name)?;
-                        }
-                    }
-                },
+                Shade::Path { .. } => {},
             }
         }
         Ok(())
@@ -1150,15 +1132,6 @@ fn validate_positive_percentage(value: Option<u32>, name: &str) -> Result<()> {
     if value.is_some_and(|value| value > MAX_POSITIVE_PERCENTAGE) {
         return Err(Error::Invalid(format!(
             "{name} exceeds the positive percentage bound"
-        )));
-    }
-    Ok(())
-}
-
-fn validate_signed_percentage(value: Option<i32>, name: &str) -> Result<()> {
-    if value.is_some_and(|value| !(MIN_PERCENTAGE..=MAX_PERCENTAGE).contains(&value)) {
-        return Err(Error::Invalid(format!(
-            "{name} is outside -100000..=100000"
         )));
     }
     Ok(())

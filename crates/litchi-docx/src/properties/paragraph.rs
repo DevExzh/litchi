@@ -611,6 +611,16 @@ impl Reader {
     }
 
     /// Read a direct child of a `w:numPr`, `w:pBdr`, `w:tabs` or `w:rPr`.
+    /// A text effect of the paragraph mark.
+    fn effect(&mut self, mark: bool, local: &[u8], raw: &[u8]) {
+        if mark
+            && self.first
+            && let Some(reader) = self.mark.as_mut()
+        {
+            reader.effect(local, raw);
+        }
+    }
+
     fn nested(
         &mut self,
         context: &Context<'_>,
@@ -830,6 +840,10 @@ pub(crate) fn parse(xml: &[u8], inherited: &[(Option<Vec<u8>>, Vec<u8>)]) -> Res
         |context, site, local, element| match site {
             Site::Property(_) => reader.property(context, local, element),
             Site::Nested(parent) => reader.nested(context, parent, local, element),
+            Site::Effect { mark, raw } => {
+                reader.effect(mark, local, raw);
+                Ok(())
+            },
         },
     )?;
     Ok(reader.finish())

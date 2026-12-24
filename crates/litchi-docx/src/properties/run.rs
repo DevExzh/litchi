@@ -4,6 +4,7 @@ use quick_xml::events::BytesStart;
 
 use super::Invalid;
 use super::scan::{self, Context, Site};
+use super::text_effects::TextEffects;
 use super::value::{
     Border, Color, Emphasis, Fonts, HalfPoints, Highlight, Language, Shading, Sign, TextEffect,
     ThemeFont, Twips, Unit, VerticalAlign, hex_color, measure, on_off, text_scale,
@@ -69,7 +70,8 @@ const _: () = assert!(ELEMENTS.len() <= 64, "an Invalid mask holds 64 properties
 ///
 /// Revision snapshots (`w:rPrChange`), the runs of a text box or a phonetic
 /// guide inside the run, and any element outside the WordprocessingML
-/// namespace are never read. Word 2010 text effects stay with
+/// namespace are never read, except the Word 2010 text effects in
+/// [`Self::text_effects`]. All Word 2010 effects stay with
 /// [`crate::Run::effects`] and OpenType features with
 /// [`crate::Run::open_type`].
 ///
@@ -171,6 +173,9 @@ pub struct Run {
     pub special_vanish: Option<bool>,
     /// `w:oMath`: the run is Office Math text.
     pub office_math: Option<bool>,
+    /// The Word 2010 text effects: `w14:glow`, `w14:shadow`,
+    /// `w14:reflection`, `w14:textOutline` and `w14:textFill`.
+    pub text_effects: TextEffects,
     pub(super) invalid: Invalid,
 }
 
@@ -201,6 +206,11 @@ pub(super) struct Reader {
 impl Reader {
     pub(super) fn finish(self) -> Run {
         self.run
+    }
+
+    /// Read one Word 2010 text effect of a `w:rPr`.
+    pub(super) fn effect(&mut self, local: &[u8], raw: &[u8]) {
+        self.run.text_effects.read(local, raw);
     }
 
     /// Read one direct child of a `w:rPr`.
@@ -499,7 +509,11 @@ pub(crate) fn parse(xml: &[u8], inherited: &[(Option<Vec<u8>>, Vec<u8>)]) -> Res
         "run",
         |context, site, local, element| match site {
             Site::Property(_) => reader.property(context, local, element),
-            Site::Nested(..) => Ok(()),
+            Site::Effect { mark: false, raw } => {
+                reader.effect(local, raw);
+                Ok(())
+            },
+            Site::Effect { .. } | Site::Nested(..) => Ok(()),
         },
     )?;
     Ok(reader.finish())
