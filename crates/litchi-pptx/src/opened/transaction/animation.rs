@@ -64,11 +64,14 @@ fn replace(
             *next = next.checked_add(1).ok_or_else(unsupported)?;
         }
     }
+    // The order of the effects in the new tree.
+    let at = append_position(kept);
+    let all = [&kept[..at], &added, &kept[at..]].concat();
     let replacement = if raw.is_empty() || matches!(raw, "<p:timing/>" | "<p:timing></p:timing>") {
         animations::render(&added, limits.max_output_bytes)?.into_bytes()
     } else {
         index::Index::read(raw.as_bytes())
-            .and_then(|ix| ix.splice(old, kept, &added, limits.max_output_bytes))
+            .and_then(|ix| ix.splice(old, kept, &added, &all, limits.max_output_bytes))
             .map_err(index::Issue::error)?
     };
     if xml.len() - raw.len() + replacement.len() > limits.max_output_bytes {
@@ -76,21 +79,13 @@ fn replace(
     }
     let (out, _) = xml::splice(xml, &range, range.clone(), &replacement)?;
     let parsed = targets(Sequence::parse_slide_xml(&out, limits)?)?;
-    if parsed.len() != next.len() {
+    let same = parsed.len() == all.len()
+        && parsed.into_iter().zip(&all).all(|(mut p, expected)| {
+            p.timing.order = expected.timing.order;
+            p == *expected
+        });
+    if !same {
         return Err(unsupported());
-    }
-    let mut actual = parsed.into_iter();
-    let mut check = |expected: &Playback| -> Result<()> {
-        let mut p = actual.next().ok_or_else(unsupported)?;
-        p.timing.order = expected.timing.order;
-        if &p != expected {
-            return Err(unsupported());
-        }
-        Ok(())
-    };
-    let at = append_position(kept);
-    for p in kept[..at].iter().chain(&added).chain(&kept[at..]) {
-        check(p)?;
     }
     Ok(out)
 }

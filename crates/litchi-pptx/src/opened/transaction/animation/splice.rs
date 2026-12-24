@@ -5,6 +5,15 @@ use super::index::{Edits, Index, Issue, Plan, number};
 use crate::animations::{self, Repeat, Trigger};
 use std::collections::HashSet;
 
+/// The nesting level an effect starts: none, a step or a click.
+fn rank(p: &Playback) -> u8 {
+    match p.timing.trigger {
+        Trigger::WithPrevious => 0,
+        Trigger::AfterPrevious => 1,
+        Trigger::OnClick => 2,
+    }
+}
+
 impl Index<'_> {
     /// Drop what has lost all its content, from the inner groups outwards. An
     /// empty child list is invalid. The main sequence and the root go as a
@@ -134,6 +143,7 @@ impl Index<'_> {
         old: &[Playback],
         kept: &[Playback],
         added: &[Playback],
+        all: &[Playback],
         limit: usize,
     ) -> Plan<Vec<u8>> {
         if self.effects.len() != old.len() {
@@ -146,6 +156,7 @@ impl Index<'_> {
         let (mut start, mut end, mut last) = (0u64, 0u64, 0);
         let mut regroup = false;
         let mut dirty = false;
+        let mut lost = 0;
         for (k, &i) in self.effects.iter().enumerate() {
             let p = &old[k];
             let keep = next.next_if(|q| q.timing.order == p.timing.order);
@@ -162,6 +173,7 @@ impl Index<'_> {
                 }
                 drop[self.tag(i).parent] = true;
                 dirty = true;
+                lost = lost.max(rank(p));
                 continue;
             };
             if !self.in_main(i) {
@@ -171,6 +183,9 @@ impl Index<'_> {
                 self.change(&mut edits, i, p, q, &mut id)?;
                 regroup |= p.timing.trigger != q.timing.trigger;
             }
+            // The rest of a group that lost its first effect belongs to the
+            // group before it, or starts along with the slide.
+            regroup |= std::mem::take(&mut lost) > rank(q);
             if q.timing.trigger == Trigger::OnClick {
                 start = 0;
                 end = 0;
@@ -240,7 +255,7 @@ impl Index<'_> {
         }
         let patched = super::super::action_extras::splice(self.xml, edits)?;
         let out = if regroup {
-            Self::regroup(&patched, kept, id, limit).map_err(|_| Issue::Trigger)?
+            Self::regroup(&patched, all, limit).map_err(|_| Issue::Trigger)?
         } else {
             patched
         };
@@ -253,14 +268,14 @@ impl Index<'_> {
     }
 
     #[inline(never)]
-    fn regroup(patched: &[u8], kept: &[Playback], id: u32, limit: usize) -> Plan<Vec<u8>> {
+    fn regroup(patched: &[u8], all: &[Playback], limit: usize) -> Plan<Vec<u8>> {
         let ix = Index::read(patched)?;
         let list = ix.child(ix.main, b"p:childTnLst")?;
         let main_id = number(ix.attr(ix.main, b"id").ok_or(Issue::Structure)?)?;
         let mut original = Vec::new();
         let mut main = Vec::new();
         let mut cursor = list + 1;
-        for (&i, p) in ix.effects.iter().zip(kept) {
+        for (&i, p) in ix.effects.iter().zip(all) {
             if !ix.in_main(i) {
                 continue;
             }
@@ -278,7 +293,7 @@ impl Index<'_> {
             main.push(p.clone());
         }
         ix.check_wrappers(cursor..ix.tag(list).next)?;
-        let out = animations::groups(&main, id, 0, 0, main_id, &original, limit)?;
+        let out = animations::groups(&main, ix.max_id, 0, 0, main_id, &original, limit)?;
         let range = ix.tag(list).body();
         Ok(crate::opened::xml::splice(patched, &range, range.clone(), out.as_bytes())?.0)
     }

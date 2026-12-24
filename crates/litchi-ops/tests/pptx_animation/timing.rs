@@ -223,3 +223,98 @@ fn an_emptied_timing_tree_keeps_only_foreign_siblings() {
     assert!(s.contains("<p:endCondLst>"));
     assert!(!s.contains("<p:childTnLst></p:childTnLst>"));
 }
+
+/// The click groups, steps and effects of the timing tree, without the
+/// identifiers, which a replay assigns anew.
+fn tree(file: &File) -> Vec<String> {
+    let s = xml(file);
+    s.split("<p:par>")
+        .skip(1)
+        .map(|part| {
+            let node = part.find("nodeType=").map_or("", |i| &part[i..i + 20]);
+            let conditions: String = part
+                .split("<p:cond ")
+                .skip(1)
+                .take(2)
+                .map(|c| c.split_once('>').unwrap().0)
+                .collect();
+            format!("{node} {conditions}")
+        })
+        .collect()
+}
+
+#[test]
+fn a_group_without_its_first_effect_joins_the_previous_one() {
+    let triggers = ["click", "with", "after", "with", "after", "click", "with"];
+    let mut file = deck();
+    for (i, trigger) in triggers.iter().enumerate() {
+        file = add(
+            &file,
+            SHAPE,
+            &[
+                "effect=fade",
+                &format!("duration={}", 100 * (i + 1)),
+                &format!("trigger={trigger}"),
+            ],
+        );
+    }
+    for removed in 1..=triggers.len() {
+        let next = file
+            .remove(format!("/slide[1]/animation[{removed}]").as_str())
+            .unwrap();
+        let replay = litchi_ops::create(FileFormat::Pptx)
+            .unwrap()
+            .batch(next.dump().unwrap().into_items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(tree(&next), tree(replay.file()), "without {removed}");
+        let s = xml(&next);
+        let clicks = s.matches(r#"delay="indefinite""#).count();
+        assert_eq!(
+            clicks,
+            if removed == 6 { 1 } else { 2 },
+            "without {removed}"
+        );
+        assert_eq!(s.matches("onBegin").count(), usize::from(removed == 1));
+        // Every remaining effect keeps its bytes.
+        for part in s.split("<p:par><p:cTn ").filter(|p| p.contains("presetID")) {
+            let effect = part
+                .split_once("</p:cTn></p:par></p:childTnLst>")
+                .map_or(part, |p| p.0);
+            assert!(xml(&file).contains(effect), "without {removed}");
+        }
+    }
+}
+
+#[test]
+fn replacing_the_effect_of_a_click_regroups_the_rest() {
+    let file = deck()
+        .add(
+            "/slide[1]",
+            NewNode::wire("shape")
+                .with_props(wire_entries(["text=two", "width=2cm", "height=1cm"]))
+                .unwrap(),
+        )
+        .unwrap()
+        .file;
+    let file = add(&file, SHAPE, &["effect=fade"]);
+    let file = add(
+        &file,
+        "/slide[1]/shape[2]",
+        &["effect=wipe", "trigger=after"],
+    );
+    let next = file
+        .set(SHAPE, wire_entries(["animation=fly-entrance-300-with"]))
+        .unwrap();
+    assert_eq!(get(&next, FIRST, "effect"), "wipe");
+    assert_eq!(get(&next, "/slide[1]/animation[2]", "effect"), "fly");
+    let s = xml(&next);
+    assert_eq!(s.matches(r#"delay="indefinite""#).count(), 1);
+    assert_eq!(s.matches("onBegin").count(), 1);
+    let ids: Vec<_> = s
+        .split("<p:cTn id=\"")
+        .skip(1)
+        .map(|p| p.split_once('"').unwrap().0)
+        .collect();
+    let unique: std::collections::HashSet<_> = ids.iter().collect();
+    assert_eq!(unique.len(), ids.len());
+}
