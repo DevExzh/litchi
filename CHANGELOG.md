@@ -497,6 +497,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Shared XML character checks, name validation, entity decoding and attribute escaping across Office and OpenDocument formats.
 - ODT, ODS and ODP streaming writers now share code for tracking output bytes, reporting failures and writing plain text.
 - DOC dumps with many formatted paragraphs and runs replay faster in atomic batches.
 - Moved `litchi_iwa_protos::{numbers_table_cell_storage_codec, numbers_table_cell_dependency_codec, numbers_table_cell_control_codec, numbers_table_cell_pop_up_menu_codec, numbers_table_cell_number_format_codec, numbers_table_cell_percentage_format_codec, numbers_table_cell_currency_format_codec, numbers_table_cell_fraction_format_codec, numbers_table_cell_scientific_format_codec, numbers_table_cell_text_format_codec, numbers_table_cell_date_time_format_codec, numbers_table_cell_duration_format_codec}` to `litchi_iwa_codecs::table::cells::{storage, dependency, control, pop_up_menu, number_format, percentage_format, currency_format, fraction_format, scientific_format, text_format, date_time_format, duration_format}`. The `table_cell_control_codec` alias uses `table::cells::control`. Moved `litchi_iwa_protos::{table_dimension_codec, numbers_formula_codec, numbers_table_cell_custom_format_codec}` to `litchi_iwa_codecs::{table::dimension, table::formula, numbers::custom_format}`.

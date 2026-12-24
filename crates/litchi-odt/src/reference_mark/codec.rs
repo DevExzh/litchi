@@ -281,13 +281,7 @@ pub(super) fn validate_reference_name(name: &str) -> Result<()> {
             "reference-mark name exceeds {MAX_NAME_BYTES} bytes"
         )));
     }
-    if name.chars().any(|character| {
-        !matches!(
-            character,
-            '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}'
-                | '\u{10000}'..='\u{10FFFF}'
-        )
-    }) {
+    if !litchi_core::xml::is_xml_text(name) {
         return Err(Error::InvalidFormat(
             "reference-mark name contains a forbidden XML character".to_string(),
         ));
