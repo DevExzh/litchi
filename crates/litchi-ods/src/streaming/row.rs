@@ -293,20 +293,13 @@ fn requires_xml_space_preserve(value: &str) -> bool {
 }
 
 fn validate_xml10_core(value: &str) -> litchi_core::Result<()> {
-    if value.chars().all(is_xml10_character) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(Error::InvalidFormat(
             "text contains an XML 1.0-incompatible character".to_string(),
         ))
     }
-}
-
-const fn is_xml10_character(character: char) -> bool {
-    matches!(
-        character as u32,
-        0x09 | 0x0A | 0x0D | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
-    )
 }
 
 #[cfg(test)]

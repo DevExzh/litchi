@@ -211,21 +211,9 @@ impl BoundedXml {
     }
 
     fn escape(&mut self, value: &str) -> Result<()> {
-        for character in value.chars() {
-            match character {
-                '&' => self.append(b"&amp;")?,
-                '<' => self.append(b"&lt;")?,
-                '"' => self.append(b"&quot;")?,
-                '\t' => self.append(b"&#x9;")?,
-                '\n' => self.append(b"&#xA;")?,
-                '\r' => self.append(b"&#xD;")?,
-                _ => {
-                    let mut bytes = [0; 4];
-                    self.append(character.encode_utf8(&mut bytes).as_bytes())?;
-                },
-            }
-        }
-        Ok(())
+        litchi_core::xml::AttributeEscapes::MINIMAL
+            .pieces(value)
+            .try_for_each(|piece| self.append(piece.as_bytes()))
     }
 
     fn finish(self) -> Vec<u8> {
@@ -827,7 +815,7 @@ fn validate_required_string(value: &str, name: &str) -> Result<()> {
     if value.len() > MAX_TEXT_BYTES {
         return Err(limit(name));
     }
-    if value.chars().any(|character| !is_xml_character(character)) {
+    if !litchi_core::xml::is_xml_text(value) {
         return Err(invalid(format!("{name} contains an invalid XML character")));
     }
     Ok(())
@@ -837,7 +825,7 @@ fn validate_xml_value(value: &str, max_bytes: usize, name: &str) -> Result<()> {
     if value.len() > max_bytes {
         return Err(limit(name));
     }
-    if value.chars().any(|character| !is_xml_character(character)) {
+    if !litchi_core::xml::is_xml_text(value) {
         return Err(invalid(format!("{name} contains an invalid XML character")));
     }
     Ok(())
@@ -1123,9 +1111,6 @@ fn validate_element_attributes(
         }
     }
     Ok(())
-}
-fn is_xml_character(character: char) -> bool {
-    matches!(character as u32, 0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x0010_FFFF)
 }
 fn xml_error(error: impl std::fmt::Display) -> Error {
     Error::Xml(litchi_ooxml_common::XmlError::Malformed(error.to_string()))

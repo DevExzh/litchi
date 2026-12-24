@@ -2769,7 +2769,7 @@ fn validate_optional(name: &str, value: Option<&str>) -> Result<()> {
 }
 
 fn validate_xml_value(name: &str, value: &str) -> Result<()> {
-    if value.len() > MAX_STRING_BYTES || !value.chars().all(is_xml_1_0_char) {
+    if value.len() > MAX_STRING_BYTES || !litchi_core::xml::is_xml_text(value) {
         return Err(Error::InvalidFormat(format!(
             "{name} exceeds its bounded XML lexical value"
         )));
@@ -3142,13 +3142,6 @@ fn validate_reserved_namespace_bindings(
         }
     }
     Ok(())
-}
-
-const fn is_xml_1_0_char(value: char) -> bool {
-    matches!(value, '\u{9}' | '\u{A}' | '\u{D}')
-        || (value as u32 >= 0x20 && value as u32 <= 0xD7FF)
-        || (value as u32 >= 0xE000 && value as u32 <= 0xFFFD)
-        || (value as u32 >= 0x10000 && value as u32 <= 0x10FFFF)
 }
 
 fn resolved_namespace(namespace: &ResolveResult<'_>) -> Result<Option<String>> {

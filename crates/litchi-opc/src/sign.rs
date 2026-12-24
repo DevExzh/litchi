@@ -1045,21 +1045,9 @@ fn push(output: &mut Vec<u8>, bytes: &[u8], maximum: usize) -> litchi_sign::Resu
 }
 
 fn push_attr(output: &mut Vec<u8>, value: &str, maximum: usize) -> litchi_sign::Result<()> {
-    for character in value.chars() {
-        match character {
-            '&' => push(output, b"&amp;", maximum)?,
-            '<' => push(output, b"&lt;", maximum)?,
-            '"' => push(output, b"&quot;", maximum)?,
-            '\t' => push(output, b"&#x9;", maximum)?,
-            '\n' => push(output, b"&#xA;", maximum)?,
-            '\r' => push(output, b"&#xD;", maximum)?,
-            other => {
-                let mut encoded = [0; 4];
-                push(output, other.encode_utf8(&mut encoded).as_bytes(), maximum)?;
-            },
-        }
-    }
-    Ok(())
+    litchi_core::xml::AttributeEscapes::MINIMAL
+        .pieces(value)
+        .try_for_each(|piece| push(output, piece.as_bytes(), maximum))
 }
 
 fn next_signature_uri(package: &OpcPackage) -> Result<PackURI> {
