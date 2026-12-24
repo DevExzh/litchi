@@ -20,12 +20,12 @@
 //! workspace's changes (Numbers).
 
 use litchi_iwa_codecs::chart::caption_graph as graph_codec;
+use litchi_iwa_codecs::drawable::movie_caption as pages_movie_caption_codec;
 use litchi_iwa_common::WireLimits;
 use litchi_iwa_common::wire::{
     WireView, patch_length_delimited_field, transform_length_delimited_field,
 };
 use litchi_iwa_core::{ArchiveObject, RawMessage};
-use litchi_iwa_protos::pages_movie_caption_codec;
 
 use crate::graph::Workspace;
 

@@ -31,11 +31,34 @@ pub(super) fn set(
         ));
     }
     bound(LimitKind::Operations, props.len(), limits.max_operations())?;
-    let mut edit = file.package()?.edit_metadata();
+    let mut page = super::page::Page::default();
+    let prepared;
+    let source = if kind == Kind::Document
+        && props.iter().any(|(k, _)| {
+            document::PAGE_PROPS
+                .iter()
+                .any(|p| p.name.eq_ignore_ascii_case(k.as_str()))
+        })
+        && let Some(flat) = file.flat()
+        && let Some(expanded) = flat.with_page_containers().map_err(super::core_error)?
+    {
+        prepared = Odt::from_flat_document(expanded, file.origin().cloned())?;
+        &prepared
+    } else {
+        file
+    };
+    let mut edit = if source.is_flat() {
+        Edit::for_flat_projection(source.package()?)
+    } else {
+        source.package()?.edit_metadata()
+    };
     let mut values = [None; TEXT_FIELDS.len() + 1];
     let mut bytes = 0usize;
     for (key, value) in props.iter() {
         let name = key.as_str();
+        if kind == Kind::Document && page.accept(name, value)? {
+            continue;
+        }
         let index = spec::METADATA_PROPS
             .iter()
             .position(|s| s.name.eq_ignore_ascii_case(name))
@@ -89,7 +112,10 @@ pub(super) fn set(
             .map_err(|error| error.with_property_wire(key))?;
     }
     if kind == Kind::Document {
-        stage_document(file, &mut edit, values)?;
+        if values.iter().any(Option::is_some) {
+            stage_document(file, &mut edit, values)?;
+        }
+        page.stage(source, &mut edit)?;
     }
     let native = edit.commit().map_err(odf_error)?;
     let changed = native.diagnostics().changed();
@@ -101,7 +127,7 @@ pub(super) fn set(
         limits.max_snapshot_bytes(),
     )?;
     let after = if changed {
-        file.adopt(package)?
+        source.adopt(package)?
     } else {
         file.clone()
     };

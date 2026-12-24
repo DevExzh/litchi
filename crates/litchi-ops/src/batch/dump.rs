@@ -340,6 +340,8 @@ fn meta() -> BatchItem<'static> {
 }
 
 struct Out {
+    #[cfg(feature = "odt")]
+    omitted_odt_urls: bool,
     omitted_rtf_pictures: bool,
     #[cfg(feature = "xlsb")]
     xlsb_styles: xlsb::Styles,
@@ -388,6 +390,8 @@ impl Out {
     fn new(format: FileFormat) -> Self {
         Self {
             format,
+            #[cfg(feature = "odt")]
+            omitted_odt_urls: false,
             omitted_rtf_pictures: false,
             #[cfg(feature = "xlsb")]
             xlsb_styles: xlsb::Styles::default(),
@@ -539,11 +543,11 @@ impl Out {
             format
         };
         #[cfg(feature = "xlsx")]
-        if element == ElementKind::Sheet && format.implicit_xlsx_fit() {
-            self.warnings.push(Error::new(
-                Code::UnsupportedProperty,
-                format!("dump skipped XLSX fitToPage on {}", node.positional_path()),
-            ));
+        if element == ElementKind::Sheet && format.active_xlsx_fit() {
+            let message = format!("dump skipped XLSX fitToPage on {}", node.positional_path());
+            self.warnings.push(
+                Error::new(Code::UnsupportedProperty, message).with_property_wire("fitToPage"),
+            );
         }
         for prop in format {
             let key = prop.key();
@@ -1461,6 +1465,10 @@ fn paragraph(
 
 /// The runs, hyperlinks, breaks and tabs of the paragraph at `path`.
 fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
+    #[cfg(feature = "odt")]
+    if out.format == FileFormat::Odt && odt::single_text_run(out, paragraph, path)? {
+        return Ok(());
+    }
     let mut any = false;
     let mut runs = 0_usize;
     let mut rebuilt = String::new();
@@ -1474,6 +1482,14 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                 let rest = out.known_styles(&child, rest, &doc.styles);
                 let text = text(&child)?;
                 rebuilt.push_str(&text);
+                #[cfg(feature = "odt")]
+                if kind == ElementKind::Hyperlink
+                    && out.format == FileFormat::Odt
+                    && odt::plain_link(out, path, &add, &text)
+                {
+                    runs += 1;
+                    continue;
+                }
                 if !text.is_empty() {
                     // v2: a soft line break inside a run is `\v`.
                     add.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
@@ -1493,10 +1509,6 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
             },
             _ => out.skip(&child),
         }
-    }
-    #[cfg(feature = "odt")]
-    if runs == 1 && odt::single_text_run(paragraph) {
-        return Ok(());
     }
     if any && rebuilt != text(paragraph)? {
         // Text without a child node of its own (a field result, a content
@@ -1865,10 +1877,14 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     #[cfg(feature = "xlsx")]
     if format == FileFormat::Xlsx {
         let mut settings = Props::new();
-        let (properties, palette) = root
-            .as_xlsx()
-            .ok_or_else(|| refused(file))?
-            .workbook_dump_props()?;
+        let workbook = root.as_xlsx().ok_or_else(|| refused(file))?;
+        let (properties, palette) = workbook.workbook_dump_props()?;
+        if workbook.dump_omits_print_titles() {
+            out.warnings.push(Error::new(
+                Code::UnsupportedProperty,
+                "dump skipped XLSX print titles",
+            ));
+        }
         let mut calculation = Props::new();
         let defaults = litchi_xlsx::calculation_properties::Properties::new();
         for prop in properties {
@@ -2050,6 +2066,18 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
         ));
     }
     sheet::rows_and_cells(out, sheet, index, separate)?;
+    #[cfg(feature = "xlsx")]
+    if let Some(node) = sheet.as_xlsx() {
+        let (tables, columns) = node.dump_omissions();
+        for (omitted, kind) in [(tables, "tables"), (columns, "column layout")] {
+            if omitted {
+                out.warnings.push(Error::new(
+                    Code::UnsupportedElement,
+                    format!("dump skipped XLSX {kind} on /sheet[{index}]"),
+                ));
+            }
+        }
+    }
     #[cfg(feature = "xlsb")]
     if out.format == FileFormat::Xlsb {
         out.xlsb_styles

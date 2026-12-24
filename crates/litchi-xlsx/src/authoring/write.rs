@@ -184,7 +184,7 @@ pub fn write_to_with_parts<W: Write>(
                 &mut strings,
                 &mut sheet_rels,
                 &mut dxfs,
-            )
+            )?
         };
         if !sheet.comments.is_empty() {
             let (comments, vml) = comments_xml(sheet);
@@ -993,7 +993,8 @@ fn sheet_xml<'a>(
     strings: &mut SharedStrings<'a>,
     rels: &mut Vec<Rel>,
     dxfs: &mut Vec<super::model::Dxf>,
-) -> String {
+) -> std::io::Result<String> {
+    let columns = super::columns::ordered(&sheet.columns).map_err(std::io::Error::other)?;
     let mut xml = format!("{HEADER}<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">");
     // sheetPr
     let outline_default = sheet.outline_below && sheet.outline_right;
@@ -1045,8 +1046,7 @@ fn sheet_xml<'a>(
         .map(|row| row.outline)
         .max()
         .unwrap_or(0);
-    let max_column_outline = sheet
-        .columns
+    let max_column_outline = columns
         .iter()
         .map(|column| column.outline)
         .max()
@@ -1058,9 +1058,9 @@ fn sheet_xml<'a>(
         let _ = write!(xml, " outlineLevelCol=\"{max_column_outline}\"");
     }
     xml.push_str("/>");
-    if !sheet.columns.is_empty() {
+    if !columns.is_empty() {
         xml.push_str("<cols>");
-        for column in &sheet.columns {
+        for column in columns.iter() {
             let width = column
                 .width
                 .unwrap_or_else(|| sheet.default_column_width.unwrap_or(8.0) + 0.7109375);
@@ -1158,7 +1158,7 @@ fn sheet_xml<'a>(
     }
     super::visual::extensions(&mut xml, &format_groups, index);
     xml.push_str("</worksheet>");
-    xml
+    Ok(xml)
 }
 
 fn sheet_view_xml(xml: &mut String, sheet: &Sheet, active: bool) {

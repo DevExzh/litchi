@@ -8,6 +8,13 @@ use crate::workbook::WorksheetKind;
 use crate::workbook::worksheet::{TablePart, collect_tables, find_table, find_workbook_table};
 
 impl SourceWorksheet {
+    /// Whether this worksheet has a table relationship, without loading any table.
+    pub fn has_tables(&self) -> Result<bool> {
+        self.owner.execution_check()?;
+        let sheet = self.owner.package.part(&self.data.part_uri)?;
+        Ok(crate::workbook::worksheet::has_tables(sheet.rels()))
+    }
+
     /// Every table owned by this worksheet, in the order
     /// [`crate::Worksheet::tables`] returns them for the same package.
     ///

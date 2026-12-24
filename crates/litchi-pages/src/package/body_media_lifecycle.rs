@@ -1747,10 +1747,10 @@ fn clone_object(
                     .iter()
                     .map(|(old, new)| (*old, *new))
                     .collect::<Vec<_>>();
-                litchi_iwa_protos::pages_movie_caption_codec::rewrite_caption_info(
+                litchi_iwa_codecs::drawable::movie_caption::rewrite_caption_info(
                     &message.data,
-                    litchi_iwa_protos::pages_movie_caption_codec::CaptionInfoWrite::new(&pairs),
-                    litchi_iwa_protos::pages_movie_caption_codec::DecodeOptions::for_source(
+                    litchi_iwa_codecs::drawable::movie_caption::CaptionInfoWrite::new(&pairs),
+                    litchi_iwa_codecs::drawable::movie_caption::DecodeOptions::for_source(
                         &message.data,
                     )
                     .with_max_output_bytes(message.data.len().saturating_mul(10)),

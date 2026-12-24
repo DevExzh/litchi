@@ -177,9 +177,9 @@ fn selector_first_move_preserves_unknowns_and_unrelated_members() -> TestResult<
     let rewritten = zorder_payload_from_package(commit.package())?;
     let view = WireView::parse(&rewritten, litchi_iwa_common::WireLimits::DEFAULT)?;
     let (snapshot, _report) =
-        litchi_iwa_protos::pages_drawable_order_codec::decode_drawable_order_with_report(
+        litchi_iwa_codecs::pages::drawable_order::decode_drawable_order_with_report(
             &rewritten,
-            litchi_iwa_protos::pages_drawable_order_codec::DecodeOptions::for_source(&rewritten),
+            litchi_iwa_codecs::pages::drawable_order::DecodeOptions::for_source(&rewritten),
         )?;
     assert_eq!(
         snapshot.identifiers().collect::<Vec<_>>(),
@@ -239,9 +239,9 @@ fn native_body_storage_slot_is_preserved_without_becoming_a_drawable() -> TestRe
     let commit = edit.commit()?;
     let payload = zorder_payload_from_package(commit.package())?;
     let (snapshot, _report) =
-        litchi_iwa_protos::pages_drawable_order_codec::decode_drawable_order_with_report(
+        litchi_iwa_codecs::pages::drawable_order::decode_drawable_order_with_report(
             &payload,
-            litchi_iwa_protos::pages_drawable_order_codec::DecodeOptions::for_source(&payload),
+            litchi_iwa_codecs::pages::drawable_order::DecodeOptions::for_source(&payload),
         )?;
     assert_eq!(
         snapshot.identifiers().collect::<Vec<_>>(),
