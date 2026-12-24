@@ -225,35 +225,35 @@ pub(crate) fn take<'a>(
 
 pub(crate) fn area(formula: &str) -> String {
     use litchi_sheet::formula::{BinaryOp, Expr, SheetScope, text};
-    fn append(expr: &Expr, out: &mut String) -> bool {
-        match expr {
-            Expr::Reference(r) => {
+    enum Step<'a> {
+        Expr(&'a Expr),
+        Text(&'static str),
+    }
+    let Ok(expr) = text::parse(formula) else {
+        return formula.to_owned();
+    };
+    let mut result = String::with_capacity(formula.len());
+    let mut pending = vec![Step::Expr(&expr)];
+    while let Some(step) = pending.pop() {
+        match step {
+            Step::Text(text) => result.push_str(text),
+            Step::Expr(Expr::Reference(r)) => {
                 let mut local = r.clone();
                 local.scope = SheetScope::Local;
-                out.extend(
+                result.extend(
                     text::print(&Expr::Reference(local))
                         .chars()
                         .filter(|c| *c != '$'),
                 );
-                true
             },
-            Expr::Paren(inner) => append(inner, out),
-            Expr::Binary(op @ (BinaryOp::Union | BinaryOp::Range), left, right) => {
-                if !append(left, out) {
-                    return false;
-                }
-                out.push_str(op.text());
-                append(right, out)
+            Step::Expr(Expr::Paren(inner)) => pending.push(Step::Expr(inner)),
+            Step::Expr(Expr::Binary(op @ (BinaryOp::Union | BinaryOp::Range), left, right)) => {
+                pending.extend([Step::Expr(right), Step::Text(op.text()), Step::Expr(left)]);
             },
-            _ => false,
+            Step::Expr(_) => return formula.to_owned(),
         }
     }
-    let mut result = String::with_capacity(formula.len());
-    if text::parse(formula).is_ok_and(|expr| append(&expr, &mut result)) {
-        result
-    } else {
-        formula.to_owned()
-    }
+    result
 }
 
 pub(crate) fn split_add<'a>(props: &'a Props<'a>) -> (Props<'a>, Props<'a>) {

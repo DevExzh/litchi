@@ -10,8 +10,10 @@
 
 mod depth;
 mod grouping;
+mod print;
 
 pub use grouping::clean_rendered;
+pub use print::print;
 
 use super::{
     BinaryOp, CellRef, Constant, ErrorValue, Expr, Function, MAX_COLUMN, MAX_ROW, NameRef,
@@ -772,94 +774,6 @@ fn scope_for(book: Option<u32>, sheets: Option<&str>) -> SheetScope {
         (None, Some(first), Some(last)) => SheetScope::Span(first, last),
         (None, Some(first), None) => SheetScope::Sheet(first),
         (None, None, _) => SheetScope::Local,
-    }
-}
-
-/// Prints an expression as SpreadsheetML formula text, without `=`.
-#[must_use]
-pub fn print(expr: &Expr) -> String {
-    let mut out = String::new();
-    write_expr(&mut out, expr);
-    out
-}
-
-fn write_expr(out: &mut String, expr: &Expr) {
-    match expr {
-        Expr::Number(value) => out.push_str(&number(*value)),
-        Expr::Text(value) => write_string(out, value),
-        Expr::Bool(value) => out.push_str(if *value { "TRUE" } else { "FALSE" }),
-        Expr::Error(error) => out.push_str(error.text()),
-        Expr::Missing => {},
-        Expr::Array(rows) => {
-            out.push('{');
-            for (row_index, row) in rows.iter().enumerate() {
-                if row_index > 0 {
-                    out.push(';');
-                }
-                for (index, value) in row.iter().enumerate() {
-                    if index > 0 {
-                        out.push(',');
-                    }
-                    match value {
-                        Constant::Number(value) => out.push_str(&number(*value)),
-                        Constant::Text(value) => write_string(out, value),
-                        Constant::Bool(value) => {
-                            out.push_str(if *value { "TRUE" } else { "FALSE" })
-                        },
-                        Constant::Error(error) => out.push_str(error.text()),
-                        Constant::Empty => {},
-                    }
-                }
-            }
-            out.push('}');
-        },
-        Expr::Reference(reference) => {
-            write_scope(out, &reference.scope);
-            write_target(out, reference.target);
-        },
-        Expr::Name(name) => {
-            write_scope(out, &name.scope);
-            out.push_str(&name.name);
-        },
-        Expr::Structured(text) => out.push_str(text),
-        Expr::Call(function, arguments) => {
-            match function {
-                Function::Named(name) => out.push_str(name),
-                Function::Custom(name) => {
-                    write_scope(out, &name.scope);
-                    out.push_str(&name.name);
-                },
-            }
-            out.push('(');
-            for (index, argument) in arguments.iter().enumerate() {
-                if index > 0 {
-                    out.push(',');
-                }
-                write_expr(out, argument);
-            }
-            out.push(')');
-        },
-        Expr::Unary(operator, operand) => {
-            out.push(match operator {
-                UnaryOp::Plus => '+',
-                UnaryOp::Minus => '-',
-            });
-            write_expr(out, operand);
-        },
-        Expr::Binary(operator, left, right) => {
-            write_expr(out, left);
-            out.push_str(operator.text());
-            write_expr(out, right);
-        },
-        Expr::Percent(operand) => {
-            write_expr(out, operand);
-            out.push('%');
-        },
-        Expr::Paren(inner) => {
-            out.push('(');
-            write_expr(out, inner);
-            out.push(')');
-        },
     }
 }
 
