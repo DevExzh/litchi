@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- RTF users can create tables with data, column widths and borders, insert rows, append cells, and remove rows or tables. Dumps keep body tables in paragraph order.
 - PPTX `get` shows inherited text formatting and its sources on shapes, placeholders and runs, including table cells, plus theme names and presentation statistics at `/`.
 - ODP and FODP users can add, edit and remove lines and connectors, attach endpoints to shapes, and replay slides, text boxes and connectors from a dump.
 - XLS users can read, write and replay rich text in cells and edit underline and strikethrough on individual runs.
