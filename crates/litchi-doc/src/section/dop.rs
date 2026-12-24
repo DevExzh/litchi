@@ -54,6 +54,7 @@ impl LayoutField {
         }
     }
 
+    #[inline(never)]
     pub(crate) fn read(self, bytes: &[u8]) -> Option<u16> {
         let (at, mask) = self.location();
         let low = *bytes.get(at)?;
@@ -61,6 +62,7 @@ impl LayoutField {
         Some((u16::from_le_bytes([low, high]) & mask) >> mask.trailing_zeros())
     }
 
+    #[inline(never)]
     pub(crate) fn write(self, bytes: &mut [u8], value: u16) -> bool {
         let (at, mask) = self.location();
         let width = if mask > 255 { 2 } else { 1 };

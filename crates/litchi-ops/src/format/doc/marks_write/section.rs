@@ -2,7 +2,8 @@
 
 use super::super::{edit::decoration, parts, spec::SECTION_PROPS};
 use super::{
-    Code, Error, FileFormat, PropValue, Props, Result, boolean, int, invalid, text, token,
+    Code, Error, FileFormat, PropValue, Props, Result, boolean, int, invalid, page_dimension,
+    signed_twips, text, token, unsigned_twips,
 };
 use crate::node::Value;
 use litchi_doc::body_text::SectionValue as V;
@@ -10,8 +11,8 @@ use litchi_doc::parts::numbering::NumberFormat;
 use litchi_doc::parts::pap::{Border, BorderStyle};
 use litchi_doc::section::LayoutField as F;
 use litchi_doc::section::{
-    FootnotePosition, LineNumberRestart, NoteNumberRestart as Restart, Protection, Section,
-    TextFlow,
+    BreakKind, FootnotePosition, LineNumberRestart, NoteNumberRestart as Restart, Protection,
+    Section, TextFlow, VerticalJustification,
     borders::{ApplyTo, Borders, Depth, Offset},
 };
 
@@ -137,43 +138,45 @@ pub(super) fn number_format(name: &str, key: &str) -> Result<NumberFormat> {
 }
 
 pub(super) struct Layout<'a> {
-    source: &'a Section,
+    source: (ApplyTo, Depth, Offset),
     lines: Option<&'a Lines>,
     borders: Borders,
-    seen: u64,
+    first: [Option<&'a PropValue<'a>>; SECTION_PROPS.len()],
     edges: Lines,
     all: Option<Border>,
 }
 
 impl<'a> Layout<'a> {
-    pub(super) fn new(source: &'a Section, lines: Option<&'a Lines>) -> Self {
+    pub(super) fn new(source: Borders, lines: Option<&'a Lines>) -> Self {
         Self {
-            source,
+            source: (source.apply_to, source.depth, source.offset_from),
             lines,
-            borders: source.page_borders,
-            seen: 0,
+            borders: source,
+            first: [None; SECTION_PROPS.len()],
             edges: [None; 4],
             all: None,
         }
     }
 
+    #[inline(never)]
     pub(super) fn apply(
         &mut self,
         name: &str,
-        value: &PropValue<'_>,
+        value: &'a PropValue<'a>,
         out: &mut Vec<V>,
-    ) -> Result<bool> {
+    ) -> Result<()> {
         let Some((i, spec)) = SECTION_PROPS
             .iter()
             .enumerate()
-            .find(|(_, p)| name.eq_ignore_ascii_case(p.name))
+            .find(|(_, p)| p.access.set && name.eq_ignore_ascii_case(p.name))
         else {
-            return Ok(false);
+            return Err(refused(name, "the DOC section property is not writable"));
         };
-        if self.seen & (1 << i) != 0 {
-            return Err(refused(name, "repeated DOC section setting"));
+        // The original page-setup setter accepts repeated assignments.
+        // Its SEPX encoder selects the last value of each property.
+        if matches!(i, 17..=19 | 23..) && repeated(&mut self.first[i], name, value)? {
+            return Ok(());
         }
-        self.seen |= 1 << i;
         let key = name;
         if matches!(i, 33 | 34)
             && (value.is_null()
@@ -186,7 +189,7 @@ impl<'a> Layout<'a> {
                 "use an explicit DOC section value instead of clearing this setting",
             ));
         }
-        let get = || {
+        let token = if matches!(spec.ty, crate::value::ValueType::Token(_)) {
             token(value, spec.ty, key).map_err(|error| {
                 let input = value.as_text().unwrap_or_default().trim();
                 let known = match i {
@@ -201,9 +204,11 @@ impl<'a> Layout<'a> {
                 } else {
                     error
                 }
-            })
+            })?
+        } else {
+            ""
         };
-        let number = || {
+        let number = if matches!(i, 18 | 19 | 31 | 32 | 40 | 41) {
             let n = int(value, key)?;
             let limit = match i {
                 18 => 100,
@@ -212,27 +217,82 @@ impl<'a> Layout<'a> {
                 _ => 65535,
             };
             if (0..=limit).contains(&n) {
-                Ok(n as u16)
+                n as u16
             } else if limit != 65535 && (0..=i64::from(i32::MAX)).contains(&n) {
-                Err(refused(key, "this number exceeds the DOC section field"))
+                return Err(refused(key, "this number exceeds the DOC section field"));
             } else {
-                Err(invalid(
+                return Err(invalid(
                     "expected a nonnegative number within the Word range",
                     key,
-                ))
+                ));
             }
+        } else {
+            0
         };
         let setting = match i {
-            17 => V::LineRestart(match get()? {
+            0 => V::Break(match token {
+                "continuous" => BreakKind::Continuous,
+                "nextColumn" => BreakKind::NewColumn,
+                "evenPage" => BreakKind::EvenPage,
+                "oddPage" => BreakKind::OddPage,
+                _ => BreakKind::NewPage,
+            }),
+            1 => V::PageWidth(page_dimension(value, key)?),
+            2 => V::PageHeight(page_dimension(value, key)?),
+            3 => V::Landscape(token == "landscape"),
+            4 => V::MarginTop(signed_twips(value, key)?),
+            5 => V::MarginBottom(signed_twips(value, key)?),
+            6 => V::MarginLeft(unsigned_twips(value, key)?),
+            7 => V::MarginRight(unsigned_twips(value, key)?),
+            8 => V::HeaderDistance(unsigned_twips(value, key)?),
+            9 => V::FooterDistance(unsigned_twips(value, key)?),
+            10 => V::Gutter(unsigned_twips(value, key)?),
+            11 => V::Columns(
+                u16::try_from(int(value, key)?)
+                    .ok()
+                    .filter(|count| (1..=45).contains(count))
+                    .ok_or_else(|| invalid("a DOC section has 1 through 45 columns", key))?,
+            ),
+            12 => V::ColumnSpace(unsigned_twips(value, key)?),
+            13 => V::ColumnSeparator(boolean(value, key)?),
+            20 => V::RightToLeft(token == "rtl"),
+            21 => V::RightToLeftGutter(boolean(value, key)?),
+            15 => V::PageNumberFormat(number_format(text(value, key)?, key)?),
+            16 => {
+                let clear = value.is_null()
+                    || value.as_text().is_some_and(|v| {
+                        v.eq_ignore_ascii_case("none") || v.eq_ignore_ascii_case("off")
+                    });
+                V::PageNumberStart(if clear {
+                    None
+                } else {
+                    Some(
+                        u32::try_from(int(value, key)?)
+                            .ok()
+                            .filter(|&n| n <= V::MAX_PAGE_START)
+                            .ok_or_else(|| {
+                                invalid("DOC page start must be between 0 and 32766", key)
+                            })?,
+                    )
+                })
+            },
+            14 => V::TitlePage(boolean(value, key)?),
+            22 => V::VerticalAlignment(match token {
+                "center" => VerticalJustification::Center,
+                "both" => VerticalJustification::Justified,
+                "bottom" => VerticalJustification::Bottom,
+                _ => VerticalJustification::Top,
+            }),
+            17 => V::LineRestart(match token {
                 "restartPage" => LineNumberRestart::EachPage,
                 "restartSection" => LineNumberRestart::EachSection,
                 _ => LineNumberRestart::Continuous,
             }),
-            18 => V::LineInterval(number()?),
-            19 => V::LineDistance(number()?),
+            18 => V::LineInterval(number),
+            19 => V::LineDistance(number),
             23..=27 => {
                 let wire = if i == 23 {
-                    if get()? == "box" {
+                    if token == "box" {
                         "single;32;auto"
                     } else {
                         "none"
@@ -263,42 +323,42 @@ impl<'a> Layout<'a> {
                     }
                     self.edges[side] = Some(line);
                 }
-                return Ok(true);
+                return Ok(());
             },
             28 => {
-                self.borders.offset_from = if get()? == "page" {
+                self.borders.offset_from = if token == "page" {
                     Offset::PageEdge
                 } else {
                     Offset::Text
                 };
-                return Ok(true);
+                return Ok(());
             },
             29 => {
-                self.borders.depth = if get()? == "front" {
+                self.borders.depth = if token == "front" {
                     Depth::InFront
                 } else {
                     Depth::Behind
                 };
-                return Ok(true);
+                return Ok(());
             },
             30 => {
-                self.borders.apply_to = match get()? {
+                self.borders.apply_to = match token {
                     "firstPage" => ApplyTo::FirstPage,
                     "notFirstPage" => ApplyTo::AllButFirstPage,
                     _ => ApplyTo::AllPages,
                 };
-                return Ok(true);
+                return Ok(());
             },
-            31 => V::FirstTray(number()?),
-            32 => V::OtherTray(number()?),
-            33 => V::TextFlow(match get()? {
+            31 => V::FirstTray(number),
+            32 => V::OtherTray(number),
+            33 => V::TextFlow(match token {
                 "tbRl" => TextFlow::TopToBottomAsian,
                 "btLr" => TextFlow::BottomToTop,
                 _ => TextFlow::HorizontalNonAsian,
             }),
             34 => V::FormProtection(boolean(value, key)?),
             36 | 39 => {
-                let mode = match get()? {
+                let mode = match token {
                     "eachSect" => Restart::EachSection,
                     "eachPage" => Restart::EachPage,
                     _ => Restart::Continuous,
@@ -309,24 +369,27 @@ impl<'a> Layout<'a> {
                     V::EndnoteRestart(mode)
                 }
             },
-            35 => V::FootnoteFormat(number_format(get()?, key)?),
-            38 => V::EndnoteFormat(number_format(get()?, key)?),
-            37 => V::FootnotePosition(if get()? == "beneath" {
+            35 => V::FootnoteFormat(number_format(token, key)?),
+            38 => V::EndnoteFormat(number_format(token, key)?),
+            37 => V::FootnotePosition(if token == "beneath" {
                 FootnotePosition::BeneathText
             } else {
                 FootnotePosition::BottomOfPage
             }),
-            40 => V::FootnoteStart(number()?),
-            41 => V::EndnoteStart(number()?),
-            42 => V::EndnotesAtDocumentEnd(get()? == "docEnd"),
-            _ => return Ok(false),
+            40 => V::FootnoteStart(number),
+            41 => V::EndnoteStart(number),
+            42 => V::EndnotesAtDocumentEnd(token == "docEnd"),
+            _ => return Err(refused(name, "the DOC section property is not writable")),
         };
         out.push(setting);
-        Ok(true)
+        Ok(())
     }
 
+    #[inline(never)]
     pub(super) fn finish(self, values: &mut Vec<V>, props: &Props<'_>) -> Result<()> {
-        if values.contains(&V::LineInterval(0)) && self.seen & ((1 << 17) | (1 << 19)) != 0 {
+        if values.iter().any(|v| matches!(v, V::LineInterval(0)))
+            && (self.first[17].is_some() || self.first[19].is_some())
+        {
             return Err(refused(
                 spelling(props, "lineNumberCountBy"),
                 "zero disables the requested line numbering",
@@ -334,7 +397,7 @@ impl<'a> Layout<'a> {
         }
         let b = self.borders;
         if self.all.is_some_and(|line| line.style == BorderStyle::None)
-            && self.seen & (0x7f << 24) != 0
+            && self.first[24..=30].iter().any(Option::is_some)
         {
             return Err(refused(
                 spelling(props, "pgBorders"),
@@ -342,37 +405,65 @@ impl<'a> Layout<'a> {
             ));
         }
         for (side, old) in [b.top, b.left, b.bottom, b.right].into_iter().enumerate() {
-            // As in DOCX, explicit sides take precedence over the box,
-            // independently of the order in which they were supplied.
-            let Some(mut line) = self.edges[side].or(self.all) else {
-                continue;
-            };
-            let actual = self.lines.and_then(|l| l[side]);
-            if line.style == BorderStyle::None && actual.is_none() && old.is_none() {
-                continue;
-            }
-            if let Some(edge) = actual
-                && line.style != BorderStyle::None
-            {
-                line.shadow = edge.shadow;
-                line.frame = edge.frame;
-            }
-            values.push(V::PageBorder(side as u8, line));
+            self.finish_edge(values, side, old.is_some());
         }
-        if b != self.source.page_borders {
+        if (b.apply_to, b.depth, b.offset_from) != self.source {
             values.push(V::BorderPlacement(b.apply_to, b.depth, b.offset_from));
         }
         Ok(())
     }
+    // All four sides have the same precedence and flag preservation rules.
+    #[inline(never)]
+    fn finish_edge(&self, values: &mut Vec<V>, side: usize, had_border: bool) {
+        // As in DOCX, explicit sides take precedence over the box,
+        // independently of the order in which they were supplied.
+        let Some(mut line) = self.edges[side].or(self.all) else {
+            return;
+        };
+        let actual = self.lines.and_then(|l| l[side]);
+        if line.style == BorderStyle::None && actual.is_none() && !had_border {
+            return;
+        }
+        if let Some(edge) = actual
+            && line.style != BorderStyle::None
+        {
+            line.shadow = edge.shadow;
+            line.frame = edge.frame;
+        }
+        values.push(V::PageBorder(side as u8, line));
+    }
+}
+
+/// Remember the first wire value by property index. A matching repeat
+/// contributes no second assignment, even when the key changes case.
+pub(in crate::format::doc) fn repeated<'a>(
+    first: &mut Option<&'a PropValue<'a>>,
+    key: &str,
+    value: &'a PropValue<'a>,
+) -> Result<bool> {
+    match first {
+        Some(previous) if *previous != value => Err(refused(
+            key,
+            "the values for this repeated DOC property differ",
+        )),
+        Some(_) => Ok(true),
+        None => {
+            *first = Some(value);
+            Ok(false)
+        },
+    }
 }
 
 #[cold]
+#[inline(never)]
 pub(in crate::format::doc) fn refused(key: &str, message: &'static str) -> Error {
     Error::new(Code::UnsupportedProperty, message)
         .with_property_wire(key)
         .with_format(FileFormat::Doc)
 }
 
+#[cold]
+#[inline(never)]
 pub(in crate::format::doc) fn spelling<'p>(
     props: &'p Props<'_>,
     canonical: &'static str,
@@ -386,7 +477,13 @@ pub(in crate::format::doc) fn spelling<'p>(
 #[cold]
 pub(in crate::format::doc) fn state_error(error: Error, key: &str) -> Error {
     match error.code() {
-        Code::DocumentProtected => refused(key, "the DOC is protected against this change"),
+        Code::DocumentProtected => {
+            let refusal = refused(key, "the DOC is protected against this change");
+            match error.suggestion() {
+                Some(hint) => refusal.with_suggestion(hint.to_owned()),
+                None => refusal,
+            }
+        },
         Code::UnsupportedCapability | Code::UnsupportedProperty => {
             refused(key, "the current DOC cannot store this property")
         },
@@ -435,6 +532,7 @@ pub(in crate::format::doc) fn layout_error(
 
 /// A new DOC has one section. Collect representable properties even when
 /// an unrelated border or note setting needs a warning.
+#[inline(never)]
 pub(crate) fn replay_section(doc: &super::Doc) -> (Props<'static>, bool) {
     use crate::Key;
     let reader = doc.parsed();
@@ -448,7 +546,7 @@ pub(crate) fn replay_section(doc: &super::Doc) -> (Props<'static>, bool) {
     // The flat replay restores only the settings below. Check other
     // layout fields on the already parsed section without building props.
     let mut skipped = s.page != Default::default()
-        || s.break_kind != litchi_doc::section::BreakKind::NewPage
+        || s.break_kind != BreakKind::NewPage
         || s.page_numbering != Default::default()
         || s.columns.equal() != Some((1, 720, false))
         || s.behavior.different_first_page
@@ -472,7 +570,16 @@ pub(crate) fn replay_section(doc: &super::Doc) -> (Props<'static>, bool) {
                 skipped |= edge.shadow || edge.frame;
                 read(s, doc, lines, i)
             },
-            28..=30 if *b != Borders::default() => read(s, doc, lines, i),
+            28..=30
+                if b.apply_to != ApplyTo::AllPages
+                    || b.depth != Depth::InFront
+                    || b.offset_from != Offset::Text
+                    || [b.top, b.left, b.bottom, b.right]
+                        .iter()
+                        .any(Option::is_some) =>
+            {
+                read(s, doc, lines, i)
+            },
             31..=32 if s.paper != Default::default() => read(s, doc, lines, i),
             33 if s.text_flow != TextFlow::default() => {
                 let flow = read(s, doc, lines, i);
@@ -497,8 +604,10 @@ pub(crate) fn replay_section(doc: &super::Doc) -> (Props<'static>, bool) {
                         continue;
                     },
                     (40 | 41, Some(_))
-                        if read(s, doc, lines, if i == 40 { 36 } else { 39 })
-                            != Some(Value::Token("continuous")) =>
+                        if !matches!(
+                            read(s, doc, lines, if i == 40 { 36 } else { 39 }),
+                            Some(Value::Token("continuous"))
+                        ) =>
                     {
                         skipped = true;
                         continue;
@@ -509,12 +618,8 @@ pub(crate) fn replay_section(doc: &super::Doc) -> (Props<'static>, bool) {
             _ => continue,
         };
         if let Some(v) = v {
-            let key = Key::wire(spec.name);
-            match v {
-                Value::Int(n) => props.push(key, n),
-                Value::Bool(flag) => props.push(key, flag),
-                _ => props.push(key, v.to_string()),
-            }
+            let prop = super::super::metadata::replay_value(v);
+            props.push(Key::wire(spec.name), prop);
         }
     }
     (props, skipped)

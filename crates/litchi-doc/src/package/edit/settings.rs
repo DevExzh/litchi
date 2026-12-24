@@ -28,3 +28,47 @@ impl Edit<'_> {
             .map_err(Into::into)
     }
 }
+
+/// Consecutive changes to existing sections and document layout.
+/// Each assignment sees the preceding ones. The group publishes a single
+/// replacement section table when finished.
+pub struct SectionLayouts {
+    edit: Edit<'static>,
+    pending: super::body_text::SectionChanges,
+}
+
+impl SectionLayouts {
+    /// Start a layout group on a primary edit.
+    pub fn new(edit: Edit<'static>) -> Self {
+        Self {
+            edit,
+            pending: Default::default(),
+        }
+    }
+
+    /// Stage document settings and optionally one section. Returns whether
+    /// this assignment changed the staged layout.
+    ///
+    /// # Errors
+    ///
+    /// Refuses invalid values and edits to tracked or unavailable sections.
+    pub fn set(
+        &mut self,
+        settings: DocumentSettings,
+        section: Option<(super::Position, &[super::body_text::SectionValue])>,
+    ) -> Result<bool> {
+        self.pending
+            .set(self.edit.inner_mut()?, settings, section)
+            .map_err(Into::into)
+    }
+
+    /// Publish the staged layout for the owning transaction's commit.
+    ///
+    /// # Errors
+    ///
+    /// Returns a native error if the new tables cannot be stored safely.
+    pub fn finish(mut self) -> Result<Edit<'static>> {
+        self.pending.apply(self.edit.inner_mut()?)?;
+        Ok(self.edit)
+    }
+}

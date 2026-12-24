@@ -43,37 +43,7 @@ pub(super) fn classify(data: &[u8]) -> Option<(&'static str, &'static str)> {
 
 /// Read a picture source: a base64 `data:` URI or a local file path.
 pub(super) fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
-    if let Some(rest) = src.strip_prefix("data:") {
-        let (header, payload) = rest.split_once(',').ok_or_else(|| {
-            error(
-                Code::InvalidValue,
-                "a data URI needs a comma before its payload",
-            )
-            .with_property_wire("src")
-        })?;
-        if !header.ends_with(";base64") {
-            return Err(error(
-                Code::UnsupportedCapability,
-                "only base64 data URIs are accepted",
-            )
-            .with_property_wire("src"));
-        }
-        // Base64 expands by 4/3; refuse before decoding.
-        let payload = payload.trim();
-        let padding = payload.len() - payload.trim_end_matches('=').len();
-        let decoded = (payload.len() / 4 * 3).saturating_sub(padding.min(2));
-        bound(LimitKind::StagedBytes, decoded, maximum)?;
-        use base64::Engine as _;
-        return base64::engine::general_purpose::STANDARD
-            .decode(payload)
-            .map_err(|_| {
-                error(Code::InvalidValue, "the data URI payload is not base64")
-                    .with_property_wire("src")
-            });
-    }
-    crate::format::picture_bytes(src, maximum, |size| {
-        bound(LimitKind::StagedBytes, size, maximum)
-    })
+    Ok(crate::format::picture_source::read(src, maximum, litchi_core::FileFormat::Pptx)?.0)
 }
 
 impl Pptx {

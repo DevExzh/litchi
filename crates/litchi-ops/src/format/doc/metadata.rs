@@ -4,10 +4,13 @@ use litchi_core::{FileFormat, Metadata};
 use std::mem::size_of;
 
 use super::{Doc, StepPatch, WriteCommit};
+use litchi_ole_common::property_set::SummaryProperties;
+mod group;
 use crate::Props;
 use crate::error::{Code, Error, Result};
 use crate::format::ole_metadata;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
+pub(crate) use group::Settings;
 
 /// Author creation-time metadata on the leaf builder.
 pub(super) fn author(builder: &mut litchi_doc::Builder, metadata: &Metadata) -> Result<()> {
@@ -23,27 +26,15 @@ pub(super) fn author(builder: &mut litchi_doc::Builder, metadata: &Metadata) -> 
 
 pub(super) enum Change<'a> {
     Properties(&'a Props<'a>),
+    Staged(Box<SummaryProperties>),
     RemovePrint,
 }
 
 impl Doc {
-    pub(super) fn edit_metadata(
+    fn metadata_edit(
         &self,
-        change: Change<'_>,
         limits: &SemanticLimits,
-    ) -> Result<WriteCommit> {
-        let operations = match change {
-            Change::Properties(props) => props.len(),
-            Change::RemovePrint => 1,
-        };
-        if operations > limits.max_operations() {
-            return Err(TransactionError::Limit {
-                kind: LimitKind::Operations,
-                observed: operations,
-                maximum: limits.max_operations(),
-            }
-            .into());
-        }
+    ) -> Result<litchi_doc::package::metadata::Edit> {
         self.preflight_snapshot_bytes(
             limits.max_snapshot_bytes(),
             size_of::<litchi_doc::package::metadata::Edit>(),
@@ -56,11 +47,40 @@ impl Doc {
             .with_format(FileFormat::Doc)
             .with_suggestion("reopen the document without `OpenOptions::retain_source(false)`"));
         };
-        let mut edit = package.edit_metadata()?;
+        // Metadata can be the first edit in a dump. Preserve the same
+        // replacement limits as a primary edit on this package.
+        Ok(package.edit_metadata_with_options(super::edit_options(
+            super::body_transaction_limits_with_source(
+                *limits,
+                package.source_len() as usize,
+                limits.max_snapshot_bytes(),
+            ),
+        ))?)
+    }
+
+    pub(super) fn edit_metadata(
+        &self,
+        change: Change<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<WriteCommit> {
+        let operations = match change {
+            Change::Properties(props) => props.len(),
+            Change::RemovePrint | Change::Staged(_) => 1,
+        };
+        if operations > limits.max_operations() {
+            return Err(TransactionError::Limit {
+                kind: LimitKind::Operations,
+                observed: operations,
+                maximum: limits.max_operations(),
+            }
+            .into());
+        }
+        let mut edit = self.metadata_edit(limits)?;
         match change {
             Change::Properties(props) => {
                 ole_metadata::apply(edit.properties_mut()?, props, FileFormat::Doc)?;
             },
+            Change::Staged(properties) => *edit.properties_mut()? = *properties,
             Change::RemovePrint => edit.remove_print_metadata()?,
         }
         let commit = edit.commit()?;
@@ -114,13 +134,14 @@ impl Doc {
     }
 }
 
-use super::marks_write::section::{layout_error, refused, state_error};
+use super::marks_write::section::{layout_error, refused, repeated, state_error};
 use super::spec::DOCUMENT_PROPS;
 use crate::node::Value;
 use std::borrow::Cow;
 
 /// Borrow the values cached at open. An unreadable optional property
 /// stream must not prevent inspecting the document body.
+#[inline(never)]
 pub(super) fn value(doc: &Doc, index: usize) -> Option<Value<'_>> {
     if index >= 22 {
         let grid = &doc.parsed().sections().last()?.page_grid;
@@ -175,6 +196,66 @@ pub(super) fn value(doc: &Doc, index: usize) -> Option<Value<'_>> {
     Some(Value::Text(Cow::Borrowed(field.as_deref()?)))
 }
 
+/// Preserve the wire type, including the metadata keyword list.
+#[inline(never)]
+pub(super) fn replay_value(value: Value<'_>) -> crate::PropValue<'static> {
+    use crate::PropValue as P;
+    match value {
+        Value::Int(n) => P::Int(n),
+        Value::Bool(b) => P::Bool(b),
+        Value::Text(text) => P::from(text.into_owned()),
+        Value::Token(token) => P::from(token),
+        Value::List(strings) => P::from(strings.into_owned()),
+        _ => P::from(value.to_string()),
+    }
+}
+
+/// Read cached document settings by the same indices as the node view.
+/// A new document supplies the producer and the default layout.
+pub(crate) fn replay_document(doc: &Doc) -> (Props<'static>, bool) {
+    use crate::Key;
+    let mut target = SummaryProperties::new();
+    let mut props = Props::new();
+    let mut skipped = false;
+    for (i, spec) in DOCUMENT_PROPS.iter().enumerate() {
+        if !spec.access.set {
+            continue;
+        }
+        if i == 21 {
+            match doc
+                .parsed()
+                .layout_value(litchi_doc::section::LayoutField::TabStop)
+            {
+                Some(1..=32767) => {},
+                None | Some(0) => continue,
+                _ => {
+                    skipped = true;
+                    continue;
+                },
+            }
+        }
+        let Some(v) = value(doc, i) else { continue };
+        match (i, &v) {
+            (10, Value::Text(app)) if app == litchi_core::producer::NAME => continue,
+            (18..=20, Value::Bool(false))
+            | (22, Value::Token("default"))
+            | (23..=24, Value::Int(0)) => continue,
+            _ => {},
+        }
+        let wire = replay_value(v);
+        if i < 18 {
+            let name = if i == 10 { "application" } else { spec.name };
+            let assignment = Props::new().with(Key::wire(name), wire.reborrow());
+            if ole_metadata::apply(&mut target, &assignment, FileFormat::Doc).is_err() {
+                skipped = true;
+                continue;
+            }
+        }
+        props.push(Key::wire(spec.name), wire);
+    }
+    (props, skipped)
+}
+
 impl Doc {
     pub(super) fn set_document(
         &self,
@@ -193,114 +274,14 @@ impl Doc {
         {
             return Ok(None);
         }
-        use super::marks_write::{boolean, int, token, unsigned_twips};
-        use litchi_doc::{body_text::SectionValue as V, section::PageGridMode as Grid};
-        let mut settings = litchi_doc::package::edit::DocumentSettings::default();
-        let mut grid = Vec::new();
-        let mut seen = 0u32;
-        let mut mapped = Props::new();
-        let mut layout_key = None;
-        let mut grid_key = None;
-        for (key, v) in props.iter() {
-            let name = key.as_str();
-            let Some((index, spec)) = DOCUMENT_PROPS
-                .iter()
-                .enumerate()
-                .find(|(_, p)| p.access.set && p.name.eq_ignore_ascii_case(name))
-            else {
-                return Err(Error::new(
-                    Code::UnsupportedProperty,
-                    "unknown or read-only DOC document property",
-                )
-                .with_property_wire(name.to_owned())
-                .with_format(FileFormat::Doc));
-            };
-            if seen & (1 << index) != 0 {
-                return Err(Error::new(
-                    Code::UnsupportedProperty,
-                    "duplicate DOC document property",
-                )
-                .with_property_wire(name.to_owned())
-                .with_format(FileFormat::Doc));
-            }
-            seen |= 1 << index;
-            if index >= 18 {
-                layout_key.get_or_insert(name);
-            }
-            if index >= 22 {
-                grid_key.get_or_insert(name);
-            }
-            let key = name;
-            let bad = || {
-                Error::new(Code::InvalidValue, "invalid DOC setting")
-                    .with_property_wire(key)
-                    .with_format(FileFormat::Doc)
-            };
-            match index {
-                18 => settings.mirror_margins = Some(boolean(v, key)?),
-                19 => settings.auto_hyphenation = Some(boolean(v, key)?),
-                20 => settings.facing_pages = Some(boolean(v, key)?),
-                21 => {
-                    let interval = match v.to_string().parse::<u16>() {
-                        Ok(n) => n,
-                        Err(_) => unsigned_twips(v, key)?,
-                    };
-                    if interval > 32767 {
-                        return Err(bad());
-                    }
-                    settings.default_tab_stop = Some(interval);
-                },
-                22 => grid.push(V::GridMode(match token(v, spec.ty, key)? {
-                    "lines" => Grid::LinesOnly,
-                    "linesAndChars" => Grid::CharactersAndLines,
-                    "snapToChars" => Grid::EnforceCharacterGrid,
-                    _ => Grid::Disabled,
-                })),
-                23 => {
-                    let pitch = int(v, key)?;
-                    if !(1..=31680).contains(&pitch) {
-                        return Err(bad());
-                    }
-                    grid.push(V::GridLinePitch(pitch as u16));
-                },
-                24 => {
-                    let space = int(v, key)?;
-                    if !(-670925..=6488064).contains(&space) {
-                        return Err(bad());
-                    }
-                    grid.push(V::GridCharSpace(space as i32));
-                },
-                _ => mapped.push(
-                    crate::Key::wire(if index == 10 {
-                        "application"
-                    } else {
-                        spec.name
-                    }),
-                    v.reborrow(),
-                ),
-            }
-        }
-        let Some(key) = layout_key else {
-            return self.root_metadata(props, &mapped, limits).map(Some);
+        let root = Root::parse(props)?;
+        let Some(key) = root.layout_key else {
+            return self.root_metadata(props, &root.mapped, limits).map(Some);
         };
-        let mut edit = self.native_edit(limits).map_err(|e| state_error(e, key))?;
-        if settings != Default::default() {
-            edit.set_document_settings(settings)
-                .map_err(|e| layout_error(e, props, key))?;
-        }
-        if let Some(name) = grid_key {
-            let position = self
-                .parsed()
-                .sections()
-                .len()
-                .checked_sub(1)
-                .ok_or_else(|| refused(name, "the DOC has no final section"))?;
-            edit.set_section_values(litchi_core::Position::new(position), &grid)
-                .map_err(|e| layout_error(e, props, name))?;
-        }
-        let layout = self
-            .publish(edit, props.len(), limits)
-            .map_err(|e| state_error(e, key))?;
+        let mut group = Settings::new(self, *limits);
+        group.stage_document(&root, props)?;
+        let layout = group.commit().map_err(|e| state_error(e, key))?;
+        let mapped = root.mapped;
         if mapped.is_empty() {
             return Ok(Some(layout));
         }
@@ -311,25 +292,14 @@ impl Doc {
         let remaining = limits
             .max_snapshot_bytes()
             .saturating_sub(layout.snapshot_bytes);
-        let mut result =
+        let result =
             layout
                 .after
                 .root_metadata(props, &mapped, &limits.with_snapshot_budget(remaining))?;
-        if let (StepPatch::Primary(first), StepPatch::Metadata(last)) =
-            (&layout.patch, result.patch)
-        {
-            let patch = last.after_document_edit(first)?;
-            result.snapshot_bytes =
-                ole_metadata::snapshot_bytes(patch.before_bytes(), patch.after_bytes());
-            result.patch = StepPatch::Metadata(patch);
-            result.before = layout.before;
-            result.operations = props.len();
-            Ok(Some(result))
-        } else {
-            Ok(Some(layout))
-        }
+        combine(layout, result).map(Some)
     }
 
+    #[inline(never)]
     fn root_metadata(
         &self,
         props: &Props<'_>,
@@ -375,5 +345,131 @@ impl Doc {
                 }
                 state_error(e, key.as_str())
             })
+    }
+}
+
+use litchi_doc::{body_text::SectionValue as V, package::edit::DocumentSettings};
+
+struct Root<'a> {
+    settings: DocumentSettings,
+    grid: Vec<V>,
+    mapped: Props<'a>,
+    layout_key: Option<&'a str>,
+    grid_key: Option<&'a str>,
+}
+
+impl<'a> Root<'a> {
+    fn parse(props: &'a Props<'_>) -> Result<Self> {
+        use super::marks_write::{boolean, int, invalid, token, unsigned_twips};
+        use litchi_doc::section::PageGridMode as Grid;
+        let mut settings = DocumentSettings::default();
+        let mut grid = Vec::new();
+        let mut first = [None; DOCUMENT_PROPS.len()];
+        let mut mapped = Props::new();
+        let mut layout_key = None;
+        let mut grid_key = None;
+        for (key, v) in props.iter() {
+            let name = key.as_str();
+            let Some((index, spec)) = DOCUMENT_PROPS
+                .iter()
+                .enumerate()
+                .find(|(_, p)| p.access.set && p.name.eq_ignore_ascii_case(name))
+            else {
+                return Err(refused(name, "unknown or read-only DOC document property"));
+            };
+            if repeated(&mut first[index], name, v)? {
+                continue;
+            }
+            if index >= 18 {
+                layout_key.get_or_insert(name);
+            }
+            if index >= 22 {
+                grid_key.get_or_insert(name);
+            }
+            let key = name;
+            match index {
+                18 => settings.mirror_margins = Some(boolean(v, key)?),
+                19 => settings.auto_hyphenation = Some(boolean(v, key)?),
+                20 => settings.facing_pages = Some(boolean(v, key)?),
+                21 => {
+                    let interval = v
+                        .to_string()
+                        .parse::<u16>()
+                        .ok()
+                        .or_else(|| unsigned_twips(v, key).ok())
+                        .filter(|&n| n <= 32767)
+                        .ok_or_else(|| {
+                            invalid("the DOC tab interval must be 0 through 32767 twips", key)
+                        })?;
+                    settings.default_tab_stop = Some(interval);
+                },
+                22 => grid.push(V::GridMode(match token(v, spec.ty, key)? {
+                    "lines" => Grid::LinesOnly,
+                    "linesAndChars" => Grid::CharactersAndLines,
+                    "snapToChars" => Grid::EnforceCharacterGrid,
+                    _ => Grid::Disabled,
+                })),
+                23 | 24 => {
+                    let (min, max, message) = if index == 23 {
+                        (
+                            1,
+                            31680,
+                            "the DOC grid line pitch must be 1 through 31680 twips",
+                        )
+                    } else {
+                        (
+                            -670925,
+                            6488064,
+                            "the DOC grid character spacing must be -670925 through 6488064",
+                        )
+                    };
+                    // DOCX permits a positive signed integer for the pitch
+                    // and any signed integer for character spacing.
+                    let n = int(v, key)
+                        .ok()
+                        .and_then(|n| i32::try_from(n).ok())
+                        .filter(|&n| index != 23 || n > 0)
+                        .ok_or_else(|| invalid(message, key))?;
+                    if !(min..=max).contains(&n) {
+                        return Err(refused(key, message));
+                    }
+                    grid.push(if index == 23 {
+                        V::GridLinePitch(n as u16)
+                    } else {
+                        V::GridCharSpace(n)
+                    });
+                },
+                _ => mapped.push(
+                    crate::Key::wire(if index == 10 {
+                        "application"
+                    } else {
+                        spec.name
+                    }),
+                    v.reborrow(),
+                ),
+            }
+        }
+
+        Ok(Self {
+            settings,
+            grid,
+            mapped,
+            layout_key,
+            grid_key,
+        })
+    }
+}
+
+fn combine(layout: WriteCommit, mut result: WriteCommit) -> Result<WriteCommit> {
+    if let (StepPatch::Primary(first), StepPatch::Metadata(last)) = (&layout.patch, result.patch) {
+        let patch = last.after_document_edit(first)?;
+        result.snapshot_bytes =
+            ole_metadata::snapshot_bytes(patch.before_bytes(), patch.after_bytes());
+        result.patch = StepPatch::Metadata(patch);
+        result.before = layout.before;
+        result.operations = layout.operations;
+        Ok(result)
+    } else {
+        Ok(layout)
     }
 }

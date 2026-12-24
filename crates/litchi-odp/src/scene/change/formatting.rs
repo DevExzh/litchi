@@ -279,6 +279,9 @@ impl Planner<'_> {
                 .ok_or_else(|| {
                     unsupported("the ODP shape specifies both drawing and presentation styles")
                 })?;
+            if let Some(shape) = object {
+                self.sync_paint(shape, properties, style, &mut derived, &targets)?;
+            }
             let parent = object.and_then(Object::style_name);
             let mut graphic = None;
             let signature = (family, parent, properties.as_slice());
@@ -287,9 +290,7 @@ impl Planner<'_> {
             } else if !properties.is_empty() {
                 if let Some(current) =
                     object.and_then(|o| self.scene.graphic_properties(self.xml, &styles, o))
-                    && properties
-                        .iter()
-                        .all(|(k, v)| current.get(*k).as_ref() == Some(v))
+                    && properties.iter().all(|(k, v)| current.matches(*k, v))
                 {
                     continue;
                 }
@@ -315,6 +316,9 @@ impl Planner<'_> {
                         return Err(invalid("duplicate graphic attribute"));
                     }
                     changes.push((name, Some(value.clone())));
+                    if *key == GraphicAttribute::Opacity {
+                        changes.push((format!("{prefix}:opacity-name"), None));
+                    }
                 }
                 let base = parent.and_then(|name| styles.get(family, name));
                 if let Some(base) = base
@@ -415,6 +419,61 @@ impl Planner<'_> {
                     "this ODP content has no place for automatic styles",
                 ));
             },
+        }
+        Ok(())
+    }
+
+    // Copy only the paragraph style attached to the shape. Its text:p
+    // children, notes and neighbouring drawings may still need the original.
+    fn sync_paint(
+        &mut self,
+        shape: &Object,
+        properties: &[(GraphicAttribute, String)],
+        style: &str,
+        derived: &mut DerivedStyles<'_>,
+        targets: &HashMap<&str, GraphicEdit<'_>>,
+    ) -> Result<()> {
+        use crate::scene::parts::paint;
+        let Some(base) = shape
+            .text_style_name()
+            .and_then(|name| derived.styles.get("paragraph", name))
+        else {
+            return Ok(());
+        };
+        let Some(source) = self.scene.paint_tag(self.xml, base, &self.style_tags) else {
+            return Ok(());
+        };
+        let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
+        let mut changes = Vec::new();
+        for (key, value) in properties {
+            if *key == GraphicAttribute::Opacity
+                && crate::scene::parts::property_value(source, draw, "opacity-name").is_some()
+            {
+                changes.push((format!("{draw}:opacity-name"), None));
+            }
+            if paint::area(*key)
+                && let Some((prefix, local)) = self.scene.prefixes.graphic_name(*key)
+                && let Some(old) = crate::scene::parts::property_value(source, prefix, local)
+                && !paint::equal(*key, &old, value)
+            {
+                changes.push((format!("{prefix}:{local}"), Some(value.clone())));
+            }
+        }
+        if !changes.is_empty() {
+            let mut definition =
+                self.derive_style(Some(base), "paragraph", None, "", &[], style)?;
+            let tag = self
+                .scene
+                .paragraph_paint(&definition)
+                .ok_or_else(|| missing("paragraph graphic properties"))?;
+            let updated = StartTag::parse(source)?.write(&changes, source.ends_with("/>"), false);
+            definition.replace_range(tag, &updated);
+            let name = derived.intern(style, "paragraph", definition, targets)?;
+            self.tag(
+                &shape.start_tag,
+                format!("{draw}:text-style-name"),
+                Some(name),
+            );
         }
         Ok(())
     }

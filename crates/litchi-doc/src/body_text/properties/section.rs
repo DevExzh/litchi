@@ -6,13 +6,16 @@ use crate::section::{
     BreakKind, FootnotePosition, LineNumberRestart, NoteNumberRestart, TextFlow,
     VerticalJustification, borders,
 };
+use crate::sprm::{Grpprl, SprmRef};
 use crate::sprm_operations::{
     SPRM_S_C_COLUMNS, SPRM_S_DXA_COL_SPACING, SPRM_S_DXA_COL_WIDTH, SPRM_S_F_BIDI,
     SPRM_S_F_EVENLY_SPACED, SPRM_S_L_BETWEEN,
 };
 use litchi_core::Position;
 
+mod batch;
 mod notes;
+pub(crate) use batch::SectionChanges;
 
 /// One section page-setup value set through `sprmS*` SEPX properties.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +124,24 @@ const SPRM_S_DYA_TOP: u16 = 0x9023;
 const SPRM_S_DYA_BOTTOM: u16 = 0x9024;
 const SPRM_S_DZA_GUTTER: u16 = 0xB025;
 
+// The largest operand we emit is a length-prefixed Brc. Keeping the
+// bytes beside the opcode avoids a separate allocation per setting.
+type Operand = [u8; 9];
+
+#[inline(never)]
+fn push(encoded: &mut Vec<(u16, Operand)>, opcode: u16, bytes: &[u8]) {
+    let mut data = [0; 9];
+    data[..bytes.len()].copy_from_slice(bytes);
+    encoded.push((opcode, data));
+}
+
+fn payload(opcode: u16, data: &Operand) -> &[u8] {
+    // [MS-DOC] 2.2.5 spra. Only the page borders use a variable
+    // operand here and each contains one length byte and eight Brc bytes.
+    let size = [1, 1, 2, 4, 2, 2, 9, 3][usize::from(opcode >> 13)];
+    &data[..size]
+}
+
 impl SectionValue {
     /// Largest interoperable page restart for a Word 97–2003 section.
     /// [MS-DOC] 2.6.4 specifies a 16-bit sprmSPgnStart97 operand and
@@ -129,87 +150,89 @@ impl SectionValue {
     pub const MAX_PAGE_START: u32 = 32_766;
 
     /// Append the SEPX properties required by this assignment.
-    fn encode(self, encoded: &mut Vec<(u16, Vec<u8>)>) -> Result<()> {
-        let word = |value: u16| value.to_le_bytes().to_vec();
-        let property = match self {
+    fn encode(self, encoded: &mut Vec<(u16, Operand)>) -> Result<()> {
+        let (opcode, scalar): (u16, u16) = match self {
             Self::Break(kind) => (
                 SPRM_S_BKC,
-                vec![match kind {
+                match kind {
                     BreakKind::Continuous => 0,
                     BreakKind::NewColumn => 1,
                     BreakKind::NewPage => 2,
                     BreakKind::EvenPage => 3,
                     BreakKind::OddPage => 4,
-                }],
+                },
             ),
-            Self::PageWidth(value) => (SPRM_S_XA_PAGE, word(value)),
-            Self::PageHeight(value) => (SPRM_S_YA_PAGE, word(value)),
-            Self::Landscape(value) => (SPRM_S_B_ORIENTATION, vec![if value { 2 } else { 1 }]),
-            Self::MarginTop(value) => (SPRM_S_DYA_TOP, value.to_le_bytes().to_vec()),
-            Self::MarginBottom(value) => (SPRM_S_DYA_BOTTOM, value.to_le_bytes().to_vec()),
-            Self::MarginLeft(value) => (SPRM_S_DXA_LEFT, word(value)),
-            Self::MarginRight(value) => (SPRM_S_DXA_RIGHT, word(value)),
-            Self::HeaderDistance(value) => (SPRM_S_DYA_HDR_TOP, word(value)),
-            Self::FooterDistance(value) => (SPRM_S_DYA_HDR_BOTTOM, word(value)),
-            Self::Gutter(value) => (SPRM_S_DZA_GUTTER, word(value)),
+            Self::PageWidth(value) => (SPRM_S_XA_PAGE, value),
+            Self::PageHeight(value) => (SPRM_S_YA_PAGE, value),
+            Self::Landscape(value) => (SPRM_S_B_ORIENTATION, if value { 2 } else { 1 }),
+            Self::MarginTop(value) => (SPRM_S_DYA_TOP, value.cast_unsigned()),
+            Self::MarginBottom(value) => (SPRM_S_DYA_BOTTOM, value.cast_unsigned()),
+            Self::MarginLeft(value) => (SPRM_S_DXA_LEFT, value),
+            Self::MarginRight(value) => (SPRM_S_DXA_RIGHT, value),
+            Self::HeaderDistance(value) => (SPRM_S_DYA_HDR_TOP, value),
+            Self::FooterDistance(value) => (SPRM_S_DYA_HDR_BOTTOM, value),
+            Self::Gutter(value) => (SPRM_S_DZA_GUTTER, value),
             Self::Columns(value) => {
                 if !(1..=45).contains(&value) {
                     return Err(Error::Refused(Refusal::InvalidProperty));
                 }
-                (SPRM_S_CCOLUMNS, word(value - 1))
+                (SPRM_S_CCOLUMNS, value - 1)
             },
             Self::ColumnSpace(value) => {
                 if value > 31_680 {
                     return Err(Error::Refused(Refusal::InvalidProperty));
                 }
-                (SPRM_S_DXA_COLUMNS, word(value))
+                (SPRM_S_DXA_COLUMNS, value)
             },
-            Self::ColumnSeparator(value) => (SPRM_S_L_BETWEEN, vec![u8::from(value)]),
-            Self::RightToLeft(value) => (SPRM_S_F_BIDI, vec![u8::from(value)]),
-            Self::RightToLeftGutter(value) => (SPRM_S_F_RTL_GUTTER, vec![u8::from(value)]),
-            Self::PageNumberFormat(format) => (SPRM_S_NFC_PGN, vec![format as u8]),
+            Self::ColumnSeparator(value) => (SPRM_S_L_BETWEEN, u16::from(value)),
+            Self::RightToLeft(value) => (SPRM_S_F_BIDI, u16::from(value)),
+            Self::RightToLeftGutter(value) => (SPRM_S_F_RTL_GUTTER, u16::from(value)),
+            Self::PageNumberFormat(format) => (SPRM_S_NFC_PGN, format as u16),
             Self::PageNumberStart(start) => {
                 match start {
                     // Word 97 readers use the two-byte operand.
                     Some(value @ 0..=Self::MAX_PAGE_START) => {
-                        encoded.push((SPRM_S_PGN_START97, value.to_le_bytes()[..2].to_vec()))
+                        push(encoded, SPRM_S_PGN_START97, &value.to_le_bytes()[..2])
                     },
                     Some(_) => return Err(Error::Refused(Refusal::InvalidProperty)),
                     None => {},
                 }
-                (SPRM_S_F_PGN_RESTART, vec![u8::from(start.is_some())])
+                (SPRM_S_F_PGN_RESTART, u16::from(start.is_some()))
             },
             // [MS-DOC] 2.6.4. sprmSFProtected stores the exemption, so its
             // polarity is the inverse of the formProt setting.
-            Self::FormProtection(on) => (0x3006, vec![u8::from(!on)]),
-            Self::FirstTray(n) => (0x5007, word(n)),
-            Self::OtherTray(n) => (0x5008, word(n)),
-            Self::LineRestart(mode) => (0x3013, vec![mode as u8]),
-            Self::LineInterval(n) if n <= 100 => (0x5015, word(n)),
-            Self::LineDistance(n) if n <= 31680 => (0x9016, word(n)),
-            Self::TextFlow(flow) => (0x5033, word(flow as u16)),
-            Self::FootnoteFormat(fmt) => (0x5040, word(fmt as u16)),
-            Self::EndnoteFormat(fmt) => (0x5042, word(fmt as u16)),
-            Self::FootnoteRestart(mode) => (0x303c, vec![mode as u8]),
+            Self::FormProtection(on) => (0x3006, u16::from(!on)),
+            Self::FirstTray(n) => (0x5007, n),
+            Self::OtherTray(n) => (0x5008, n),
+            Self::LineRestart(mode) => (0x3013, mode as u16),
+            Self::LineInterval(n) if n <= 100 => (0x5015, n),
+            Self::LineDistance(n) if n <= 31680 => (0x9016, n),
+            Self::TextFlow(flow) => (0x5033, flow as u16),
+            Self::FootnoteFormat(fmt) => (0x5040, fmt as u16),
+            Self::EndnoteFormat(fmt) => (0x5042, fmt as u16),
+            Self::FootnoteRestart(mode) => (0x303c, mode as u16),
             Self::EndnoteRestart(mode) if mode != NoteNumberRestart::EachPage => {
-                (0x303e, vec![mode as u8])
+                (0x303e, mode as u16)
             },
-            Self::FootnotePosition(pos) => (0x303b, vec![1 + pos as u8]),
-            Self::GridMode(mode) => (0x5032, word(mode as u16)),
-            Self::GridLinePitch(n @ 1..=31680) => (0x9031, word(n)),
-            Self::GridCharSpace(n @ -670925..=6488064) => (0x7030, n.to_le_bytes().to_vec()),
+            Self::FootnotePosition(pos) => (0x303b, 1 + pos as u16),
+            Self::GridMode(mode) => (0x5032, mode as u16),
+            Self::GridLinePitch(n @ 1..=31680) => (0x9031, n),
+            Self::GridCharSpace(n @ -670925..=6488064) => {
+                push(encoded, 0x7030, &n.to_le_bytes());
+                return Ok(());
+            },
             Self::GridLinePitch(_) | Self::GridCharSpace(_) => {
                 return Err(Error::Refused(Refusal::InvalidProperty));
             },
-            Self::FootnoteStart(start @ 0..=16383) => (0x503f, word(start)),
-            Self::EndnoteStart(start @ 0..=16383) => (0x5041, word(start)),
+            Self::FootnoteStart(start @ 0..=16383) => (0x503f, start),
+            Self::EndnoteStart(start @ 0..=16383) => (0x5041, start),
             // The DOP chooses the scope. Cancel any local suppression when
             // the caller explicitly asks to place notes at this section end.
             Self::EndnotesAtDocumentEnd(true) => return Ok(()),
-            Self::EndnotesAtDocumentEnd(false) => (0x3012, vec![1]),
+            Self::EndnotesAtDocumentEnd(false) => (0x3012, 1),
             Self::BorderPlacement(apply, depth, offset) => (
                 0x522f,
-                word(apply as u16 | (depth as u16) << 3 | (offset as u16) << 5),
+                apply as u16 | (depth as u16) << 3 | (offset as u16) << 5,
             ),
             Self::PageBorder(side @ 0..=3, line) => {
                 let side = u16::from(side);
@@ -237,8 +260,9 @@ impl SectionValue {
                 if let Some(style) = style {
                     pair[14] = style;
                 }
-                encoded.push((0x702b + side, pair[2..6].to_vec()));
-                (0xd234 + side, pair[8..].to_vec())
+                push(encoded, 0x702b + side, &pair[2..6]);
+                push(encoded, 0xd234 + side, &pair[8..]);
+                return Ok(());
             },
             Self::FootnoteStart(_)
             | Self::EndnoteStart(_)
@@ -246,20 +270,44 @@ impl SectionValue {
             | Self::LineDistance(_)
             | Self::PageBorder(..)
             | Self::EndnoteRestart(_) => return Err(Error::Refused(Refusal::InvalidProperty)),
-            Self::TitlePage(value) => (SPRM_S_F_TITLE_PAGE, vec![u8::from(value)]),
+            Self::TitlePage(value) => (SPRM_S_F_TITLE_PAGE, u16::from(value)),
             Self::VerticalAlignment(value) => (
                 SPRM_S_VJC,
-                vec![match value {
+                match value {
                     VerticalJustification::Top => 0,
                     VerticalJustification::Center => 1,
                     VerticalJustification::Justified => 2,
                     VerticalJustification::Bottom => 3,
-                }],
+                },
             ),
         };
-        encoded.push(property);
+        push(encoded, opcode, &scalar.to_le_bytes());
         Ok(())
     }
+}
+
+fn document_values(
+    dop: &[u8],
+    values: crate::package::edit::DocumentSettings,
+) -> Result<Option<Vec<u8>>> {
+    use crate::section::LayoutField as F;
+    let mut updated = dop.to_vec();
+    if values.default_tab_stop.is_some_and(|n| n > i16::MAX as u16) {
+        return Err(Error::Refused(Refusal::InvalidProperty));
+    }
+    for (field, value) in [
+        (F::FacingPages, values.facing_pages.map(u16::from)),
+        (F::AutoHyphenation, values.auto_hyphenation.map(u16::from)),
+        (F::MirrorMargins, values.mirror_margins.map(u16::from)),
+        (F::TabStop, values.default_tab_stop),
+    ] {
+        if let Some(value) = value
+            && !field.write(&mut updated, value)
+        {
+            return Err(Error::Refused(Refusal::MissingLayoutField(field)));
+        }
+    }
+    Ok((updated != dop).then_some(updated))
 }
 
 impl Edit {
@@ -267,25 +315,8 @@ impl Edit {
         &mut self,
         values: crate::package::edit::DocumentSettings,
     ) -> Result<()> {
-        use crate::section::LayoutField as F;
         let dop = self.editor.dop_bytes().map_err(Error::Invalid)?;
-        let mut updated = dop.to_vec();
-        if values.default_tab_stop.is_some_and(|n| n > i16::MAX as u16) {
-            return Err(Error::Refused(Refusal::InvalidProperty));
-        }
-        for (field, value) in [
-            (F::FacingPages, values.facing_pages.map(u16::from)),
-            (F::AutoHyphenation, values.auto_hyphenation.map(u16::from)),
-            (F::MirrorMargins, values.mirror_margins.map(u16::from)),
-            (F::TabStop, values.default_tab_stop),
-        ] {
-            if let Some(value) = value
-                && !field.write(&mut updated, value)
-            {
-                return Err(Error::Refused(Refusal::MissingLayoutField(field)));
-            }
-        }
-        if updated != dop {
+        if let Some(updated) = document_values(dop, values)? {
             self.ensure_operation_capacity()?;
             self.editor
                 .set_section_layout(None, Some(&updated))
@@ -318,7 +349,7 @@ impl Edit {
             Origin::Existing
         };
         let after = encode_layout(before, values, origin)?;
-        let dop = notes::update(&self.editor, sections.len(), before, values)?;
+        let dop = notes::update(&self.editor, sections.len(), before, values, None)?;
         if after.is_some() || dop.is_some() {
             self.ensure_operation_capacity()?;
             self.editor
@@ -351,7 +382,7 @@ impl Edit {
             .get(section.get())
             .ok_or(Error::Refused(Refusal::SectionNotFound))?;
         let after = encode_layout(before, values, Origin::Authored)?;
-        let dop = notes::update(&self.editor, sections.len(), before, values)?;
+        let dop = notes::update(&self.editor, sections.len(), before, values, None)?;
         if after.is_none() && dop.is_none() {
             return Ok(false);
         }
@@ -398,13 +429,19 @@ fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Opti
     encode_layout(before, values, Origin::Existing)
 }
 
+// All comparisons use the effective (last) occurrence. Keep the
+// variable-length record decoder shared across the different operands.
+#[inline(never)]
+fn last(stored: Grpprl<'_>, opcode: u16) -> Option<SprmRef<'_>> {
+    stored.iter().filter(|s| s.opcode == opcode).last()
+}
+
 fn encode_layout(
     before: &[u8],
     values: &[SectionValue],
     origin: Origin,
 ) -> Result<Option<Vec<u8>>> {
-    let stored =
-        crate::sprm::Grpprl::parse(before).map_err(|_framing| invalid("malformed SEPX"))?;
+    let stored = Grpprl::parse(before).map_err(|_framing| invalid("malformed SEPX"))?;
     // Section revision history, including the individual column geometry,
     // has to be accepted or rejected before editing its current settings.
     if stored.iter().any(|s| {
@@ -432,7 +469,7 @@ fn encode_layout(
             if start.is_some_and(|n| n > SectionValue::MAX_PAGE_START) {
                 return Err(Error::Refused(Refusal::InvalidProperty));
             }
-            if section_page_starts(before)? == (start, start) {
+            if section_page_starts(stored) == (start, start) {
                 continue;
             }
             replace_start = true;
@@ -446,9 +483,8 @@ fn encode_layout(
             let [legacy, current] = &mut encoded[start..] else {
                 return Err(Error::Refused(Refusal::InvalidProperty));
             };
-            let last = |op| stored.iter().filter(|s| s.opcode == op).last();
-            let old = last(legacy.0);
-            let new = last(current.0);
+            let old = last(stored, legacy.0);
+            let new = last(stored, current.0);
             // Brc has a length byte on disk, stripped by Grpprl.
             let matching = new
                 .as_ref()
@@ -460,7 +496,7 @@ fn encode_layout(
                 legacy.1[2] = r.operand_bytes()[2];
             }
             if (old.is_some() || new.is_some() || line.style == BorderStyle::None)
-                && old.is_none_or(|r| r.operand_bytes() == legacy.1)
+                && old.is_none_or(|r| r.operand_bytes() == &legacy.1[..4])
                 && (new.is_none() || matching)
             {
                 encoded.truncate(start);
@@ -474,38 +510,39 @@ fn encode_layout(
             SectionValue::LineDistance(_) | SectionValue::LineRestart(_)
         )
     }) {
-        if values.contains(&SectionValue::LineInterval(0)) {
+        if values
+            .iter()
+            .any(|v| matches!(v, SectionValue::LineInterval(0)))
+        {
             return Err(Error::Refused(Refusal::InvalidProperty));
         }
         if !encoded.iter().any(|(op, _)| *op == 0x5015)
-            && stored
-                .iter()
-                .filter(|s| s.opcode == 0x5015)
-                .last()
+            && last(stored, 0x5015)
                 .and_then(|s| s.operand_word())
                 .unwrap_or_default()
                 == 0
         {
-            encoded.push((0x5015, 1u16.to_le_bytes().to_vec()));
+            push(&mut encoded, 0x5015, &1u16.to_le_bytes());
         }
     }
     if encoded.iter().any(|(op, b)| *op == 0x5032 && b[0] != 0)
         && !encoded.iter().any(|(op, _)| *op == 0x9031)
-        && !stored.iter().any(|s| s.opcode == 0x9031)
+        && last(stored, 0x9031).is_none()
     {
         // An enabled grid must have a pitch ([MS-DOC] 2.6.4). Use the
         // Word template's 18 pt when no explicit line height exists.
-        encoded.push((0x9031, 360u16.to_le_bytes().to_vec()));
+        push(&mut encoded, 0x9031, &360u16.to_le_bytes());
     }
     // Omitted SEPX fields keep their Word defaults. Do this only after
     // resolving dependent settings such as line numbering.
-    encoded.retain(|(op, operand)| {
+    encoded.retain(|(op, data)| {
+        let operand = payload(*op, data);
         // Only the DOP controls these values through Word 2000. Keep an
         // existing secondary copy in sync without introducing one.
         if matches!(origin, Origin::DocumentNotes)
             && matches!(*op, 0x303b | 0x303c | 0x303e | 0x503f..=0x5042)
         {
-            return stored.iter().any(|sprm| sprm.opcode == *op);
+            return last(stored, *op).is_some();
         }
         let default: u16 = match *op {
             SPRM_S_L_BETWEEN | SPRM_S_F_BIDI | SPRM_S_F_RTL_GUTTER | SPRM_S_NFC_PGN => 0,
@@ -521,23 +558,19 @@ fn encode_layout(
             SPRM_S_DXA_LEFT | SPRM_S_DXA_RIGHT => 1800,
             SPRM_S_DZA_GUTTER | 0x5032 => 0,
             0x7030 => {
-                return operand.iter().any(|&b| b != 0) || stored.iter().any(|s| s.opcode == *op);
+                return operand.iter().any(|&b| b != 0) || last(stored, *op).is_some();
             },
             SPRM_S_DYA_HDR_TOP | SPRM_S_DYA_HDR_BOTTOM | SPRM_S_DXA_COLUMNS => 720,
             _ => return true,
         };
-        operand.as_slice() != &default.to_le_bytes()[..operand.len()]
-            || stored.iter().any(|sprm| sprm.opcode == *op)
+        operand != &default.to_le_bytes()[..operand.len()] || last(stored, *op).is_some()
     });
     let requested_columns = encoded
         .iter()
         .rev()
         .find(|(opcode, _)| *opcode == SPRM_S_C_COLUMNS)
-        .and_then(|(_, operand)| {
-            (operand.len() == 2)
-                .then(|| u16::from_le_bytes([operand[0], operand[1]]).saturating_add(1))
-        });
-    let existing_columns = section_column_count(before)?;
+        .map(|(_, bytes)| u16::from_le_bytes([bytes[0], bytes[1]]).saturating_add(1));
+    let existing_columns = section_column_count(stored);
     let columns_changed =
         requested_columns.is_some_and(|requested| requested != existing_columns.unwrap_or(1));
     let mut opcodes = encoded
@@ -562,16 +595,12 @@ fn encode_layout(
         // columns after the new count is written.
         opcodes.extend([SPRM_S_DXA_COL_WIDTH, SPRM_S_DXA_COL_SPACING]);
         opcodes.push(SPRM_S_F_EVENLY_SPACED);
-        encoded.push((SPRM_S_F_EVENLY_SPACED, vec![1]));
+        push(&mut encoded, SPRM_S_F_EVENLY_SPACED, &[1]);
     }
     if !replace_start
         && !columns_changed
         && encoded.iter().all(|(opcode, operand)| {
-            stored
-                .iter()
-                .filter(|s| s.opcode == *opcode)
-                .last()
-                .is_some_and(|s| s.operand_bytes() == operand.as_slice())
+            last(stored, *opcode).is_some_and(|s| s.operand_bytes() == payload(*opcode, operand))
         })
     {
         return Ok(None);
@@ -579,7 +608,7 @@ fn encode_layout(
     let mut after = grpprl_without(before, &opcodes)?;
     for (opcode, operand) in &encoded {
         after.extend_from_slice(&opcode.to_le_bytes());
-        after.extend_from_slice(operand);
+        after.extend_from_slice(payload(*opcode, operand));
     }
     if after.len() > i16::MAX as usize {
         return Err(Error::Refused(Refusal::InvalidProperty));
@@ -591,14 +620,11 @@ fn encode_layout(
 }
 
 /// The active page restart, applying either width of the start operand in source order.
-fn section_page_starts(grpprl: &[u8]) -> Result<(Option<u32>, Option<u32>)> {
+fn section_page_starts(stored: Grpprl<'_>) -> (Option<u32>, Option<u32>) {
     let mut short = 0;
     let mut restart = false;
     let mut start = 0;
-    for sprm in crate::sprm::Grpprl::parse(grpprl)
-        .map_err(|_framing| invalid("malformed SEPX"))?
-        .iter()
-    {
+    for sprm in stored.iter() {
         match sprm.opcode {
             SPRM_S_F_PGN_RESTART => restart = sprm.operand_byte().is_some_and(|value| value != 0),
             SPRM_S_PGN_START97 => {
@@ -609,20 +635,15 @@ fn section_page_starts(grpprl: &[u8]) -> Result<(Option<u32>, Option<u32>)> {
             _ => {},
         }
     }
-    Ok((restart.then_some(start), restart.then_some(short)))
+    (restart.then_some(start), restart.then_some(short))
 }
 
 /// The effective column count in one stored SEPX, where an omitted
 /// `sprmSCcolumns` means the one-column default.
-fn section_column_count(grpprl: &[u8]) -> Result<Option<u16>> {
-    let count = crate::sprm::parse_sprms(grpprl)
-        .map_err(|_error| invalid("malformed grpprl"))?
-        .into_iter()
-        .rev()
-        .find(|sprm| sprm.opcode == SPRM_S_C_COLUMNS)
-        .and_then(|sprm| sprm.operand_word())
-        .map(|count_minus_one| count_minus_one.saturating_add(1));
-    Ok(count)
+fn section_column_count(stored: Grpprl<'_>) -> Option<u16> {
+    last(stored, SPRM_S_C_COLUMNS)?
+        .operand_word()
+        .map(|n| n.saturating_add(1))
 }
 
 #[cfg(test)]
@@ -632,7 +653,12 @@ mod section_order_tests {
     #[test]
     fn section_edits_refuse_saved_history_and_use_the_last_column_count() {
         let mut properties = vec![0x0b, 0x50, 1, 0, 0x0b, 0x50, 2, 0];
-        assert!(matches!(section_column_count(&properties), Ok(Some(3))));
+        assert_eq!(
+            Grpprl::parse(&properties)
+                .ok()
+                .and_then(section_column_count),
+            Some(3)
+        );
         properties.extend_from_slice(&[0x39, 0x32, 1]);
         assert!(matches!(
             encoded_section_values(&properties, &[SectionValue::Columns(1)]),

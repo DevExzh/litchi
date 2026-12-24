@@ -421,7 +421,7 @@ litchi set report.doc '/section[1]' --prop pgBorders=box --prop 'pgBorders.left=
 
 | At `/section[N]` | Values |
 |---|---|
-| `pgBorders` | `box` supplies single lines on unspecified edges. `none` clears all four edges. |
+| `pgBorders` | `box` or `all` supplies single lines on unspecified edges. `none` clears all four edges. |
 | `pgBorders.top`, `pgBorders.bottom`, `pgBorders.left`, `pgBorders.right` | `style;size;color;space`. Use 2–96 eighths of a point for size, RGB or `auto` for color and 0–31 points for space. Use `none` to clear an edge. |
 | `pgBorders.display`, `pgBorders.offsetFrom`, `pgBorders.zOrder` | Choose `allPages`, `firstPage` or `notFirstPage`, measure from `text` or `page`, and draw in `front` or `back`. |
 | `lineNumbers`, `lineNumberCountBy`, `lineNumberDistance` | Restart on `restartPage` or `restartSection`, or use `continuous`. Count every 1–100 lines. Distance is 0–31680 twips, with 0 for automatic. |
@@ -432,6 +432,12 @@ litchi set report.doc '/section[1]' --prop pgBorders=box --prop 'pgBorders.left=
 | `footnotePr.numRestart`, `endnotePr.numRestart` | `continuous` or `eachSect`. Footnotes also allow `eachPage`. |
 | `footnotePr.numStart`, `endnotePr.numStart` | 0–16383. Section-specific starts require continuous numbering. |
 | `footnotePr.pos`, `endnotePr.pos` | `pageBottom` or `beneath` for footnotes, `sectEnd` or `docEnd` for endnotes |
+
+Within one `set`, repeating a writable key from either table with the same
+value applies it once. Different values for that key conflict. With
+`--unsupported warn`, the command skips that key and applies the others.
+For page setup keys such as `pageWidth`, `marginTop` and `pageStart`, the
+last assignment wins.
 
 Setting `lineNumbers` or `lineNumberDistance` enables numbering, using an
 interval of 1 if it was off. Set `lineNumberCountBy=0` alone to disable it.

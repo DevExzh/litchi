@@ -9,6 +9,7 @@ pub(super) fn update(
     sections: usize,
     before: &[u8],
     values: &[V],
+    pending: Option<&[u8]>,
 ) -> Result<Option<Vec<u8>>> {
     let mut bytes = None;
     for &value in values {
@@ -39,13 +40,7 @@ pub(super) fn update(
                 0x303e
             };
             if restart
-                .or_else(|| {
-                    stored
-                        .iter()
-                        .filter(|s| s.opcode == opcode)
-                        .last()
-                        .and_then(|s| s.operand_byte())
-                })
+                .or_else(|| super::last(stored, opcode).and_then(|s| s.operand_byte()))
                 .unwrap_or_default()
                 != 0
             {
@@ -55,7 +50,10 @@ pub(super) fn update(
         if sections > 1 && !legacy && field != F::EndnotePosition {
             continue;
         }
-        let dop = editor.dop_bytes().map_err(Error::Invalid)?;
+        let dop = match pending {
+            Some(bytes) => bytes,
+            None => editor.dop_bytes().map_err(Error::Invalid)?,
+        };
         let missing = || Error::Refused(Refusal::MissingLayoutField(field));
         let old = field.read(dop).ok_or_else(missing)?;
         if old == number {
@@ -73,10 +71,11 @@ pub(super) fn update(
                 _ => None,
             }
             && editor.story_range(story).is_ok_and(|(a, b)| a == b)
-            && !crate::sprm::Grpprl::parse(before)
-                .map_err(|_framing| invalid("malformed SEPX"))?
-                .iter()
-                .any(|s| s.opcode == opcode)
+            && super::last(
+                crate::sprm::Grpprl::parse(before).map_err(|_framing| invalid("malformed SEPX"))?,
+                opcode,
+            )
+            .is_none()
         {
             continue;
         }

@@ -9,6 +9,7 @@
 mod paragraph;
 pub(super) use paragraph::decoration::{border_pair, shading_pair};
 mod section;
+pub(crate) use section::SectionChanges;
 pub use section::SectionValue;
 mod table;
 pub use table::TableValue;

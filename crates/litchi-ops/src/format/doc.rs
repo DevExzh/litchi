@@ -43,6 +43,7 @@ pub(crate) mod write;
 
 pub(crate) use edit::integral_distance;
 pub(crate) use marks_write::section::replay_section;
+pub(crate) use metadata::{Settings, replay_document};
 pub(crate) use nav::Nav;
 pub use node::Node;
 pub(crate) use node::NodeProps;
