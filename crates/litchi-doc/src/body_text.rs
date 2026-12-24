@@ -21,6 +21,7 @@
 )]
 
 mod character;
+mod definition;
 mod effects;
 mod equations;
 mod index;
