@@ -174,10 +174,18 @@ impl BodyEdits {
             }
         }
         if !style.is_empty() {
+            // Writer imports an automatic graphic style without a parent
+            // as a drawing shape, even when the frame contains an image.
             let base = frame.and_then(Node::style_name);
+            let picture = update.picture.is_some()
+                || update.existing.is_some()
+                || child.is_some_and(|c| c.kind() == Kind::Image);
+            let parent = base
+                .as_deref()
+                .unwrap_or(if picture { "Graphics" } else { "Frame" });
             let name = self
                 .styles
-                .table_style(body, "graphic", base.as_deref(), &style)?;
+                .table_style(body, "graphic", Some(parent), &style)?;
             attrs.push((Ns::Draw, "style-name", Some(name)));
         }
         let draw = p.prefix(Ns::Draw);

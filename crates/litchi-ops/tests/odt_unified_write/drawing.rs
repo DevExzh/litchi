@@ -112,13 +112,26 @@ fn changes_to_an_automatic_style_are_local_and_batch_sets_see_prior_writes() {
         )
         .unwrap();
     assert_eq!(text(&updated, path), "new  text");
+    let dump = updated.dump().unwrap();
+    let replay = blank().batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(text(replay.file(), path), "new  text");
     assert_eq!(prop(&updated, IMAGE, "wrap").as_deref(), Some("square"));
     for (key, first, last) in [
         ("wrap", "none", "square"),
         ("hPosition", "2cm", "28.35pt"),
+        ("vPosition", "12pt", "3pt"),
+        ("hRelative", "margin", "page"),
+        ("vRelative", "paragraph", "page"),
+        ("hAlign", "center", "left"),
+        ("vAlign", "bottom", "center"),
+        ("anchor", "false", "true"),
+        ("relativeHeight", "7", "4"),
+        ("behindText", "true", "false"),
         ("width", "1cm", "4cm"),
+        ("height", "1cm", "2cm"),
         ("alt", "changed", "X & Y"),
     ] {
+        let file = file.set(IMAGE, Props::from_wire([(key, last)])).unwrap();
         let items = [first, last].map(|value| {
             let mut item = BatchItem::new("set");
             item.path = Some(IMAGE.into());
@@ -172,4 +185,37 @@ fn warnings_keep_valid_assignments_and_invalid_values_fail() {
             Code::InvalidValue
         );
     }
+}
+
+#[test]
+fn frame_changes_keep_alternatives_and_neighbouring_styles() {
+    let style = r#"<style:style style:name="Pic" style:family="graphic"><style:graphic-properties style:wrap="parallel" style:mirror="horizontal"/></style:style>"#;
+    let image = r#"<draw:image xlink:href="Pictures/backup.png" xlink:show="embed"/>"#;
+    let frame = format!(
+        r#"<draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" draw:style-name="Pic" text:anchor-type="paragraph" svg:width="3cm"><draw:image xlink:href="Pictures/source.svg"/>{image}<svg:desc>old</svg:desc></draw:frame>"#
+    );
+    let file = document(
+        style,
+        &format!("<text:p>{frame}caption</text:p><text:p>{frame}</text:p>"),
+    );
+    let edited = file
+        .set(
+            IMAGE,
+            Props::from_wire([("wrap", "topAndBottom"), ("alt", "other")]),
+        )
+        .unwrap();
+    assert_eq!(
+        prop(&edited, IMAGE, "wrap").as_deref(),
+        Some("topAndBottom")
+    );
+    assert_eq!(
+        prop(&edited, "/body/p[2]/frame[1]/picture[1]", "wrap").as_deref(),
+        Some("square")
+    );
+    let removed = edited.remove(IMAGE).unwrap();
+    let raw = String::from_utf8(removed.to_bytes().unwrap()).unwrap();
+    assert_eq!(raw.matches(image).count(), 2);
+    assert!(raw.contains(&frame));
+    assert_eq!(text(&removed, P), "caption");
+    assert_eq!(prop(&removed, IMAGE, "alt").as_deref(), Some("other"));
 }

@@ -647,9 +647,10 @@ impl StyleAllocator {
             push_attribute(&mut tag, p, Ns::Style, "name", "");
             push_attribute(&mut tag, p, Ns::Style, "family", family);
             if let Some(base) = base {
-                if body
-                    .family_style(&body.tree().common_names, base, family)
-                    .is_none()
+                if !(family == "graphic" && matches!(base, "Graphics" | "Frame"))
+                    && body
+                        .family_style(&body.tree().common_names, base, family)
+                        .is_none()
                 {
                     return Err(invalid("ODT table style not found in the required family"));
                 }

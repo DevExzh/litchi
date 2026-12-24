@@ -74,7 +74,18 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, frame: &Node<'_>, path: &str) 
             warn(out);
             continue;
         }
-        let mut props = out.props(&child, kind, Command::Add, &["src"])?;
+        let mut props = out.props(&child, kind, Command::Add, &["src", "text"])?;
+        if kind == ElementKind::TextBox {
+            let text = super::super::text(&child)?;
+            if child
+                .as_odt()
+                .and_then(|n| n.leaf())
+                .is_some_and(|n| n.xml().contains(":frame"))
+            {
+                warn(out);
+            }
+            props.push(crate::Key::wire("text"), text);
+        }
         if props.iter().any(|(key, v)| {
             v.as_text().is_some_and(|text| {
                 text.len() > 256 * 1024
