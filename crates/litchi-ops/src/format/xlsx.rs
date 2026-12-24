@@ -92,6 +92,7 @@ mod runs;
 mod selection;
 pub(crate) mod sheet;
 mod sheet_write;
+mod sort;
 mod spec;
 mod structure;
 pub(crate) use structure::grid::{insert_batch, remove_batch};

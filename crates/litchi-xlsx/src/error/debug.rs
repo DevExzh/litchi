@@ -43,6 +43,8 @@ debug_variants!(
         Common,
         ResourceLimit,
         Refused,
+        UncalculatedSortKey,
+        PartialTableSort,
         FormControl,
         Coordinate,
         Range,

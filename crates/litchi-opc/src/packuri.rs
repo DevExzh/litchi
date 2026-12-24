@@ -40,8 +40,15 @@ impl PackURI {
     /// Returns a [`PackUriError`] if `uri` is not a canonical, fragment-free
     /// package path (for example a missing leading slash, dot segments,
     /// unencoded spaces, or invalid percent-encoding).
+    #[inline(never)]
     pub fn new<S: Into<String>>(uri: S) -> Result<Self, PackUriError> {
-        let candidate = uri.into();
+        Self::from_candidate(uri.into())
+    }
+
+    // Outlined, like the conversion above, so that the checks are compiled
+    // once and not again for each argument type and calling crate.
+    #[inline(never)]
+    fn from_candidate(candidate: String) -> Result<Self, PackUriError> {
         if candidate.strip_prefix('/').is_some_and(simple_segments) {
             return Ok(Self { uri: candidate });
         }
