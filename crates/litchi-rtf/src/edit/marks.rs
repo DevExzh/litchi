@@ -766,16 +766,16 @@ fn assemble(input: &str, bytes: &[u8], mut splices: Vec<Splice>) -> Result<Vec<u
     let is_group = |splice: &Splice| {
         splice.bytes.is_empty() && input.as_bytes().get(splice.range.start) == Some(&b'{')
     };
-    let groups: Vec<_> = (0..splices.len())
-        .filter(|&i| splices.get(i).is_some_and(is_group))
-        .collect();
-    let ranges: Vec<_> = groups
-        .iter()
-        .filter_map(|&i| Some(splices.get(i)?.range.clone()))
-        .collect();
-    let spaces = inline::delimiters(input.as_bytes(), &ranges);
-    for i in spaces {
-        if let Some(splice) = groups.get(i).and_then(|&i| splices.get_mut(i)) {
+    let ranges = splices.iter().map(|splice| {
+        if is_group(splice) {
+            splice.range.clone()
+        } else {
+            0..0
+        }
+    });
+    let ranges: Vec<_> = ranges.collect();
+    for i in inline::delimiters(input.as_bytes(), &ranges) {
+        if let Some(splice) = splices.get_mut(i) {
             splice.bytes.push(' ');
         }
     }

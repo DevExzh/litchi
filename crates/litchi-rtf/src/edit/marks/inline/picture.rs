@@ -1,7 +1,7 @@
 //! Word inline picture groups, including paired legacy fallback groups.
 
 use super::super::{Group, escape, picture::PicturePatch};
-use super::{Error, Expected, InlineObject, InlinePlace, Package, SCOPE, Source, Splices, UNSAFE};
+use super::{Error, Expected, InlineObject, InlinePlace, Package, SCOPE, Source, Splices, refused};
 use crate::edit::picture_payload::hex_digit;
 use crate::model::provenance::InlinePicture;
 use crate::{ImageType, Picture, PictureCompatibilityKind as Wrapper};
@@ -40,7 +40,7 @@ impl InlineObject {
     /// # Errors
     /// Refuses unsupported payloads, text and unrepresentable geometry.
     pub fn picture(mut patch: PicturePatch, pixels: [u32; 2]) -> Result<Self, Error> {
-        let data = patch.data.as_deref().ok_or(UNSAFE)?;
+        let data = patch.data.as_deref().ok_or_else(refused)?;
         let kind = crate::picture::detect_image_type(data);
         let mut picture = Picture::new(kind, Cow::Borrowed(data));
         let mut size = picture.display_twips();
@@ -48,17 +48,17 @@ impl InlineObject {
             *axis = Some(
                 axis.or_else(|| i32::try_from(px.checked_mul(15)?).ok())
                     .filter(|&n| n > 0)
-                    .ok_or(UNSAFE)?,
+                    .ok_or_else(refused)?,
             );
         }
         let [Some(w), Some(h)] = size else {
-            return Err(UNSAFE);
+            return Err(refused());
         };
         let scale = |v: i32, n: i32, d: i32| {
             i32::try_from((i64::from(v) * i64::from(n) + i64::from(d / 2)) / i64::from(d))
                 .ok()
                 .filter(|&n| n > 0)
-                .ok_or(UNSAFE)
+                .ok_or_else(refused)
         };
         patch.extent = match patch.extent {
             [None, None] => size,
@@ -70,9 +70,8 @@ impl InlineObject {
         picture.goal_height = Some(h);
         let values = patch.plan(&picture)?.unwrap_or_default();
         let mut bytes = Vec::with_capacity(data.len().saturating_mul(2).saturating_add(200));
-        bytes.extend_from_slice(SCOPE);
-        bytes.extend_from_slice(WRAPPER);
-        bytes.extend_from_slice(br"{\pict");
+        // SCOPE and WRAPPER come first.
+        bytes.extend_from_slice(br"{\uc1{\*\shppict{\pict");
         if let Some(alt) = patch.alt.as_deref().filter(|s| !s.is_empty()) {
             bytes.extend_from_slice(br"{\*\picprop{\sp{\sn wzDescription}{\sv ");
             bytes.extend_from_slice(escape(alt).as_bytes());
@@ -178,11 +177,11 @@ pub(super) fn remove(
                 twin = Some(anchor.offset);
             }
         }
-        let group = group(source, anchor).ok_or(UNSAFE)?;
+        let group = group(source, anchor).ok_or_else(refused)?;
         out.push((group.range.clone(), Vec::new()));
     }
     if found != indices.len() {
-        return Err(UNSAFE);
+        return Err(refused());
     }
     Ok(())
 }

@@ -2,13 +2,14 @@
 //! and one checked publication.
 
 use super::{
-    Commit, NewNode, Node, Path, PathArg, Placement, Position, Predicate, Rtf, SemanticLimits,
-    Step, bound, coalesce, native_edit, publish_format,
+    Commit, NewNode, Node, Path, PathArg, Placement, Rtf, SemanticLimits, bound, coalesce,
+    native_edit, publish_format,
     update::{self, unsupported},
 };
 use crate::{Code, ElementKind as K, Error, Props, Result, transaction::LimitKind};
 use litchi_core::FileFormat;
 use litchi_rtf::edit::{InlineChange, InlineKind as Kind, InlineObject, InlinePlace, InlinePlaces};
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 mod field;
@@ -16,7 +17,7 @@ mod field;
 /// An error that names the key as it was typed.
 #[cold]
 #[inline(never)]
-fn refuse(code: Code, key: &str, message: &'static str) -> Error {
+pub(super) fn refuse(code: Code, key: &str, message: Cow<'static, str>) -> Error {
     Error::new(code, message)
         .with_property_wire(key.to_owned())
         .with_format(FileFormat::Rtf)
@@ -70,8 +71,8 @@ pub(super) fn target(parent: &PathArg<'_>, node: &NewNode<'_>) -> Option<Place> 
 
 #[cold]
 #[inline(never)]
-fn refusal(message: &'static str) -> Error {
-    Error::new(Code::UnsupportedCapability, message).with_format(FileFormat::Rtf)
+fn refusal(code: Code, message: &'static str) -> Error {
+    Error::new(code, message).with_format(FileFormat::Rtf)
 }
 
 pub(super) fn add(
@@ -85,11 +86,14 @@ pub(super) fn add(
         .and(parent.paragraph_position())
         .filter(|_| parent.element_kind() == super::super::Kind::Paragraph)
         .ok_or_else(|| {
-            refusal("RTF pictures, links, fields and bookmarks go under a paragraph of the body")
+            refusal(
+                Code::UnsupportedCapability,
+                "RTF pictures, links, fields and bookmarks go under a paragraph of the body",
+            )
         })?;
-    let index = index(node).ok_or_else(|| refusal(PLACES))?;
+    let index = index(node).ok_or_else(|| refusal(Code::UnsupportedCapability, PLACES))?;
     let mut batch = Objects::new(file)?;
-    let path = batch.push(file, (p.get(), index), node, limits)?;
+    let path = batch.push((p.get(), index), node, limits)?;
     Ok((batch.commit(file, limits, None)?, path))
 }
 
@@ -125,7 +129,7 @@ impl Staged {
 pub(super) struct Objects {
     places: InlinePlaces,
     added: Staged,
-    names: Option<HashSet<String>>,
+    names: HashSet<String>,
     bytes: usize,
     /// Each object with the key that sorts it into source order.
     items: Vec<((usize, usize), InlinePlace, InlineObject)>,
@@ -134,16 +138,18 @@ pub(super) struct Objects {
 impl Objects {
     pub(super) fn new(file: &Rtf) -> Result<Self> {
         let places = InlinePlaces::new(&file.0.package)?;
+        let marks = file.0.package.raw().bookmarks().bookmarks();
+        let names = marks.iter().map(|mark| mark.name.to_string()).collect();
         Ok(Self {
             added: Staged(vec![[0; 4]; places.paragraphs()]),
             places,
-            names: None,
+            names,
             bytes: 0,
             items: Vec::new(),
         })
     }
 
-    fn bookmark(&mut self, file: &Rtf, props: &Props<'_>) -> Result<InlineObject> {
+    fn bookmark(&mut self, props: &Props<'_>) -> Result<InlineObject> {
         let mut name = None;
         for (key, value) in props.iter() {
             let key = key.as_str();
@@ -152,24 +158,26 @@ impl Objects {
             }
             name = Some((key, value.as_text().unwrap_or_default()));
         }
-        let (key, name) =
-            name.ok_or_else(|| refuse(Code::MissingProperty, "name", "a bookmark needs its name"))?;
+        let (key, name) = name.ok_or_else(|| {
+            refuse(
+                Code::MissingProperty,
+                "name",
+                "a bookmark needs its name".into(),
+            )
+        })?;
         let object = InlineObject::bookmark(name.to_owned()).map_err(|_| {
             refuse(
                 Code::InvalidValue,
                 key,
-                "a bookmark name has 1 to 255 characters without braces, backslashes and controls",
+                "a bookmark name has 1 to 255 characters without braces, backslashes and controls"
+                    .into(),
             )
         })?;
-        let names = self.names.get_or_insert_with(|| {
-            let marks = file.0.package.raw().bookmarks().bookmarks();
-            marks.iter().map(|mark| mark.name.to_string()).collect()
-        });
-        if !names.insert(name.to_owned()) {
+        if !self.names.insert(name.to_owned()) {
             return Err(refuse(
                 Code::DuplicateName,
                 key,
-                "a bookmark with this name exists",
+                "a bookmark with this name exists".into(),
             ));
         }
         Ok(object)
@@ -177,7 +185,6 @@ impl Objects {
 
     pub(super) fn push(
         &mut self,
-        file: &Rtf,
         (p, index): Place,
         node: &NewNode<'_>,
         limits: &SemanticLimits,
@@ -188,22 +195,23 @@ impl Objects {
         }
         .ok_or_else(|| {
             if index.unwrap_or_default() > 0 {
-                return refusal(PLACES);
+                return refusal(Code::UnsupportedCapability, PLACES);
             }
-            Error::new(Code::PathNotFound, "the RTF body paragraph does not exist")
-                .with_format(FileFormat::Rtf)
+            refusal(Code::PathNotFound, "the RTF body paragraph does not exist")
         })?;
         let kind = kind(node).unwrap_or(Kind::Field);
-        let count = self
-            .places
-            .count(kind, p, place)
-            .ok_or_else(|| refusal("cannot number the objects of this RTF source"))?;
+        let count = self.places.count(kind, p, place).ok_or_else(|| {
+            refusal(
+                Code::UnsupportedCapability,
+                "cannot number the objects of this RTF source",
+            )
+        })?;
         let (object, is_link) = match kind {
             Kind::Picture => (
                 super::picture::create(node.props(), limits.max_staged_bytes())?,
                 false,
             ),
-            Kind::Bookmark => (self.bookmark(file, node.props())?, false),
+            Kind::Bookmark => (self.bookmark(node.props())?, false),
             Kind::Field | Kind::Hyperlink => field::create(node)?,
         };
         let item = size_of::<((usize, usize), InlinePlace, InlineObject)>();
@@ -230,14 +238,14 @@ impl Objects {
             Kind::Field => "field",
             Kind::Bookmark => "bookmark",
         };
-        let step = |name, i| Step::new(name).with(Predicate::Index(Position::new(i)));
-        let parent = [Step::new("body"), step("p", p)];
-        let path = Path::from_steps(
-            parent
-                .into_iter()
-                .filter(|_| under)
-                .chain([step(name, position)]),
-        );
+        let position = position + 1;
+        let path = if under {
+            format!("/body/p[{}]/{name}[{position}]", p + 1)
+        } else {
+            format!("/{name}[{position}]")
+        };
+        let path = Path::parse(&path).map(Path::into_owned);
+        let path = path.map_err(|_| refusal(Code::PathNotFound, "no path to the RTF object"))?;
         if kind == Kind::Hyperlink {
             self.added.add(p, Kind::Field);
         } else {

@@ -21,6 +21,13 @@ const SCOPE: &[u8] = br"{\uc1";
 const UNSAFE: Error =
     Error::unsupported_source("cannot isolate the RTF inline object in its body paragraph");
 
+/// The refusal without the code that drops one that is not used.
+#[cold]
+#[inline(never)]
+fn refused() -> Error {
+    UNSAFE
+}
+
 /// The kinds of objects that are counted on their own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InlineKind {
@@ -112,7 +119,7 @@ fn source_text(package: &Package) -> Result<(&[u8], Cow<'_, str>), Error> {
             "RTF inline editing requires resolved revisions",
         ));
     }
-    let bytes = package.source_bytes().ok_or(UNSAFE)?;
+    let bytes = package.source_bytes().ok_or_else(refused)?;
     if crate::compressed::is_compressed_rtf(bytes) {
         return Err(Error::unsupported_source(
             "RTF inline edits require uncompressed source",
@@ -197,31 +204,29 @@ impl Edit {
         ensure_changed_publication_allowed(&package)?;
         let (bytes, view) = source_text(&package)?;
         let input = view.as_ref();
-        let arena = Bump::new();
         let mut edits = Vec::with_capacity(count);
         let mut removed = Vec::new();
-        match &mut change {
-            InlineChange::Insert(_, items) => {
-                picture::unwrap_neighbors(&package, items);
-                for (ordinal, (place, object)) in items.iter_mut().enumerate() {
-                    self.charge_replacement(object.encoded_len())
-                        .map_err(|e| e.at_update(ordinal))?;
-                    edits.push((place.at..place.at, std::mem::take(&mut object.bytes)));
-                }
-            },
-            InlineChange::RemovePictures(indices) => {
-                let source = Source::new(&package, input, &arena)?;
-                picture::remove(&source, &package, indices, &mut edits)?
-            },
-            InlineChange::RemoveFields(indices) => {
-                let source = Source::new(&package, input, &arena)?;
-                removed = field::remove(&source, &package, indices, &mut edits)?
-            },
-        }
-        if !matches!(change, InlineChange::Insert(..)) {
-            let removed: Vec<_> = edits.iter().map(|(range, _)| range.clone()).collect();
-            let spaces = delimiters(input.as_bytes(), &removed);
-            for i in spaces {
+        if let InlineChange::Insert(_, items) = &mut change {
+            picture::unwrap_neighbors(&package, items);
+            for (ordinal, (place, object)) in items.iter_mut().enumerate() {
+                self.charge_replacement(object.encoded_len())
+                    .map_err(|e| e.at_update(ordinal))?;
+                edits.push((place.at..place.at, std::mem::take(&mut object.bytes)));
+            }
+        } else {
+            let arena = Bump::new();
+            let source = Source::new(&package, input, &arena)?;
+            match change {
+                InlineChange::RemovePictures(indices) => {
+                    picture::remove(&source, &package, indices, &mut edits)?
+                },
+                InlineChange::RemoveFields(indices) => {
+                    removed = field::remove(&source, &package, indices, &mut edits)?
+                },
+                InlineChange::Insert(..) => {},
+            }
+            let ranges: Vec<_> = edits.iter().map(|(range, _)| range.clone()).collect();
+            for i in delimiters(input.as_bytes(), &ranges) {
                 if let Some((_, bytes)) = edits.get_mut(i).filter(|(_, bytes)| bytes.is_empty()) {
                     bytes.push(b' ');
                 }
@@ -242,7 +247,7 @@ impl Edit {
             || !same_source_runs(&package, &next)
             || next.tables().len() != package.tables().len()
         {
-            return Err(UNSAFE);
+            return Err(refused());
         }
         match change {
             InlineChange::Insert(places, items) => verify(&package, &next, places, &items)?,
@@ -250,7 +255,7 @@ impl Edit {
                 if next.inline_pictures_from(0, 0).count() + indices.len()
                     != package.inline_pictures_from(0, 0).count()
                 {
-                    return Err(UNSAFE);
+                    return Err(refused());
                 }
             },
             InlineChange::RemoveFields(_) => field::verify_removal(&package, &next, &removed)?,
@@ -293,7 +298,7 @@ fn verify(
             Expected::Field(..) => (1, InlineKind::Field),
             Expected::Bookmark(_) => (2, InlineKind::Bookmark),
         };
-        let earlier = added.get_mut(list).ok_or(UNSAFE)?;
+        let earlier = added.get_mut(list).ok_or_else(refused)?;
         let valid = places
             .preceding(kind, *place)
             .and_then(|kept| after.get(list)?.get(kept + *earlier))
@@ -307,7 +312,7 @@ fn verify(
     }
     for ((before, added), after) in positions(old).iter().zip(added).zip(&after) {
         if before.len() + added != after.len() {
-            return Err(UNSAFE);
+            return Err(refused());
         }
     }
     Ok(())

@@ -88,16 +88,20 @@ pub(in crate::batch::dump) fn append(out: &mut Out, package: &Package) {
                         .bookmarks()
                         .get(i)
                         .filter(|mark| placed && mark.content.is_empty())
-                        .filter(|mark| seen.insert(mark.name.as_bytes()))
                         .and_then(|mark| bookmark(&mark.name)),
-                    // One copy of an image is enough of a script.
                     Object::Picture(i) => package
                         .pictures()
                         .get(i)
-                        .filter(|pic| pic.data().len() < budget / 2 && seen.insert(pic.data()))
+                        .filter(|pic| pic.data().len() < budget / 2)
                         .and_then(picture),
                 }
             };
+            // A name is unique, and one copy of an image is enough of a script.
+            let item = item.filter(|(kind, props)| {
+                let first = props.iter().next().and_then(|(_, value)| value.as_text());
+                !matches!(kind, ElementKind::Bookmark | ElementKind::Picture)
+                    || seen.insert(first.unwrap_or_default().to_owned())
+            });
             let Some((kind, props)) = item else {
                 exact = false;
                 continue;
@@ -135,14 +139,14 @@ pub(in crate::batch::dump) fn append(out: &mut Out, package: &Package) {
 type Item = (ElementKind, Props<'static>);
 
 #[inline(never)]
-fn push(props: &mut Props<'static>, key: &'static str, value: String) {
-    props.push(Key::wire(key), value);
+fn push(props: &mut Props<'static>, key: &'static str, value: &str) {
+    props.push(Key::wire(key), value.to_owned());
 }
 
 fn bookmark(name: &str) -> Option<Item> {
     InlineObject::bookmark(name.to_owned()).ok()?;
     let mut props = Props::new();
-    push(&mut props, "name", name.to_owned());
+    push(&mut props, "name", name);
     Some((ElementKind::Bookmark, props))
 }
 
@@ -173,16 +177,16 @@ fn field(field: &litchi_rtf::Field<'_>, exact: &mut bool) -> Option<Item> {
             ("tooltip", link.screen_tip()),
         ] {
             if let Some(value) = value.filter(|value| !value.is_empty()) {
-                push(&mut props, key, value.to_owned());
+                push(&mut props, key, value);
             }
         }
         ElementKind::Hyperlink
     } else {
-        push(&mut props, "instruction", code.to_owned());
+        push(&mut props, "instruction", code);
         ElementKind::Field
     };
     if !text.is_empty() {
-        push(&mut props, "text", text.to_string());
+        push(&mut props, "text", text);
     }
     Some((kind, props))
 }
@@ -203,23 +207,21 @@ fn picture(pic: &Picture<'_>) -> Option<Item> {
     let mut props = Props::new();
     let mut src = format!("data:image/{mime};base64,");
     base64::engine::general_purpose::STANDARD.encode_string(pic.data(), &mut src);
-    push(&mut props, "src", src);
+    push(&mut props, "src", &src);
     for (key, n) in ["width", "height"].into_iter().zip(pic.display_twips()) {
         let n = n.filter(|v| *v > 0)?;
-        push(&mut props, key, format!("{}pt", f64::from(n) / 20.0));
+        push(&mut props, key, &format!("{}pt", f64::from(n) / 20.0));
     }
     if let Some(alt) = pic.alt_text() {
         if alt.trim() != alt || alt.chars().any(char::is_control) {
             return None;
         }
-        push(&mut props, "alt", alt.to_owned());
+        push(&mut props, "alt", alt);
     }
     if let Some(crop) = pic.crop_percentages() {
-        push(
-            &mut props,
-            "crop",
-            crop.map(|v| (f64::from(v) / 1000.0).to_string()).join(","),
-        );
+        let [left, top, right, bottom] = crop.map(|v| f64::from(v) / 1000.0);
+        let crop = format!("{left},{top},{right},{bottom}");
+        push(&mut props, "crop", &crop);
     }
     Some((ElementKind::Picture, props))
 }

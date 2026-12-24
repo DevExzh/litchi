@@ -407,3 +407,17 @@ fn a_table_before_the_paragraph_is_no_part_of_it() {
         "{text}"
     );
 }
+
+#[test]
+fn fields_of_text_boxes_and_objects_do_not_count() {
+    let source = br"{\rtf1\ansi\pard {\shp{\*\shpinst\shpleft0\shptop0\shpright900\shpbottom900{\sp{\sn shapeType}{\sv 202}}{\shptxt \pard box {\field{\*\fldinst PAGE}{\fldrslt 1}}\par}}}{\object\objemb{\*\objdata 00}{\result {\field{\*\fldinst PAGE}{\fldrslt 1}}}}Two\par}";
+    let file = open_bytes(source).unwrap();
+    for start in [true, false] {
+        let commit = file.apply(at(P, start, item("field", &[("type", "date")])));
+        let commit = commit.unwrap();
+        let path = commit.value().path.as_ref().unwrap().to_string();
+        assert_eq!(path, "/field[1]");
+        let removed = commit.file().remove("/field[1]").unwrap();
+        assert_eq!(removed.to_bytes().unwrap(), source);
+    }
+}

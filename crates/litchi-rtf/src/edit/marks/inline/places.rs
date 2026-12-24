@@ -1,7 +1,7 @@
 //! Where objects go in the source, and how many others precede each place.
 
 use super::{
-    Bump, Error, InlineKind, Package, SCOPE, Scope, Source, UNSAFE, field, holds_no_text, picture,
+    Bump, Error, InlineKind, Package, SCOPE, Scope, Source, field, holds_no_text, picture, refused,
     source_text,
 };
 use crate::lexer::{ControlWord, Token};
@@ -52,21 +52,18 @@ impl InlinePlaces {
         let arena = Bump::new();
         let source = Source::new(package, &view, &arena)?;
         let paragraphs = paragraphs(&source, package)?;
-        let fields = field::groups(&source, package).ok();
-        let fields = |link: bool| {
-            let mut ends = Vec::new();
-            for (field, group) in package.fields().iter().zip(fields.as_deref()?) {
-                let body = field.owner == crate::FieldOwner::Body;
-                if if link {
-                    body && field.field_type == crate::FieldType::Hyperlink
-                } else {
-                    body || matches!(field.owner, crate::FieldOwner::TableCell(_))
-                } {
-                    ends.push(group.range.end);
-                }
+        let groups = field::groups(&source, package).ok();
+        let mut fields = groups.is_some().then(Vec::new);
+        let mut links = fields.clone();
+        for (field, group) in package.fields().iter().zip(groups.unwrap_or_default()) {
+            let body = field.owner == crate::FieldOwner::Body;
+            if body && field.field_type == crate::FieldType::Hyperlink {
+                links.get_or_insert_default().push(group.range.end);
             }
-            Some(ends)
-        };
+            if body || matches!(field.owner, crate::FieldOwner::TableCell(_)) {
+                fields.get_or_insert_default().push(group.range.end);
+            }
+        }
         let marks = super::super::bookmark_starts(&source).map(|group| group.range.end);
         let marks: Vec<_> = marks.collect();
         let held = package.model().bookmarks().bookmarks().len();
@@ -74,8 +71,8 @@ impl InlinePlaces {
             paragraphs,
             ends: [
                 picture::ends(&source, package),
-                fields(true),
-                fields(false),
+                links,
+                fields,
                 Some(marks).filter(|marks| marks.len() == held),
             ],
         })
@@ -197,7 +194,7 @@ fn paragraphs(source: &Source<'_>, package: &Package) -> Result<Vec<Paragraph>, 
                 }
             },
             Token::CloseBrace => {
-                scope = scopes.pop().ok_or(UNSAFE)?;
+                scope = scopes.pop().ok_or_else(refused)?;
                 if scopes.is_empty() {
                     root = Some(span.start);
                     break;
@@ -243,10 +240,10 @@ fn paragraphs(source: &Source<'_>, package: &Package) -> Result<Vec<Paragraph>, 
         .last()
         .is_some_and(|range| range.end == package.body().len())
     {
-        found.push((start, text, root.ok_or(UNSAFE)?));
+        found.push((start, text, root.ok_or_else(refused)?));
     }
     if found.len() != ranges.len() {
-        return Err(UNSAFE);
+        return Err(refused());
     }
     Ok(found
         .into_iter()

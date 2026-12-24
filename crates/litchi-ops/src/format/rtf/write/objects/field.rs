@@ -44,7 +44,7 @@ pub(super) fn shortcut(kind: &str) -> Option<&'static str> {
 }
 
 fn invalid(key: &str) -> Error {
-    refuse(Code::InvalidValue, key, "invalid RTF field value")
+    refuse(Code::InvalidValue, key, "invalid RTF field value".into())
 }
 
 /// The assigned texts in the order of `names`, each with its spelled key.
@@ -100,7 +100,7 @@ fn missing(key: &str) -> Error {
     refuse(
         Code::MissingProperty,
         key,
-        "supply a target or instruction for the RTF field",
+        "supply a target or instruction for the RTF field".into(),
     )
 }
 
@@ -179,15 +179,15 @@ fn link(props: &Props<'_>) -> Result<InlineObject> {
             "a link has either a url or an anchor",
         ));
     }
-    let get = |value: Option<(&'_ str, &'_ str)>| value.map(|(_, text)| text.to_owned());
     if url.or(anchor).is_none() {
         return Err(missing("url"));
     }
-    let tooltip = get(tooltip).filter(|text| !text.is_empty());
+    let [text, url, anchor, tooltip] =
+        [text, url, anchor, tooltip].map(|value| value.map(|(_, text)| text));
     Ok(InlineObject::hyperlink(
-        get(url).as_deref(),
-        get(anchor).as_deref(),
-        tooltip.as_deref(),
-        &get(text).unwrap_or_default(),
+        url,
+        anchor,
+        tooltip.filter(|text| !text.is_empty()),
+        text.unwrap_or_default(),
     )?)
 }

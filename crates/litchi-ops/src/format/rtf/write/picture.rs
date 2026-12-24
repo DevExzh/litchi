@@ -1,6 +1,7 @@
 //! Main-story picture assignments and positional batches.
 
 use super::super::spec::PICTURE_PROPS;
+use super::objects::refuse;
 use super::update::unsupported;
 use super::{Commit, Rtf, bound, native_edit, publish_format};
 use crate::error::{Code, Error, Result};
@@ -177,12 +178,11 @@ pub(super) fn create(props: &Props<'_>, limit: usize) -> Result<litchi_rtf::edit
             .map_or("src", |(k, _)| k.as_str())
     };
     let data = patch.data.as_deref().ok_or_else(|| {
-        Error::new(
+        refuse(
             Code::MissingProperty,
-            "an RTF picture needs a PNG or JPEG source",
+            "src",
+            "an RTF picture needs a PNG or JPEG source".into(),
         )
-        .with_property_wire("src")
-        .with_format(FileFormat::Rtf)
     })?;
     let others: [(&[u8], _); 7] = [
         (b"GIF8", "GIF"),
@@ -195,13 +195,14 @@ pub(super) fn create(props: &Props<'_>, limit: usize) -> Result<litchi_rtf::edit
     ];
     if let Some((_, name)) = others.iter().find(|(start, _)| data.starts_with(start)) {
         let message = format!("a new RTF picture is PNG or JPEG; convert this {name} image first");
-        return Err(Error::new(Code::UnsupportedProperty, message)
-            .with_property_wire(key(9).to_owned())
-            .with_format(FileFormat::Rtf));
+        return Err(refuse(Code::UnsupportedProperty, key(9), message.into()));
     }
     let pixels = litchi_imgconv::frame::dimensions(data)
         .filter(|_| litchi_imgconv::frame::complete(data))
-        .ok_or_else(|| invalid().with_property_wire(key(9)))?;
+        .ok_or_else(|| {
+            let message = "the PNG or JPEG image of a new RTF picture is damaged";
+            refuse(Code::InvalidValue, key(9), message.into())
+        })?;
     if patch
         .alt
         .as_ref()

@@ -138,7 +138,7 @@ impl Appends {
             let Some(p) = super::objects::target(parent, node) else {
                 return Ok(None);
             };
-            return match objects.push(&self.base, p, node, limits) {
+            return match objects.push(p, node, limits) {
                 Ok(path) => Ok(Some(path)),
                 Err(e) if e.code() == crate::Code::UnsupportedProperty => Ok(None),
                 Err(e) => Err(e),

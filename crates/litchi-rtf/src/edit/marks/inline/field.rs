@@ -1,7 +1,7 @@
 //! Complete field destinations, with inert instruction and cached result.
 
 use super::super::{Group, check_text, escape};
-use super::{Error, Expected, InlineObject, Package, Source, Splices, UNSAFE};
+use super::{Error, Expected, InlineObject, Package, Source, Splices, refused};
 use std::collections::HashMap;
 
 impl InlineObject {
@@ -16,7 +16,7 @@ impl InlineObject {
     fn encode_field(code: &str, text: String, format: &str) -> Result<Self, Error> {
         check_text(code, "instruction")?;
         if code.trim().is_empty() {
-            return Err(UNSAFE);
+            return Err(refused());
         }
         let mut bytes = br"{\field{\*\fldinst \uc1 ".to_vec();
         bytes.extend_from_slice(escape(code).as_bytes());
@@ -37,22 +37,23 @@ pub(super) fn groups<'a>(
     package: &Package,
 ) -> Result<Vec<&'a Group>, Error> {
     // The parser records fields at their closing brace. It reads a field in
-    // another field's instruction as a part of that instruction.
+    // another field's instruction as a part of that instruction, and one in a
+    // text box or an embedded object as a part of that.
     let mut groups = Vec::new();
-    let mut instruction = 0;
+    let mut skipped = 0;
     for (i, group) in source.groups.iter().enumerate() {
-        if group.open < instruction {
+        if group.open < skipped {
             continue;
         }
         match group.word.as_slice() {
             b"field" => groups.push((group.close, i)),
-            b"fldinst" => instruction = group.close,
+            b"fldinst" | b"shptxt" | b"dptxbxtext" | b"object" => skipped = group.close,
             _ => {},
         }
     }
     groups.sort_unstable();
     if groups.len() != package.fields().len() {
-        return Err(UNSAFE);
+        return Err(refused());
     }
     Ok(groups
         .into_iter()
@@ -80,7 +81,7 @@ pub(super) fn remove(
                 "RTF field removal requires a field of the body",
             ));
         }
-        let group = *groups.get(i).ok_or(UNSAFE)?;
+        let group = *groups.get(i).ok_or_else(refused)?;
         // Nested fields close before the field that holds them.
         let nested = groups
             .get(..i)
@@ -138,11 +139,11 @@ pub(super) fn verify_removal(old: &Package, new: &Package, removed: &[usize]) ->
                 || f.instruction != g.instruction
                 || f.result != g.result
         }) {
-            return Err(UNSAFE);
+            return Err(refused());
         }
     }
     if fields.next().is_some() {
-        return Err(UNSAFE);
+        return Err(refused());
     }
     Ok(())
 }
@@ -161,18 +162,17 @@ impl InlineObject {
         use crate::field::quoted_field_operand as quote;
         let mut code = String::from("HYPERLINK");
         for (prefix, value) in [(" ", url), (r" \l ", anchor), (r" \o ", tooltip)] {
-            if let Some(s) = value {
-                code.push_str(prefix);
-                code.push_str(&quote(s));
+            if let Some(value) = value {
+                code = format!("{code}{prefix}{}", quote(value));
             }
         }
         let field = crate::Field::parse_instruction(&code);
-        let link = field.hyperlink().ok_or(UNSAFE)?;
+        let link = field.hyperlink().ok_or_else(refused)?;
         if link.external_target() != url
             || link.bookmark() != anchor
             || link.screen_tip() != tooltip
         {
-            return Err(UNSAFE);
+            return Err(refused());
         }
         // Word underlines a link. The color it adds needs an entry in the
         // color table of the document.
