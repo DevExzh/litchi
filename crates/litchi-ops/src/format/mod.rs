@@ -17,6 +17,14 @@ mod biff_chart;
 pub(crate) mod cell_text;
 #[cfg(any(feature = "pptx", feature = "xlsx", feature = "docx", feature = "xlsb"))]
 pub(crate) mod chart;
+#[cfg(any(
+    feature = "pptx",
+    feature = "xlsx",
+    feature = "docx",
+    feature = "xlsb",
+    feature = "xls"
+))]
+mod chart_attr;
 #[cfg(feature = "doc")]
 pub mod doc;
 #[cfg(feature = "docx")]

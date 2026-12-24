@@ -6,7 +6,7 @@ use jiff::{SignedDuration, civil};
 use litchi_sheet::formula::text::number;
 
 use super::{numfmt::Kind, styles::Styles};
-use crate::shared::odf::xml::{push_attribute, push_text};
+use crate::shared::odf::xml::{is_xml_char, push_attribute};
 use crate::sheet::{
     model::*,
     ods::formula::{error_literal, formula},
@@ -174,19 +174,11 @@ impl Cells<'_> {
             Value::Text(id) => {
                 if let Some(rich) = self.book.strings.get(*id as usize) {
                     out.push_str(r#" o:value-type="string""#);
-                    if !rich.text.chars().all(crate::shared::odf::xml::is_xml_char) {
+                    if !rich.text.chars().all(is_xml_char) {
                         rec.degraded(Category::Text, loc, Reason::NotRepresentable)?;
                     }
-                    // Calc uses an explicit string value instead of the spans.
-                    // Keep it for plain whitespace-sensitive strings and for
-                    // carriage returns, which paragraph boundaries cannot retain.
-                    if rich.text.contains('\r')
-                        || (rich.runs.is_empty()
-                            && (rich.text.starts_with(' ')
-                                || rich.text.ends_with(' ')
-                                || rich.text.contains("  ")
-                                || rich.text.contains(['\t', '\n'])))
-                    {
+                    // Calc normalizes carriage returns in paragraph text.
+                    if rich.text.contains('\r') {
                         out.push_str(r#" o:string-value=""#);
                         push_attribute(out, &rich.text);
                         out.push_str(r#""><text:p>"#);
@@ -216,7 +208,7 @@ impl Cells<'_> {
             rec.dropped(Category::CharacterFormatting, loc, Reason::NotYetSupported)?;
         }
         if rich.runs.is_empty() {
-            push_text(out, &rich.text);
+            push_run_text(out, &rich.text);
             return Ok(());
         }
         let mut runs = rich.runs.iter().peekable();
@@ -239,37 +231,34 @@ impl Cells<'_> {
     }
 
     fn span(&self, out: &mut String, text: &str, font: Option<&str>) {
-        // Calc drops inline tab and line-break elements inside cell spans.
-        // Character references keep tabs and significant spaces, and opening a
-        // new paragraph carries the run's formatting onto the following line.
-        for (i, line) in text.split('\n').enumerate() {
-            if i != 0 {
-                out.push_str("</text:p><text:p>");
+        // Calc drops tab and break elements inside spans.
+        for part in text.split_inclusive(['\t', '\n']) {
+            let line = part.trim_end_matches(['\t', '\n']);
+            if !line.is_empty() {
+                if let Some(style) = font {
+                    let _ = write!(out, r#"<text:span text:style-name="{style}">"#);
+                }
+                push_run_text(out, line);
+                if font.is_some() {
+                    out.push_str("</text:span>");
+                }
             }
-            if line.is_empty() {
-                continue;
-            }
-            if let Some(style) = font {
-                let _ = write!(out, r#"<text:span text:style-name="{style}">"#);
-            }
-            push_run_text(out, line);
-            if font.is_some() {
-                out.push_str("</text:span>");
+            match part.as_bytes().last() {
+                Some(b'\t') => out.push_str("<text:tab/>"),
+                Some(b'\n') => out.push_str("</text:p><text:p>"),
+                _ => {},
             }
         }
     }
 }
 
 fn push_run_text(out: &mut String, text: &str) {
-    if text.starts_with(' ') || text.ends_with(' ') || text.contains("  ") {
-        for (i, part) in text.split(' ').enumerate() {
-            if i != 0 {
-                out.push_str("&#32;");
-            }
-            push_text(out, part);
-        }
+    if text.chars().all(is_xml_char) {
+        out.push_str(&litchi_odf_common::text::inline(text));
     } else {
-        push_text(out, text);
+        out.push_str(&litchi_odf_common::text::inline(
+            &text.chars().filter(|&c| is_xml_char(c)).collect::<String>(),
+        ));
     }
 }
 
@@ -415,8 +404,8 @@ fn rich_whitespace_does_not_override_calc_spans() {
     let source = String::from_utf8(archive.get_file("content.xml").unwrap()).unwrap();
     assert!(!source.contains(":string-value="));
     assert!(source.contains("two words</text:span>"));
-    assert!(source.contains("a&#32;&#32;b"));
-    assert!(source.contains("a&#9;b"));
+    assert!(source.contains(r#"a<text:s text:c="2"/>b"#));
+    assert!(source.contains("a</text:span><text:tab/><text:span"));
     assert!(source.contains("a</text:span></text:p><text:p><text:span"));
     for (cell, original) in package.workbook().unwrap().sheets()[0]
         .rows

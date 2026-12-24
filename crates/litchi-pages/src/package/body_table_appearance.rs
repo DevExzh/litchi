@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use litchi_iwa_archive::SourceCatalog;
 use litchi_iwa_archive::package::{EntryEdit, OwnedExactArtifacts, SharedBytes};
+use litchi_iwa_codecs::table::appearance as codec;
 use litchi_iwa_common::WireLimits;
 use litchi_iwa_core::archive::{
     ArchiveReferenceKind, ArchiveReferenceOccurrence, ArchiveReferencePolicy,
@@ -23,7 +24,6 @@ use litchi_iwa_protos::package_metadata_codec::{
     RewriteOptions as MetadataRewriteOptions, SaveTokenBatch, UuidBits,
     inspect_package_metadata_with_visitor, prepare_package_metadata_additions_and_save_tokens,
 };
-use litchi_iwa_protos::table_appearance_codec as codec;
 use thiserror::Error as ThisError;
 
 use super::{Package, table_lock};

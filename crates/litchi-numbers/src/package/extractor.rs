@@ -29,6 +29,10 @@ use super::{Index, Resolved};
 use crate::MAX_TEXT_BYTES;
 use crate::cell::FiniteF64;
 use crate::cell::Value as CellValue;
+use litchi_iwa_codecs::table::group_node_category::{
+    self as group_node_category_codec, CategoryValueView, GroupNodeView,
+};
+use litchi_iwa_codecs::table::info as table_info_codec;
 use litchi_iwa_codecs::text::comment_storage as comment_storage_codec;
 use litchi_iwa_common::comment::{AuthorId, Comment, StorageId, Uuid};
 use litchi_iwa_common::formula::FiniteF64 as CommonFiniteF64;
@@ -41,8 +45,6 @@ use litchi_iwa_common::wire::{WireDescent, preflight_wire_tree};
 use litchi_iwa_common::{LimitKind, WireLimits};
 #[cfg(test)]
 use litchi_iwa_protos::Message as _;
-use litchi_iwa_protos::group_node_category_codec::{self, CategoryValueView, GroupNodeView};
-use litchi_iwa_protos::table_info_codec;
 #[cfg(test)]
 use litchi_iwa_protos::tsce;
 use litchi_iwa_protos::{numbers_formula_codec, numbers_table_cell_storage_codec, tst};
@@ -4273,20 +4275,19 @@ fn build_formula_reference_maps(
             7,
             budget.maximum_work,
         )?)?;
-        let options = litchi_iwa_protos::numbers_sheet_order_codec::DecodeOptions::new(
+        let options = litchi_iwa_codecs::numbers::sheet_order::DecodeOptions::new(
             root.data.len().max(1),
             root.data.len().saturating_mul(2).max(1),
             budget.maximum_work.max(1),
             2,
             budget.maximum_retained_entries.saturating_add(1).max(1),
         );
-        let sheet_order =
-            litchi_iwa_protos::numbers_sheet_order_codec::decode_document_sheet_order(
-                &root.data, options,
-            )
-            .map_err(|_error| Error::MalformedPayload {
-                path: SemanticPath::Document,
-            })?;
+        let sheet_order = litchi_iwa_codecs::numbers::sheet_order::decode_document_sheet_order(
+            &root.data, options,
+        )
+        .map_err(|_error| Error::MalformedPayload {
+            path: SemanticPath::Document,
+        })?;
         for sheet_reference in sheet_order.sheet_references() {
             budget.charge_work(1)?;
             let Some(sheet_object) =
