@@ -459,7 +459,7 @@ impl AppendedRun {
                 matches!(
                     key.as_str(),
                     "bold" | "italic" | "size" | "underline" | "color" | "font"
-                ) || (replay && (key == "rStyle" || super::run_effect_key(key.as_str())))
+                ) || (replay && super::run_effect_key(key.as_str()))
             })
         {
             return None;

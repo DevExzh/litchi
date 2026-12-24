@@ -755,7 +755,8 @@ pub(crate) fn run_effect_key(key: &str) -> bool {
         .any(|p| p.name == key)
         || matches!(
             key,
-            "strike"
+            "rStyle"
+                | "strike"
                 | "dstrike"
                 | "caps"
                 | "smallcaps"

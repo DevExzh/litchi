@@ -32,6 +32,7 @@ pub(super) fn emit(
     }
     let mut references = Vec::new();
     let mut skipped = false;
+    let mut names = std::collections::HashSet::new();
     for node in children(&Node::Doc(root.styles_node())) {
         let node = node?;
         let Some(index) = node
@@ -48,6 +49,7 @@ pub(super) fn emit(
             skipped = true;
             continue;
         }
+        let duplicate = !names.insert(s.name.to_ascii_lowercase());
         let default = match index {
             0 => Some("Normal"),
             10 => Some("DefaultParagraphFont"),
@@ -72,6 +74,7 @@ pub(super) fn emit(
         }
         let id = style_id(&node)?;
         if id.is_empty()
+            || id.encode_utf16().count() > 253
             || s.name.trim().is_empty()
             || s.name.encode_utf16().count() > 253
             || (default.is_none() && known.iter().any(|k| k.eq_ignore_ascii_case(&id)))
@@ -101,6 +104,12 @@ pub(super) fn emit(
             }
             out.set(&format!("/styles/{original}"), props);
         } else {
+            // The reader accepts duplicate display names and disambiguates
+            // their ids by slot. Use the unique id as the replay name.
+            if duplicate || s.name.encode_utf16().count() + 1 + id.encode_utf16().count() > 253 {
+                props = props.into_iter().filter(|(key, _)| key != "name").collect();
+                skipped = true;
+            }
             out.add("/styles", ElementKind::Style, props);
         }
         if !known.contains(&id) {

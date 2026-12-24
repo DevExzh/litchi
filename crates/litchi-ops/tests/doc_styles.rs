@@ -70,10 +70,14 @@ fn style_references_resolve_in_the_batch_and_replay() {
         ),
         set(P, &[("size", "18pt"), ("bold", "true")]),
     ];
-    let result = file.batch(&items, BatchMode::Atomic).unwrap_or_else(|e| panic!("{e} at {:?}",e.item()));
+    let result = file
+        .batch(&items, BatchMode::Atomic)
+        .unwrap_or_else(|e| panic!("{e} at {:?}", e.item()));
     let saved = open_bytes(result.file().to_bytes().unwrap()).unwrap();
     let dump = saved.dump().unwrap();
-    let replay = file.batch(dump.items(), BatchMode::Atomic).unwrap_or_else(|e| panic!("{e} {:#?}",dump.items()));
+    let replay = file
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap_or_else(|e| panic!("{e} {:#?}", dump.items()));
     for doc in [&saved, replay.file()] {
         check(doc, P, "linked", "Accent");
         check(doc, C, "linked", "TitleText");
@@ -107,6 +111,7 @@ fn word_style_keeps_equal_operands_and_replaces_only_the_requested_properties() 
             ("name", "Heading 1"),
             ("bold", "true"),
             ("size", "14pt"),
+            ("color", "#365F91"),
             ("basedOn", "Normal"),
             ("linked", "Heading1Char"),
             ("keepNext", "true"),
@@ -275,7 +280,10 @@ fn removing_a_style_leaves_a_hole_and_checks_references() {
         add(&[("name", "Child"), ("basedOn", "Parent")]),
         set("/body/p[1]", &[("style", "Child"), ("text", "Saved")]),
     ];
-    let doc = file.batch(&items, BatchMode::Atomic).unwrap_or_else(|e| panic!("{e} at {:?}",e.item())).into_file();
+    let doc = file
+        .batch(&items, BatchMode::Atomic)
+        .unwrap_or_else(|e| panic!("{e} at {:?}", e.item()))
+        .into_file();
     assert!(doc.remove(NORMAL).is_err());
     assert!(
         doc.remove("/styles/Parent")
@@ -331,4 +339,21 @@ fn a_revision_keeps_the_original_upx_and_author() {
     assert_eq!(old.revision, new.revision);
     assert_eq!(old.property_sets[2], new.property_sets[2]);
     assert_eq!(new.paragraph_sprms().unwrap(), [5, 36, 1]);
+}
+
+#[test]
+fn duplicate_display_names_replay_by_id() {
+    let input = include_bytes!("../../../test-data/ole/doc/duplicate-style-names.doc");
+    let file = open_bytes(input.to_vec()).unwrap();
+    let dump = file.dump().unwrap();
+    let saved = create(FileFormat::Doc)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    check(
+        saved.file(),
+        "/styles/AbsatzStandardschriftart15",
+        "type",
+        "character",
+    );
 }

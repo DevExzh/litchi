@@ -128,8 +128,20 @@ fn replace(group: &mut Vec<u8>, ops: &[u16], fragment: &[u8], changing_base: boo
     let mut found = false;
     let mut same = true;
     for s in existing.iter().filter(|s| ops.contains(&s.opcode)) {
-        found = true;
         let value = s.operand_bytes();
+        // Word stores automatic as the palette fallback for an RGB
+        // colour outside the Word 97 palette. Only the RGB record can
+        // establish equality in that case.
+        if s.opcode == crate::sprm_operations::SPRM_C_ICO
+            && value == [0]
+            && fragment.get(2) == Some(&0)
+            && incoming
+                .iter()
+                .any(|n| n.opcode == crate::sprm_operations::SPRM_C_CV)
+        {
+            continue;
+        }
+        found = true;
         let relative = !changing_base && s.opcode >> 13 == 0;
         same &= incoming.iter().any(|n| {
             n.opcode == s.opcode
@@ -262,9 +274,11 @@ impl Edit {
             let mut chp = record.get(start..start + length).ok_or(INVALID)?.to_vec();
             for &v in change.character {
                 let mut fragment = self.character_value_fragment(v)?;
-                if matches!(v, CharacterValue::Color(None)) {
-                    fragment.extend(crate::sprm_operations::SPRM_C_ICO.to_le_bytes());
-                    fragment.push(0);
+                if matches!(v, CharacterValue::Color(_)) {
+                    let [lo, hi] = crate::sprm_operations::SPRM_C_ICO.to_le_bytes();
+                    if !fragment.starts_with(&[lo, hi]) {
+                        fragment.splice(..0, [lo, hi, 0]);
+                    }
                 }
                 crate::parts::styles::validate_character_style_sprms(&fragment, false)
                     .map_err(Error::Invalid)?;

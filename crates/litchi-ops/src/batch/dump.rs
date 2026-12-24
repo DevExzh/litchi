@@ -981,6 +981,8 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         }
     }
     #[cfg(feature = "doc")]
+    let template_styles = doc.styles.len();
+    #[cfg(feature = "doc")]
     if let Node::Doc(source) = root {
         doc_styles::emit(out, source, &mut doc.styles)?;
     }
@@ -994,7 +996,22 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     for child in children(root) {
         let child = child?;
         if child.kind() == ElementKind::Body {
+            #[cfg(feature = "doc")]
+            let before_body = out.items.len();
             body(out, &child, "/body", &doc, format == FileFormat::Odt)?;
+            #[cfg(feature = "doc")]
+            if format == FileFormat::Doc
+                && before_body > 1
+                && out.items.len() > crate::transaction::SemanticLimits::default().max_operations()
+            {
+                // Repeat only an over-budget dump using the blank document's
+                // styles. This removes dependent references together.
+                doc.styles.truncate(template_styles);
+                *out = Out::new(format);
+                out.items.push(meta());
+                doc::warn(out, "dump skipped DOC styles at the batch item limit");
+                body(out, &child, "/body", &doc, false)?;
+            }
         } else if format == FileFormat::Docx
             && matches!(child.kind(), ElementKind::Footnotes | ElementKind::Endnotes)
         {
