@@ -390,14 +390,8 @@ pub(in crate::advanced) fn shift(
                     && super::is_element(prev, crate::advanced::TEXT, "soft-page-break")
             })
             .map_or(s.start, |prev| prev.start);
-        let repeat = |n: u32| -> Result<String> {
-            let tag = set_attr(
-                &xml[s.start..s.tag_end],
-                "table:number-rows-repeated",
-                (n > 1).then(|| n.to_string()).as_deref(),
-            )?;
-            Ok(tag + &xml[s.tag_end..s.end])
-        };
+        let inner = columns::nested(s, &mut edits);
+        let repeat = |n| grid.fragment(run, n, "table:number-rows-repeated", inner);
         if let Some(mut data) = insert {
             if sf::attribute(xml, s, b"table:visibility")?.as_deref() == Some("filter")
                 && data == sf::row_markup(1, &[], "", None)
@@ -410,6 +404,7 @@ pub(in crate::advanced) fn shift(
             }
             if run.repeat < MAX_ROWS && data == repeat(1)? {
                 markup = repeat(run.repeat + 1)?;
+                columns::consume(inner);
                 s.start..s.end
             } else if at == run.first {
                 markup = data;
@@ -418,10 +413,12 @@ pub(in crate::advanced) fn shift(
                 markup = repeat(at - run.first)?;
                 markup.push_str(&data);
                 markup.push_str(&repeat(run.repeat - (at - run.first))?);
+                columns::consume(inner);
                 s.start..s.end
             }
         } else if run.repeat > 1 {
             markup = repeat(run.repeat - 1)?;
+            columns::consume(inner);
             s.start..s.end
         } else {
             // Removing a group's last member also removes its empty wrappers.
@@ -454,6 +451,7 @@ pub(in crate::advanced) fn shift(
         edits.push(edit);
         return splice_sheet(source, edits, max);
     };
+    edits.retain(|(r, b)| !r.is_empty() || !b.is_empty());
     edits.push((range, compact(markup)?));
     splice_sheet(source, edits, max)
 }

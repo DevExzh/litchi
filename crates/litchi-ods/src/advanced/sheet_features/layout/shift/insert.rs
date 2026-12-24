@@ -1,9 +1,9 @@
 //! Insert bare rows at increasing logical positions in a single publication.
 
 use super::{
-    Change, Grid, LogicalRowOperation, MAX_ROWS, Result, Splice, after_rows, invalid, sf,
-    splice_sheet,
+    Change, Grid, LogicalRowOperation, MAX_ROWS, Result, after_rows, invalid, sf, splice_sheet,
 };
+use crate::advanced::bounded_append;
 
 pub(super) fn batch(
     source: &[u8],
@@ -45,6 +45,7 @@ pub(super) fn batch(
         );
     }
     let mut edits = grid.plan(Change::InsertRows(&at))?;
+    let refs = edits.len();
     let mut rest = &at[..];
     for r in rows {
         let Some(&first) = rest.first() else {
@@ -53,37 +54,53 @@ pub(super) fn batch(
         if first >= r.first + r.repeat {
             continue;
         }
-        if first != r.first {
-            return invalid("ODS bulk insertion splits a repeated row");
-        }
-        let n = rest.partition_point(|&x| x == first);
         let s = &spans[r.span];
-        let pos = spans[..r.span]
-            .last()
-            .filter(|p| p.parent == s.parent && sf::is_element(p, sf::TEXT, "soft-page-break"))
-            .map_or(s.start, |p| p.start);
-        edits.push(blank(
-            pos,
-            n,
-            sf::attribute(xml, s, b"table:visibility")?.as_deref() == Some("filter"),
-        )?);
-        rest = &rest[n..];
+        let filtered = sf::attribute(xml, s, b"table:visibility")?.as_deref() == Some("filter");
+        let end = r.first + r.repeat;
+        let n = rest.partition_point(|&x| x < end);
+        let (mut cuts, tail) = rest.split_at(n);
+        rest = tail;
+        if cuts.last() == Some(&r.first) {
+            let pos = spans[..r.span]
+                .last()
+                .filter(|p| p.parent == s.parent && sf::is_element(p, sf::TEXT, "soft-page-break"))
+                .map_or(s.start, |p| p.start);
+            edits.push((pos..pos, blank(n, filtered)?.into_bytes()));
+            continue;
+        }
+        let inner = super::columns::nested(s, &mut edits[..refs]);
+        let mut start = r.first;
+        let mut text = String::new();
+        let piece = |n| grid.fragment(&r, n, "table:number-rows-repeated", inner);
+        while let Some(&cut) = cuts.first() {
+            if start < cut {
+                bounded_append(&mut text, &piece(cut - start)?, max)?;
+            }
+            let count = cuts.partition_point(|&x| x == cut);
+            bounded_append(&mut text, &blank(count, filtered)?, max)?;
+            cuts = &cuts[count..];
+            start = cut;
+        }
+        bounded_append(&mut text, &piece(end - start)?, max)?;
+        super::columns::consume(inner);
+        edits.push((s.start..s.end, super::compact(text)?));
     }
+    edits.retain(|(r, b)| !r.is_empty() || !b.is_empty());
     if let Some(&first) = rest.first() {
         if first != total {
             return invalid("ODS bulk insertion splits a repeated row");
         }
         let pos = after_rows(spans, table);
-        edits.push(blank(pos, rest.len(), false)?);
+        edits.push((pos..pos, blank(rest.len(), false)?.into_bytes()));
     }
     splice_sheet(source, edits, max)
 }
 
-fn blank(pos: usize, count: usize, filtered: bool) -> Result<Splice> {
+fn blank(count: usize, filtered: bool) -> Result<String> {
     let n = u32::try_from(count).map_err(|_| sf::invalid_error("too many inserted rows"))?;
     let mut text = sf::row_markup(n, &[], "", None);
     if filtered {
         text.insert_str("<table:table-row".len(), r#" table:visibility="filter""#);
     }
-    Ok((pos..pos, text.into_bytes()))
+    Ok(text)
 }

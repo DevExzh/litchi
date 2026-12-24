@@ -69,6 +69,40 @@ pub(super) enum Runs {
 }
 
 impl Grid<'_> {
+    pub(super) fn fragment(
+        &self,
+        run: &RowRun,
+        n: u32,
+        repeat: &str,
+        refs: &[Splice],
+    ) -> Result<String> {
+        let s = &self.spans[run.span];
+        let xml = self.xml;
+        let mut out = String::new();
+        let mut cursor = s.start;
+        let mut tag_end = s.tag_end - s.start;
+        for (range, bytes) in refs {
+            out.push_str(&xml[cursor..range.start]);
+            if range.start == s.start {
+                tag_end = bytes.len();
+            }
+            out.push_str(
+                std::str::from_utf8(bytes).map_err(|_| sf::invalid_error("invalid formula XML"))?,
+            );
+            cursor = range.end;
+        }
+        out.push_str(&xml[cursor..s.end]);
+        if n == run.repeat {
+            return Ok(out);
+        }
+        let tag = set_attr(
+            &out[..tag_end],
+            repeat,
+            (n > 1).then(|| n.to_string()).as_deref(),
+        )?;
+        Ok(tag + &out[tag_end..])
+    }
+
     pub(super) fn lines(
         &self,
         runs: &[RowRun],
@@ -105,33 +139,7 @@ impl Grid<'_> {
             return invalid("ODS line edit exceeds the grid");
         }
         let find = |i: u32| runs.iter().find(|r| i < r.first.saturating_add(r.repeat));
-        let fragment = |run: &RowRun, n: u32, refs: &[Splice]| -> Result<String> {
-            let s = &spans[run.span];
-            let mut out = String::new();
-            let mut cursor = s.start;
-            let mut tag_end = s.tag_end - s.start;
-            for (range, bytes) in refs {
-                out.push_str(&xml[cursor..range.start]);
-                if range.start == s.start {
-                    tag_end = bytes.len();
-                }
-                out.push_str(
-                    std::str::from_utf8(bytes)
-                        .map_err(|_| sf::invalid_error("invalid formula XML"))?,
-                );
-                cursor = range.end;
-            }
-            out.push_str(&xml[cursor..s.end]);
-            if n == run.repeat {
-                return Ok(out);
-            }
-            let tag = set_attr(
-                &out[..tag_end],
-                repeat,
-                (n > 1).then(|| n.to_string()).as_deref(),
-            )?;
-            Ok(tag + &out[tag_end..])
-        };
+        let fragment = |run: &RowRun, n: u32, refs: &[Splice]| self.fragment(run, n, repeat, refs);
         let mut data = blank.to_owned();
         if let Some(r) = cut.and_then(find) {
             let s = &spans[r.span];
@@ -194,13 +202,13 @@ impl Grid<'_> {
 
 // Fold the changed formula tags into the line that carries them. The
 // reference prefix stays sorted even while new line edits are appended.
-fn nested<'a>(s: &sf::Span, refs: &'a mut [Splice]) -> &'a mut [Splice] {
+pub(super) fn nested<'a>(s: &sf::Span, refs: &'a mut [Splice]) -> &'a mut [Splice] {
     let start = refs.partition_point(|(r, _)| r.start < s.start);
     let end = refs.partition_point(|(r, _)| r.start < s.end);
     &mut refs[start..end]
 }
 
-fn consume(inner: &mut [Splice]) {
+pub(super) fn consume(inner: &mut [Splice]) {
     for (r, bytes) in inner {
         r.end = r.start;
         bytes.clear();
