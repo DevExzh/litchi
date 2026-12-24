@@ -154,6 +154,9 @@ fn invalid_sources_axes_and_overlaps_are_atomic() {
         ("cols", "Sales region"),
         ("filter", "absent"),
         ("aggregate", "bad"),
+        ("aggregate", "sum,bad"),
+        ("cols", "9"),
+        ("cols", "absent:month"),
     ] {
         let err = file
             .add("/Sheet1", pivot().prop(Key::wire(key), value))
@@ -250,7 +253,10 @@ fn warning_retries_keep_the_other_settings_and_aggregate_order() {
             "/Sheet1",
             NewNode::wire("pivot")
                 .prop(Key::wire("source"), "A1:D4")
-                .prop(Key::wire("valueFields"), "Price:sum,Price:min,Price:max"),
+                .prop(
+                    Key::wire("valueFields"),
+                    "Price:sum,Price:min:percent_of_total",
+                ),
         )
         .err()
         .unwrap();
@@ -308,4 +314,252 @@ fn members_are_sorted_and_repeated_headings_numbered() {
     ] {
         assert!(xml.contains(expected), "{expected}\n{xml}");
     }
+}
+
+/// A workbook whose rows hold the given cells, `None` for a missing one, with
+/// a date format on column B.
+fn table(rows: &[[Option<&str>; 3]]) -> File {
+    let file = litchi_ops::create(FileFormat::Xlsx).unwrap();
+    file.edit(|tx| {
+        for (y, row) in rows.iter().enumerate() {
+            for (x, text) in row.iter().enumerate() {
+                let Some(text) = text else { continue };
+                let path = format!("/Sheet1/{}{}", ["A", "B", "C"][x], y + 1);
+                let props = match text.parse::<f64>() {
+                    Ok(n) => props! {Key::wire("value")=>n},
+                    Err(_) => props! {Key::wire("value")=>*text},
+                };
+                tx.set(path.as_str(), props)?;
+                if x == 1 && y > 0 {
+                    let format = props! {Key::wire("numFmt")=>"yyyy-mm-dd hh:mm"};
+                    tx.set(path.as_str(), format)?;
+                }
+            }
+        }
+        Ok(())
+    })
+    .unwrap()
+    .into_file()
+}
+
+fn part(file: &File, name: &str) -> String {
+    let bytes = file.to_bytes().unwrap();
+    let package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let name = litchi_opc::PackURI::new(name).unwrap();
+    let part = package.get_part(&name).unwrap();
+    std::str::from_utf8(part.blob()).unwrap().to_owned()
+}
+
+fn report(rows: &str, values: &str) -> NewNode<'static> {
+    NewNode::wire("pivottable")
+        .prop(Key::wire("source"), "A1:C9")
+        .prop(Key::wire("position"), "F3")
+        .prop(Key::wire("rows"), rows.to_owned())
+        .prop(Key::wire("values"), values.to_owned())
+}
+
+#[test]
+fn every_field_with_a_default_subtotal_has_the_default_item() {
+    let file = source();
+    for subtotals in ["on", "off"] {
+        let node = pivot()
+            .prop(Key::wire("cols"), "Year")
+            .prop(Key::wire("filters"), "Channel")
+            .prop(Key::wire("subtotals"), subtotals);
+        let added = file.add("/Sheet1", node).unwrap();
+        let xml = part(&added.file, "/xl/pivotTables/pivotTable1.xml");
+        let mut axes = 0;
+        for field in xml.split("<pivotField ").skip(1) {
+            let (attributes, content) = field.split_once('>').unwrap();
+            if attributes.contains("axis=") {
+                axes += 1;
+                assert_eq!(
+                    !attributes.contains(r#"defaultSubtotal="0""#),
+                    content.contains(r#"<item t="default"/>"#),
+                    "{xml}"
+                );
+            }
+        }
+        assert_eq!(axes, 3);
+        let page = xml.split(r#"axis="axisPage""#).nth(1).unwrap();
+        let page = page.split("</pivotField>").next().unwrap();
+        assert!(page.ends_with(r#"<item t="default"/></items>"#), "{page}");
+    }
+}
+
+#[test]
+fn numbers_of_any_size_can_have_a_date_format() {
+    let serials = ["0", "0.5", "1", "59", "60", "61", "-1", "10000000"];
+    let mut rows = vec![[Some("K"), Some("T"), Some("V")]];
+    rows.extend(serials.map(|n| [Some("a"), Some(n), Some("1")]));
+    let file = table(&rows);
+    for rows in ["K", "T"] {
+        let added = file.add("/Sheet1", report(rows, "V")).unwrap();
+        let cache = part(&added.file, "/xl/pivotCache/pivotCacheDefinition1.xml");
+        for item in [
+            r#"<d v="1899-12-30T00:00:00"/>"#,
+            r#"<d v="1899-12-30T12:00:00"/>"#,
+            r#"<d v="1899-12-31T00:00:00"/>"#,
+            r#"<d v="1900-02-27T00:00:00"/>"#,
+            r#"<d v="1900-02-28T00:00:00"/>"#,
+            r#"<d v="1900-03-01T00:00:00"/>"#,
+            r#"<n v="-1"/>"#,
+            r#"<n v="10000000"/>"#,
+        ] {
+            assert!(cache.contains(item), "{item}\n{cache}");
+        }
+    }
+    // The label shows what the source cell shows.
+    let added = file.add("/Sheet1", report("T", "V")).unwrap();
+    assert_eq!(
+        prop(&added.file, "/Sheet1/F6", "display"),
+        prop(&file, "/Sheet1/B3", "display")
+    );
+}
+
+#[test]
+fn headings_are_named_as_displayed() {
+    let mut rows = vec![[Some("Ratio: a\nb"), Some("45200"), Some(" V ")]];
+    rows.extend([[Some("x"), Some("45200"), Some("2")]; 8]);
+    let file = table(&rows)
+        .set("/Sheet1/B1", props! {Key::wire("numFmt")=>"yyyy-mm-dd"})
+        .unwrap();
+    for (rows, values, fields, expected) in [
+        ("Ratio: a\nb", "V", "Ratio: a\nb", " V :sum"),
+        (
+            "2023-10-01",
+            "Ratio: a\nb:count",
+            "2023-10-01",
+            "Ratio: a\nb:count",
+        ),
+        // Zero-based column numbers, repeated and empty names.
+        ("1,,1,", "2", "2023-10-01", " V :sum"),
+    ] {
+        let added = file.add("/Sheet1", report(rows, values)).unwrap().file;
+        let pivot = "/Sheet1/pivottable[1]";
+        assert_eq!(prop(&added, pivot, "rows"), fields);
+        assert_eq!(prop(&added, pivot, "values"), expected);
+    }
+}
+
+#[test]
+fn every_aggregate_name_is_accepted() {
+    let file = source();
+    let schema = include_str!("../../../test-data/officecli/schemas/help/xlsx/pivottable.json");
+    let names = schema.split("One of ").nth(1).unwrap();
+    let names = names.split(".\"").next().unwrap();
+    assert_eq!(names.split(", ").count(), 11);
+    let others = "average, stdDev, stdDevp, std, stdp, variance, countNum";
+    let get = |values: &str, aggregate: &str| {
+        let node = NewNode::wire("pivottable")
+            .prop(Key::wire("source"), "A1:D4")
+            .prop(Key::wire("rows"), "Year")
+            .prop(Key::wire("values"), values.to_owned())
+            .prop(Key::wire("aggregate"), aggregate.to_owned());
+        let added = file.add("/Sheet1", node).unwrap_or_else(|e| panic!("{e}"));
+        prop(&added.file, "/Sheet1/pivottable[1]", "values")
+    };
+    for name in names.split(", ") {
+        assert_eq!(get(&format!("Price:{name}"), ""), format!("Price:{name}"));
+        assert_eq!(get("Price", name), format!("Price:{name}"));
+    }
+    for name in others.split(", ") {
+        get(&format!("Price:{name}:normal"), "");
+    }
+    assert_eq!(
+        get("Price,Year:max,Price,Price", "sum,min,count"),
+        "Price:sum,Year:max,Price:count,Price:count"
+    );
+    for values in [
+        "Price:sum:running_total",
+        "Price:percent",
+        "Price:sum:name=Net",
+    ] {
+        let node = NewNode::wire("pivottable")
+            .prop(Key::wire("source"), "A1:D4")
+            .prop(Key::wire("value"), values);
+        let error = file.add("/Sheet1", node).err().unwrap();
+        assert_eq!(error.code(), Code::UnsupportedProperty, "{values}");
+        assert_eq!(error.property_wire(), Some("value"));
+    }
+}
+
+#[test]
+fn captions_that_are_taken_are_numbered() {
+    let mut rows = vec![[Some("A"), Some("K"), Some("Sum of A")]];
+    rows.extend([[Some("2"), None, Some("3")]; 8]);
+    let node = report("K", "A,A,Sum of A,A:max");
+    let added = table(&rows).add("/Sheet1", node).unwrap().file;
+    for (at, caption) in [
+        ("G4", "Sum of A2"),
+        ("H4", "Sum of A3"),
+        ("I4", "Sum of Sum of A"),
+        ("J4", "Max of A"),
+    ] {
+        assert_eq!(prop(&added, &format!("/Sheet1/{at}"), "display"), caption);
+    }
+}
+
+#[test]
+fn rows_and_columns_through_a_report_or_its_source_stay() {
+    let file = source();
+    assert!(file.remove("/Sheet1/row[2]").is_ok());
+    let file = file.add(
+        "/",
+        NewNode::wire("sheet").prop(Key::wire("name"), "Report"),
+    );
+    let node = NewNode::wire("pivottable")
+        .prop(Key::wire("source"), "Sheet1!A1:D4")
+        .prop(Key::wire("rows"), "Year")
+        .prop(Key::wire("values"), "Price");
+    let file = file.unwrap().file.add("/Report", node).unwrap().file;
+    for path in [
+        "/Sheet1/row[2]",
+        "/Sheet1/col[2]",
+        "/Report/row[2]",
+        "/Report/col[1]",
+    ] {
+        let error = file.remove(path).err().unwrap();
+        assert_eq!(error.code(), Code::UnsupportedCapability, "{path}");
+    }
+}
+
+#[test]
+fn source_references_are_read_as_excel_writes_them() {
+    let input = include_bytes!("../../../test-data/ooxml/defined-names/pv-tablename.xlsx");
+    let file = litchi_ops::open_bytes(input.to_vec()).unwrap();
+    let node = |source: &str| {
+        NewNode::wire("pivot")
+            .prop(Key::wire("src"), source.to_owned())
+            .prop(Key::wire("position"), "G3")
+            .prop(Key::wire("rows"), "Field1")
+            .prop(Key::wire("values"), "Field2")
+    };
+    let added = file.add("/Tabelle2", node("Tabelle1[#All]")).unwrap().file;
+    assert_eq!(
+        prop(&added, "/Tabelle2/pivottable[2]", "source"),
+        "Tabelle1"
+    );
+    let name = NewNode::wire("namedrange")
+        .prop(Key::wire("name"), "Moving")
+        .prop(Key::wire("ref"), "OFFSET(Tabelle1!$A$1,0,0,3,2)");
+    let named = file.add("/", name).unwrap().file;
+    let error = named.add("/Tabelle2", node("Moving")).err().unwrap();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("src"));
+    let error = file.add("/Tabelle2", node("A1:B3[#All]")).err().unwrap();
+    assert_eq!(error.code(), Code::InvalidValue);
+
+    let added = source()
+        .add(
+            "/Sheet1",
+            NewNode::wire("pivot")
+                .prop(Key::wire("source"), " Sheet1 ! A1:D4 ")
+                .prop(Key::wire("values"), "Price"),
+        )
+        .unwrap();
+    assert_eq!(
+        prop(&added.file, "/Sheet1/pivottable[1]", "source"),
+        "Sheet1!A1:D4"
+    );
 }

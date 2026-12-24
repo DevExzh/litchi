@@ -1,13 +1,16 @@
 //! Bind headings to cache columns and build the view's field and item lists.
 
+use std::collections::HashSet;
+
 use super::{Create, Source, bad, calculate::Axis, unsupported};
-use crate::Result;
 use crate::pivot::{
     AxisType, ItemType, Layout,
+    cache::Field as CacheField,
     fields::{AxisField, AxisItem, DataField, Field, FieldItem, PageField, Subtotal},
     styles::{Location, TableLayout},
     writer::{TableDefinition, write_pivot_table_with_layout},
 };
+use crate::{Result, sheet::equivalent};
 
 #[derive(Default)]
 pub(super) struct View {
@@ -32,12 +35,38 @@ impl View {
         subtotals: bool,
     ) -> Result<Self> {
         let columns = &source.cache.cache_fields;
-        let find = |key, name: &str| {
-            source
-                .headings
-                .get(&crate::sheet::key(name))
+        // A field is named by its heading, with or without the blanks around
+        // it, or by its zero-based column number.
+        let locate = |name: &str| {
+            let exact = source.headings.get(&crate::sheet::key(name));
+            exact
                 .map(|&i| i as usize)
-                .ok_or_else(|| bad(key, "pivot field is not a source heading"))
+                .or_else(|| {
+                    let same = |c: &CacheField| equivalent(c.name.trim(), name.trim());
+                    columns.iter().position(same)
+                })
+                .or_else(|| name.parse().ok().filter(|&i| i < columns.len()))
+        };
+        let find = |key, name: &str| {
+            let Some(i) = locate(name) else {
+                if key == "values" {
+                    return Err(bad(key, "expected a source heading and a known aggregate"));
+                }
+                if name
+                    .split_once(':')
+                    .is_some_and(|(n, _)| locate(n).is_some())
+                {
+                    return Err(unsupported(key, "grouping expressions are unavailable"));
+                }
+                return Err(bad(key, "pivot field is not a source heading"));
+            };
+            if source.unusable[i] {
+                return Err(unsupported(
+                    key,
+                    "the source column has cells without a saved value",
+                ));
+            }
+            Ok(i)
         };
         if request.values.is_empty() || request.values.len() > 256 {
             return Err(bad(
@@ -65,6 +94,9 @@ impl View {
             for name in names {
                 let i = find(key, name)?;
                 let field = &mut view.fields[i];
+                if field.axis.as_ref() == Some(&axis) {
+                    continue;
+                }
                 if field.axis.replace(axis.clone()).is_some() {
                     return Err(bad(key, "a pivot field cannot appear on two axes"));
                 }
@@ -81,6 +113,8 @@ impl View {
                     }),
                 }
                 field.num_fmt_id = columns[i].num_fmt_id;
+                // Excel requires the default item wherever the flag is set,
+                // which it always is on a report filter.
                 field.default_subtotal = subtotals || axis == AxisType::AxisPage;
                 view.ranks[i].resize(columns[i].shared_items.len(), 0);
                 for (position, index) in source.sorted(i).into_iter().enumerate() {
@@ -90,7 +124,7 @@ impl View {
                         ..FieldItem::default()
                     });
                 }
-                if field.default_subtotal && axis != AxisType::AxisPage {
+                if field.default_subtotal {
                     field.items.push(FieldItem {
                         item_type: ItemType::Default,
                         ..FieldItem::default()
@@ -98,16 +132,9 @@ impl View {
                 }
             }
         }
+        let mut captions = HashSet::new();
         for (name, subtotal) in &request.values {
             let i = find("values", name)?;
-            // Calc aliases the third measure on a single source column to
-            // the first when refreshing the pivot.
-            if view.data.iter().filter(|d| d.fld as usize == i).count() >= 2 {
-                return Err(unsupported(
-                    "values",
-                    "use at most two measures per source field",
-                ));
-            }
             let function = match subtotal {
                 Subtotal::Sum => "Sum",
                 Subtotal::Count => "Count",
@@ -121,11 +148,15 @@ impl View {
                 Subtotal::StdDev => "StdDev",
                 Subtotal::StdDevP => "StdDevp",
             };
-            let caption = format!("{function} of {}", columns[i].name);
-            if view.data.iter().any(|d| d.name.as_ref() == Some(&caption))
-                || find("values", &caption).is_ok()
+            // Excel numbers a caption that a field or measure already has.
+            let base = format!("{function} of {}", columns[i].name);
+            let mut caption = base.clone();
+            let mut suffix = 1;
+            while !captions.insert(crate::sheet::key(&caption))
+                || source.headings.contains_key(&crate::sheet::key(&caption))
             {
-                return Err(bad("values", "duplicate pivot caption"));
+                suffix += 1;
+                caption = format!("{base}{suffix}");
             }
             if caption.encode_utf16().count() > 255 {
                 return Err(unsupported("values", "pivot caption is too long"));

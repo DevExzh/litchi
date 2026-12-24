@@ -276,21 +276,65 @@ fn function(text: &str, key: &'static str) -> Result<Subtotal> {
     static FUNCTIONS: &[Subtotal] = &[
         Sum, Count, CountNums, Min, Max, Product, Average, StdDev, StdDevP, Var, VarP,
     ];
-    if text.trim().eq_ignore_ascii_case("avg") {
-        return Ok(Average);
-    }
-    FUNCTIONS
-        .iter()
-        .copied()
-        .find(|f| f.as_str().eq_ignore_ascii_case(text.trim()))
+    static NAMES: &[(&str, Subtotal)] = &[
+        ("avg", Average),
+        ("countNum", CountNums),
+        ("std", StdDev),
+        ("stdev", StdDev),
+        ("stdp", StdDevP),
+        ("stdevp", StdDevP),
+        ("variance", Var),
+    ];
+    let text = text.trim();
+    let same = |name: &str| name.eq_ignore_ascii_case(text);
+    (NAMES.iter().find(|(name, _)| same(name)).map(|(_, f)| *f))
+        .or_else(|| FUNCTIONS.iter().copied().find(|f| same(f.as_str())))
         .ok_or_else(|| invalid(key, "unknown pivot aggregate"))
+}
+
+/// Split `Field:function:display` from the right, since a heading may hold
+/// colons. Anything unknown stays in the name, which then matches no heading.
+fn measure(tuple: &str) -> Result<(&str, Option<Subtotal>)> {
+    let known = |part: &str| function(part, "values").ok();
+    let display = |part: &str| {
+        let part = part.trim().replace('_', "").to_ascii_lowercase();
+        ["percent", "percentoftotal", "percentofrow", "percentofcol"].contains(&part.as_str())
+            || ["percentofcolumn", "runningtotal", "runtotal"].contains(&part.as_str())
+    };
+    let normal = |part: &str| part.trim().eq_ignore_ascii_case("normal");
+    let parts: Vec<_> = tuple.split(':').collect();
+    let captioned = parts[1..].iter().any(|part| {
+        (part.trim().get(..5)).is_some_and(|start| start.eq_ignore_ascii_case("name="))
+    }) || matches!(parts[1..], [.., f, d, last]
+        if known(f).is_some() && (normal(d) || display(d)) && !normal(last) && !display(last) && known(last).is_none());
+    if captioned || parts[1..].last().is_some_and(|last| display(last)) {
+        return Err(error(
+            Code::UnsupportedProperty,
+            "pivot display modes and custom captions are unavailable",
+        )
+        .with_property_wire("values"));
+    }
+    let mut name = tuple;
+    if let Some((rest, last)) = name.rsplit_once(':')
+        && normal(last)
+    {
+        name = rest;
+    }
+    let mut subtotal = None;
+    if let Some((rest, last)) = name.rsplit_once(':') {
+        subtotal = known(last);
+        if subtotal.is_some() || last.trim().is_empty() {
+            name = rest;
+        }
+    }
+    Ok((name.trim(), subtotal))
 }
 
 fn parse(props: &Props<'_>, add: bool) -> Result<Create> {
     let mut request = Create::default();
     let change = &mut request.settings;
     let mut values = String::new();
-    let mut default = Subtotal::Sum;
+    let mut defaults = vec![Subtotal::Sum];
     let mut seen = [false; PROPS.len()];
     for (key, prop) in props.iter() {
         let Some(i) = index(key.as_str(), add) else {
@@ -339,18 +383,8 @@ fn parse(props: &Props<'_>, add: bool) -> Result<Create> {
                         19 => &mut request.cols,
                         _ => &mut request.filters,
                     };
-                    for name in v.split(',').map(str::trim) {
-                        if name.contains(':') {
-                            return Err(error(
-                                Code::UnsupportedProperty,
-                                "grouping expressions are unavailable",
-                            ));
-                        }
-                        if name.is_empty() {
-                            return Err(invalid(spec.name, "expected a field name"));
-                        }
-                        axis.push(name.to_owned());
-                    }
+                    let names = v.split(',').map(str::trim);
+                    axis.extend(names.filter(|name| !name.is_empty()).map(str::to_owned));
                 },
                 (21, Some(Text(v))) => values = v.to_owned(),
                 (33, Some(Text(v))) => {
@@ -359,7 +393,15 @@ fn parse(props: &Props<'_>, add: bool) -> Result<Create> {
                             .map_err(|_| invalid("position", "expected an A1 address"))?,
                     )
                 },
-                (34, Some(Text(v))) => default = function(v, "aggregate")?,
+                (34, Some(Text(v))) => {
+                    defaults.clear();
+                    for name in v.split(',') {
+                        defaults.push(match name.trim() {
+                            "" => Subtotal::Sum,
+                            name => function(name, "aggregate")?,
+                        });
+                    }
+                },
                 (35, Some(Bool(v))) => request.show_drill = Some(v),
                 (27, Some(Bool(v))) => change.repeat_labels = Some(v),
                 (32, Some(Bool(v))) => change.default_subtotal = Some(v),
@@ -386,20 +428,15 @@ fn parse(props: &Props<'_>, add: bool) -> Result<Create> {
         if !seen[21] {
             return Err(super::missing("values", "a pivot needs a value field"));
         }
-        for tuple in values.split(',') {
-            let mut parts = tuple.split(':').map(str::trim);
-            let name = parts.next().unwrap_or_default();
-            let subtotal = match parts.next() {
-                Some(v) => function(v, "values")?,
-                None => default,
-            };
-            if parts.next().is_some() {
-                return Err(error(
-                    Code::UnsupportedProperty,
-                    "pivot display modes are unavailable",
-                )
-                .with_property_wire("values"));
+        // The aggregates line up with the values. The last one also covers
+        // the values after it, so that a single one is the default of all.
+        for (i, tuple) in values.split(',').enumerate() {
+            if tuple.trim().is_empty() {
+                continue;
             }
+            let (name, subtotal) = measure(tuple)?;
+            let default = defaults[i.min(defaults.len() - 1)];
+            let subtotal = subtotal.unwrap_or(default);
             request.values.push((name.to_owned(), subtotal));
         }
     }

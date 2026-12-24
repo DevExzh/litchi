@@ -76,7 +76,8 @@ anything is written; a write never applies part of a change.
 
 Add the report to the destination sheet. The source needs a header row
 with nonempty headings and at least one data row. A repeated heading is
-numbered as in Excel: `Price`, then `Price2`. Use a local A1
+numbered as in Excel: `Price`, then `Price2`. Name a field by the text its
+heading displays, or by its column number, counting from 0. Use a local A1
 range, a sheet-qualified range, a table name or a defined name referring
 to one worksheet range. The output includes saved cells and a copy of the
 source data in the pivot cache, including fields omitted from the report.
@@ -98,13 +99,15 @@ fn main() -> litchi::Result<()> {
 ```
 
 Items are sorted in ascending order: numbers and dates, text, logical
-values, errors and blanks. List fields in display order, separated by commas. Use `rows` and `cols`
-to group values and `filters` to add report filters initially set to all
-items. Each field in `values` takes an optional aggregate after a colon.
-Use at most two different measures per source field so that LibreOffice
-can refresh them independently. The `aggregate` property supplies the default,
-initially `sum`. Other choices are `count`, `avg` or `average`, `min`, `max`, `product`,
-`countNums`, `stdDev`, `stdDevp`, `var` and `varp`.
+values, errors and blanks. List fields in display order, separated by commas.
+Use `rows` and `cols` to group values and `filters` to add report filters
+initially set to all items. Each field in `values` takes an optional aggregate
+after a colon: `sum`, `count`, `avg`, `min`, `max`, `product`, `countNums`,
+`stdev`, `stdevp`, `var` or `varp`. Fields without one use `aggregate`, which
+is a single name or a list in the order of `values`. The last name of the list
+also covers the fields after it. Without `aggregate` they are summed.
+LibreOffice may mix up the measures when it refreshes a report with more than
+two measures of the same field.
 
 The `position` cell includes the filter area. By default the report starts
 one empty column after the source or at A1 on a different sheet.

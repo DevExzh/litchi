@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::calculate::{Axis, Datum, Summary};
+use super::source::shown;
 use super::view::{View, items};
 use super::{Create, Source, bad, unsupported};
 use crate::cell::{Content, ErrorValue, Number, Value};
@@ -36,7 +37,7 @@ fn label(source: &Source, field: u32, index: usize) -> Result<(Value, Option<u32
     let field = field as usize;
     if let Some(Some((serial, style))) = source.serials[field].get(index) {
         let number = Number::new(serial.to_string())?;
-        return Ok((Value::Number(number), Some(*style)));
+        return Ok((Value::Number(number), Some(style.raw())));
     }
     let value = match &source.cache.cache_fields[field].shared_items[index] {
         Item::Missing => Value::text("(blank)"),
@@ -50,15 +51,18 @@ fn label(source: &Source, field: u32, index: usize) -> Result<(Value, Option<u32
 }
 
 /// The caption of a subtotal: the member followed by `Total` or its measure.
-fn total_label(source: &Source, field: u32, index: usize, suffix: &str) -> Value {
-    let item = &source.cache.cache_fields[field as usize].shared_items[index];
-    let name = if matches!(item, Item::Missing) {
+fn total_label(source: &Source, field: u32, index: usize, suffix: &str) -> Result<Value> {
+    let field = field as usize;
+    let item = &source.cache.cache_fields[field].shared_items[index];
+    let name = if let Some(Some((serial, style))) = source.serials[field].get(index) {
+        shown(style, *serial, source.date_1904)?
+    } else if matches!(item, Item::Missing) {
         "(blank)".into()
     } else {
         item.as_string()
     };
     let name = name.trim_end_matches("T00:00:00");
-    Value::text(format!("{name} {suffix}"))
+    Ok(Value::text(format!("{name} {suffix}")))
 }
 
 /// The result cells, addressed by worksheet row and by column of the report.
@@ -278,7 +282,7 @@ impl Grid {
                 // Several measures each name their total in the member's row.
                 for (m, data) in view.data.iter().enumerate() {
                     let name = data.name.as_deref().filter(|_| multi).unwrap_or("Total");
-                    let value = total_label(source, field, member, name);
+                    let value = total_label(source, field, member, name)?;
                     cells.put(top + 1 + depth, x + m, value)?;
                 }
             } else {
@@ -319,7 +323,7 @@ impl Grid {
                 let field = view.rows[d].x;
                 let member = view.member(field, v);
                 if !outline && group.len() < nr && d + 1 == group.len() {
-                    cells.put(y, d, total_label(source, field, member, "Total"))?;
+                    cells.put(y, d, total_label(source, field, member, "Total")?)?;
                 } else if previous.get(..=d) != Some(&group[..=d]) {
                     cells.put_styled(
                         y,

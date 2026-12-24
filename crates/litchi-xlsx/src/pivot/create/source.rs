@@ -7,7 +7,7 @@ use super::{bad, unsupported};
 use crate::cell::{Cell, Value};
 use crate::pivot::cache::{CacheRecord, Definition, Field, Item, Records};
 use crate::sheet::{equivalent, key};
-use crate::{DateSystem, Rect, Result, Workbook, Worksheet};
+use crate::{DateSystem, Rect, Result, Style, Workbook, Worksheet};
 use litchi_sheet::names::split_pivot_source_name;
 
 pub(super) struct Source {
@@ -15,11 +15,57 @@ pub(super) struct Source {
     pub area: Rect,
     pub cache: Definition,
     pub records: Records,
+    // Columns by folded field name.
     pub headings: HashMap<Box<str>, u32>,
     // A date-formatted number keeps its serial and cell style for arithmetic
     // and labels, while its cached member uses the ISO representation
     // required by SpreadsheetML.
-    pub serials: Vec<Vec<Option<(f64, u32)>>>,
+    pub serials: Vec<Vec<Option<(f64, Style)>>>,
+    // Columns holding a formula without a saved result or an unknown cell.
+    pub unusable: Vec<bool>,
+    pub date_1904: bool,
+}
+
+/// A number as its cell displays it.
+pub(super) fn shown(style: &Style, number: f64, date_1904: bool) -> Result<String> {
+    let format = style.format()?;
+    Ok(litchi_sheet::number_format::display(
+        &litchi_core::sheet::CellValue::Float(number),
+        format.number_format().code().unwrap_or("General"),
+        date_1904,
+    )
+    .to_string())
+}
+
+/// The date and time Excel saves in a cache for a date-formatted number.
+/// Excel counts from 30 December 1899, also below serial 60, where the
+/// displayed date is one day later. Numbers outside the calendar have none.
+fn date_text(serial: f64, date_1904: bool) -> Option<String> {
+    // Days from 1 March of the year 0 to the first day of the system.
+    let epoch = if date_1904 { 695_361 } else { 693_899 };
+    let limit = if date_1904 { 2_957_004.0 } else { 2_958_466.0 };
+    let seconds = (serial * 86_400.0).round();
+    if !(0.0..limit * 86_400.0).contains(&seconds) {
+        return None;
+    }
+    let seconds = seconds as u64;
+    let days = seconds / 86_400 + epoch;
+    // Years start in March, so that a leap day ends its year.
+    let (era, day) = (days / 146_097, days % 146_097);
+    let year = (day - day / 1_460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    let date = day - (153 * month + 2) / 5 + 1;
+    let (month, next) = if month < 10 {
+        (month + 3, 0)
+    } else {
+        (month - 9, 1)
+    };
+    let year = era * 400 + year + next;
+    let (hour, minute, second) = (seconds / 3_600 % 24, seconds / 60 % 60, seconds % 60);
+    Some(format!(
+        "{year:04}-{month:02}-{date:02}T{hour:02}:{minute:02}:{second:02}"
+    ))
 }
 
 #[inline(never)]
@@ -29,18 +75,27 @@ fn resolve(
     text: &str,
 ) -> Result<(Worksheet, Rect, Option<String>)> {
     let missing = || bad("source", "expected a local range, table or defined name");
+    // The whole of a table is what a pivot reads anyway.
+    let (text, whole) = match text.split_at_checked(text.len().saturating_sub(6)) {
+        Some((table, area)) if area.eq_ignore_ascii_case("[#all]") => (table, true),
+        _ => (text, false),
+    };
     if text.contains(['[', ']']) {
         return Err(missing());
     }
     let (qualifier, name) = split_pivot_source_name(text);
+    let name = name.trim();
     let sheet = match qualifier.as_deref() {
-        Some(s) => book.sheet(s)?.ok_or_else(missing)?,
+        Some(s) => match book.sheet(s)? {
+            Some(sheet) => sheet,
+            None => book.sheet(s.trim())?.ok_or_else(missing)?,
+        },
         None => target.clone(),
     };
-    if let Ok(area) = Rect::from_a1(&name) {
+    if !whole && let Ok(area) = Rect::from_a1(name) {
         return Ok((sheet, area, None));
     }
-    if let Some((owner, part)) = book.table(&name)? {
+    if let Some((owner, part)) = book.table(name)? {
         let table = part.table();
         if (qualifier.is_some() && sheet.position() != owner.position())
             || table.header_row_count == Some(0)
@@ -61,7 +116,7 @@ fn resolve(
         .defined_names()
         .iter()
         .filter(|d| {
-            equivalent(&d.name, &name)
+            equivalent(&d.name, name)
                 && d.local_sheet_id
                     .is_none_or(|id| id as usize == sheet.position())
         })
@@ -75,7 +130,9 @@ fn resolve(
             "a named pivot source needs a local worksheet range",
         ));
     };
-    let owner = book.sheet(owner.as_str())?.ok_or_else(missing)?;
+    let owner = book
+        .sheet(owner.as_str())?
+        .ok_or_else(|| unsupported("source", "a named pivot source needs a single range"))?;
     if defined.local_sheet_id.is_some() && sheet.position() != owner.position() {
         return Err(unsupported(
             "source",
@@ -156,11 +213,14 @@ impl Source {
         cache.cache_fields.resize_with(width, Field::default);
         let mut records = Records::default();
         let mut serials = vec![Vec::new(); width];
+        let mut unusable = vec![false; width];
+        let date_1904 = book.date_system() == DateSystem::Excel1904;
         let mut dictionaries = vec![HashMap::new(); width];
         let mut cells = sheet.cells(area)?.peekable();
         let mut headings = HashMap::new();
         let mut bytes = 0;
         for row in area.start().row().get()..area.end().0 {
+            let heading = row == area.start().row().get();
             let mut record = CacheRecord {
                 values: Vec::with_capacity(width),
             };
@@ -179,10 +239,8 @@ impl Source {
                             f.cached().map(crate::formula::Cache::value)
                         },
                         _ => {
-                            return Err(unsupported(
-                                "source",
-                                "pivot sources require stored cell values",
-                            ));
+                            unusable[i] = true;
+                            None
                         },
                     };
                     item = match value {
@@ -191,37 +249,46 @@ impl Source {
                         },
                         Some(Value::Bool(b)) => Item::Boolean(*b),
                         Some(Value::Error(e)) => Item::Error(e.as_str().into()),
-                        Some(Value::Date(d)) => Item::DateTime(d.as_str().into()),
+                        Some(Value::Date(d)) => {
+                            let time = if d.contains('T') { "" } else { "T00:00:00" };
+                            Item::DateTime(format!("{}{time}", d.as_str()))
+                        },
                         Some(Value::Number(n)) => {
-                            let n = n
-                                .as_f64()
-                                .ok_or_else(|| bad("source", "invalid pivot number"))?;
-                            let mut item = Item::Number(n);
-                            if let Some(style) = sheet.style(at)? {
-                                let format = style.format()?;
-                                let number = format.number_format();
-                                field.num_fmt_id.get_or_insert(
-                                    crate::style::cell_format::raw::number_format_id(&number),
-                                );
-                                if number.is_date_time() {
-                                    let date = litchi_sheet::number_format::display(
-                                        &litchi_core::sheet::CellValue::Float(n),
-                                        r#"yyyy-mm-dd"T"hh:mm:ss"#,
-                                        book.date_system() == DateSystem::Excel1904,
-                                    )
-                                    .to_string();
-                                    crate::cell::Date::new(date.clone())?;
-                                    serial = Some((n, style.raw()));
-                                    item = Item::DateTime(date);
+                            let n = n.as_f64().unwrap_or_else(|| {
+                                unusable[i] = true;
+                                0.0
+                            });
+                            let style = sheet.style(at)?;
+                            if heading {
+                                // A field is named as its heading is displayed.
+                                Item::String(match &style {
+                                    Some(style) => shown(style, n, date_1904)?,
+                                    None => n.to_string(),
+                                })
+                            } else {
+                                let mut date = None;
+                                if let Some(style) = style {
+                                    let format = style.format()?;
+                                    let number = format.number_format();
+                                    field.num_fmt_id.get_or_insert(
+                                        crate::style::cell_format::raw::number_format_id(&number),
+                                    );
+                                    if number.is_date_time() {
+                                        date = date_text(n, date_1904);
+                                        serial = date.is_some().then_some((n, style));
+                                    }
                                 }
+                                date.map_or(Item::Number(n), Item::DateTime)
                             }
-                            item
                         },
                         _ => Item::Missing,
                     };
                 }
                 let mut label = item.as_string();
-                if row == area.start().row().get() {
+                if heading {
+                    if unusable[i] {
+                        return Err(unsupported("source", "a pivot heading has no saved value"));
+                    }
                     // Excel numbers repeated headings from the second one on.
                     field.name.clone_from(&label);
                     let mut suffix = 1;
@@ -229,10 +296,7 @@ impl Source {
                         suffix += 1;
                         field.name = format!("{label}{suffix}");
                     }
-                    if field.name.trim().is_empty()
-                        || field.name.chars().any(char::is_control)
-                        || field.name.encode_utf16().count() > 255
-                    {
+                    if label.trim().is_empty() || field.name.encode_utf16().count() > 255 {
                         return Err(bad(
                             "source",
                             "pivot headings must be nonempty and at most 255 characters",
@@ -255,7 +319,7 @@ impl Source {
                     bytes += label.len();
                     if serial.is_some() {
                         serials[i].resize(index as usize + 1, None);
-                        serials[i][index as usize] = serial;
+                        serials[i][index as usize] = serial.take();
                     }
                     field.shared_items.push(item);
                     index
@@ -279,6 +343,35 @@ impl Source {
             records,
             headings,
             serials,
+            unusable,
+            date_1904,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::date_text;
+
+    #[test]
+    fn serials_become_the_dates_excel_saves() {
+        for (serial, date_1904, expected) in [
+            (0.0, false, Some("1899-12-30T00:00:00")),
+            (0.25, false, Some("1899-12-30T06:00:00")),
+            (59.0, false, Some("1900-02-27T00:00:00")),
+            (60.0, false, Some("1900-02-28T00:00:00")),
+            (61.0, false, Some("1900-03-01T00:00:00")),
+            (36_585.0, false, Some("2000-02-29T00:00:00")),
+            (45_291.999_994, false, Some("2023-12-31T23:59:59")),
+            (2_958_465.0, false, Some("9999-12-31T00:00:00")),
+            (2_958_466.0, false, None),
+            (-1.0, false, None),
+            (0.0, true, Some("1904-01-01T00:00:00")),
+            (43_738.0, true, Some("2023-10-01T00:00:00")),
+            (2_957_003.0, true, Some("9999-12-31T00:00:00")),
+            (2_957_004.0, true, None),
+        ] {
+            assert_eq!(date_text(serial, date_1904).as_deref(), expected);
+        }
     }
 }
