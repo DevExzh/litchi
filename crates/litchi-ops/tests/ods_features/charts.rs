@@ -1,4 +1,5 @@
 //! Embedded chart properties, style sharing, undo and replay.
+mod create;
 
 use super::{Code, File, FileFormat, Must, part, prop, props, reopen};
 use litchi_ops::Key;
