@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOCX users can add and edit block and inline content controls, including checkboxes, date pickers, lists, placeholders and locks.
 - XLS users can inspect chart series and edit names, equal-length ranges, colors, line styles, markers, smoothing and negative-value fills on existing two-dimensional charts. Supported extended fills and lines retain exact RGB colors.
 - DOC users can format runs with script fonts, languages, coloured underlines, borders and patterned shading, and apply text formatting to paragraphs, cells, footnotes and endnotes.
 - DOC users can edit page borders, line and note numbering, paper trays, form protection and text direction, and set metadata and page settings together, including in files saved by LibreOffice.

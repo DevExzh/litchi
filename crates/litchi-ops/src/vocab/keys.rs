@@ -1395,10 +1395,10 @@ pub const PERIOD: PropKey<Text> = PropKey::new("period");
 /// `persistId` (int, read only): chart, notesMaster, slideMaster in ppt.
 pub const PERSIST_ID: PropKey<i64> = PropKey::new("persistId");
 
-/// `placeholder` (bool, read only): sdt in docx.
+/// `placeholder` (bool): sdt in docx.
 pub const PLACEHOLDER: PropKey<bool> = PropKey::new("placeholder");
 
-/// `placeholderText` (string, read only): sdt in docx.
+/// `placeholderText` (string): sdt in docx.
 pub const PLACEHOLDER_TEXT: PropKey<Text> = PropKey::new("placeholderText");
 
 /// `placeholderType` (string, read only): placeholder, shape in odp, ppt.
@@ -1926,7 +1926,7 @@ pub const TC_FIT_TEXT: PropKey<bool> = PropKey::new("tcFitText");
 /// `template` (string, read only): footer, header in pages.
 pub const TEMPLATE: PropKey<Text> = PropKey::new("template");
 
-/// `text` (string): abstractNum, bookmark, cell, col, column, comment, conditionalFormatting, drawing, element, endnote, field, footer, footnote, formfield, header, heading, hyperlink, listItem, modernComment, node, notes, num, paragraph, placeholder, reply, revision, ruby, run, section, shape, slide, smartart, tc, textbox, watermark in doc, docx, keynote, odf, odg, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `text` (string): abstractNum, bookmark, cell, col, column, comment, conditionalFormatting, drawing, element, endnote, field, footer, footnote, formfield, header, heading, hyperlink, listItem, modernComment, node, notes, num, paragraph, placeholder, reply, revision, ruby, run, sdt, section, shape, slide, smartart, tc, textbox, watermark in doc, docx, keynote, odf, odg, odm, odp, ods, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const TEXT: PropKey<Text> = PropKey::new("text");
 
 /// `textAnchor` (string): textbox in docx.
@@ -3717,7 +3717,7 @@ pub mod columns {
 pub mod combo_box {
     use super::*;
 
-    /// `comboBox.lastValue` (string, read only): sdt in docx.
+    /// `comboBox.lastValue` (string): sdt in docx.
     pub const LAST_VALUE: PropKey<Text> = PropKey::new("comboBox.lastValue");
 }
 
@@ -4225,16 +4225,16 @@ pub mod database {
 pub mod date {
     use super::*;
 
-    /// `date.calendar` (string, read only): sdt in docx.
+    /// `date.calendar` (string): sdt in docx.
     pub const CALENDAR: PropKey<Text> = PropKey::new("date.calendar");
 
-    /// `date.fullDate` (string, read only): sdt in docx.
+    /// `date.fullDate` (string): sdt in docx.
     pub const FULL_DATE: PropKey<Text> = PropKey::new("date.fullDate");
 
-    /// `date.lid` (string, read only): sdt in docx.
+    /// `date.lid` (string): sdt in docx.
     pub const LID: PropKey<Text> = PropKey::new("date.lid");
 
-    /// `date.storeMappedDataAs` (string, read only): sdt in docx.
+    /// `date.storeMappedDataAs` (string): sdt in docx.
     pub const STORE_MAPPED_DATA_AS: PropKey<Text> = PropKey::new("date.storeMappedDataAs");
 }
 
@@ -4794,7 +4794,7 @@ pub mod drawing {
 pub mod drop_down {
     use super::*;
 
-    /// `dropDown.lastValue` (string, read only): sdt in docx.
+    /// `dropDown.lastValue` (string): sdt in docx.
     pub const LAST_VALUE: PropKey<Text> = PropKey::new("dropDown.lastValue");
 }
 
@@ -9294,7 +9294,7 @@ pub mod sdt {
     /// Declared by docx.
     pub const ALIAS: PropKey<Text> = PropKey::new("alias");
 
-    /// `checked` (bool, read only), scoped to the `sdt` element.
+    /// `checked` (bool), scoped to the `sdt` element.
     /// Declared by docx.
     pub const CHECKED: PropKey<bool> = PropKey::new("checked");
 
@@ -9302,11 +9302,11 @@ pub mod sdt {
     /// Declared by docx.
     pub const EDITABLE: PropKey<bool> = PropKey::new("editable");
 
-    /// `format` (string, read only), scoped to the `sdt` element.
+    /// `format` (string), scoped to the `sdt` element.
     /// Declared by docx.
     pub const FORMAT: PropKey<Text> = PropKey::new("format");
 
-    /// `items` (string, read only), scoped to the `sdt` element.
+    /// `items` (string), scoped to the `sdt` element.
     /// Declared by docx.
     pub const ITEMS: PropKey<Text> = PropKey::new("items");
 
@@ -9314,11 +9314,11 @@ pub mod sdt {
     /// Declared by docx.
     pub const LOCK: PropKey<tokens::sdt::Lock> = PropKey::new("lock");
 
-    /// `placeholder` (bool, read only), scoped to the `sdt` element.
+    /// `placeholder` (bool), scoped to the `sdt` element.
     /// Declared by docx.
     pub const PLACEHOLDER: PropKey<bool> = PropKey::new("placeholder");
 
-    /// `placeholderText` (string, read only), scoped to the `sdt` element.
+    /// `placeholderText` (string), scoped to the `sdt` element.
     /// Declared by docx.
     pub const PLACEHOLDER_TEXT: PropKey<Text> = PropKey::new("placeholderText");
 
@@ -9326,27 +9326,31 @@ pub mod sdt {
     /// Declared by docx.
     pub const TAG: PropKey<Text> = PropKey::new("tag");
 
-    /// `type` (string, read only), scoped to the `sdt` element.
+    /// `text` (string), scoped to the `sdt` element.
+    /// Declared by docx.
+    pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `type` (string), scoped to the `sdt` element.
     /// Declared by docx.
     pub const TYPE: PropKey<Text> = PropKey::new("type");
 
-    /// `comboBox.lastValue` (string, read only), scoped to the `sdt` element.
+    /// `comboBox.lastValue` (string), scoped to the `sdt` element.
     /// Declared by docx.
     pub const LAST_VALUE: PropKey<Text> = PropKey::new("comboBox.lastValue");
 
-    /// `date.calendar` (string, read only), scoped to the `sdt` element.
+    /// `date.calendar` (string), scoped to the `sdt` element.
     /// Declared by docx.
     pub const CALENDAR: PropKey<Text> = PropKey::new("date.calendar");
 
-    /// `date.fullDate` (string, read only), scoped to the `sdt` element.
+    /// `date.fullDate` (string), scoped to the `sdt` element.
     /// Declared by docx.
     pub const FULL_DATE: PropKey<Text> = PropKey::new("date.fullDate");
 
-    /// `date.lid` (string, read only), scoped to the `sdt` element.
+    /// `date.lid` (string), scoped to the `sdt` element.
     /// Declared by docx.
     pub const LID: PropKey<Text> = PropKey::new("date.lid");
 
-    /// `date.storeMappedDataAs` (string, read only), scoped to the `sdt` element.
+    /// `date.storeMappedDataAs` (string), scoped to the `sdt` element.
     /// Declared by docx.
     pub const STORE_MAPPED_DATA_AS: PropKey<Text> = PropKey::new("date.storeMappedDataAs");
 }

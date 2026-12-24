@@ -49,7 +49,7 @@ pub(super) fn text<'n>(node: &'n Node<'_>) -> Result<Option<Cow<'n, str>>> {
         Value::Cell(cell) => Some(Cow::Owned(cell.text()?)),
         Value::Hyperlink(link) => Some(Cow::Borrowed(link.link().text())),
         Value::Sdt(block) => match block.indexed()?.content_control() {
-            Some(control) => Some(Cow::Owned(control.text()?)),
+            Some(control) => Some(Cow::Owned(super::control::text(&control)?)),
             None => None,
         },
         Value::Equation(block) => equation_latex(block)?.map(Cow::Owned),
