@@ -183,8 +183,8 @@ fn excel_series_keep_their_extended_and_palette_colors_in_sync() {
     let bytes = edited.to_bytes().unwrap();
     let native = litchi_xls::Package::from_bytes(&bytes).unwrap();
     for (sheet, checksum) in [(0, 0x23dc8e75), (1, 0x531c0348)] {
-        let charts = native.sheet_charts_with_details(sheet).unwrap();
-        let d = &charts[0].1.series[0];
+        let (chart, _) = native.sheet_chart_sources(sheet).unwrap().next().unwrap();
+        let d = &chart.series().unwrap()[0];
         let shape = d.shapes[0].as_ref().unwrap();
         assert_eq!(shape.checksum(), checksum);
         assert!(
@@ -203,4 +203,92 @@ fn excel_series_keep_their_extended_and_palette_colors_in_sync() {
             assert_eq!(d.area.as_ref().unwrap().foreground, [255, 0, 0, 0]);
         }
     }
+}
+
+#[test]
+#[cfg(feature = "xlsx")]
+fn theme_line_agrees_with_excel_and_setting_its_palette_fallback_changes_the_stream() {
+    let source = open(FAMILIES);
+    let xlsx = open("microsoft-office/excel/excel-chart-families.xlsx");
+    for key in ["color", "outlineColor"] {
+        assert_eq!(property(&source, FIRST, key), property(&xlsx, FIRST, key));
+    }
+    assert_eq!(
+        property(&source, FIRST, "outlineColor").as_deref(),
+        Some("accent1")
+    );
+    let changed = source
+        .set(FIRST, props! {Key::wire("color") => "008080"})
+        .unwrap();
+    assert_ne!(changed.to_bytes().unwrap(), source.to_bytes().unwrap());
+    assert_eq!(
+        property(&changed, FIRST, "outlineColor").as_deref(),
+        Some("#008080")
+    );
+    for path in [FIRST, "/sheet[2]/chart[1]/series[1]"] {
+        let assign =
+            |f: &File, color: &str| f.set(path, props! {Key::wire("color") => color}).unwrap();
+        let a = assign(&source, "156082");
+        let b = assign(&a, "#123456");
+        assert_eq!(property(&b, path, "color").as_deref(), Some("123456"));
+        let back = assign(&b, "156082");
+        assert_eq!(back.to_bytes().unwrap(), a.to_bytes().unwrap());
+        assert_eq!(
+            assign(&back, "156082").to_bytes().unwrap(),
+            back.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn scatter_inherits_markers_from_the_group_without_editing_its_defaults() {
+    let source = open("poi/test-data/spreadsheet/44010-TwoCharts.xls");
+    let path = "/sheet[2]/chart[1]/series[1]";
+    assert_eq!(
+        property(&source, path, "scatterStyle").as_deref(),
+        Some("marker")
+    );
+    assert_eq!(
+        property(&source, path, "marker").as_deref(),
+        Some("diamond")
+    );
+    assert_eq!(property(&source, path, "lineWidth"), None);
+    let error = source
+        .set(path, props! {Key::wire("marker")=>"triangle"})
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+}
+
+#[test]
+fn series_assignments_coalesce_equivalent_spellings_and_name_conflicts() {
+    let source = open(FAMILIES);
+    let changed = source
+        .set(
+            FIRST,
+            props! {
+                Key::wire("title")=>"Wow!", Key::wire("name")=>"Wow!",
+                Key::wire("color")=>"red", Key::wire("COLOR")=>"rgb(255,0,0)",
+                Key::wire("marker.color")=>"#F00",Key::wire("markerColor")=>"red",
+                Key::wire("lineDash")=>"dashDotDot",Key::wire("lineDash")=>"sysDashDotDot",
+            },
+        )
+        .unwrap();
+    for (k, v) in [
+        ("name", "Wow!"),
+        ("color", "FF0000"),
+        ("markerColor", "#FF0000"),
+        ("lineDash", "sysDashDotDot"),
+    ] {
+        assert_eq!(property(&changed, FIRST, k).as_deref(), Some(v));
+    }
+    let err = source
+        .set(
+            FIRST,
+            props! {
+                Key::wire("name")=>"a!b",Key::wire("color")=>"red",Key::wire("COLOR")=>"blue",
+            },
+        )
+        .unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedProperty);
+    assert_eq!(err.property_wire(), Some("COLOR"));
 }
