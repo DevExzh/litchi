@@ -1,6 +1,6 @@
 //! Preserve cell payloads and row properties when shifting the sheet data.
 
-use super::{Change, Result, Shift, invalid, unsupported};
+use super::{Change, GridResult, INVALID, Shift};
 use litchi_sheet::{Cell, formula::text};
 use std::fmt::Write;
 use std::ops::Range;
@@ -68,8 +68,8 @@ impl Up {
         });
     }
 
-    pub(super) fn before_band(&mut self, end: usize) -> Result<()> {
-        self.slots.last_mut().ok_or_else(invalid)?.at = end;
+    pub(super) fn before_band(&mut self, end: usize) -> GridResult<()> {
+        self.slots.last_mut().ok_or(INVALID)?.at = end;
         Ok(())
     }
 
@@ -90,13 +90,13 @@ impl Up {
         out.push_str(&xml[address.end..span.end]);
     }
 
-    pub(super) fn place(self, p: &str, edits: &mut Edits) -> Result<()> {
+    pub(super) fn place(self, p: &str, edits: &mut Edits) -> GridResult<()> {
         let mut rows = self.slots.into_iter().peekable();
         for (row, cells) in self.moves {
             while rows.peek().is_some_and(|s| s.row < row) {
                 rows.next();
             }
-            let slot = rows.peek().ok_or_else(invalid)?;
+            let slot = rows.peek().ok_or(INVALID)?;
             if slot.row != row {
                 edits.push((
                     slot.start..slot.start,
@@ -113,11 +113,10 @@ impl Up {
 }
 
 impl Shift {
-    pub(super) fn ranges(self, value: &str, selection: bool) -> Result<Option<String>> {
+    pub(super) fn ranges(self, value: &str, selection: bool) -> GridResult<Option<String>> {
         let mut out = String::new();
         for range in value.split_ascii_whitespace() {
-            let (mut r, mut c, mut bottom, mut right) =
-                text::parse_range(range).ok_or_else(invalid)?;
+            let (mut r, mut c, mut bottom, mut right) = text::parse_range(range).ok_or(INVALID)?;
             let (a, b) = if self.rows {
                 (&mut r, &mut bottom)
             } else {
@@ -125,7 +124,7 @@ impl Shift {
             };
             if let Some((lo, hi)) = self.interval(*a, *b) {
                 if lo >= self.limit() {
-                    return Err(invalid());
+                    return Err(INVALID);
                 }
                 *a = lo;
                 *b = hi.min(self.limit() - 1);
@@ -133,9 +132,7 @@ impl Shift {
                 *a = self.at;
                 *b = self.at;
             } else {
-                return Err(unsupported(
-                    "deletion would remove an entire worksheet feature range",
-                ));
+                return Err("deletion would remove an entire worksheet feature range");
             }
             if !out.is_empty() {
                 out.push(' ');

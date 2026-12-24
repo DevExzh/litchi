@@ -47,6 +47,11 @@ impl Shift {
     }
 }
 
+type GridResult<T> = std::result::Result<T, &'static str>;
+const INVALID: &str = "ambiguous or out-of-bounds worksheet coordinates";
+
+#[cold]
+#[inline(never)]
 fn unsupported(reason: &'static str) -> crate::Error {
     crate::Error::refused(
         litchi_core::edit::RefusalKind::UnsupportedContent,
@@ -56,7 +61,7 @@ fn unsupported(reason: &'static str) -> crate::Error {
 }
 
 fn invalid() -> crate::Error {
-    unsupported("ambiguous or out-of-bounds worksheet coordinates")
+    unsupported(INVALID)
 }
 
 impl Package {
@@ -65,6 +70,7 @@ impl Package {
     ///
     /// # Errors
     /// Refuses an invalid position or a dependency that cannot move safely.
+    #[inline(never)]
     pub fn edit_grid(
         &self,
         sheet: usize,
@@ -202,13 +208,7 @@ impl Package {
                 main.partname(),
                 raw::recalc::invalidate(workbook.as_deref().unwrap_or(main.blob()))?,
             )?;
-            if main
-                .rels()
-                .iter()
-                .any(|r| r.reltype().ends_with("/calcChain"))
-            {
-                staged.update(crate::chain::remove)?;
-            }
+            crate::workbook::edit::drop_chain(book, &mut staged)?;
         }
         Ok(crate::opc::Commit::new(staged.commit()?))
     }

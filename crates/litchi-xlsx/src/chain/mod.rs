@@ -16,7 +16,6 @@ pub use edit::{Commit, Diagnostics, Edit, Error, LimitKind, Patch};
 pub use model::{Cell, Chain, Conformance, Flags, Sheet, Step, raw};
 pub use package::load;
 #[cfg(test)]
-pub(crate) use package::put;
-pub(crate) use package::remove;
+pub(crate) use package::{put, remove};
 
 pub(crate) use package::validate_package;

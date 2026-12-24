@@ -1,7 +1,7 @@
 //! The same interval transformation applies to absolute and relative references.
 //! A partly deleted area contracts to its surviving cells.
 
-use super::{Result, Shift, unsupported};
+use super::{GridResult, Shift};
 use litchi_sheet::formula::{CellRef, ErrorValue, Expr, SheetScope, Target, text};
 
 impl Shift {
@@ -69,8 +69,8 @@ impl Shift {
         input: &str,
         sheet: &str,
         local: Option<bool>,
-    ) -> Result<Option<String>> {
-        let invalid = || unsupported("cannot shift this formula or defined name safely");
+    ) -> GridResult<Option<String>> {
+        let invalid = "cannot shift this formula or defined name safely";
         // Bound the expression tree, including flat binary chains.
         if input.len() > 8192
             || input
@@ -79,9 +79,9 @@ impl Shift {
                 .count()
                 > 512
         {
-            return Err(invalid());
+            return Err(invalid);
         }
-        let mut expr = text::parse(input).map_err(|_| invalid())?;
+        let mut expr = text::parse(input).map_err(|_| invalid)?;
         let mut changed = false;
         let mut blocked = false;
         expr.walk_mut(&mut |expr| {
@@ -111,7 +111,7 @@ impl Shift {
             }
         });
         if blocked {
-            return Err(invalid());
+            return Err(invalid);
         }
         Ok(changed.then(|| text::print(&expr)))
     }

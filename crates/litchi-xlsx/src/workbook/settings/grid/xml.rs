@@ -1,19 +1,11 @@
 //! Namespace-aware source spans for the grid and its reference carriers.
 
 use super::body::{self, Edits, Up};
-use super::{Change, Result, Shift, guard, invalid, splice, unsupported};
+use super::{Change, GridResult, INVALID, Shift, guard};
 use crate::raw::namespace::is_spreadsheetml_name;
 use litchi_core::xml::escape_xml;
 use litchi_sheet::{Cell, Rect};
 use quick_xml::{NsReader, events::Event};
-
-fn number(value: &str) -> Result<u32> {
-    value
-        .parse::<u32>()
-        .ok()
-        .and_then(|n| n.checked_sub(1))
-        .ok_or_else(invalid)
-}
 
 pub(super) fn rewrite(
     bytes: &[u8],
@@ -22,8 +14,34 @@ pub(super) fn rewrite(
     sheet: &str,
     index: usize,
     workbook: bool,
-) -> Result<Option<Vec<u8>>> {
-    let xml = std::str::from_utf8(bytes).map_err(|_| invalid())?;
+) -> crate::Result<Option<Vec<u8>>> {
+    let edits = scan(bytes, shift, change, sheet, index, workbook).map_err(super::unsupported)?;
+    if edits.is_empty() {
+        return Ok(None);
+    }
+    super::splice(bytes, edits).map(Some)
+}
+
+fn number(value: &str) -> GridResult<u32> {
+    value
+        .parse::<u32>()
+        .ok()
+        .and_then(|n| n.checked_sub(1))
+        .ok_or(INVALID)
+}
+
+// Keep errors compact during the scan. Convert a refusal to the package
+// error once at the edit boundary.
+#[inline(never)]
+fn scan(
+    bytes: &[u8],
+    shift: Shift,
+    change: Option<Change<'_>>,
+    sheet: &str,
+    index: usize,
+    workbook: bool,
+) -> GridResult<Edits> {
+    let xml = std::str::from_utf8(bytes).map_err(|_| INVALID)?;
     let mut reader = NsReader::from_reader(bytes);
     let mut edits = Edits::new();
     let mut depth = 0usize;
@@ -35,8 +53,8 @@ pub(super) fn rewrite(
         for (i, line) in lines.iter().enumerate().filter(|(_, l)| l.cells > 0) {
             let r = at + i as u32;
             include(
-                Rect::new(Cell::at(r, 0).map_err(|_| invalid())?, r + 1, line.cells)
-                    .map_err(|_| invalid())?,
+                Rect::new(Cell::at(r, 0).map_err(|_| INVALID)?, r + 1, line.cells)
+                    .map_err(|_| INVALID)?,
             );
         }
     }
@@ -56,23 +74,21 @@ pub(super) fn rewrite(
     };
     loop {
         let start = bytes.len() - reader.get_ref().len();
-        let (ns, event) = reader.read_resolved_event().map_err(|_| invalid())?;
+        let (ns, event) = reader.read_resolved_event().map_err(|_| INVALID)?;
         let empty = matches!(event, Event::Empty(_));
         let tag = match event {
             Event::Start(tag) | Event::Empty(tag) => {
                 if !is_spreadsheetml_name(&ns, tag.name(), tag.local_name().as_ref()) {
-                    return Err(unsupported(
-                        "extension or alternate markup may contain grid references",
-                    ));
+                    return Err("extension or alternate markup may contain grid references");
                 }
                 tag
             },
             Event::End(tag) => {
-                depth = depth.checked_sub(1).ok_or_else(invalid)?;
+                depth = depth.checked_sub(1).ok_or(INVALID)?;
                 let end = bytes.len() - reader.get_ref().len();
                 match tag.local_name().as_ref() {
                     b"mergeCells" if change.is_some() && band.is_none() => {
-                        let (begin, count, checkpoint) = merges.take().ok_or_else(invalid)?;
+                        let (begin, count, checkpoint) = merges.take().ok_or(INVALID)?;
                         if kept == 0 {
                             edits.truncate(checkpoint);
                             edits.push((begin..end, String::new()));
@@ -112,15 +128,15 @@ pub(super) fn rewrite(
                 continue;
             },
             Event::Eof if depth == 0 && pending.is_none() => break,
-            Event::Eof | Event::DocType(_) => return Err(invalid()),
+            Event::Eof | Event::DocType(_) => return Err(INVALID),
             _ => continue,
         };
         let end = bytes.len() - reader.get_ref().len();
         let local = tag.local_name();
         let name = local.as_ref();
-        guard::direct(&tag)?;
-        let attr = |key: &[u8]| guard::attribute(bytes, start, &tag, key);
-        let value = |key: &[u8]| -> Result<&str> { Ok(&xml[attr(key)?]) };
+        guard::direct(&tag).map_err(|_| INVALID)?;
+        let attr = |key: &[u8]| guard::attribute(bytes, start, &tag, key).map_err(|_| INVALID);
+        let value = |key: &[u8]| -> GridResult<&str> { Ok(&xml[attr(key)?]) };
         if depth == 0 {
             if name
                 != if workbook {
@@ -129,33 +145,27 @@ pub(super) fn rewrite(
                     b"worksheet"
                 }
             {
-                return Err(invalid());
+                return Err(INVALID);
             }
             prefix = tag.name().prefix().map_or_else(String::new, |p| {
                 format!("{}:", String::from_utf8_lossy(p.as_ref()))
             });
         }
         if name == b"calcPr" && value(b"refMode")? == "R1C1" {
-            return Err(unsupported("cannot shift R1C1 formulas"));
+            return Err("cannot shift R1C1 formulas");
         }
         if name == b"extLst" {
-            return Err(unsupported(
-                "worksheet or workbook extension list may contain grid references",
-            ));
+            return Err("worksheet or workbook extension list may contain grid references");
         }
         if name == b"row"
             && band.is_some()
             && shift.rows
             && tag.attributes_raw().windows(5).any(|w| w == b"xmlns")
         {
-            return Err(unsupported(
-                "cannot move cells between row-local XML namespaces",
-            ));
+            return Err("cannot move cells between row-local XML namespaces");
         }
         if name == b"f" && !matches!(value(b"t")?, "" | "normal") {
-            return Err(unsupported(
-                "cannot shift shared, array or data-table formulas",
-            ));
+            return Err("cannot shift shared, array or data-table formulas");
         }
         let selected = change.is_some();
         let mut remove = false;
@@ -173,15 +183,15 @@ pub(super) fn rewrite(
             } else {
                 Some(selected)
             };
-            let span = reader.read_to_end(tag.name()).map_err(|_| invalid())?;
+            let span = reader.read_to_end(tag.name()).map_err(|_| INVALID)?;
             let range = end..end
                 .checked_add((span.end - span.start) as usize)
-                .ok_or_else(invalid)?;
-            let raw = xml.get(range.clone()).ok_or_else(invalid)?;
+                .ok_or(INVALID)?;
+            let raw = xml.get(range.clone()).ok_or(INVALID)?;
             if raw.contains('<') {
-                return Err(unsupported("formula contains nested XML markup"));
+                return Err("formula contains nested XML markup");
             }
-            let input = quick_xml::escape::unescape(raw).map_err(|_| invalid())?;
+            let input = quick_xml::escape::unescape(raw).map_err(|_| INVALID)?;
             if drop_at.is_none()
                 && let Some(output) = shift.formula(&input, sheet, local)?
             {
@@ -192,8 +202,7 @@ pub(super) fn rewrite(
         if name == b"hyperlink" && band.is_none() {
             let loc = attr(b"location")?;
             if !loc.is_empty() {
-                let input =
-                    quick_xml::escape::unescape(&xml[loc.clone()]).map_err(|_| invalid())?;
+                let input = quick_xml::escape::unescape(&xml[loc.clone()]).map_err(|_| INVALID)?;
                 if let Some(output) = shift.formula(&input, sheet, Some(selected))? {
                     edits.push((loc, escape_xml(&output)));
                 }
@@ -202,11 +211,11 @@ pub(super) fn rewrite(
         if selected && drop_at.is_none() {
             match name {
                 b"sheetProtection" if !matches!(value(b"sheet")?, "0" | "false") => {
-                    return Err(unsupported("worksheet protection prevents shifting cells"));
+                    return Err("worksheet protection prevents shifting cells");
                 },
                 b"sheetData" => {
                     if std::mem::replace(&mut data, true) || depth != 1 {
-                        return Err(invalid());
+                        return Err(INVALID);
                     }
                     if let Some(change) = pending
                         && (!shift.rows || empty)
@@ -231,7 +240,7 @@ pub(super) fn rewrite(
                         || n >= litchi_sheet::ROWS
                         || row.is_some_and(|prev| prev >= n)
                     {
-                        return Err(invalid());
+                        return Err(INVALID);
                     }
                     row = Some(n);
                     column = None;
@@ -245,7 +254,7 @@ pub(super) fn rewrite(
                         }
                         match shift.point(n) {
                             None => remove = true,
-                            Some(dest) if dest >= shift.limit() => return Err(invalid()),
+                            Some(dest) if dest >= shift.limit() => return Err(INVALID),
                             Some(dest) if n != dest => edits.push((r, (dest + 1).to_string())),
                             _ => {},
                         }
@@ -253,10 +262,10 @@ pub(super) fn rewrite(
                 },
                 b"c" => {
                     let r = attr(b"r")?;
-                    let mut cell = Cell::from_a1(&xml[r.clone()]).map_err(|_| invalid())?;
+                    let mut cell = Cell::from_a1(&xml[r.clone()]).map_err(|_| INVALID)?;
                     let (i, j) = (cell.row().get(), cell.column().get());
                     if depth != 3 || row != Some(i) || column.is_some_and(|prev| prev >= j) {
-                        return Err(invalid());
+                        return Err(INVALID);
                     }
                     column = Some(j);
                     let affected = band.is_none_or(|a| {
@@ -275,7 +284,7 @@ pub(super) fn rewrite(
                             } else {
                                 Cell::at(i, dest)
                             }
-                            .map_err(|_| invalid())?;
+                            .map_err(|_| INVALID)?;
                             if band.is_some() && shift.rows {
                                 if empty {
                                     up.take(xml, start..end, r, cell);
@@ -301,12 +310,10 @@ pub(super) fn rewrite(
                     let (lo, hi) = (attr(b"min")?, attr(b"max")?);
                     let (a, b) = (number(&xml[lo.clone()])?, number(&xml[hi.clone()])?);
                     if a > b || b >= shift.limit() {
-                        return Err(invalid());
+                        return Err(INVALID);
                     }
                     if shift.insert && a < shift.at && b >= shift.at {
-                        return Err(unsupported(
-                            "column insertion would split a styled column interval",
-                        ));
+                        return Err("column insertion would split a styled column interval");
                     }
                     if a >= shift.at
                         && let Some(line) = pending.take()
@@ -315,7 +322,7 @@ pub(super) fn rewrite(
                     }
                     if let Some((first, last)) = shift.interval(a, b) {
                         if last >= shift.limit() {
-                            return Err(invalid());
+                            return Err(INVALID);
                         }
                         if a != first {
                             edits.push((lo, (first + 1).to_string()));
@@ -336,7 +343,7 @@ pub(super) fn rewrite(
                 },
                 b"mergeCell" if band.is_none() => {
                     let r = attr(b"ref")?;
-                    let rect = Rect::from_a1(&xml[r.clone()]).map_err(|_| invalid())?;
+                    let rect = Rect::from_a1(&xml[r.clone()]).map_err(|_| INVALID)?;
                     let origin = rect.start();
                     remove = shift
                         .point(if shift.rows {
@@ -348,7 +355,7 @@ pub(super) fn rewrite(
                     if !remove {
                         let out = shift.ranges(&xml[r.clone()], false)?;
                         let new = Rect::from_a1(out.as_deref().unwrap_or(&xml[r.clone()]))
-                            .map_err(|_| invalid())?;
+                            .map_err(|_| INVALID)?;
                         if new.rows() == 1 && new.columns() == 1 {
                             remove = true;
                         } else {
@@ -365,12 +372,12 @@ pub(super) fn rewrite(
                     let id = attr(b"id")?;
                     let n = number(&xml[id.clone()])?;
                     if n >= shift.limit() {
-                        return Err(invalid());
+                        return Err(INVALID);
                     }
                     let dest = shift
                         .point(n)
                         .filter(|&d| d < shift.limit())
-                        .ok_or_else(|| unsupported("cannot delete a page break"))?;
+                        .ok_or("cannot delete a page break")?;
                     if dest != n {
                         edits.push((id, (dest + 1).to_string()));
                     }
@@ -379,31 +386,27 @@ pub(super) fn rewrite(
                     let split = attr(if shift.rows { b"ySplit" } else { b"xSplit" })?;
                     if !split.is_empty() {
                         if value(b"state")? != "frozen" {
-                            return Err(unsupported("cannot shift split panes"));
+                            return Err("cannot shift split panes");
                         }
-                        let n = xml[split.clone()].parse::<u32>().map_err(|_| invalid())?;
+                        let n = xml[split.clone()].parse::<u32>().map_err(|_| INVALID)?;
                         if n >= shift.limit() {
-                            return Err(invalid());
+                            return Err(INVALID);
                         }
                         if n > shift.at {
-                            let end = shift
-                                .point(n - 1)
-                                .ok_or_else(|| unsupported("deletion overlaps frozen panes"))?;
+                            let end = shift.point(n - 1).ok_or("deletion overlaps frozen panes")?;
                             edits.push((split, (end + 1).to_string()));
                         }
                     }
                 },
                 b"filterColumn" if !shift.rows && band.is_none() => {
-                    return Err(unsupported("cannot shift filter column indexes"));
+                    return Err("cannot shift filter column indexes");
                 },
                 b"cfvo" if value(b"type")? == "formula" => {
-                    return Err(unsupported(
-                        "cannot shift conditional formatting thresholds",
-                    ));
+                    return Err("cannot shift conditional formatting thresholds");
                 },
                 b"scenarios" | b"dataConsolidate" | b"customSheetViews" | b"controls"
                 | b"oleObjects" | b"tableParts" | b"drawing" | b"legacyDrawing" => {
-                    return Err(unsupported("worksheet has additional grid dependencies"));
+                    return Err("worksheet has additional grid dependencies");
                 },
                 _ => {},
             }
@@ -420,7 +423,7 @@ pub(super) fn rewrite(
                     // Cell shifts never rewrite formulas or range metadata.
                     // A merged cell in the moving band cannot be split.
                     if name == b"mergeCell" {
-                        let merge = Rect::from_a1(&xml[range]).map_err(|_| invalid())?;
+                        let merge = Rect::from_a1(&xml[range]).map_err(|_| INVALID)?;
                         let (r, c) = merge.end();
                         if r > area.start().row().get()
                             && c > area.start().column().get()
@@ -430,7 +433,7 @@ pub(super) fn rewrite(
                                 merge.start().row().get() < area.end().0
                             }
                         {
-                            return Err(unsupported("cell shift intersects a merged range"));
+                            return Err("cell shift intersects a merged range");
                         }
                         include(merge);
                     }
@@ -448,15 +451,21 @@ pub(super) fn rewrite(
         }
         depth += usize::from(!empty);
         if depth > crate::raw::worksheet::MAX_XML_DEPTH {
-            return Err(invalid());
+            return Err(INVALID);
         }
     }
     if change.is_some() && !data {
-        return Err(invalid());
+        return Err(INVALID);
     }
+    // At equal offsets a moved cell must precede removal of the old
+    // occupant. splice sorts by start, retaining this order for ties.
+    let removals = edits.len();
     up.place(&prefix, &mut edits)?;
+    if edits.len() != removals {
+        edits.rotate_left(removals);
+    }
     if edits.is_empty() {
-        return Ok(None);
+        return Ok(edits);
     }
     if let Some(r) = dimension
         && !r.is_empty()
@@ -466,6 +475,5 @@ pub(super) fn rewrite(
             edits.push((r, new));
         }
     }
-    edits.sort_by_key(|(span, _)| (span.start, span.end));
-    splice(bytes, edits).map(Some)
+    Ok(edits)
 }
