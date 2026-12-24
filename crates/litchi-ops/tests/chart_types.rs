@@ -417,6 +417,11 @@ fn chart_sets_cover_type_data_geometry_axes_and_colors() {
             file.to_bytes().unwrap()
         });
         assert!(translucent[0] == translucent[1] && translucent[0] != translucent[2]);
+        let transparent = litchi_ops::open_bytes(translucent[0].clone()).unwrap();
+        assert_eq!(
+            prop(&transparent, &format!("{path}/series[2]"), "color").as_deref(),
+            Some("8070AD47")
+        );
         let edited = ok(edited.set(
             path,
             props! { litchi_ops::Key::wire("axisTitle") => "Count" },

@@ -5015,6 +5015,12 @@ fn relationship_list(
             _ => {},
         }
     }
+    if lists == 0 && depth == 0 {
+        return refusal(
+            SlideCopyRefusal::AmbiguousTopology,
+            "the presentation has no registered slide layout list",
+        );
+    }
     if lists != 1 || depth != 0 || list_depth.is_some() {
         return Err(Error::Invalid("relationship list is malformed".into()));
     }

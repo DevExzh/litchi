@@ -71,6 +71,23 @@ fn background_warnings_preserve_other_edits_on_all_owners() {
 }
 
 #[test]
+fn missing_slide_layout_list_is_named() {
+    let bytes = edit_part(&fixture(SHAPES), "/ppt/presentation.xml", |xml| {
+        let start = xml.find("<p:sldMasterIdLst").unwrap();
+        let end = xml.find("</p:sldMasterIdLst>").unwrap() + "</p:sldMasterIdLst>".len();
+        format!("{}{}", &xml[..start], &xml[end..])
+    });
+    let file = open_bytes(bytes).unwrap();
+    let err = file
+        .add(
+            "/",
+            NewNode::wire("slide").prop(Key::wire("layout"), "Blank"),
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("layout"), "{err}");
+}
+
+#[test]
 fn transition_warnings_only_skip_timing() {
     for extra in [
         "<p:sndAc><p:endSnd/></p:sndAc>",
@@ -83,6 +100,14 @@ fn transition_warnings_only_skip_timing() {
             replace(xml, "</p:sld>", &format!("{transition}</p:sld>"))
         });
         for file in owners(&bytes) {
+            let dump = file.dump().unwrap();
+            assert_eq!(
+                dump.warnings()
+                    .iter()
+                    .filter(|w| w.property_wire() == Some("transition"))
+                    .count(),
+                1
+            );
             check(&file, PATH, "advanceTime", "5", Code::UnsupportedProperty);
             check(
                 &file,
