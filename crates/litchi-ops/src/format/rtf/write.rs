@@ -217,11 +217,10 @@ pub(crate) fn add_command(
         .with_format(FileFormat::Rtf));
     }
     if !name_eq(node.kind_name(), "p") && !name_eq(node.kind_name(), "paragraph") {
-        return Err(Error::new(
-            Code::UnsupportedElement,
-            "unsupported RTF body element",
-        )
-        .with_format(FileFormat::Rtf));
+        return Err(
+            Error::new(Code::UnsupportedElement, "unsupported RTF body element")
+                .with_format(FileFormat::Rtf),
+        );
     }
     let props = node.props();
     let mut run = RunFormatPatch::new();
