@@ -608,6 +608,7 @@ impl Out {
                     &props,
                     &mut dropped,
                     &mut self.xlsb_styles.omitted_default_lock,
+                    &mut self.xlsb_styles.omitted_number_format,
                 )?
             {
                 continue;
@@ -2170,10 +2171,17 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
     #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
     charts::warn_skipped(out, sheet, index);
     #[cfg(feature = "xlsb")]
-    let (xlsb_sparklines, xlsb_layout) = match sheet {
+    let (xlsb_sparklines, xlsb_layout, xlsb_rules) = match sheet {
         Node::Xlsb(node) => node.dump_omissions()?,
-        _ => (false, false),
+        _ => (false, false, false),
     };
+    #[cfg(feature = "xlsb")]
+    if xlsb_rules {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            format!("dump skipped XLSB conditional formatting on /sheet[{index}]"),
+        ));
+    }
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     if match sheet {
         #[cfg(feature = "xlsx")]
