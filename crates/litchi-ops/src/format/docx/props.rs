@@ -1822,6 +1822,15 @@ fn plain_cell(xml: &[u8], expected: Option<u32>) -> bool {
     }) && matched
 }
 
+static CELL_LAYOUT: [usize; 6] = [
+    C_VALIGN,
+    C_PADDING_TOP,
+    C_PADDING_BOTTOM,
+    C_PADDING_LEFT,
+    C_PADDING_RIGHT,
+    C_TEXT_DIRECTION,
+];
+
 impl Node<'_> {
     pub(crate) fn dump_grid(block: litchi_docx::IndexedBlock) -> Result<Vec<Option<u32>>> {
         super::column::grid(&block.into())
@@ -1864,6 +1873,12 @@ impl Node<'_> {
         (props, omitted)
     }
 
+    pub(crate) fn has_dumped_layout(direct: &direct::Cell) -> bool {
+        CELL_LAYOUT
+            .iter()
+            .any(|&index| cell(direct, index).is_some())
+    }
+
     /// Emit the existing cell layout and count additional edits without
     /// allocating their wire values or retaining individual cell nodes.
     pub(crate) fn dump_cell_layout(
@@ -1903,14 +1918,7 @@ impl Node<'_> {
         *markers += usize::from(has_merge);
         *pending +=
             usize::from(has_merge || direct.conditional_style.is_some() || changed_width.is_some());
-        for index in [
-            C_VALIGN,
-            C_PADDING_TOP,
-            C_PADDING_BOTTOM,
-            C_PADDING_LEFT,
-            C_PADDING_RIGHT,
-            C_TEXT_DIRECTION,
-        ] {
+        for &index in &CELL_LAYOUT {
             let key = crate::Key::wire(CELL_PROPS[index].name);
             match cell(&direct, index) {
                 Some(NodeValue::Token(value)) => props.push(key, value),

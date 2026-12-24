@@ -14,6 +14,7 @@ struct Table {
     has_rows: bool,
     row_edits: usize,
     cell_edits: usize,
+    shared: usize,
     markers: usize,
     index: usize,
     bad_rows: usize,
@@ -90,7 +91,7 @@ impl Tables {
             .sum();
         for mut entry in tables.entries {
             let pending = entry.cell_edits + entry.row_edits;
-            let count = out.items.len().saturating_add(pending);
+            let count = out.items.len().saturating_add(pending - entry.shared);
             // Reserve column widths and bounded row and cell scalars before
             // formatting them. Each edit can keep two full XML snapshots.
             let projected = text
@@ -115,7 +116,19 @@ impl Tables {
                 entry.budget = pending + usize::from(drop || entry.changes_grid);
             } else if pending != 0 || entry.grid {
                 text = projected;
-                entry.emit(out, body)?;
+                // A cell which already has a layout command needs no extra
+                // operation. Both walks visit those cells in document order.
+                let mut shared = Vec::with_capacity(entry.shared);
+                entry.emit(out, body, &mut shared)?;
+                let mut existing = out.items[entry.add..].iter_mut();
+                for (path, mut props) in shared {
+                    if let Some(item) = existing.find(|i| i.path.as_deref() == Some(&path)) {
+                        if let Some(base) = item.props.take() {
+                            props.extend(base);
+                        }
+                        item.props = Some(props);
+                    }
+                }
             }
             entry.report(out);
         }
@@ -169,8 +182,12 @@ impl Tables {
         let Some(report) = out.docx_tables.entries.last_mut() else {
             return Ok(());
         };
+        let before = report.cell_edits;
         match cell.dump_cell_layout(width, &mut report.cell_edits, &mut report.markers) {
-            Ok(Some(props)) => out.set(path, props),
+            Ok(Some(props)) => {
+                report.shared += usize::from(!props.is_empty() && report.cell_edits != before);
+                out.set(path, props);
+            },
             Ok(None) => {},
             Err(error) if error.code() == Code::CorruptFile => {
                 if report.bad_cells == 0 {
@@ -232,7 +249,12 @@ impl Tables {
 }
 
 impl Table {
-    fn emit(&mut self, out: &mut Out, body: &litchi_docx::Blocks) -> Result<()> {
+    fn emit(
+        &mut self,
+        out: &mut Out,
+        body: &litchi_docx::Blocks,
+        shared: &mut Vec<(String, Props<'static>)>,
+    ) -> Result<()> {
         let Some(block) = body.get(litchi_core::Position::new(self.block)) else {
             return Ok(());
         };
@@ -261,16 +283,22 @@ impl Table {
                 .copied()
                 .unwrap_or_else(|| (9360 / self.columns).max(1) as u32)
         };
-        let emit_cell =
-            |out: &mut Out, r: usize, c: usize, p: &litchi_docx::properties::Cell, merges: bool| {
-                let props = WordNode::dump_cell_extras(p, width(c), merges);
-                if !props.is_empty() {
-                    out.set(
-                        &format!("/body/tbl[{}]/tr[{}]/tc[{}]", self.index, r + 1, c + 1),
-                        props,
-                    );
+        let emit_cell = |out: &mut Out,
+                         shared: &mut Vec<(String, Props<'static>)>,
+                         r: usize,
+                         c: usize,
+                         p: &litchi_docx::properties::Cell,
+                         merges: bool| {
+            let props = WordNode::dump_cell_extras(p, width(c), merges);
+            if !props.is_empty() {
+                let path = format!("/body/tbl[{}]/tr[{}]/tc[{}]", self.index, r + 1, c + 1);
+                if self.shared != 0 && WordNode::has_dumped_layout(p) {
+                    shared.push((path, props));
+                } else {
+                    out.set(&path, props);
                 }
-            };
+            }
+        };
         let emit_row = |out: &mut Out,
                         skipped: &mut usize,
                         r: usize,
@@ -289,7 +317,7 @@ impl Table {
             let old_rows = self.bad_rows;
             if table
                 .visit_regular_cells(&mut |r, c, row, cell| {
-                    emit_cell(out, r, c, cell, true);
+                    emit_cell(out, shared, r, c, cell, true);
                     if self.row_edits != 0 && c + 1 == self.columns {
                         emit_row(out, &mut self.bad_rows, r, row, true);
                     }
@@ -299,6 +327,7 @@ impl Table {
                 return Ok(());
             }
             out.items.truncate(start);
+            shared.clear();
             self.bad_rows = old_rows;
             self.bad_merges = self.markers;
         }
@@ -308,7 +337,7 @@ impl Table {
                     if let Ok(p) = cell.properties()
                         && p.invalid_properties().next().is_none()
                     {
-                        emit_cell(out, r, c, &p, false);
+                        emit_cell(out, shared, r, c, &p, false);
                     }
                 }
             }
@@ -421,4 +450,31 @@ fn table_dump_budgets_all_content_before_collecting_formatting() {
             usize::from(!fits)
         );
     }
+}
+
+#[test]
+fn table_dump_keeps_merges_on_existing_cell_edits() {
+    use crate::tests::{content_type, minimal_ooxml};
+    let cell = r#"<w:tc><w:tcPr><w:vAlign w:val="center"/></w:tcPr><w:p><w:r><w:t>text</w:t></w:r></w:p></w:tc>"#;
+    let merged = cell.replace("<w:vAlign", r#"<w:vMerge w:val="restart"/><w:vAlign"#);
+    let row = format!("<w:tr><w:trPr><w:tblHeader/></w:trPr>{merged}{cell}</w:tr>");
+    let xml = format!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>{}</w:tbl></w:body></w:document>"#,
+        row.repeat(100)
+    );
+    let file = crate::open_bytes(minimal_ooxml(
+        "word/document.xml",
+        content_type::DOCX,
+        xml.as_bytes(),
+        None,
+    ))
+    .unwrap();
+    let dump = file.dump().unwrap();
+    let count = dump
+        .items()
+        .iter()
+        .filter_map(|i| i.props.as_ref())
+        .filter(|p| p.get(Key::wire("vmerge")).is_some() && p.get(Key::wire("valign")).is_some())
+        .count();
+    assert_eq!(count, 100);
 }
