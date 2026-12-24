@@ -1,9 +1,10 @@
 //! Coordinate-bearing records outside sheetData.
 
 use super::{Order, Rect, Result, Staged, attribute, overlaps, refused, splice};
+use crate::workbook::comments::edit::relocate;
 use crate::{Address, error::malformed};
 use litchi_opc::PackURI;
-use litchi_spreadsheet_drawing::vml::{Limits, shapes};
+use litchi_spreadsheet_drawing::vml::Limits;
 use quick_xml::events::Event;
 
 impl Order {
@@ -67,7 +68,8 @@ impl Order {
             };
             let local = tag.local_name();
             if !crate::raw::namespace::is_spreadsheetml_name(&ns, tag.name(), local.as_ref())
-                && local.as_ref() != b"ThreadedComment"
+                && !(local.as_ref() == b"threadedComment"
+                    && matches!(&ns,quick_xml::name::ResolveResult::Bound(uri) if uri.as_ref()==crate::threaded_comments::NAMESPACE))
             {
                 if local.as_ref() == b"dataValidation"
                     && matches!(ns,quick_xml::name::ResolveResult::Bound(uri) if uri.as_ref()==b"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main")
@@ -104,7 +106,7 @@ impl Order {
                 continue;
             }
             let key = match local.as_ref() {
-                b"comment" | b"ThreadedComment" | b"hyperlink" => &b"ref"[..],
+                b"threadedComment" | b"hyperlink" => &b"ref"[..],
                 b"dataValidation" => b"sqref",
                 _ => continue,
             };
@@ -151,43 +153,41 @@ impl Order {
     }
 
     pub(super) fn notes(&self, staged: &mut Staged, sheet: &PackURI) -> Result<()> {
-        let mut parts = Vec::new();
-        for rel in staged.opc().get_part(sheet)?.rels().iter() {
-            if let Some("comments" | "threadedComment" | "vmlDrawing") =
-                rel.reltype().rsplit('/').next()
-            {
-                parts.push((
-                    rel.target_partname()?,
-                    rel.reltype().ends_with("/vmlDrawing"),
-                ));
-            }
-        }
-        for (uri, drawing) in parts {
-            let bytes = staged.blob(&uri)?;
-            let after = if drawing {
-                let mut edits = Vec::new();
-                let limits = Limits::from_source_limits(staged.opc().read_limits());
-                for shape in shapes(bytes, &limits)? {
-                    let Some((r, c)) = shape.note else { continue };
-                    let from = Address::at(r, c)?;
-                    if !self.area.contains(from) || self.destination(r) == r {
-                        continue;
-                    }
-                    let to = Address::at(self.destination(r), c)?;
-                    let raw = &bytes[shape.span.clone()];
-                    let moved = litchi_sheet::note::retarget_vml(
-                        raw,
-                        std::iter::once((0..raw.len(), shape.note)),
-                        from,
-                        to,
-                    )
-                    .ok_or_else(|| refused("cannot move the note's VML box"))?;
-                    edits.push((shape.span, String::from_utf8(moved).map_err(malformed)?));
-                }
-                splice(bytes, edits)?
+        let dest = |at: Address| {
+            if self.area.contains(at) {
+                Address::new(
+                    crate::RowIndex::new(self.destination(at.row().get()))
+                        .expect("permutation stays inside the grid"),
+                    at.column(),
+                )
             } else {
-                self.references(bytes)?
+                at
+            }
+        };
+        let rels = staged.opc().get_part(sheet)?.rels();
+        let mut parts = Vec::new();
+        for rel in rels.iter() {
+            let kind = match rel.reltype().rsplit('/').next() {
+                Some("comments") => 0,
+                Some("threadedComment") => 1,
+                Some("vmlDrawing") => 2,
+                _ => continue,
             };
+            parts.push((rel.target_partname()?, kind));
+        }
+        for (uri, kind) in parts {
+            let bytes = staged.blob(&uri)?;
+            let after = match kind {
+                0 => relocate::notes(bytes, &dest),
+                1 => self.references(bytes),
+                _ => relocate::boxes(
+                    bytes,
+                    &Limits::from_source_limits(staged.opc().read_limits()),
+                    &dest,
+                    None,
+                ),
+            }
+            .map_err(|_| refused("cannot move a note or its VML box safely"))?;
             if after != bytes && !crate::part_edit::exclusively_owned(staged.opc(), [&uri])? {
                 return Err(refused("a note part is shared by multiple worksheets"));
             }
