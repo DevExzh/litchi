@@ -158,6 +158,9 @@ pub(in crate::objects) struct Cache {
     key: String,
     scopes: HashMap<String, usize>,
     recent: Vec<Recent>,
+    // The parent tags of the previous paint and the scope they resolved to.
+    tags: [Vec<u8>; 3],
+    last: Option<usize>,
 }
 
 struct Recent {
@@ -192,18 +195,13 @@ impl Cache {
         self.start.get_or_insert(start);
     }
 
-    pub(in crate::objects) fn finish(
+    /// Find or add the scope of these parent tags.
+    fn scope(
         &mut self,
         stack: &[BytesStart<'_>],
         xml: &[u8],
-        end: usize,
         source: Option<&DrawingSource>,
-    ) -> Option<Arc<Paint>> {
-        let start = self.start.take()?;
-        let gradient = std::mem::take(&mut self.gradient);
-        let origin = ReaderOrigin::of(xml);
-        let span = origin.offset(start as u64)?..origin.offset(end as u64)?;
-        let fragment = xml.get(span.clone())?;
+    ) -> Option<usize> {
         scope_key(&mut self.key, &stack[1..])?;
         let index = match self.scopes.get(&self.key) {
             Some(&index) => index,
@@ -233,6 +231,37 @@ impl Cache {
                 });
                 index
             },
+        };
+        for (last, tag) in self.tags.iter_mut().zip(&stack[1..]) {
+            last.clear();
+            last.extend_from_slice(tag);
+        }
+        self.last = Some(index);
+        Some(index)
+    }
+
+    pub(in crate::objects) fn finish(
+        &mut self,
+        stack: &[BytesStart<'_>],
+        xml: &[u8],
+        end: usize,
+        source: Option<&DrawingSource>,
+    ) -> Option<Arc<Paint>> {
+        let start = self.start.take()?;
+        let gradient = std::mem::take(&mut self.gradient);
+        let origin = ReaderOrigin::of(xml);
+        let span = origin.offset(start as u64)?..origin.offset(end as u64)?;
+        let fragment = xml.get(span.clone())?;
+        // Neighbours mostly repeat their parent tags byte for byte.
+        let repeated = self.last.filter(|_| {
+            self.tags
+                .iter()
+                .zip(&stack[1..])
+                .all(|(a, b)| a[..] == b[..])
+        });
+        let index = match repeated {
+            Some(index) => index,
+            None => self.scope(stack, xml, source)?,
         };
         let recent = &mut self.recent[index];
         // Bound the fragment comparisons even for a sheet of unique paints.
