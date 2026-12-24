@@ -357,3 +357,6 @@ fn duplicate_display_names_replay_by_id() {
         "character",
     );
 }
+
+#[path = "doc_styles/replay.rs"]
+mod replay;
