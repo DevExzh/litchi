@@ -6,7 +6,9 @@ use std::io::Write;
 
 use litchi_core::{Error, ExecutionContext, ExecutionError, Resource};
 
-use super::{LocalLimit, MAX_PLAIN_TEXT_SPAN_BYTES, MAX_SPACE_COUNT, ProducerFailure};
+use litchi_odf_common::core::private::{MAX_PLAIN_TEXT_SPAN_BYTES, write_plain_span};
+
+use super::{LocalLimit, MAX_SPACE_COUNT, ProducerFailure};
 
 pub(super) struct ParagraphWriter<'a> {
     output: &'a mut dyn Write,
@@ -49,6 +51,19 @@ impl<'a> ParagraphWriter<'a> {
         Ok(())
     }
 
+    fn write_text_run(&mut self, text: &str) -> litchi_core::Result<()> {
+        write_plain_span(
+            self.output,
+            self.context,
+            &mut self.bytes,
+            self.maximum
+                .min(self.content_maximum.saturating_sub(self.content_before)),
+            &mut self.failure,
+            text,
+        )?
+        .or_scalars(|bytes| self.write_bytes(bytes))
+    }
+
     fn write_bytes(&mut self, bytes: &[u8]) -> litchi_core::Result<()> {
         self.check()?;
         let next = self.bytes.checked_add(bytes.len()).ok_or_else(|| {
@@ -88,47 +103,6 @@ impl<'a> ParagraphWriter<'a> {
         self.bytes = next;
         Ok(())
     }
-
-    /// Attempts the borrowed-span path for one already-safe UTF-8 span.
-    ///
-    /// `Fallback` deliberately leaves all failure state untouched. The caller
-    /// then uses the scalar path so a paragraph/content limit or aggregate
-    /// `Resource::Work` refusal reports the same first failing scalar write
-    /// and cumulative usage as the original encoder. Cancellation is returned
-    /// directly because it is an execution-policy failure rather than a
-    /// batching boundary. `write_all` still copies into the common generated
-    /// XML staging window; this is a borrowed-span path, not a no-copy promise.
-    fn write_plain_span(&mut self, bytes: &[u8]) -> litchi_core::Result<PlainSpanResult> {
-        self.check()?;
-        let Some(next) = self.bytes.checked_add(bytes.len()) else {
-            return Ok(PlainSpanResult::Fallback);
-        };
-        let Some(content_next) = self.content_before.checked_add(next) else {
-            return Ok(PlainSpanResult::Fallback);
-        };
-        if content_next > self.content_maximum || next > self.maximum {
-            return Ok(PlainSpanResult::Fallback);
-        }
-        let Ok(amount) = u64::try_from(bytes.len()) else {
-            return Ok(PlainSpanResult::Fallback);
-        };
-        if let Err(error) = self.context.consume(Resource::Work, amount) {
-            if matches!(&error, ExecutionError::ResourceLimit(_)) {
-                return Ok(PlainSpanResult::Fallback);
-            }
-            self.fail(ProducerFailure::Execution(error.clone()));
-            return Err(Error::Other(error.to_string()));
-        }
-        self.output.write_all(bytes)?;
-        self.bytes = next;
-        Ok(PlainSpanResult::Written)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PlainSpanResult {
-    Written,
-    Fallback,
 }
 
 pub(super) fn emit_paragraph(
@@ -201,29 +175,11 @@ pub(super) fn emit_paragraph(
                         break;
                     }
                 }
-                write_plain_span_or_scalars(output, &value[start..end])?;
+                output.write_text_run(&value[start..end])?;
             },
         }
     }
     output.write_bytes(b"</text:p>")
-}
-
-fn write_plain_span_or_scalars(
-    output: &mut ParagraphWriter<'_>,
-    bytes: &str,
-) -> litchi_core::Result<()> {
-    match output.write_plain_span(bytes.as_bytes())? {
-        PlainSpanResult::Written => Ok(()),
-        PlainSpanResult::Fallback => write_plain_scalars(output, bytes),
-    }
-}
-
-fn write_plain_scalars(output: &mut ParagraphWriter<'_>, value: &str) -> litchi_core::Result<()> {
-    for character in value.chars() {
-        let mut encoded = [0_u8; 4];
-        output.write_bytes(character.encode_utf8(&mut encoded).as_bytes())?;
-    }
-    Ok(())
 }
 
 const fn is_plain_text_character(character: char) -> bool {

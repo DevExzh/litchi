@@ -4,9 +4,9 @@ use std::io::Write;
 
 use litchi_core::{Error, ExecutionContext, ExecutionError, Resource};
 
-use super::{
-    LocalLimit, MAX_PLAIN_TEXT_SPAN_BYTES, ProducerFailure, StreamingCell, StreamingLimits,
-};
+use litchi_odf_common::core::private::{MAX_PLAIN_TEXT_SPAN_BYTES, write_plain_span};
+
+use super::{LocalLimit, ProducerFailure, StreamingCell, StreamingLimits};
 
 pub(super) struct RowWriter<'a> {
     output: &'a mut dyn Write,
@@ -37,6 +37,18 @@ impl<'a> RowWriter<'a> {
 
     fn fail_limit(&mut self, limit: LocalLimit) {
         ProducerFailure::record(&mut self.failure, ProducerFailure::Limit(limit));
+    }
+
+    fn write_text_run(&mut self, text: &str) -> litchi_core::Result<()> {
+        write_plain_span(
+            self.output,
+            self.context,
+            &mut self.bytes,
+            self.maximum,
+            &mut self.failure,
+            text,
+        )?
+        .or_scalars(|bytes| self.write_bytes(bytes))
     }
 
     fn write_bytes(&mut self, bytes: &[u8]) -> litchi_core::Result<()> {
@@ -72,45 +84,6 @@ impl<'a> RowWriter<'a> {
     fn write_ascii(&mut self, text: &str) -> litchi_core::Result<()> {
         self.write_bytes(text.as_bytes())
     }
-
-    /// Attempts the borrowed-span path for one already-safe UTF-8 span.
-    ///
-    /// `Fallback` deliberately leaves all failure state untouched. The caller
-    /// then uses the scalar path so a row-window or aggregate-Work refusal
-    /// reports the same first failing scalar write and cumulative usage as the
-    /// original encoder. A cancellation is returned directly because it is an
-    /// execution-policy failure rather than a batching boundary.
-    fn write_plain_span(&mut self, bytes: &[u8]) -> litchi_core::Result<PlainSpanResult> {
-        if let Err(error) = self.context.check() {
-            self.fail_execution(&error);
-            return Err(Error::Other(error.to_string()));
-        }
-        let Some(next) = self.bytes.checked_add(bytes.len()) else {
-            return Ok(PlainSpanResult::Fallback);
-        };
-        if next > self.maximum {
-            return Ok(PlainSpanResult::Fallback);
-        }
-        let Ok(amount) = u64::try_from(bytes.len()) else {
-            return Ok(PlainSpanResult::Fallback);
-        };
-        if let Err(error) = self.context.consume(Resource::Work, amount) {
-            if matches!(error, ExecutionError::ResourceLimit(_)) {
-                return Ok(PlainSpanResult::Fallback);
-            }
-            self.fail_execution(&error);
-            return Err(Error::Other(error.to_string()));
-        }
-        self.output.write_all(bytes)?;
-        self.bytes = next;
-        Ok(PlainSpanResult::Written)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PlainSpanResult {
-    Written,
-    Fallback,
 }
 
 pub(super) fn emit_scalar_row<'a, R>(
@@ -273,17 +246,17 @@ fn write_text(output: &mut RowWriter<'_>, value: &str) -> litchi_core::Result<()
         if is_plain_text_character(character) && !space {
             let span_len = offset - span_start;
             if span_len != 0 && span_len + character.len_utf8() > MAX_PLAIN_TEXT_SPAN_BYTES {
-                write_plain_span_or_scalars(output, &value[span_start..offset])?;
+                output.write_text_run(&value[span_start..offset])?;
                 span_start = offset;
             }
             if character_end - span_start == MAX_PLAIN_TEXT_SPAN_BYTES {
-                write_plain_span_or_scalars(output, &value[span_start..character_end])?;
+                output.write_text_run(&value[span_start..character_end])?;
                 span_start = character_end;
             }
             continue;
         }
         if span_start < offset {
-            write_plain_span_or_scalars(output, &value[span_start..offset])?;
+            output.write_text_run(&value[span_start..offset])?;
         }
         match character {
             '&' => output.write_ascii("&amp;")?,
@@ -304,23 +277,7 @@ fn write_text(output: &mut RowWriter<'_>, value: &str) -> litchi_core::Result<()
         span_start = character_end;
     }
     if span_start < value.len() {
-        write_plain_span_or_scalars(output, &value[span_start..])?;
-    }
-    Ok(())
-}
-
-fn write_plain_span_or_scalars(output: &mut RowWriter<'_>, bytes: &str) -> litchi_core::Result<()> {
-    match output.write_plain_span(bytes.as_bytes())? {
-        PlainSpanResult::Written => Ok(()),
-        PlainSpanResult::Fallback => write_plain_scalars(output, bytes),
-    }
-}
-
-fn write_plain_scalars(output: &mut RowWriter<'_>, value: &str) -> litchi_core::Result<()> {
-    for character in value.chars() {
-        let mut encoded = [0u8; 4];
-        let encoded = character.encode_utf8(&mut encoded);
-        output.write_bytes(encoded.as_bytes())?;
+        output.write_text_run(&value[span_start..])?;
     }
     Ok(())
 }

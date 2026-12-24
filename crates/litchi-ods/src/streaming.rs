@@ -6,9 +6,8 @@
 //! caller-owned non-seeking sink. The public grammar accepts arbitrary bounded
 //! scalar rows; benchmark fixtures may impose their own four-cell shape.
 //!
-//! The ODS provider owns row grammar, execution budgeting, and sink progress.
-//! The common ODF writer owns lexical XML auditing, generated-member admission,
-//! ZIP framing, manifest bookkeeping, and physical publication.
+//! The ODS provider owns the row grammar and execution budgets. The common
+//! ODF writer tracks sink progress, audits XML, and publishes the package.
 
 mod row;
 
@@ -16,6 +15,9 @@ use row::{RowWriter, emit_scalar_row};
 use std::{borrow::Cow, error::Error as StdError, fmt, io::Write};
 
 use litchi_core::{Error, ExecutionContext, ExecutionError, Resource};
+use litchi_odf_common::core::private::{
+    BudgetedOutput, LocalLimit, ProducerFailure, StreamError, StreamingFormat,
+};
 use litchi_odf_common::core::{
     GeneratedXmlEnvelope, GeneratedXmlLimits, PackageWriter, PackageWriterError,
     StreamingArchiveLimits,
@@ -48,9 +50,6 @@ const DEFAULT_MAX_ROW_XML_BYTES: usize = 4096;
 const DEFAULT_MAX_CONTENT_XML_BYTES: usize = 32 << 20;
 const DEFAULT_MAX_OUTPUT_BYTES: u64 = 512 << 20;
 const COMMON_METADATA_RESERVATION: usize = 64 * 1024;
-// Keep cancellation polling bounded while replacing per-character Work
-// charges for already-safe text with one charge per borrowed span.
-const MAX_PLAIN_TEXT_SPAN_BYTES: usize = 256;
 
 /// A scalar cell accepted by the streaming worksheet grammar.
 ///
@@ -548,7 +547,9 @@ where
     I: IntoIterator<Item = R>,
     R: IntoIterator<Item = StreamingCell<'a>>,
 {
-    context.check().map_err(|error| execution(error, 0))?;
+    context
+        .check()
+        .map_err(|error| StreamingError::execution(error, 0))?;
 
     // Reserve the common fragment capacity plus the two fixed shell copies
     // that coexist while the common envelope is audited. The reservation is
@@ -578,16 +579,18 @@ where
     .with_byte_limits(max_content_bytes, max_total_bytes, limits.max_output_bytes)
     .with_compressed_size_limit(limits.max_output_bytes);
 
-    let mut budgeted = BudgetedOutput::new(output, context, limits.max_output_bytes);
+    let mut sink = output;
+    let mut budgeted = BudgetedOutput::new(
+        &mut sink,
+        context,
+        limits.max_output_bytes,
+        StreamingFormat::Ods,
+    );
     let mut package = PackageWriter::with_writer(&mut budgeted, archive_limits);
     let mime_result = package.set_mimetype_streaming(ODS_MIME);
     if let Err(error) = mime_result {
         drop(package);
-        return Err(map_package_error(
-            error,
-            PublicationFailureKind::Preflight,
-            &budgeted,
-        ));
+        return Err(budgeted.map_package_error(error, PublicationFailureKind::Preflight));
     }
 
     let mut producer = ProducerState::new(rows.into_iter(), context, limits);
@@ -603,7 +606,12 @@ where
         Ok(generated) => generated,
         Err(error) => {
             drop(package);
-            return Err(producer.map_error(error, PublicationFailureKind::Archive, &budgeted));
+            return Err(budgeted.map_error(
+                error,
+                producer.failure.take(),
+                PublicationFailureKind::Producer,
+                PublicationFailureKind::Archive,
+            ));
         },
     };
 
@@ -615,22 +623,18 @@ where
     let meta_xml = litchi_odf_common::core::Structure::default_meta_xml();
     if let Err(error) = context.check() {
         drop(package);
-        return Err(execution(error, budgeted.accepted()));
+        return Err(StreamingError::execution(error, budgeted.accepted()));
     }
     let meta_work = u64::try_from(meta_xml.len()).unwrap_or(u64::MAX);
     if let Err(error) = context.consume(Resource::Work, meta_work) {
         drop(package);
-        return Err(execution(error, budgeted.accepted()));
+        return Err(StreamingError::execution(error, budgeted.accepted()));
     }
     if let Err(error) =
         package.add_authored_xml("meta.xml", meta_xml.as_bytes(), CONTENT_MEDIA_TYPE)
     {
         drop(package);
-        return Err(map_package_error(
-            error,
-            PublicationFailureKind::Archive,
-            &budgeted,
-        ));
+        return Err(budgeted.map_package_error(error, PublicationFailureKind::Archive));
     }
 
     // `finish_to_writer` consumes the package only after the generated member
@@ -638,10 +642,15 @@ where
     // through the same checked sink; its progress remains authoritative.
     let finish_result = package.finish_to_writer();
     if let Err(error) = finish_result {
-        return Err(producer.map_error(error, PublicationFailureKind::Finalization, &budgeted));
+        return Err(budgeted.map_error(
+            error,
+            producer.failure.take(),
+            PublicationFailureKind::Producer,
+            PublicationFailureKind::Finalization,
+        ));
     }
     if let Err(error) = budgeted.final_check() {
-        return Err(execution(error, budgeted.accepted()));
+        return Err(StreamingError::execution(error, budgeted.accepted()));
     }
 
     Ok(ScalarStreamReport {
@@ -658,20 +667,7 @@ fn reserve_memory(
 ) -> Result<litchi_core::Reservation, StreamingError> {
     context
         .reserve(Resource::Memory, bytes)
-        .map_err(|error| execution(error, written))
-}
-
-fn execution(error: ExecutionError, written: u64) -> StreamingError {
-    StreamingError::Execution { written, error }
-}
-
-fn limit_error(limit: LocalLimit, written: u64) -> StreamingError {
-    StreamingError::LimitExceeded {
-        resource: limit.resource,
-        observed: limit.observed,
-        limit: limit.limit,
-        written,
-    }
+        .map_err(|error| StreamingError::execution(error, written))
 }
 
 fn envelope() -> Result<GeneratedXmlEnvelope, StreamingError> {
@@ -681,179 +677,6 @@ fn envelope() -> Result<GeneratedXmlEnvelope, StreamingError> {
     GeneratedXmlEnvelope::try_new(CONTENT_PREFIX, CONTENT_SUFFIX).map_err(StreamingError::Invalid)
 }
 
-#[derive(Clone, Copy)]
-struct LocalLimit {
-    resource: &'static str,
-    observed: u64,
-    limit: u64,
-}
-
-/// Caller-sink adapter owned by the ODS provider because the common generated
-/// XML seam intentionally has no execution-context parameter.  Every write is
-/// checked before touching the caller sink, reserves the requested output
-/// bytes, commits only the number actually accepted, and retains that count
-/// after any failure.
-struct BudgetedOutput<'a, W: ?Sized> {
-    sink: &'a mut W,
-    context: &'a ExecutionContext,
-    maximum: u64,
-    accepted: u64,
-    failure: Option<SinkFailure>,
-}
-
-/// Why the caller-sink adapter refused or lost a write, in decreasing
-/// priority. `BudgetedOutput::failure` holds the highest-priority cause seen
-/// so far; `None` means every write and flush succeeded.
-///
-/// ```text
-/// None --any cause--> Some(cause)
-/// Some(Sink) --limit or execution refusal--> Some(Limit | Execution)
-/// Some(Limit) --execution refusal--> Some(Execution)
-/// ```
-///
-/// A later cause of the same priority replaces the earlier one. A retried
-/// `Interrupted` write leaves `Sink` recorded for the rest of the stream.
-enum SinkFailure {
-    /// Cancellation or a shared budget refused the write or flush.
-    Execution(ExecutionError),
-    /// The write would have passed `maximum`, or the byte counter overflowed.
-    Limit { observed: u64 },
-    /// The caller sink returned an error, accepted nothing, or over-reported.
-    Sink,
-}
-
-impl SinkFailure {
-    const fn priority(&self) -> u8 {
-        match self {
-            Self::Execution(_) => 2,
-            Self::Limit { .. } => 1,
-            Self::Sink => 0,
-        }
-    }
-
-    fn record(slot: &mut Option<Self>, failure: Self) {
-        if slot
-            .as_ref()
-            .is_none_or(|current| failure.priority() >= current.priority())
-        {
-            *slot = Some(failure);
-        }
-    }
-}
-
-impl<'a, W: ?Sized> BudgetedOutput<'a, W> {
-    fn new(sink: &'a mut W, context: &'a ExecutionContext, maximum: u64) -> Self {
-        Self {
-            sink,
-            context,
-            maximum,
-            accepted: 0,
-            failure: None,
-        }
-    }
-
-    fn accepted(&self) -> u64 {
-        self.accepted
-    }
-
-    fn final_check(&self) -> Result<(), ExecutionError> {
-        self.context.check()
-    }
-}
-
-#[derive(Debug)]
-struct BudgetedIoError(ExecutionError);
-
-impl fmt::Display for BudgetedIoError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(formatter)
-    }
-}
-
-impl StdError for BudgetedIoError {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        Some(&self.0)
-    }
-}
-
-impl<W: Write + ?Sized> Write for BudgetedOutput<'_, W> {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        if bytes.is_empty() {
-            return Ok(0);
-        }
-        self.context.check().map_err(|error| {
-            SinkFailure::record(&mut self.failure, SinkFailure::Execution(error.clone()));
-            std::io::Error::other(BudgetedIoError(error))
-        })?;
-
-        let amount = u64::try_from(bytes.len())
-            .map_err(|_| std::io::Error::other("caller sink write length exceeds u64"))?;
-        let next = self.accepted.checked_add(amount).ok_or_else(|| {
-            SinkFailure::record(&mut self.failure, SinkFailure::Limit { observed: u64::MAX });
-            std::io::Error::other("accepted output byte counter overflow")
-        })?;
-        if next > self.maximum {
-            SinkFailure::record(&mut self.failure, SinkFailure::Limit { observed: next });
-            return Err(std::io::Error::other(
-                "ODS output byte limit exceeded before sink write",
-            ));
-        }
-        let reservation = self
-            .context
-            .reserve(Resource::OutputBytes, amount)
-            .map_err(|error| {
-                SinkFailure::record(&mut self.failure, SinkFailure::Execution(error.clone()));
-                std::io::Error::other(BudgetedIoError(error))
-            })?;
-        let result = self.sink.write(bytes);
-        match result {
-            Ok(written) => {
-                let written_u64 = u64::try_from(written)
-                    .map_err(|_| std::io::Error::other("caller sink write count exceeds u64"))?;
-                debug_assert!(written <= bytes.len());
-                if written == 0 {
-                    SinkFailure::record(&mut self.failure, SinkFailure::Sink);
-                }
-                if !reservation.commit(written_u64) {
-                    SinkFailure::record(&mut self.failure, SinkFailure::Sink);
-                    return Err(std::io::Error::other(
-                        "output reservation commit exceeded its reservation",
-                    ));
-                }
-                self.accepted = self.accepted.checked_add(written_u64).ok_or_else(|| {
-                    // An earlier limit refusal keeps the usage it observed.
-                    if !matches!(self.failure, Some(SinkFailure::Limit { .. })) {
-                        SinkFailure::record(
-                            &mut self.failure,
-                            SinkFailure::Limit { observed: u64::MAX },
-                        );
-                    }
-                    std::io::Error::other("accepted output byte counter overflow")
-                })?;
-                Ok(written)
-            },
-            Err(error) => {
-                // `Write::write` does not expose a partial count with an
-                // error. The reservation is therefore released and the
-                // accepted counter remains the last known sink prefix.
-                SinkFailure::record(&mut self.failure, SinkFailure::Sink);
-                drop(reservation);
-                Err(error)
-            },
-        }
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.context.check().map_err(|error| {
-            SinkFailure::record(&mut self.failure, SinkFailure::Execution(error.clone()));
-            std::io::Error::other(BudgetedIoError(error))
-        })?;
-        self.sink.flush().inspect_err(|_| {
-            SinkFailure::record(&mut self.failure, SinkFailure::Sink);
-        })
-    }
-}
-
 struct ProducerState<'context, I> {
     rows_source: I,
     context: &'context ExecutionContext,
@@ -861,49 +684,6 @@ struct ProducerState<'context, I> {
     rows: usize,
     cells: usize,
     failure: Option<ProducerFailure>,
-}
-
-/// Why the row producer stopped, in decreasing priority.
-/// `ProducerState::failure` and `RowWriter::failure` hold the
-/// highest-priority cause seen so far; `None` means no row was refused.
-///
-/// ```text
-/// None --any cause--> Some(cause)
-/// Some(Untyped) --typed cause--> Some(Execution | CounterOverflow | Limit)
-/// Some(Execution) --counter or limit refusal--> Some(CounterOverflow | Limit)
-/// Some(CounterOverflow) --limit refusal--> Some(Limit)
-/// ```
-///
-/// A later cause of the same priority replaces the earlier one.
-enum ProducerFailure {
-    /// A provider ceiling rejected the next row, cell, or text value.
-    Limit(LocalLimit),
-    /// A progress counter could not represent its next value.
-    CounterOverflow(&'static str),
-    /// Cancellation or a shared budget stopped the row.
-    Execution(ExecutionError),
-    /// The row was refused without one of the typed causes above.
-    Untyped,
-}
-
-impl ProducerFailure {
-    const fn priority(&self) -> u8 {
-        match self {
-            Self::Limit(_) => 3,
-            Self::CounterOverflow(_) => 2,
-            Self::Execution(_) => 1,
-            Self::Untyped => 0,
-        }
-    }
-
-    fn record(slot: &mut Option<Self>, failure: Self) {
-        if slot
-            .as_ref()
-            .is_none_or(|current| failure.priority() >= current.priority())
-        {
-            *slot = Some(failure);
-        }
-    }
 }
 
 impl<'context, I> ProducerState<'context, I> {
@@ -987,88 +767,42 @@ impl<'context, I> ProducerState<'context, I> {
         };
         Ok(true)
     }
-
-    /// Resolves the error the caller receives once the package writer has
-    /// failed: the producer's own cause first, then whatever the sink adapter
-    /// recorded, then `fallback` for an otherwise unexplained archive error.
-    fn map_error<W: ?Sized>(
-        &mut self,
-        error: PackageWriterError,
-        fallback: PublicationFailureKind,
-        output: &BudgetedOutput<'_, W>,
-    ) -> StreamingError {
-        match self.failure.take() {
-            Some(ProducerFailure::Limit(limit)) => limit_error(limit, output.accepted()),
-            Some(ProducerFailure::CounterOverflow(resource)) => StreamingError::CounterOverflow {
-                resource,
-                written: output.accepted(),
-            },
-            Some(ProducerFailure::Execution(execution_error)) => {
-                execution(execution_error, output.accepted())
-            },
-            Some(ProducerFailure::Untyped) => {
-                map_package_error(error, PublicationFailureKind::Producer, output)
-            },
-            None => map_package_error(error, fallback, output),
-        }
-    }
 }
 
-fn map_package_error<W: ?Sized>(
-    error: PackageWriterError,
-    kind: PublicationFailureKind,
-    output: &BudgetedOutput<'_, W>,
-) -> StreamingError {
-    let written = output.accepted().max(error.written().unwrap_or(0));
-    let sink_failed = match &output.failure {
-        Some(SinkFailure::Execution(execution_error)) => {
-            return execution(execution_error.clone(), output.accepted());
-        },
-        Some(SinkFailure::Limit { observed }) => {
-            return StreamingError::LimitExceeded {
-                resource: "output bytes",
-                observed: *observed,
-                limit: output.maximum,
-                written,
-            };
-        },
-        Some(SinkFailure::Sink) => true,
-        None => false,
-    };
-    if let Some(limit) = error.limit() {
-        let resource = match limit.resource() {
-            litchi_odf_common::core::PackageWriterLimitResource::FileCount => "file count",
-            litchi_odf_common::core::PackageWriterLimitResource::MemberNameBytes => {
-                "member name bytes"
-            },
-            litchi_odf_common::core::PackageWriterLimitResource::MetadataBytes => "metadata bytes",
-            litchi_odf_common::core::PackageWriterLimitResource::CompressedSize => {
-                "compressed member bytes"
-            },
-            litchi_odf_common::core::PackageWriterLimitResource::EntrySize => {
-                "uncompressed member bytes"
-            },
-            litchi_odf_common::core::PackageWriterLimitResource::TotalSize => {
-                "total uncompressed bytes"
-            },
-            litchi_odf_common::core::PackageWriterLimitResource::OutputBytes => "output bytes",
-            litchi_odf_common::core::PackageWriterLimitResource::Other => "package resource",
-        };
-        return StreamingError::LimitExceeded {
-            resource,
-            observed: limit.actual(),
-            limit: limit.maximum(),
-            written,
-        };
+impl StreamError for StreamingError {
+    type Kind = PublicationFailureKind;
+    const SINK: Self::Kind = PublicationFailureKind::Sink;
+
+    fn source_error(error: Error, _written: u64) -> Self {
+        Self::Invalid(error)
     }
-    let kind = if sink_failed {
-        PublicationFailureKind::Sink
-    } else {
-        kind
-    };
-    StreamingError::Publication(PublicationError {
-        written,
-        kind,
-        source: Box::new(error),
-    })
+
+    fn invalid_text(message: String, _written: u64) -> Self {
+        Self::Invalid(Error::InvalidFormat(message))
+    }
+
+    fn limit(limit: LocalLimit, written: u64) -> Self {
+        Self::LimitExceeded {
+            resource: limit.resource,
+            observed: limit.observed,
+            limit: limit.limit,
+            written,
+        }
+    }
+
+    fn counter_overflow(resource: &'static str, written: u64) -> Self {
+        Self::CounterOverflow { resource, written }
+    }
+
+    fn execution(error: ExecutionError, written: u64) -> Self {
+        Self::Execution { written, error }
+    }
+
+    fn publication(source: PackageWriterError, kind: Self::Kind, written: u64) -> Self {
+        Self::Publication(PublicationError {
+            written,
+            kind,
+            source: Box::new(source),
+        })
+    }
 }
