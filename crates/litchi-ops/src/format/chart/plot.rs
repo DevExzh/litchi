@@ -84,7 +84,7 @@ pub(super) fn parse(key: Field, text: &str, flag: bool, number: f64) -> Result<P
 
 pub(super) fn unsupported(key: Field, family: &str) -> Error {
     Error::new(
-        Code::UnsupportedCapability,
+        Code::UnsupportedProperty,
         format!("{} does not apply to a {family} chart", key.name()),
     )
     .with_property_wire(key.name())
@@ -218,7 +218,7 @@ pub(super) fn needs_change(field: Field, change: PlotChange, chart: &Chart) -> R
 
 fn no_labels() -> Error {
     Error::new(
-        Code::UnsupportedCapability,
+        Code::UnsupportedProperty,
         "leader lines require visible pie or doughnut labels",
     )
     .with_property_wire(Field::LeaderLines.name())
