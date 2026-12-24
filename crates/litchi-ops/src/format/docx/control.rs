@@ -352,6 +352,15 @@ impl Docx {
                     .indexed()?
                     .content_control()
                     .ok_or_else(|| refusal("missing content control"))?;
+                // The visible value can be read even when a table wrapper
+                // prevents proving a raw position for an actual edit.
+                let mut equal = [false; SDT_PROPS.len()];
+                for change in &changes {
+                    equal[change.index] = change.equal(&control)?;
+                }
+                if !equal[CHECKED] && changes.iter().all(|c| equal[c.index]) {
+                    continue;
+                }
                 let (path, bound) = control_path(node, false)?;
                 let span = snapshot.element_range(&path)?;
                 let scope = InScopeNamespaces::at_offset(xml, span.start, &Default::default())
@@ -370,14 +379,13 @@ impl Docx {
                 let mut changed_box = false;
                 if let Some(state) = checked {
                     let requested = changes.iter().find(|c| c.index == TEXT);
-                    let equal = state.equal(&control)?;
-                    changed_box = !equal;
+                    changed_box = !equal[CHECKED];
                     let repaint = display::repaint(
                         before,
                         &scope,
                         state.token == "true",
-                        equal,
-                        requested.filter(|_| !equal),
+                        equal[CHECKED],
+                        requested.filter(|_| changed_box),
                     )
                     .map_err(|e| {
                         if e.property_wire().is_some() {
@@ -394,7 +402,7 @@ impl Docx {
                 }
                 for change in &changes {
                     let named = |e: Error| e.with_property_wire(&*change.wire);
-                    if change.equal(&control)? || (change.index == TEXT && changed_box) {
+                    if equal[change.index] || (change.index == TEXT && changed_box) {
                         continue;
                     }
                     change.check(kind).map_err(named)?;
