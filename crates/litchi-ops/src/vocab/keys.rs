@@ -4050,7 +4050,7 @@ pub mod connector {
     /// Declared by keynote, ppt, pptx.
     pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
-    /// `shape` (enum | string), scoped to the `connector` element.
+    /// `shape` (enum), scoped to the `connector` element.
     /// Declared by odp, ppt, pptx.
     pub const SHAPE: PropKey<tokens::connector::Shape> = PropKey::new("shape");
 

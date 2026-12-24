@@ -60,7 +60,7 @@ fn attach_swap_reopen_and_undo() {
         ] {
             check(&file, PATH, key, val);
             if key != "startShape" && key != "endIdx" {
-                let same = file.apply(&set(key, val)).unwrap();
+                let same = file.apply(set(key, val)).unwrap();
                 assert_eq!(
                     same.file().to_bytes().unwrap(),
                     file.to_bytes().unwrap(),
@@ -106,7 +106,7 @@ fn reversed_lines_keep_direction_and_shared_style() {
     let src=FLAT.replace("<p:notes>",&format!("{lines}<p:notes>")).replace("</office:automatic-styles>",r##"<style:style style:name="stroke" style:family="graphic"><style:graphic-properties d:stroke="solid" svg:stroke-color="#abcdef" svg:stroke-width="0.07cm"/></style:style></office:automatic-styles>"##);
     for file in presentations(&src) {
         check(&file, PATH, "lineWidth", "1.98pt");
-        let same = file.apply(&set("lineWidth", "1.98pt")).unwrap();
+        let same = file.apply(set("lineWidth", "1.98pt")).unwrap();
         assert_eq!(same.file().to_bytes().unwrap(), file.to_bytes().unwrap());
         let props = [
             ("text", "label"),
