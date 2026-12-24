@@ -71,8 +71,34 @@ fn warn(out: &mut Out, message: String) {
 }
 
 /// Complete a dump whose content is known: table formatting and pictures.
-pub(super) fn finish(out: &mut Out, body: &litchi_docx::Blocks) -> Result<()> {
+pub(super) fn finish(
+    out: &mut Out,
+    body: &litchi_docx::Blocks,
+    docx: &crate::format::docx::Docx,
+) -> Result<()> {
     Tables::finish(out, body)?;
+    match docx.dump_watermark() {
+        Ok(None) => {},
+        Ok(Some(props))
+            if out.items.len() < crate::transaction::SemanticLimits::default().max_operations() =>
+        {
+            // Every text watermark has a colour; it is absent when the stored
+            // name is not one litchi knows.
+            let has = |key: &'static str| props.get(Key::wire(key)).is_some();
+            if has("text") && !has("color") {
+                warn(
+                    out,
+                    "dump skipped the color of the DOCX watermark, which litchi does not know"
+                        .to_owned(),
+                );
+            }
+            out.add("/body", crate::ElementKind::Watermark, props);
+        },
+        _ => warn(
+            out,
+            "dump skipped a DOCX watermark that cannot be replayed".to_owned(),
+        ),
+    }
     if has_element(body, &[b"sym"]) {
         warn(
             out,

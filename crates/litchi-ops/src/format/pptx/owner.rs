@@ -24,9 +24,8 @@ use crate::pptx;
 /// a failed read is not kept.
 #[derive(Default)]
 pub(super) struct Related {
+    animations: std::sync::Mutex<Option<(usize, std::sync::Arc<Vec<pptx::animations::Playback>>)>>,
     pub(super) effective: super::effective::Cache,
-    animations:
-        std::sync::Mutex<Option<(usize, std::sync::Arc<[pptx::animations::EffectInstance]>)>>,
     layout_counts: std::sync::Mutex<Vec<(usize, usize)>>,
     masters: std::sync::Mutex<Vec<(usize, Scene)>>,
     layouts: std::sync::Mutex<Vec<((usize, usize), Scene)>>,
@@ -170,7 +169,7 @@ impl Pptx {
     pub(super) fn animation_effects(
         &self,
         position: usize,
-    ) -> Result<std::sync::Arc<[pptx::animations::EffectInstance]>> {
+    ) -> Result<std::sync::Arc<Vec<pptx::animations::Playback>>> {
         self.finish(|| {
             if let Ok(cache) = self.0.related.animations.lock()
                 && let Some((index, effects)) = &*cache
@@ -211,7 +210,7 @@ impl Pptx {
                     },
                 }
             };
-            let effects: std::sync::Arc<[_]> = sequence.animations.into();
+            let effects = std::sync::Arc::new(sequence.into_playback());
             if let Ok(mut cache) = self.0.related.animations.lock() {
                 *cache = Some((position, effects.clone()));
             }
