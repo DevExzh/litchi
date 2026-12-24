@@ -1,0 +1,243 @@
+use super::{FileFormat, Must, layout_file, part, prop, reopen};
+use litchi_ops::{BatchMode, Key, props};
+
+#[test]
+fn nested_groups_split_repeats_and_titles_and_replay_after_cells() {
+    let rows = concat!(
+        r#"<table:table-row table:number-rows-repeated="5"><table:table-cell office:value-type="string"><text:p>Title</text:p></table:table-cell></table:table-row>"#,
+        r#"<!--keep--><table:table-row table:number-rows-repeated="1048571"><table:table-cell/></table:table-row>"#
+    );
+    let file = layout_file("", rows);
+    let before = file.to_bytes().must();
+    let props = props! {
+        Key::wire("printTitleRows") => "$1:$3",
+        Key::wire("printTitleCols") => "A:C",
+        Key::wire("rowGroups") => "2:6,3:4!",
+        Key::wire("colGroups") => "B:E,C:C!"
+    };
+    let commit = file.edit(|edit| edit.set("/Data", props.clone())).must();
+    let edited = reopen(commit.file(), true);
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .must()
+            .to_bytes()
+            .must(),
+        before
+    );
+    assert_eq!(
+        edited.set("/Data", props).must().to_bytes().must(),
+        edited.to_bytes().must()
+    );
+    assert!(part(&edited, "content.xml").contains("<!--keep-->"));
+    let dump = edited.dump().must();
+    let copy = litchi_ops::create(FileFormat::Ods)
+        .must()
+        .batch(dump.items(), BatchMode::Atomic)
+        .must()
+        .into_file();
+    for book in [&edited, &copy] {
+        assert_eq!(
+            prop(book, "/Data", "printTitleRows").as_deref(),
+            Some("1:3")
+        );
+        assert_eq!(
+            prop(book, "/Data", "printTitleCols").as_deref(),
+            Some("A:C")
+        );
+        for path in ["/Data/row[3]", "/Data/col[C]"] {
+            assert_eq!(prop(book, path, "outlineLevel").as_deref(), Some("2"));
+            assert_eq!(prop(book, path, "collapsed").as_deref(), Some("true"));
+        }
+        assert_eq!(
+            prop(book, "/Data/row[6]", "outlineLevel").as_deref(),
+            Some("1")
+        );
+        assert_eq!(prop(book, "/Data/row[7]", "outlineLevel"), None);
+        assert_eq!(
+            prop(book, "/Data/col[D]", "collapsed").as_deref(),
+            Some("true")
+        );
+    }
+    for row in 1..=5 {
+        let path = format!("/Data/A{row}");
+        assert_eq!(prop(&copy, &path, "value"), prop(&file, &path, "value"));
+    }
+    assert_eq!(copy.dump().must().items(), dump.items());
+}
+
+#[test]
+fn local_groups_preserve_spans_siblings_and_original_state() {
+    let rows = r#"<table:table-row-group table:display="false"><table:table-row table:number-rows-repeated="6"><table:table-cell table:number-columns-spanned="2"/><table:covered-table-cell/></table:table-row></table:table-row-group>"#;
+    let file = layout_file("", rows);
+    let path = "/Data/row[3]";
+    assert!(file.set(path, props! {Key::wire("outline") => 8}).is_err());
+    for props in [
+        props! { Key::wire("outline")=>2,Key::wire("collapsed")=>true },
+        props! { Key::wire("collapsed")=>true,Key::wire("outlineLevel")=>2 },
+    ] {
+        let edited = file.set(path, props.clone()).must();
+        assert_eq!(prop(&edited, path, "outlineLevel").as_deref(), Some("2"));
+        assert_eq!(prop(&edited, path, "collapsed").as_deref(), Some("true"));
+        assert_eq!(
+            edited.to_bytes().must(),
+            edited.set(path, props).must().to_bytes().must()
+        );
+        let cleared = edited.set(path, props! {Key::wire("outline")=>0}).must();
+        assert_eq!(prop(&cleared, path, "outlineLevel"), None);
+        for other in ["/Data/row[2]", "/Data/row[4]"] {
+            assert_eq!(prop(&cleared, other, "collapsed").as_deref(), Some("true"));
+        }
+        assert_eq!(cleared.query("mergeCell").must().count(), 6);
+    }
+    for props in [
+        props! { Key::wire("group")=>2,Key::wire("outline")=>1 },
+        props! { Key::wire("outline")=>0,Key::wire("collapsed")=>true },
+    ] {
+        assert!(file.set(path, props).is_err());
+    }
+}
+
+#[test]
+fn independent_axes_and_empty_sheet_padding() {
+    let file = litchi_ops::create(FileFormat::Ods).must();
+    let sheet = "/sheet[1]";
+    let file = file
+        .set(
+            sheet,
+            props! {
+                Key::wire("printTitleRows") => "2:4",
+                Key::wire("printTitleCols") => "$B:$E"
+            },
+        )
+        .must()
+        .set(
+            "/Sheet1/col[D]",
+            props! {
+                Key::wire("outline") => 1,
+                Key::wire("hidden") => true,
+                Key::wire("width") => "2cm",
+            },
+        )
+        .must();
+    assert_eq!(
+        prop(&file, "/Sheet1/col[D]", "hidden").as_deref(),
+        Some("true")
+    );
+    assert_eq!(prop(&file, "/Sheet1/col[C]", "hidden"), None);
+    assert_eq!(prop(&file, "/Sheet1/col[E]", "width"), None);
+    assert_eq!(prop(&file, sheet, "printTitleCols").as_deref(), Some("B:E"));
+    assert_eq!(prop(&file, sheet, "printTitleRows").as_deref(), Some("2:4"));
+    for value in ["A:XFE", "A:A:B", "D:B", "1:2"] {
+        assert!(
+            file.set(sheet, props! {Key::wire("printTitleCols") => value})
+                .is_err()
+        );
+    }
+    let cleared = file
+        .set(sheet, props! {Key::wire("printTitleRows") => "none"})
+        .must();
+    assert_eq!(prop(&cleared, sheet, "printTitleRows"), None);
+    assert_eq!(
+        prop(&cleared, sheet, "printTitleCols").as_deref(),
+        Some("B:E")
+    );
+}
+
+#[test]
+fn auto_filter_sheet_and_child_agree_and_replay() {
+    let file = super::workbook()
+        .set("/Sheet1", props! { Key::wire("autoFilter") => "A1:D5" })
+        .must();
+    let sheet = "/Sheet1";
+    assert_eq!(prop(&file, sheet, "autoFilter").as_deref(), Some("A1:D5"));
+    assert_eq!(
+        prop(&file, "/Sheet1/autofilter", "range").as_deref(),
+        Some("A1:D5")
+    );
+    let again = file
+        .set(sheet, props! {Key::wire("autoFilter")=>"$A$1:$D$5"})
+        .must();
+    assert_eq!(file.to_bytes().must(), again.to_bytes().must());
+    let dump = file.dump().must();
+    let copy = litchi_ops::create(FileFormat::Ods)
+        .must()
+        .batch(dump.items(), BatchMode::Atomic)
+        .must()
+        .into_file();
+    assert_eq!(prop(&copy, sheet, "autoFilter").as_deref(), Some("A1:D5"));
+    let cleared = copy
+        .set(
+            sheet,
+            props! {Key::wire("autoFilter")=>litchi_ops::PropValue::Null},
+        )
+        .must();
+    assert_eq!(prop(&cleared, sheet, "autoFilter"), None);
+}
+
+#[test]
+fn flat_outline_and_filter_warnings_are_sheet_local() {
+    let xml = concat!(
+        r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,
+        r#"xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" office:version="1.3" "#,
+        r#"office:mimetype="application/vnd.oasis.opendocument.spreadsheet"><office:body><office:spreadsheet>"#,
+        r#"<table:table table:name="Data"><table:table-column/><table:table-row><table:table-cell/></table:table-row></table:table>"#,
+        r#"<table:table table:name="Other"><table:table-column/><table:table-row><table:table-cell/></table:table-row></table:table>"#,
+        r#"<table:database-ranges><table:database-range table:name="First" table:target-range-address="Data.A1:Data.C3" table:display-filter-buttons="true"/>"#,
+        r#"<table:database-range table:name="Second" table:target-range-address="Data.F1:Data.G3" table:display-filter-buttons="true"/>"#,
+        r#"</table:database-ranges></office:spreadsheet></office:body></office:document>"#
+    );
+    let file = litchi_ops::open_bytes(xml.as_bytes().to_vec()).must();
+    let updated = file
+        .set(
+            "/Other",
+            props! {
+                Key::wire("printTitleRows") => "1:2",
+                Key::wire("rowGroups") => "2:7!",
+                Key::wire("autoFilter") => "A1:A5"
+            },
+        )
+        .must();
+    assert_eq!(
+        prop(&updated, "/Other/row[2]", "collapsed").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        prop(&updated, "/Other", "autoFilter").as_deref(),
+        Some("A1:A5")
+    );
+    assert_eq!(prop(&updated, "/Data", "autoFilter"), None);
+    assert!(
+        updated
+            .set("/Data", props! {Key::wire("autoFilter")=>"A1:A5"})
+            .is_err()
+    );
+    let dump = updated.dump().must();
+    assert_eq!(dump.warnings().len(), 1);
+    assert!(dump.warnings()[0].to_string().contains("auto-filter"));
+}
+
+#[test]
+fn repetition_and_visibility_belong_to_the_original_run() {
+    let path = "/Data/row[3]";
+    let xml = r#"<table:table-row table:visibility="collapse" table:style-name="ro1" table:number-rows-repeated="8"><table:table-cell/></table:table-row>"#;
+    let file = layout_file("", xml);
+    let same = file
+        .set(
+            path,
+            props! {
+                Key::wire("height") => "18pt",
+                Key::wire("hidden") => true,
+                Key::wire("outline") => 0
+            },
+        )
+        .must();
+    assert_eq!(file.to_bytes().must(), same.to_bytes().must());
+    let alias = layout_file(
+        r#" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0""#,
+        &xml.replace("table:number-rows", "t:number-rows"),
+    );
+    assert!(alias.set(path, props! {Key::wire("outline") => 1}).is_err());
+}

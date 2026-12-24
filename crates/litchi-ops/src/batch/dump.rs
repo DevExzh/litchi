@@ -11,6 +11,8 @@
 //! charts, SmartArt, comments, fields, resources such as styles and
 //! masters) is skipped and reported in [`Dump::warnings`].
 
+#[cfg(feature = "ods")]
+mod ods;
 #[cfg(feature = "odt")]
 mod odt;
 mod presentation;
@@ -501,7 +503,7 @@ impl Out {
         let mut dropped: Vec<&'static str> = Vec::new();
         #[cfg(feature = "ods")]
         let format = if let Some(ods) = node.as_ods()
-            && element == ElementKind::Cell
+            && matches!(element, ElementKind::Cell | ElementKind::Sheet)
         {
             Some(ods.dump_props(&mut self.omitted_cell_styles)?)
         } else {
@@ -1836,6 +1838,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     let mut sheet_settings = Vec::new();
     #[cfg(feature = "xls")]
     let mut layout = sheet::XlsLayout::default();
+    #[cfg(feature = "ods")]
+    let mut bands = ods::Layout::default();
     let mut hidden = Vec::new();
     for child in children(root) {
         let child = child?;
@@ -1864,6 +1868,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         #[cfg(feature = "xls")]
         if let Some(node) = child.as_xls() {
             layout.emit(out, node, sheets)?;
+        }
+        #[cfg(feature = "ods")]
+        if let Some(node) = child.as_ods() {
+            bands.collect(out, node, sheets);
         }
         sheet(out, &child, sheets, separate)?;
         #[cfg(feature = "xlsx")]
@@ -1921,6 +1929,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     for (index, props) in hidden {
         out.set(&format!("/sheet[{index}]"), props);
     }
+    #[cfg(feature = "ods")]
+    bands.finish(out, sheets);
     #[cfg(feature = "xlsb")]
     if format == FileFormat::Xlsb {
         xlsb_settings(out, root, workbook_start)?;
@@ -2070,6 +2080,10 @@ fn xlsb_settings(out: &mut Out, root: &Node<'_>, start: usize) -> Result<()> {
 }
 
 fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
+    #[cfg(feature = "ods")]
+    if let Some(node) = child.as_ods() {
+        return node.dump_hidden();
+    }
     #[cfg(feature = "xlsb")]
     if let Node::Xlsb(sheet) = child {
         return Ok(sheet
