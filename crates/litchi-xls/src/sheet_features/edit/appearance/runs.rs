@@ -52,7 +52,7 @@ impl crate::Commit {
         let mut edit = package.edit_sheet_features()?;
         let targets: Vec<_> = cells.iter().map(|c| (c.sheet, c.cell)).collect();
         if let Some(change) = format {
-            edit.set_cell_appearance(&targets, change)?;
+            edit.apply_appearance(&targets, change, true)?;
         }
         edit.change_runs(&targets, None, cells)?;
         let mut result = edit.commit()?;

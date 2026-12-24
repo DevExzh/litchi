@@ -136,6 +136,15 @@ impl Edit {
         targets: &[(usize, Reference)],
         change: &CellAppearance,
     ) -> Result<()> {
+        self.apply_appearance(targets, change, false)
+    }
+
+    fn apply_appearance(
+        &mut self,
+        targets: &[(usize, Reference)],
+        change: &CellAppearance,
+        replacing_runs: bool,
+    ) -> Result<()> {
         change.validate()?;
         if targets.is_empty() {
             return Err(invalid("a cell appearance change needs a target"));
@@ -187,10 +196,13 @@ impl Edit {
         }
         if let Some(references) = references {
             let strings = shared_strings(&self.stream, &globals, references)?;
-            if locations
-                .strings
-                .iter()
-                .any(|&n| !matches!(strings.properties.get(n as usize), Some(None)))
+            // The whole-string setter replaces every run below. Only a
+            // standalone XF edit would leave old font overrides in effect.
+            if !replacing_runs
+                && locations
+                    .strings
+                    .iter()
+                    .any(|&n| !matches!(strings.properties.get(n as usize), Some(None)))
             {
                 return Err(unsupported("font assignments require plain shared strings"));
             }

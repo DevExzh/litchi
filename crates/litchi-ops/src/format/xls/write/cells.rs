@@ -241,6 +241,11 @@ pub(super) fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) ->
                 .filter(|(k, _)| !k.eq_ignore_ascii_case("runs"))
                 .map(|(k, v)| (k.reborrow(), v.reborrow()))
                 .collect();
+            for (key, _) in rest.iter() {
+                CELL_WRITE_TABLE
+                    .resolve(key.as_str())
+                    .map_err(|e| e.with_property_wire(key.as_str()))?;
+            }
             if rest.len() + 1 != props.len()
                 || !rest.iter().all(|(k, _)| is_format_field(k.as_str()))
             {
