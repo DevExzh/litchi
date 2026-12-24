@@ -1530,8 +1530,12 @@ impl Doc {
                 limit(LimitKind::Operations, 1, limits.max_operations())?;
                 let mut edit = self.native_edit(limits)?;
                 edit.remove_style(index).map_err(|e| {
-                    Error::new(Code::UnsupportedCapability, e.to_string())
-                        .with_format(FileFormat::Doc)
+                    let reason = e.to_string();
+                    let error = Error::from(e);
+                    if error.code() == Code::DocumentProtected {
+                        return error;
+                    }
+                    Error::new(Code::UnsupportedCapability, reason).with_format(FileFormat::Doc)
                 })?;
                 return self.publish(edit, 1, limits);
             }
