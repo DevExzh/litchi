@@ -693,7 +693,9 @@ mod table;
 pub use layout::SlideLayout;
 pub use table::TableChange;
 mod link_cache;
-pub use drawing::{DrawingChange, DrawingDefaults, LinearGradient, TableEdge};
+pub use drawing::{
+    BackgroundEdit, BackgroundTarget, DrawingChange, DrawingDefaults, LinearGradient, TableEdge,
+};
 pub use elements::Preferences;
 pub(crate) mod records;
 

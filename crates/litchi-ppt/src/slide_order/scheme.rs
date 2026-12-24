@@ -150,7 +150,50 @@ impl Presentation {
             }
             Ok(())
         })?;
+        // A binary color override on an individual slide says nothing about
+        // fonts. Compare the first title and body levels on main masters only.
+        if packages.is_empty()
+            && let Some(theme) = common.as_mut()
+        {
+            self.legacy_fonts(&masters, theme);
+        }
         Ok(common)
+    }
+    fn legacy_fonts(&self, masters: &crate::master::Inventory<'_>, theme: &mut Theme) {
+        let Ok(Some(fonts)) = self.base_fonts() else {
+            return;
+        };
+        let mut common: Option<Theme> = None;
+        for master in masters.main() {
+            let Ok(styles) = master.text_styles() else {
+                return;
+            };
+            let mut next = Theme::default();
+            for (kind, role) in [(0, &mut next.major), (1, &mut next.minor)] {
+                let mut candidates = styles.iter().filter(|s| s.text_type == kind);
+                let Some(first) = candidates.next().and_then(|s| s.levels.first()) else {
+                    continue;
+                };
+                if candidates.next().is_some() {
+                    continue;
+                }
+                let name = |key| {
+                    let index = u16::try_from(first.character.get_value(key)?).ok()?;
+                    fonts.get(index).map(|font| font.name.clone())
+                };
+                role.latin = name("font.index");
+                role.east_asian = name("asian.font.index");
+            }
+            if let Some(shared) = &mut common {
+                shared.retain_common(next, false)
+            } else {
+                common = Some(next);
+            }
+        }
+        if let Some(common) = common {
+            theme.major = common.major;
+            theme.minor = common.minor;
+        }
     }
 }
 

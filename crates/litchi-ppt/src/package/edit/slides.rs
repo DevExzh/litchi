@@ -149,8 +149,46 @@ impl Edit {
     ///
     /// # Errors
     ///
-    /// Refuses inherited, ambiguous or non-solid backgrounds and signed changes.
+    /// Refuses ambiguous backgrounds, missing dependencies and signed changes.
     pub fn set_master_background(&mut self, id: u32, rgb: [u8; 3]) -> Result<()> {
         self.stage(1, |inner| inner.set_master_background(id, rgb))
+    }
+
+    /// Edit the local background of a slide or master.
+    ///
+    /// # Errors
+    ///
+    /// Refuses ambiguous drawings, missing master dependencies and incompatible fills.
+    pub fn set_background(
+        &mut self,
+        target: crate::slide_order::BackgroundTarget,
+        change: &crate::slide_order::BackgroundEdit,
+    ) -> Result<()> {
+        self.stage(1, |inner| inner.set_background(target, change))
+    }
+
+    /// Change the slide name of a main or title master.
+    ///
+    /// # Errors
+    ///
+    /// Refuses missing masters and invalid or ambiguous names.
+    pub fn set_master_name(&mut self, id: u32, name: &str) -> Result<()> {
+        self.stage(1, |inner| inner.set_master_name(id, name))
+    }
+
+    /// Set explicit tab stops on a paragraph with its own text ruler.
+    ///
+    /// # Errors
+    ///
+    /// Refuses invalid stops or a change that affects another paragraph.
+    pub fn set_paragraph_tabs(
+        &mut self,
+        target: crate::text_edit::Target,
+        paragraph: Position,
+        tabs: &[crate::TextTabStop],
+    ) -> Result<()> {
+        self.stage(1, |inner| {
+            inner.set_text_indentation(target, Some(paragraph), None, None, Some(tabs))
+        })
     }
 }
