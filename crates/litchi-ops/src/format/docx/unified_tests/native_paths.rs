@@ -11,13 +11,11 @@ fn body(xml: &str) -> File {
 
 fn value(file: &File, path: &str, key: &str) -> Option<String> {
     let node = file.get(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let value = node
-        .view()
+    node.view()
         .format()
         .unwrap()
         .find(|p| p.key() == key)
-        .map(|p| p.value().to_string());
-    value
+        .map(|p| p.value().to_string())
 }
 
 fn code(file: &File, path: &str) -> Code {
