@@ -275,8 +275,42 @@ impl Grid<'_> {
         }
         let mut out = String::new();
         let mut rest = value;
-        while let Some(idx) = rest.find(['"', '[']) {
-            out.push_str(&rest[..=idx]);
+        while !rest.is_empty() {
+            let idx = rest.find(['"', '[']).unwrap_or(rest.len());
+            // Direct CLI assignments can also contain unbracketed A1 references.
+            // Parse only outside OpenFormula references and string literals.
+            let plain = &rest[..idx];
+            if plain.bytes().any(|b| b.is_ascii_digit()) {
+                let chars: Vec<_> = plain.chars().collect();
+                let mut i = 0;
+                while i < chars.len() {
+                    let c = chars[i];
+                    if (c.is_ascii_alphabetic() || matches!(c, '$' | '\''))
+                        && (i == 0
+                            || !(chars[i - 1].is_alphanumeric()
+                                || matches!(chars[i - 1], '.' | '_' | '$')))
+                        && let Some((len, token)) = sf::reference_at(&chars[i..])
+                    {
+                        let old = &token[1..token.len() - 1];
+                        let new = self.addresses(old, change, local)?;
+                        if new == old {
+                            out.extend(&chars[i..i + len]);
+                        } else {
+                            out.push_str(&sf::odff_reference(&new));
+                        }
+                        i += len;
+                    } else {
+                        out.push(c);
+                        i += 1;
+                    }
+                }
+            } else {
+                out.push_str(plain);
+            }
+            if idx == rest.len() {
+                break;
+            }
+            out.push(char::from(rest.as_bytes()[idx]));
             let quoted = rest.as_bytes()[idx] == b'"';
             rest = &rest[idx + 1..];
             let end = if quoted { '"' } else { ']' };
@@ -291,7 +325,6 @@ impl Grid<'_> {
             out.push(end);
             rest = tail;
         }
-        out.push_str(rest);
         Ok(out)
     }
 }

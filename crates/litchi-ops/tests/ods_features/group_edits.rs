@@ -539,7 +539,7 @@ fn filter_follows_renamed_and_moved_sheet() {
 fn named_database_and_relative_fields_follow_logical_columns() {
     let xml = r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" office:version="1.3"><office:body><office:spreadsheet>
 <table:table table:name="Data" table:print-ranges="Data.B2:Data.D6"><table:table-column table:number-columns-repeated="4"/><table:table-row table:number-rows-repeated="2"/><table:table-row table:visibility="filter"/><table:table-row table:visibility="collapse"/><table:table-row table:number-rows-repeated="2"/></table:table>
-<table:table table:name="Summary"><table:table-row><table:table-cell table:formula="of:=SUM(Database)+[Data.$C$4]"/></table:table-row></table:table>
+<table:table table:name="Summary"><table:table-row><table:table-cell table:formula="of:=SUM(Database)+[Data.$C$4]+Data!$C$4+LEN(&quot;Data!C4&quot;)"/></table:table-row></table:table>
 <table:named-expressions><table:named-range table:name="Total" table:base-cell-address="$Data.$A$1" table:cell-range-address="$Data.$B$2:.$D$6"/></table:named-expressions>
 <table:database-ranges><table:database-range table:name="Database" table:target-range-address="Data.B2:Data.D6" table:display-filter-buttons="true"><table:filter><table:filter-condition table:field-number="1" table:operator="=" table:value="val"/></table:filter><table:sort><table:sort-by table:field-number="2" table:order="descending"/></table:sort><table:subtotal-rules><table:subtotal-rule table:group-by-field-number="1"><table:subtotal-field table:field-number="2" table:function="sum"/></table:subtotal-rule></table:subtotal-rules></table:database-range></table:database-ranges>
 </office:spreadsheet></office:body></office:document-content>"#;
@@ -559,7 +559,7 @@ fn named_database_and_relative_fields_follow_logical_columns() {
     for expected in [
         "Data.B2:Data.E6",
         "$Data.$B$2:.$E$6",
-        "SUM(Database)+[Data.$D$4]",
+        r#"SUM(Database)+[Data.$D$4]+Data!$D$4+LEN(&quot;Data!C4&quot;)"#,
         r#"filter-condition table:field-number="2""#,
         r#"sort-by table:field-number="3""#,
         r#"subtotal-rule table:group-by-field-number="2""#,
