@@ -47,7 +47,7 @@ enum Kind {
 pub(crate) struct Span {
     pub(crate) start: usize,
     pub(crate) end: usize,
-    pub(crate) close_start: Option<usize>,
+    pub(crate) insert_at: Option<usize>,
     pub(crate) qname: String,
 }
 
@@ -127,6 +127,7 @@ pub(crate) fn parse(xml: &str, limits: &XmlStreamLimits) -> Result<Parsed> {
     let mut stack = Vec::<Open>::new();
     let mut namespaces = BTreeMap::<String, String>::new();
     let mut sheet_names = Vec::<String>::new();
+    let mut rows = crate::worksheet::lines::Lines::default();
     let mut current_table = None;
     let mut current_row = None;
     let mut current_cell = None;
@@ -158,6 +159,15 @@ pub(crate) fn parse(xml: &str, limits: &XmlStreamLimits) -> Result<Parsed> {
         }
         if let Event::Start(element) | Event::Empty(element) = &event {
             validate_event_attributes(element, limits, &mut attributes)?;
+            // ODF table-cell-content puts the annotation after an optional
+            // cell-range-source, before detective and paragraph content.
+            if let Some(parent) = stack.last_mut()
+                && parent.kind == Kind::Cell
+                && !(namespace == NamespaceKind::Table
+                    && element.local_name().as_ref() == b"cell-range-source")
+            {
+                parent.span.insert_at.get_or_insert(event_start);
+            }
             if stack.len() >= validation::MAX_DEPTH.min(limits.max_depth()) {
                 return Err(invalid("ODS annotation XML exceeds the nesting limit"));
             }
@@ -173,7 +183,7 @@ pub(crate) fn parse(xml: &str, limits: &XmlStreamLimits) -> Result<Parsed> {
                 let span = Span {
                     start: event_start,
                     end: event_end,
-                    close_start: None,
+                    insert_at: None,
                     qname: qname(element.name().as_ref())?,
                 };
 
@@ -190,8 +200,7 @@ pub(crate) fn parse(xml: &str, limits: &XmlStreamLimits) -> Result<Parsed> {
                     continue;
                 }
 
-                let parent = stack.last().map(|open| open.kind);
-                let kind = classify(namespace, local, parent)?;
+                let kind = classify(namespace, local, stack.last(), span.start, &mut rows)?;
                 match kind {
                     Kind::Table => {
                         begin_table(&element, &reader, &mut sheet_names, &mut current_table)?;
@@ -237,7 +246,7 @@ pub(crate) fn parse(xml: &str, limits: &XmlStreamLimits) -> Result<Parsed> {
                 let span = Span {
                     start: event_start,
                     end: event_end,
-                    close_start: None,
+                    insert_at: None,
                     qname: qname(element.name().as_ref())?,
                 };
 
@@ -250,8 +259,7 @@ pub(crate) fn parse(xml: &str, limits: &XmlStreamLimits) -> Result<Parsed> {
                     continue;
                 }
 
-                let parent = stack.last().map(|open| open.kind);
-                let kind = classify(namespace, local, parent)?;
+                let kind = classify(namespace, local, stack.last(), span.start, &mut rows)?;
                 match kind {
                     Kind::Table => {
                         begin_table(&element, &reader, &mut sheet_names, &mut current_table)?;
@@ -310,8 +318,8 @@ pub(crate) fn parse(xml: &str, limits: &XmlStreamLimits) -> Result<Parsed> {
                     .pop()
                     .ok_or_else(|| invalid("ODS annotation XML element stack underflow"))?;
                 open.span.end = event_end;
-                if open.kind != Kind::Other {
-                    open.span.close_start = Some(event_start);
+                if open.kind == Kind::Cell {
+                    open.span.insert_at.get_or_insert(event_start);
                 }
 
                 if open.kind == Kind::Annotation {
@@ -407,7 +415,14 @@ fn validate_event_attributes(
     Ok(())
 }
 
-fn classify(namespace: NamespaceKind, local: &[u8], parent: Option<Kind>) -> Result<Kind> {
+fn classify(
+    namespace: NamespaceKind,
+    local: &[u8],
+    open: Option<&Open>,
+    at: usize,
+    rows: &mut crate::worksheet::lines::Lines,
+) -> Result<Kind> {
+    let parent = open.map(|p| p.kind);
     if namespace == NamespaceKind::Office && local == b"document-content" {
         return Ok(Kind::Root);
     }
@@ -418,10 +433,18 @@ fn classify(namespace: NamespaceKind, local: &[u8], parent: Option<Kind>) -> Res
         return Ok(Kind::Workbook);
     }
     if namespace == NamespaceKind::Table && local == b"table" {
+        *rows = crate::worksheet::lines::Lines::new(at, true);
         return direct(Kind::Table, parent, Kind::Workbook, "table:table");
     }
-    if namespace == NamespaceKind::Table && local == b"table-row" {
-        return direct(Kind::Row, parent, Kind::Table, "table:table-row");
+    if namespace == NamespaceKind::Table {
+        if rows.visit(open.map(|p| p.span.start), at, local) {
+            return Ok(Kind::Row);
+        }
+        if local == b"table-row" {
+            return Err(invalid(
+                "ODS table:table-row is outside its worksheet context",
+            ));
+        }
     }
     if namespace == NamespaceKind::Table
         && (local == b"table-cell" || local == b"covered-table-cell")
@@ -757,7 +780,7 @@ pub(crate) fn serialize(annotation: &Annotation, limits: &XmlStreamLimits) -> Re
 }
 
 pub(crate) fn insert(source: &str, site: &Site, fragment: &str) -> Result<String> {
-    if let Some(at) = site.span.close_start {
+    if let Some(at) = site.span.insert_at {
         return apply_edit(source, at, at, fragment);
     }
     let raw = source

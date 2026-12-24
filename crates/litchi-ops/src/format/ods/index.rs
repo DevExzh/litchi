@@ -15,7 +15,6 @@
 use std::sync::OnceLock;
 
 use litchi_core::FileFormat;
-use litchi_odf_common::XmlStreamLimits;
 use litchi_ods::{Cell, CellValue, Merge, Sheet};
 
 use crate::error::{Code, Error, Result};
@@ -404,20 +403,26 @@ impl Cache {
     }
 
     /// The cell annotations of the snapshot, parsed from `xml` once.
-    pub(crate) fn annotations<'c>(
-        &'c self,
-        xml: impl FnOnce() -> Result<&'c str>,
-        limits: &XmlStreamLimits,
-    ) -> Result<&'c litchi_ods::annotations::Snapshot> {
-        if let Some(result) = self.annotations.get() {
-            return result.as_ref().map_err(Clone::clone);
-        }
-        let parsed = xml().and_then(|xml| {
-            litchi_ods::annotations::Snapshot::parse(xml, limits)
-                .map_err(|error| Error::from(error).with_format(FileFormat::Ods))
-        });
+    pub(super) fn annotations(
+        &self,
+        file: &super::Ods,
+    ) -> Result<&litchi_ods::annotations::Snapshot> {
         self.annotations
-            .get_or_init(|| parsed)
+            .get_or_init(|| {
+                if file.flat_bytes().is_some() {
+                    return file
+                        .materialized()?
+                        .workbook()
+                        .map_err(super::odf_error)?
+                        .annotations()
+                        .map_err(super::odf_error);
+                }
+                litchi_ods::annotations::Snapshot::parse(
+                    file.content_xml()?,
+                    &file.odf_options().xml_limits_value(),
+                )
+                .map_err(|error| Error::from(error).with_format(FileFormat::Ods))
+            })
             .as_ref()
             .map_err(Clone::clone)
     }
