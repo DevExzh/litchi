@@ -7,6 +7,7 @@ use crate::part_edit::{exclusively_owned, remove_unreferenced};
 use crate::sheet::key;
 use crate::workbook::worksheet::{parse_pivot, related_names};
 use crate::{Address, EditOptions, Error, Formula, Package, Table, TotalsRowFunction as Function};
+use litchi_core::edit::RefusalKind;
 use litchi_opc::constants::{content_type::SML_TABLE, relationship_type as rt};
 use litchi_opc::{BlobPart, OpcPackage};
 use std::collections::{HashMap, HashSet};
@@ -20,7 +21,8 @@ fn identity(package: &OpcPackage, table: &mut Table) -> Result<()> {
         .iter_parts()
         .filter(|p| p.content_type() == SML_TABLE)
     {
-        let other = crate::parse_table_xml(part.blob())?.ok_or_else(|| invalid("missing table"))?;
+        let other = crate::parse_table_xml(package.get_part(part.partname())?.blob())?
+            .ok_or_else(|| invalid("missing table"))?;
         ids.insert(other.id);
         used.insert(key(&other.name));
         used.insert(key(&other.display_name));
@@ -29,19 +31,82 @@ fn identity(package: &OpcPackage, table: &mut Table) -> Result<()> {
         .find(|n| !ids.contains(n))
         .ok_or_else(|| invalid("no free table ID"))?;
     if table.name.is_empty() {
-        table.name = (1..=u32::MAX)
+        table.name = (table.id..=u32::MAX)
             .map(|n| format!("Table{n}"))
             .find(|n| !used.contains(&key(n)))
             .ok_or_else(|| invalid("no free table name"))?;
-    } else if !super::table_name::valid(&table.name) || used.contains(&key(&table.name)) {
+    } else if !table.valid_name() || used.contains(&key(&table.name)) {
         return Err(Error::refused(
-            litchi_core::edit::RefusalKind::UnsupportedProperty,
+            RefusalKind::UnsupportedProperty,
             "table_name",
             "use a unique Excel table name that is not a cell reference or defined name",
         ));
     }
     table.display_name.clone_from(&table.name);
     Ok(())
+}
+
+fn table_style(edit: &Edit, name: &str) -> Result<Option<String>> {
+    if name.eq_ignore_ascii_case("none") {
+        return Ok(None);
+    }
+    if let Some(builtin) = Table::builtin_style(name) {
+        return Ok(Some(builtin));
+    }
+    if let Some(styles) = edit.staged.styles() {
+        let mut reader = quick_xml::Reader::from_reader(edit.staged.blob(&styles)?);
+        loop {
+            match reader.read_event().map_err(malformed)? {
+                Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == b"tableStyle" => {
+                    if let Some(custom) = litchi_ooxml_common::xml::unqualified_attribute_value(
+                        &e,
+                        b"name",
+                        reader.decoder(),
+                    )? && crate::sheet::equivalent(name, &custom)
+                    {
+                        return Ok(Some(custom));
+                    }
+                },
+                Event::Eof => break,
+                _ => {},
+            }
+        }
+    }
+    let kind = if name.starts_with('{') && name.ends_with('}') {
+        RefusalKind::UnsupportedProperty
+    } else {
+        RefusalKind::InvalidValue
+    };
+    Err(Error::refused(
+        kind,
+        "table_style",
+        "use a built-in table style or a style defined in this workbook",
+    ))
+}
+
+impl Table {
+    /// Canonical built-in table style name for a full or abbreviated style.
+    #[must_use]
+    pub fn builtin_style(text: &str) -> Option<String> {
+        let text = text.to_ascii_lowercase();
+        let name = text.strip_prefix("tablestyle").unwrap_or(&text);
+        for (kind, max) in [("Light", 21), ("Medium", 28), ("Dark", 11)] {
+            if let Some(number) = name.get(kind.len()..)
+                && name[..kind.len()].eq_ignore_ascii_case(kind)
+                && let Ok(n @ 1..) = number.parse::<u8>()
+                && n <= max
+            {
+                return Some(format!("TableStyle{kind}{n}"));
+            }
+        }
+        None
+    }
+
+    /// Whether the name is a valid Excel table identifier, independent of other declarations.
+    #[must_use]
+    pub fn valid_name(&self) -> bool {
+        super::table_name::valid(&self.name)
+    }
 }
 
 fn complete_columns(table: &mut Table) -> Result<()> {
@@ -133,6 +198,11 @@ impl Package {
         } else {
             None
         };
+        if let Some(style) = &mut table.style_info
+            && let Some(name) = &style.name
+        {
+            style.name = table_style(&edit, name)?;
+        }
         complete_columns(&mut table)?;
         let mut data = crate::write_table_xml(&table)?;
         let mut cells = self.edit_with_options(options)?;
