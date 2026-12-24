@@ -308,7 +308,32 @@ src/table/cells/storage/tiles.rs lazy buffa_numbers_table_cell_storage_generated
 src/table/cells/storage/wire.rs lazy buffa_numbers_sheet_order_generated
 src/table/cells/text_format.rs raw
 src/table/dimension.rs raw
-src/table/formula.rs lazy buffa_formula_generated
+src/table/formula.rs wire
+src/table/formula/category.rs raw
+src/table/formula/decimal.rs raw
+src/table/formula/encode.rs raw
+src/table/formula/events.rs raw
+src/table/formula/measure.rs raw
+src/table/formula/nodes.rs lazy buffa_formula_generated
+src/table/formula/plan.rs wire
+src/table/formula/precedents.rs raw
+src/table/formula/read.rs raw
+src/table/formula/readback.rs lazy buffa_formula_generated
+src/table/formula/registry.rs raw
+src/table/formula/render.rs lazy buffa_formula_generated
+src/table/formula/render_references.rs lazy buffa_formula_generated
+src/table/formula/resolved.rs raw
+src/table/formula/scalar.rs lazy buffa_formula_generated
+src/table/formula/tests.rs test
+src/table/formula/tests/dependencies_tests.rs test
+src/table/formula/tests/registry_tests.rs test
+src/table/formula/tests/render_tests.rs test
+src/table/formula/tests/resolved_tests.rs test
+src/table/formula/tests/scalar_tests.rs test
+src/table/formula/tests/writer_tests.rs test
+src/table/formula/validation.rs wire
+src/table/formula/wire.rs raw
+src/table/formula/write.rs raw
 src/table/group_node_category.rs lazy buffa_group_node_category_generated
 src/table/header_settings.rs lazy buffa_numbers_table_header_settings_generated
 src/table/header_settings/rewrite.rs wire
