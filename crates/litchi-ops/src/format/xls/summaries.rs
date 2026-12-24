@@ -393,11 +393,7 @@ fn chart(index: usize, source: chart::SeriesSource, details: chart::ChartDetails
             details.plot_fill.map(super::chart::fill_value),
             gap_depth,
             angle,
-            if c.kind() == chart::Kind::Pie && c.series.len() == 1 {
-                explosion.map(int)
-            } else {
-                None
-            },
+            explosion.map(int),
             hole,
             bubble,
             super::chart::blanks(c.sheet_properties),

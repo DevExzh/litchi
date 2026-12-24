@@ -161,3 +161,38 @@ fn refusals_preserve_the_callers_key() {
         );
     }
 }
+
+#[test]
+fn classic_plot_fill_reads_staged_edits_and_dump_warns_once() {
+    let file = crate::open(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data/ole/xls/SimpleChart.xls"),
+    )
+    .unwrap();
+    let path = "/sheet[1]/chart[1]";
+    let item = |v: &'static str| {
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(Props::new().with(Key::wire("plotFill"), v));
+        item
+    };
+    let result = file
+        .batch([item("none"), item("#C0C0C0")], BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(
+        property(result.file(), path, "plotFill").as_deref(),
+        Some("#C0C0C0")
+    );
+    let dump = result.file().dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.message() == "dump skipped charts on /sheet[1]")
+            .count(),
+        1
+    );
+    assert!(
+        dump.items()
+            .iter()
+            .all(|item| item.path.as_deref().is_none_or(|p| !p.contains("/chart[")))
+    );
+}

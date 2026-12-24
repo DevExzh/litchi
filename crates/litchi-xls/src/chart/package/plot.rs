@@ -4,7 +4,7 @@ mod legend;
 
 use super::{Limits, Location, Range, ranges_with, selected_chart};
 use crate::chart::wire::{BEGIN, CHART_FORMAT, PIE, PIE_FORMAT, SCATTER, SHT_PROPS};
-use crate::chart::{ChartDetails, GroupKind, Kind};
+use crate::chart::{ChartDetails, Format, GroupKind, Kind};
 use crate::chart_3d::CHART_3D_RECORD_TYPE;
 use crate::{Color, Error, Package, Result};
 use litchi_core::edit::RefusalKind;
@@ -68,6 +68,30 @@ impl ChartDetails {
     }
 }
 
+// A point override alone does not control the other slices.
+pub(super) fn explosion(chart: &super::Chart) -> Option<(u32, bool)> {
+    if chart.kind() != Kind::Pie || chart.series.len() != 1 {
+        return None;
+    }
+    let mut whole = false;
+    let mut default = None;
+    let mut uniform = true;
+    for format in &chart.formatting {
+        match format {
+            Format::Data { point, series, .. } => whole = *point == u16::MAX && *series == 0,
+            Format::Pie(pie) => {
+                let n = pie.explode().get();
+                if whole && default.replace(n).is_some() {
+                    return None;
+                }
+                uniform &= default == Some(n) && n <= 400;
+            },
+            _ => (),
+        }
+    }
+    Some((default?, uniform))
+}
+
 pub(crate) fn plot_replacement(
     package: &Package,
     stream: &[u8],
@@ -101,7 +125,7 @@ pub(crate) fn plot_replacement(
             crate::Chart3d::parse(&input[r.body_start..r.end]).map_err(|_| unsupported())?;
             word(r.body_start + 10, n)
         },
-        Explosion(n @ 0..=400) if c.kind() == Kind::Pie && c.series.len() == 1 => {
+        Explosion(n @ 0..=400) if explosion(c).is_some() => {
             // Excel writes both the series default and point overrides.
             let mut pies = records.iter().filter(|r| r.kind == PIE_FORMAT);
             let first = pies.next().ok_or_else(unsupported)?.body_start;

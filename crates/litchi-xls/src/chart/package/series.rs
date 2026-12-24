@@ -88,11 +88,9 @@ impl Package {
                 // A query can retain every chart at once. Formatting and label
                 // payloads are already available in the shared workbook bytes.
                 let chart = &mut c.entry.chart;
-                let mut pies = chart.formatting.iter().filter_map(|f| match f {
-                    crate::chart::Format::Pie(pie) => Some(pie.explode().get()),
-                    _ => None,
-                });
-                let explosion = pies.next().filter(|n| *n <= 400 && pies.all(|v| v == *n));
+                let explosion = super::plot::explosion(chart)
+                    .filter(|(_, uniform)| *uniform)
+                    .map(|(v, _)| v);
                 chart.formatting = Vec::new();
                 chart.data_labels = Vec::new();
                 chart
