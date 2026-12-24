@@ -90,6 +90,35 @@ fn reduced_run_assignments_stay_in_one_commit() {
 }
 
 #[test]
+fn an_item_that_fails_at_publication_names_its_skipped_properties() {
+    let file = open_bytes(PLAIN).unwrap();
+    let options = Options::new().unsupported(Unsupported::Warn);
+    let failing = [
+        ("Italic", "true"),
+        ("text", "x"),
+        ("size", "12"),
+        ("spaceBefore", "12pt"),
+    ];
+    let failing = set("/body/p[1]", &failing);
+    let other = set("/body/p[2]", &[("text", "x"), ("Bold", "true")]);
+    for (index, items) in [
+        (0, vec![&failing]),
+        (0, vec![&failing, &other]),
+        (1, vec![&other, &failing]),
+    ] {
+        let error = file.batch_with(items, &options).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(error.item(), Some(index));
+        let skipped: Vec<_> = error
+            .warnings()
+            .iter()
+            .map(|warning| (warning.item(), warning.property_wire().unwrap()))
+            .collect();
+        assert_eq!(skipped, [(Some(index), "Italic"), (Some(index), "size")]);
+    }
+}
+
+#[test]
 fn warn_keeps_the_supported_subset_and_the_original_spelling() {
     let align = ("align", "right");
     let fill = ("FiLl", "FF0000");

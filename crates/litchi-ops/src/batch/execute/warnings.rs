@@ -1,7 +1,7 @@
 //! Apply individual commands and retry the remaining assignments in warning mode.
 use super::{
-    Applied, BatchItem, Code, Edit, Error, Props, Result, TransactionError, Unsupported, Verb,
-    dispatch,
+    Applied, BatchItem, Code, Edit, Error, ItemResult, Props, Result, TransactionError,
+    Unsupported, Verb, dispatch,
 };
 
 #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
@@ -154,6 +154,20 @@ pub(super) fn retry_join(
             found: 0,
         }));
     }
+}
+
+/// An item can join a run after some of its properties were skipped, and fail
+/// when the run is published. Its error then carries the skipped properties
+/// ([`Error::warnings`]) as the error of an item applied on its own does.
+pub(super) fn skipped_before(error: Error, results: &mut [ItemResult]) -> Error {
+    if error.warnings().is_empty()
+        && let Some(ItemResult::Applied(applied)) =
+            error.item().and_then(|index| results.get_mut(index))
+        && !applied.warnings.is_empty()
+    {
+        return error.with_warnings(std::mem::take(&mut applied.warnings));
+    }
+    error
 }
 
 /// [`Unsupported::Warn`]: run the item; while its target refuses one of its

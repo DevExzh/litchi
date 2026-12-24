@@ -337,9 +337,10 @@ impl File {
     /// the item's [`Applied::warnings`] (each carrying the item index), and
     /// the rest of the item applies. Atomic `set` items still join the same
     /// native runs as under [`Unsupported::Refuse`]: a run admits every
-    /// property of an item before staging it, so an item whose target refuses
-    /// a property never joins a run; it closes the run and is retried
-    /// without the refused properties on its own.
+    /// property of an item before staging it, and offers an item whose target
+    /// refuses a property again without that property. In DOCX and RTF such
+    /// an item joins the open run; other formats publish the run first. An
+    /// item no run takes is applied on its own.
     ///
     /// ```
     /// # #[cfg(feature = "xlsx")]
@@ -385,8 +386,9 @@ impl File {
         } = *options;
         let limits = edit_options.semantic_limits_value();
         let coalesce = mode == BatchMode::Atomic;
+        let mut results = Vec::new();
         let commit = self.edit_group(edit_options, coalesce, |edit| {
-            let mut results = Vec::new();
+            let results = &mut results;
             #[cfg(feature = "xlsx")]
             let mut items = xlsx::Input::new(source);
             #[cfg(not(feature = "xlsx"))]
@@ -396,7 +398,7 @@ impl File {
             loop {
                 #[cfg(feature = "xlsb")]
                 let next = if matches!(self, File::Xlsb(_)) {
-                    groups.next(&mut items, edit, options, &mut results)?
+                    groups.next(&mut items, edit, options, results)?
                 } else {
                     items.next()
                 };
@@ -424,7 +426,7 @@ impl File {
                 if matches!(self, File::Xlsx(_))
                     && (matches!(verb, Verb::Remove | Verb::Add)
                         || item.path.as_deref().is_some_and(|p| p.ends_with(']')))
-                    && items.try_group(&mut item, edit, options, &mut results)?
+                    && items.try_group(&mut item, edit, options, results)?
                 {
                     continue;
                 }
@@ -455,7 +457,7 @@ impl File {
                     {
                         group.push(next);
                     }
-                    doc::apply(edit, &group, options, &mut results)?;
+                    doc::apply(edit, &group, options, results)?;
                     continue;
                 }
                 #[cfg(feature = "rtf")]
@@ -471,7 +473,7 @@ impl File {
                     {
                         group.push(next);
                     }
-                    rtf::apply(edit, &group, &mut results)?;
+                    rtf::apply(edit, &group, results)?;
                     continue;
                 }
                 #[cfg(feature = "pptx")]
@@ -489,7 +491,7 @@ impl File {
                     }) {
                         group.push(next);
                     }
-                    pptx::apply(edit, verb, &group, unsupported, index, &mut results)?;
+                    pptx::apply(edit, verb, &group, unsupported, index, results)?;
                     continue;
                 }
                 if coalesce && verb == Verb::Add && edit.supports_coalesced_add() {
@@ -674,10 +676,11 @@ impl File {
                     applied.changed = changed;
                 }
             }
-            Ok(results)
-        })?;
+            Ok(())
+        });
+        let commit = commit.map_err(|error| warnings::skipped_before(error, &mut results))?;
         let diagnostics = *commit.diagnostics();
-        let (file, patch, results) = commit.into_parts();
+        let (file, patch, ()) = commit.into_parts();
         Ok(BatchCommit {
             file,
             patch,
