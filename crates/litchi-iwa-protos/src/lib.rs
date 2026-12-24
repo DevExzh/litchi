@@ -136,15 +136,12 @@ pub mod buffa_theme_archive_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for `TSWP.StorageArchive.text` only.
-///
-/// It is generated in isolation with unknown retention disabled. The source
-/// IWA payload remains the byte-authoritative preservation representation.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_text_storage_generated {
+pub mod buffa_text_storage_generated {
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
@@ -201,17 +198,12 @@ pub mod buffa_annotation_author_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the GroupNode category-label path.
-///
-/// It includes only an empty node envelope, UUID identity, and the scalar
-/// Boolean, Date, Number, and String wrappers. The adapter streams child and
-/// CellValue routing from source bytes, which remain authoritative for
-/// preservation.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_group_node_category_generated {
+pub mod buffa_group_node_category_generated {
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
@@ -712,8 +704,9 @@ pub mod buffa_keynote_soundtrack_settings_generated {
     ));
 }
 
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_numbers_sheet_order_generated {
+pub mod buffa_numbers_sheet_order_generated {
     #![allow(
         unreachable_pub,
         non_snake_case,
@@ -739,13 +732,9 @@ pub mod buffa_pages_drawable_order_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for Numbers table-title scalars.
-///
-/// Title style references are routed from caller-owned bytes and forced
-/// through the separately pinned scalar Numbers reference projection. This
-/// module therefore contains no collection or nested message field.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_numbers_table_title_generated {
+pub mod buffa_numbers_table_title_generated {
     #![allow(
         unreachable_pub,
         non_snake_case,
@@ -771,11 +760,9 @@ mod buffa_numbers_table_cell_storage_generated {
     ));
 }
 
-/// Private lazy-view roots for the Keynote/format-neutral physical table-sort
-/// storage seam. Repeated rows, headers, and UID arrays remain on the strict
-/// source-preserving path and never cross this generated boundary.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_table_physical_sort_generated {
+pub mod buffa_table_physical_sort_generated {
     #![allow(
         unreachable_pub,
         non_snake_case,
@@ -949,9 +936,9 @@ mod buffa_package_metadata_media_generated {
     ));
 }
 
-/// Private scalar lazy-view parity roots for the strict formula reader.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_formula_generated {
+pub mod buffa_formula_generated {
     #![allow(
         unreachable_pub,
         non_snake_case,
@@ -963,20 +950,16 @@ mod buffa_formula_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for `TST.TableInfoArchive.table_model`.
-///
-/// The required drawable base archive and all unselected table metadata remain
-/// caller-owned opaque source bytes. Generated code sees only the model
-/// reference identifier after the Numbers adapter's strict raw preflight.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_table_info_generated {
+pub mod buffa_table_info_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
@@ -1241,14 +1224,14 @@ pub mod buffa_pages_footnote_marker_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for Numbers sheet, form, and table names.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_numbers_names_generated {
+pub mod buffa_numbers_names_generated {
     #![allow(
         elided_lifetimes_in_paths,
         unreachable_pub,
         non_snake_case,
-        reason = "Buffa generated projection is private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     include!(concat!(
         env!("OUT_DIR"),
@@ -1256,13 +1239,13 @@ mod buffa_numbers_names_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for Numbers table-header settings.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_numbers_table_header_settings_generated {
+pub mod buffa_numbers_table_header_settings_generated {
     #![allow(
         unreachable_pub,
         non_snake_case,
-        reason = "Buffa generated projection is private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     include!(concat!(
         env!("OUT_DIR"),
@@ -1270,15 +1253,13 @@ mod buffa_numbers_table_header_settings_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for the Numbers table sort-order
-/// envelope. Repeated rules remain source-authoritative in the handwritten
-/// strict codec.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_numbers_table_sort_order_generated {
+pub mod buffa_numbers_table_sort_order_generated {
     #![allow(
         unreachable_pub,
         non_snake_case,
-        reason = "Buffa generated projection is private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     include!(concat!(
         env!("OUT_DIR"),
@@ -1338,69 +1319,6 @@ pub mod buffa_keynote_slide_background_generated {
 /// focused format API.
 #[doc(hidden)]
 pub mod archive_codec;
-
-/// Internal raw-text projection codec implemented by the private Buffa
-/// sidecar. Generated types remain inaccessible to downstream crates.
-#[doc(hidden)]
-pub mod text_storage_codec;
-
-/// Internal raw GroupNode category-label projection implemented by the
-/// private Buffa sidecar. Generated types remain inaccessible to downstream
-/// crates.
-#[doc(hidden)]
-pub mod group_node_category_codec;
-
-/// Internal Numbers TableInfo model-reference projection implemented by a
-/// private strict Buffa lazy-view sidecar. Generated types remain inaccessible
-/// to downstream crates.
-#[doc(hidden)]
-pub mod table_info_codec;
-
-/// Internal strict Numbers names projection. Generated types remain private
-/// and all decoded names borrow caller-owned source bytes.
-#[doc(hidden)]
-pub mod numbers_names_codec;
-
-/// Format-neutral strict borrowed table-model discovery projection.
-///
-/// The snapshot contains only required identity/name/dimension facts; the
-/// complete generated TableModel and all storage/style fields remain outside
-/// this boundary.
-#[doc(hidden)]
-pub mod table_model_discovery_codec;
-
-#[doc(hidden)]
-pub mod numbers_sheet_order_codec;
-
-/// Internal strict Numbers table-header settings projection. Generated types
-/// remain private and scalar facts borrow only caller-owned source bytes.
-#[doc(hidden)]
-pub mod numbers_table_header_settings_codec;
-
-/// Format-neutral strict table-header settings projection and wire rewrite.
-///
-/// `numbers_table_header_settings_codec` remains the compatibility spelling
-/// used by the Numbers package; this alias is the seam for other iWork
-/// adapters and exposes no generated Buffa types.
-#[doc(hidden)]
-pub mod table_header_settings_codec {
-    pub use super::numbers_table_header_settings_codec::*;
-}
-
-/// Internal strict Numbers table-title projection. Generated types remain
-/// private and caller-owned source bytes remain the rewrite authority.
-#[doc(hidden)]
-pub mod numbers_table_title_codec;
-
-/// Strict generated-free Numbers table-sort-order projection and rewrite.
-#[doc(hidden)]
-pub mod numbers_table_sort_order_codec;
-
-/// Neutral spelling for the persisted Numbers table-sort-order seam.
-#[doc(hidden)]
-pub mod table_sort_order_codec {
-    pub use super::numbers_table_sort_order_codec::*;
-}
 
 /// Strict generated-free Numbers table-cell storage projection.
 #[doc(hidden)]
@@ -1500,31 +1418,9 @@ pub mod table_dimension_codec {
     };
 }
 
-/// Format-neutral strict table-appearance projection and source-preserving
-/// rewrite. Generated schema types remain private to this crate.
-#[doc(hidden)]
-pub mod table_appearance_codec;
-
 /// Strict generated-free Numbers table-cell dependency/cache projection.
 #[doc(hidden)]
 pub mod numbers_table_cell_dependency_codec;
-
-/// Strict generated-free physical table-sort storage projection and
-/// source-preserving repeated-field rewrites.
-#[doc(hidden)]
-pub mod numbers_table_physical_sort_codec;
-
-/// Format-neutral spelling for the physical table-sort storage seam.
-#[doc(hidden)]
-pub mod table_physical_sort_codec {
-    pub use super::numbers_table_physical_sort_codec::*;
-}
-
-/// Keynote spelling retained for the concrete format owner.
-#[doc(hidden)]
-pub mod keynote_table_physical_sort_codec {
-    pub use super::numbers_table_physical_sort_codec::*;
-}
 
 /// Strict raw-preserving PackageMetadata sparse-publication codec.
 #[doc(hidden)]
@@ -1538,12 +1434,6 @@ pub mod package_metadata_media_codec;
 /// Strict generated-free streaming reader for table-local scalar formulas.
 #[doc(hidden)]
 pub mod numbers_formula_codec;
-
-/// Bounded Buffa writer for the canonical native Numbers table-merge formula.
-/// Generated schema types remain private; consumers receive only the typed
-/// request, bounded policy, and exact resource report.
-#[doc(hidden)]
-pub mod table_merge_formula_codec;
 
 // Keep only schema modules with current workspace consumers at the crate root.
 // The generated collaboration/change-set modules (`*_sos`) and `tsck` remain

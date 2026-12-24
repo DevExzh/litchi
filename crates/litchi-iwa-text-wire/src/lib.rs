@@ -48,8 +48,8 @@ pub use rewrite::{
 
 use std::{cell::Cell, mem::size_of};
 
+use litchi_iwa_codecs::text::storage as text_storage_codec;
 use litchi_iwa_common::{WireLimits, wire::WireDescent, wire::preflight_wire_tree};
-use litchi_iwa_protos::text_storage_codec;
 #[cfg(test)]
 use litchi_iwa_protos::tswp::StorageArchive;
 use litchi_iwa_text::storage::{Error as StorageError, MAX_RUNS, Run, Storage};
