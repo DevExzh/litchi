@@ -619,10 +619,12 @@ pub(crate) fn set_with_limits<'p, 'v>(
     if nodes.iter().any(|node| node.element_kind().is_part()) {
         return set_parts(file, &nodes, &props, limits);
     }
-    let prepared = if nodes
-        .iter()
-        .any(|n| matches!(n.element_kind(), Kind::Heading | Kind::Paragraph))
-    {
+    let prepared = if nodes.iter().any(|n| {
+        matches!(
+            n.element_kind(),
+            Kind::Heading | Kind::Paragraph | Kind::Run
+        )
+    }) {
         paragraph::prepare(file, &props)?
     } else {
         None
@@ -1398,7 +1400,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
     let (placement, ordinal) = placement_in(file, &parent, kind, node.placement(), None)?;
     bound(LimitKind::Operations, 1, limits.max_operations())?;
     let parent_id = parent.id().unwrap_or(NodeId::BODY);
-    let prepared = if direct {
+    let prepared = if direct || kind == Kind::Run {
         paragraph::prepare(file, node.props())?
     } else {
         None
@@ -1409,7 +1411,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
         .map_err(staging_error)?;
     let mut commit = finish(source, edit, 1, limits)?;
     let path = child_path(&parent, kind, ordinal);
-    if direct {
+    if direct || prepared.is_some() {
         commit.before = file.clone();
         return Ok((commit, path));
     }
@@ -1736,8 +1738,8 @@ pub(crate) fn plan(
         staged.text_properties = TextPropertyUpdate::default();
     }
     if file.is_flat()
-        && staged.reads_paragraph
-        && !staged.paragraph_properties.is_empty()
+        && (!staged.text_properties.is_empty()
+            || staged.reads_paragraph && !staged.paragraph_properties.is_empty())
         && !leaf.body().has_automatic_styles()
     {
         return Ok(None);

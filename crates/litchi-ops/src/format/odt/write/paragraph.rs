@@ -190,7 +190,14 @@ pub(super) fn prepare(file: &super::Odt, props: &Props<'_>) -> Result<Option<sup
     let Some(flat) = file.flat() else {
         return Ok(None);
     };
-    if file.body()?.has_automatic_styles() || !has_layout(props) {
+    if file.body()?.has_automatic_styles()
+        || !(has_layout(props)
+            || props.iter().any(|(key, _)| {
+                spec::RUN_PROPS[2..]
+                    .iter()
+                    .any(|p| p.name.eq_ignore_ascii_case(key.as_str()))
+            }))
+    {
         return Ok(None);
     }
     flat.with_automatic_style_container()

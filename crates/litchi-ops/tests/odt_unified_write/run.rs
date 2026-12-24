@@ -271,3 +271,35 @@ fn changes_keep_unrelated_relief_strike_and_underline_settings() {
         assert_eq!(prop(&changed, RUN, key).as_deref(), Some(value));
     }
 }
+
+#[test]
+fn flat_run_formatting_can_supply_a_missing_style_container() {
+    let file = document("", "<text:p>one</text:p>");
+    let xml = String::from_utf8(file.to_bytes().unwrap())
+        .unwrap()
+        .replace("<office:automatic-styles/>", "");
+    let flat = super::open_bytes(xml.clone().into_bytes()).unwrap();
+    let changed = flat
+        .set(RUN, Props::from_wire([("font.cs", "Amiri")]))
+        .unwrap();
+    assert_eq!(prop(&changed, RUN, "font.cs").as_deref(), Some("Amiri"));
+    let mut item = BatchItem::new("add");
+    item.kind = Some("run".into());
+    item.parent = Some(P.into());
+    item.props = Some(Props::from_wire([("text", "two"), ("em", "dot")]));
+    let added = flat.batch(&[item], BatchMode::Atomic).unwrap();
+    assert_eq!(
+        prop(added.file(), "/body/p[1]/r[2]", "em").as_deref(),
+        Some("dot")
+    );
+    assert_eq!(
+        added
+            .patch()
+            .inverse()
+            .apply(added.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        xml.as_bytes()
+    );
+}
