@@ -200,7 +200,7 @@ def add_iwa_numbers_wire_formula_render_scaffold(
         else (
             "use litchi_iwa_common::formula::render::{FormulaExpr, "
             "FormulaRenderBudget, FormulaRenderer};\n"
-            "use litchi_iwa_protos::numbers_formula_codec;\n"
+            "use litchi_iwa_codecs::table::formula as numbers_formula_codec;\n"
             "pub trait FormulaEventRenderBudget: FormulaRenderBudget {}\n"
             "pub trait ReferenceResolver {}\n"
             "pub fn render_scalar_formula_nodes() {}\n"
@@ -245,7 +245,7 @@ def add_iwa_numbers_wire_formula_envelope_scaffold(
         if envelope_source is not None
         else (
             "use litchi_iwa_common::wire::{WireDescent, WireLimits};\n"
-            "use litchi_iwa_protos::numbers_formula_codec;\n"
+            "use litchi_iwa_codecs::table::formula as numbers_formula_codec;\n"
             "pub struct FormulaEnvelopeLimits;\n"
             "pub struct AttemptedFormulaEnvelopeCost;\n"
             "pub struct FormulaEnvelopeReport;\n"

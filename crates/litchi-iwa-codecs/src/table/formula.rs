@@ -4,7 +4,7 @@ use core::{fmt, mem::size_of, str};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_formula_generated::LitchiIwaFormulaProjection as projection;
+use litchi_iwa_protos::buffa_formula_generated::LitchiIwaFormulaProjection as projection;
 
 const MAX_DEPTH: u32 = 32;
 /// The compatibility renderer historically accepted deeply nested thunk
@@ -1798,7 +1798,7 @@ fn plan_formula_archive_in<'nodes, 'text>(
             maximum: dependency_limits.max_ranges,
         }));
     }
-    // Encoding, strict raw readback, and private Buffa parity each make at
+    // Encoding, strict raw readback, and hidden Buffa parity each make at
     // most one linear pass over the canonical bytes. The small per-node term
     // covers stack validation and exact-size arithmetic.
     let execute_work_bytes = output_bytes
@@ -1832,7 +1832,7 @@ fn plan_formula_archive_in<'nodes, 'text>(
 
 /// Execute a validated canonical formula plan with one fallible exact reserve.
 ///
-/// Production encoding is handwritten. Private Buffa lazy views cross-check
+/// Production encoding is handwritten. Hidden Buffa lazy views cross-check
 /// the completed borrowed bytes before they are returned.
 pub fn execute_formula_archive_plan(
     plan: FormulaWritePlan<'_, '_>,
@@ -7893,12 +7893,12 @@ mod tests {
         use buffa::Message as _;
 
         let source = local_colon_tract(false, false, false, false);
-        let oracle = crate::tsce::FormulaArchive::decode_from_slice(source.as_slice())
+        let oracle = litchi_iwa_protos::tsce::FormulaArchive::decode_from_slice(source.as_slice())
             .expect("native colon tract should decode through Buffa oracle");
         assert_eq!(oracle.ast_node_array.ast_node.len(), 1);
         assert_eq!(
             oracle.ast_node_array.ast_node[0].ast_node_type(),
-            crate::tsce::ast_node_array_archive::AstNodeType::ColonTractNode
+            litchi_iwa_protos::tsce::ast_node_array_archive::AstNodeType::ColonTractNode
         );
 
         let mut facts = Facts::default();
@@ -8691,8 +8691,8 @@ mod tests {
     /// an opaque, non-evaluable dependency operand.
     #[test]
     fn writer_category_reference_matches_native_host_shape() {
-        use crate::{tsce, tsp};
         use buffa::Message as _;
+        use litchi_iwa_protos::{tsce, tsp};
 
         let uuid = |lower: u64, upper: u64| tsp::Uuid { lower, upper };
         let category = FormulaWriteCategoryReference::new(

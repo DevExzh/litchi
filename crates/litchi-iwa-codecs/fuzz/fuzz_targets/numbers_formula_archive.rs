@@ -1,12 +1,12 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::Message as _;
-use litchi_iwa_protos::numbers_formula_codec::{
+use litchi_iwa_codecs::table::formula::{
     BinaryOperator, DecodeError, DecodeOptions, FormulaContext, FormulaNode, FormulaRenderEvent,
     FormulaRenderVisitor, FormulaVisitor, LocalPrecedent, decode_formula_archive_for_render,
     decode_formula_archive_with_visitor, inspect_formula_archive,
 };
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tsce::ast_node_array_archive::{
     AstColumnCoordinateArchive, AstNodeArchive, AstRowCoordinateArchive,
 };
@@ -94,7 +94,7 @@ impl FormulaVisitor for Facts {
 
     fn visit_unsupported_local(
         &mut self,
-        _node: litchi_iwa_protos::numbers_formula_codec::UnsupportedLocal,
+        _node: litchi_iwa_codecs::table::formula::UnsupportedLocal,
     ) -> Result<(), DecodeError> {
         self.unsupported = self.unsupported.saturating_add(1);
         Ok(())
@@ -102,7 +102,7 @@ impl FormulaVisitor for Facts {
 
     fn visit_range(
         &mut self,
-        _range: litchi_iwa_protos::numbers_formula_codec::FormulaWriteRange,
+        _range: litchi_iwa_codecs::table::formula::FormulaWriteRange,
     ) -> Result<(), DecodeError> {
         self.ranges = self.ranges.saturating_add(1);
         Ok(())
@@ -437,7 +437,7 @@ fn exercise_render_source(source: &[u8]) {
     assert_eq!(source, before.as_slice(), "formula render modified source");
 }
 
-fn assert_render_report_bounds(report: &litchi_iwa_protos::numbers_formula_codec::DecodeReport) {
+fn assert_render_report_bounds(report: &litchi_iwa_codecs::table::formula::DecodeReport) {
     assert!(report.bytes() <= MAX_INPUT_BYTES);
     assert!(report.fields() <= MAX_FIELDS);
     assert!(report.work() <= MAX_WORK_BYTES);
@@ -449,7 +449,7 @@ fn assert_render_report_bounds(report: &litchi_iwa_protos::numbers_formula_codec
 
 fn assert_render_limit_probes(
     source: &[u8],
-    report: &litchi_iwa_protos::numbers_formula_codec::DecodeReport,
+    report: &litchi_iwa_codecs::table::formula::DecodeReport,
     render_depth: u32,
 ) {
     let exact = |bytes, fields, work, wire_depth, nodes, text, logical_depth| {
@@ -570,7 +570,7 @@ struct GeneratedRenderSummary {
 fn assert_generated_render_parity(
     source: &[u8],
     facts: &RenderFacts,
-    report: &litchi_iwa_protos::numbers_formula_codec::DecodeReport,
+    report: &litchi_iwa_codecs::table::formula::DecodeReport,
 ) {
     let Ok(generated) = FormulaArchive::decode_from_slice(source) else {
         // Opaque unknown fields are intentionally accepted by the render
@@ -717,8 +717,8 @@ fn exercise_source(source: &[u8]) {
 }
 
 fn assert_formula_report_parity(
-    inspected: litchi_iwa_protos::numbers_formula_codec::DecodeReport,
-    decoded: litchi_iwa_protos::numbers_formula_codec::DecodeReport,
+    inspected: litchi_iwa_codecs::table::formula::DecodeReport,
+    decoded: litchi_iwa_codecs::table::formula::DecodeReport,
 ) {
     // The visitor entry point performs the same strict walk twice: once for
     // callback admission and once for publication. Fields, wire work, and
@@ -761,7 +761,7 @@ fn assert_formula_report_parity(
     assert_eq!(decoded.allocations(), inspected.allocations());
 }
 
-fn assert_report_bounds(report: Option<&litchi_iwa_protos::numbers_formula_codec::DecodeReport>) {
+fn assert_report_bounds(report: Option<&litchi_iwa_codecs::table::formula::DecodeReport>) {
     let Some(report) = report else {
         return;
     };

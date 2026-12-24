@@ -33,7 +33,6 @@ mod tests {
             "package_metadata_component_removal",
             include_str!("package_metadata_codec/component_removal.rs"),
         ),
-        ("numbers_formula", include_str!("numbers_formula_codec.rs")),
     ];
 
     #[test]

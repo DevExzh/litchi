@@ -1431,10 +1431,6 @@ pub mod package_metadata_codec;
 #[doc(hidden)]
 pub mod package_metadata_media_codec;
 
-/// Strict generated-free streaming reader for table-local scalar formulas.
-#[doc(hidden)]
-pub mod numbers_formula_codec;
-
 // Keep only schema modules with current workspace consumers at the crate root.
 // The generated collaboration/change-set modules (`*_sos`) and `tsck` remain
 // available to the private include above for wire-schema completeness, but do

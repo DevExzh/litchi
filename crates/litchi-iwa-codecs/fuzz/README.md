@@ -30,6 +30,7 @@
 | `numbers_table_title_codec` | Read and rewrite table-title settings. |
 | `numbers_table_sort_order_codec` | Read and rewrite a table's persisted sort order. |
 | `keynote_table_physical_sort_codec` | Read and rewrite a Keynote table's physical sort. |
+| `numbers_formula_archive` | Decode and rewrite stored Numbers formulas. |
 
 ```sh
 cargo +nightly fuzz run <target>

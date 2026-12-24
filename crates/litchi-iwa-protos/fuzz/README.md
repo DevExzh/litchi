@@ -4,7 +4,6 @@
 | --- | --- |
 | `numbers_table_model` | Read Numbers table models and their cell storage. |
 | `numbers_tile_storage` | Decode Numbers cell-storage tiles and row offsets. |
-| `numbers_formula_archive` | Decode and rewrite stored Numbers formulas. |
 | `numbers_table_data_list` | Decode and rewrite Numbers table data lists. |
 | `table_dimension` | Decode table row and column header storage. |
 | `numbers_table_cell_pop_up_menu_codec` | Read and rewrite interactive cell controls and pop-up menus. |

@@ -1986,7 +1986,7 @@ mod tests {
     }
 
     fn formula(value: u64) -> Vec<u8> {
-        use litchi_iwa_protos::numbers_formula_codec::{
+        use litchi_iwa_codecs::table::formula::{
             DecodeOptions, FormulaWriteContext, FormulaWriteDependencyLimits, FormulaWriteNode,
             execute_formula_archive_plan, plan_resolved_formula_archive,
         };

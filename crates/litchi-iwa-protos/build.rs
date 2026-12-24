@@ -56,7 +56,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/package_metadata_codec.rs");
     println!("cargo:rerun-if-changed=src/package_metadata_codec/component_removal.rs");
     println!("cargo:rerun-if-changed=src/package_metadata_media_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_formula_codec.rs");
     println!("cargo:rerun-if-changed=src/production_codec_guard.rs");
     println!("cargo:rerun-if-changed=src/lib.rs");
     // `enforce_source_rules` also reads consumers of these codecs in the Pages
@@ -2360,11 +2359,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "src/package_metadata_media_codec.rs",
             "crate::buffa_package_metadata_media_generated::",
             "mod buffa_package_metadata_media_generated {",
-        ),
-        (
-            "src/numbers_formula_codec.rs",
-            "crate::buffa_formula_generated::",
-            "pub mod buffa_formula_generated {",
         ),
     ];
     // Not every focused codec needs a generated view.  Keep those raw-only
@@ -6007,28 +6001,6 @@ fn enforce_formula_projection_provenance(
         "message ASTRowCoordinateArchive {",
         "required sint32 row = 1;",
     ];
-    const SYMBOLS: &[&str] = &[
-        "pub struct DecodeOptions",
-        "pub struct FormulaContext",
-        "pub enum FormulaNode",
-        "pub struct LocalPrecedent",
-        "pub struct UnsupportedLocal",
-        "pub trait FormulaVisitor",
-        "pub trait FormulaDependencyVisitor",
-        "pub struct DecodeReport",
-        "pub fn inspect_formula_archive",
-        "pub fn inspect_formula_dependencies_with_visitor",
-        "pub fn decode_formula_archive_with_visitor",
-        "pub enum FormulaRenderEvent",
-        "pub trait FormulaRenderVisitor",
-        "pub fn decode_formula_archive_for_render",
-        "pub enum FormulaWriteNode",
-        "pub struct FormulaWritePlan",
-        "pub struct FormulaWriteRequirements",
-        "pub fn plan_formula_archive",
-        "pub fn execute_formula_archive_plan",
-        "preflight_callback_pass",
-    ];
     let canonical = fs::read_to_string(proto_directory.join("TSCEArchives.proto"))?;
     let projection = fs::read_to_string(projection_directory.join("TSCEFormulaArchive.proto"))?;
     let projection_schema = projection
@@ -6117,23 +6089,13 @@ message AbsoluteRangeArchive {
 required uint32 begin = 1;
 optional uint32 end = 2;
 }"#;
-    let codec = fs::read_to_string("src/numbers_formula_codec.rs")?;
-    let production = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if !CANONICAL.iter().all(|item| canonical.contains(item))
         || projection_schema != EXPECTED_SCHEMA
         || projection.contains("repeated ")
         || projection.len() > 4 * 1024
         || lib.matches("pub mod buffa_formula_generated {").count() != 1
-        || lib.matches("pub mod numbers_formula_codec;").count() != 1
         || !lib.contains("#[doc(hidden)]\npub mod buffa_formula_generated {")
-        || !SYMBOLS.iter().all(|symbol| codec.contains(symbol))
-        || production.contains("prost::")
-        || production.contains("to_owned_message")
-        || production.contains("encode_to_vec")
-        || production.contains("try_encode")
-        || production.contains("RepeatedView")
-        || production.contains("LazyRepeatedView")
     {
         return Err("FormulaArchive projection/codec drifted from canonical TSCE fields, exposed generated repeated storage, or introduced owned/generated decoding".into());
     }

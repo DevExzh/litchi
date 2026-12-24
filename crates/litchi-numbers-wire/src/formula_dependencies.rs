@@ -4066,7 +4066,7 @@ mod tests {
     mod mixed_tiles;
     mod preflight;
 
-    use litchi_iwa_protos::numbers_formula_codec::{
+    use litchi_iwa_codecs::table::formula::{
         self as formula, BinaryOperator, DecodeError, FormulaWriteCellReference,
         FormulaWriteContext, FormulaWriteDependencyLimits, FormulaWriteDependencyVisitor,
         FormulaWriteNode, FormulaWriteOwnerUid, FormulaWritePrecedent, FormulaWriteRange,

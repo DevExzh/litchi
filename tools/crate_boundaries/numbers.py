@@ -4512,9 +4512,8 @@ IWA_NUMBERS_WIRE_FORMULA_RENDER_COMMON_IMPORT = re.compile(
     r"\blitchi_iwa_common[ \t\r\n]*::[ \t\r\n]*formula"
     r"[ \t\r\n]*::[ \t\r\n]*render\b"
 )
-IWA_NUMBERS_WIRE_FORMULA_RENDER_PROTOS_IMPORT = re.compile(
-    r"\blitchi_iwa_protos[ \t\r\n]*::[ \t\r\n]*"
-    r"numbers_formula_codec\b"
+IWA_NUMBERS_WIRE_FORMULA_RENDER_CODEC_IMPORT = re.compile(
+    r"\blitchi_iwa_codecs\s*::\s*table\s*::\s*formula\b"
 )
 # The Numbers cell-storage value envelope has one low-level semantic owner.
 # The owner returns only scalar values and unresolved table references; it
@@ -4794,9 +4793,8 @@ IWA_NUMBERS_WIRE_FORMULA_ENVELOPE_REQUIRED_MARKERS = (
 IWA_NUMBERS_WIRE_FORMULA_ENVELOPE_COMMON_IMPORT = re.compile(
     r"\blitchi_iwa_common[ \t\r\n]*::"
 )
-IWA_NUMBERS_WIRE_FORMULA_ENVELOPE_PROTOS_IMPORT = re.compile(
-    r"\blitchi_iwa_protos[ \t\r\n]*::[ \t\r\n]*"
-    r"numbers_formula_codec\b"
+IWA_NUMBERS_WIRE_FORMULA_ENVELOPE_CODEC_IMPORT = re.compile(
+    r"\blitchi_iwa_codecs\s*::\s*table\s*::\s*formula\b"
 )
 IWA_NUMBERS_WIRE_FORMULA_ENVELOPE_PUBLIC_ENTRY = re.compile(
     r"(?m)^[ \t]*pub[ \t]+fn[ \t]+"
@@ -16401,7 +16399,7 @@ def audit_iwa_numbers_wire_formula_render_ownership(
             "Numbers wire formula renderer is missing the common expression "
             f"arena import: {IWA_NUMBERS_WIRE_FORMULA_RENDER_SOURCE}"
         )
-    if IWA_NUMBERS_WIRE_FORMULA_RENDER_PROTOS_IMPORT.search(wire_code) is None:
+    if IWA_NUMBERS_WIRE_FORMULA_RENDER_CODEC_IMPORT.search(wire_code) is None:
         violations.append(
             "Numbers wire formula renderer is missing its sanctioned generated "
             "codec import: "
@@ -16774,7 +16772,7 @@ def audit_iwa_numbers_wire_formula_envelope_ownership(
             "Numbers wire FormulaArchive envelope owner is missing its common "
             f"wire import: {IWA_NUMBERS_WIRE_FORMULA_ENVELOPE_SOURCE}"
         )
-    if IWA_NUMBERS_WIRE_FORMULA_ENVELOPE_PROTOS_IMPORT.search(envelope_code) is None:
+    if IWA_NUMBERS_WIRE_FORMULA_ENVELOPE_CODEC_IMPORT.search(envelope_code) is None:
         violations.append(
             "Numbers wire FormulaArchive envelope owner is missing its "
             "generated-free codec import: "

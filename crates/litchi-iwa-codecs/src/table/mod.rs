@@ -31,3 +31,6 @@ pub mod sort_order;
 
 #[doc(hidden)]
 pub mod title;
+
+#[doc(hidden)]
+pub mod formula;

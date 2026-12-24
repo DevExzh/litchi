@@ -2,7 +2,7 @@
 
 use core::mem::size_of;
 
-use litchi_iwa_protos::numbers_formula_codec::{
+use litchi_iwa_codecs::table::formula::{
     self as codec, BinaryOperator as WireBinary, DecodeLimit, DecodeOptions,
     FormulaWriteAxisReference, FormulaWriteCategoryReference, FormulaWriteCellReference,
     FormulaWriteContext, FormulaWriteDependencyLimits, FormulaWriteDependencyVisitor,

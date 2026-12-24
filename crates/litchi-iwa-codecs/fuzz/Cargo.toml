@@ -211,6 +211,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "numbers_formula_archive"
+path = "fuzz_targets/numbers_formula_archive.rs"
+test = false
+doc = false
+bench = false
+
 [profile.release]
 debug = 1
 codegen-units = 1
