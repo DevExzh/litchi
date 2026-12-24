@@ -958,6 +958,12 @@
           "set": true,
           "get": true
         },
+        "runs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "value": {
           "type": "scalar",
           "add": true,
@@ -3066,6 +3072,25 @@
         },
         "italic": {
           "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "strike": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "single",
+            "double",
+            "singleAccounting",
+            "doubleAccounting",
+            "none"
+          ],
           "add": true,
           "set": true,
           "get": true
