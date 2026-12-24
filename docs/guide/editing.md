@@ -81,15 +81,15 @@ to one worksheet range. The output includes saved cells and a copy of the
 source data in the pivot cache, including fields omitted from the report.
 
 ```rust
-use litchi::{Key, NewNode};
+use litchi::{ElementKind, NewNode, keys::pivottable};
 
 fn main() -> litchi::Result<()> {
     let file = litchi::open("../../test-data/ooxml/xlsx/Pivot2_Row.xlsx")?;
-    let report = NewNode::wire("pivottable")
-        .prop(Key::wire("source"), "Sheet1!A1:C6")
-        .prop(Key::wire("position"), "E3")
-        .prop(Key::wire("rows"), "Type")
-        .prop(Key::wire("values"), "Price:sum,Price:average");
+    let report = NewNode::new(ElementKind::PivotTable)
+        .prop(pivottable::SOURCE, "Sheet1!A1:C6")
+        .prop(pivottable::POSITION, "E3")
+        .prop(pivottable::ROWS, "Type")
+        .prop(pivottable::VALUES, "Price:sum,Price:average");
     let added = file.add("/Sheet2", report)?;
     assert_eq!(added.file.query("pivottable")?.count(), 2);
     Ok(())
@@ -100,11 +100,13 @@ List fields in display order, separated by commas. Use `rows` and `cols`
 to group values and `filters` to add report filters initially set to all
 items. Each field in `values` takes an optional aggregate after a colon.
 Use at most two different measures per source field so that LibreOffice
-can refresh them independently. The `aggregate` property supplies the default, initially `sum`. Other
-choices are `count`, `avg` or `average`, `min`, `max`, `product`,
+can refresh them independently. The `aggregate` property supplies the default,
+initially `sum`. Other choices are `count`, `avg` or `average`, `min`, `max`, `product`,
 `countNums`, `stdDev`, `stdDevp`, `var` and `varp`.
 
-The `position` cell includes the filter area. Leave room for headings,
+The `position` cell includes the filter area. By default the report starts
+one empty column after the source or at A1 on a different sheet.
+Leave room for headings,
 subtotals and grand totals. Output cannot overlap populated cells, merged
 ranges, tables or another report. Choose `layout` from `compact`,
 `outline` or `tabular`. Use `grandTotals` and `subtotals` to control totals.

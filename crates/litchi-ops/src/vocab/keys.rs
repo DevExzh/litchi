@@ -45,6 +45,9 @@ pub const ADVANCE_CLICK: PropKey<bool> = PropKey::new("advanceClick");
 /// `advanceTime` (int): slide in odp, ppt, pptx.
 pub const ADVANCE_TIME: PropKey<i64> = PropKey::new("advanceTime");
 
+/// `aggregate` (string): pivottable in xlsx.
+pub const AGGREGATE: PropKey<Text> = PropKey::new("aggregate");
+
 /// `alias` (string): sdt in docx.
 pub const ALIAS: PropKey<Text> = PropKey::new("alias");
 
@@ -699,7 +702,7 @@ pub const FILL: PropKey<Color> = PropKey::new("fill");
 /// `fillBg` (color): cell, range in xls, xlsb, xlsx.
 pub const FILL_BG: PropKey<Color> = PropKey::new("fillBg");
 
-/// `filters` (string, read only): pivottable in xlsx.
+/// `filters` (string): pivottable in xlsx.
 pub const FILTERS: PropKey<Text> = PropKey::new("filters");
 
 /// `firstCol` (bool): table in docx, odp, pptx, xls, xlsb, xlsx.
@@ -1422,7 +1425,7 @@ pub const POINT_COUNT: PropKey<i64> = PropKey::new("pointCount");
 /// `pos` (int): tab in doc, docx, odm, odt, oth, rtf.
 pub const POS: PropKey<i64> = PropKey::new("pos");
 
-/// `position` (length | string): legend, paragraph, run in doc, docx, odc.
+/// `position` (length | string): legend, paragraph, pivottable, run in doc, docx, odc, xlsx.
 pub const POSITION: PropKey<Length> = PropKey::new("position");
 
 /// `poster` (string): audio, media, video in pptx.
@@ -1731,6 +1734,9 @@ pub const SHOW_COL_STRIPES: PropKey<bool> = PropKey::new("showColStripes");
 /// `showDate` (bool, read only): slideLayout, slideMaster in pptx.
 pub const SHOW_DATE: PropKey<bool> = PropKey::new("showDate");
 
+/// `showDrill` (bool): pivottable in xlsx.
+pub const SHOW_DRILL: PropKey<bool> = PropKey::new("showDrill");
+
 /// `showDropDown` (bool): dataValidation in xlsx.
 pub const SHOW_DROP_DOWN: PropKey<bool> = PropKey::new("showDropDown");
 
@@ -1809,7 +1815,7 @@ pub const SOFT_EDGE: PropKey<Text> = PropKey::new("softEdge");
 /// `sortByField` (string, read only): pivottable in xlsx.
 pub const SORT_BY_FIELD: PropKey<Text> = PropKey::new("sortByField");
 
-/// `source` (string, read only): audio, chart, detectedtable, frame, media, ole, picture, pivottable, video in odi, odp, xls, xlsb, xlsx.
+/// `source` (string): audio, chart, detectedtable, frame, media, ole, picture, pivottable, video in odi, odp, xls, xlsb, xlsx.
 pub const SOURCE: PropKey<Text> = PropKey::new("source");
 
 /// `sourceName` (string, read only): pivottable in xls.
@@ -7887,6 +7893,10 @@ pub mod picture {
 pub mod pivottable {
     use super::*;
 
+    /// `aggregate` (string), scoped to the `pivottable` element.
+    /// Declared by xlsx.
+    pub const AGGREGATE: PropKey<Text> = PropKey::new("aggregate");
+
     /// `axisAsDataField` (bool, read only), scoped to the `pivottable` element.
     /// Declared by xlsx.
     pub const AXIS_AS_DATA_FIELD: PropKey<bool> = PropKey::new("axisAsDataField");
@@ -7923,7 +7933,7 @@ pub mod pivottable {
     /// Declared by xlsx.
     pub const COLLAPSED_FIELDS: PropKey<Text> = PropKey::new("collapsedFields");
 
-    /// `cols` (string, read only), scoped to the `pivottable` element.
+    /// `cols` (string), scoped to the `pivottable` element.
     /// Declared by xlsx.
     pub const COLS: PropKey<Text> = PropKey::new("cols");
 
@@ -7951,7 +7961,7 @@ pub mod pivottable {
     /// Declared by xls, xlsx.
     pub const FIELD_COUNT: PropKey<i64> = PropKey::new("fieldCount");
 
-    /// `filters` (string, read only), scoped to the `pivottable` element.
+    /// `filters` (string), scoped to the `pivottable` element.
     /// Declared by xlsx.
     pub const FILTERS: PropKey<Text> = PropKey::new("filters");
 
@@ -7975,6 +7985,10 @@ pub mod pivottable {
     /// Declared by xls, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
+    /// `position` (string), scoped to the `pivottable` element.
+    /// Declared by xlsx.
+    pub const POSITION: PropKey<Text> = PropKey::new("position");
+
     /// `ref` (string, read only), scoped to the `pivottable` element.
     /// Declared by xls, xlsb, xlsx.
     pub const REF: PropKey<Text> = PropKey::new("ref");
@@ -7991,7 +8005,7 @@ pub mod pivottable {
     /// Declared by xlsx.
     pub const ROW_GRAND_TOTALS: PropKey<bool> = PropKey::new("rowGrandTotals");
 
-    /// `rows` (string, read only), scoped to the `pivottable` element.
+    /// `rows` (string), scoped to the `pivottable` element.
     /// Declared by xlsx.
     pub const ROWS: PropKey<Text> = PropKey::new("rows");
 
@@ -8002,6 +8016,10 @@ pub mod pivottable {
     /// `showColStripes` (bool), scoped to the `pivottable` element.
     /// Declared by xlsx.
     pub const SHOW_COL_STRIPES: PropKey<bool> = PropKey::new("showColStripes");
+
+    /// `showDrill` (bool), scoped to the `pivottable` element.
+    /// Declared by xlsx.
+    pub const SHOW_DRILL: PropKey<bool> = PropKey::new("showDrill");
 
     /// `showLastColumn` (bool), scoped to the `pivottable` element.
     /// Declared by xlsx.
@@ -8019,7 +8037,7 @@ pub mod pivottable {
     /// Declared by xlsx.
     pub const SORT_BY_FIELD: PropKey<Text> = PropKey::new("sortByField");
 
-    /// `source` (string, read only), scoped to the `pivottable` element.
+    /// `source` (string), scoped to the `pivottable` element.
     /// Declared by xlsx.
     pub const SOURCE: PropKey<Text> = PropKey::new("source");
 
@@ -8043,7 +8061,7 @@ pub mod pivottable {
     /// Declared by xlsx.
     pub const SUBTOTALS: PropKey<tokens::pivottable::Subtotals> = PropKey::new("subtotals");
 
-    /// `values` (string, read only), scoped to the `pivottable` element.
+    /// `values` (string), scoped to the `pivottable` element.
     /// Declared by xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("values");
 }
