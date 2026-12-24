@@ -24,6 +24,7 @@ use crate::pptx;
 /// a failed read is not kept.
 #[derive(Default)]
 pub(super) struct Related {
+    pub(super) effective: super::effective::Cache,
     animations:
         std::sync::Mutex<Option<(usize, std::sync::Arc<[pptx::animations::EffectInstance]>)>>,
     layout_counts: std::sync::Mutex<Vec<(usize, usize)>>,
@@ -909,10 +910,10 @@ impl Pptx {
                 let metadata = presentation
                     .properties_with_tolerance(&mut pptx::ToleranceReport::default())?
                     .unwrap_or_default();
-                let metadata = crate::format::metadata::with_source_app_props(
-                    metadata,
-                    presentation.source_backed_package(),
-                );
+                let mut metadata = metadata;
+                if let Some(app) = self.application() {
+                    app.project_into(&mut metadata);
+                }
                 let metadata = Some(metadata).filter(Metadata::has_data);
                 let _ = self.0.metadata.set(metadata);
             }

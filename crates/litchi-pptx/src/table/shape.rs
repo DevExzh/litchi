@@ -1578,7 +1578,10 @@ impl<'a> Cell<'a> {
         .transpose()
     }
 
-    fn scoped_reader(self, shared: Option<&NamespaceResolver>) -> Result<NsReader<&'a [u8]>> {
+    pub(crate) fn scoped_reader(
+        self,
+        shared: Option<&NamespaceResolver>,
+    ) -> Result<NsReader<&'a [u8]>> {
         let xml = self.xml()?;
         let mut reader = NsReader::from_reader(xml);
         if let Some(scope) = shared {

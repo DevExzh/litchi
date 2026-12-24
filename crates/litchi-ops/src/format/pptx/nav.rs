@@ -1149,6 +1149,19 @@ impl<'f> Inspect<'f> for Nav<'f> {
         self.file.finish(|| node.prop_member(index))
     }
 
+    fn cached_prop<'n>(
+        &'n self,
+        node: &'n Node<'f>,
+        index: usize,
+        properties: &mut crate::query::inspect::Properties<'n>,
+    ) -> Result<Option<Value<'n>>> {
+        if node.inherited(index) {
+            self.prop(node, index)
+        } else {
+            properties.get(index, || self.format(node))
+        }
+    }
+
     fn write_step(
         &self,
         node: &Node<'f>,

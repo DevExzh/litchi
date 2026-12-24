@@ -176,7 +176,7 @@ fn roles(key: Key, v: &Change) -> &'static [Role] {
     }
 }
 
-fn parse(key: Key, value: Option<Scalar<'_>>) -> Result<Change> {
+pub(super) fn parse(key: Key, value: Option<Scalar<'_>>) -> Result<Change> {
     let bad = || invalid("invalid chart axis property", key.name());
     let v = value.ok_or_else(bad)?;
     let num = || match v {
@@ -237,6 +237,12 @@ fn parse(key: Key, value: Option<Scalar<'_>>) -> Result<Change> {
             } else {
                 Change::MinorTick(tick)
             }
+        },
+        Key::AxisPosition if text.eq_ignore_ascii_case("nextTo") => {
+            return Err(super::admission::unsupported(
+                key.name(),
+                "nextTo positions tick labels, not the axis",
+            ));
         },
         Key::AxisPosition => Change::Position(token!(
             AxisPosition,
@@ -395,7 +401,9 @@ pub(super) fn validate_spec(spec: &super::Spec, changes: &mut Changes) -> Result
             } else {
                 "tickLabelSkip"
             };
-            return Err(inapplicable(key, AxisType::Value));
+            return Err(
+                inapplicable(key, AxisType::Value).caused_by_argument(Code::UnsupportedProperty)
+            );
         }
     }
     // A secondary category axis starts hidden. Only the secondary value
@@ -633,6 +641,9 @@ impl Summary {
             let value = values.next()?;
             return values.all(|v| v == value).then(|| text_value(value));
         }
+        if self.extended && key == Key::AxisFont {
+            return self.axis_field(self.axis(Role::Category)?, key.name());
+        }
         if matches!(key, Key::AxisFont | Key::LabelRotation) {
             let value = self.axis_field(self.axis(Role::Value)?, key.name())?;
             return (value == self.axis_field(self.axis(Role::Category)?, key.name())?)
@@ -669,6 +680,19 @@ impl Summary {
             "axisMin" | "min" => return Value::number(axis.min?),
             "axisMax" | "max" => return Value::number(axis.max?),
             _ => {},
+        }
+        if self.extended {
+            let spec = self.spec()?;
+            return match key {
+                "axisFont" => super::formatting::font_value(&spec.extended_text()?.axis),
+                "axisNumFmt" | "format" if axis.role == Role::Value => {
+                    Some(text_value(spec.extended_text()?.number_format.as_ref()?))
+                },
+                "majorUnit" if axis.role == Role::Value => {
+                    Value::number(spec.appearance().major_unit?)
+                },
+                _ => None,
+            };
         }
         let a = self
             .chart
