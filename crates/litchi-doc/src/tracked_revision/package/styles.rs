@@ -44,6 +44,7 @@ impl StyleUsers {
         self.first[usize::from(index & ANY)].get_or_insert(user);
     }
 
+    #[inline(never)]
     fn scan(&mut self, group: &crate::sprm::Grpprl<'_>, user: User) {
         use crate::sprm_operations as op;
         for s in group.iter() {

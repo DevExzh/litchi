@@ -27,9 +27,10 @@ pub(super) fn emit(
     };
     // Names and ids the replay has taken, without regard to case. A new
     // style keeps its id as an alternate name, so both must stay unique.
-    let mut names = std::collections::HashSet::from(
-        ["Normal", "DefaultParagraphFont", "Default Paragraph Font"].map(str::to_lowercase),
-    );
+    let mut names = std::collections::HashSet::new();
+    for name in ["normal", "defaultparagraphfont", "default paragraph font"] {
+        names.insert(name.to_owned());
+    }
     let styles = Node::Doc(root.styles_node());
     // The two template slots precede all user-defined styles, which can
     // then take the old name of a renamed one.

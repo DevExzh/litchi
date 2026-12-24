@@ -4,8 +4,14 @@
 use super::{StyleDefinition, StyleSheet};
 use crate::body_text::CharacterEffect;
 use crate::parts::chp::CharacterProperties;
-use crate::sprm::Grpprl;
+use crate::sprm::{Grpprl, SprmRef};
 use crate::sprm_operations as op;
+
+/// The modifiers of a well-formed group.
+#[inline(never)]
+pub(crate) fn modifiers(group: &[u8]) -> Option<Vec<SprmRef<'_>>> {
+    Some(Grpprl::parse(group).ok()?.iter().collect())
+}
 
 impl StyleSheet {
     /// Whether a toggle is on after `group`, whose style follows `parent`.
@@ -13,8 +19,8 @@ impl StyleSheet {
         let mut group = Some(group);
         let mut invert = false;
         loop {
-            if let Some(Ok(group)) = group.map(Grpprl::parse) {
-                let last = group.iter().filter(|s| s.opcode == opcode).last();
+            if let Some(group) = group.and_then(modifiers) {
+                let last = group.iter().rfind(|s| s.opcode == opcode);
                 match last.and_then(|s| s.operand_byte()) {
                     Some(0) => return invert,
                     Some(1) => return !invert,
@@ -40,11 +46,10 @@ impl StyleSheet {
         pair: [CharacterEffect; 2],
     ) -> Option<CharacterEffect> {
         loop {
-            if let Some(Ok(group)) = group.map(Grpprl::parse) {
-                let last = (group.iter())
+            if let Some(group) = group.and_then(modifiers) {
+                let last = (group.iter().rev())
                     .filter(|s| matches!(s.operand_byte(), Some(1 | 0x81)))
-                    .filter_map(|s| pair.into_iter().find(|e| e.opcodes()[0] == s.opcode))
-                    .last();
+                    .find_map(|s| pair.into_iter().find(|e| e.opcodes()[0] == s.opcode));
                 if last.is_some() {
                     return last;
                 }

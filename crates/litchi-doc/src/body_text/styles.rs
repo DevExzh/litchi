@@ -3,8 +3,8 @@
 
 use super::{CharacterEffect, CharacterValue, Edit, Error, ParagraphValue, Refusal, Result};
 use crate::parts::fonts::{FIB_INDEX, FontTable, MAX_FONTS};
+use crate::parts::styles::modifiers;
 use crate::parts::styles::{StyleDefinition, StyleKind, StyleSheet};
-use crate::sprm::Grpprl;
 use crate::tracked_revision::StyleUsers;
 use crate::writer::font_table::FontDefinition;
 use crate::writer::stylesheet;
@@ -144,8 +144,8 @@ fn replace(
     fragment: &[u8],
     baseline: Option<bool>,
 ) -> Result<()> {
-    let incoming = Grpprl::parse(fragment).map_err(|_error| INVALID)?;
-    let existing = Grpprl::parse(group).map_err(|_error| INVALID)?;
+    let incoming = modifiers(fragment).ok_or(INVALID)?;
+    let existing = modifiers(group).ok_or(INVALID)?;
     let mut found = false;
     let mut same = true;
     for s in existing.iter().filter(|s| ops.contains(&s.opcode)) {
@@ -178,17 +178,14 @@ fn replace(
     // Insert in Word's property order without sorting or rewriting
     // unrelated operands, including unknown ones.
     for item in incoming.iter() {
-        let pos = Grpprl::parse(&output)
-            .map_err(|_error| INVALID)?
+        let pos = modifiers(&output)
+            .ok_or(INVALID)?
             .iter()
             .find(|s| s.opcode & 0x1ff > item.opcode & 0x1ff)
             .map_or(output.len(), |s| s.offset);
-        output.splice(
-            pos..pos,
-            fragment[item.offset..item.offset + item.size]
-                .iter()
-                .copied(),
-        );
+        let tail = output.split_off(pos);
+        output.extend_from_slice(&fragment[item.offset..item.offset + item.size]);
+        output.extend_from_slice(&tail);
     }
     *group = output;
     Ok(())
@@ -407,7 +404,7 @@ impl StyleEdits<'_> {
                     let first = (self.fonts.iter().position(|font| font == name))
                         .and_then(|index| u16::try_from(index).ok())
                         .ok_or(Error::Refused(Refusal::FontNotFound))?;
-                    let current = Grpprl::parse(&chp).map_err(|_error| INVALID)?;
+                    let current = modifiers(&chp).ok_or(INVALID)?;
                     let mut fragment = Vec::new();
                     for op in prop.opcodes() {
                         // Several entries can have the same name.
@@ -466,9 +463,9 @@ impl StyleEdits<'_> {
             .map_err(Error::Invalid)?;
         if let (Some(name), Some(alias)) = (change.name, change.alias) {
             // The id of a built-in style differs from the id of a user style
-            // of that name only in case.
-            let lower = |s: &str| s.to_lowercase().replace(|c: char| !c.is_alphanumeric(), "");
-            if lower(name) == lower(alias) {
+            // of that name only in case, so an id of another length needs no
+            // mark.
+            if name.chars().filter(|c| c.is_alphanumeric()).count() == alias.chars().count() {
                 self.sheet.mark_identified(index);
             }
         }

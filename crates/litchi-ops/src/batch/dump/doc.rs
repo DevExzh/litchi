@@ -1,5 +1,6 @@
 //! Settings that can be restored to the one section on a blank DOC.
 use super::{Code, Error, FileFormat, Node, Out, PropValue, Props};
+use crate::Key;
 use crate::format::doc;
 use crate::transaction::SemanticLimits;
 use litchi_doc::body_text::CharacterEffect;
@@ -73,7 +74,7 @@ fn estimated_history(out: &Out, document: &Props<'_>, limits: &SemanticLimits) -
         let props = item.props.as_ref();
         let count = props.map_or(0, Props::len);
         let text = props
-            .and_then(|p| p.get(crate::Key::wire("text")))
+            .and_then(|p| p.get(Key::wire("text")))
             .and_then(|v| v.as_text());
         image = image
             .saturating_add(text.map_or(0, str::len).saturating_mul(2))
@@ -121,12 +122,8 @@ pub(super) fn one_effect(
         ([E::Strike, E::DoubleStrike], ["strike", "dstrike"]),
         ([E::SmallCaps, E::Caps], ["smallCaps", "caps"]),
     ] {
-        let on = |name: &str| {
-            props.iter().any(|(key, value)| {
-                key.as_str().eq_ignore_ascii_case(name) && *value == PropValue::Bool(true)
-            })
-        };
-        if !on(keys[0]) || !on(keys[1]) {
+        let on = |name: &'static str| props.get(Key::wire(name)) == Some(&PropValue::Bool(true));
+        if !keys.into_iter().all(on) {
             continue;
         }
         let ([shown, inherited], both) = last(pair);
