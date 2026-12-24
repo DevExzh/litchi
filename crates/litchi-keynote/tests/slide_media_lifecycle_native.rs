@@ -11,10 +11,11 @@
 use std::{collections::BTreeMap, io, time::Duration};
 
 use litchi_iwa_archive::package::Catalog;
+use litchi_iwa_codecs::package::media as package_metadata_media_codec;
 use litchi_iwa_common::wire::WireView;
 use litchi_iwa_core::{Archive, SnappyStream};
 use litchi_iwa_protos::Message as _;
-use litchi_iwa_protos::{kn, package_metadata_media_codec, tsa, tsd, tsp, tswp};
+use litchi_iwa_protos::{kn, tsa, tsd, tsp, tswp};
 use litchi_keynote::{MovieSelector, Package, SlideSelector, slide::media::data::MediaPart};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;

@@ -1,16 +1,16 @@
 //! Field pass that feeds `litchi_iwa_common::media::embedded::Inventory`
 //! from the package metadata scan of
-//! `litchi_iwa_protos::package_metadata_media_codec` (data records,
+//! `litchi_iwa_codecs::package::media` (data records,
 //! component data references and their owners, the `DataMetadataMap`) and
 //! the `MessageInfo.data_references` of every IWA object.
 
-use litchi_iwa_common::media::embedded::{Embedded, Error as InventoryError, Inventory};
-use litchi_iwa_core::ArchiveObject;
-use litchi_iwa_protos::package_metadata_media_codec::{
+use litchi_iwa_codecs::package::media::{
     self as codec, ComponentDataReferenceSnapshot, ComponentSnapshot, DataInfoSnapshot,
     DataMetadataMapEntry, DataMetadataMapSource, DataMetadataMapVisitor, DecodeError,
     DecodeOptions, OwnerSnapshot, PackageMetadataMediaVisitor,
 };
+use litchi_iwa_common::media::embedded::{Embedded, Error as InventoryError, Inventory};
+use litchi_iwa_core::ArchiveObject;
 
 const DATA_METADATA_MAP_MESSAGE_TYPE: u32 = 11_015;
 

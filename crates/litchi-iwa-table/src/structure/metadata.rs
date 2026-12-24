@@ -23,7 +23,7 @@ use litchi_iwa_codecs::package::metadata::{
 };
 use litchi_iwa_core::RawMessage;
 
-use litchi_iwa_protos::package_metadata_media_codec::{
+use litchi_iwa_codecs::package::media::{
     self as media, DataInfoRemoval, DataInfoSnapshot, MediaRewriteBatch,
     PackageMetadataMediaVisitor,
 };

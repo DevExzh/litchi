@@ -12,24 +12,6 @@
 #[path = "production_codec_guard.rs"]
 mod production_codec_guard;
 
-/// Element-memory allowance for a Buffa lazy-view decode.
-///
-/// Buffa charges `size_of::<&[u8]>()` for every deferred message fragment a
-/// lazy view records. Each fragment occupies at least a tag byte and a length
-/// byte of the input, so a message of at most `max_message_bytes` records at
-/// most half that many fragments.
-///
-/// The allowance therefore never refuses input the message-size limit admits,
-/// but only because fragment slots are the only charges these decodes make:
-/// the build script fails unless every element-memory charge in the lazy
-/// views decoded under this allowance is a fragment slot. Any other charge,
-/// such as a generated repeated element view, could exhaust the allowance
-/// and refuse admitted input, so it stops the build for review instead. The
-/// handwritten resource budgets stay authoritative.
-const fn lazy_view_element_memory_limit(max_message_bytes: usize) -> usize {
-    (max_message_bytes / 2).saturating_mul(size_of::<&[u8]>())
-}
-
 /// Traits and errors for working with owned native schema messages.
 pub use buffa::{DecodeError, Message};
 
@@ -901,14 +883,14 @@ pub mod buffa_package_metadata_generated {
     ));
 }
 
-/// Private Buffa scalar views for PackageMetadata media lifecycle records.
+/// Hidden Buffa scalar views for PackageMetadata media lifecycle records.
 ///
 /// The generated projection intentionally contains no repeated fields.  The
 /// handwritten media codec streams DataInfo and ComponentDataReference owner
 /// records directly from the caller-owned source bytes and uses these views
 /// only as schema/parity oracles.
 #[doc(hidden)]
-mod buffa_package_metadata_media_generated {
+pub mod buffa_package_metadata_media_generated {
     #![allow(
         elided_lifetimes_in_paths,
         unreachable_pub,
@@ -1304,11 +1286,6 @@ pub mod buffa_keynote_slide_background_generated {
 /// focused format API.
 #[doc(hidden)]
 pub mod archive_codec;
-
-/// Strict, lazy, raw-preserving PackageMetadata DataInfo and media-owner
-/// lifecycle codec. Generated Buffa values remain private to this crate.
-#[doc(hidden)]
-pub mod package_metadata_media_codec;
 
 // Keep only schema modules with current workspace consumers at the crate root.
 // The generated collaboration/change-set modules (`*_sos`) and `tsck` remain

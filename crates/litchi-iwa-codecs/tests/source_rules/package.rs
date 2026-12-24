@@ -5,10 +5,10 @@ use super::projections::check_codec;
 #[test]
 fn package_modules_are_hidden() {
     let package = super::fs::read_to_string("src/package/mod.rs").unwrap();
-    assert_eq!(
-        package.matches("#[doc(hidden)]\npub mod metadata;").count(),
-        1
-    );
+    for name in ["metadata", "media"] {
+        let declaration = format!("#[doc(hidden)]\npub mod {name};");
+        assert_eq!(package.matches(&declaration).count(), 1, "{name}");
+    }
 }
 
 #[test]

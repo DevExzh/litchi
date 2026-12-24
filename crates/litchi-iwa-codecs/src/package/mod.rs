@@ -2,3 +2,6 @@
 
 #[doc(hidden)]
 pub mod metadata;
+
+#[doc(hidden)]
+pub mod media;

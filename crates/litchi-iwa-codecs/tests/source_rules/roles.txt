@@ -33,6 +33,7 @@ fuzz/fuzz_targets/numbers_table_model.rs fuzz
 fuzz/fuzz_targets/numbers_table_sort_order_codec.rs fuzz
 fuzz/fuzz_targets/numbers_table_title_codec.rs fuzz
 fuzz/fuzz_targets/numbers_tile_storage.rs fuzz
+fuzz/fuzz_targets/package_metadata_media_codec.rs fuzz
 fuzz/fuzz_targets/pages_body_footnote_codec.rs fuzz
 fuzz/fuzz_targets/pages_drawable_order_codec.rs fuzz
 fuzz/fuzz_targets/pages_footnote_codec.rs fuzz
@@ -226,6 +227,8 @@ src/numbers/mod.rs structural
 src/numbers/names.rs lazy buffa_numbers_names_generated
 src/numbers/sheet_order.rs lazy buffa_numbers_sheet_order_generated
 src/numbers/sheet_order/tests.rs test
+src/package/media.rs lazy buffa_package_metadata_media_generated
+src/package/media/content_replacement_tests.rs test
 src/package/metadata.rs lazy buffa_package_metadata_generated
 src/package/metadata/component_removal.rs lazy buffa_package_metadata_generated
 src/package/mod.rs structural
@@ -458,6 +461,7 @@ src/theme/presets/wire.rs raw
 tests/keynote_table_physical_sort_codec.rs test
 tests/numbers_table_cell_fraction_format_codec.rs test
 tests/numbers_table_physical_sort_codec.rs test
+tests/package_metadata_media_codec.rs test
 tests/pages_hidden_state_limits.rs test
 tests/source_rules.rs test
 tests/source_rules/cells.rs test

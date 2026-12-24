@@ -4,7 +4,7 @@
 //!
 //! Pages, Numbers and Keynote share the following record families.
 //!
-//! - [`package`] handles the package metadata registry.
+//! - [`package`] handles the metadata registry and media records.
 //! - [`text`] handles [hyperlinks](text::hyperlink), [number attachments](text::number_attachment),
 //!   `storage`, `annotation_author` and `comment_storage`, including comment lifecycle operations.
 //! - [`drawable`] handles `parent`, `container`, `image_adjustments`, `movie_playback`,

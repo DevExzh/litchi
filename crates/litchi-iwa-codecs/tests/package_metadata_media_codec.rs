@@ -1,4 +1,4 @@
-use litchi_iwa_protos::package_metadata_media_codec::{
+use litchi_iwa_codecs::package::media::{
     ComponentDataReferenceSnapshot, ComponentSelector, ComponentSnapshot, DataInfoAddition,
     DataInfoRemoval, DataInfoSnapshot, DataReferenceOwnerAddition, DataReferenceOwnerCountUpdate,
     DataReferenceOwnerRemoval, DecodeError, DecodeLimit, DecodeOptions, InvalidReason,

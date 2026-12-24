@@ -9,7 +9,7 @@
 
 use litchi_iwa_archive::{SourceCatalog, package::ReassemblyExecutionRequirements};
 use litchi_iwa_codecs::keynote::media as keynote_media_codec;
-use litchi_iwa_protos::package_metadata_media_codec::{DecodeReport, RewriteExecutionRequirements};
+use litchi_iwa_codecs::package::media::{DecodeReport, RewriteExecutionRequirements};
 
 use super::{Error, LimitKind, Package};
 
@@ -267,7 +267,7 @@ impl MediaBudget {
     pub(super) fn metadata_options(
         &self,
         source: &[u8],
-    ) -> Result<litchi_iwa_protos::package_metadata_media_codec::DecodeOptions, Error> {
+    ) -> Result<litchi_iwa_codecs::package::media::DecodeOptions, Error> {
         let fields = self.remaining(
             self.wire_fields,
             self.max_wire_fields,
@@ -287,20 +287,18 @@ impl MediaBudget {
             self.max_output_bytes,
             LimitKind::OutputBytes,
         )?;
-        Ok(
-            litchi_iwa_protos::package_metadata_media_codec::DecodeOptions::new(
-                source.len().max(1),
-                fields,
-                work,
-                entries,
-                entries,
-                owners,
-                20,
-                4096,
-                nesting,
-            )
-            .with_max_output_bytes(output),
+        Ok(litchi_iwa_codecs::package::media::DecodeOptions::new(
+            source.len().max(1),
+            fields,
+            work,
+            entries,
+            entries,
+            owners,
+            20,
+            4096,
+            nesting,
         )
+        .with_max_output_bytes(output))
     }
 
     /// Build a strict nested data-reference profile from remaining wire work.

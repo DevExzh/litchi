@@ -19,7 +19,7 @@ use std::path::{Component, Path};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_package_metadata_media_generated::LitchiIwaPackageMetadataMediaProjection as projection;
+use litchi_iwa_protos::buffa_package_metadata_media_generated::LitchiIwaPackageMetadataMediaProjection as projection;
 
 const MAX_RECURSION: u32 = 64;
 const MAX_FIELD_NUMBER: u32 = 0x1fff_ffff;
@@ -5047,7 +5047,6 @@ fn utf8(source: &[u8], field: WireField) -> Result<&str, DecodeError> {
 }
 
 #[cfg(test)]
-#[path = "package_metadata_media_codec_content_tests.rs"]
 mod content_replacement_tests;
 
 #[cfg(test)]

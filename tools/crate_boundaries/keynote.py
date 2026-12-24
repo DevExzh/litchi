@@ -2121,9 +2121,9 @@ KEYNOTE_SLIDE_MEDIA_DATA_RAW_ID_PARAMETER = re.compile(
 )
 KEYNOTE_SLIDE_MEDIA_DATA_CODEC_SOURCES = (
     KEYNOTE_CODEC_ROOT / "media.rs",
-    Path("crates/litchi-iwa-protos/src/package_metadata_media_codec.rs"),
+    Path("crates/litchi-iwa-codecs/src/package/media.rs"),
 )
-KEYNOTE_SLIDE_MEDIA_DATA_CODEC_PUBLIC_SOURCE = IWA_PROTOS_FACADE_SOURCE
+KEYNOTE_SLIDE_MEDIA_DATA_CODEC_PUBLIC_SOURCE = KEYNOTE_SLIDE_MEDIA_DATA_CODEC_SOURCES[1].with_name("mod.rs")
 KEYNOTE_SLIDE_MEDIA_DATA_CODEC_APIS = {
     KEYNOTE_SLIDE_MEDIA_DATA_CODEC_SOURCES[0]: (
         "decode_data_reference",
@@ -12313,7 +12313,7 @@ def audit_keynote_slide_media_data_core_boundary_source_topology(
                 )
 
     # Definitions belong to the archive core; inspect declarations only.
-    for source_root in (root / Path("crates/litchi-iwa-protos/src"),):
+    for source_root in (root / "crates/litchi-iwa-protos/src", root / "crates/litchi-iwa-codecs/src"):
         if not source_root.is_dir():
             continue
         for path in sorted(source_root.rglob("*.rs")):
@@ -12375,7 +12375,7 @@ def audit_keynote_slide_media_data_metadata_boundary_source_topology(
             f"the neutral codec: {codec_path.relative_to(root)}"
         ]
 
-    source = _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+    source = _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
     code = _mask_rust_non_code(source)
     violations: list[str] = []
 

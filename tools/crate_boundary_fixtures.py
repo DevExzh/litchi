@@ -2052,11 +2052,9 @@ def add_keynote_slide_media_data_canonical_scaffold(root: Path) -> None:
         "fn bounded_resources() { max_message_bytes; max_fields; max_work_bytes; try_reserve; }\n",
         encoding="utf-8",
     )
-    proto_lib = root / boundaries.KEYNOTE_SLIDE_MEDIA_DATA_CODEC_PUBLIC_SOURCE
-    proto_lib.parent.mkdir(parents=True, exist_ok=True)
-    proto_lib.write_text(
-        "pub mod package_metadata_media_codec;\n", encoding="utf-8"
-    )
+    package = root / boundaries.KEYNOTE_SLIDE_MEDIA_DATA_CODEC_PUBLIC_SOURCE
+    package.parent.mkdir(parents=True, exist_ok=True)
+    package.write_text("#[doc(hidden)]\npub mod media;\n", encoding="utf-8")
     (keynote_codec.parent / "mod.rs").write_text(
         "#[doc(hidden)]\npub mod media;\n",
         encoding="utf-8",
