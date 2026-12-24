@@ -223,7 +223,7 @@ impl RevisionEditor {
             }
             changes.push((*mark, begin, limit, after.as_slice()));
         }
-        self.write_layouts(&changes, appended)
+        self.write_layouts(&changes, appended, None)
     }
 
     /// Check ownership while the caller still knows the batch item. The
@@ -298,7 +298,7 @@ impl RevisionEditor {
         if before == after {
             return Ok(true);
         }
-        self.write_layouts(&[(start, begin, limit, after)], &[])
+        self.write_layouts(&[(start, begin, limit, after)], &[], None)
     }
 
     fn check_layout_bounds(&self) -> Result<()> {
@@ -319,6 +319,7 @@ impl RevisionEditor {
         &mut self,
         changes: &[(u32, u32, u32, &[u8])],
         appended: &[u8],
+        lists: Option<&crate::parts::numbering::ListChanges>,
     ) -> Result<bool> {
         let (bounds, pages) = parse_bte(&self.word, &self.table, PLCFBTE_PAPX)?;
         let (offset, size) = fib_pair(&self.word, PLCFBTE_PAPX)?;
@@ -381,6 +382,9 @@ impl RevisionEditor {
             return Ok(false);
         }
         let mut candidate = self.clone();
+        if let Some(lists) = lists.filter(|l| !l.added.is_empty()) {
+            candidate.append_lists(lists)?;
+        }
         let base = align512(candidate.word.len())?;
         candidate.word.resize(base, 0);
         let mut fcs = Vec::new();

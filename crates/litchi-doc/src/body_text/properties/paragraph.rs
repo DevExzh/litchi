@@ -2,6 +2,7 @@
 
 mod batch;
 pub(super) mod decoration;
+mod lists;
 pub(crate) use batch::Layouts;
 
 use super::{MarkChange, papx_body_sprms, papx_body_without, papx_style};
@@ -26,6 +27,17 @@ pub(super) const MAX_PAPX_BYTES: usize = 487;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ParagraphValue {
+    /// One list assignment. An id selects an existing one-based LFO (zero
+    /// clears numbering). A kind continues a compatible preceding list.
+    /// A start creates an independent sequence. Levels are zero-based.
+    List {
+        id: Option<u16>,
+        level: Option<u8>,
+        bullet: Option<bool>,
+        start: Option<u16>,
+        /// Ignore layout copied from a neighbouring paragraph on insertion.
+        adding: bool,
+    },
     /// A Boolean paragraph setting, such as sprmPFWidowControl (0x2431).
     Flag(ParagraphFlag, bool),
     /// sprmPOutLvl (0x2640), levels 0 through 8 or 9 for body text.
@@ -76,7 +88,10 @@ impl ParagraphValue {
         self.compound()
             || matches!(
                 self,
-                Self::Border(..) | Self::SnapToGrid(_) | Self::AdjustRightIndent(_)
+                Self::List { .. }
+                    | Self::Border(..)
+                    | Self::SnapToGrid(_)
+                    | Self::AdjustRightIndent(_)
             )
     }
 
@@ -84,6 +99,10 @@ impl ParagraphValue {
     // distances on non-mirrored left-to-right paragraphs ([MS-DOC] 2.6.2).
     fn opcodes(self) -> &'static [u16] {
         match self {
+            Self::List { .. } => &[
+                crate::sprm_operations::SPRM_P_ILVL,
+                crate::sprm_operations::SPRM_P_ILFO,
+            ],
             Self::Flag(flag, _) => flag.opcodes(),
             Self::OutlineLevel(_) => &[crate::sprm_operations::SPRM_P_OUT_LVL],
             Self::Fill(_) => &[
@@ -139,6 +158,15 @@ impl ParagraphValue {
         }
         output.extend_from_slice(&self.opcodes()[0].to_le_bytes());
         match self {
+            Self::List {
+                id: Some(id @ 0..=2046),
+                level: Some(level @ 0..=8),
+                ..
+            } => {
+                output.push(level);
+                output.extend(crate::sprm_operations::SPRM_P_ILFO.to_le_bytes());
+                output.extend(id.to_le_bytes());
+            },
             Self::LineRule(rule) => {
                 let magnitude = line.filter(|&height| height != 0).unwrap_or(240).abs();
                 let (height, multiple) = match rule {
@@ -196,9 +224,19 @@ impl ParagraphValue {
         let logical = p.bi_directional || specified(ParagraphFlag::RightToLeft);
         let horizontal = !p.mirror_indents || specified(ParagraphFlag::MirrorIndents);
         let indent = horizontal
-            && p.list_format_override.unwrap_or(0) == 0
+            && (p.list_format_override.unwrap_or(0) == 0
+                || values.iter().any(|v| matches!(v, Self::List { .. })))
             && p.legacy_autonumbering.is_none();
         match self {
+            Self::List { id, level, .. } => {
+                let stored = p.list_format_override.unwrap_or(0);
+                if id == Some(0) {
+                    return Ok(matches!(stored, 0 | -2047));
+                }
+                Ok(!matches!(stored, 0 | -2047)
+                    && id.is_none_or(|i| i == stored.unsigned_abs())
+                    && level.is_none_or(|l| l == p.list_level.unwrap_or(0)))
+            },
             Self::SnapToGrid(v) => Ok(p.use_page_setup_settings == Some(v)),
             Self::AdjustRightIndent(v) => Ok(p.adjust_right_indent == Some(v)),
             Self::Border(side, line) => Ok(decoration::border_matches(p, side, line)),
