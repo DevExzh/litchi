@@ -182,6 +182,20 @@ fn warnings_drop_only_the_unsupported_assignment() {
             );
         }
     }
+    for runs in [
+        r##"[{"text":"one"},{"text":"two","color":"#123456"}]"##,
+        r#"[{"text":"one"},{"text":"two","size":"11.01pt"}]"#,
+    ] {
+        let mut item = BatchItem::new("set");
+        item.path = Some(CELL.into());
+        item.props = Some(Props::from_wire([("rUnS", runs), ("fill", "#FFFF00")]));
+        let changed = file.apply_with(&item, &warn).unwrap();
+        let warning = &changed.value().warnings[0];
+        assert_eq!(warning.property_wire(), Some("rUnS"));
+        assert!(warning.message().contains("text was not set"));
+        assert!(warning.message().contains("run 2"));
+        assert_eq!(value(changed.file(), CELL, "fill"), "#FFFF00");
+    }
     for bad in ["[]", "bad", r#"[{"text":"foo","underline":"garbage"}]"#] {
         let mut item = BatchItem::new("set");
         item.path = Some(CELL.into());

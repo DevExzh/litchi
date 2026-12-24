@@ -22,6 +22,17 @@ pub(in crate::format::xls) struct Runs {
     pub spans: Vec<(String, FontChange)>,
 }
 
+fn unsupported(key: &str, index: usize, reason: &str) -> Error {
+    Error::new(
+        Code::UnsupportedProperty,
+        format!(
+            "the cell text was not set because run {} is unsupported ({reason})",
+            index + 1
+        ),
+    )
+    .with_property_wire(key)
+}
+
 impl Runs {
     pub(in crate::format::xls) fn parse(
         key: &str,
@@ -41,9 +52,14 @@ impl Runs {
         }
         let mut spans = Vec::with_capacity(list.len());
         let mut units = 0;
-        for props in list {
-            let (text, font) =
-                admit(&props, Operation::Add, limits).map_err(|e| e.with_property_wire(key))?;
+        for (i, props) in list.into_iter().enumerate() {
+            let (text, font) = admit(&props, Operation::Add, limits).map_err(|e| {
+                if e.code() == Code::UnsupportedProperty {
+                    unsupported(key, i, e.message())
+                } else {
+                    e.with_property_wire(key)
+                }
+            })?;
             let text = text.filter(|s| !s.is_empty()).ok_or_else(invalid)?;
             units += text.encode_utf16().count();
             if units > 32767 {
@@ -86,10 +102,21 @@ pub(in crate::format::xls) fn publish(
     }
     let result = commit.with_text_runs(cells, format).map_err(|e| {
         let e = native(e);
+        let palette_error = e.message().contains("font color is outside");
+        if palette_error
+            && let [cell] = cells
+            && let Ok(styles) = styles(file)
+            && let Some(i) = cell.runs.iter().position(|(_, font)| {
+                font.color
+                    .is_some_and(|c| !styles.palette.palette_colors().contains(&c))
+            })
+        {
+            return unsupported(key, i, e.message());
+        }
         if matches!(
             e.code(),
             Code::UnsupportedCapability | Code::DocumentProtected
-        ) || e.message().contains("font color is outside")
+        ) || palette_error
         {
             Error::new(Code::UnsupportedProperty, e.message().to_owned()).with_property_wire(key)
         } else {
