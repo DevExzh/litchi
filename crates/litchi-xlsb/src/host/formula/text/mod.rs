@@ -8,6 +8,7 @@ mod compiler;
 mod model;
 mod parser;
 mod references;
+mod rpn;
 mod validation;
 
 pub use builder_context::BuilderContext;

@@ -243,6 +243,14 @@ pub fn by_para_id(
     blocks.by_para_id(id)
 }
 
+/// Whether several paragraph blocks carry this native identifier.
+///
+/// # Errors
+/// Returns an error for a malformed identifier attribute.
+pub fn para_id_repeats(blocks: &super::Blocks, id: crate::paragraph::Id) -> crate::Result<bool> {
+    blocks.para_id_repeats(id)
+}
+
 /// Read a paragraph's native extension identifiers from its start tag.
 pub fn paragraph_ids(paragraph: &crate::Paragraph) -> crate::Result<crate::paragraph::Ids> {
     paragraph.extension_ids()

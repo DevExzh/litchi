@@ -27,6 +27,8 @@ use std::sync::{Arc, OnceLock};
 mod blobs;
 pub use blobs::BlobChange;
 mod content_types;
+mod inbound;
+pub use inbound::{BrokenTarget, Exclude, Inbound, InboundIndex};
 mod metadata_fragments;
 mod preservation;
 mod relationships;
@@ -3698,7 +3700,8 @@ impl OpcPackage {
         Ok(())
     }
 
-    /// Remove a part by name, returning whether it existed.
+    /// Remove a part by name, returning whether it existed. As in
+    /// [`Self::get_part`], an exact match wins, then an ASCII case alias.
     pub fn remove_part(&mut self, partname: &PackURI) -> bool {
         self.revoke_exact_source();
         self.discard_part(partname)
@@ -3707,10 +3710,19 @@ impl OpcPackage {
     fn discard_part(&mut self, partname: &PackURI) -> bool {
         self.signature = self.signature.graph_edited(false);
         self.content_types_source_state.reset();
-        self.source_xml_parts.remove(partname);
-        self.source_relationships_xml.remove(partname);
         self.part_bytes = None;
-        self.parts.remove(partname).is_some()
+        // A relationship can spell the name differently. Always discard
+        // retained XML under the physical key returned by the part map.
+        let removed = self.parts.remove_entry(partname).or_else(|| {
+            let stored = self.find_case_insensitive(partname)?.0.clone();
+            self.parts.remove_entry(&stored)
+        });
+        let Some((stored, _)) = removed else {
+            return false;
+        };
+        self.source_xml_parts.remove(&stored);
+        self.source_relationships_xml.remove(&stored);
+        true
     }
 
     /// Get an iterator over the name and metadata of every part.

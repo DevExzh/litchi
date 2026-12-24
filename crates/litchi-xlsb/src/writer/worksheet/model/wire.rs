@@ -190,34 +190,36 @@ impl Worksheet {
         }
         let mut compiled_validations = Vec::new();
         for (index, validation) in self.data_validations.iter().enumerate() {
-            let formula1 = if validation.formula1_binary.is_none() && !validation.string_list {
-                validation
-                    .formula1
-                    .as_deref()
-                    .filter(|formula| !formula.is_empty())
-                    .map(|formula| {
-                        crate::package::formula::text::Compiler::compile_with_context(
-                            formula, context,
-                        )
-                    })
-                    .transpose()?
-            } else {
-                None
+            let compile = |formula: &str| {
+                let first = validation
+                    .cell_ranges
+                    .split([',', ' '])
+                    .find(|part| !part.is_empty())
+                    .ok_or(Error::InvalidFormula("missing validation target"))?;
+                let base = crate::writer::bin_range::CellRange::parse(first)?;
+                crate::package::formula::text::Compiler::compile_validation(
+                    formula,
+                    base.row_first,
+                    base.col_first,
+                    Some(context),
+                )
             };
-            let formula2 = if validation.formula2_binary.is_none() {
-                validation
-                    .formula2
-                    .as_deref()
-                    .filter(|formula| !formula.is_empty())
-                    .map(|formula| {
-                        crate::package::formula::text::Compiler::compile_with_context(
-                            formula, context,
-                        )
-                    })
-                    .transpose()?
-            } else {
-                None
-            };
+            let formula1 = validation
+                .formula1
+                .as_deref()
+                .filter(|text| {
+                    !text.is_empty()
+                        && validation.formula1_binary.is_none()
+                        && !validation.string_list
+                })
+                .map(compile)
+                .transpose()?;
+            let formula2 = validation
+                .formula2
+                .as_deref()
+                .filter(|text| !text.is_empty() && validation.formula2_binary.is_none())
+                .map(compile)
+                .transpose()?;
             if formula1.is_some() || formula2.is_some() {
                 compiled_validations.push((index, formula1, formula2));
             }

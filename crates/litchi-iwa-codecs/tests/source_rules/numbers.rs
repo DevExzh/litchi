@@ -49,3 +49,56 @@ fn sheet_order_routing_and_encoding() {
         ],
     );
 }
+
+#[test]
+fn custom_format_routing_and_encoding() {
+    let modules = super::fs::read_to_string("src/numbers/mod.rs").unwrap();
+    assert_eq!(
+        modules
+            .matches("#[doc(hidden)]\npub mod custom_format;")
+            .count(),
+        1
+    );
+    check_codec(
+        "numbers/custom_format",
+        &[
+            "pub const CUSTOM_FORMAT_REGISTRY_MESSAGE_TYPE: u32 = 222;",
+            "pub const CUSTOM_FORMAT_LIST_MESSAGE_TYPE: u32 = CUSTOM_FORMAT_REGISTRY_MESSAGE_TYPE;",
+            "pub const CUSTOM_FORMAT_REGISTRY_REFERENCE_FIELD: u32 = 9;",
+            "pub const CUSTOM_FORMAT_LIST_KIND: u32 = 6;",
+            "pub const NATIVE_CUSTOM_NUMBER_FORMAT_TYPE: u32 = 270;",
+            "pub const NATIVE_CUSTOM_TEXT_FORMAT_TYPE: u32 = 271;",
+            "pub const NATIVE_CUSTOM_DATE_TIME_FORMAT_TYPE: u32 = 272;",
+            "pub const NATIVE_CUSTOM_FRACTION_SENTINEL: u32 = u32::MAX - 2;",
+            "pub struct FormatStructSnapshot<'source>",
+            "pub struct FormatStructWrite<'source>",
+            "pub struct CustomFormatSnapshot<'source>",
+            "pub struct CustomFormatWrite<'source, 'conditions>",
+            "pub struct CustomFormatListSnapshot<'source>",
+            "pub struct CustomFormatListWrite<'source, 'items>",
+            "pub struct PreparedCustomFormatRewrite<'source, 'conditions>",
+            "pub struct PreparedCustomFormatListRewrite<'source, 'items>",
+            "pub fn decode_format_struct(",
+            "pub fn decode_custom_format(",
+            "pub fn decode_custom_format_list(",
+            "pub fn prepare_custom_format_rewrite<'source, 'conditions>(",
+            "pub fn rewrite_custom_format(",
+            "pub fn prepare_custom_format_write<'source, 'conditions>(",
+            "pub fn canonical_custom_format(",
+            "pub fn prepare_custom_format_list_rewrite<'source, 'items>(",
+            "pub fn rewrite_custom_format_list(",
+            "pub fn prepare_custom_format_list_write<'source, 'items>(",
+            "pub fn canonical_custom_format_list(",
+            "fn decode_uuid_with_budget(",
+            "fn validate_unique_uuids(",
+            "buffa_numbers_table_cell_custom_format_generated::",
+        ],
+        &[
+            "prost::",
+            "to_owned_message",
+            "encode_to_vec",
+            "try_encode",
+            ".encode(",
+        ],
+    );
+}

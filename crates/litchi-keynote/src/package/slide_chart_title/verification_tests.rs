@@ -787,7 +787,8 @@ fn unknown_reference_metadata_is_preserved_for_reads_and_noops_but_blocks_title_
     let object = archive.object(identifier).expect("unrelated object");
     let offset = usize::try_from(object.header_offset).expect("header offset");
     let (length, prefix) =
-        decode_varint_from_bytes(&stream.as_bytes()[offset..]).expect("header prefix");
+        litchi_iwa_common::decode_varint_from_bytes(&stream.as_bytes()[offset..])
+            .expect("header prefix");
     let end = offset + prefix + usize::try_from(length).expect("header length");
     let mut header = stream.as_bytes()[offset + prefix..end].to_vec();
     append_varint_field(&mut header, 9_999, selection.non_style_identifier)

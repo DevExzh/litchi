@@ -202,7 +202,7 @@ fn prepare_formula_dependency_tiles(
                 usize::try_from(remaining.wire_work.min(remaining.transaction_work))
                     .map_err(|_| Error::InvalidSource { path })?,
             );
-        let options = litchi_iwa_protos::numbers_table_cell_dependency_codec::DecodeOptions::new(
+        let options = litchi_iwa_codecs::table::cells::dependency::DecodeOptions::new(
             max_bytes,
             field_limit,
             work_limit,
@@ -212,7 +212,7 @@ fn prepare_formula_dependency_tiles(
         );
         budget.authorize(remaining)?;
         let decoded =
-            litchi_iwa_protos::numbers_table_cell_dependency_codec::decode_cell_record_tile_with_report(
+            litchi_iwa_codecs::table::cells::dependency::decode_cell_record_tile_with_report(
                 payload, options,
             );
         let (snapshot, report) = match decoded {
@@ -6190,7 +6190,7 @@ fn string_list_limits(
             .min(package_wire);
     let semantic = source.state.options.semantic();
     Ok(lists::ListLimits::new(
-        litchi_iwa_protos::numbers_table_cell_storage_codec::DecodeOptions::new(
+        litchi_iwa_codecs::table::cells::storage::DecodeOptions::new(
             maximum_wire,
             maximum_fields,
             maximum_work,
@@ -7420,9 +7420,9 @@ mod tests {
             ),
         )
         .expect("raw-preserving formula count patch");
-        litchi_iwa_protos::numbers_table_cell_dependency_codec::decode_calculation_engine_with_report(
+        litchi_iwa_codecs::table::cells::dependency::decode_calculation_engine_with_report(
             &engine_payload,
-            litchi_iwa_protos::numbers_table_cell_dependency_codec::DecodeOptions::new(
+            litchi_iwa_codecs::table::cells::dependency::DecodeOptions::new(
                 engine_payload.len(),
                 1_000_000,
                 engine_payload.len() * 64,
