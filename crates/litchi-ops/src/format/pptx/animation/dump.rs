@@ -13,6 +13,17 @@ impl Node<'_> {
         })
     }
 
+    /// The bytes of a slide before its timing, and from there on.
+    pub(crate) fn replay_sizes(&self) -> Option<(usize, usize)> {
+        let Item::Slide(slide) = self.item() else {
+            return None;
+        };
+        let scene = slide.scene(self.file()).ok()?;
+        let xml = litchi_pptx::shape::owned::raw::xml(scene);
+        let content = memchr::memmem::rfind(xml, b"<p:timing").unwrap_or(xml.len());
+        Some((content, xml.len() - content))
+    }
+
     pub(crate) fn dump_animations(
         &self,
         emit: &mut dyn FnMut(u32, Option<u32>, Props<'static>) -> bool,

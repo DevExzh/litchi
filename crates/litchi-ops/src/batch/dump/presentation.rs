@@ -3,6 +3,9 @@ use super::{
     Code, Command, ElementKind, Error, FileFormat, Node, Out, Props, Result, children, text,
 };
 
+#[cfg(feature = "pptx")]
+mod history;
+
 #[derive(Default)]
 struct Omissions {
     paint: bool,
@@ -16,6 +19,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
     let mut slides = 0_usize;
     #[cfg(feature = "pptx")]
     let mut animations = Vec::new();
+    #[cfg(feature = "pptx")]
+    let mut sizes = Vec::new();
     for child in children(root) {
         let child = child?;
         if child.kind() != ElementKind::Slide {
@@ -114,6 +119,16 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             }
         }
         props.push(crate::Key::wire("layout"), layout);
+        #[cfg(feature = "pptx")]
+        if let Some(slide) = child.as_pptx() {
+            let (content, timing) = slide.replay_sizes().unwrap_or_default();
+            sizes.push(history::Slide {
+                first: out.items.len(),
+                content,
+                timing,
+                effects: 0,
+            });
+        }
         out.add("/", ElementKind::Slide, props);
         let path = format!("/slide[{slides}]");
         let mut slide_props = out.props(
@@ -306,6 +321,9 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 out.add(&parent, ElementKind::Animation, props);
                 true
             });
+            if let Some(size) = sizes.last_mut() {
+                size.effects = out.items.len() - first;
+            }
             animations.extend(out.items.drain(first..));
             if !complete {
                 out.warnings.push(
@@ -346,15 +364,21 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
     // Prioritize the shapes, including those on later slides. Dropping
     // only the last effects could also break a chain of relative triggers.
     #[cfg(feature = "pptx")]
-    if out.items.len() + animations.len()
-        <= crate::transaction::SemanticLimits::default().max_operations()
-    {
-        out.items.extend(animations);
-    } else if !animations.is_empty() {
+    if !animations.is_empty() {
+        let limit = if out.items.len() + animations.len()
+            > crate::transaction::SemanticLimits::default().max_operations()
+        {
+            "operation"
+        } else if !history::fits(out, &sizes) {
+            "history"
+        } else {
+            out.items.extend(animations);
+            return Ok(());
+        };
         out.warnings.push(
             Error::new(
                 Code::UnsupportedProperty,
-                "dump omitted animations to fit the batch operation limit",
+                format!("dump omitted animations to fit the batch {limit} limit"),
             )
             .with_format(FileFormat::Pptx)
             .with_property_wire("animation"),
