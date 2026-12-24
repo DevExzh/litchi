@@ -2019,13 +2019,14 @@ impl RevisionEditor {
         }
         runs.sort_by_key(|run| run.start);
         // One page describes consecutive FCs; alignment padding between two
-        // appended ranges belongs to the earlier run.
+        // appended ranges belongs to the later run, so that every run still
+        // ends at its paragraph mark.
         for i in 1..runs.len() {
-            let next = runs[i].start;
-            if runs[i - 1].end > next {
+            let end = runs[i - 1].end;
+            if end > runs[i].start {
                 return Err(corrupted("appended text ranges overlap"));
             }
-            runs[i - 1].end = next;
+            runs[i].start = end;
         }
         let (offset, length) = fib_pair(&self.word, PLCFBTE_PAPX)?;
         let plc = slice(&self.table, offset, length, "PlcfBtePapx")?;

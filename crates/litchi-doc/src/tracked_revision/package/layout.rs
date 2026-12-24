@@ -490,6 +490,29 @@ mod tests {
     }
 
     #[test]
+    fn padding_between_appended_paragraphs_belongs_to_the_later_one() {
+        let mut edit = editor();
+        for (at, text) in [(4, "two\r"), (8, "three\r")] {
+            let copy = edit
+                .template_paragraph(at - 1, text.encode_utf16().collect())
+                .unwrap();
+            edit.insert_paragraph_copy(at, &copy).unwrap();
+        }
+        edit.replace_plain_texts(&[(8, 13, "3"), (4, 7, "2"), (0, 3, "1")])
+            .unwrap();
+        let reopened = RevisionEditor::open(edit.finish().unwrap(), Limits::default()).unwrap();
+        for mark in [1, 3, 5] {
+            let fc = reopened.fc_at_cp(mark).unwrap();
+            let run = super::super::containing_papx(&reopened.papx, fc).unwrap();
+            assert_eq!(run.end, fc + 2);
+        }
+        for pair in reopened.papx.windows(2) {
+            assert!(pair[0].end <= pair[1].start);
+        }
+        assert_eq!(reopened.papx_bin_table_mismatches().unwrap(), 0);
+    }
+
+    #[test]
     fn shared_text_or_conflicting_piece_layout_has_no_unique_target() {
         let mut edit = editor();
         let original = edit.paragraph_grpprl(3).unwrap();
