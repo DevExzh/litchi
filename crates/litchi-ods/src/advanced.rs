@@ -1133,8 +1133,9 @@ fn audit_ordinary_row_content(xml: &str, selected_sheet: &str) -> Result<()> {
         let (namespace, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| invalid_error(format!("invalid ODS content XML: {error}")))?;
+        let opens = matches!(&event, Event::Start(_));
         match event {
-            Event::Start(element) => {
+            Event::Start(element) | Event::Empty(element) => {
                 let kind = ordinary_element(&namespace, element.local_name().as_ref())?;
                 audit_ordinary_parent(stack.last().map(|entry| entry.0), kind)?;
                 let name = audit_ordinary_attributes(&element, &reader, kind)?;
@@ -1154,29 +1155,10 @@ fn audit_ordinary_row_content(xml: &str, selected_sheet: &str) -> Result<()> {
                         );
                     }
                 }
-                stack.push((kind, 0));
-                if stack.len() > 1_024 {
-                    return invalid("ODS ordinary logical-row XML depth exceeds the limit");
-                }
-            },
-            Event::Empty(element) => {
-                let kind = ordinary_element(&namespace, element.local_name().as_ref())?;
-                audit_ordinary_parent(stack.last().map(|entry| entry.0), kind)?;
-                let name = audit_ordinary_attributes(&element, &reader, kind)?;
-                if kind == OrdinaryElement::Root {
-                    roots += 1;
-                }
-                if kind == OrdinaryElement::Table && name.as_deref() == Some(selected_sheet) {
-                    selected += 1;
-                }
-                if kind == OrdinaryElement::Paragraph
-                    && let Some((OrdinaryElement::Cell, paragraphs)) = stack.last_mut()
-                {
-                    *paragraphs += 1;
-                    if *paragraphs > 1 {
-                        return invalid(
-                            "ODS ordinary logical-row edits refuse multi-paragraph cells",
-                        );
+                if opens {
+                    stack.push((kind, 0));
+                    if stack.len() > 1_024 {
+                        return invalid("ODS ordinary logical-row XML depth exceeds the limit");
                     }
                 }
             },
@@ -1242,17 +1224,16 @@ fn ordinary_element(namespace: &ResolveResult<'_>, local: &[u8]) -> Result<Ordin
             ));
         },
     };
-    match (uri, local) {
-        (value, b"document-content") if *value == OFFICE.as_bytes() => Ok(OrdinaryElement::Root),
-        (value, b"body") if *value == OFFICE.as_bytes() => Ok(OrdinaryElement::Body),
-        (value, b"spreadsheet") if *value == OFFICE.as_bytes() => Ok(OrdinaryElement::Workbook),
-        (value, b"table") if *value == TABLE.as_bytes() => Ok(OrdinaryElement::Table),
-        (value, b"table-column") if *value == TABLE.as_bytes() => Ok(OrdinaryElement::Column),
-        (value, b"table-row") if *value == TABLE.as_bytes() => Ok(OrdinaryElement::Row),
-        (value, b"table-cell") if *value == TABLE.as_bytes() => Ok(OrdinaryElement::Cell),
-        (value, b"p") if *value == crate::worksheet::codec::TEXT_NAMESPACE.as_bytes() => {
-            Ok(OrdinaryElement::Paragraph)
-        },
+    use SheetCopyNamespace::{Office, Table, Text};
+    match (sheet_copy_namespace(uri), local) {
+        (Office, b"document-content") => Ok(OrdinaryElement::Root),
+        (Office, b"body") => Ok(OrdinaryElement::Body),
+        (Office, b"spreadsheet") => Ok(OrdinaryElement::Workbook),
+        (Table, b"table") => Ok(OrdinaryElement::Table),
+        (Table, b"table-column") => Ok(OrdinaryElement::Column),
+        (Table, b"table-row") => Ok(OrdinaryElement::Row),
+        (Table, b"table-cell") => Ok(OrdinaryElement::Cell),
+        (Text, b"p") => Ok(OrdinaryElement::Paragraph),
         _ => invalid(format!(
             "ODS ordinary logical-row edits refuse element '{}':{}",
             String::from_utf8_lossy(uri),
@@ -1304,33 +1285,23 @@ fn audit_ordinary_attributes(
             },
         };
         let local = local.as_ref();
-        let allowed = match kind {
-            OrdinaryElement::Root => uri == OFFICE.as_bytes() && local == b"version",
-            OrdinaryElement::Body | OrdinaryElement::Workbook => false,
-            OrdinaryElement::Table => uri == TABLE.as_bytes() && local == b"name",
-            OrdinaryElement::Column => {
-                uri == TABLE.as_bytes()
-                    && matches!(local, b"number-columns-repeated" | b"visibility")
+        use SheetCopyNamespace::{Office, Table, Xml};
+        let allowed = match (kind, sheet_copy_namespace(uri)) {
+            (OrdinaryElement::Root, Office) => local == b"version",
+            (OrdinaryElement::Table, Table) => local == b"name",
+            (OrdinaryElement::Column, Table) => {
+                matches!(local, b"number-columns-repeated" | b"visibility")
             },
-            OrdinaryElement::Row => {
-                uri == TABLE.as_bytes() && matches!(local, b"number-rows-repeated" | b"visibility")
+            (OrdinaryElement::Row, Table) => {
+                matches!(local, b"number-rows-repeated" | b"visibility")
             },
-            OrdinaryElement::Cell => {
-                uri == TABLE.as_bytes() && local == b"number-columns-repeated"
-                    || uri == OFFICE.as_bytes()
-                        && matches!(
-                            local,
-                            b"value-type"
-                                | b"value"
-                                | b"date-value"
-                                | b"time-value"
-                                | b"boolean-value"
-                                | b"currency"
-                        )
-            },
-            OrdinaryElement::Paragraph => {
-                uri == b"http://www.w3.org/XML/1998/namespace" && local == b"space"
-            },
+            (OrdinaryElement::Cell, Table) => local == b"number-columns-repeated",
+            (OrdinaryElement::Cell, Office) => includes_name(
+                b"value-type value date-value time-value boolean-value currency",
+                local,
+            ),
+            (OrdinaryElement::Paragraph, Xml) => local == b"space",
+            _ => false,
         };
         if !allowed {
             return invalid(format!(
@@ -1338,33 +1309,23 @@ fn audit_ordinary_attributes(
                 String::from_utf8_lossy(qname)
             ));
         }
-        if kind == OrdinaryElement::Table && uri == TABLE.as_bytes() && local == b"name" {
+        if matches!(local, b"name" | b"visibility" | b"space") {
             let value = raw
                 .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, reader.decoder())
-                .map_err(|error| invalid_error(format!("invalid ODS table name: {error}")))?
-                .into_owned();
-            if table_name.replace(value).is_some() {
-                return invalid("ODS ordinary logical-row table name is duplicated");
-            }
-        }
-        if matches!(kind, OrdinaryElement::Row | OrdinaryElement::Column)
-            && uri == TABLE.as_bytes()
-            && local == b"visibility"
-        {
-            let value = raw
-                .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, reader.decoder())
-                .map_err(|error| invalid_error(format!("invalid ODS visibility: {error}")))?;
-            let _visibility = crate::model::structure::Visibility::parse(&value)?;
-        }
-        if kind == OrdinaryElement::Paragraph
-            && uri == b"http://www.w3.org/XML/1998/namespace"
-            && local == b"space"
-        {
-            let value = raw
-                .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, reader.decoder())
-                .map_err(|error| invalid_error(format!("invalid ODS xml:space: {error}")))?;
-            if !matches!(value.as_ref(), "default" | "preserve") {
-                return invalid("ODS ordinary logical-row paragraph xml:space is invalid");
+                .map_err(|error| invalid_error(format!("invalid ODS attribute: {error}")))?;
+            match kind {
+                OrdinaryElement::Table => {
+                    if table_name.replace(value.into_owned()).is_some() {
+                        return invalid("ODS ordinary logical-row table name is duplicated");
+                    }
+                },
+                OrdinaryElement::Row | OrdinaryElement::Column => {
+                    crate::model::structure::Visibility::parse(&value)?;
+                },
+                OrdinaryElement::Paragraph if !matches!(value.as_ref(), "default" | "preserve") => {
+                    return invalid("ODS ordinary logical-row paragraph xml:space is invalid");
+                },
+                _ => {},
             }
         }
     }
@@ -1383,48 +1344,9 @@ fn source_row_lexical(
     let span = spans
         .get(row_index)
         .ok_or_else(|| invalid_error("ODS source-row span is missing"))?;
-    let mut ancestors = Vec::new();
-    let mut parent = span.parent;
-    while let Some(index) = parent {
-        let ancestor = spans
-            .get(index)
-            .ok_or_else(|| invalid_error("ODS source-row ancestor span is missing"))?;
-        ancestors.push(ancestor);
-        parent = ancestor.parent;
-    }
-    let mut wrapped = String::new();
-    for ancestor in ancestors.iter().rev() {
-        bounded_append(
-            &mut wrapped,
-            xml.get(ancestor.start..ancestor.tag_end)
-                .ok_or_else(|| invalid_error("ODS source-row ancestor tag is invalid"))?,
-            crate::worksheet::validation::MAX_CONTENT_XML_BYTES,
-        )?;
-    }
-    bounded_append(
-        &mut wrapped,
-        xml.get(span.start..span.end)
-            .ok_or_else(|| invalid_error("ODS source-row range is invalid"))?,
-        crate::worksheet::validation::MAX_CONTENT_XML_BYTES,
-    )?;
-    for ancestor in &ancestors {
-        bounded_append(
-            &mut wrapped,
-            "</",
-            crate::worksheet::validation::MAX_CONTENT_XML_BYTES,
-        )?;
-        bounded_append(
-            &mut wrapped,
-            start_qname(xml, ancestor)?,
-            crate::worksheet::validation::MAX_CONTENT_XML_BYTES,
-        )?;
-        bounded_append(
-            &mut wrapped,
-            ">",
-            crate::worksheet::validation::MAX_CONTENT_XML_BYTES,
-        )?;
-    }
-
+    // The walk stops at the end of this row, with its ancestor bindings
+    // still in scope. No closing markup for the ancestors is consumed.
+    let (wrapped, _) = resolved_element_fragment(xml, spans, row_index)?;
     let mut reader = NsReader::from_str(&wrapped);
     reader.config_mut().check_end_names = true;
     let mut buffer = Vec::new();
@@ -1437,57 +1359,9 @@ fn source_row_lexical(
         let (namespace, event) = reader
             .read_resolved_event_into(&mut buffer)
             .map_err(|error| invalid_error(format!("invalid ODS source-row XML: {error}")))?;
+        let empty = matches!(&event, Event::Empty(_));
         match event {
-            Event::Start(element) => {
-                let empty = false;
-                let is_row = matches!(
-                    &namespace,
-                    ResolveResult::Bound(Namespace(uri)) if *uri == TABLE.as_bytes()
-                ) && element.local_name().as_ref() == b"table-row";
-                if !inside && is_row {
-                    inside = true;
-                    depth = 0;
-                }
-                if inside {
-                    register_element_namespace(
-                        &mut namespaces,
-                        element.name().as_ref(),
-                        &namespace,
-                    )?;
-                    for raw in element.attributes().with_checks(true) {
-                        let raw = raw.map_err(|error| {
-                            invalid_error(format!("invalid ODS source-row attribute: {error}"))
-                        })?;
-                        let qname = raw.key.as_ref();
-                        if depth == 0 && (qname == b"xmlns" || qname.starts_with(b"xmlns:")) {
-                            let prefix = qname
-                                .strip_prefix(b"xmlns:")
-                                .map_or(b"".as_slice(), |value| value);
-                            declared_prefixes.insert(decode(prefix, "namespace prefix")?);
-                            continue;
-                        }
-                        let (attribute_namespace, local) =
-                            reader.resolver().resolve_attribute(raw.key);
-                        register_attribute_namespace(&mut namespaces, qname, &attribute_namespace)?;
-                        if depth == 0
-                            && matches!(
-                                &attribute_namespace,
-                                ResolveResult::Bound(Namespace(uri)) if *uri == TABLE.as_bytes()
-                            )
-                            && local.as_ref() == b"number-rows-repeated"
-                        {
-                            repeat_qname = Some(decode(qname, "row repeat attribute name")?);
-                        }
-                    }
-                    if !empty {
-                        depth = depth.checked_add(1).ok_or_else(|| {
-                            invalid_error("ODS source-row namespace depth overflows")
-                        })?;
-                    }
-                }
-            },
-            Event::Empty(element) => {
-                let empty = true;
+            Event::Start(element) | Event::Empty(element) => {
                 let is_row = matches!(
                     &namespace,
                     ResolveResult::Bound(Namespace(uri)) if *uri == TABLE.as_bytes()
