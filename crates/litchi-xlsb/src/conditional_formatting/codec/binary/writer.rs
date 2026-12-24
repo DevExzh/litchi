@@ -234,7 +234,10 @@ fn write_rule_visualization<W: Write>(writer: &mut Encoder<W>, rule: &Rule) -> R
             if !set.show_value {
                 flags |= 0x02;
             }
-            if !set.reverse {
+            // Excel's XLS, XLSX and XLSB copies of excel-conditional-drawings
+            // agree that a clear fReverse means normal order, contrary to the
+            // value table for BrtBeginIconSet in [MS-XLSB].
+            if set.reverse {
                 flags |= 0x04;
             }
             let mut begin = Vec::with_capacity(6);

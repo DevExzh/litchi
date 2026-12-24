@@ -4,6 +4,9 @@
 //! The default [`Options`] include the output fidelity check.
 //! Every construct carried over faithfully is counted per [`Category`].
 
+#[cfg(feature = "sheet")]
+mod xlsb;
+
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -756,6 +759,8 @@ impl fmt::Display for Finding {
 /// The fidelity report of one conversion.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Report {
+    #[cfg(feature = "sheet")]
+    xlsb: Option<Box<xlsb::Warnings>>,
     findings: Vec<Finding>,
     omitted: u64,
     dropped: u64,
@@ -833,6 +838,8 @@ impl Report {
 
     /// Appends every finding and count of `other`.
     pub fn merge(&mut self, other: Self) {
+        #[cfg(feature = "sheet")]
+        self.merge_xlsb(&other);
         self.findings.extend(other.findings);
         self.omitted = self.omitted.saturating_add(other.omitted);
         self.dropped = self.dropped.saturating_add(other.dropped);
@@ -1001,6 +1008,15 @@ impl<'options> Recorder<'options> {
         self.rule_positions.insert((sheet, category), indices);
     }
 
+    #[cfg(feature = "sheet")]
+    pub(crate) fn source_rule(&self, sheet: usize, category: Category, index: usize) -> usize {
+        self.rule_positions
+            .get(&(sheet, category))
+            .and_then(|items| items.get(index))
+            .copied()
+            .unwrap_or(index)
+    }
+
     /// Records a loss.
     ///
     /// # Errors
@@ -1010,13 +1026,8 @@ impl<'options> Recorder<'options> {
         #[cfg(feature = "sheet")]
         let finding = {
             let mut f = finding;
-            if let Location::SheetObject { sheet, index } = &mut f.location
-                && let Some(source) = self
-                    .rule_positions
-                    .get(&(*sheet, f.category))
-                    .and_then(|items| items.get(*index))
-            {
-                *index = *source;
+            if let Location::SheetObject { sheet, index } = &mut f.location {
+                *index = self.source_rule(*sheet, f.category, *index);
             }
             f
         };
@@ -1031,6 +1042,10 @@ impl<'options> Recorder<'options> {
                 seen.insert(finding.category);
             }
             self.report.dropped = self.report.dropped.saturating_add(1);
+        }
+        #[cfg(feature = "sheet")]
+        if let Some(warnings) = &mut self.report.xlsb {
+            warnings.count(&finding, 1);
         }
         let cap = self.options.limits.max_findings;
         if self.report.findings.len() < cap {
