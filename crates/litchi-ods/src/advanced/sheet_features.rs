@@ -683,40 +683,11 @@ fn cell_positions(xml: &str, spans: &[Span], table: usize) -> Result<BTreeMap<us
 // ---------------------------------------------------------------------------
 // Reading
 
-fn text_of(xml: &str, span: &Span) -> String {
-    let inner = xml.get(span.tag_end..span.close_start).unwrap_or("");
+fn text_of(xml: &str, spans: &[Span], index: usize, budget: &mut usize) -> Result<String> {
+    let span = &spans[index];
     let mut out = String::new();
-    let mut depth = 0usize;
-    let mut chars = inner.char_indices().peekable();
-    let mut tag = String::new();
-    while let Some((_, char)) = chars.next() {
-        if char == '<' {
-            tag.clear();
-            for (_, next) in chars.by_ref() {
-                if next == '>' {
-                    break;
-                }
-                tag.push(next);
-            }
-            if tag.starts_with("text:s")
-                && (tag.len() == 6 || tag.as_bytes()[6] == b' ' || tag.as_bytes()[6] == b'/')
-            {
-                out.push(' ');
-            } else if tag.starts_with("text:tab") {
-                out.push('\t');
-            } else if tag.starts_with("text:line-break") {
-                out.push('\n');
-            }
-            if tag.starts_with('/') {
-                depth = depth.saturating_sub(1);
-            } else if !tag.ends_with('/') {
-                depth += 1;
-            }
-            continue;
-        }
-        out.push(char);
-    }
-    unescape(&out)
+    runs::inline_text(xml, spans, span.tag_end..span.close_start, budget, &mut out)?;
+    Ok(out)
 }
 
 fn unescape(text: &str) -> String {
@@ -981,11 +952,13 @@ fn child_text(
     parent: usize,
     namespace: &str,
     local: &str,
-) -> Option<String> {
-    drawing::direct(spans, parent, namespace, local)
+) -> Result<Option<String>> {
+    let mut budget = crate::worksheet::validation::MAX_TEXT_BYTES;
+    Ok(drawing::direct(spans, parent, namespace, local)
         .first()
-        .map(|child| text_of(xml, &spans[*child]))
-        .filter(|text| !text.is_empty())
+        .map(|child| text_of(xml, spans, *child, &mut budget))
+        .transpose()?
+        .filter(|text| !text.is_empty()))
 }
 
 fn drawing(
@@ -1018,15 +991,16 @@ fn drawing(
         "ellipse" => Some("ellipse".to_owned()),
         _ => None,
     };
-    let text = (kind == DrawingKind::Shape)
-        .then(|| {
-            let paragraphs: Vec<String> = drawing::direct(spans, index, TEXT, "p")
-                .into_iter()
-                .map(|paragraph| text_of(xml, &spans[paragraph]))
-                .collect();
-            (!paragraphs.is_empty()).then(|| paragraphs.join("\n"))
-        })
-        .flatten();
+    let text = if kind == DrawingKind::Shape {
+        let mut budget = crate::worksheet::validation::MAX_TEXT_BYTES;
+        let paragraphs = drawing::direct(spans, index, TEXT, "p")
+            .into_iter()
+            .map(|p| text_of(xml, spans, p, &mut budget))
+            .collect::<Result<Vec<_>>>()?;
+        (!paragraphs.is_empty()).then(|| paragraphs.join("\n"))
+    } else {
+        None
+    };
     let style =
         attribute(xml, span, b"draw:style-name")?.and_then(|name| graphics.get(&name).cloned());
     let (fill, line) = match (&style, kind) {
@@ -1049,8 +1023,8 @@ fn drawing(
     Ok(Drawing {
         kind,
         name: attribute(xml, span, b"draw:name")?,
-        title: child_text(xml, spans, index, SVG, "title"),
-        description: child_text(xml, spans, index, SVG, "desc"),
+        title: child_text(xml, spans, index, SVG, "title")?,
+        description: child_text(xml, spans, index, SVG, "desc")?,
         cell,
         end_cell,
         frame: [
@@ -1184,7 +1158,7 @@ fn validation(
             let help_span = &spans[help];
             Ok((
                 attribute(xml, help_span, b"table:title")?,
-                child_text(xml, spans, help, TEXT, "p"),
+                child_text(xml, spans, help, TEXT, "p")?,
                 attribute(xml, help_span, b"table:display")?.as_deref() != Some("false"),
             ))
         })
@@ -1196,7 +1170,7 @@ fn validation(
                 attribute(xml, error_span, b"table:message-type")?
                     .unwrap_or_else(|| "stop".to_owned()),
                 attribute(xml, error_span, b"table:title")?,
-                child_text(xml, spans, error, TEXT, "p"),
+                child_text(xml, spans, error, TEXT, "p")?,
                 attribute(xml, error_span, b"table:display")?.as_deref() != Some("false"),
             ))
         })
@@ -1354,7 +1328,7 @@ fn render_tag(name: &str, attributes: &[(String, String)], empty: bool) -> Strin
 }
 
 /// A start tag with `name` set to `value` (or removed), rendered compactly.
-fn set_attr(tag: &str, name: &str, value: Option<&str>) -> Result<String> {
+pub(crate) fn set_attr(tag: &str, name: &str, value: Option<&str>) -> Result<String> {
     let (qname, mut attributes, empty) = tag_parts(tag)?;
     let position = attributes.iter().position(|(key, _)| key == name);
     match (position, value) {
@@ -2140,7 +2114,7 @@ fn validation_markup(name: &str, sheet: &str, spec: &ValidationSpec) -> String {
     );
     let paragraph = |text: &Option<String>| {
         text.as_ref().map_or_else(String::new, |text| {
-            format!("<text:p>{}</text:p>", escape_xml(text))
+            format!("<text:p>{}</text:p>", litchi_odf_common::text::inline(text))
         })
     };
     let (title, text, display) = &spec.help;
@@ -3015,7 +2989,10 @@ pub(crate) fn add_drawing(
                 if line.is_empty() {
                     text.push_str("<text:p/>");
                 } else {
-                    text.push_str(&format!("<text:p>{}</text:p>", escape_text(line)));
+                    text.push_str(&format!(
+                        "<text:p>{}</text:p>",
+                        litchi_odf_common::text::inline(line)
+                    ));
                 }
             }
         }
@@ -3074,27 +3051,6 @@ pub(crate) fn add_drawing(
         },
     }
     Ok((splice_sheet(source, edits, max_output)?, position))
-}
-
-/// Text escaped for character data, spaces kept as `text:s` where a run
-/// would be collapsed.
-fn escape_text(text: &str) -> String {
-    let mut out = String::new();
-    let mut previous_space = true;
-    for char in text.chars() {
-        match char {
-            ' ' if previous_space => out.push_str("<text:s/>"),
-            ' ' => out.push(' '),
-            '\t' => out.push_str("<text:tab/>"),
-            other => out.push_str(&escape_xml(&other.to_string())),
-        }
-        previous_space = char == ' ';
-    }
-    if out.ends_with(' ') {
-        out.pop();
-        out.push_str("<text:s/>");
-    }
-    out
 }
 
 /// Change a drawing's frame, end cell, name or alternative text.

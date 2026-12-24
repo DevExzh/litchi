@@ -126,21 +126,21 @@ impl RichText {
             output.push_str("<text:p>");
             for run in paragraph {
                 match run {
-                    RichRun::Text(text) => output.push_str(&escape_xml(text)),
+                    RichRun::Text(text) => output.push_str(&litchi_odf_common::text::inline(text)),
                     RichRun::Span { text, style_name } => {
                         validate_token(style_name, "rich-text style name")?;
-                        output.push_str("<text:span text:style-name=\"");
-                        output.push_str(&escape_xml(style_name));
-                        output.push_str("\">");
-                        output.push_str(&escape_xml(text));
-                        output.push_str("</text:span>");
+                        let tag = format!(
+                            r#"<text:span text:style-name="{}">"#,
+                            escape_xml(style_name)
+                        );
+                        output.push_str(&sheet_features::runs::styled_text(&tag, text)?);
                     },
                     RichRun::Link { text, href } => {
                         validate_href(href)?;
                         output.push_str("<text:a xlink:href=\"");
                         output.push_str(&escape_xml(href));
                         output.push_str("\" xlink:type=\"simple\">");
-                        output.push_str(&escape_xml(text));
+                        output.push_str(&crate::worksheet::codec::link_text(text));
                         output.push_str("</text:a>");
                     },
                     RichRun::Space(count) => {

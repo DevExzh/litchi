@@ -48,7 +48,11 @@ fn write_owned(document: &Workbook, options: TextOutputOptions<'_>) -> (Vec<u8>,
 
 #[test]
 fn owned_sink_matches_text_for_rows_repetition_tabs_and_empty_boundaries() {
-    let first_cells = format!("{}{}", cell("  left &amp; right  "), cell("尾"));
+    let first_cells = format!(
+        "{}{}",
+        cell(r#"<text:s text:c="2"/>left &amp; right<text:s text:c="2"/>"#),
+        cell("尾")
+    );
     let first_row = row(&first_cells);
     let repeated_cell = r#"<table:table-cell office:value-type="string" table:number-columns-repeated="2"><text:p>same</text:p></table:table-cell>"#;
     let body = format!(
@@ -109,7 +113,7 @@ fn leading_middle_and_trailing_empty_sheets_keep_boundaries_and_can_be_omitted()
 }
 
 #[test]
-fn controls_and_utf8_cell_text_match_the_existing_projection() {
+fn controls_and_utf8_cell_text_reach_the_sequential_sink() {
     let document = spreadsheet(&format!(
         r#"<table:table table:name="Sheet">{}</table:table>"#,
         row(&cell(
@@ -120,7 +124,7 @@ fn controls_and_utf8_cell_text_match_the_existing_projection() {
     let (output, bytes, objects) = write_owned(&document, TextOutputOptions::default());
 
     assert_eq!(output, expected.as_bytes());
-    assert_eq!(expected, "lead尾");
+    assert_eq!(expected, "lead  \t\n尾");
     assert_eq!(bytes, expected.len() as u64);
     assert_eq!(objects, 1);
 }
@@ -656,4 +660,88 @@ fn source_backed_sink_does_not_change_existing_text_projection() {
         .unwrap();
     assert_eq!(output, before.as_bytes());
     assert_eq!(source_document.text().unwrap(), before);
+}
+
+#[test]
+fn raw_whitespace_stays_and_controls_are_bounded() {
+    for (source, expected) in [
+        // Calc writes single spaces at the ends of lines and spans raw.
+        ("<text:s/>x ", " x "),
+        ("a </text:p><text:p> b", "a \n b"),
+        ("<text:span>a </text:span><text:span> b</text:span>", "a  b"),
+        ("<text:span> a</text:span><text:span>b </text:span>", " ab "),
+        ("   a\t\t b  ", "   a\t\t b  "),
+        ("a\r\nb\rc&#13;d", "a\nb\nc\rd"),
+        ("a <![CDATA[ c ]]> ", "a  c  "),
+        ("a <text:s text:c=\"2\"/>b", "a   b"),
+        ("a<text:span><text:s/>b<text:tab/></text:span>", "a b\t"),
+        (
+            "<text:s/>a<text:tab></text:tab>b<text:line-break/>c<text:s/>",
+            " a\tb\nc ",
+        ),
+        ("a</text:p><text:p/><text:p>b", "a\n\nb"),
+        ("\u{a0}x\u{a0}", "\u{a0}x\u{a0}"),
+        (
+            "<t:s xmlns:t=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" t:c=\"&#51;\"/>",
+            "   ",
+        ),
+        // A damaged count stands for a single space.
+        (
+            "a<text:s text:c=\"-1\"/>b<text:s text:c=\"x\"/>c<text:s text:c=\"\"/>d",
+            "a b c d",
+        ),
+        (
+            "<text:a xmlns:xlink=\"http://www.w3.org/1999/xlink\" xlink:href=\"https://example.com/\">a<text:span> b</text:span></text:a>",
+            "a b",
+        ),
+    ] {
+        let doc = spreadsheet(&format!(
+            r#"<table:table table:name="S">{}</table:table>"#,
+            row(&cell(source))
+        ));
+        assert_eq!(doc.text().unwrap(), expected, "{source:?}");
+    }
+    for count in ["99999999999", "18446744073709551616"] {
+        let body = row(&cell(&format!(r#"<text:s text:c="{count}"/>"#)));
+        let xml = content(&format!(
+            r#"<table:table table:name="S">{body}</table:table>"#
+        ));
+        assert!(litchi_ods::worksheet::display_sheets(&xml, Default::default()).is_err());
+    }
+}
+
+#[test]
+fn len_counts_the_displayed_whitespace() {
+    use litchi_core::{
+        Budget, CancellationSource, ExecutionContext, ExecutionLimits, Limits, Profile,
+    };
+    use litchi_ods::codec::formula::{
+        evaluation::value::{self, Context, Mode, Position, SheetExtent, Value},
+        expression::Expression,
+    };
+    use litchi_ods::worksheet::formula::Resolver;
+    let doc = spreadsheet(&format!(
+        r#"<table:table table:name="S">{}</table:table>"#,
+        row(&cell(
+            "a <text:s text:c=\"2\"/>b<text:tab/><text:line-break/>尾"
+        ))
+    ));
+    let (_cancel, token) = CancellationSource::pair();
+    let budget = Budget::root("cell text", Limits::for_profile(Profile::Server));
+    let execution = ExecutionContext::new(
+        budget,
+        token,
+        ExecutionLimits::new(
+            std::num::NonZeroUsize::MIN,
+            std::num::NonZeroUsize::MIN,
+            std::num::NonZeroU64::new(1024).unwrap(),
+            0,
+        )
+        .unwrap(),
+    );
+    let resolver = Resolver::new(doc.sheets(), SheetExtent::new(10, 10), &execution).unwrap();
+    let expression = Expression::parse("=LEN([.A1])", &Default::default()).unwrap();
+    let context = Context::new(&execution, Position::new("S", 0, 1)).with_mode(Mode::Scalar);
+    let result = value::evaluate(&expression, &resolver, &context, &Default::default()).unwrap();
+    assert!(matches!(result.value(), Value::Number(8.0)));
 }

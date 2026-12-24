@@ -1,25 +1,28 @@
-//! Read and change direct properties of a block content control.
+//! Read and change direct properties of a Word content control.
 
+use super::spec::Kind as NodeKind;
 use super::spec::index_of;
 use super::{
     Docx, DocxEditor, Node,
-    element::{element_path, refusal},
+    element::{control_path, refusal},
     write::Commit,
 };
+use crate::{Code, Error, NewNode, Placement};
 use crate::{Result, props::Props, registry::Operation, value::Scalar};
 use crate::{
     node::spec::PropSpec,
     registry::Constraint,
     value::{Tokens, ValueType},
 };
+use litchi_core::{Position, selector::Path};
+use litchi_docx::content_control::{Kind, Lock};
 use litchi_ooxml_common::mce::InScopeNamespaces;
-use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
-use quick_xml::{
-    events::Event,
-    name::{Namespace, PrefixDeclaration, ResolveResult},
-    reader::NsReader,
-};
-use std::ops::Range;
+
+mod display;
+mod ids;
+pub(super) use display::text;
+mod markup;
+pub(super) use ids::Ids;
 
 static SDT_LOCK: Tokens = Tokens::new(
     "content control lock",
@@ -28,62 +31,83 @@ static SDT_LOCK: Tokens = Tokens::new(
 );
 
 // `SdtBlockToNode`: the content control's identity.
-crate::registry::registry! {
-    pub(crate) SDT_PROPS, SDT_REGISTRY: () {
-    read("type", ValueType::Text),
-    writable("lock", ValueType::Token(&SDT_LOCK)),
-    writable("alias", ValueType::Text),
-    writable("tag", ValueType::Text),
-    read("sdtId", ValueType::Int),
-    read("checked", ValueType::Bool),
-    read("format", ValueType::Text),
-    read("items", ValueType::Text),
-    read("placeholder", ValueType::Bool),
-    read("placeholderText", ValueType::Text),
-    read("date.fullDate", ValueType::Text),
-    read("date.calendar", ValueType::Text),
-    read("date.lid", ValueType::Text),
-    read("date.storeMappedDataAs", ValueType::Text),
-    read("comboBox.lastValue", ValueType::Text),
-    read("dropDown.lastValue", ValueType::Text),
-    read("editable", ValueType::Bool),
-    }
-}
+static SDT_REGISTRY: crate::registry::Table<(), 18, 0> = crate::registry::Table::new(
+    [
+        property("type", ValueType::Text, crate::registry::Access::Add(())),
+        writable("lock", ValueType::Token(&SDT_LOCK)),
+        writable("alias", ValueType::Text),
+        writable("tag", ValueType::Text),
+        read("sdtId", ValueType::Int),
+        writable("checked", ValueType::Bool),
+        writable("format", ValueType::Text),
+        writable("items", ValueType::Text),
+        writable("placeholder", ValueType::Bool),
+        writable("placeholderText", ValueType::Text),
+        writable("date.fullDate", ValueType::Text),
+        writable("date.calendar", ValueType::Text),
+        writable("date.lid", ValueType::Text),
+        writable("date.storeMappedDataAs", ValueType::Text),
+        writable("comboBox.lastValue", ValueType::Text),
+        writable("dropDown.lastValue", ValueType::Text),
+        read("editable", ValueType::Bool),
+        {
+            let mut text = writable("text", ValueType::Text);
+            // The visible text is already returned by the node.
+            text.spec.access.get = false;
+            text
+        },
+    ],
+    [],
+);
+pub(crate) const SDT_PROPS: &[PropSpec] = &SDT_REGISTRY.readable();
 
 const fn read(name: &'static str, ty: ValueType) -> crate::registry::Entry<()> {
     crate::registry::Entry::read(PropSpec::new(name, ty))
 }
 
 const fn writable(name: &'static str, ty: ValueType) -> crate::registry::Entry<()> {
+    property(name, ty, crate::registry::Access::SetAndAdd(()))
+}
+
+const fn property(
+    name: &'static str,
+    ty: ValueType,
+    access: crate::registry::Access<()>,
+) -> crate::registry::Entry<()> {
     crate::registry::Entry {
         spec: PropSpec::new(name, ty),
-        access: crate::registry::Access::Set(()),
+        access,
         constraint: Constraint::None,
         clear: false,
     }
 }
 
+const EDITABLE: usize = index_of(SDT_PROPS, "editable");
+const PLACEHOLDER: usize = index_of(SDT_PROPS, "placeholder");
+const PLACEHOLDER_TEXT: usize = index_of(SDT_PROPS, "placeholderText");
+const CHECKED: usize = index_of(SDT_PROPS, "checked");
+const FORMAT: usize = index_of(SDT_PROPS, "format");
+const DATE: usize = index_of(SDT_PROPS, "date.fullDate");
+const CALENDAR: usize = index_of(SDT_PROPS, "date.calendar");
+const LANGUAGE: usize = index_of(SDT_PROPS, "date.lid");
+const MAPPING: usize = index_of(SDT_PROPS, "date.storeMappedDataAs");
+const COMBO_VALUE: usize = index_of(SDT_PROPS, "comboBox.lastValue");
+const DROPDOWN_VALUE: usize = index_of(SDT_PROPS, "dropDown.lastValue");
+const ITEMS: usize = index_of(SDT_PROPS, "items");
+const TAG: usize = index_of(SDT_PROPS, "tag");
+const ALIAS: usize = index_of(SDT_PROPS, "alias");
+const TYPE: usize = index_of(SDT_PROPS, "type");
+const TEXT: usize = index_of(SDT_PROPS, "text");
+const LOCK: usize = index_of(SDT_PROPS, "lock");
+
 pub(super) fn value(
     details: &litchi_docx::document::ControlDetails,
-    kind: litchi_docx::content_control::Kind,
-    lock: litchi_docx::content_control::Lock,
+    kind: Kind,
+    lock: Lock,
     index: usize,
 ) -> Option<crate::node::Value<'static>> {
     use crate::node::Value;
-    use litchi_docx::content_control::Kind;
     let text = |s: &Option<String>| s.clone().map(|s| Value::Text(s.into()));
-    const EDITABLE: usize = index_of(SDT_PROPS, "editable");
-    const PLACEHOLDER: usize = index_of(SDT_PROPS, "placeholder");
-    const PLACEHOLDER_TEXT: usize = index_of(SDT_PROPS, "placeholderText");
-    const CHECKED: usize = index_of(SDT_PROPS, "checked");
-    const FORMAT: usize = index_of(SDT_PROPS, "format");
-    const DATE: usize = index_of(SDT_PROPS, "date.fullDate");
-    const CALENDAR: usize = index_of(SDT_PROPS, "date.calendar");
-    const LANGUAGE: usize = index_of(SDT_PROPS, "date.lid");
-    const MAPPING: usize = index_of(SDT_PROPS, "date.storeMappedDataAs");
-    const COMBO_VALUE: usize = index_of(SDT_PROPS, "comboBox.lastValue");
-    const DROPDOWN_VALUE: usize = index_of(SDT_PROPS, "dropDown.lastValue");
-    const ITEMS: usize = index_of(SDT_PROPS, "items");
     match index {
         EDITABLE => Some(Value::Bool(!lock.locks_content())),
         PLACEHOLDER => Some(Value::Bool(details.showing_placeholder)),
@@ -114,6 +138,202 @@ pub(super) fn value(
     }
 }
 
+fn unsupported(reason: &'static str) -> Error {
+    Error::new(Code::UnsupportedProperty, reason)
+}
+
+struct Change {
+    index: usize,
+    wire: String,
+    token: String,
+}
+
+fn changes(props: &Props<'_>, op: Operation) -> Result<Vec<Change>> {
+    let mut changes = Vec::new();
+    for (k, v) in props.iter() {
+        let named = |e| super::structure::property_error(e, k);
+        let (index, entry) = SDT_REGISTRY.resolve(k.as_str()).map_err(named)?;
+        if changes.iter().any(|c: &Change| c.index == index) {
+            return Err(named(Error::new(
+                Code::InvalidValue,
+                "repeated content control property",
+            )));
+        }
+        let token = entry
+            .prepare(op, v, |(), val| match val {
+                Some(Scalar::Bool(b)) => Ok(b.to_string()),
+                Some(Scalar::Text(s) | Scalar::Token(s))
+                    if !s.chars().any(|ch| {
+                        (ch < ' ' && !(index == TEXT && matches!(ch, '\n' | '\r' | '\t' | '\u{b}')))
+                            || matches!(ch, '\u{fffe}' | '\u{ffff}')
+                    }) =>
+                {
+                    Ok(s.to_owned())
+                },
+                _ => Err(Error::new(
+                    Code::InvalidValue,
+                    "invalid content control value",
+                )),
+            })
+            .map_err(named)?;
+        let token = if index == DATE && token.len() == 10 {
+            format!("{token}T00:00:00Z")
+        } else if index == TEXT && token.contains(['\r', '\u{b}']) {
+            token.replace("\r\n", "\n").replace(['\r', '\u{b}'], "\n")
+        } else {
+            token
+        };
+        changes.push(Change {
+            index,
+            wire: k.as_str().to_owned(),
+            token,
+        });
+    }
+    Ok(changes)
+}
+
+fn control_kind(changes: &[Change]) -> Result<Kind> {
+    let Some(change) = changes.iter().find(|c| c.index == TYPE) else {
+        return Ok(Kind::RichText);
+    };
+    let kind = match change.token.to_ascii_lowercase().as_str() {
+        "text" => Kind::Text,
+        "richtext" => Kind::RichText,
+        "checkbox" => Kind::Checkbox,
+        "picture" => Kind::Picture,
+        "date" => Kind::Date,
+        "dropdown" => Kind::Dropdown,
+        "combobox" => Kind::ComboBox,
+        "group" => Kind::Group,
+        _ => {
+            return Err(
+                Error::new(Code::InvalidValue, "unknown content control type")
+                    .with_property_wire(&*change.wire),
+            );
+        },
+    };
+    Ok(kind)
+}
+
+impl Change {
+    fn editable(
+        &self,
+        control: &litchi_docx::document::BlockContentControl,
+        bound: bool,
+    ) -> Result<()> {
+        if self.index != LOCK {
+            if control.lock()?.locks_content()
+                || (matches!(self.index, TAG | ALIAS) && control.lock()?.locks_control())
+            {
+                return Err(
+                    unsupported("the content control is locked").with_property_wire(&*self.wire)
+                );
+            }
+            if bound || control.details()?.bound {
+                return Err(unsupported("the content control is data-bound")
+                    .with_property_wire(&*self.wire));
+            }
+        }
+        Ok(())
+    }
+
+    fn check(&self, kind: Kind) -> Result<()> {
+        let valid = match self.index {
+            CHECKED => kind == Kind::Checkbox,
+            FORMAT | DATE | CALENDAR | LANGUAGE | MAPPING => kind == Kind::Date,
+            COMBO_VALUE => kind == Kind::ComboBox,
+            DROPDOWN_VALUE => kind == Kind::Dropdown,
+            ITEMS => matches!(kind, Kind::ComboBox | Kind::Dropdown),
+            _ => true,
+        };
+        let v = self.token.as_str();
+        if match self.index {
+            DATE => litchi_ooxml_common::properties::time::DateTime::new(v).is_err(),
+            MAPPING => !matches!(v, "dateTime" | "date" | "text"),
+            CALENDAR => !matches!(
+                v,
+                "gregorian"
+                    | "hijri"
+                    | "hebrew"
+                    | "taiwan"
+                    | "japan"
+                    | "thai"
+                    | "korea"
+                    | "saka"
+                    | "gregorianXlitEnglish"
+                    | "gregorianXlitFrench"
+                    | "gregorianUs"
+                    | "gregorianMeFrench"
+                    | "gregorianArabic"
+                    | "none"
+            ),
+            _ => false,
+        } {
+            return Err(Error::new(
+                Code::InvalidValue,
+                "invalid content control property value",
+            ));
+        }
+        if !valid {
+            return Err(unsupported(
+                "this property does not apply to this content control type",
+            ));
+        }
+        Ok(())
+    }
+
+    fn equal(&self, control: &litchi_docx::document::BlockContentControl) -> Result<bool> {
+        let v = self.token.as_str();
+        Ok(match self.index {
+            TAG => control.tag()? == Some(v),
+            ALIAS => control.alias()? == Some(v),
+            LOCK => control.lock()?.as_str() == v,
+            TEXT => text(control)? == v,
+            DATE => control.details()?.date.as_deref().is_some_and(|old| {
+                old == v || (old.len() == 10 && v.strip_suffix("T00:00:00Z") == Some(old))
+            }),
+            _ => value(
+                control.details()?,
+                control.kind()?,
+                control.lock()?,
+                self.index,
+            )
+            .is_some_and(|old| old.to_string() == v),
+        })
+    }
+}
+
+pub(super) struct Ancestors {
+    pub(super) adding: bool,
+    pub(super) bound: bool,
+}
+
+impl Ancestors {
+    pub(super) fn visit(
+        &mut self,
+        parent: &litchi_docx::document::BlockContentControl,
+    ) -> Result<()> {
+        self.bound |= parent.details()?.bound;
+        if self.adding
+            && (self.bound
+                || matches!(
+                    parent.kind()?,
+                    Kind::Text
+                        | Kind::Picture
+                        | Kind::Date
+                        | Kind::Checkbox
+                        | Kind::Dropdown
+                        | Kind::ComboBox
+                ))
+        {
+            return Err(refusal(
+                "the enclosing control cannot contain another content control",
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl Docx {
     pub(super) fn set_controls(
         &self,
@@ -122,77 +342,94 @@ impl Docx {
         props: &Props<'_>,
         budget: usize,
     ) -> Result<Commit> {
-        let mut changes = Vec::new();
-        for (k, v) in props.iter() {
-            let property_error = |error| super::structure::property_error(error, k);
-            let (_, entry) = SDT_REGISTRY.resolve(k.as_str()).map_err(property_error)?;
-            let key = entry.spec.name;
-            if changes.iter().any(|(name, _)| *name == key) {
-                return Err(crate::Error::new(
-                    crate::Code::InvalidValue,
-                    "repeated content control property",
-                )
-                .with_property_wire(key));
-            }
-            entry
-                .prepare(Operation::Set, v, |(), val| {
-                    let Some(Scalar::Text(s) | Scalar::Token(s)) = val else {
-                        return Err(refusal("expected a content control value"));
-                    };
-                    if s.chars()
-                        .any(|ch| ch < ' ' || matches!(ch, '\u{fffe}' | '\u{ffff}'))
-                    {
-                        return Err(crate::Error::new(
-                            crate::Code::InvalidValue,
-                            "invalid control property character",
-                        )
-                        .with_property_wire(key));
-                    }
-                    changes.push((key, s.to_owned()));
-                    Ok(())
-                })
-                .map_err(property_error)?;
-        }
+        let changes = changes(props, Operation::Set)?;
         self.change_main(editor, budget, nodes.len(), |xml, _, snapshot, _| {
             let mut edits = Vec::new();
             for node in nodes {
-                let super::node::Value::Sdt(block) = &node.value else {
-                    return Err(refusal("expected a content control"));
-                };
-                let control = block
+                let control = node
+                    .own_block()
+                    .ok_or_else(|| refusal("expected a content control"))?
                     .indexed()?
                     .content_control()
                     .ok_or_else(|| refusal("missing content control"))?;
-                let span = snapshot.element_range(&element_path(node)?)?;
+                // The visible value can be read even when a table wrapper
+                // prevents proving a raw position for an actual edit.
+                let mut equal = [false; SDT_PROPS.len()];
+                for change in &changes {
+                    equal[change.index] = change.equal(&control)?;
+                }
+                if !equal[CHECKED] && changes.iter().all(|c| equal[c.index]) {
+                    continue;
+                }
+                let (path, bound) = control_path(node, false)?;
+                let span = snapshot.element_range(&path)?;
                 let scope = InScopeNamespaces::at_offset(xml, span.start, &Default::default())
                     .map_err(litchi_docx::Error::from)?;
-                let mut fragment = std::borrow::Cow::Borrowed(&xml[span.clone()]);
-                for (key, value) in &changes {
-                    if *key != "lock" {
-                        let old = if *key == "tag" {
-                            control.tag()?
+                let before = &xml[span.clone()];
+                let kind = control.kind()?;
+                let inline = is_inline(node);
+                let mut fragment = std::borrow::Cow::Borrowed(before);
+                let explicit = changes.iter().find(|c| c.index == PLACEHOLDER);
+                let mut filled = None;
+                // Decide the display and the prompt against this target's
+                // original state before changing any property.
+                let checked = changes
+                    .iter()
+                    .find(|c| c.index == CHECKED && kind == Kind::Checkbox);
+                let mut changed_box = false;
+                if let Some(state) = checked {
+                    let requested = changes.iter().find(|c| c.index == TEXT);
+                    changed_box = !equal[CHECKED];
+                    let repaint = display::repaint(
+                        before,
+                        &scope,
+                        state.token == "true",
+                        equal[CHECKED],
+                        requested.filter(|_| changed_box),
+                    )
+                    .map_err(|e| {
+                        if e.property_wire().is_some() {
+                            e
                         } else {
-                            control.alias()?
-                        };
-                        if old == Some(value.as_str()) {
-                            continue;
+                            e.with_property_wire(&*state.wire)
                         }
-                        if control.lock()? != litchi_docx::content_control::Lock::Unlocked {
-                            return Err(
-                                refusal("the content control is locked").with_property_wire(*key)
-                            );
-                        }
-                        if control.details()?.bound {
-                            return Err(refusal("the content control is data-bound")
-                                .with_property_wire(*key));
-                        }
+                    })?;
+                    if let Some(bytes) = repaint {
+                        state.editable(&control, bound)?;
+                        fragment = std::borrow::Cow::Owned(bytes);
+                        filled = Some(state);
                     }
-                    let token = quick_xml::escape::escape(value);
-                    if let Some((range, replacement)) =
-                        property_edit(&fragment, &scope, key, &token)?
-                    {
-                        fragment.to_mut().splice(range, replacement);
+                }
+                for change in &changes {
+                    let named = |e: Error| e.with_property_wire(&*change.wire);
+                    if equal[change.index] || (change.index == TEXT && changed_box) {
+                        continue;
                     }
+                    change.check(kind).map_err(named)?;
+                    change.editable(&control, bound)?;
+                    if change.index == TEXT && matches!(kind, Kind::Picture | Kind::Checkbox) {
+                        return Err(named(unsupported(
+                            "the control determines its own displayed content",
+                        )));
+                    }
+                    if change.index == TEXT && control.details()?.showing_placeholder {
+                        display::join_prompt(fragment.to_mut(), &scope).map_err(named)?;
+                    }
+                    markup::apply(fragment.to_mut(), &scope, kind, change, inline)
+                        .map_err(named)?;
+                    // A date or a list choice alone leaves the prompt on show.
+                    if matches!(change.index, TEXT | PLACEHOLDER) {
+                        filled = Some(change);
+                    }
+                }
+                if let Some(change) = filled
+                    && control.details()?.showing_placeholder
+                    && explicit.is_none_or(|c| c.token == "false")
+                {
+                    // Without a readable styles part only the usual id is known.
+                    let styles = super::parts::styles(self).ok().flatten();
+                    display::clear_prompt(fragment.to_mut(), &scope, styles)
+                        .map_err(|e| e.with_property_wire(&*change.wire))?;
                 }
                 if let std::borrow::Cow::Owned(bytes) = fragment {
                     edits.push((span, bytes));
@@ -205,168 +442,136 @@ impl Docx {
             }
         })
     }
+
+    pub(super) fn add_control<'f>(
+        &'f self,
+        editor: DocxEditor,
+        parent: &Node<'f>,
+        node: &NewNode<'_>,
+        budget: usize,
+    ) -> Result<(Commit, Path<'static>)> {
+        if !matches!(node.placement(), None | Some(Placement::End)) {
+            return Err(refusal("content controls can only be appended"));
+        }
+        let body;
+        let parent = if parent.element_kind() == NodeKind::Document {
+            body = super::nav::body_node(self)?;
+            &body
+        } else {
+            parent
+        };
+        let inline = parent.element_kind() == NodeKind::Paragraph;
+        let position = if inline {
+            inline_controls(parent)?.map_or(0, |b| b.count(litchi_docx::BlockKind::ContentControl))
+        } else if matches!(parent.element_kind(), NodeKind::Body | NodeKind::Cell) {
+            super::nav::container_of(parent)?
+                .ok_or_else(|| refusal("missing block container"))?
+                .count(litchi_docx::BlockKind::ContentControl)
+        } else {
+            return Err(refusal("a content control needs a body, paragraph or cell"));
+        };
+        let changes = changes(node.props(), Operation::Add)?;
+        let kind = control_kind(&changes)?;
+        let mut id = 0;
+        let commit = self.change_main(editor, budget, 1, |xml, _, source, _| {
+            id = Ids::next(self, xml)?;
+            let mut fragment = markup::empty_control(source.word_namespace(), id, kind);
+            let scope = InScopeNamespaces::default();
+            let mut display = "";
+            for change in &changes {
+                let named = |e: Error| e.with_property_wire(&*change.wire);
+                change.check(kind).map_err(named)?;
+                match change.index {
+                    TYPE => {},
+                    TEXT if kind == Kind::Picture => {},
+                    TEXT => display = &change.token,
+                    _ => {
+                        markup::apply(&mut fragment, &scope, kind, change, inline).map_err(named)?
+                    },
+                }
+            }
+            if kind == Kind::Checkbox {
+                let checked = changes
+                    .iter()
+                    .any(|c| c.index == CHECKED && c.token == "true");
+                display = if checked { "☒" } else { "☐" };
+            }
+            if matches!(kind, Kind::Checkbox | Kind::Picture)
+                && let Some(c) = changes
+                    .iter()
+                    .find(|c| c.index == TEXT && c.token != display)
+            {
+                return Err(
+                    unsupported("the control determines its own displayed content")
+                        .with_property_wire(&*c.wire),
+                );
+            }
+            markup::text(&mut fragment, &scope, inline, display, kind)?;
+            let edit = if parent.element_kind() == NodeKind::Body {
+                let end = source.body_content_end();
+                (end..end, fragment)
+            } else {
+                let span = source.element_range(&control_path(parent, true)?.0)?;
+                markup::append(xml, span, fragment)?
+            };
+            super::main_part::splice(xml, vec![edit], budget)
+        })?;
+        Ids::published(commit.file(), id);
+        Ok((
+            commit,
+            super::element::path_with(parent, Some((NodeKind::Sdt, Position::new(position)))),
+        ))
+    }
 }
 
-fn property_edit(
-    fragment: &[u8],
-    scope: &InScopeNamespaces,
-    key: &str,
-    token: &str,
-) -> Result<Option<(Range<usize>, Vec<u8>)>> {
-    let mut reader = NsReader::from_reader(fragment);
-    for (prefix, uri) in scope.iter() {
-        let prefix = if prefix.is_empty() {
-            PrefixDeclaration::Default
-        } else {
-            PrefixDeclaration::Named(prefix)
-        };
-        reader
-            .resolver_mut()
-            .add(prefix, Namespace(uri))
-            .map_err(|_| refusal("invalid content control namespace"))?;
-    }
-    let mut depth = 0;
-    let mut container = None;
-    let mut properties = false;
-    let mut insertion = None;
-    let mut has_properties = false;
-    let mut existing = None;
-    let mut seen_property = false;
-    let mut word_uri = None;
-    loop {
-        let begin = reader.buffer_position() as usize;
-        let event = reader
-            .read_event()
-            .map_err(|e| litchi_docx::Error::Xml(e.to_string()))?;
-        let end = reader.buffer_position() as usize;
-        let empty = matches!(event, Event::Empty(_));
-        match event {
-            Event::Start(e) | Event::Empty(e) => {
-                let (ns, local) = reader.resolver().resolve_element(e.name());
-                let word = match ns {
-                    ResolveResult::Bound(n)
-                        if n.as_ref()
-                            == b"http://schemas.openxmlformats.org/wordprocessingml/2006/main" =>
-                    {
-                        Some("http://schemas.openxmlformats.org/wordprocessingml/2006/main")
-                    },
-                    ResolveResult::Bound(n)
-                        if n.as_ref() == b"http://purl.oclc.org/ooxml/wordprocessingml/main" =>
-                    {
-                        Some("http://purl.oclc.org/ooxml/wordprocessingml/main")
-                    },
-                    _ => None,
-                };
-                if depth == 0 {
-                    word_uri = word.filter(|_| local.as_ref() == b"sdt");
-                    container = Some((end, empty, e.name().as_ref().to_vec()));
-                } else if depth == 1 && word.is_some() && local.as_ref() == b"sdtPr" {
-                    if has_properties {
-                        return Err(refusal("the control has duplicate property containers"));
-                    }
-                    has_properties = true;
-                    properties = !empty;
-                    container = Some((end, empty, e.name().as_ref().to_vec()));
-                } else if depth == 2
-                    && properties
-                    && word.is_some()
-                    && local.as_ref() == key.as_bytes()
-                {
-                    if seen_property {
-                        return Err(refusal("the control repeats a property"));
-                    }
-                    seen_property = true;
-                    for attr in e.checked_attributes() {
-                        let attr = attr.map_err(|_| refusal("invalid control attribute"))?;
-                        let (ns, local) = reader.resolver().resolve_attribute(attr.key);
-                        if key == "lock"
-                            && local.as_ref() == b"formattingAllowed"
-                            && !matches!(token, "contentLocked" | "sdtContentLocked")
-                        {
-                            return Err(refusal(
-                                "the formatting permission requires a content lock",
-                            ));
-                        }
-                        if !matches!(ns,ResolveResult::Bound(n) if Some(n.as_ref())==word.map(str::as_bytes))
-                            || local.as_ref() != b"val"
-                        {
-                            continue;
-                        }
-                        if existing.is_some() {
-                            return Err(refusal("the control property has duplicate values"));
-                        }
-                        let at = attr
-                            .value
-                            .as_ptr()
-                            .addr()
-                            .checked_sub(fragment.as_ptr().addr())
-                            .filter(|offset| {
-                                (*offset >= begin) && offset.saturating_add(attr.value.len()) <= end
-                            })
-                            .ok_or_else(|| {
-                                refusal("the control property value is outside its source tag")
-                            })?;
-                        existing = Some(at..at + attr.value.len());
-                    }
-                    if existing.is_none() {
-                        return Err(refusal("the control property value is missing"));
-                    }
-                }
-                if depth == 2
-                    && properties
-                    && insertion.is_none()
-                    && !(word.is_some()
-                        && match local.as_ref() {
-                            b"rPr" => true,
-                            b"alias" => key != "alias",
-                            b"tag" | b"id" => key == "lock",
-                            _ => false,
-                        })
-                {
-                    insertion = Some(begin);
-                }
-                if !empty {
-                    depth += 1;
-                }
-            },
-            Event::End(_) => {
-                if depth == 2 && properties {
-                    insertion.get_or_insert(begin);
-                    properties = false;
-                }
-                depth -= 1;
-            },
-            Event::Eof => break,
-            _ => {},
-        }
-    }
-    let uri =
-        word_uri.ok_or_else(|| refusal("the selected element is not a Word content control"))?;
-    if let Some(range) = existing {
-        return Ok((fragment[range.clone()] != *token.as_bytes())
-            .then(|| (range, token.as_bytes().to_vec())));
-    }
-    if key == "lock" && token == "unlocked" {
+fn is_inline(node: &Node<'_>) -> bool {
+    node.address
+        .steps()
+        .iter()
+        .rev()
+        .nth(1)
+        .is_some_and(|s| s.kind == NodeKind::Paragraph)
+}
+
+pub(super) fn inline_controls(parent: &Node<'_>) -> Result<Option<litchi_docx::Blocks>> {
+    let Some(parent_block) = parent.own_block() else {
+        return Ok(None);
+    };
+    let block = parent_block.indexed()?;
+    if !has_sdt(block.xml_bytes()) {
         return Ok(None);
     }
-    let (end, empty, name) = container.ok_or_else(|| refusal("empty content-control fragment"))?;
-    let lock = format!(r#"<w:{key} xmlns:w="{uri}" w:val="{token}"/>"#);
-    let mut child = if has_properties {
-        lock
-    } else {
-        format!(r#"<w:sdtPr xmlns:w="{uri}">{lock}</w:sdtPr>"#)
-    }
-    .into_bytes();
-    let at = end;
-    if empty {
-        let mut opened = vec![b'>'];
-        opened.append(&mut child);
-        opened.extend_from_slice(b"</");
-        opened.extend(name);
-        opened.push(b'>');
-        Ok(Some((at - 2..at, opened)))
-    } else {
-        let offset = insertion.unwrap_or(end);
-        Ok(Some((offset..offset, child)))
+    Ok(Some(block.inline_controls()?))
+}
+
+// Dump flattens even controls inside a hyperlink. A lexical start-tag
+// check also avoids indexing an entire paragraph to issue one warning.
+fn has_sdt(xml: &[u8]) -> bool {
+    memchr::memmem::find_iter(xml, b"sdt").any(|at| {
+        if !xml
+            .get(at + 3)
+            .is_some_and(|b| b.is_ascii_whitespace() || matches!(b, b'/' | b'>'))
+        {
+            return false;
+        }
+        let before = &xml[..at];
+        before.ends_with(b"<")
+            || before.strip_suffix(b":").is_some_and(|s| {
+                s.iter()
+                    .rev()
+                    .find(|c| {
+                        c.is_ascii_whitespace()
+                            || matches!(c, b'<' | b'>' | b'/' | b':' | b'"' | b'\'')
+                    })
+                    .is_some_and(|&b| b == b'<')
+            })
+    })
+}
+
+impl Node<'_> {
+    pub(crate) fn has_inline_controls(&self) -> bool {
+        self.own_block()
+            .and_then(|b| b.indexed().ok())
+            .is_some_and(|b| has_sdt(b.xml_bytes()))
     }
 }
