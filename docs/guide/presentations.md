@@ -255,12 +255,15 @@ Earlier image data can remain recoverable after replacement or removal.
 
 Set `background` on `/slide[1]` or `/slideMaster[1]` to an RGB color,
 `FF0000-0000FF-45`, `pattern:diagCross:336699:FFEECC`, or
-`image:photo.png`. Use `background.alpha` for opacity from 0 to 100 and
-`background.mode` for `stretch` or `tile`. Reading a picture returns
+`image:photo.png`. An eight-digit color is `RRGGBBAA`, as in PPTX, so
+`FF000080` is red at 50 percent opacity. For the other fills and for
+six-digit colors, use `background.alpha` with an opacity from 0 to 100.
+Set `background.mode` to `stretch` or `tile`. Reading a picture returns
 `image`. A slide following its master reports only the local solid
 color or `none`, when present. Picture placement and opacity edits use
-the visible fill. New tiles use a top-left origin. LibreOffice may
-center them when opening a PPT file. Use `none` to follow the master
+the visible fill. New tiles use a top-left origin, and changing only the
+opacity keeps the origin of the current tiles. LibreOffice may
+center tiles when opening a PPT file. Use `none` to follow the master
 again on a slide or disable the fill on a master. The page needs a
 background rectangle.
 Earlier content remains recoverable in the incremental save.
