@@ -4,7 +4,6 @@ use super::{guard, splice};
 use crate::part_edit::{Staged, exclusively_owned};
 use crate::{Address, ColumnIndex, EditOptions, Error, Package, Rect, Result, Worksheet, raw};
 use litchi_core::edit::RefusalKind;
-use litchi_opc::PackURI;
 use quick_xml::events::Event;
 use std::ops::Range;
 
@@ -205,12 +204,7 @@ impl Package {
             return Ok(skipped);
         }
         if let Some(part) = table {
-            let name = PackURI::new(part.part_name())?;
-            if !exclusively_owned(self.opc(), [&name])? {
-                return Err(refused("shared table ownership"));
-            }
-            let after = state::write(staged.blob(&name)?, area, keys, true, false)?;
-            staged.replace_blob(&name, after)?;
+            state::table(staged, &uri, part.relationship_id(), area, keys)?;
         } else {
             let filtered =
                 filter.is_some_and(|f| f.union(area) == f && f.start().row() < area.start().row());

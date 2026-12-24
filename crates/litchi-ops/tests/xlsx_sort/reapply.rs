@@ -120,6 +120,7 @@ fn uncached_secondary_key_is_refused_by_cell_before_writing() {
 #[test]
 fn clear_or_replace_an_unmodelled_sort() {
     for state in [
+        r#"<sortState caseSensitive="1"><sortCondition ref="A1:A3"/></sortState>"#,
         r#"<sortState ref="A1:A3" caseSensitive="1"><sortCondition ref="A1:A3"/></sortState>"#,
         r#"<sortState ref="A1:A3"><sortCondition customList="3,1,2" ref="A1:A3"/></sortState>"#,
         r#"<sortState ref="A1:A3"><sortCondition sortBy="cellColor" dxfId="1" ref="A1:A3"/></sortState>"#,
