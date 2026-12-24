@@ -241,7 +241,7 @@ pub fn set_text(
             name = kind.element_name(),
             style = String::from_utf8_lossy(STYLE_NAMESPACE),
             text_ns = String::from_utf8_lossy(TEXT_NAMESPACE),
-            value = litchi_core::xml::escape_xml(plain_text),
+            value = crate::text::inline(plain_text),
         )
     });
     replace_region(xml, master_page_name, kind, replacement.as_deref(), limits)

@@ -367,8 +367,8 @@ fn text_escaping_preserves_whitespace_unicode_and_single_decode_entities() {
     for expected in [
         "xml:space=\"preserve\"",
         "&#13;",
-        "&#10;",
-        "&#9;",
+        "<text:line-break/>",
+        "<text:tab/>",
         "&amp;",
         "&lt;",
         "&gt;",

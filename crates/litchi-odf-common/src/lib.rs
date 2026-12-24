@@ -30,6 +30,7 @@ pub mod rdf;
 pub mod repair;
 pub mod signature;
 pub mod style;
+pub mod text;
 pub mod validation;
 pub mod value;
 
