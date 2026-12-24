@@ -993,7 +993,7 @@ fn without_relationships(xml: &[u8], ids: &[String]) -> Result<Vec<u8>> {
 pub(super) fn insert(
     package: &Package,
     position: Position,
-    layout_name: &str,
+    layout_name: crate::master_layout::selection::Selector<'_>,
     max_patch_bytes: usize,
 ) -> Result<Package> {
     package.check()?;

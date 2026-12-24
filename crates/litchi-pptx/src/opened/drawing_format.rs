@@ -172,6 +172,7 @@ pub(super) fn rewrite_line(
         let bytes = match fill {
             ShapeFill::None => empty(prefix, "noFill"),
             ShapeFill::Solid(c) => srgb_fill(prefix, c),
+            ShapeFill::Rgba(c, alpha) => super::rgb_element(prefix, "solidFill", c, Some(alpha)),
         };
         changes.push(ChildChange {
             rank: 0,
