@@ -392,10 +392,8 @@ mod tests {
         );
         let file = crate::open_bytes(xml.into_bytes()).unwrap();
         let output = file.to_markdown().unwrap();
-        assert!(
-            output.contains("![A &amp; B]") || output.contains("![A & B]"),
-            "{output}"
-        );
+        assert!(output.contains(r"![A \& B]"), "{output}");
+        assert!(!output.contains("Title"));
         assert!(output.contains("![Diagram]"), "{output}");
     }
 
