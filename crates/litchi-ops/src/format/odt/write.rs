@@ -341,10 +341,11 @@ fn translate(
     node: Option<&Node<'_>>,
 ) -> Result<Staged> {
     let mut staged = Staged::default();
+    let mut character = formatting::CharacterAssignments::default();
     let mut paragraph = matches!(kind, Kind::Paragraph | Kind::Heading)
         .then(|| paragraph::Assignments::new(props, node));
     let specs = spec::SPEC.elements[kind as usize].props;
-    for (key, value) in props.iter() {
+    for (position, (key, value)) in props.iter().enumerate() {
         let name = if paragraph.is_some() {
             paragraph::spelling(key.as_str())
         } else {
@@ -378,6 +379,9 @@ fn translate(
         if let Some(assignments) = &mut paragraph
             && assignments.stage(&mut staged, node, index, value, props, supplied)?
         {
+            continue;
+        }
+        if character.collect(kind, index, props, position)? {
             continue;
         }
         let coerced = coerce(value, spec.ty, key)?;
@@ -490,6 +494,7 @@ fn translate(
             },
         }
     }
+    character.apply(props, &mut staged.text_properties)?;
     staged.cell_text = kind == Kind::Cell
         && (!staged.text_properties.is_empty() || !staged.paragraph_properties.is_empty());
     Ok(staged)
@@ -606,10 +611,12 @@ pub(crate) fn set_with_limits<'p, 'v>(
     if nodes.iter().any(|node| node.element_kind().is_part()) {
         return set_parts(file, &nodes, &props, limits);
     }
-    let prepared = if nodes
-        .iter()
-        .any(|n| matches!(n.element_kind(), Kind::Heading | Kind::Paragraph))
-    {
+    let prepared = if nodes.iter().any(|n| {
+        matches!(
+            n.element_kind(),
+            Kind::Heading | Kind::Paragraph | Kind::Run
+        )
+    }) {
         paragraph::prepare(file, &props)?
     } else {
         None
@@ -627,6 +634,9 @@ pub(crate) fn set_with_limits<'p, 'v>(
             ));
         };
         let staged = translate(node.element_kind(), &props, body, Some(node))?;
+        if formatting::unchanged(node, &props, &staged)? {
+            continue;
+        }
         operations = operations.saturating_add(staged.operations());
         staged_bytes = staged_bytes.saturating_add(staged.bytes());
         bound(LimitKind::Operations, operations, limits.max_operations())?;
@@ -1382,7 +1392,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
     let (placement, ordinal) = placement_in(file, &parent, kind, node.placement(), None)?;
     bound(LimitKind::Operations, 1, limits.max_operations())?;
     let parent_id = parent.id().unwrap_or(NodeId::BODY);
-    let prepared = if direct {
+    let prepared = if direct || kind == Kind::Run {
         paragraph::prepare(file, node.props())?
     } else {
         None
@@ -1393,7 +1403,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
         .map_err(staging_error)?;
     let mut commit = finish(source, edit, 1, limits)?;
     let path = child_path(&parent, kind, ordinal);
-    if direct {
+    if direct || prepared.is_some() {
         commit.before = file.clone();
         return Ok((commit, path));
     }
@@ -1715,10 +1725,13 @@ pub(crate) fn plan(
     let (Some(id), Some(leaf)) = (node.id(), node.leaf()) else {
         return Ok(None);
     };
-    let staged = translate(node.element_kind(), props, file.body()?, Some(&node))?;
+    let mut staged = translate(node.element_kind(), props, file.body()?, Some(&node))?;
+    if formatting::unchanged(&node, props, &staged)? {
+        staged.text_properties = TextPropertyUpdate::default();
+    }
     if file.is_flat()
-        && staged.reads_paragraph
-        && !staged.paragraph_properties.is_empty()
+        && (!staged.text_properties.is_empty()
+            || staged.reads_paragraph && !staged.paragraph_properties.is_empty())
         && !leaf.body().has_automatic_styles()
     {
         return Ok(None);

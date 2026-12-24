@@ -10,6 +10,8 @@ mod pptx;
 mod rtf;
 mod text;
 mod warnings;
+#[cfg(feature = "xlsb")]
+mod xlsb;
 #[cfg(feature = "xlsx")]
 mod xlsx;
 use warnings::{apply_item, style_warning};
@@ -247,10 +249,12 @@ impl File {
     /// formatting sets in one native commit. Text, selectors, metadata and
     /// structural commands close the group. XLSX batches group distinct direct
     /// cell payload assignments; repeated cells, fonts and selectors close the
-    /// group. XLSB batches group distinct direct cell payload assignments and
-    /// removals; ranges, queries, and repeated cells close the group. PPTX
-    /// batches group distinct direct shape text/geometry sets; repeated shapes
-    /// and selectors close the group. XLSX row and drawing commands can share
+    /// group. XLSB batches group explicit row heights and column widths with
+    /// compatible direct cell values. Atomic batches also group direct cell
+    /// removals. Best effort retries failed XLSB groups in command order.
+    /// PPTX batches group distinct direct shape text and geometry sets.
+    /// Repeated shapes and selectors close the group.
+    /// XLSX row and drawing commands can share
     /// a worksheet edit. A failed group is divided in order until the
     /// individual failing command is isolated, including in best-effort mode.
     ///
@@ -387,7 +391,18 @@ impl File {
             let mut items = xlsx::Input::new(source);
             #[cfg(not(feature = "xlsx"))]
             let mut items = source.peekable();
-            while let Some((index, item)) = items.next() {
+            #[cfg(feature = "xlsb")]
+            let mut groups = xlsb::Groups::default();
+            loop {
+                #[cfg(feature = "xlsb")]
+                let next = if matches!(self, File::Xlsb(_)) {
+                    groups.next(&mut items, edit, options, &mut results)?
+                } else {
+                    items.next()
+                };
+                #[cfg(not(feature = "xlsb"))]
+                let next = items.next();
+                let Some((index, item)) = next else { break };
                 if index >= limits.max_operations() {
                     // Resolve an earlier deferred native failure before
                     // attributing a later wire-item limit failure.

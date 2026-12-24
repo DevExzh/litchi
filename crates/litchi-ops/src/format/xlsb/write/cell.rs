@@ -204,6 +204,8 @@ pub(super) fn admit_cell_properties(
                         let Some(Scalar::Text(code)) = value else {
                             return Err(invalid_cell_value(property, "number format must be text"));
                         };
+                        litchi_xlsb::cell_values::validate_number_format(code)
+                            .map_err(|err| caller_value_error(err, property))?;
                         format.number_format = Some(code.to_owned());
                     },
                     CellSetter::Horizontal => {
@@ -253,7 +255,14 @@ pub(super) fn admit_cell_properties(
                 }
                 Ok(())
             })
-            .map_err(|error| error.with_format(FileFormat::Xlsb))?;
+            .map_err(|error| {
+                let error = error.with_format(FileFormat::Xlsb);
+                if entry.spec.name == "numberformat" {
+                    error.with_property_wire(key.as_str().to_owned())
+                } else {
+                    error
+                }
+            })?;
     }
     for (side, line) in lines.iter_mut().enumerate() {
         if line.is_none() && all_line.is_some() {

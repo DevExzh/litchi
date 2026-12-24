@@ -544,3 +544,44 @@ fn package_error_is_forward_compatible_and_keeps_runtime_semantics() {
     assert_eq!(error.to_string(), "Workbook is password protected");
     assert!(error.source().is_none());
 }
+
+#[test]
+fn workbook_cache_ids_have_their_own_ordered_future_records() {
+    use litchi_xlsb::raw::{Limits, Records, kind};
+    let template = Package::new().unwrap();
+    let mut timelines = template.edit_timelines().unwrap();
+    timelines.set_caches(vec![timeline_cache()]).unwrap();
+    let package = timelines.commit().unwrap().into_package();
+    let mut slicers = package.edit_slicers().unwrap();
+    slicers.set_caches(vec![slicer_cache()]).unwrap();
+    let package = slicers.commit().unwrap().into_package();
+    let uri = PackURI::new("/xl/workbook.bin").unwrap();
+    let data = package.opc_package().get_part(&uri).unwrap().blob();
+    let records = Records::new(data, Limits::DEFAULT)
+        .map(Result::unwrap)
+        .collect::<Vec<_>>();
+    let tail = &records[records.len() - 13..];
+    for (group, first, version) in [
+        (&tail[..6], kind::BEGIN_SLICER_CACHE_IDS, [2, 14, 0, 0]),
+        (&tail[6..12], kind::BEGIN_TIMELINE_CACHE_IDS, [3, 15, 0, 0]),
+    ] {
+        assert_eq!(group[0].kind(), kind::FRT_BEGIN);
+        assert_eq!(group[0].payload(), version);
+        assert_eq!(group[1].kind(), first);
+        assert_eq!(group[5].kind(), kind::FRT_END);
+    }
+    let mut timelines = package.edit_timelines().unwrap();
+    timelines.set_caches(vec![]).unwrap();
+    let mut slicers = timelines
+        .commit()
+        .unwrap()
+        .into_package()
+        .edit_slicers()
+        .unwrap();
+    slicers.set_caches(vec![]).unwrap();
+    let restored = slicers.commit().unwrap().into_package();
+    assert_eq!(
+        restored.opc_package().get_part(&uri).unwrap().blob(),
+        template.opc_package().get_part(&uri).unwrap().blob()
+    );
+}
