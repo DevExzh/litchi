@@ -1182,7 +1182,7 @@ impl<'f> Project<'f> for Node<'f> {
             let count = match &self.item {
                 Item::Workbook => catalog_count(self.file)?,
                 Item::Sheet(_) if options.depth == 0 => return Ok(None),
-                Item::Cell(_) => super::runs::list(self)?.len(),
+                Item::Cell(_) => super::runs::count(self)?,
                 Item::Table(_)
                 | Item::NamedRange(_)
                 | Item::Feature(_)
