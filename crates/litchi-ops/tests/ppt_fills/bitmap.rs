@@ -5,7 +5,7 @@ use litchi_ops::{
 };
 use litchi_ppt::odraw::prop::{Id, Props};
 
-fn inspect(file: &File, path: &str, check: impl FnOnce(&Props<'_>, &[u8], &[u8])) {
+pub(super) fn inspect(file: &File, path: &str, check: impl FnOnce(&Props<'_>, &[u8], &[u8])) {
     let id = file
         .get(path)
         .unwrap()

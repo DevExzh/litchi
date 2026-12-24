@@ -84,27 +84,26 @@ patterns![
         "Dashed upward diagonal",
         0x0000_1122_4488_0000,
     ),
-    ("cross", "Cross", 0xff88_8888_ff88_8888),
-    ("diagCross", "Diagonal cross", 0x8855_2255_8855_2255),
-    ("smCheck", "Small checker board", 0xcccc_3333_cccc_3333),
+    ("diagCross", "Diagonal cross", 0x8142_2418_1824_4281),
+    ("smCheck", "Small checker board", 0x9966_6699_9966_6699),
     ("lgCheck", "Large checker board", 0xf0f0_f0f0_0f0f_0f0f),
-    ("smGrid", "Small grid", 0xffaa_ffaa_ffaa_ffaa),
+    ("smGrid", "Small grid", 0xff88_8888_ff88_8888),
     ("lgGrid", "Large grid", 0xff80_8080_8080_8080),
-    ("dotGrid", "Dotted grid", 0xaa00_8800_aa00_8800),
+    ("dotGrid", "Dotted grid", 0xaa00_8000_8000_8000),
     ("smConfetti", "Small confetti", 0x8008_4002_1001_2004),
     ("lgConfetti", "Large confetti", 0xb130_031b_d8c0_0c8d),
     ("horzBrick", "Horizontal brick", 0xff80_8080_ff08_0808),
     ("diagBrick", "Diagonal brick", 0x0102_0408_1824_4281),
     ("solidDmnd", "Solid diamond", 0x1038_7cfe_7c38_1000),
-    ("openDmnd", "Outlined diamond", 0x1028_4482_4428_1000),
-    ("dotDmnd", "Dotted diamond", 0x1000_4400_0100_4400),
+    ("openDmnd", "Outlined diamond", 0x8244_2810_2844_8201),
+    ("dotDmnd", "Dotted diamond", 0x8000_2200_0800_2200),
     ("plaid", "Plaid", 0xaa55_aa55_f0f0_f0f0),
-    ("sphere", "Sphere", 0x7789_898f_7788_98f8),
+    ("sphere", "Sphere", 0x7789_8f8f_7798_f8f8),
     ("weave", "Weave", 0x8854_2245_8814_2251),
     ("divot", "Divot", 0x0010_0810_0080_0180),
-    ("shingle", "Shingle", 0x8040_201f_8040_201f),
+    ("shingle", "Shingle", 0x0384_4830_0c02_0101),
     ("wave", "Wave", 0x0018_25c0_0018_25c0),
-    ("trellis", "Trellis", 0xbb55_ee55_bb55_ee55),
+    ("trellis", "Trellis", 0xff66_ff99_ff66_ff99),
     ("zigZag", "Zig zag", 0x8142_2418_8142_2418),
 ];
 
@@ -112,6 +111,12 @@ impl DrawingChange {
     /// Resolve a DrawingML preset to a monochrome PowerPoint tile.
     #[must_use]
     pub fn pattern_mask(token: &str) -> Option<[u8; 8]> {
+        // Office stores the cross hatch as a large grid.
+        let token = if token.eq_ignore_ascii_case("cross") {
+            "lgGrid"
+        } else {
+            token
+        };
         PRESETS
             .iter()
             .find(|row| {
