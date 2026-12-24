@@ -1905,6 +1905,7 @@ pub mod header {
 
 pub mod heading {
     pub use super::Align;
+    pub use super::VertAlign;
 }
 
 pub mod hyperlink {

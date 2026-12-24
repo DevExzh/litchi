@@ -189,6 +189,10 @@ impl File {
         let mut out = Out::new(format);
         out.items.push(meta());
         #[cfg(feature = "rtf")]
+        if let File::Rtf(rtf) = self {
+            out.limit_rtf_scripts = rtf.near_replay_limit();
+        }
+        #[cfg(feature = "rtf")]
         if let File::Rtf(rtf) = self
             && rtf.has_section_settings()
         {
@@ -370,6 +374,10 @@ struct Out {
     omitted_cell_styles: bool,
     #[cfg(feature = "rtf")]
     omitted_paragraph_properties: bool,
+    #[cfg(feature = "rtf")]
+    warned_rtf_scripts: bool,
+    #[cfg(feature = "rtf")]
+    limit_rtf_scripts: bool,
     #[cfg(feature = "xls")]
     prefixes: sheet::Prefixes,
     format: FileFormat,
@@ -424,6 +432,10 @@ impl Out {
             omitted_cell_styles: false,
             #[cfg(feature = "rtf")]
             omitted_paragraph_properties: false,
+            #[cfg(feature = "rtf")]
+            warned_rtf_scripts: false,
+            #[cfg(feature = "rtf")]
+            limit_rtf_scripts: false,
             #[cfg(feature = "xls")]
             prefixes: sheet::Prefixes::default(),
             capabilities: Capabilities::of(format),
@@ -596,11 +608,32 @@ impl Out {
                     &props,
                     &mut dropped,
                     &mut self.xlsb_styles.omitted_default_lock,
+                    &mut self.xlsb_styles.omitted_number_format,
                 )?
             {
                 continue;
             }
             if exclude.contains(&key) {
+                continue;
+            }
+            #[cfg(feature = "rtf")]
+            if let Node::Rtf(rtf) = node
+                && element == ElementKind::Run
+                && rtf.skip_script_property(
+                    key,
+                    self.limit_rtf_scripts,
+                    &mut self.warned_rtf_scripts,
+                    &mut self.warnings,
+                )
+            {
+                continue;
+            }
+            if self.format == FileFormat::Odt
+                && matches!(element, ElementKind::Run | ElementKind::Paragraph)
+                && (matches!(key, "font.latin" | "vertAlign")
+                    || element == ElementKind::Run && matches!(key, "fill" | "shading"))
+            {
+                // Font, baseline flags and highlight already carry these values.
                 continue;
             }
             // Emit just one spelling for each DOCX run or style property.
@@ -737,7 +770,7 @@ impl Out {
                         && !text.starts_with('#');
                     #[cfg(feature = "rtf")]
                     if self.format == FileFormat::Rtf
-                        && key == "font"
+                        && (key == "font" || key.starts_with("font."))
                         && !litchi_rtf::edit::RunTables::can_append_font(&text)
                     {
                         dropped.push(key);
@@ -844,8 +877,10 @@ impl Out {
     ) -> Result<(Props<'static>, Props<'static>)> {
         let before = self.warnings.len();
         let add = self.props(node, element, Command::Add, exclude)?;
-        // Every writable RTF paragraph property is accepted on add.
-        if self.format == FileFormat::Rtf && element == ElementKind::Paragraph {
+        // These elements accept all writable properties on add.
+        if matches!(self.format, FileFormat::Rtf | FileFormat::Odt)
+            && matches!(element, ElementKind::Run | ElementKind::Paragraph)
+        {
             return Ok((add, Props::new()));
         }
         let middle = self.warnings.len();
@@ -2136,10 +2171,17 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
     #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
     charts::warn_skipped(out, sheet, index);
     #[cfg(feature = "xlsb")]
-    let (xlsb_sparklines, xlsb_layout) = match sheet {
+    let (xlsb_sparklines, xlsb_layout, xlsb_rules) = match sheet {
         Node::Xlsb(node) => node.dump_omissions()?,
-        _ => (false, false),
+        _ => (false, false, false),
     };
+    #[cfg(feature = "xlsb")]
+    if xlsb_rules {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            format!("dump skipped XLSB conditional formatting on /sheet[{index}]"),
+        ));
+    }
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     if match sheet {
         #[cfg(feature = "xlsx")]

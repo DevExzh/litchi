@@ -373,6 +373,19 @@ pub(crate) fn styles_part(package: &litchi_opc::OpcPackage) -> Result<Option<Pac
     Ok(None)
 }
 
+/// Supply the styles part and its workbook relationship together.
+pub(crate) fn editable_styles(staged: &mut Staged) -> Result<PackURI> {
+    if let Some(uri) = styles_part(staged.opc())? {
+        return Ok(uri);
+    }
+    let limits = staged.raw_limits();
+    let workbook = staged.opc().main_document_part()?.partname().clone();
+    let uri = crate::cell_values::resources::ensure_styles_part(staged.opc_mut()?, limits)?;
+    staged.touch(&workbook);
+    staged.touch(&uri);
+    Ok(uri)
+}
+
 /// The differential formats of a styles stream.
 pub(crate) fn read_differentials(
     styles: &[u8],
@@ -438,13 +451,20 @@ impl Edit {
     /// # Errors
     ///
     /// Returns an error for a style [`DifferentialStyle::encode`] refuses, a
-    /// workbook without a styles part, more than [`MAX_DIFFERENTIALS`]
+    /// malformed styles part, more than [`MAX_DIFFERENTIALS`]
     /// formats, or a changed edit of a signed workbook.
     pub fn add_differential(&mut self, style: &DifferentialStyle) -> Result<u32> {
         let payload = style.encode(self.staged.raw_limits())?;
-        let styles = styles_part(self.staged.opc())?
-            .ok_or_else(|| invalid("the workbook has no styles part"))?;
-        let mut bytes = self.staged.blob(&styles)?.to_vec();
+        let mut created = None;
+        let styles = match styles_part(self.staged.opc())? {
+            Some(uri) => uri,
+            None => editable_styles(created.insert(self.staged.clone()))?,
+        };
+        let mut bytes = created
+            .as_ref()
+            .unwrap_or(&self.staged)
+            .blob(&styles)?
+            .to_vec();
         let existing = crate::cell_values::resources::collection(
             &bytes,
             kind::BEGIN_DXFS,
@@ -471,7 +491,12 @@ impl Edit {
             &payload,
             limits,
         )?;
-        self.staged.replace_blob(&styles, bytes)?;
+        if let Some(mut staged) = created {
+            staged.replace_blob(&styles, bytes)?;
+            self.staged = staged;
+        } else {
+            self.staged.replace_blob(&styles, bytes)?;
+        }
         u32::try_from(existing.len()).map_err(|_overflow| invalid("too many differential formats"))
     }
 
@@ -545,7 +570,7 @@ impl Edit {
         Ok(out)
     }
 
-    fn splice(&mut self, sheet: usize, index: Option<usize>, encoded: &[u8]) -> Result<bool> {
+    fn splice(&mut self, sheet: usize, index: Option<usize>, mut encoded: Vec<u8>) -> Result<bool> {
         let worksheet = self.staged.worksheet(sheet)?;
         let bytes = self.staged.blob(&worksheet)?;
         let layout = SheetLayout::scan_with_limits(bytes, self.staged.raw_limits())?;
@@ -563,7 +588,10 @@ impl Edit {
                 at..at
             },
         };
-        let updated = splice(bytes, span, encoded);
+        if index.is_some() && !encoded.is_empty() {
+            preserve_icon_padding(&bytes[span.clone()], &mut encoded, self.staged.raw_limits())?;
+        }
+        let updated = splice(bytes, span, &encoded);
         self.staged.replace_worksheet(&worksheet, updated)
     }
 
@@ -584,7 +612,7 @@ impl Edit {
             ));
         }
         let encoded = self.encode(sheet, None, &format)?;
-        self.splice(sheet, None, &encoded)?;
+        self.splice(sheet, None, encoded)?;
         Ok(count)
     }
 
@@ -596,7 +624,7 @@ impl Edit {
     /// The errors of [`Self::add`], and an error for a missing position.
     pub fn set(&mut self, sheet: usize, index: usize, format: Formatting) -> Result<bool> {
         let encoded = self.encode(sheet, Some(index), &format)?;
-        self.splice(sheet, Some(index), &encoded)
+        self.splice(sheet, Some(index), encoded)
     }
 
     /// Remove the classic conditional format at `index`. Its differential
@@ -607,7 +635,7 @@ impl Edit {
     /// Returns an error for a missing position, a malformed stream or a
     /// changed edit of a signed workbook.
     pub fn remove(&mut self, sheet: usize, index: usize) -> Result<()> {
-        self.splice(sheet, Some(index), &[]).map(|_| ())
+        self.splice(sheet, Some(index), Vec::new()).map(|_| ())
     }
 
     /// Change a classic rule's priority or its existing differential-style
@@ -713,6 +741,45 @@ impl Edit {
             self.options.max_snapshot_bytes_value(),
         )?))
     }
+}
+
+// The classic model only exposes fIcon (0x02) and fReverse (0x04).
+// Excel sometimes sets all four unused bits (0x78). Keep them on the
+// corresponding rule when replacing a group, even if its ranges changed.
+fn preserve_icon_padding(
+    before: &[u8],
+    after: &mut [u8],
+    limits: crate::raw::Limits,
+) -> Result<()> {
+    let mut rule = 0;
+    let mut offsets = Vec::new();
+    let mut records = Records::new(after, limits);
+    while let Some(record) = records.next() {
+        let record = record?;
+        match record.kind() {
+            kind::BEGIN_CF_RULE => rule += 1,
+            kind::BEGIN_ICON_SET => offsets.push((rule, records.offset() - 2)),
+            _ => {},
+        }
+    }
+    if offsets.is_empty() {
+        return Ok(());
+    }
+    let mut destinations = offsets.into_iter().peekable();
+    let mut rule = 0;
+    for record in Records::new(before, limits) {
+        let record = record?;
+        if record.kind() == kind::BEGIN_CF_RULE {
+            rule += 1;
+            while destinations.next_if(|(i, _)| *i < rule).is_some() {}
+        } else if record.kind() == kind::BEGIN_ICON_SET
+            && let Some((_, offset)) = destinations.next_if(|(i, _)| *i == rule)
+            && let Some(flags) = record.payload().get(4)
+        {
+            after[offset] |= flags & 0x78;
+        }
+    }
+    Ok(())
 }
 
 fn map_authoring_error(error: super::Error) -> PackageError {

@@ -206,9 +206,9 @@ pub(super) fn intern_style_plan(
     plan: &StylePlan,
     limits: RawLimits,
 ) -> Result<StyleIndex> {
-    ensure_styles_part(package, limits)?;
-    let uri = PackURI::new(STYLES_URI)?;
+    let uri = ensure_styles_part(package, limits)?;
     let mut styles = package.get_part(&uri)?.blob().to_vec();
+    crate::writer::StylesWriter::supply_defaults(&mut styles, limits)?;
     let font = intern_payload(
         &mut styles,
         kind::BEGIN_FONTS,
@@ -256,7 +256,7 @@ pub(super) fn intern_style_plan(
     StyleIndex::new(u32::from(index))
 }
 
-fn ensure_styles_part(package: &mut OpcPackage, limits: RawLimits) -> Result<()> {
+pub(crate) fn ensure_styles_part(package: &mut OpcPackage, limits: RawLimits) -> Result<PackURI> {
     let uri = PackURI::new(STYLES_URI)?;
     let workbook_uri = PackURI::new(WORKBOOK_URI)?;
     let relationship_type = workbook_resource_relationship_type(package, false)?;
@@ -271,7 +271,7 @@ fn ensure_styles_part(package: &mut OpcPackage, limits: RawLimits) -> Result<()>
         let mut bytes = Vec::new();
         crate::writer::StylesWriter::new().write(&mut Encoder::new(&mut bytes, limits))?;
         package.try_add_part(Box::new(BlobPart::new(
-            uri,
+            uri.clone(),
             "application/vnd.ms-excel.styles".to_string(),
             bytes,
         )))?;
@@ -282,7 +282,7 @@ fn ensure_styles_part(package: &mut OpcPackage, limits: RawLimits) -> Result<()>
             .rels_mut()
             .get_or_add(relationship_type, "styles.bin");
     }
-    Ok(())
+    Ok(uri)
 }
 
 fn workbook_resource_relationship_type(
@@ -464,6 +464,7 @@ pub(super) fn transfer_style(
     };
     ensure_styles_part(target, target_limits)?;
     let mut target_blob = target.get_part(&source_uri)?.blob().to_vec();
+    crate::writer::StylesWriter::supply_defaults(&mut target_blob, target_limits)?;
     let source_cell_xfs = collection(
         &source_blob,
         kind::BEGIN_CELL_XFS,
@@ -1014,6 +1015,7 @@ pub(crate) fn append_collection_item(
     let mut output = Vec::new();
     let mut in_collection = false;
     let mut inserted = false;
+    let mut formats_at = None;
     for record in Records::new(source, limits) {
         let record = record?;
         if record.kind() == begin {
@@ -1036,7 +1038,10 @@ pub(crate) fn append_collection_item(
             count[..4].copy_from_slice(&next.to_le_bytes());
             Encoder::new(&mut output, limits).write_record(begin, &count)?;
             in_collection = true;
-        } else if record.kind() == end && in_collection {
+        } else if in_collection
+            && (record.kind() == end || (item == kind::FONT && record.kind() == kind::AC_BEGIN))
+        {
+            // BrtKnownFonts, when present, follows the last BrtFont inside FONTS.
             Encoder::new(&mut output, limits).write_record(item, payload)?;
             copy_record(source, &record, limits, &mut output)?;
             in_collection = false;
@@ -1044,9 +1049,25 @@ pub(crate) fn append_collection_item(
         } else {
             copy_record(source, &record, limits, &mut output)?;
         }
+        if record.kind() == kind::BEGIN_STYLE_SHEET {
+            formats_at = Some(output.len());
+        }
     }
     if !inserted {
-        return Err(Error::InvalidFormat("style collection.. is absent"));
+        if begin == kind::BEGIN_FMTS
+            && !in_collection
+            && let Some(at) = formats_at
+        {
+            // [MS-XLSB] 2.1.7.50 puts the optional FMTS first, with at least one BrtFmt.
+            let mut bytes = Vec::new();
+            let mut writer = Encoder::new(&mut bytes, limits);
+            writer.write_record(begin, &1_u32.to_le_bytes())?;
+            writer.write_record(item, payload)?;
+            writer.write_record(end, &[])?;
+            output.splice(at..at, bytes);
+        } else {
+            return Err(Error::InvalidFormat("style collection is absent"));
+        }
     }
     Ok(output)
 }

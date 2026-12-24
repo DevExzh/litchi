@@ -572,6 +572,14 @@ impl<'a> Format<'a> {
         self.raw
     }
 
+    /// The explicitly selected font for one RTF repertoire.
+    #[must_use]
+    pub fn script_font(self, key: crate::style::Property) -> Option<crate::font::Font<'a>> {
+        let i = (key as usize).checked_sub(crate::style::Property::AsciiFont as usize)?;
+        self.fonts
+            .resolve(self.raw.script_fonts.get(i)?.as_ref()?.get() - 1)
+    }
+
     /// Whether bold formatting is active.
     #[must_use]
     pub const fn bold(self) -> bool {

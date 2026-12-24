@@ -6,6 +6,8 @@ mod batches;
 mod boundaries;
 #[path = "rtf_paragraph_style/preservation.rs"]
 mod preservation;
+#[path = "rtf_paragraph_style/scripts.rs"]
+mod scripts;
 #[path = "rtf_paragraph_style/warnings.rs"]
 mod warnings;
 
