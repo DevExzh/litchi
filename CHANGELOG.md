@@ -863,6 +863,14 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOCX text, search results and dumps include characters of symbol fonts, and text edits replace them with the text around them.
+- With `--unsupported warn`, large DOCX and RTF batches that skip properties run as one edit, and an item that fails still lists what it skipped.
+- PPT shape shadows read eight bare digits as `AARRGGBB`. PPT fills, lines and table borders report translucent colors as unsupported.
+- XLS data validations can be moved when their formula contains `#REF!`, and keep the cells the formula names.
+- XLSX drawings that start with a byte order mark can be edited.
+- ODS and FODS Markdown shows the description or title of embedded objects.
+- Pages, Keynote and Numbers files with charts of mixed font sizes can be read in full.
+- DOC sections accept up to 44 columns and vertical margins up to 1583.25 pt. Conversion to DOC reduces larger values and reports it.
 - DOCX `add` returns the path of the new element even when display equations, tracked changes, or wrapped paragraphs precede it.
 - DOCX, XLSX and PPTX charts now keep extended-chart title and axis formatting and name ignored options. Settings such as `holeSize` on a bar chart can now fail by default. Use `--unsupported warn` to apply the remaining settings.
 - XLS conversions now index shared strings correctly. Text and formatting edits repair placeholder indexes in older Litchi workbooks.
