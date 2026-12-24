@@ -254,10 +254,12 @@ pub(crate) fn evaluate_expression(
     current_sheet: &str,
     mut expr: &Expr,
 ) -> Result<CellValue> {
-    let mut operators = Vec::new();
     // A long chain of signs or left-associative operations uses one frame.
+    // The usual single operator needs no list.
+    let mut innermost = None;
+    let mut operators = Vec::new();
     while let Expr::UnaryMinus(left) | Expr::Binary { left, .. } = expr {
-        operators.push(expr);
+        operators.extend(innermost.replace(expr));
         expr = left;
     }
     depth::check(|| ctx.chain_length())?;
@@ -295,7 +297,7 @@ pub(crate) fn evaluate_expression(
         },
     };
 
-    for operator in operators.into_iter().rev() {
+    for operator in innermost.into_iter().chain(operators.into_iter().rev()) {
         if let Expr::Binary { op, right, .. } = operator {
             let right = evaluate_expression(ctx, current_sheet, right)?;
             let date1904 = (matches!(value, CellValue::String(_))
