@@ -32,21 +32,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     }
     let xml = file.content_xml()?;
     let mut names = std::collections::HashSet::new();
-    let limits = crate::transaction::SemanticLimits::default();
-    let full = |out: &mut Out| {
-        if out.items.len() < limits.max_operations() {
-            return false;
-        }
-        out.warnings.push(Error::new(
-            Code::UnsupportedProperty,
-            "ODP dump omitted remaining drawings and slides at the batch operation limit",
-        ));
-        true
-    };
+    let mut budget = Budget::default();
     for (index, page) in scene.pages().iter().enumerate() {
-        if full(out) {
-            break;
-        }
         let path = format!("/slide[{}]", index + 1);
         let mut omitted = page.notes().is_some() || page.style_name().is_some();
         let mut props = Props::new();
@@ -66,6 +53,9 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             put(&mut props, "name", name.into());
             omitted = true;
         }
+        if !budget.admit(out, &props, true) {
+            break;
+        }
         if index == 0 {
             out.set(&path, props)
         } else {
@@ -73,14 +63,12 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         }
         let mut ids = HashMap::new();
         let mut number = 0usize;
+        let mut runs = [0u8; 2];
         // Attachments may refer to later shapes. Publish the boxes first.
         let objects = page.objects();
         let boxes = objects.iter().filter(|o| !is_connector(o));
         let lines = objects.iter().filter(|o| is_connector(o));
         for object in boxes.chain(lines) {
-            if full(out) {
-                return file.check_source();
-            }
             let line = is_connector(object);
             let points = if line {
                 connector::points(scene, xml, object)
@@ -112,6 +100,13 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             if !label.is_empty() {
                 put(&mut props, "text", label.into());
             }
+            // The first insertion can expand an empty page or publish
+            // the preceding run. Subsequent appends of that kind share a splice.
+            let count = &mut runs[usize::from(line)];
+            if !budget.admit(out, &props, *count < 2) {
+                return file.check_source();
+            }
+            *count = count.saturating_add(1);
             if !line {
                 number += 1;
                 if let Some(id) = object.id() {
@@ -122,6 +117,12 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                 continue;
             }
             let cache = connector::Properties::default();
+            if let Some([x, y, u, v]) = points
+                && (x > u || y > v)
+                && object.kind() == ObjectKind::Line
+            {
+                omitted = true;
+            }
             for key in ["shape", "color", "lineWidth"] {
                 let Some(value) = cache.get(file, object, key) else {
                     continue;
@@ -168,4 +169,52 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         }
     }
     file.check_source()
+}
+
+// Replay retains a before and after package at each splice. Charge the blank
+// ZIP, the growing document, and the expanded XML of authored text separately.
+#[derive(Default)]
+struct Budget {
+    xml: usize,
+    package: usize,
+    retained: usize,
+}
+
+impl Budget {
+    #[inline(never)]
+    fn admit(&mut self, out: &mut Out, props: &Props<'_>, new_step: bool) -> bool {
+        let limits = crate::transaction::SemanticLimits::default();
+        let mut text = 0;
+        for (_, v) in props.iter() {
+            if let Some(value) = v.as_text() {
+                for byte in value.bytes() {
+                    text += match byte {
+                        b'&' | b'<' | b'>' | b'"' => 6,
+                        b'\t' | b'\n' | b'\r' | b' ' => 24,
+                        _ => 1,
+                    };
+                }
+            }
+        }
+        // Allow for a route, references, and a new automatic style. The
+        // repeated tag and attribute names compress within the ZIP member.
+        self.xml += 1280 + text;
+        self.package += 160 + text;
+        self.retained += if new_step {
+            2 * (4096 + self.package)
+        } else {
+            2 * (160 + text)
+        };
+        if out.items.len() >= limits.max_operations()
+            || self.xml + 8192 > litchi_odf_common::package::MAX_CONTENT_REPLACEMENT_BYTES
+            || self.retained > limits.max_snapshot_bytes()
+        {
+            out.warnings.push(Error::new(
+                Code::UnsupportedProperty,
+                "ODP dump omitted remaining drawings and slides to stay within replay limits",
+            ));
+            return false;
+        }
+        true
+    }
 }
