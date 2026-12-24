@@ -8,7 +8,7 @@ use crate::table::varint::{encode_varint as push_varint, varint_len};
 /// the caller until the prepared operation is executed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableModelNameWrite<'name> {
-    pub(super) name: &'name str,
+    name: &'name str,
     expected_fingerprint: Option<u64>,
 }
 
@@ -53,16 +53,16 @@ impl<'name> From<&'name str> for TableModelNameWrite<'name> {
 /// Aggregate accounting for one prepared table-name rewrite.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableModelNameRewriteReport {
-    pub(super) input_bytes: usize,
-    pub(super) output_bytes: usize,
-    pub(super) fields: usize,
-    pub(super) work_bytes: usize,
-    pub(super) text_bytes: usize,
-    pub(super) max_depth: u32,
-    pub(super) allocations: usize,
-    pub(super) retained_bytes: usize,
-    pub(super) scratch_bytes: usize,
-    pub(super) changed: bool,
+    input_bytes: usize,
+    output_bytes: usize,
+    fields: usize,
+    work_bytes: usize,
+    text_bytes: usize,
+    max_depth: u32,
+    allocations: usize,
+    retained_bytes: usize,
+    scratch_bytes: usize,
+    changed: bool,
     source_fingerprint: u64,
 }
 
@@ -126,15 +126,15 @@ impl TableModelNameRewriteReport {
 /// Exact ceilings required by one prepared table-name rewrite.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableModelNameRewriteRequirements {
-    pub(super) input_bytes: usize,
-    pub(super) output_bytes: usize,
-    pub(super) fields: usize,
-    pub(super) work_bytes: usize,
-    pub(super) text_bytes: usize,
-    pub(super) max_depth: u32,
-    pub(super) allocations: usize,
-    pub(super) retained_bytes: usize,
-    pub(super) scratch_bytes: usize,
+    input_bytes: usize,
+    output_bytes: usize,
+    fields: usize,
+    work_bytes: usize,
+    text_bytes: usize,
+    max_depth: u32,
+    allocations: usize,
+    retained_bytes: usize,
+    scratch_bytes: usize,
 }
 
 impl TableModelNameRewriteRequirements {
@@ -203,15 +203,15 @@ impl TableModelNameRewriteRequirements {
 /// Caller-provided ceilings replayed before the rewrite output is allocated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableModelNameRewriteLimits {
-    pub(super) input_bytes: usize,
-    pub(super) output_bytes: usize,
-    pub(super) fields: usize,
-    pub(super) work_bytes: usize,
-    pub(super) text_bytes: usize,
-    pub(super) max_depth: u32,
-    pub(super) allocations: usize,
-    pub(super) retained_bytes: usize,
-    pub(super) scratch_bytes: usize,
+    input_bytes: usize,
+    output_bytes: usize,
+    fields: usize,
+    work_bytes: usize,
+    text_bytes: usize,
+    max_depth: u32,
+    allocations: usize,
+    retained_bytes: usize,
+    scratch_bytes: usize,
 }
 
 impl TableModelNameRewriteLimits {
@@ -289,8 +289,8 @@ impl TableModelNameRewriteLimits {
 /// Output bytes and accounting produced by one prepared execution.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TableModelNameRewriteOutput {
-    pub(super) bytes: Vec<u8>,
-    pub(super) report: TableModelNameRewriteReport,
+    bytes: Vec<u8>,
+    report: TableModelNameRewriteReport,
 }
 
 impl TableModelNameRewriteOutput {
@@ -313,13 +313,13 @@ impl TableModelNameRewriteOutput {
 /// Strictly prepared raw-preserving table-name rewrite.
 #[derive(Debug, Clone, Copy)]
 pub struct PreparedTableModelNameRewrite<'source, 'name> {
-    pub(super) source: &'source [u8],
-    pub(super) name: TableModelNameWrite<'name>,
-    pub(super) name_field_start: usize,
-    pub(super) name_field_end: usize,
-    pub(super) options: DecodeOptions,
-    pub(super) report: TableModelNameRewriteReport,
-    pub(super) requirements: TableModelNameRewriteRequirements,
+    source: &'source [u8],
+    name: TableModelNameWrite<'name>,
+    name_field_start: usize,
+    name_field_end: usize,
+    options: DecodeOptions,
+    report: TableModelNameRewriteReport,
+    requirements: TableModelNameRewriteRequirements,
     current: TableModelDiscoverySnapshot<'source>,
 }
 

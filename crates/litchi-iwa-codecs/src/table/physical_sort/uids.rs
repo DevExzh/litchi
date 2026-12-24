@@ -162,13 +162,13 @@ pub fn rewrite_column_row_uid_map(
 
 /// Prepared source-preserving UID-map rewrite.
 pub struct PreparedColumnRowUidMapRewrite<'source> {
-    pub(super) source: &'source [u8],
-    pub(super) snapshot: ColumnRowUidMapSnapshot,
+    source: &'source [u8],
+    snapshot: ColumnRowUidMapSnapshot,
     fields: UidFieldSpans,
-    pub(super) row_index_for_uid: Vec<u32>,
-    pub(super) row_uid_for_index: Vec<u32>,
-    pub(super) has_unknown_fields: bool,
-    pub(super) requirements: RewriteRequirements,
+    row_index_for_uid: Vec<u32>,
+    row_uid_for_index: Vec<u32>,
+    has_unknown_fields: bool,
+    requirements: RewriteRequirements,
 }
 
 impl fmt::Debug for PreparedColumnRowUidMapRewrite<'_> {

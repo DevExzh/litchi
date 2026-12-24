@@ -174,8 +174,8 @@ pub(super) fn validate_decode_input(
 pub(super) struct Budget {
     pub(super) fields: usize,
     pub(super) work_bytes: usize,
-    pub(super) max_fields: usize,
-    pub(super) max_work_bytes: usize,
+    max_fields: usize,
+    max_work_bytes: usize,
     pub(super) max_depth: u32,
 }
 
@@ -284,7 +284,7 @@ fn preflight_table_info<'source>(
 }
 
 pub(super) struct TableInfoPreflight<'source> {
-    pub(super) snapshot: TableInfoSnapshot,
+    snapshot: TableInfoSnapshot,
     super_source: &'source [u8],
 }
 

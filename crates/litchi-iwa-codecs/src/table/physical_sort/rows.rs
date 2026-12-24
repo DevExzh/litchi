@@ -356,14 +356,14 @@ pub fn rewrite_header_storage_bucket_rows(
 
 /// Prepared source-preserving tile row rewrite.
 pub struct PreparedTileRowsRewrite<'source> {
-    pub(super) source: &'source [u8],
-    pub(super) tile: TileSnapshot,
+    source: &'source [u8],
+    tile: TileSnapshot,
     records: Vec<StagedTileRow<'source>>,
     num_rows_span: FieldSpan,
     destinations: Vec<u32>,
     desired_order: Vec<usize>,
-    pub(super) has_unknown_fields: bool,
-    pub(super) requirements: RewriteRequirements,
+    has_unknown_fields: bool,
+    requirements: RewriteRequirements,
 }
 
 impl fmt::Debug for PreparedTileRowsRewrite<'_> {
@@ -397,13 +397,13 @@ impl PreparedTileRowsRewrite<'_> {
 
 /// Prepared source-preserving header row rewrite.
 pub struct PreparedHeaderRowsRewrite<'source> {
-    pub(super) source: &'source [u8],
+    source: &'source [u8],
     bucket: BucketSnapshot,
     records: Vec<StagedHeader>,
     destinations: Vec<u32>,
     desired_order: Vec<usize>,
-    pub(super) has_unknown_fields: bool,
-    pub(super) requirements: RewriteRequirements,
+    has_unknown_fields: bool,
+    requirements: RewriteRequirements,
 }
 
 impl fmt::Debug for PreparedHeaderRowsRewrite<'_> {
@@ -443,7 +443,7 @@ struct StagedTileRow<'source> {
 }
 
 impl StagedTileRow<'_> {
-    pub(super) fn payload<'source>(&self, source: &'source [u8]) -> &'source [u8] {
+    fn payload<'source>(&self, source: &'source [u8]) -> &'source [u8] {
         &source[self.payload_start..self.payload_end]
     }
 }
@@ -456,7 +456,7 @@ struct StagedHeader {
 }
 
 impl StagedHeader {
-    pub(super) fn payload<'source>(&self, source: &'source [u8]) -> &'source [u8] {
+    fn payload<'source>(&self, source: &'source [u8]) -> &'source [u8] {
         &source[self.payload_start..self.payload_end]
     }
 }

@@ -224,13 +224,13 @@ pub(super) fn canonical_u32(value: u64) -> Result<u32, DecodeError> {
 
 pub(super) struct Budget {
     pub(super) options: DecodeOptions,
-    pub(super) source_bytes: usize,
+    source_bytes: usize,
     pub(super) fields: usize,
-    pub(super) work_bytes: usize,
-    pub(super) max_depth: u32,
-    pub(super) records: usize,
-    pub(super) elements: usize,
-    pub(super) has_unknown_fields: bool,
+    work_bytes: usize,
+    max_depth: u32,
+    records: usize,
+    elements: usize,
+    has_unknown_fields: bool,
 }
 
 impl Budget {
@@ -287,7 +287,7 @@ impl Budget {
         self.work(source.len())
     }
 
-    pub(super) fn field(&mut self) -> Result<(), DecodeError> {
+    fn field(&mut self) -> Result<(), DecodeError> {
         let observed = self
             .fields
             .checked_add(1)
@@ -524,9 +524,3 @@ fn skip_group(
         }
     }
 }
-
-// Keep a small in-module test marker as well as the crate-level integration
-// tests.  The physical-sort boundary is intentionally source-local: a future
-// checker must not be able to mistake an unrelated downstream test for proof
-// that this strict parser still rejects malformed mutable roots or still runs
-// the hidden Buffa parity pass.

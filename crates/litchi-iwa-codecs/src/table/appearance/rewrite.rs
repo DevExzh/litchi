@@ -23,8 +23,8 @@ pub struct TableStyleVariationWrite {
 /// Owned canonical TableStyleArchive payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TableStyleVariationPayload {
-    pub(super) bytes: Vec<u8>,
-    pub(super) report: DecodeReport,
+    bytes: Vec<u8>,
+    report: DecodeReport,
 }
 
 impl TableStyleVariationPayload {
@@ -68,11 +68,11 @@ enum RewriteKind {
 /// does not allocate the candidate output until `execute` is called.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PreparedRewrite<'source> {
-    pub(super) source: &'source [u8],
+    source: &'source [u8],
     kind: RewriteKind,
     candidate_max_styles: usize,
     prepare_report: DecodeReport,
-    pub(super) requirements: RewriteExecutionRequirements,
+    requirements: RewriteExecutionRequirements,
 }
 
 impl<'source> PreparedRewrite<'source> {

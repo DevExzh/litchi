@@ -125,8 +125,8 @@ impl RewriteExecutionLimits {
 /// Candidate bytes and the exact accounting replayed by execution.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RewriteOutput {
-    pub(super) bytes: Vec<u8>,
-    pub(super) report: RewriteReport,
+    bytes: Vec<u8>,
+    report: RewriteReport,
 }
 
 impl RewriteOutput {
@@ -164,11 +164,11 @@ impl RewriteOutput {
 /// Borrowed table-header rewrite prepared for exact execution-limit replay.
 #[derive(Debug, Clone, Copy)]
 pub struct PreparedTableHeaderSettingsRewrite<'source> {
-    pub(super) source: &'source [u8],
-    pub(super) write: TableHeaderSettingsWrite,
-    pub(super) options: DecodeOptions,
-    pub(super) report: RewriteReport,
-    pub(super) requirements: RewriteExecutionRequirements,
+    source: &'source [u8],
+    write: TableHeaderSettingsWrite,
+    options: DecodeOptions,
+    report: RewriteReport,
+    requirements: RewriteExecutionRequirements,
     current: TableHeaderSettingsSnapshot,
 }
 

@@ -210,7 +210,7 @@ pub fn resolve_table_style_appearance(
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Scan {
     pub(super) style_identifier: u64,
-    pub(super) style_preset_identifier: Option<u64>,
+    style_preset_identifier: Option<u64>,
     pub(super) fields: usize,
     pub(super) work_bytes: usize,
     pub(super) max_depth: u32,
@@ -417,11 +417,11 @@ fn parse_table_style_network(
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct StyleParsed<'source> {
-    pub(super) style_identifier: Option<&'source str>,
-    pub(super) parent_identifier: Option<u64>,
-    pub(super) stylesheet_identifier: Option<u64>,
-    pub(super) is_variation: bool,
-    pub(super) overrides: AppearanceOverrides,
+    style_identifier: Option<&'source str>,
+    parent_identifier: Option<u64>,
+    stylesheet_identifier: Option<u64>,
+    is_variation: bool,
+    overrides: AppearanceOverrides,
 }
 
 fn parse_table_style<'source>(

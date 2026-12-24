@@ -11,16 +11,16 @@ pub type TableInfoLockStateWrite = TableInfoLockWrite;
 /// Aggregate accounting produced by a prepared `TableInfo` lock rewrite.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RewriteReport {
-    pub(super) input_bytes: usize,
-    pub(super) output_bytes: usize,
-    pub(super) fields: usize,
-    pub(super) work_bytes: usize,
-    pub(super) max_depth: u32,
-    pub(super) allocations: usize,
-    pub(super) retained_bytes: usize,
-    pub(super) scratch_bytes: usize,
-    pub(super) changed: bool,
-    pub(super) source_fingerprint: u64,
+    input_bytes: usize,
+    output_bytes: usize,
+    fields: usize,
+    work_bytes: usize,
+    max_depth: u32,
+    allocations: usize,
+    retained_bytes: usize,
+    scratch_bytes: usize,
+    changed: bool,
+    source_fingerprint: u64,
 }
 
 impl RewriteReport {
@@ -88,14 +88,14 @@ impl RewriteReport {
 /// Exact accounting ceilings required by a prepared lock rewrite.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RewriteExecutionRequirements {
-    pub(super) input_bytes: usize,
-    pub(super) output_bytes: usize,
-    pub(super) fields: usize,
-    pub(super) work_bytes: usize,
-    pub(super) max_depth: u32,
-    pub(super) allocations: usize,
-    pub(super) retained_bytes: usize,
-    pub(super) scratch_bytes: usize,
+    input_bytes: usize,
+    output_bytes: usize,
+    fields: usize,
+    work_bytes: usize,
+    max_depth: u32,
+    allocations: usize,
+    retained_bytes: usize,
+    scratch_bytes: usize,
 }
 
 impl RewriteExecutionRequirements {
@@ -164,14 +164,14 @@ impl RewriteExecutionRequirements {
 /// Caller-provided ceilings replayed before the output buffer is allocated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RewriteExecutionLimits {
-    pub(super) input_bytes: usize,
-    pub(super) output_bytes: usize,
-    pub(super) fields: usize,
-    pub(super) work_bytes: usize,
-    pub(super) max_depth: u32,
-    pub(super) allocations: usize,
-    pub(super) retained_bytes: usize,
-    pub(super) scratch_bytes: usize,
+    input_bytes: usize,
+    output_bytes: usize,
+    fields: usize,
+    work_bytes: usize,
+    max_depth: u32,
+    allocations: usize,
+    retained_bytes: usize,
+    scratch_bytes: usize,
 }
 
 impl RewriteExecutionLimits {
@@ -248,7 +248,7 @@ impl RewriteExecutionLimits {
 /// Candidate bytes and the report produced by one prepared execution.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RewriteOutput {
-    pub(super) bytes: Vec<u8>,
+    bytes: Vec<u8>,
     report: RewriteReport,
 }
 
@@ -293,13 +293,13 @@ pub type TableInfoLockRewriteOutput = RewriteOutput;
 /// Borrowed, strictly preflighted `TSD.DrawableArchive.locked` rewrite.
 #[derive(Debug, Clone, Copy)]
 pub struct PreparedTableInfoLockRewrite<'source> {
-    pub(super) source: &'source [u8],
-    pub(super) write: TableInfoLockWrite,
+    source: &'source [u8],
+    write: TableInfoLockWrite,
     target_locked: Option<bool>,
-    pub(super) options: DecodeOptions,
+    options: DecodeOptions,
     report: RewriteReport,
-    pub(super) requirements: RewriteExecutionRequirements,
-    pub(super) current: TableInfoSnapshot,
+    requirements: RewriteExecutionRequirements,
+    current: TableInfoSnapshot,
 }
 
 impl<'source> PreparedTableInfoLockRewrite<'source> {

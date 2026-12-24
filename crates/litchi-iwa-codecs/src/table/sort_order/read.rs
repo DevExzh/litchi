@@ -56,7 +56,7 @@ impl ParsedSort {
 #[derive(Debug, Clone)]
 pub(super) struct ParsedRule {
     pub(super) column: u32,
-    pub(super) direction: SortDirection,
+    direction: SortDirection,
     pub(super) payload: Vec<u8>,
     pub(super) fields: Vec<FieldSpan>,
 }

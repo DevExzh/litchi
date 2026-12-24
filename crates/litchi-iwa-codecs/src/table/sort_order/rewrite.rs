@@ -121,8 +121,8 @@ impl RewriteExecutionLimits {
 /// Candidate model bytes and exact execution accounting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RewriteOutput {
-    pub(super) bytes: Vec<u8>,
-    pub(super) report: DecodeReport,
+    bytes: Vec<u8>,
+    report: DecodeReport,
 }
 
 impl RewriteOutput {
@@ -147,12 +147,12 @@ impl RewriteOutput {
 /// Prepared source-borrowing field-44 rewrite.
 #[derive(Debug, Clone)]
 pub struct PreparedTableSortOrderRewrite<'source> {
-    pub(super) source: &'source [u8],
-    pub(super) desired: Option<SortOrderSnapshot>,
-    pub(super) options: DecodeOptions,
+    source: &'source [u8],
+    desired: Option<SortOrderSnapshot>,
+    options: DecodeOptions,
     current: ParsedModel,
-    pub(super) report: DecodeReport,
-    pub(super) requirements: RewriteExecutionRequirements,
+    report: DecodeReport,
+    requirements: RewriteExecutionRequirements,
 }
 
 impl<'source> PreparedTableSortOrderRewrite<'source> {

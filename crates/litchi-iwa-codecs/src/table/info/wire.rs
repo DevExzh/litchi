@@ -35,7 +35,7 @@ pub(super) enum StrictValue<'source> {
 pub(super) struct StrictField<'source> {
     pub(super) number: u32,
     wire_type: buffa::encoding::WireType,
-    pub(super) value: StrictValue<'source>,
+    value: StrictValue<'source>,
 }
 
 impl<'source> StrictField<'source> {

@@ -52,14 +52,14 @@ pub(super) struct StylesheetScan {
     pub(super) child_edges_len: usize,
     pub(super) child_entry_parents: [u64; MAX_REGISTRY_FACTS],
     pub(super) child_entry_parent_len: usize,
-    pub(super) parent_identifier: Option<u64>,
+    parent_identifier: Option<u64>,
     pub(super) fields: usize,
     pub(super) work_bytes: usize,
     pub(super) max_depth: u32,
 }
 
 impl StylesheetScan {
-    pub(super) fn report(self, source_len: usize) -> DecodeReport {
+    fn report(self, source_len: usize) -> DecodeReport {
         DecodeReport {
             input_bytes: source_len,
             fields: self.fields,

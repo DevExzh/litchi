@@ -131,20 +131,20 @@ fn validate_input(source: &[u8], options: DecodeOptions) -> Result<(), DecodeErr
 
 #[derive(Debug)]
 pub(super) struct Budget {
-    pub(super) fields: usize,
-    pub(super) work_bytes: usize,
-    pub(super) text_bytes: usize,
-    pub(super) max_fields: usize,
-    pub(super) max_work_bytes: usize,
-    pub(super) max_text_bytes: usize,
-    pub(super) max_depth: u32,
-    pub(super) recursion_limit: u32,
+    fields: usize,
+    work_bytes: usize,
+    text_bytes: usize,
+    max_fields: usize,
+    max_work_bytes: usize,
+    max_text_bytes: usize,
+    max_depth: u32,
+    recursion_limit: u32,
     source_len: usize,
     source_cursor: usize,
 }
 
 impl Budget {
-    pub(super) const fn new(options: DecodeOptions, source_len: usize) -> Self {
+    const fn new(options: DecodeOptions, source_len: usize) -> Self {
         Self {
             fields: 0,
             work_bytes: 0,
@@ -159,7 +159,7 @@ impl Budget {
         }
     }
 
-    pub(super) fn field(&mut self) -> Result<(), DecodeError> {
+    fn field(&mut self) -> Result<(), DecodeError> {
         let observed = self.fields.checked_add(1).ok_or_else(|| {
             DecodeError::limit(DecodeLimit::Fields {
                 observed: usize::MAX,
@@ -205,7 +205,7 @@ impl Budget {
         self.source_pass(delta)
     }
 
-    pub(super) fn text(&mut self, bytes: usize) -> Result<(), DecodeError> {
+    fn text(&mut self, bytes: usize) -> Result<(), DecodeError> {
         let observed = self.text_bytes.checked_add(bytes).ok_or_else(|| {
             DecodeError::limit(DecodeLimit::Text {
                 observed: usize::MAX,

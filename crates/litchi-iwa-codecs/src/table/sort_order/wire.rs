@@ -23,11 +23,11 @@ struct Varint {
 }
 
 pub(super) struct Budget {
-    pub(super) options: DecodeOptions,
+    options: DecodeOptions,
     pub(super) fields: usize,
     pub(super) work: usize,
     pub(super) max_depth: u32,
-    pub(super) rules: usize,
+    rules: usize,
     pub(super) scratch_bytes: usize,
     pub(super) allocations: usize,
 }
@@ -45,7 +45,7 @@ impl Budget {
         }
     }
 
-    pub(super) fn field(&mut self) -> Result<(), DecodeError> {
+    fn field(&mut self) -> Result<(), DecodeError> {
         self.fields = self
             .fields
             .checked_add(1)
