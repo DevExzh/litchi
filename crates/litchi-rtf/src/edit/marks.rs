@@ -762,9 +762,11 @@ fn assemble(input: &str, bytes: &[u8], mut splices: Vec<Splice>) -> Result<Vec<u
     let groups: Vec<_> = (0..splices.len())
         .filter(|&i| splices.get(i).is_some_and(is_group))
         .collect();
-    let ranges = groups.iter().filter_map(|&i| splices.get(i));
-    let spaces: Vec<_> =
-        inline::delimiters(input.as_bytes(), ranges.map(|splice| &splice.range)).collect();
+    let ranges: Vec<_> = groups
+        .iter()
+        .filter_map(|&i| Some(splices.get(i)?.range.clone()))
+        .collect();
+    let spaces = inline::delimiters(input.as_bytes(), &ranges);
     for i in spaces {
         if let Some(splice) = groups.get(i).and_then(|&i| splices.get_mut(i)) {
             splice.bytes.push(' ');

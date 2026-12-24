@@ -13,6 +13,13 @@ use std::collections::HashSet;
 
 mod field;
 
+/// An error that names the key as it was typed.
+fn refuse(code: Code, key: &str, message: &'static str) -> Error {
+    Error::new(code, message)
+        .with_property_wire(key.to_owned())
+        .with_format(FileFormat::Rtf)
+}
+
 /// The kinds that keep a position of their own under a paragraph or the file.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -198,29 +205,25 @@ impl Objects {
             }
             name = Some((key, value.as_text().unwrap_or_default()));
         }
-        let (key, name) = name.ok_or_else(|| {
-            Error::new(Code::MissingProperty, "a bookmark needs its name")
-                .with_property_wire("name")
-                .with_format(FileFormat::Rtf)
-        })?;
+        let (key, name) =
+            name.ok_or_else(|| refuse(Code::MissingProperty, "name", "a bookmark needs its name"))?;
         let object = InlineObject::bookmark(name.to_owned()).map_err(|_| {
-            Error::new(
+            refuse(
                 Code::InvalidValue,
+                key,
                 "a bookmark name has 1 to 255 characters without braces, backslashes and controls",
             )
-            .with_property_wire(key.to_owned())
-            .with_format(FileFormat::Rtf)
         })?;
         let names = self.names.get_or_insert_with(|| {
             let marks = file.0.package.raw().bookmarks().bookmarks();
             marks.iter().map(|mark| mark.name.to_string()).collect()
         });
         if names.contains(name) {
-            return Err(
-                Error::new(Code::DuplicateName, "a bookmark with this name exists")
-                    .with_property_wire(key.to_owned())
-                    .with_format(FileFormat::Rtf),
-            );
+            return Err(refuse(
+                Code::DuplicateName,
+                key,
+                "a bookmark with this name exists",
+            ));
         }
         Ok((object, name.to_owned()))
     }
@@ -315,17 +318,26 @@ impl Objects {
         limits: &SemanticLimits,
         first: Option<usize>,
     ) -> Result<Commit> {
-        let mut items: Vec<_> = self.items.into_iter().enumerate().collect();
-        items.sort_by_key(|(_, (place, _))| *place);
-        let order: Vec<_> = items.iter().map(|(i, _)| *i).collect();
-        let items = items.into_iter().map(|(_, ((p, _), o))| (p, o)).collect();
+        let mut order: Vec<_> = self
+            .items
+            .iter()
+            .enumerate()
+            .map(|(i, ((p, end), _))| (p * 2 + usize::from(*end), i))
+            .collect();
+        order.sort_unstable();
+        let mut items: Vec<_> = self.items.into_iter().map(Some).collect();
+        let items = order
+            .iter()
+            .filter_map(|&(_, i)| items.get_mut(i)?.take())
+            .map(|((p, _), object)| (p, object))
+            .collect();
         let native = native_edit(file, limits)?
             .commit_inline(InlineChange::Insert(items))
             .map_err(|e| {
                 if let litchi_rtf::edit::Error::Update { index, source } = e {
                     let error = Error::from(*source);
                     if let Some(start) = first {
-                        let item = order.get(index).copied().unwrap_or(index);
+                        let item = order.get(index).map_or(index, |(_, i)| *i);
                         return error.with_item(start + item);
                     }
                     return error;

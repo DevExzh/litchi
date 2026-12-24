@@ -39,21 +39,24 @@ fn groups<'a>(source: &'a Source<'_>, package: &Package) -> Result<Vec<&'a Group
     // another field's instruction as a part of that instruction.
     let mut groups = Vec::new();
     let mut instruction = 0;
-    for group in &source.groups {
+    for (i, group) in source.groups.iter().enumerate() {
         if group.open < instruction {
             continue;
         }
         match group.word.as_slice() {
-            b"field" => groups.push(group),
+            b"field" => groups.push((group.close, i)),
             b"fldinst" => instruction = group.close,
             _ => {},
         }
     }
-    groups.sort_unstable_by_key(|g| g.close);
+    groups.sort_unstable();
     if groups.len() != package.fields().len() {
         return Err(UNSAFE);
     }
-    Ok(groups)
+    Ok(groups
+        .into_iter()
+        .filter_map(|(_, i)| source.groups.get(i))
+        .collect())
 }
 
 /// For every body paragraph, the number of fields of the body and its table
@@ -131,7 +134,6 @@ pub(super) fn remove(
         edits.push((group.range.clone(), crossing(source, group)));
     }
     removed.sort_unstable();
-    edits.sort_unstable_by_key(|(range, _)| range.start);
     Ok(removed)
 }
 
@@ -139,7 +141,7 @@ pub(super) fn remove(
 /// They belong to a bookmark or a comment that outlives the field.
 fn crossing(source: &Source<'_>, field: &Group) -> Vec<u8> {
     let first = source.groups.partition_point(|g| g.open <= field.open);
-    let mut open: HashMap<_, Vec<usize>> = HashMap::new();
+    let mut open: HashMap<String, usize> = HashMap::new();
     let mut kept = Vec::new();
     for (i, group) in source.groups.iter().enumerate().skip(first) {
         if group.open > field.close {
@@ -149,14 +151,15 @@ fn crossing(source: &Source<'_>, field: &Group) -> Vec<u8> {
         let Some(pair) = RANGES.iter().position(|pair| pair.contains(&word)) else {
             continue;
         };
-        let starts = open.entry((pair, source.group_text(group))).or_default();
+        let mut name = source.group_text(group);
+        name.push(if pair == 0 { 'b' } else { 'c' });
         if RANGES.iter().any(|[start, _]| *start == word) {
-            starts.push(i);
-        } else if starts.pop().is_none() {
+            kept.extend(open.insert(name, i));
+        } else if open.remove(&name).is_none() {
             kept.push(i);
         }
     }
-    kept.extend(open.into_values().flatten());
+    kept.extend(open.into_values());
     kept.sort_unstable();
     kept.iter()
         .filter_map(|&i| source.bytes().get(source.groups.get(i)?.range.clone()))

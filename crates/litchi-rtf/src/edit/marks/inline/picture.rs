@@ -1,7 +1,7 @@
 //! Word inline picture groups, including paired legacy fallback groups.
 
 use super::super::{escape, picture::PicturePatch};
-use super::{Error, Expected, InlineObject, Package, Source, Splices, UNSAFE};
+use super::{Error, Expected, InlineObject, Package, Source, Splices, UNSAFE, paragraph_ranges};
 use crate::edit::picture_payload::hex_digit;
 use crate::{ImageType, Picture, PictureCompatibilityKind as Wrapper};
 use std::borrow::Cow;
@@ -15,11 +15,7 @@ const WRAPPER: &[u8] = br"{\*\shppict";
 /// `\shppict` wrapper: a second such wrapper at one place is read as a
 /// duplicate of the first.
 pub(super) fn unwrap_neighbors(package: &Package, items: &mut [(usize, InlineObject)]) {
-    let ranges: Vec<_> = package
-        .body()
-        .paragraphs()
-        .map(|p| p.text_range())
-        .collect();
+    let ranges = paragraph_ranges(package);
     let taken = package.model().picture_compatibility_records();
     let mut last = None;
     for (p, object) in items {

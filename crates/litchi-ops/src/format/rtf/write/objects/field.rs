@@ -1,6 +1,8 @@
 //! Fields and links with the keys, types and stored results of DOCX.
 
-use super::{Code, Error, FileFormat, InlineObject, K, NewNode, Result, update::unsupported};
+use super::{
+    Code, Error, FileFormat, InlineObject, K, NewNode, Result, refuse, update::unsupported,
+};
 use crate::format::field_code::{FIELD_TYPES, Operands, picture, typed};
 use crate::props::{CoerceScratch, Props, safe_coerce_error};
 use crate::value::{Scalar, ValueType};
@@ -42,9 +44,7 @@ pub(super) fn shortcut(kind: &str) -> Option<&'static str> {
 }
 
 fn invalid(key: &str) -> Error {
-    Error::new(Code::InvalidValue, "invalid RTF field value")
-        .with_property_wire(key)
-        .with_format(FileFormat::Rtf)
+    refuse(Code::InvalidValue, key, "invalid RTF field value")
 }
 
 /// The assigned texts in the order of `names`, each with its spelled key.
@@ -96,13 +96,12 @@ fn values<'a>(
     Ok(values)
 }
 
-fn missing(key: &'static str) -> Error {
-    Error::new(
+fn missing(key: &str) -> Error {
+    refuse(
         Code::MissingProperty,
+        key,
         "supply a target or instruction for the RTF field",
     )
-    .with_property_wire(key)
-    .with_format(FileFormat::Rtf)
 }
 
 /// The encoded field and whether it reads back as a link.

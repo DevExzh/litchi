@@ -2,7 +2,6 @@
 
 use super::super::{check_name, escape};
 use super::{Error, Expected, InlineObject, Package};
-use std::collections::HashSet;
 
 impl InlineObject {
     /// Create a bookmark that marks a position.
@@ -22,19 +21,29 @@ impl InlineObject {
 
 /// Bookmark names are unique in a document.
 pub(super) fn admit(package: &Package, items: &[(usize, InlineObject)]) -> Result<(), Error> {
-    let mut names = HashSet::new();
-    for (i, (_, object)) in items.iter().enumerate() {
-        if let Expected::Bookmark(name) = &object.expected {
-            if names.is_empty() {
-                let held = package.model().bookmarks().bookmarks();
-                names.extend(held.iter().map(|mark| mark.name.as_ref()));
-            }
-            if !names.insert(name.as_str()) {
-                return Err(Error::unsupported_source(
-                    "another RTF bookmark already has this name",
-                )
-                .at_update(i));
-            }
+    let added = || {
+        items
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (_, object))| match &object.expected {
+                Expected::Bookmark(name) => Some((i, name.as_str())),
+                _ => None,
+            })
+    };
+    let mut names: Vec<_> = added().map(|(_, name)| name).collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    let held = package.model().bookmarks().bookmarks();
+    names.extend(held.iter().map(|mark| mark.name.as_ref()));
+    names.sort_unstable();
+    for (i, name) in added() {
+        let first = names.partition_point(|held| *held < name);
+        if names.get(first + 1) == Some(&name) {
+            return Err(
+                Error::unsupported_source("another RTF bookmark already has this name")
+                    .at_update(i),
+            );
         }
     }
     Ok(())

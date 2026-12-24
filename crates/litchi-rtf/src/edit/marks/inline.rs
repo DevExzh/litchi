@@ -185,28 +185,29 @@ fn undelimited(input: &[u8]) -> bool {
 }
 
 /// The removed groups that leave a space behind: a control word that a group
-/// delimited would run into the text that follows. `edits` are in source order.
-pub(super) fn delimiters<'a>(
-    input: &'a [u8],
-    edits: impl Iterator<Item = &'a Range<usize>> + 'a,
-) -> impl Iterator<Item = usize> + 'a {
-    let mut edits = edits.enumerate().peekable();
-    std::iter::from_fn(move || {
-        loop {
-            let (i, first) = edits.next()?;
-            let mut end = first.end;
-            while let Some((_, range)) = edits.next_if(|(_, range)| range.start == end) {
-                end = range.end;
-            }
-            if input
-                .get(end)
-                .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'-'))
-                && undelimited(input.get(..first.start).unwrap_or_default())
-            {
-                return Some(i);
-            }
+/// delimited would run into the text that follows. `removed` is in source order.
+pub(super) fn delimiters(input: &[u8], removed: &[Range<usize>]) -> Vec<usize> {
+    let mut spaces = Vec::new();
+    let mut run = 0;
+    for (i, range) in removed.iter().enumerate() {
+        // Adjacent groups go as one, and the first one leaves the space.
+        if removed
+            .get(i + 1)
+            .is_some_and(|next| next.start == range.end)
+        {
+            continue;
         }
-    })
+        let first = std::mem::replace(&mut run, i + 1);
+        let start = removed.get(first).map_or(0, |range| range.start);
+        if input
+            .get(range.end)
+            .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'-'))
+            && undelimited(input.get(..start).unwrap_or_default())
+        {
+            spaces.push(first);
+        }
+    }
+    spaces
 }
 
 impl Edit {
@@ -276,8 +277,8 @@ impl Edit {
             },
         }
         if !matches!(change, InlineChange::Insert(_)) {
-            let spaces: Vec<_> =
-                delimiters(source.bytes(), edits.iter().map(|(range, _)| range)).collect();
+            let removed: Vec<_> = edits.iter().map(|(range, _)| range.clone()).collect();
+            let spaces = delimiters(source.bytes(), &removed);
             for i in spaces {
                 if let Some((_, bytes)) = edits.get_mut(i).filter(|(_, bytes)| bytes.is_empty()) {
                     bytes.push(b' ');
@@ -302,7 +303,7 @@ impl Edit {
             return Err(UNSAFE);
         }
         match change {
-            InlineChange::Insert(items) => verify(&package, &next, items)?,
+            InlineChange::Insert(items) => verify(&package, &next, &items)?,
             InlineChange::RemovePictures(indices) => {
                 if next.inline_pictures_from(0, 0).count() + indices.len()
                     != package.inline_pictures_from(0, 0).count()
@@ -316,68 +317,89 @@ impl Edit {
     }
 }
 
-fn verify(old: &Package, new: &Package, items: Vec<(usize, InlineObject)>) -> Result<(), Error> {
-    let ranges: Vec<_> = old.body().paragraphs().map(|p| p.text_range()).collect();
-    let mut marks = new.model().bookmarks().bookmarks().iter();
-    let mut kept = old.model().bookmarks().bookmarks().iter().peekable();
-    let mut pictures = new.inline_pictures_from(0, 0);
-    let mut original = old.inline_pictures_from(0, 0).peekable();
-    fn fields(p: &Package) -> impl Iterator<Item = &crate::Field<'_>> {
-        p.fields()
-            .iter()
-            .filter(|f| f.owner == crate::FieldOwner::Body)
-    }
-    let mut after = fields(new);
-    let mut before = fields(old).peekable();
-    for (i, (p, object)) in items.into_iter().enumerate() {
-        let range = ranges.get(p).ok_or(UNSAFE)?;
+/// The native index and the text position of every picture, field and
+/// bookmark of the body.
+fn positions(package: &Package) -> [Vec<(usize, usize)>; 3] {
+    let fields = package.fields().iter().enumerate();
+    let marks = package.model().bookmarks().bookmarks().iter().enumerate();
+    [
+        package.inline_pictures_from(0, 0).collect(),
+        fields
+            .filter(|(_, f)| f.owner == crate::FieldOwner::Body)
+            .map(|(i, f)| (i, f.position))
+            .collect(),
+        marks.map(|(i, mark)| (i, mark.position)).collect(),
+    ]
+}
+
+fn verify(old: &Package, new: &Package, items: &[(usize, InlineObject)]) -> Result<(), Error> {
+    let ranges = paragraph_ranges(old);
+    let [pictures, fields, marks] = positions(old);
+    let after = positions(new);
+    // For each kind, the old objects, and how many of them and of the
+    // inserted ones have been passed.
+    let mut kinds = [(pictures, 0, 0), (fields, 0, 0), (marks, 0, 0)];
+    for (i, (p, object)) in items.iter().enumerate() {
+        let range = ranges.get(*p).ok_or(UNSAFE)?;
         let at = if object.at_start {
             range.start
         } else {
             range.end
         };
-        let valid = match object.expected {
-            Expected::Picture(patch) => {
-                while original.next_if(|(_, pos)| *pos <= at).is_some() {
-                    pictures.next();
-                }
-                pictures.next().is_some_and(|(index, pos)| {
-                    let Some(pic) = new.pictures().get(index) else {
-                        return false;
-                    };
-                    pos == at
-                        && Some(pic.data()) == patch.data.as_deref()
-                        && pic.alt_text().unwrap_or_default()
-                            == patch.alt.as_deref().unwrap_or_default()
-                        && pic.display_twips() == patch.extent
-                })
-            },
-            Expected::Field(code, text) => {
-                while before.next_if(|f| f.position <= at).is_some() {
-                    after.next();
-                }
-                after
-                    .next()
-                    .is_some_and(|f| f.position == at && f.instruction == code && f.result == text)
-            },
-            Expected::Bookmark(name) => {
-                while kept.next_if(|m| m.position <= at).is_some() {
-                    marks.next();
-                }
-                marks
-                    .next()
-                    .is_some_and(|m| m.position == at && m.content.is_empty() && m.name == name)
-            },
+        let kind = match object.expected {
+            Expected::Picture(_) => 0,
+            Expected::Field(..) => 1,
+            Expected::Bookmark(_) => 2,
         };
+        let (before, kept, added) = kinds.get_mut(kind).ok_or(UNSAFE)?;
+        while before.get(*kept).is_some_and(|(_, pos)| *pos <= at) {
+            *kept += 1;
+        }
+        let found = after.get(kind).and_then(|all| all.get(*kept + *added));
+        *added += 1;
+        let valid = found
+            .filter(|(_, pos)| *pos == at)
+            .is_some_and(|(index, _)| object.expected.matches(new, *index));
         if !valid {
             return Err(UNSAFE.at_update(i));
         }
     }
-    if original.count() != pictures.count()
-        || before.count() != after.count()
-        || kept.count() != marks.count()
-    {
-        return Err(UNSAFE);
+    for ((before, _, added), after) in kinds.iter().zip(&after) {
+        if before.len() + added != after.len() {
+            return Err(UNSAFE);
+        }
     }
     Ok(())
+}
+
+impl Expected {
+    fn matches(&self, package: &Package, index: usize) -> bool {
+        match self {
+            Self::Picture(patch) => package.pictures().get(index).is_some_and(|pic| {
+                Some(pic.data()) == patch.data.as_deref()
+                    && pic.alt_text().unwrap_or_default()
+                        == patch.alt.as_deref().unwrap_or_default()
+                    && pic.display_twips() == patch.extent
+            }),
+            Self::Field(code, text) => package
+                .fields()
+                .get(index)
+                .is_some_and(|f| f.instruction == *code && f.result == *text),
+            Self::Bookmark(name) => package
+                .model()
+                .bookmarks()
+                .bookmarks()
+                .get(index)
+                .is_some_and(|mark| mark.content.is_empty() && mark.name == *name),
+        }
+    }
+}
+
+/// The text range of every body paragraph.
+fn paragraph_ranges(package: &Package) -> Vec<Range<usize>> {
+    package
+        .body()
+        .paragraphs()
+        .map(|p| p.text_range())
+        .collect()
 }
