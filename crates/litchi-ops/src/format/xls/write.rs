@@ -681,7 +681,14 @@ fn admit_sheet_property(
                     Ok(())
                 },
             })
-            .map_err(|error| error.with_format(FileFormat::Xls))?;
+            .map_err(|error| {
+                let error = error.with_format(FileFormat::Xls);
+                if key.eq_ignore_ascii_case("autoFilter") {
+                    error.with_property_wire(key.as_str())
+                } else {
+                    error
+                }
+            })?;
     }
     let Some(assignment) = assignment else {
         return Err(Error::new(

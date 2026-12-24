@@ -173,7 +173,14 @@ pub(crate) fn add_sheet(
                     Ok(())
                 },
             })
-            .map_err(|error| error.with_format(FileFormat::Xls))?;
+            .map_err(|error| {
+                let error = error.with_format(FileFormat::Xls);
+                if key.eq_ignore_ascii_case("autoFilter") {
+                    error.with_property_wire(key.as_str())
+                } else {
+                    error
+                }
+            })?;
     }
     let count = tab_count(file)?;
     let position = add_position(file, count, node.placement())?;
