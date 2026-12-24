@@ -41,16 +41,8 @@ pub(crate) fn check_background_alpha(props: &crate::Props<'_>) -> crate::Result<
     use crate::value::{Scalar, ValueType};
     use crate::{Code, Error};
     let mut color = None;
-    let mut opacity = None;
     for (key, value) in props.iter() {
-        let slot = if key.eq_ignore_ascii_case("background.alpha") {
-            &mut opacity
-        } else if key.eq_ignore_ascii_case("background") {
-            &mut color
-        } else {
-            continue;
-        };
-        if slot.replace((key, value)).is_some() {
+        if key.eq_ignore_ascii_case("background") && color.replace(value).is_some() {
             return Err(Error::new(
                 Code::InvalidArgument,
                 "a background property was assigned twice",
@@ -58,7 +50,7 @@ pub(crate) fn check_background_alpha(props: &crate::Props<'_>) -> crate::Result<
             .with_property_wire(key.as_str()));
         }
     }
-    let (Some((_, color)), Some((key, alpha))) = (color, opacity) else {
+    let Some(color) = color else {
         return Ok(());
     };
     let rgba = color.with_coerced(ValueType::Text, |v| {
@@ -71,21 +63,29 @@ pub(crate) fn check_background_alpha(props: &crate::Props<'_>) -> crate::Result<
     if !matches!(rgba, Ok(true)) {
         return Ok(());
     }
-    alpha
-        .with_coerced(ValueType::Int, |value| {
-            Err(if matches!(value, Some(Scalar::Int(0..=100))) {
-                Error::new(
-                    Code::UnsupportedProperty,
-                    "the background color already supplies an alpha channel",
-                )
-            } else {
-                Error::new(
+    let mut last = None;
+    for (key, alpha) in props.iter() {
+        if !key.eq_ignore_ascii_case("background.alpha") {
+            continue;
+        }
+        alpha
+            .with_coerced(ValueType::Int, |value| match value {
+                Some(Scalar::Int(0..=100)) => Ok(()),
+                _ => Err(Error::new(
                     Code::InvalidValue,
                     "expected a background opacity from 0 to 100",
-                )
+                )),
             })
-        })
-        .map_err(|e| e.with_property_wire(key.as_str()))
+            .map_err(|e| e.with_property_wire(key.as_str()))?;
+        last = Some(key);
+    }
+    last.map_or(Ok(()), |key| {
+        Err(Error::new(
+            Code::UnsupportedProperty,
+            "the background color already supplies an alpha channel",
+        )
+        .with_property_wire(key.as_str()))
+    })
 }
 
 /// Presentation tab stops use twips for bare numbers. Alignment follows

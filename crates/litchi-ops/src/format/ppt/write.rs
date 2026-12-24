@@ -2084,7 +2084,11 @@ fn admit_slide_props(
             )
             .with_format(FileFormat::Ppt)
         })?;
-        if seen_properties & bit != 0 {
+        // These setters accept a repeated value and refuse a different one,
+        // so that warning mode can skip the key and apply the others.
+        let repeatable = matches!(entry.spec.name, "background.alpha" | "background.mode")
+            || entry.spec.name == "name" && nodes.iter().all(|n| n.element() == Kind::SlideMaster);
+        if seen_properties & bit != 0 && !repeatable {
             return Err(Error::new(
                 Code::InvalidArgument,
                 "a PPT slide property was assigned more than once",
@@ -2099,6 +2103,12 @@ fn admit_slide_props(
                     let Some(Scalar::Text(text)) = value else {
                         return Err(invalid_geometry("expected a slide name"));
                     };
+                    if values.name.as_ref().is_some_and(|old| old != text) {
+                        return Err(Error::new(
+                            Code::UnsupportedProperty,
+                            "the name was assigned different values",
+                        ));
+                    }
                     values.name = Some(text.to_owned());
                     Ok(())
                 },

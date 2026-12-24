@@ -32,6 +32,17 @@ fn unsupported(message: &'static str) -> Error {
     Error::new(Code::UnsupportedProperty, message)
 }
 
+/// Repeating a value is harmless. Two different values contradict each other.
+fn assign_once<T: PartialEq>(slot: &mut Option<T>, value: T) -> Result<()> {
+    if slot
+        .replace(value)
+        .is_some_and(|old| slot.as_ref() != Some(&old))
+    {
+        return Err(unsupported("the property was assigned different values"));
+    }
+    Ok(())
+}
+
 pub(in crate::format::ppt) fn assign(
     edit: &mut BackgroundEdit,
     name: &str,
@@ -40,7 +51,7 @@ pub(in crate::format::ppt) fn assign(
 ) -> Result<()> {
     match (name, value) {
         ("background.mode", Some(Scalar::Text(mode))) => {
-            edit.tiled = Some(if mode.eq_ignore_ascii_case("stretch") {
+            let tiled = if mode.eq_ignore_ascii_case("stretch") {
                 false
             } else if mode.eq_ignore_ascii_case("tile") {
                 true
@@ -48,12 +59,11 @@ pub(in crate::format::ppt) fn assign(
                 return Err(unsupported("centered pictures have no PPT background mode"));
             } else {
                 return Err(invalid());
-            });
+            };
+            assign_once(&mut edit.tiled, tiled)?;
         },
-        ("background.alpha", Some(Scalar::Int(n)))
-            if (0..=100).contains(&n) && edit.opacity.is_none() =>
-        {
-            edit.opacity = Some(fixed(n as f64, 100.)?);
+        ("background.alpha", Some(Scalar::Int(n))) if (0..=100).contains(&n) => {
+            assign_once(&mut edit.opacity, fixed(n as f64, 100.)?)?;
         },
         ("background", v) => {
             let s = match v {

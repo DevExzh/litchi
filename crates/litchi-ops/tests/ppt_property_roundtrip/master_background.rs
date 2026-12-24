@@ -394,24 +394,25 @@ fn warning_mode_validates_numeric_colors_and_repeated_alpha_before_skipping() {
     };
     let file = open(DECK);
     let warn = Options::new().unsupported(Unsupported::Warn);
-    for (extra, expected) in [
-        ("", None),
-        (r#","Background.Alpha":50"#, Some(Code::InvalidArgument)),
+    for (extra, valid) in [
+        ("", true),
+        (r#","Background.Alpha":50"#, true),
+        (r#","Background.Alpha":101"#, false),
     ] {
         let json = format!(
             r#"[{{"command":"set","path":"/slide[1]","props":{{"background":11442200,"background.alpha":30,"name":"Updated"{extra}}}}}]"#
         );
         let items = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
         let result = file.batch_with(&items, &warn);
-        if let Some(code) = expected {
-            assert_eq!(result.unwrap_err().code(), code);
-        } else {
-            let changed = result.unwrap();
-            let values = props(changed.file(), "/slide[1]");
-            assert_eq!(values["background"], "#114422");
-            assert_eq!(values["background.alpha"], "0");
-            assert_eq!(values["name"], "Updated");
+        if !valid {
+            assert_eq!(result.unwrap_err().code(), Code::InvalidValue);
+            continue;
         }
+        let changed = result.unwrap();
+        let values = props(changed.file(), "/slide[1]");
+        assert_eq!(values["background"], "#114422");
+        assert_eq!(values["background.alpha"], "0");
+        assert_eq!(values["name"], "Updated");
     }
 }
 
