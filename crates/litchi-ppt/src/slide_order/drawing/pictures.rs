@@ -337,7 +337,7 @@ fn has_reference(bytes: &[u8]) -> bool {
 }
 
 // Update only changed slots, counting references from live persist owners.
-pub(super) fn release_slots(
+pub(in crate::slide_order) fn release_slots(
     reader: &Presentation,
     document: Option<&[u8]>,
     before: &[u8],

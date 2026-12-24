@@ -119,7 +119,7 @@ mod bitmap;
 mod frames;
 mod gradient;
 mod pattern;
-mod pictures;
+pub(super) mod pictures;
 mod stops;
 
 pub use background::{BackgroundEdit, BackgroundTarget};
@@ -182,7 +182,12 @@ impl Transaction {
                 },
                 Name(_) => false,
                 Description(_) => cell.is_none(),
-                Preset(_) => cell.is_none() && matches!(shape, ShapeEnum::AutoShape(_)),
+                Preset(kind) => {
+                    cell.is_none()
+                        && (matches!(shape, ShapeEnum::AutoShape(_))
+                            || matches!(kind, 32..=40)
+                                && shape.shape_type() == crate::shapes::ShapeType::Connector)
+                },
                 LockAspect(_) => matches!(shape, ShapeEnum::Group(_)),
                 Hidden(_) => cell.is_none(),
                 Shadow(_)
@@ -838,6 +843,18 @@ fn rewrite_fill(
             continue;
         }
         if let DrawingChange::Preset(kind) = change {
+            if matches!(kind, 32..=40) && matches!(preset, 20 | 32..=40) {
+                fields.set(
+                    Id::ShapeConnectorStyle,
+                    match kind {
+                        32 => 0,
+                        33..=36 => 1,
+                        _ => 2,
+                    },
+                )?;
+                preset = *kind;
+                continue;
+            }
             if *kind == preset {
                 continue;
             }
@@ -935,6 +952,14 @@ fn rewrite_fill(
         if child == sp {
             data.extend_from_slice(&((preset << 4) | 2).to_le_bytes());
             data.extend_from_slice(&child[2..]);
+            if matches!(preset, 32..=40)
+                && changes
+                    .iter()
+                    .any(|c| matches!(c, DrawingChange::Preset(_)))
+            {
+                let flags = data.len() - 3;
+                data[flags] |= 1;
+            }
             if opt.is_none() && !fields.0.is_empty() {
                 data.extend_from_slice(&table);
             }
@@ -949,7 +974,7 @@ fn rewrite_fill(
         }
     }
     let mut result = wire::rebuild(shape, &data)?;
-    if repaint {
+    if repaint || matches!(preset, 32..=40) {
         wire::finish_drawing_edit(shape, &mut result, 0)?;
     }
     Ok(result)

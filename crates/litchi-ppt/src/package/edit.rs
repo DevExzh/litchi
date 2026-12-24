@@ -9,6 +9,7 @@
 //! their working document; publishing the candidate only after the complete
 //! call succeeds keeps the canonical transaction failure-atomic.
 
+mod connector;
 mod slides;
 
 use super::{Error as PackageError, OpenOptions, Package};

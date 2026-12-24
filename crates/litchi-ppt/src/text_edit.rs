@@ -3697,6 +3697,12 @@ pub(crate) fn replace_shape_anchor(
         )
         .into());
     }
+    let rewritten = crate::slide_order::connector::follow(
+        rewritten,
+        location.shape_id,
+        source_presentation.source_limits(),
+    )
+    .map_err(|_| Error::Refused(Refusal::UnsupportedDependency))?;
     editor.replace_persisted_record(location.persist_id, rewritten)?;
     let candidate = editor.finish()?;
     crate::font::validate_unrelated_streams(bytes, &candidate)?;

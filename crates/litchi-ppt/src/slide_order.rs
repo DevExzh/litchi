@@ -679,6 +679,8 @@ use artifact::Artifact;
 
 mod add_shape;
 mod blank;
+pub(crate) mod connector;
+pub use connector::ConnectionSite;
 mod drawing;
 mod duplicate;
 pub(crate) mod effective;
