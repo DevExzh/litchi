@@ -1,11 +1,4 @@
-#![expect(
-    clippy::duplicate_mod,
-    reason = "Each codec reports invalid scalar values through its own error type."
-)]
-
-use super::DecodeError;
-
-pub(super) const fn encoded_varint_len(value: u64) -> usize {
+pub(crate) const fn encoded_varint_len(value: u64) -> usize {
     if value == 0 {
         1
     } else {
@@ -13,10 +6,21 @@ pub(super) const fn encoded_varint_len(value: u64) -> usize {
     }
 }
 
-pub(super) fn canonical_bool(value: u64) -> Result<bool, DecodeError> {
+pub(crate) fn canonical_bool(value: u64) -> Option<bool> {
     match value {
-        0 => Ok(false),
-        1 => Ok(true),
-        _ => Err(DecodeError::invalid()),
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn boolean_rejects_nonbinary_values() {
+        assert_eq!(canonical_bool(2), None);
+        assert_eq!(canonical_bool(u64::MAX), None);
     }
 }

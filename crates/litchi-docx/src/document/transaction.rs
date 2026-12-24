@@ -13,6 +13,7 @@ pub(crate) use formatting::{
 };
 #[cfg(feature = "equation")]
 pub(crate) use formatting::{ObjectMarkup, ObjectRewrite};
+use litchi_core::xml::is_xml_char as is_legal_revision_xml_character;
 pub(super) use paragraph_index::ParagraphIndex;
 pub(crate) mod fields;
 #[cfg(test)]
@@ -10423,13 +10424,6 @@ fn validate_revision_element_attributes(
     Ok(())
 }
 
-fn is_legal_revision_xml_character(character: char) -> bool {
-    matches!(
-        character as u32,
-        0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
-    )
-}
-
 fn inspect_revision_descendant(
     namespace: &ResolveResult<'_>,
     name: quick_xml::name::QName<'_>,
@@ -13826,9 +13820,7 @@ fn validate_authored_text(text: &str) -> std::result::Result<(), Refusal> {
 }
 
 fn validate_authored_run_content(text: &str) -> std::result::Result<(), Refusal> {
-    if text.chars().any(|character| {
-        !matches!(character, '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
-    }) {
+    if !litchi_core::xml::is_xml_text(text) {
         return Err(Refusal::StructuralText);
     }
     Ok(())

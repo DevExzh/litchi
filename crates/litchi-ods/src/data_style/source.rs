@@ -1217,56 +1217,11 @@ fn validate_qname(value: &[u8], label: &str) -> Result<()> {
 }
 
 fn valid_ncname(value: &[u8]) -> bool {
-    let Ok(value) = str::from_utf8(value) else {
-        return false;
-    };
-    let mut chars = value.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if !valid_ncname_start(first) {
-        return false;
-    }
-    chars.all(valid_ncname_char)
+    str::from_utf8(value).is_ok_and(litchi_core::xml::is_ncname)
 }
 
 fn valid_xml_name(value: &[u8]) -> bool {
-    let Ok(value) = str::from_utf8(value) else {
-        return false;
-    };
-    let mut chars = value.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if first != ':' && !valid_ncname_start(first) {
-        return false;
-    }
-    chars.all(|character| character == ':' || valid_ncname_char(character))
-}
-
-fn valid_ncname_start(value: char) -> bool {
-    matches!(value, 'A'..='Z' | 'a'..='z' | '_')
-        || matches!(
-            value as u32,
-            0xC0..=0xD6
-                | 0xD8..=0xF6
-                | 0xF8..=0x2FF
-                | 0x370..=0x37D
-                | 0x37F..=0x1FFF
-                | 0x200C..=0x200D
-                | 0x2070..=0x218F
-                | 0x2C00..=0x2FEF
-                | 0x3001..=0xD7FF
-                | 0xF900..=0xFDCF
-                | 0xFDF0..=0xFFFD
-                | 0x10000..=0xEFFFF
-        )
-}
-
-fn valid_ncname_char(value: char) -> bool {
-    valid_ncname_start(value)
-        || matches!(value, '-' | '.' | '0'..='9')
-        || matches!(value as u32, 0xB7 | 0x300..=0x36F | 0x203F..=0x2040)
+    str::from_utf8(value).is_ok_and(litchi_core::xml::is_xml_name)
 }
 
 fn is_xml_whitespace_only(value: &str) -> bool {
@@ -3235,19 +3190,7 @@ fn escape_xml_bounded(value: &str, max_output: usize) -> Result<String> {
     escaped
         .try_reserve_exact(length)
         .map_err(|source| allocation("ODS data-style escaped value", source))?;
-    for character in value.chars() {
-        match character {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '\'' => escaped.push_str("&apos;"),
-            '"' => escaped.push_str("&quot;"),
-            '\t' => escaped.push_str("&#x9;"),
-            '\n' => escaped.push_str("&#xA;"),
-            '\r' => escaped.push_str("&#xD;"),
-            _ => escaped.push(character),
-        }
-    }
+    litchi_core::xml::AttributeEscapes::ALL.write_string(&mut escaped, value);
     Ok(escaped)
 }
 

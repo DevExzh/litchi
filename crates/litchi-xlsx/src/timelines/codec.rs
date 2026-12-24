@@ -990,38 +990,13 @@ pub(super) fn attr(output: &mut Vec<u8>, name: &str, value: &str) {
     output.push(b'\"');
 }
 pub(super) fn escape(output: &mut Vec<u8>, value: &str) {
-    for character in value.chars() {
-        match character {
-            '&' => output.extend_from_slice(b"&amp;"),
-            '<' => output.extend_from_slice(b"&lt;"),
-            '"' => output.extend_from_slice(b"&quot;"),
-            '\t' => output.extend_from_slice(b"&#x9;"),
-            '\n' => output.extend_from_slice(b"&#xA;"),
-            '\r' => output.extend_from_slice(b"&#xD;"),
-            _ => {
-                let mut bytes = [0; 4];
-                output.extend_from_slice(character.encode_utf8(&mut bytes).as_bytes());
-            },
-        }
-    }
+    litchi_core::xml::AttributeEscapes::MINIMAL.write_bytes(output, value);
 }
 
 fn escape_limited(output: &mut BoundedXml, value: &str) -> Result<()> {
-    for character in value.chars() {
-        match character {
-            '&' => output.append(b"&amp;")?,
-            '<' => output.append(b"&lt;")?,
-            '"' => output.append(b"&quot;")?,
-            '\t' => output.append(b"&#x9;")?,
-            '\n' => output.append(b"&#xA;")?,
-            '\r' => output.append(b"&#xD;")?,
-            _ => {
-                let mut bytes = [0; 4];
-                output.append(character.encode_utf8(&mut bytes).as_bytes())?;
-            },
-        }
-    }
-    Ok(())
+    litchi_core::xml::AttributeEscapes::MINIMAL
+        .pieces(value)
+        .try_for_each(|piece| output.append(piece.as_bytes()))
 }
 pub(super) fn escape_text(output: &mut Vec<u8>, value: &str) {
     for character in value.chars() {
