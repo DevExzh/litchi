@@ -4,6 +4,7 @@
 //! sheet's size and formula count, `stats` the cell type distribution.
 
 use std::fmt;
+use std::fmt::Write as _;
 use std::ops::ControlFlow;
 
 use litchi_ods::{CellValue, Sheet};
@@ -107,7 +108,7 @@ fn visit_rows(
     Ok(())
 }
 
-fn text(file: &Ods, options: &Options, out: &mut impl fmt::Write) -> Result<()> {
+fn text(file: &Ods, options: &Options, out: &mut TrimEnd<'_, impl fmt::Write>) -> Result<()> {
     let sheets = worksheets(file)?;
     let clip = options.range.as_ref();
     let mut emitted = 0_u32;
@@ -164,6 +165,8 @@ fn text(file: &Ods, options: &Options, out: &mut impl fmt::Write) -> Result<()> 
                     cell.text
                 )
                 .map_err(sink)?;
+                // Only the view's separators are disposable.
+                out.flush_pending().map_err(sink)?;
             }
             out.write_char('\n').map_err(sink)?;
             emitted = emitted.saturating_add(1);
@@ -529,6 +532,14 @@ struct TrimEnd<'w, W> {
 }
 
 impl<'w, W: fmt::Write> TrimEnd<'w, W> {
+    fn flush_pending(&mut self) -> fmt::Result {
+        if !self.pending.is_empty() {
+            self.out.write_str(&self.pending)?;
+            self.pending.clear();
+        }
+        Ok(())
+    }
+
     fn new(out: &'w mut W) -> Self {
         Self {
             out,
@@ -544,10 +555,7 @@ impl<W: fmt::Write> fmt::Write for TrimEnd<'_, W> {
             self.pending.push_str(text);
             return Ok(());
         }
-        if !self.pending.is_empty() {
-            self.out.write_str(&self.pending)?;
-            self.pending.clear();
-        }
+        self.flush_pending()?;
         self.out.write_str(kept)?;
         self.pending.push_str(&text[kept.len()..]);
         Ok(())
