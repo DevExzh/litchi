@@ -494,7 +494,8 @@ fn set_properties(
     if metadata::is_target(&target) {
         return metadata::set(file, &props, limits);
     }
-    if let Some(path) = target.path()
+    let named_style = super::nav::style_path(&target)?;
+    if let Some(path) = target.path().or(named_style.as_ref())
         && matches!(path.path().steps(), [styles, _] if styles.name().eq_ignore_ascii_case("styles"))
         && let super::node::Item::Style(style) = resolve_exact(file, path)?.item
     {

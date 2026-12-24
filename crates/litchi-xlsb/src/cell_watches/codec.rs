@@ -36,7 +36,6 @@ pub(crate) struct Parsed {
     pub(crate) items: Vec<Item>,
     pub(crate) phonetic_index: Option<usize>,
     pub(crate) phonetic: Option<Info>,
-    pub(crate) end_sheet_index: usize,
 }
 
 pub(crate) fn parse_watch(payload: &[u8], limits: Limits) -> Result<Watch> {
@@ -270,7 +269,6 @@ pub(crate) fn parse_stream(data: &[u8], limits: Limits) -> Result<Parsed> {
         items,
         phonetic_index,
         phonetic,
-        end_sheet_index,
     })
 }
 

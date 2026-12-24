@@ -1,0 +1,748 @@
+//! Strict hidden Buffa projection for the Pages footnote-reference edge.
+//!
+//! The handwritten pass validates the selected known fields and every source
+//! field's wire framing before Buffa observes the payload.  Buffa then
+//! cross-checks the borrowed lazy view.  Unknown fields and all source bytes
+//! remain owned by the caller; this codec has no production encoding path.
+
+use std::{fmt, num::NonZeroU64, str};
+
+use buffa::DecodeOptions as BuffaDecodeOptions;
+
+#[path = "footnote_wire.rs"]
+mod wire;
+use wire::{StrictField, decode_int32, next_strict_field, require_canonical_int32};
+
+#[path = "../input.rs"]
+mod input;
+use input::{take_exact, take_varint};
+
+use litchi_iwa_protos::buffa_pages_footnote_generated::LitchiIwaProjection as projection;
+
+const FOOTNOTE_SUPER_FIELD: u32 = 1;
+const FOOTNOTE_CONTAINED_STORAGE_FIELD: u32 = 2;
+const FOOTNOTE_CUSTOM_MARK_FIELD: u32 = 3;
+const TEXTUAL_STRING_EQUIVALENT_FIELD: u32 = 1;
+const TEXTUAL_KIND_FIELD: u32 = 2;
+const REFERENCE_IDENTIFIER_FIELD: u32 = 1;
+const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;
+const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;
+const MAX_RECURSION_LIMIT: u32 = 64;
+const MIN_SIGN_EXTENDED_INT32: u64 = 0xffff_ffff_8000_0000;
+
+/// Explicit finite resource policy for one focused Pages footnote payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DecodeOptions {
+    max_message_bytes: usize,
+    max_fields: usize,
+    max_work_bytes: usize,
+    recursion_limit: u32,
+}
+
+impl DecodeOptions {
+    /// Build a finite bytes/fields/work/nesting policy.
+    #[must_use]
+    pub const fn new(
+        max_message_bytes: usize,
+        max_fields: usize,
+        max_work_bytes: usize,
+        recursion_limit: u32,
+    ) -> Self {
+        Self {
+            max_message_bytes,
+            max_fields,
+            max_work_bytes,
+            recursion_limit,
+        }
+    }
+
+    /// Build a conservative finite policy from one already-borrowed source.
+    ///
+    /// Callers that have a wider aggregate budget should use [`Self::new`]
+    /// instead. This helper is intentionally source-sized so a direct codec
+    /// caller cannot accidentally hand the lazy Buffa projection an
+    /// unbounded message ceiling.
+    #[must_use]
+    pub fn for_source(source: &[u8]) -> Self {
+        let bytes = source.len().max(1);
+        Self::new(
+            bytes,
+            bytes.saturating_mul(4).max(1),
+            bytes.saturating_mul(16).max(1),
+            8,
+        )
+    }
+
+    fn buffa(self) -> BuffaDecodeOptions {
+        BuffaDecodeOptions::new()
+            .with_max_message_size(self.max_message_bytes)
+            .with_unknown_field_limit(0)
+            .with_element_memory_limit(crate::lazy_view_element_memory_limit(
+                self.max_message_bytes,
+            ))
+            .with_recursion_limit(self.recursion_limit)
+    }
+
+    fn descend(self) -> Result<Self, DecodeError> {
+        let maximum = self.recursion_limit;
+        let recursion_limit = self
+            .recursion_limit
+            .checked_sub(1)
+            .ok_or_else(|| DecodeError::recursion_limit(maximum.saturating_add(1), maximum))?;
+        Ok(Self {
+            recursion_limit,
+            ..self
+        })
+    }
+}
+
+/// Exact generated-free projection of one `TSP.Reference`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReferenceSnapshot {
+    identifier: NonZeroU64,
+    deprecated_type: Option<i32>,
+    deprecated_is_external: Option<bool>,
+}
+
+impl ReferenceSnapshot {
+    /// Native object identifier, proven non-zero by strict preflight.
+    #[must_use]
+    pub const fn identifier(self) -> NonZeroU64 {
+        self.identifier
+    }
+
+    /// Deprecated native object-type hint.
+    #[must_use]
+    pub const fn deprecated_type(self) -> Option<i32> {
+        self.deprecated_type
+    }
+
+    /// Deprecated external-reference marker.
+    #[must_use]
+    pub const fn deprecated_is_external(self) -> Option<bool> {
+        self.deprecated_is_external
+    }
+}
+
+/// Borrowed, generated-free facts from one Pages footnote reference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FootnoteReferenceSnapshot<'source> {
+    super_string_equivalent: Option<&'source str>,
+    super_kind: Option<i32>,
+    contained_storage: Option<ReferenceSnapshot>,
+    custom_mark_string: Option<&'source str>,
+}
+
+impl<'source> FootnoteReferenceSnapshot<'source> {
+    /// Optional textual attachment string-equivalent.
+    #[must_use]
+    pub const fn super_string_equivalent(self) -> Option<&'source str> {
+        self.super_string_equivalent
+    }
+
+    /// Optional native textual attachment kind.
+    #[must_use]
+    pub const fn super_kind(self) -> Option<i32> {
+        self.super_kind
+    }
+
+    /// Optional contained-storage reference.
+    #[must_use]
+    pub const fn contained_storage(self) -> Option<ReferenceSnapshot> {
+        self.contained_storage
+    }
+
+    /// Optional custom marker borrowed from the source payload.
+    #[must_use]
+    pub const fn custom_mark_string(self) -> Option<&'source str> {
+        self.custom_mark_string
+    }
+}
+
+/// Failure from strict Pages footnote preflight or its Buffa cross-check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecodeError {
+    kind: DecodeErrorKind,
+}
+
+/// Finite resource rejected by the Pages footnote codec.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DecodeLimit {
+    /// Source or configured Buffa message bytes exceeded the ceiling.
+    Bytes { observed: usize, maximum: usize },
+    /// Strict wire-field visits exceeded the ceiling.
+    Fields { observed: usize, maximum: usize },
+    /// Strict plus lazy-projection work exceeded the ceiling.
+    Work { observed: usize, maximum: usize },
+    /// Configured or traversed protobuf nesting exceeded the ceiling.
+    Nesting { observed: u32, maximum: u32 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DecodeErrorKind {
+    Wire(buffa::DecodeError),
+    Resource(DecodeLimit),
+    MissingRequired(&'static str),
+    DuplicateSingular(&'static str),
+    NonCanonical(&'static str),
+    ZeroIdentifier(&'static str),
+    InvalidUtf8(&'static str),
+    FieldLimit { observed: usize, maximum: usize },
+    WorkLimit { observed: usize, maximum: usize },
+    Projection,
+}
+
+impl DecodeError {
+    const fn recursion_limit(observed: u32, maximum: u32) -> Self {
+        Self {
+            kind: DecodeErrorKind::Resource(DecodeLimit::Nesting { observed, maximum }),
+        }
+    }
+
+    const fn resource(limit: DecodeLimit) -> Self {
+        Self {
+            kind: DecodeErrorKind::Resource(limit),
+        }
+    }
+
+    const fn missing_required(field: &'static str) -> Self {
+        Self {
+            kind: DecodeErrorKind::MissingRequired(field),
+        }
+    }
+
+    const fn duplicate_singular(field: &'static str) -> Self {
+        Self {
+            kind: DecodeErrorKind::DuplicateSingular(field),
+        }
+    }
+
+    const fn noncanonical(reason: &'static str) -> Self {
+        Self {
+            kind: DecodeErrorKind::NonCanonical(reason),
+        }
+    }
+
+    const fn zero_identifier(field: &'static str) -> Self {
+        Self {
+            kind: DecodeErrorKind::ZeroIdentifier(field),
+        }
+    }
+
+    const fn invalid_utf8(field: &'static str) -> Self {
+        Self {
+            kind: DecodeErrorKind::InvalidUtf8(field),
+        }
+    }
+
+    const fn field_limit(observed: usize, maximum: usize) -> Self {
+        Self {
+            kind: DecodeErrorKind::FieldLimit { observed, maximum },
+        }
+    }
+
+    const fn work_limit(observed: usize, maximum: usize) -> Self {
+        Self {
+            kind: DecodeErrorKind::WorkLimit { observed, maximum },
+        }
+    }
+
+    const fn projection() -> Self {
+        Self {
+            kind: DecodeErrorKind::Projection,
+        }
+    }
+
+    /// Required field absent from the source, when applicable.
+    #[must_use]
+    pub const fn missing_required_field(&self) -> Option<&'static str> {
+        match self.kind {
+            DecodeErrorKind::MissingRequired(field) => Some(field),
+            DecodeErrorKind::Wire(_)
+            | DecodeErrorKind::Resource(_)
+            | DecodeErrorKind::DuplicateSingular(_)
+            | DecodeErrorKind::NonCanonical(_)
+            | DecodeErrorKind::ZeroIdentifier(_)
+            | DecodeErrorKind::InvalidUtf8(_)
+            | DecodeErrorKind::FieldLimit { .. }
+            | DecodeErrorKind::WorkLimit { .. }
+            | DecodeErrorKind::Projection => None,
+        }
+    }
+
+    /// Singular known field repeated in the source, when applicable.
+    #[must_use]
+    pub const fn duplicate_singular_field(&self) -> Option<&'static str> {
+        match self.kind {
+            DecodeErrorKind::DuplicateSingular(field) => Some(field),
+            DecodeErrorKind::Wire(_)
+            | DecodeErrorKind::Resource(_)
+            | DecodeErrorKind::MissingRequired(_)
+            | DecodeErrorKind::NonCanonical(_)
+            | DecodeErrorKind::ZeroIdentifier(_)
+            | DecodeErrorKind::InvalidUtf8(_)
+            | DecodeErrorKind::FieldLimit { .. }
+            | DecodeErrorKind::WorkLimit { .. }
+            | DecodeErrorKind::Projection => None,
+        }
+    }
+
+    /// Stable canonicality failure reason, when applicable.
+    #[must_use]
+    pub const fn noncanonical_reason(&self) -> Option<&'static str> {
+        match self.kind {
+            DecodeErrorKind::NonCanonical(reason) => Some(reason),
+            DecodeErrorKind::Wire(_)
+            | DecodeErrorKind::Resource(_)
+            | DecodeErrorKind::MissingRequired(_)
+            | DecodeErrorKind::DuplicateSingular(_)
+            | DecodeErrorKind::ZeroIdentifier(_)
+            | DecodeErrorKind::InvalidUtf8(_)
+            | DecodeErrorKind::FieldLimit { .. }
+            | DecodeErrorKind::WorkLimit { .. }
+            | DecodeErrorKind::Projection => None,
+        }
+    }
+
+    /// Reference field carrying a forbidden zero identifier, when applicable.
+    #[must_use]
+    pub const fn zero_identifier_field(&self) -> Option<&'static str> {
+        match self.kind {
+            DecodeErrorKind::ZeroIdentifier(field) => Some(field),
+            DecodeErrorKind::Wire(_)
+            | DecodeErrorKind::Resource(_)
+            | DecodeErrorKind::MissingRequired(_)
+            | DecodeErrorKind::DuplicateSingular(_)
+            | DecodeErrorKind::NonCanonical(_)
+            | DecodeErrorKind::InvalidUtf8(_)
+            | DecodeErrorKind::FieldLimit { .. }
+            | DecodeErrorKind::WorkLimit { .. }
+            | DecodeErrorKind::Projection => None,
+        }
+    }
+
+    /// Text field carrying invalid UTF-8, when applicable.
+    #[must_use]
+    pub const fn invalid_utf8_field(&self) -> Option<&'static str> {
+        match self.kind {
+            DecodeErrorKind::InvalidUtf8(field) => Some(field),
+            DecodeErrorKind::Wire(_)
+            | DecodeErrorKind::Resource(_)
+            | DecodeErrorKind::MissingRequired(_)
+            | DecodeErrorKind::DuplicateSingular(_)
+            | DecodeErrorKind::NonCanonical(_)
+            | DecodeErrorKind::ZeroIdentifier(_)
+            | DecodeErrorKind::FieldLimit { .. }
+            | DecodeErrorKind::WorkLimit { .. }
+            | DecodeErrorKind::Projection => None,
+        }
+    }
+
+    /// Observed/configured field counts for a field-limit failure.
+    #[must_use]
+    pub const fn field_limit_values(&self) -> Option<(usize, usize)> {
+        match self.kind {
+            DecodeErrorKind::FieldLimit { observed, maximum } => Some((observed, maximum)),
+            DecodeErrorKind::Wire(_)
+            | DecodeErrorKind::Resource(_)
+            | DecodeErrorKind::MissingRequired(_)
+            | DecodeErrorKind::DuplicateSingular(_)
+            | DecodeErrorKind::NonCanonical(_)
+            | DecodeErrorKind::ZeroIdentifier(_)
+            | DecodeErrorKind::InvalidUtf8(_)
+            | DecodeErrorKind::WorkLimit { .. }
+            | DecodeErrorKind::Projection => None,
+        }
+    }
+
+    /// Observed/configured work bytes for a work-limit failure.
+    #[must_use]
+    pub const fn work_limit_values(&self) -> Option<(usize, usize)> {
+        match self.kind {
+            DecodeErrorKind::WorkLimit { observed, maximum } => Some((observed, maximum)),
+            DecodeErrorKind::Wire(_)
+            | DecodeErrorKind::Resource(_)
+            | DecodeErrorKind::MissingRequired(_)
+            | DecodeErrorKind::DuplicateSingular(_)
+            | DecodeErrorKind::NonCanonical(_)
+            | DecodeErrorKind::ZeroIdentifier(_)
+            | DecodeErrorKind::InvalidUtf8(_)
+            | DecodeErrorKind::FieldLimit { .. }
+            | DecodeErrorKind::Projection => None,
+        }
+    }
+
+    /// Return the typed finite resource failure, when applicable.
+    #[must_use]
+    pub const fn resource_limit(&self) -> Option<DecodeLimit> {
+        match self.kind {
+            DecodeErrorKind::Resource(limit) => Some(limit),
+            DecodeErrorKind::FieldLimit { observed, maximum } => {
+                Some(DecodeLimit::Fields { observed, maximum })
+            },
+            DecodeErrorKind::WorkLimit { observed, maximum } => {
+                Some(DecodeLimit::Work { observed, maximum })
+            },
+            DecodeErrorKind::Wire(_)
+            | DecodeErrorKind::MissingRequired(_)
+            | DecodeErrorKind::DuplicateSingular(_)
+            | DecodeErrorKind::NonCanonical(_)
+            | DecodeErrorKind::ZeroIdentifier(_)
+            | DecodeErrorKind::InvalidUtf8(_)
+            | DecodeErrorKind::Projection => None,
+        }
+    }
+}
+
+impl fmt::Display for DecodeError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.kind {
+            DecodeErrorKind::Wire(error) => error.fmt(formatter),
+            DecodeErrorKind::Resource(DecodeLimit::Bytes { observed, maximum }) => write!(
+                formatter,
+                "Pages footnote projection byte limit exceeded: observed {observed}, maximum {maximum}"
+            ),
+            DecodeErrorKind::Resource(DecodeLimit::Fields { observed, maximum }) => write!(
+                formatter,
+                "Pages footnote projection visited {observed} fields; maximum is {maximum}"
+            ),
+            DecodeErrorKind::Resource(DecodeLimit::Work { observed, maximum }) => write!(
+                formatter,
+                "Pages footnote projection requires {observed} work bytes; maximum is {maximum}"
+            ),
+            DecodeErrorKind::Resource(DecodeLimit::Nesting { observed, maximum }) => write!(
+                formatter,
+                "Pages footnote projection nesting limit exceeded: observed {observed}, maximum {maximum}"
+            ),
+            DecodeErrorKind::MissingRequired(field) => {
+                write!(formatter, "missing required field {field}")
+            },
+            DecodeErrorKind::DuplicateSingular(field) => {
+                write!(formatter, "duplicate singular field {field}")
+            },
+            DecodeErrorKind::NonCanonical(reason) => {
+                write!(formatter, "non-canonical protobuf representation: {reason}")
+            },
+            DecodeErrorKind::ZeroIdentifier(field) => write!(formatter, "{field} is zero"),
+            DecodeErrorKind::InvalidUtf8(field) => write!(formatter, "{field} is invalid UTF-8"),
+            DecodeErrorKind::FieldLimit { observed, maximum } => write!(
+                formatter,
+                "Pages footnote projection visited {observed} fields; maximum is {maximum}"
+            ),
+            DecodeErrorKind::WorkLimit { observed, maximum } => write!(
+                formatter,
+                "Pages footnote projection requires {observed} work bytes; maximum is {maximum}"
+            ),
+            DecodeErrorKind::Projection => formatter
+                .write_str("Pages footnote strict preflight disagrees with the Buffa projection"),
+        }
+    }
+}
+
+impl std::error::Error for DecodeError {}
+
+impl From<buffa::DecodeError> for DecodeError {
+    fn from(error: buffa::DecodeError) -> Self {
+        Self {
+            kind: DecodeErrorKind::Wire(error),
+        }
+    }
+}
+
+/// Decode one complete `TSWP.FootnoteReferenceAttachmentArchive`.
+///
+/// The optional `super` and `contained_storage` edges retain their native
+/// presence semantics.  A present contained-storage reference is required to
+/// contain a non-zero identifier, matching the identity checks performed by
+/// the Pages package adapter.
+pub fn decode_footnote_reference<'source>(
+    source: &'source [u8],
+    options: DecodeOptions,
+) -> Result<FootnoteReferenceSnapshot<'source>, DecodeError> {
+    validate_decode_input(source, options)?;
+    let mut budget = Budget::new(options);
+    let strict = preflight_footnote(source, options, &mut budget)?;
+    let view: projection::FootnoteReferenceAttachmentArchiveLazyView<'source> = options
+        .buffa()
+        .decode_lazy_view(source)
+        .map_err(DecodeError::from)?;
+    let projected = force_footnote_projection(&view)?;
+    if projected != strict {
+        return Err(DecodeError::projection());
+    }
+    Ok(strict)
+}
+
+fn validate_decode_input(source: &[u8], options: DecodeOptions) -> Result<(), DecodeError> {
+    let max_buffa_message_bytes = usize::try_from(buffa::MAX_MESSAGE_BYTES)
+        .map_err(|_conversion| buffa::DecodeError::MessageTooLarge)?;
+    if options.max_message_bytes > max_buffa_message_bytes {
+        return Err(DecodeError::resource(DecodeLimit::Bytes {
+            observed: options.max_message_bytes,
+            maximum: max_buffa_message_bytes,
+        }));
+    }
+    if source.len() > options.max_message_bytes {
+        return Err(DecodeError::resource(DecodeLimit::Bytes {
+            observed: source.len(),
+            maximum: options.max_message_bytes,
+        }));
+    }
+    if options.recursion_limit == 0 || options.recursion_limit > MAX_RECURSION_LIMIT {
+        return Err(DecodeError::recursion_limit(
+            options.recursion_limit,
+            MAX_RECURSION_LIMIT,
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Debug)]
+struct Budget {
+    fields: usize,
+    work_bytes: usize,
+    max_fields: usize,
+    max_work_bytes: usize,
+}
+
+impl Budget {
+    const fn new(options: DecodeOptions) -> Self {
+        Self {
+            fields: 0,
+            work_bytes: 0,
+            max_fields: options.max_fields,
+            max_work_bytes: options.max_work_bytes,
+        }
+    }
+
+    fn charge_field(&mut self) -> Result<(), DecodeError> {
+        let observed = self.fields.saturating_add(1);
+        if observed > self.max_fields {
+            return Err(DecodeError::field_limit(observed, self.max_fields));
+        }
+        self.fields = observed;
+        Ok(())
+    }
+
+    fn charge_message(&mut self, bytes: usize) -> Result<(), DecodeError> {
+        let strict_and_projection = bytes.saturating_mul(2);
+        let observed = self.work_bytes.saturating_add(strict_and_projection);
+        if observed > self.max_work_bytes {
+            return Err(DecodeError::work_limit(observed, self.max_work_bytes));
+        }
+        self.work_bytes = observed;
+        Ok(())
+    }
+}
+
+fn preflight_footnote<'source>(
+    source: &'source [u8],
+    options: DecodeOptions,
+    budget: &mut Budget,
+) -> Result<FootnoteReferenceSnapshot<'source>, DecodeError> {
+    budget.charge_message(source.len())?;
+    let mut super_payload = None;
+    let mut contained_storage = None;
+    let mut custom_mark_string = None;
+    let mut remaining = source;
+    while let Some(field) = next_strict_field(&mut remaining, options, budget)? {
+        match field.number {
+            FOOTNOTE_SUPER_FIELD => {
+                if super_payload.is_some() {
+                    return Err(DecodeError::duplicate_singular(
+                        "TSWP.FootnoteReferenceAttachmentArchive.super",
+                    ));
+                }
+                let nested_options = options.descend()?;
+                super_payload = Some(preflight_textual(
+                    field.length_delimited()?,
+                    nested_options,
+                    budget,
+                )?);
+            },
+            FOOTNOTE_CONTAINED_STORAGE_FIELD => {
+                if contained_storage.is_some() {
+                    return Err(DecodeError::duplicate_singular(
+                        "TSWP.FootnoteReferenceAttachmentArchive.contained_storage",
+                    ));
+                }
+                let nested_options = options.descend()?;
+                contained_storage = Some(preflight_reference(
+                    field.length_delimited()?,
+                    nested_options,
+                    budget,
+                )?);
+            },
+            FOOTNOTE_CUSTOM_MARK_FIELD => {
+                if custom_mark_string.is_some() {
+                    return Err(DecodeError::duplicate_singular(
+                        "TSWP.FootnoteReferenceAttachmentArchive.custom_mark_string",
+                    ));
+                }
+                let bytes = field.length_delimited()?;
+                custom_mark_string = Some(str::from_utf8(bytes).map_err(|_error| {
+                    DecodeError::invalid_utf8(
+                        "TSWP.FootnoteReferenceAttachmentArchive.custom_mark_string",
+                    )
+                })?);
+            },
+            _ => {},
+        }
+    }
+    Ok(FootnoteReferenceSnapshot {
+        super_string_equivalent: super_payload.and_then(|textual| textual.string_equivalent),
+        super_kind: super_payload.and_then(|textual| textual.kind),
+        contained_storage,
+        custom_mark_string,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TextualSnapshot<'source> {
+    string_equivalent: Option<&'source str>,
+    kind: Option<i32>,
+}
+
+fn preflight_textual<'source>(
+    source: &'source [u8],
+    options: DecodeOptions,
+    budget: &mut Budget,
+) -> Result<TextualSnapshot<'source>, DecodeError> {
+    budget.charge_message(source.len())?;
+    let mut string_equivalent = None;
+    let mut kind = None;
+    let mut remaining = source;
+    while let Some(field) = next_strict_field(&mut remaining, options, budget)? {
+        match field.number {
+            TEXTUAL_STRING_EQUIVALENT_FIELD => {
+                if string_equivalent.is_some() {
+                    return Err(DecodeError::duplicate_singular(
+                        "TSWP.TextualAttachmentArchive.string_equivalent",
+                    ));
+                }
+                string_equivalent =
+                    Some(str::from_utf8(field.length_delimited()?).map_err(|_error| {
+                        DecodeError::invalid_utf8("TSWP.TextualAttachmentArchive.string_equivalent")
+                    })?);
+            },
+            TEXTUAL_KIND_FIELD => {
+                if kind.is_some() {
+                    return Err(DecodeError::duplicate_singular(
+                        "TSWP.TextualAttachmentArchive.kind",
+                    ));
+                }
+                kind = Some(decode_int32(require_canonical_int32(field.varint()?)?));
+            },
+            _ => {},
+        }
+    }
+    Ok(TextualSnapshot {
+        string_equivalent,
+        kind,
+    })
+}
+
+fn preflight_reference(
+    source: &[u8],
+    options: DecodeOptions,
+    budget: &mut Budget,
+) -> Result<ReferenceSnapshot, DecodeError> {
+    budget.charge_message(source.len())?;
+    let mut identifier = None;
+    let mut deprecated_type = None;
+    let mut deprecated_is_external = None;
+    let mut remaining = source;
+    while let Some(field) = next_strict_field(&mut remaining, options, budget)? {
+        match field.number {
+            REFERENCE_IDENTIFIER_FIELD => {
+                if identifier.is_some() {
+                    return Err(DecodeError::duplicate_singular("TSP.Reference.identifier"));
+                }
+                identifier = Some(
+                    NonZeroU64::new(field.varint()?)
+                        .ok_or_else(|| DecodeError::zero_identifier("TSP.Reference.identifier"))?,
+                );
+            },
+            REFERENCE_DEPRECATED_TYPE_FIELD => {
+                if deprecated_type.is_some() {
+                    return Err(DecodeError::duplicate_singular(
+                        "TSP.Reference.deprecated_type",
+                    ));
+                }
+                deprecated_type = Some(decode_int32(require_canonical_int32(field.varint()?)?));
+            },
+            REFERENCE_DEPRECATED_EXTERNAL_FIELD => {
+                if deprecated_is_external.is_some() {
+                    return Err(DecodeError::duplicate_singular(
+                        "TSP.Reference.deprecated_is_external",
+                    ));
+                }
+                deprecated_is_external = Some(require_canonical_bool(field.varint()?)?);
+            },
+            _ => {},
+        }
+    }
+    Ok(ReferenceSnapshot {
+        identifier: identifier
+            .ok_or_else(|| DecodeError::missing_required("TSP.Reference.identifier"))?,
+        deprecated_type,
+        deprecated_is_external,
+    })
+}
+
+fn force_footnote_projection<'source>(
+    view: &projection::FootnoteReferenceAttachmentArchiveLazyView<'source>,
+) -> Result<FootnoteReferenceSnapshot<'source>, DecodeError> {
+    let textual = view
+        .super_
+        .get()
+        .map_err(DecodeError::from)?
+        .map(|value| TextualSnapshot {
+            string_equivalent: value.string_equivalent,
+            kind: value.kind,
+        });
+    let contained_storage = view
+        .contained_storage
+        .get()
+        .map_err(DecodeError::from)?
+        .map(|value| force_reference_projection(&value))
+        .transpose()?;
+    Ok(FootnoteReferenceSnapshot {
+        super_string_equivalent: textual.and_then(|value| value.string_equivalent),
+        super_kind: textual.and_then(|value| value.kind),
+        contained_storage,
+        custom_mark_string: view.custom_mark_string,
+    })
+}
+
+fn force_reference_projection(
+    view: &projection::ReferenceLazyView<'_>,
+) -> Result<ReferenceSnapshot, DecodeError> {
+    if !view.has_identifier() {
+        return Err(DecodeError::missing_required("TSP.Reference.identifier"));
+    }
+    Ok(ReferenceSnapshot {
+        identifier: NonZeroU64::new(view.identifier)
+            .ok_or_else(|| DecodeError::zero_identifier("TSP.Reference.identifier"))?,
+        deprecated_type: view.deprecated_type,
+        deprecated_is_external: view.deprecated_is_external,
+    })
+}
+
+fn require_canonical_bool(value: u64) -> Result<bool, DecodeError> {
+    match value {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(DecodeError::noncanonical("bool scalar is not zero or one")),
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ParseItem<'source> {
+    Field(StrictField<'source>),
+    EndGroup(u32),
+}
+
+#[cfg(test)]
+mod tests;

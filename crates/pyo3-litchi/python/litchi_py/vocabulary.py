@@ -1492,6 +1492,7 @@ PropertyKey: TypeAlias = Literal[
     "showColHeaders",
     "showColStripes",
     "showDate",
+    "showDropDown",
     "showError",
     "showFooter",
     "showHeader",
@@ -2490,6 +2491,7 @@ DataValidationProps = TypedDict(
         "prompt": str,
         "promptTitle": str,
         "ref": str,
+        "showDropDown": bool,
         "showError": bool,
         "showInput": bool,
         "type": str,
@@ -3615,6 +3617,7 @@ SlideProps = TypedDict(
         "name": str,
         "text": str,
         "title": str,
+        "transition": str,
     },
     total=False,
 )

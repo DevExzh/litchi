@@ -9,7 +9,9 @@ use super::{
     splice_sheet, tag_parts,
 };
 use litchi_core::Result;
-use litchi_odf_common::drawing::style::{StartTag, StyleSource, copy_style, set_script_property};
+use litchi_odf_common::drawing::style::{
+    StartTag, StyleSource, StyleTags, copy_with_tags, set_script_property,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry};
 
 litchi_odf_common::odf_keyword_enum! {
@@ -95,23 +97,37 @@ struct Styles<'a> {
     xml: &'a str,
     spans: &'a [Span],
     by_name: BTreeMap<String, usize>,
+    tags: StyleTags,
 }
 
 impl<'a> Styles<'a> {
     fn new(xml: &'a str, spans: &'a [Span]) -> Self {
         let mut by_name = BTreeMap::new();
+        let tags = StyleTags::read(xml, ["style", "draw", "fo", "presentation"]);
+        let style_attribute = |s: &Span, key: &str| {
+            if let Some(tag) = tags.get(s.start) {
+                tag_parts(tag)
+                    .ok()?
+                    .1
+                    .into_iter()
+                    .find(|(k, _)| k == key)
+                    .map(|(_, v)| v)
+            } else {
+                attribute(xml, s, key.as_bytes()).ok().flatten()
+            }
+        };
         for (i, s) in spans.iter().enumerate() {
             if is_element(s, STYLE, "style")
                 && s.parent
                     .is_some_and(|p| is_element(&spans[p], OFFICE, "automatic-styles"))
-                && let Some(family) = attribute(xml, s, b"style:family").ok().flatten()
-                && let Some(name) = attribute(xml, s, b"style:name").ok().flatten()
+                && let Some(family) = style_attribute(s, "style:family")
+                && let Some(name) = style_attribute(s, "style:name")
             {
                 by_name.insert(format!("{family}:{name}"), i);
             } else if is_element(s, STYLE, "font-face")
                 && s.parent
                     .is_some_and(|p| is_element(&spans[p], OFFICE, "font-face-decls"))
-                && let Some(name) = attribute(xml, s, b"style:name").ok().flatten()
+                && let Some(name) = style_attribute(s, "style:name")
             {
                 by_name.insert(format!("face:{name}"), i);
             }
@@ -120,6 +136,7 @@ impl<'a> Styles<'a> {
             xml,
             spans,
             by_name,
+            tags,
         }
     }
 
@@ -156,7 +173,12 @@ impl<'a> Styles<'a> {
             if s.namespace.as_deref() != Some(STYLE) || !GROUPS.contains(&s.local.as_str()) {
                 continue;
             }
-            let attrs = tag_parts(&self.xml[s.start..s.tag_end])?.1;
+            let attrs = tag_parts(
+                self.tags
+                    .get(s.start)
+                    .unwrap_or(&self.xml[s.start..s.tag_end]),
+            )?
+            .1;
             for (key, value) in &attrs {
                 if let Some(a) = Attr::parse(key)
                     && GROUPS[a.group()] == s.local
@@ -298,7 +320,15 @@ impl Editor<'_> {
                 break candidate;
             }
         };
-        let mut xml = copy_style(source, family, parent, &name, (attrs, paragraph), "style")?;
+        let mut xml = copy_with_tags(
+            &self.styles.tags,
+            source,
+            family,
+            parent,
+            &name,
+            (attrs, paragraph),
+            "style",
+        )?;
         for (prefix, uri) in [("draw", DRAW), ("style", STYLE), ("fo", FO)] {
             if !xml
                 .split_once('>')

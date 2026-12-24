@@ -20,10 +20,9 @@ mod prebuilt;
 mod production_codec_guard;
 
 use generated_cache::Unless as _;
-use lexed_source::LexedSource;
+use lexed_source::{rust_block_comment_end, rust_code_marker_count, rust_route_literal_end};
 use production_codec_guard::source::{
-    FORBIDDEN_BUFFA_OWNERSHIP_MARKERS, FORBIDDEN_MESSAGE_MARKERS, has_forbidden_codec_marker,
-    production_codec_source,
+    FORBIDDEN_BUFFA_OWNERSHIP_MARKERS, FORBIDDEN_MESSAGE_MARKERS, production_codec_source,
 };
 
 const PROTO_DIRECTORY: &str = "src/protos";
@@ -43,8 +42,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/numbers_names_codec.rs");
     println!("cargo:rerun-if-changed=src/table_model_discovery_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_sheet_order_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_drawable_order_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_header_footer_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_table_header_settings_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_table_title_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_table_sort_order_codec.rs");
@@ -69,17 +66,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/package_metadata_media_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_formula_codec.rs");
     println!("cargo:rerun-if-changed=src/table_merge_formula_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_body_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_media_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_movie_caption_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_footnote_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_footnote_marker_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_footnote_graph_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_section_background_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_document_settings_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_page_layout_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_section_codec.rs");
-    println!("cargo:rerun-if-changed=src/pages_hidden_state_codec.rs");
     println!("cargo:rerun-if-changed=src/production_codec_guard.rs");
     println!("cargo:rerun-if-changed=src/table_info_codec.rs");
     println!("cargo:rerun-if-changed=src/table_appearance_codec.rs");
@@ -2363,16 +2349,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_numbers_sheet_order_generated {",
         ),
         (
-            "src/pages_drawable_order_codec.rs",
-            "crate::buffa_pages_drawable_order_generated::",
-            "mod buffa_pages_drawable_order_generated {",
-        ),
-        (
-            "src/pages_header_footer_codec.rs",
-            "crate::buffa_pages_drawable_order_generated::",
-            "mod buffa_pages_drawable_order_generated {",
-        ),
-        (
             "src/numbers_table_header_settings_codec.rs",
             "crate::buffa_numbers_table_header_settings_generated::",
             "mod buffa_numbers_table_header_settings_generated {",
@@ -2462,56 +2438,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "crate::buffa_table_info_generated::",
             "mod buffa_table_info_generated {",
         ),
-        (
-            "src/pages_section_codec.rs",
-            "crate::buffa_pages_section_generated::",
-            "mod buffa_pages_section_generated {",
-        ),
-        (
-            "src/pages_section_background_codec.rs",
-            "crate::buffa_pages_section_background_generated::",
-            "mod buffa_pages_section_background_generated {",
-        ),
-        (
-            "src/pages_body_codec.rs",
-            "crate::buffa_pages_body_generated::",
-            "mod buffa_pages_body_generated {",
-        ),
-        (
-            "src/pages_hidden_state_codec.rs",
-            "crate::buffa_pages_hidden_state_generated::",
-            "mod buffa_pages_hidden_state_generated {",
-        ),
-        (
-            "src/pages_media_codec.rs",
-            "crate::buffa_pages_media_generated::",
-            "mod buffa_pages_media_generated {",
-        ),
-        (
-            "src/pages_movie_caption_codec.rs",
-            "crate::buffa_pages_movie_caption_generated::",
-            "mod buffa_pages_movie_caption_generated {",
-        ),
-        (
-            "src/pages_footnote_codec.rs",
-            "crate::buffa_pages_footnote_generated::",
-            "mod buffa_pages_footnote_generated {",
-        ),
-        (
-            "src/pages_footnote_marker_codec.rs",
-            "crate::buffa_pages_footnote_marker_generated::",
-            "mod buffa_pages_footnote_marker_generated {",
-        ),
-        (
-            "src/pages_page_layout_codec.rs",
-            "crate::buffa_pages_body_generated::",
-            "mod buffa_pages_body_generated {",
-        ),
-        (
-            "src/pages_document_settings_codec.rs",
-            "crate::buffa_pages_body_generated::",
-            "mod buffa_pages_body_generated {",
-        ),
     ];
     // Not every focused codec needs a generated view.  Keep those raw-only
     // paths explicit as well, so adding a new `*_codec.rs` cannot silently
@@ -2519,7 +2445,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
     // for the same forbidden Prost/owned-view markers and for accidental
     // Buffa usage.
     const RAW_CODECS: &[&str] = &[
-        "src/pages_footnote_graph_codec.rs",
         "src/table_appearance_codec.rs",
         "src/numbers_table_cell_control_codec.rs",
         "src/numbers_table_cell_number_format_codec.rs",
@@ -2667,86 +2592,10 @@ fn rust_declaration_item(declaration: &str) -> Option<&str> {
     Some(declaration)
 }
 
-/// Count a route marker only when it starts in production Rust code and does
-/// not cross a comment. String literals remain searchable because a few route
-/// markers intentionally include a literal type name; a marker that starts
-/// inside a literal is rejected. `production_codec_source` removes complete
-/// `#[cfg(test)]` items before the lexical pass.
-fn rust_code_marker_count(source: &str, marker: &str) -> usize {
-    rust_code_marker_offsets(source, marker).len()
-}
-
-fn rust_code_marker_offsets(source: &str, marker: &str) -> Vec<usize> {
-    if marker.is_empty() {
-        return Vec::new();
-    }
-
-    let lexed = LexedSource::of(source);
-    lexed
-        .production
-        .match_indices(marker)
-        .filter_map(|(start, _)| {
-            let end = start.checked_add(marker.len())?;
-            (lexed.marker_start.get(start).copied().unwrap_or(false)
-                && lexed
-                    .code
-                    .get(start..end)
-                    .is_some_and(|span| span.iter().all(|is_code| *is_code)))
-            .then_some(start)
-        })
-        .collect()
-}
-
-fn rust_code_maps(bytes: &[u8]) -> (Vec<bool>, Vec<bool>) {
-    let mut code = vec![false; bytes.len()];
-    let mut marker_start = vec![false; bytes.len()];
-    let mut cursor = 0usize;
-
-    while cursor < bytes.len() {
-        if bytes.get(cursor) == Some(&b'/') && bytes.get(cursor + 1) == Some(&b'/') {
-            cursor += 2;
-            while cursor < bytes.len() && bytes[cursor] != b'\n' {
-                cursor += 1;
-            }
-            continue;
-        }
-        if bytes.get(cursor) == Some(&b'/') && bytes.get(cursor + 1) == Some(&b'*') {
-            let mut depth = 1usize;
-            cursor += 2;
-            while cursor < bytes.len() && depth != 0 {
-                if bytes.get(cursor) == Some(&b'/') && bytes.get(cursor + 1) == Some(&b'*') {
-                    depth = depth.saturating_add(1);
-                    cursor += 2;
-                } else if bytes.get(cursor) == Some(&b'*') && bytes.get(cursor + 1) == Some(&b'/') {
-                    depth = depth.saturating_sub(1);
-                    cursor += 2;
-                } else {
-                    cursor += 1;
-                }
-            }
-            continue;
-        }
-
-        if let Some(end) = rust_route_literal_end(bytes, cursor) {
-            for is_code in &mut code[cursor..end] {
-                *is_code = true;
-            }
-            cursor = end;
-            continue;
-        }
-
-        code[cursor] = true;
-        marker_start[cursor] = true;
-        cursor += 1;
-    }
-
-    (code, marker_start)
-}
-
 /// Count one exact Rust string literal in production code. Unlike a marker
 /// count, this intentionally matches the literal token itself: generated
 /// include paths are strings, but a comment or another literal containing the
-/// same text must not satisfy the private-module boundary.
+/// same text must not satisfy the generated module boundary.
 fn rust_string_literal_count(source: &str, expected: &str) -> usize {
     let production = production_codec_source(source);
     let source = production.as_ref();
@@ -2776,190 +2625,6 @@ fn rust_string_literal_count(source: &str, expected: &str) -> usize {
         cursor = end;
     }
     count
-}
-
-/// Check a marker within the body of the one function carrying `declaration`.
-/// This keeps strict wrapper/cross-check pairs associated without depending on
-/// item order or line layout.  The small brace scanner skips comments and Rust
-/// literals so fixture text cannot manufacture a function boundary.
-fn rust_function_body_contains_marker(source: &str, declaration: &str, marker: &str) -> bool {
-    let production = production_codec_source(source);
-    let source = production.as_ref();
-    let Some(start) = rust_code_marker_offsets(source, declaration)
-        .first()
-        .copied()
-    else {
-        return false;
-    };
-    let signature_start = start.saturating_add(declaration.len());
-    let Some(opening_brace) = rust_code_opening_brace(source, signature_start) else {
-        return false;
-    };
-    let Some(end) = rust_braced_item_end(source, opening_brace) else {
-        return false;
-    };
-    rust_code_marker_count(&source[opening_brace..end], marker) != 0
-}
-
-fn rust_code_opening_brace(source: &str, mut cursor: usize) -> Option<usize> {
-    let bytes = source.as_bytes();
-    while cursor < bytes.len() {
-        if bytes.get(cursor) == Some(&b'/') && bytes.get(cursor + 1) == Some(&b'/') {
-            cursor = bytes[cursor..]
-                .iter()
-                .position(|byte| *byte == b'\n')
-                .map_or(bytes.len(), |offset| cursor + offset + 1);
-            continue;
-        }
-        if bytes.get(cursor) == Some(&b'/') && bytes.get(cursor + 1) == Some(&b'*') {
-            cursor = rust_block_comment_end(bytes, cursor);
-            continue;
-        }
-        if let Some(end) = rust_route_literal_end(bytes, cursor) {
-            cursor = end;
-            continue;
-        }
-        if bytes[cursor] == b'{' {
-            return Some(cursor);
-        }
-        cursor += 1;
-    }
-    None
-}
-
-fn rust_braced_item_end(source: &str, opening_brace: usize) -> Option<usize> {
-    let bytes = source.as_bytes();
-    let mut depth = 0usize;
-    let mut cursor = opening_brace;
-    while cursor < bytes.len() {
-        if bytes.get(cursor) == Some(&b'/') && bytes.get(cursor + 1) == Some(&b'/') {
-            cursor = bytes[cursor..]
-                .iter()
-                .position(|byte| *byte == b'\n')
-                .map_or(bytes.len(), |offset| cursor + offset + 1);
-            continue;
-        }
-        if bytes.get(cursor) == Some(&b'/') && bytes.get(cursor + 1) == Some(&b'*') {
-            cursor = rust_block_comment_end(bytes, cursor);
-            continue;
-        }
-        if let Some(end) = rust_route_literal_end(bytes, cursor) {
-            cursor = end;
-            continue;
-        }
-        match bytes[cursor] {
-            b'{' => depth = depth.checked_add(1)?,
-            b'}' => {
-                depth = depth.checked_sub(1)?;
-                if depth == 0 {
-                    return cursor.checked_add(1);
-                }
-            },
-            _ => {},
-        }
-        cursor += 1;
-    }
-    None
-}
-
-fn rust_block_comment_end(bytes: &[u8], mut cursor: usize) -> usize {
-    let mut depth = 0usize;
-    while cursor < bytes.len() {
-        if bytes.get(cursor) == Some(&b'/') && bytes.get(cursor + 1) == Some(&b'*') {
-            depth = depth.saturating_add(1);
-            cursor += 2;
-        } else if bytes.get(cursor) == Some(&b'*') && bytes.get(cursor + 1) == Some(&b'/') {
-            depth = depth.saturating_sub(1);
-            cursor += 2;
-            if depth == 0 {
-                return cursor;
-            }
-        } else {
-            cursor += 1;
-        }
-    }
-    cursor
-}
-
-/// Return the end of a Rust string, byte string, raw string, character, or
-/// byte-character literal beginning at `cursor`. Lifetimes are left in normal
-/// code so a `'name` token cannot hide a route marker.
-fn rust_route_literal_end(bytes: &[u8], cursor: usize) -> Option<usize> {
-    let (quote, raw_hashes) = if bytes.get(cursor) == Some(&b'r')
-        || (bytes.get(cursor) == Some(&b'b') && bytes.get(cursor + 1) == Some(&b'r'))
-    {
-        let prefix = if bytes[cursor] == b'b' {
-            cursor + 2
-        } else {
-            cursor + 1
-        };
-        let mut quote = prefix;
-        while bytes.get(quote) == Some(&b'#') {
-            quote += 1;
-        }
-        (bytes.get(quote) == Some(&b'"')).then_some((quote, quote - prefix))?
-    } else if bytes.get(cursor) == Some(&b'"') {
-        (cursor, 0)
-    } else if bytes.get(cursor) == Some(&b'b') && bytes.get(cursor + 1) == Some(&b'"') {
-        (cursor + 1, 0)
-    } else if bytes.get(cursor) == Some(&b'\'') {
-        let end = rust_route_char_end(bytes, cursor)?;
-        return Some(end);
-    } else if bytes.get(cursor) == Some(&b'b') && bytes.get(cursor + 1) == Some(&b'\'') {
-        let end = rust_route_char_end(bytes, cursor + 1)?;
-        return Some(end);
-    } else {
-        return None;
-    };
-
-    if raw_hashes != 0 || bytes.get(quote) == Some(&b'"') && cursor != quote {
-        let mut probe = quote + 1;
-        while probe < bytes.len() {
-            if bytes[probe] == b'"'
-                && bytes
-                    .get(probe + 1..probe + 1 + raw_hashes)
-                    .is_some_and(|tail| tail.iter().all(|byte| *byte == b'#'))
-            {
-                return Some(probe + 1 + raw_hashes);
-            }
-            probe += 1;
-        }
-        return Some(bytes.len());
-    }
-
-    let mut probe = quote + 1;
-    while probe < bytes.len() {
-        if bytes[probe] == b'\\' {
-            probe = probe.saturating_add(2);
-        } else if bytes[probe] == b'"' {
-            return Some(probe + 1);
-        } else {
-            probe += 1;
-        }
-    }
-    Some(bytes.len())
-}
-
-fn rust_route_char_end(bytes: &[u8], quote: usize) -> Option<usize> {
-    let first = *bytes.get(quote + 1)?;
-    if (first.is_ascii_alphanumeric() || first == b'_') && bytes.get(quote + 2) != Some(&b'\'') {
-        return None;
-    }
-
-    let mut probe = quote + 1;
-    while probe < bytes.len() {
-        if bytes[probe] == b'\n' || bytes[probe] == b'\r' {
-            return None;
-        }
-        if bytes[probe] == b'\\' {
-            probe = probe.saturating_add(2);
-        } else if bytes[probe] == b'\'' {
-            return Some(probe + 1);
-        } else {
-            probe += 1;
-        }
-    }
-    None
 }
 
 fn proto_identifier_byte(byte: u8) -> bool {
@@ -4490,22 +4155,8 @@ required uint64 identifier = 1;\n\
 optional int32 deprecated_type = 2;\n\
 optional bool deprecated_is_external = 3;\n\
 }";
-    const ROUTER_DECLARATIONS: [&str; 12] = [
-        "const DRAWABLES_FIELD: u32 = 1;",
-        "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
-        "const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;",
-        "const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;",
-        "pub struct DrawableOrderSnapshot<'source>",
-        "pub struct DrawableOrderWrite<'identifiers>",
-        "pub fn decode_drawable_order(",
-        "pub fn decode_drawable_order_with_report(",
-        "pub fn rewrite_drawable_order(",
-        "pub fn rewrite_drawable_order_with_report(",
-        "fn scan_order(",
-        "fn emit_order(",
-    ];
-    const PRIVATE_MODULE_DECLARATIONS: [&str; 2] = [
-        "#[doc(hidden)]\nmod buffa_pages_drawable_order_generated {",
+    const SHARED_MODULE_DECLARATIONS: [&str; 2] = [
+        "#[doc(hidden)]\npub mod buffa_pages_drawable_order_generated {",
         "\"/buffa-pages-drawable-order/iwa_pages_drawable_order_buffa_protos.rs\"",
     ];
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
@@ -4518,26 +4169,15 @@ optional bool deprecated_is_external = 3;\n\
         .filter(|line| !line.is_empty() && !line.starts_with("//"))
         .collect::<Vec<_>>()
         .join("\n");
-    let codec = fs::read_to_string("src/pages_drawable_order_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if tsp.matches(REFERENCE).count() != 1
         || tp.matches(Z_ORDER).count() != 1
         || projection_schema != PROJECTION_SCHEMA
         || projection.contains("repeated ")
         || projection.len() > 1024
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| codec.matches(declaration).count() == 1)
-        || !PRIVATE_MODULE_DECLARATIONS
+        || !SHARED_MODULE_DECLARATIONS
             .iter()
             .all(|declaration| lib.matches(declaration).count() == 1)
-        || production_codec.contains("prost")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains("Vec<ReferenceSnapshot")
-        || production_codec.contains("Vec<u64>")
     {
         return Err(
             "derived Pages drawable-order projection/codec drifted from TP/TSP references, exposed repeated owned storage, or added Prost/production encoding"
@@ -6939,46 +6579,17 @@ fn enforce_pages_section_projection_provenance(
     const PAGINATION_PROJECTION: &str = "message PagesSectionPaginationArchive {\n  optional uint32 section_start_kind = 20;\n  optional uint32 section_page_number_kind = 21;\n  optional uint32 section_page_number_start = 22;\n}";
     const SETTINGS_PROJECTION: &str = "message PagesSectionSettingsArchive {\n  optional bool inherit_previous_header_footer = 17;\n  optional bool section_template_first_page_different = 18;\n  optional bool section_template_even_odd_pages_different = 19;\n  optional uint32 section_start_kind = 20;\n  optional uint32 section_page_number_kind = 21;\n  optional uint32 section_page_number_start = 22;\n  optional .LitchiIwaProjection.Reference first_section_template_page = 23;\n  optional .LitchiIwaProjection.Reference even_section_template_page = 24;\n  optional .LitchiIwaProjection.Reference odd_section_template_page = 25;\n  optional string name = 26;\n  optional bool section_template_first_page_hides_header_footer = 28;\n  optional .LitchiIwaProjection.Reference user_defined_guide_storage = 29;\n}";
     const REFERENCE_PROJECTION: &str = "message Reference {\n  required uint64 identifier = 1;\n  optional int32 deprecated_type = 2;\n  optional bool deprecated_is_external = 3;\n}";
-    const ROUTER_DECLARATIONS: [&str; 17] = [
-        "const INHERIT_HEADER_FOOTER_FIELD: u32 = 17;",
-        "const FIRST_PAGE_DIFFERENT_FIELD: u32 = 18;",
-        "const EVEN_ODD_PAGES_DIFFERENT_FIELD: u32 = 19;",
-        "const SECTION_START_FIELD: u32 = 20;",
-        "const PAGE_NUMBERING_FIELD: u32 = 21;",
-        "const STARTING_PAGE_NUMBER_FIELD: u32 = 22;",
-        "const FIRST_TEMPLATE_FIELD: u32 = 23;",
-        "const EVEN_TEMPLATE_FIELD: u32 = 24;",
-        "const ODD_TEMPLATE_FIELD: u32 = 25;",
-        "const SECTION_NAME_FIELD: u32 = 26;",
-        "const FIRST_PAGE_HIDES_HEADER_FOOTER_FIELD: u32 = 28;",
-        "const GUIDE_STORAGE_FIELD: u32 = 29;",
-        "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
-        "const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;",
-        "const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;",
-        "const MAX_RECURSION: u32 = 64;",
-        "const MAX_FIELD_NUMBER: u32 = 0x1fff_ffff;",
-    ];
 
     let pages = fs::read_to_string(proto_directory.join("TPArchives.proto"))?;
     let projection = fs::read_to_string(projection_directory.join("TPSectionArchive.proto"))?;
-    let codec = fs::read_to_string("src/pages_section_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     if !CANONICAL_FIELDS
         .iter()
         .all(|declaration| pages.matches(declaration).count() == 1)
         || projection.matches(PAGINATION_PROJECTION).count() != 1
         || projection.matches(SETTINGS_PROJECTION).count() != 1
         || projection.matches(REFERENCE_PROJECTION).count() != 1
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| codec.matches(declaration).count() == 1)
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
-        || production_codec.contains("prost")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err(
             "derived Pages section projections drifted from TP.SectionArchive fields 17--29 (excluding 27), exceeded their 2 KiB source budget, introduced generated repeated storage, or added Prost/generated production encoding"
@@ -7008,12 +6619,6 @@ fn enforce_pages_section_background_projection_provenance(
         "optional float a = 6 [default = 1];",
         "optional .TSP.Color.RGBColorSpace rgbspace = 12;",
     ];
-    const CODEC_MARKERS: [&str; 4] = [
-        "const SECTION_BACKGROUND_FIELD: u32 = 30;",
-        "const FILL_COLOR_FIELD: u32 = 1;",
-        "const COLOR_MODEL_FIELD: u32 = 1;",
-        "const COLOR_SPACE_FIELD: u32 = 12;",
-    ];
 
     let pages = fs::read_to_string(proto_directory.join("TPArchives.proto"))?;
     let drawing = fs::read_to_string(proto_directory.join("TSDArchives.proto"))?;
@@ -7024,24 +6629,14 @@ fn enforce_pages_section_background_projection_provenance(
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    let codec = fs::read_to_string("src/pages_section_background_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     if pages.matches(SECTION_FIELD).count() != 1
         || !FILL_FIELDS.iter().all(|field| drawing.contains(field))
         || !COLOR_FIELDS
             .iter()
             .all(|field| common.matches(field).count() == 1)
-        || !CODEC_MARKERS
-            .iter()
-            .all(|marker| codec.matches(marker).count() == 1)
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
         || projection_digest != EXPECTED_PROJECTION_DIGEST
-        || production_codec.contains("prost::")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err("Pages section-background projection/codec drifted from TP field 30, TSD Fill fields 1--3, or TSP Color fields 1/3--6/12; exceeded its source budget, introduced repeated storage, Prost, or generated production encoding".into());
     }
@@ -7087,65 +6682,11 @@ fn enforce_pages_body_projection_provenance(
     const PROJECTION_DOCUMENT: &str = "message PagesDocumentBodyArchive {\n  optional .LitchiIwaProjection.Reference body_storage = 4;\n  optional .LitchiIwaProjection.Reference initial_section = 5;\n  optional .LitchiIwaProjection.Reference settings = 7;\n  optional float page_width = 30;\n  optional float page_height = 31;\n  optional float left_margin = 32;\n  optional float right_margin = 33;\n  optional float top_margin = 34;\n  optional float bottom_margin = 35;\n  optional float header_margin = 36;\n  optional float footer_margin = 37;\n  optional float page_scale = 38;\n  optional bool lays_out_body_vertically = 39;\n  optional uint32 orientation = 42 [default = 0];\n}";
     const PROJECTION_SETTINGS: &str = "message PagesSettingsArchive {\n  optional bool body = 1 [default = true];\n  optional bool headers = 2 [default = true];\n  optional bool footers = 3 [default = true];\n  optional bool hyphenation = 9 [default = false];\n  optional bool use_ligatures = 10 [default = false];\n  optional int32 footnote_kind = 30;\n  optional int32 footnote_format = 31;\n  optional int32 footnote_numbering = 32;\n  optional int32 footnote_gap = 33;\n  optional bool facing_pages = 34 [default = false];\n}";
     const PROJECTION_BOUNDARY: &str = "message PagesSectionBoundaryEntry {\n  required uint32 character_index = 1;\n  optional .LitchiIwaProjection.Reference section = 2;\n}";
-    const BODY_ROUTER_DECLARATIONS: [&str; 9] = [
-        "const DOCUMENT_BODY_STORAGE_FIELD: u32 = 4;",
-        "const DOCUMENT_INITIAL_SECTION_FIELD: u32 = 5;",
-        "const DOCUMENT_SUPER_FIELD: u32 = 15;",
-        "const BOUNDARY_CHARACTER_INDEX_FIELD: u32 = 1;",
-        "const BOUNDARY_SECTION_FIELD: u32 = 2;",
-        "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
-        "const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;",
-        "const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;",
-        "const MAX_RECURSION_LIMIT: u32 = 64;",
-    ];
-    const LAYOUT_ROUTER_DECLARATIONS: [&str; 15] = [
-        "const SUPER: u32 = 15;",
-        "const BODY_STORAGE: u32 = 4;",
-        "const INITIAL_SECTION: u32 = 5;",
-        "const WIDTH: u32 = 30;",
-        "const HEIGHT: u32 = 31;",
-        "const LEFT: u32 = 32;",
-        "const RIGHT: u32 = 33;",
-        "const TOP: u32 = 34;",
-        "const BOTTOM: u32 = 35;",
-        "const HEADER: u32 = 36;",
-        "const FOOTER: u32 = 37;",
-        "const SCALE: u32 = 38;",
-        "const VERTICAL: u32 = 39;",
-        "const ORIENTATION: u32 = 42;",
-        "const MAX_RECURSION: u32 = 64;",
-    ];
-    const SETTINGS_ROUTER_DECLARATIONS: [&str; 18] = [
-        "const ROOT_SUPER: u32 = 15;",
-        "const ROOT_SETTINGS: u32 = 7;",
-        "const ROOT_BODY_STORAGE: u32 = 4;",
-        "const ROOT_INITIAL_SECTION: u32 = 5;",
-        "const REFERENCE_IDENTIFIER: u32 = 1;",
-        "const REFERENCE_TYPE: u32 = 2;",
-        "const REFERENCE_EXTERNAL: u32 = 3;",
-        "const SETTINGS_BODY: u32 = 1;",
-        "const SETTINGS_HEADERS: u32 = 2;",
-        "const SETTINGS_FOOTERS: u32 = 3;",
-        "const SETTINGS_HYPHENATION: u32 = 9;",
-        "const SETTINGS_USE_LIGATURES: u32 = 10;",
-        "const SETTINGS_FOOTNOTE_KIND: u32 = 30;",
-        "const SETTINGS_FOOTNOTE_FORMAT: u32 = 31;",
-        "const SETTINGS_FOOTNOTE_NUMBERING: u32 = 32;",
-        "const SETTINGS_FOOTNOTE_GAP: u32 = 33;",
-        "const SETTINGS_FACING_PAGES: u32 = 34;",
-        "const MAX_RECURSION: u32 = 64;",
-    ];
 
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
     let pages = fs::read_to_string(proto_directory.join("TPArchives.proto"))?;
     let text = fs::read_to_string(proto_directory.join("TSWPArchives.proto"))?;
     let projection = fs::read_to_string(projection_directory.join("TPDocumentBodyArchive.proto"))?;
-    let codec = fs::read_to_string("src/pages_body_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
-    let settings_codec = fs::read_to_string("src/pages_document_settings_codec.rs")?;
-    let production_settings_codec = production_codec_source(&settings_codec);
-    let layout_codec = fs::read_to_string("src/pages_page_layout_codec.rs")?;
-    let production_layout_codec = production_codec_source(&layout_codec);
     if tsp.matches(TSP_REFERENCE).count() != 1
         || !TP_FIELDS
             .iter()
@@ -7158,29 +6699,8 @@ fn enforce_pages_body_projection_provenance(
         || projection.matches(PROJECTION_DOCUMENT).count() != 1
         || projection.matches(PROJECTION_SETTINGS).count() != 1
         || projection.matches(PROJECTION_BOUNDARY).count() != 1
-        || !BODY_ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| codec.matches(declaration).count() == 1)
-        || !LAYOUT_ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| layout_codec.matches(declaration).count() == 1)
-        || !SETTINGS_ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| settings_codec.matches(declaration).count() == 1)
         || projection.len() > 3 * 1024
         || projection.contains("repeated ")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
-        || production_settings_codec.contains("to_owned_message")
-        || production_settings_codec.contains("encode_to_vec")
-        || production_settings_codec.contains("try_encode")
-        || production_settings_codec.contains(".encode(")
-        || production_layout_codec.contains("to_owned_message")
-        || production_layout_codec.contains("encode_to_vec")
-        || production_layout_codec.contains("try_encode")
-        || production_layout_codec.contains(".encode(")
     {
         return Err(
             "derived Pages body/layout/settings projection or codec drifted from canonical TP/TSWP/TSP fields, exceeded its 3 KiB source budget, introduced generated repeated storage, or added production encoding"
@@ -7409,186 +6929,14 @@ optional bool pivot_hidden = 4;\n\
             "317cb5316938889f128486f18c5fa7d6940d1392a5f59486dba30c19053979e9",
         ),
     ];
-    const PRIVATE_MODULE_DECLARATION: &str = "mod buffa_pages_hidden_state_generated {";
+    const SHARED_MODULE_DECLARATION: &str = "pub mod buffa_pages_hidden_state_generated {";
     const PRIVATE_INCLUDE_PATH: &str =
         "\"/buffa-pages-hidden-state/iwa_pages_hidden_state_buffa_protos.rs\"";
-    const ROUTER_DECLARATIONS: [&str; 39] = [
-        "const TABLE_INFO_SUPER_FIELD: u32 = 1;",
-        "const TABLE_INFO_MODEL_FIELD: u32 = 2;",
-        "const TABLE_INFO_VIEW_UIDS_FIELD: u32 = 6;",
-        "const TABLE_INFO_HIDDEN_STATES_UUID_FIELD: u32 = 8;",
-        "const TABLE_MODEL_ROWS_FIELD: u32 = 6;",
-        "const TABLE_MODEL_COLUMNS_FIELD: u32 = 7;",
-        "const TABLE_MODEL_HIDDEN_ROWS_FIELD: u32 = 14;",
-        "const TABLE_MODEL_HIDDEN_COLUMNS_FIELD: u32 = 15;",
-        "const TABLE_MODEL_COLUMN_FORMULA_OWNER_FIELD: u32 = 34;",
-        "const TABLE_MODEL_ROW_FORMULA_OWNER_FIELD: u32 = 35;",
-        "const TABLE_MODEL_USER_HIDDEN_ROWS_FIELD: u32 = 41;",
-        "const TABLE_MODEL_USER_HIDDEN_COLUMNS_FIELD: u32 = 42;",
-        "const TABLE_MODEL_HIDDEN_STATES_OWNER_FIELD: u32 = 70;",
-        "const UUID_LOWER_FIELD: u32 = 1;",
-        "const UUID_UPPER_FIELD: u32 = 2;",
-        "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
-        "const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;",
-        "const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;",
-        "const OWNER_UID_FIELD: u32 = 1;",
-        "const OWNER_STATES_FIELD: u32 = 2;",
-        "const STATE_UID_FIELD: u32 = 1;",
-        "const STATE_COLUMN_EXTENT_FIELD: u32 = 2;",
-        "const STATE_ROW_EXTENT_FIELD: u32 = 3;",
-        "const EXTENT_UID_FIELD: u32 = 1;",
-        "const EXTENT_BASE_STATES_FIELD: u32 = 2;",
-        "const EXTENT_DIRECTION_FIELD: u32 = 3;",
-        "const EXTENT_NEEDS_FILTER_UPDATE_FIELD: u32 = 6;",
-        "const EXTENT_FILTER_SET_FIELD: u32 = 8;",
-        "const ROW_STATE_UID_FIELD: u32 = 1;",
-        "const ROW_STATE_USER_HIDDEN_FIELD: u32 = 2;",
-        "const ROW_STATE_FILTERED_FIELD: u32 = 3;",
-        "const ROW_STATE_PIVOT_HIDDEN_FIELD: u32 = 4;",
-        "const MAX_RECURSION: u32 = 64;",
-        "pub fn decode_table_info(",
-        "pub fn decode_table_model(",
-        "pub fn decode_hidden_states_owner(",
-        "pub fn decode_hidden_state_extent(",
-        "pub fn decode_row_or_column_state(",
-        "pub fn rewrite_table_info(",
-    ];
-    const REWRITE_DECLARATIONS: [&str; 9] = [
-        "pub fn rewrite_table_model(",
-        "pub fn rewrite_hidden_states_owner(",
-        "pub fn rewrite_hidden_state_extent(",
-        "pub fn rewrite_row_or_column_state(",
-        "pub fn prepare_table_info_rewrite<'source>(",
-        "pub fn prepare_table_model_rewrite<'source>(",
-        "pub fn prepare_hidden_states_owner_rewrite<'source>(",
-        "pub fn prepare_hidden_state_extent_rewrite<'source>(",
-        "pub fn prepare_row_or_column_state_rewrite<'source>(",
-    ];
-    const PREFLIGHT_DECLARATIONS: &[&str] = &[
-        "fn scan_fields(",
-        "fn parse_uuid<'source>(",
-        "fn parse_reference(",
-        "fn parse_table_info<'source>(",
-        "fn parse_table_model<'source>(",
-        "fn parse_owner<'source>(",
-        "fn parse_hidden_states<'source>(",
-        "fn parse_extent<'source>(",
-        "fn parse_row_state<'source>(",
-        "fn cross_check_uuid(",
-        "fn cross_check_reference(",
-        "fn cross_check_table_info(",
-        "fn cross_check_table_model(",
-        "fn cross_check_owner(",
-        "fn cross_check_extent(",
-        "fn cross_check_row_state(",
-        "fn parse_formula_owner_dependencies(",
-        "fn cross_check_formula_owner_dependencies(",
-        "fn parse_hidden_state_formula_owner(",
-        "fn cross_check_hidden_state_formula_owner(",
-        "fn parse_filter_set(",
-        "fn cross_check_filter_set(",
-        "fn parse_cfuuid(",
-        "fn cross_check_cfuuid(",
-    ];
-    const LAZY_VIEW_DECLARATIONS: &[&str] = &[
-        "projection::UuidLazyView<'_>",
-        "projection::ReferenceLazyView<'_>",
-        "projection::TableInfoArchiveLazyView<'_>",
-        "projection::TableModelArchiveLazyView<'_>",
-        "projection::HiddenStatesOwnerArchiveLazyView<'_>",
-        "projection::HiddenStateExtentArchiveLazyView<'_>",
-        "projection::RowOrColumnStateLazyView<'_>",
-    ];
-    const DEPENDENCY_ROUTER_DECLARATIONS: &[&str] = &[
-        "const TABLE_MODEL_FILTERED_ROWS_FIELD: u32 = 40;",
-        "const TABLE_MODEL_BASE_COLUMN_ROW_UIDS_FIELD: u32 = 46;",
-        "const FORMULA_OWNER_UID_FIELD: u32 = 1;",
-        "const FORMULA_OWNER_INTERNAL_ID_FIELD: u32 = 2;",
-        "const FORMULA_OWNER_KIND_FIELD: u32 = 3;",
-        "const FORMULA_OWNER_REFERENCE_FIELD: u32 = 11;",
-        "const FORMULA_OWNER_BASE_UID_FIELD: u32 = 12;",
-        "const HIDDEN_FORMULA_OWNER_ID_FIELD: u32 = 1;",
-        "const HIDDEN_FORMULA_OWNER_NEEDS_UPDATE_FIELD: u32 = 3;",
-        "const FILTER_SET_TYPE_FIELD: u32 = 1;",
-        "const FILTER_SET_ENABLED_FIELD: u32 = 2;",
-        "const FILTER_SET_NEEDS_FORMULA_REWRITE_FIELD: u32 = 4;",
-        "const FILTER_SET_OFFSETS_FIELD: u32 = 5;",
-        "pub const COLUMN_ROW_UID_MAP_MESSAGE_TYPE: u32 = 6_267;",
-        "pub const LEGACY_COLUMN_ROW_UID_MAP_MESSAGE_TYPE: u32 = 6_200;",
-        "pub const FORMULA_OWNER_DEPENDENCIES_MESSAGE_TYPE: u32 = 4_008;",
-        "pub const HIDDEN_STATE_FORMULA_OWNER_MESSAGE_TYPE: u32 = 6_204;",
-        "pub const FILTER_SET_MESSAGE_TYPE: u32 = 6_220;",
-        "pub fn validate_column_row_uid_map_message_type(",
-        "pub fn qualify_column_row_uid_map(",
-        "pub fn decode_formula_owner_dependencies(",
-        "pub fn decode_formula_owner_dependencies_with_report(",
-        "pub fn decode_hidden_state_formula_owner(",
-        "pub fn decode_hidden_state_formula_owner_with_report(",
-        "pub fn decode_filter_set(",
-        "pub fn decode_filter_set_with_report(",
-    ];
-    const DEPENDENCY_LAZY_VIEW_DECLARATIONS: &[&str] = &[
-        "projection::FormulaOwnerDependenciesArchiveLazyView<'_>",
-        "projection::HiddenStateFormulaOwnerArchiveLazyView<'_>",
-        "projection::FilterSetArchiveLazyView<'_>",
-        "projection::CFUUIDArchiveLazyView<'_>",
-    ];
-    // Keep each public report-producing wrapper tied to its own strict
-    // preflight/cross-check pair.  These checks are deliberately set-based:
-    // implementation order is free to evolve, while a wrapper cannot become a
-    // raw generated-view shortcut without a build failure.
-    const STRICT_WRAPPER_CALLS: [(&str, &str); 8] = [
-        (
-            "pub fn decode_table_info_with_report(",
-            "cross_check_table_info(source, &parsed, options)?;",
-        ),
-        (
-            "pub fn decode_table_model_with_report(",
-            "cross_check_table_model(source, &parsed, options)?;",
-        ),
-        (
-            "pub fn decode_hidden_states_owner_with_report(",
-            "cross_check_owner(source, &parsed, options)?;",
-        ),
-        (
-            "pub fn decode_hidden_state_extent_with_report(",
-            "cross_check_extent(source, &parsed, options)?;",
-        ),
-        (
-            "pub fn decode_row_or_column_state_with_report(",
-            "cross_check_row_state(source, &parsed, options)?;",
-        ),
-        (
-            "pub fn decode_formula_owner_dependencies_with_report(",
-            "cross_check_formula_owner_dependencies(source, &parsed, options)?;",
-        ),
-        (
-            "pub fn decode_hidden_state_formula_owner_with_report(",
-            "cross_check_hidden_state_formula_owner(source, &parsed, options)?;",
-        ),
-        (
-            "pub fn decode_filter_set_with_report(",
-            "cross_check_filter_set(source, &parsed, options)?;",
-        ),
-    ];
-    const PRODUCTION_CORE_MARKERS: &[&str] = &[
-        "pub struct DecodeOptions",
-        "pub struct DecodeReport",
-        "pub struct RewriteExecutionLimits",
-        "pub struct RewriteExecutionRequirements",
-        "pub struct PreparedRewrite<'source>",
-        "fn validate_input(source: &[u8], options: DecodeOptions)",
-        "fn check_execution_limits(",
-        "fn measure_rewrite(",
-        "fn emit_rewrite(",
-    ];
-
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
     let tst = fs::read_to_string(proto_directory.join("TSTArchives.proto"))?;
     let tsce = fs::read_to_string(proto_directory.join("TSCEArchives.proto"))?;
     let projection =
         fs::read_to_string(projection_directory.join("TSTPagesHiddenStateProjection.proto"))?;
-    let codec = fs::read_to_string("src/pages_hidden_state_codec.rs")?;
     let lib = fs::read_to_string("src/lib.rs")?;
     let projection_schema = projection
         .lines()
@@ -7718,49 +7066,9 @@ optional bool pivot_hidden = 4;\n\
         || projection_digest != EXPECTED_PROJECTION_DIGEST
         || projection.len() != EXPECTED_PROJECTION_BYTES
         || projection_schema.contains("repeated ")
-        || !has_expected_module_declaration(&lib, PRIVATE_MODULE_DECLARATION)
-        || rust_code_marker_count(&lib, PRIVATE_MODULE_DECLARATION) != 1
+        || !lib.contains("#[doc(hidden)]\npub mod buffa_pages_hidden_state_generated {")
+        || rust_code_marker_count(&lib, SHARED_MODULE_DECLARATION) != 1
         || rust_string_literal_count(&lib, PRIVATE_INCLUDE_PATH) != 1
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .chain(DEPENDENCY_ROUTER_DECLARATIONS.iter())
-            .chain(REWRITE_DECLARATIONS.iter())
-            .all(|marker| rust_code_marker_count(&codec, marker) == 1)
-        || !PREFLIGHT_DECLARATIONS
-            .iter()
-            .all(|marker| rust_code_marker_count(&codec, marker) == 1)
-        || !PRODUCTION_CORE_MARKERS
-            .iter()
-            .all(|marker| rust_code_marker_count(&codec, marker) == 1)
-        || !STRICT_WRAPPER_CALLS.iter().all(|(wrapper, call)| {
-            rust_code_marker_count(&codec, wrapper) == 1
-                && rust_function_body_contains_marker(
-                    &codec,
-                    wrapper,
-                    "validate_input(source, options)?;",
-                )
-                && rust_function_body_contains_marker(&codec, wrapper, call)
-        })
-        || !LAZY_VIEW_DECLARATIONS
-            .iter()
-            .chain(DEPENDENCY_LAZY_VIEW_DECLARATIONS.iter())
-            // The owner envelope is intentionally reused by the table-model
-            // and standalone owner cross-checks. Every generated type must be
-            // exercised, while legitimate repeated call sites are allowed.
-            .all(|marker| rust_code_marker_count(&codec, marker) >= 1)
-        || rust_code_marker_count(&codec, "options.buffa().decode_lazy_view(")
-            < LAZY_VIEW_DECLARATIONS.len() + DEPENDENCY_LAZY_VIEW_DECLARATIONS.len()
-        || rust_code_marker_count(&codec, "decode_view(") != 0
-        || has_forbidden_codec_marker(&codec)
-        || FORBIDDEN_MESSAGE_MARKERS
-            .iter()
-            .any(|fragment| rust_code_marker_count(&codec, fragment) != 0)
-        || FORBIDDEN_BUFFA_OWNERSHIP_MARKERS
-            .iter()
-            .any(|fragment| rust_code_marker_count(&codec, fragment) != 0)
-        || rust_code_marker_count(&codec, "RepeatedView") != 0
-        || rust_code_marker_count(&codec, "LazyRepeatedView") != 0
-        || rust_code_marker_count(&codec, "OwnedView") != 0
     {
         return Err(
             "Pages hidden-state projection/codec drifted from canonical TSP/TST message digests/contracts, lost handwritten preflight before private lazy Buffa views, exposed generated repeated storage, or introduced Prost/owned-view production ingress"
@@ -7777,18 +7085,6 @@ fn enforce_pages_media_projection_provenance(
     const MOVIE_AUDIO_ONLY: &str = "optional bool audioOnly = 9;";
     const MOVIE_IS_LIVE_VIDEO: &str = "optional bool is_live_video = 30 [default = false];";
     const PROJECTION_SCHEMA: &str = "syntax = \"proto2\";\npackage LitchiIwaProjection;\nmessage MovieAudioFlagArchive {\noptional bool audio_only = 9;\noptional bool is_live_video = 30;\n}";
-    const CODEC_MARKERS: [&str; 10] = [
-        "const AUDIO_ONLY_FIELD: u32 = 9;",
-        "const IS_LIVE_VIDEO_FIELD: u32 = 30;",
-        "const MAX_RECURSION_LIMIT: u32 = 64;",
-        "pub struct MovieAudioFlagSnapshot",
-        "pub type MovieMediaFlagSnapshot = MovieAudioFlagSnapshot;",
-        "pub fn decode_movie_media_flags(",
-        "pub fn decode_movie_audio_only(",
-        "decode_lazy_view",
-        "crate::buffa_pages_media_generated::",
-        "Unknown source fields are never materialized or",
-    ];
 
     let tsd = fs::read_to_string(proto_directory.join("TSDArchives.proto"))?;
     let projection =
@@ -7799,19 +7095,11 @@ fn enforce_pages_media_projection_provenance(
         .filter(|line| !line.is_empty() && !line.starts_with("//"))
         .collect::<Vec<_>>()
         .join("\n");
-    let codec = fs::read_to_string("src/pages_media_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     if tsd.matches(MOVIE_AUDIO_ONLY).count() != 1
         || tsd.matches(MOVIE_IS_LIVE_VIDEO).count() != 1
         || projection_schema != PROJECTION_SCHEMA
         || projection.len() > 1024
         || projection.contains("repeated ")
-        || !CODEC_MARKERS
-            .iter()
-            .all(|marker| production_codec.matches(marker).count() == 1)
-        || FORBIDDEN_MESSAGE_MARKERS
-            .iter()
-            .any(|fragment| production_codec.contains(fragment))
     {
         return Err("Pages media projection/codec drifted from TSD.MovieArchive audioOnly/is_live_video flags, exceeded its source budget, introduced repeated storage, or added production Prost/encoding".into());
     }
@@ -8438,21 +7726,6 @@ fn enforce_pages_movie_caption_projection_provenance(
     const PROJECTION_SHAPE: &str = "message ShapeArchive {\n  required .LitchiIwaProjection.DrawableArchive super = 1;\n  optional .LitchiIwaProjection.Reference style = 2;\n}";
     const PROJECTION_SHAPE_INFO: &str = "message ShapeInfoArchive {\n  required .LitchiIwaProjection.ShapeArchive super = 1;\n  optional .LitchiIwaProjection.Reference deprecated_storage = 2;\n  optional .LitchiIwaProjection.Reference owned_storage = 4;\n  optional bool is_text_box = 6;\n}";
     const PROJECTION_CAPTION_INFO: &str = "message CaptionInfoArchive {\n  required .LitchiIwaProjection.ShapeInfoArchive super = 1;\n  optional .LitchiIwaProjection.Reference placement = 2;\n  optional int32 child_info_kind = 3;\n}";
-    const CODEC_MARKERS: [&str; 13] = [
-        "const CAPTION_INFO_SUPER_FIELD: u32 = 1;",
-        "const CAPTION_INFO_PLACEMENT_FIELD: u32 = 2;",
-        "const CAPTION_INFO_KIND_FIELD: u32 = 3;",
-        "const SHAPE_INFO_SUPER_FIELD: u32 = 1;",
-        "const SHAPE_INFO_DEPRECATED_STORAGE_FIELD: u32 = 2;",
-        "const SHAPE_INFO_OWNED_STORAGE_FIELD: u32 = 4;",
-        "const SHAPE_INFO_IS_TEXT_BOX_FIELD: u32 = 6;",
-        "const SHAPE_SUPER_FIELD: u32 = 1;",
-        "const SHAPE_STYLE_FIELD: u32 = 2;",
-        "const DRAWABLE_PARENT_FIELD: u32 = 2;",
-        "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
-        "const MAX_RECURSION_LIMIT: u32 = 64;",
-        "pub fn decode_caption_info(",
-    ];
 
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
     let tsd = fs::read_to_string(proto_directory.join("TSDArchives.proto"))?;
@@ -8472,8 +7745,6 @@ fn enforce_pages_movie_caption_projection_provenance(
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    let codec = fs::read_to_string("src/pages_movie_caption_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     if tsp.matches(TSP_REFERENCE).count() != 1
         || tsd.matches("message DrawableArchive {").count() != 1
         || !DRAWABLE_FIELDS
@@ -8498,14 +7769,6 @@ fn enforce_pages_movie_caption_projection_provenance(
         || projection.len() > 4 * 1024
         || projection.contains("repeated ")
         || projection_digest != "c1c8f7131f4362794811e0ce396769a37c61175d10befb63886b4a76109c6e7c"
-        || !CODEC_MARKERS
-            .iter()
-            .all(|marker| production_codec.matches(marker).count() == 1)
-        || production_codec.contains("prost::")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err("Pages movie-caption projection/codec drifted from TSA/TSWP/TSD/TSP fields, exceeded its source budget, introduced repeated storage, Prost, or generated production encoding".into());
     }
@@ -8532,19 +7795,6 @@ fn enforce_pages_footnote_projection_provenance(
     const PROJECTION_REFERENCE: &str = "message Reference {\n  required uint64 identifier = 1;\n  optional int32 deprecated_type = 2;\n  optional bool deprecated_is_external = 3;\n}";
     const PROJECTION_TEXTUAL: &str = "message TextualAttachmentArchive {\n  optional string string_equivalent = 1;\n  optional int32 kind = 2;\n}";
     const PROJECTION_FOOTNOTE: &str = "message FootnoteReferenceAttachmentArchive {\n  optional .LitchiIwaProjection.TextualAttachmentArchive super = 1;\n  optional .LitchiIwaProjection.Reference contained_storage = 2;\n  optional string custom_mark_string = 3;\n}";
-    const CODEC_MARKERS: [&str; 11] = [
-        "const FOOTNOTE_SUPER_FIELD: u32 = 1;",
-        "const FOOTNOTE_CONTAINED_STORAGE_FIELD: u32 = 2;",
-        "const FOOTNOTE_CUSTOM_MARK_FIELD: u32 = 3;",
-        "const TEXTUAL_STRING_EQUIVALENT_FIELD: u32 = 1;",
-        "const TEXTUAL_KIND_FIELD: u32 = 2;",
-        "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
-        "const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;",
-        "const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;",
-        "const MAX_RECURSION_LIMIT: u32 = 64;",
-        "pub fn decode_footnote_reference",
-        "decode_lazy_view",
-    ];
 
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
     let text = fs::read_to_string(proto_directory.join("TSWPArchives.proto"))?;
@@ -8555,8 +7805,6 @@ fn enforce_pages_footnote_projection_provenance(
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    let codec = fs::read_to_string("src/pages_footnote_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     if tsp.matches(TSP_REFERENCE).count() != 1
         || text.matches(TSWP_TEXTUAL).count() != 1
         || !TEXTUAL_FIELDS
@@ -8569,14 +7817,6 @@ fn enforce_pages_footnote_projection_provenance(
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
         || projection_digest != EXPECTED_PROJECTION_DIGEST
-        || !CODEC_MARKERS
-            .iter()
-            .all(|marker| production_codec.matches(marker).count() == 1)
-        || production_codec.contains("prost::")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err("Pages footnote projection/codec drifted from TSWP textual-attachment/reference fields, exceeded its source budget, introduced repeated storage, Prost, or generated production encoding".into());
     }
@@ -8591,14 +7831,6 @@ fn enforce_pages_footnote_marker_projection_provenance(
         "12cd2d1186d8c0241c6439085c5d0b911fde6ecd5dec759626a2d94dceca3c15";
     const TSWP_TEXTUAL: &str = "message TextualAttachmentArchive {\n  enum Kind {\n    kKindPageNumber = 0;\n    kKindPageCount = 1;\n    kKindFootnoteMark = 2;\n  }\n  optional string string_equivalent = 1;\n  optional .TSWP.TextualAttachmentArchive.Kind kind = 2;\n}";
     const PROJECTION: &str = "syntax = \"proto2\";\n\npackage LitchiIwaProjection;\n\nmessage TextualAttachmentArchive {\n  optional string string_equivalent = 1;\n  optional int32 kind = 2;\n}";
-    const CODEC_MARKERS: [&str; 6] = [
-        "const TEXTUAL_STRING_EQUIVALENT_FIELD: u32 = 1;",
-        "const TEXTUAL_KIND_FIELD: u32 = 2;",
-        "const MAX_RECURSION_LIMIT: u32 = 64;",
-        "pub fn decode_textual_attachment",
-        "decode_lazy_view",
-        "pub const fn raw(self)",
-    ];
 
     let text = fs::read_to_string(proto_directory.join("TSWPArchives.proto"))?;
     let projection =
@@ -8607,21 +7839,11 @@ fn enforce_pages_footnote_marker_projection_provenance(
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    let codec = fs::read_to_string("src/pages_footnote_marker_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     if text.matches(TSWP_TEXTUAL).count() != 1
         || projection.matches(PROJECTION).count() != 1
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
         || projection_digest != EXPECTED_PROJECTION_DIGEST
-        || !CODEC_MARKERS
-            .iter()
-            .all(|marker| production_codec.matches(marker).count() == 1)
-        || production_codec.contains("prost::")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err("Pages footnote-marker projection/codec drifted from TSWP TextualAttachmentArchive fields, exceeded its source budget, introduced repeated storage, Prost, or generated production encoding".into());
     }

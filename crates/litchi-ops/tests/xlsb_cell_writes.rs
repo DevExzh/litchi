@@ -5,6 +5,8 @@
 //! source owner and the eager owner; a cell write must leave the input handle
 //! unchanged and publish a valid workbook that can be opened again.
 #![cfg(feature = "xlsb")]
+#[path = "xlsb_cell_writes/formula.rs"]
+mod formula;
 
 use std::io::Cursor;
 

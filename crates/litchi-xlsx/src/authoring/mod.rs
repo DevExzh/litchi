@@ -1,5 +1,6 @@
 //! Typed authoring of a new SpreadsheetML workbook.
 
+mod columns;
 pub mod drawing;
 pub mod formula;
 /// DrawingML chart model and codec for authored spreadsheet charts.
