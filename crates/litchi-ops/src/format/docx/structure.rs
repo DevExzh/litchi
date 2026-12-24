@@ -703,7 +703,8 @@ pub(super) fn new_paragraph_with_list(
                         Ok(())
                     })
                 },
-                (Access::Add(_) | Access::SetAndAdd(Setter::Character(_)), None) => {
+                (Access::Add(_), None) => prepare_run_entry(entry, value, &mut run, &mut has_run),
+                (Access::SetAndAdd(setter), None) if setter.paragraph_run() => {
                     prepare_run_entry(entry, value, &mut run, &mut has_run)
                 },
                 _ => prepare_paragraph_entry(entry, value, &mut paragraph, &mut run, &mut has_run),

@@ -1824,19 +1824,19 @@
         "size": {
           "type": "font-size",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "bold": {
           "type": "bool",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "italic": {
           "type": "bool",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "font.cs": {
@@ -1866,7 +1866,7 @@
         "color": {
           "type": "color",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "underline": {
@@ -1892,7 +1892,7 @@
             "wavyDouble"
           ],
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "underline.color": {
@@ -1904,7 +1904,7 @@
         "strike": {
           "type": "bool",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "highlight": {
@@ -1929,7 +1929,7 @@
             "none"
           ],
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "caps": {

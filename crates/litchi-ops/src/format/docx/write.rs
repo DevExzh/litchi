@@ -583,7 +583,9 @@ impl Docx {
 
         let mut editor = WorkEdit::from(editor)?;
         let Some(request) = request else {
-            if editor.bulk_paragraph_text(&targets, &assignments)? {
+            if editor.bulk_paragraph_text(&targets, &assignments)?
+                || editor.bulk_paragraph_runs(&targets, &assignments)?
+            {
                 return O::publish(editor, self);
             }
             // A table's or row's assignments are spliced in one property
@@ -700,8 +702,14 @@ impl Docx {
             eager.edit_story(super::story::target(&key), |story| -> Result<()> {
                 for ((_, path), _) in group {
                     for assignment in &assignments {
-                        apply_story(story, path, kind, assignment)
-                            .map_err(|error| property_error(error, &assignment.key))?;
+                        apply_story(story, path, kind, assignment).map_err(|error| {
+                            if kind == TargetKind::Paragraph && assignment.setter().paragraph_run()
+                            {
+                                paragraph_runs::refused(error, assignment)
+                            } else {
+                                property_error(error, &assignment.key)
+                            }
+                        })?;
                     }
                 }
                 Ok(())
@@ -922,9 +930,7 @@ impl WorkEdit {
         assignment: &Assignment<'_>,
         command_text: bool,
     ) -> Result<()> {
-        if target.kind == TargetKind::Paragraph
-            && matches!(assignment.setter(), Setter::Character(_))
-        {
+        if target.kind == TargetKind::Paragraph && assignment.setter().paragraph_run() {
             return self.paragraph_runs(target, assignment);
         }
         let selection = match &target.selection {
@@ -1682,7 +1688,7 @@ fn apply_story(
             }
             let mut failure = None;
             match kind {
-                TargetKind::Paragraph if matches!(setter, Setter::Character(_)) => {
+                TargetKind::Paragraph if setter.paragraph_run() => {
                     story.format_paragraph_runs_at(path, &mut |run| {
                         if let Err(error) = setter.apply_run(run, value) {
                             failure = Some(error);
@@ -1771,13 +1777,7 @@ fn admit_assignments<'a>(kind: TargetKind, props: &'a Props<'_>) -> Result<Few<A
             check_tab_aliases(props)?;
             super::setters::character::check(props, crate::ElementKind::Paragraph)?;
             let mut assignments = admit_table(&PARAGRAPH_REGISTRY, kind, props)?;
-            // A combined text replacement can create a run. Format it too.
-            if let Some(i) = assignments
-                .iter()
-                .position(|a| matches!(a.setter(), Setter::Character(_)))
-            {
-                assignments[i..].rotate_left(1);
-            }
+            paragraph_runs::order(&mut assignments)?;
             Ok(assignments)
         },
         TargetKind::Run => {
@@ -1807,7 +1807,7 @@ fn admit_table<'a, const N: usize, const A: usize>(
                 // Run the format conversion on a disposable typed property
                 // now.  This keeps leaf-domain failures before any editor
                 // operation, preserving all-or-nothing assignment admission.
-                if matches!(setter, Setter::Character(_)) && kind == TargetKind::Paragraph {
+                if kind == TargetKind::Paragraph && setter.paragraph_run() {
                     setter.apply_run(&mut litchi_docx::properties::Run::default(), value)?;
                     Ok(setter)
                 } else if setter.is_text() || matches!(setter, Setter::TableLayout(_)) {
