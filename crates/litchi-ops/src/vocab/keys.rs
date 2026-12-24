@@ -81,7 +81,7 @@ pub const ARRAYREF: PropKey<Text> = PropKey::new("arrayref");
 /// `author` (string): comment, database, document, drawing, metadata, modernComment, presentation, reply, revision, workbook in doc, docx, odb, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const AUTHOR: PropKey<Text> = PropKey::new("author");
 
-/// `autoFilter` (string): sheet in xlsb, xlsx.
+/// `autoFilter` (string): sheet in ods, xlsb, xlsx.
 pub const AUTO_FILTER: PropKey<Text> = PropKey::new("autoFilter");
 
 /// `autoHyphenation` (bool): document in docx.
@@ -381,6 +381,9 @@ pub const COL_FIRST: PropKey<i64> = PropKey::new("colFirst");
 /// `colGrandTotals` (bool): pivottable in xlsx.
 pub const COL_GRAND_TOTALS: PropKey<bool> = PropKey::new("colGrandTotals");
 
+/// `colGroups` (string): sheet in ods.
+pub const COL_GROUPS: PropKey<Text> = PropKey::new("colGroups");
+
 /// `colLast` (int): permStart in docx.
 pub const COL_LAST: PropKey<i64> = PropKey::new("colLast");
 
@@ -393,7 +396,7 @@ pub const COL_SPAN: PropKey<i64> = PropKey::new("colSpan");
 /// `colWidths` (string): table in doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
 pub const COL_WIDTHS: PropKey<Text> = PropKey::new("colWidths");
 
-/// `collapsed` (bool): column, row in xls, xlsb, xlsx.
+/// `collapsed` (bool): column, row in ods, xls, xlsb, xlsx.
 pub const COLLAPSED: PropKey<bool> = PropKey::new("collapsed");
 
 /// `collapsedFields` (string, read only): pivottable in xlsx.
@@ -459,19 +462,19 @@ pub const CREATED: PropKey<Text> = PropKey::new("created");
 /// `criteria0` (string): autofilter in ods, xls, xlsb, xlsx.
 pub const CRITERIA0: PropKey<Text> = PropKey::new("criteria0");
 
-/// `crop` (string): picture in docx, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `crop` (string): picture in docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const CROP: PropKey<Text> = PropKey::new("crop");
 
-/// `cropBottom` (number | string): picture in docx, ppt, pptx, rtf, xls, xlsx.
+/// `cropBottom` (number | string): picture in docx, odp, ppt, pptx, rtf, xls, xlsx.
 pub const CROP_BOTTOM: PropKey<f64> = PropKey::new("cropBottom");
 
-/// `cropLeft` (number | string): picture in docx, ppt, pptx, rtf, xls, xlsx.
+/// `cropLeft` (number | string): picture in docx, odp, ppt, pptx, rtf, xls, xlsx.
 pub const CROP_LEFT: PropKey<f64> = PropKey::new("cropLeft");
 
-/// `cropRight` (number | string): picture in docx, ppt, pptx, rtf, xls, xlsx.
+/// `cropRight` (number | string): picture in docx, odp, ppt, pptx, rtf, xls, xlsx.
 pub const CROP_RIGHT: PropKey<f64> = PropKey::new("cropRight");
 
-/// `cropTop` (number | string): picture in docx, ppt, pptx, rtf, xls, xlsx.
+/// `cropTop` (number | string): picture in docx, odp, ppt, pptx, rtf, xls, xlsx.
 pub const CROP_TOP: PropKey<f64> = PropKey::new("cropTop");
 
 /// `crossBetween` (string): chart in docx, pptx, xlsb, xlsx.
@@ -1299,7 +1302,7 @@ pub const ORDER: PropKey<i64> = PropKey::new("order");
 /// `outlineColor` (string, read only): series in docx, pptx, xlsb, xlsx.
 pub const OUTLINE_COLOR: PropKey<Text> = PropKey::new("outlineColor");
 
-/// `outlineLevel` (int): column, row in xls, xlsb, xlsx.
+/// `outlineLevel` (int): column, row in ods, xls, xlsb, xlsx.
 pub const OUTLINE_LEVEL: PropKey<i64> = PropKey::new("outlineLevel");
 
 /// `outlineLvl` (int): paragraph, style in doc, docx, odm, odt, oth, rtf.
@@ -1431,10 +1434,10 @@ pub const PRINT_AREA: PropKey<Text> = PropKey::new("printArea");
 /// `printFormsData` (bool): document in docx.
 pub const PRINT_FORMS_DATA: PropKey<bool> = PropKey::new("printFormsData");
 
-/// `printTitleCols` (string): sheet in xls, xlsb, xlsx.
+/// `printTitleCols` (string): sheet in ods, xls, xlsb, xlsx.
 pub const PRINT_TITLE_COLS: PropKey<Text> = PropKey::new("printTitleCols");
 
-/// `printTitleRows` (string): sheet in xls, xlsb, xlsx.
+/// `printTitleRows` (string): sheet in ods, xls, xlsb, xlsx.
 pub const PRINT_TITLE_ROWS: PropKey<Text> = PropKey::new("printTitleRows");
 
 /// `priority` (int): conditionalFormatting in ods, xls, xlsb, xlsx.
@@ -1565,6 +1568,9 @@ pub const ROW_COUNT: PropKey<i64> = PropKey::new("rowCount");
 
 /// `rowGrandTotals` (bool): pivottable in xlsx.
 pub const ROW_GRAND_TOTALS: PropKey<bool> = PropKey::new("rowGrandTotals");
+
+/// `rowGroups` (string): sheet in ods.
+pub const ROW_GROUPS: PropKey<Text> = PropKey::new("rowGroups");
 
 /// `rowHeight` (length): table in odp, ppt, pptx.
 pub const ROW_HEIGHT: PropKey<Length> = PropKey::new("rowHeight");
@@ -1827,7 +1833,7 @@ pub const SPACING: PropKey<f64> = PropKey::new("spacing");
 /// `specVanish` (bool): run in docx.
 pub const SPEC_VANISH: PropKey<bool> = PropKey::new("specVanish");
 
-/// `src` (string): audio, media, picture, video in doc, docx, keynote, odm, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `src` (string): audio, media, picture, video in doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const SRC: PropKey<Text> = PropKey::new("src");
 
 /// `stable` (bool, read only): detectedtable in xls, xlsb, xlsx.
@@ -3635,7 +3641,7 @@ pub mod column {
     pub const AUTOFIT: PropKey<bool> = PropKey::new("autofit");
 
     /// `collapsed` (bool), scoped to the `column` element.
-    /// Declared by xls, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const COLLAPSED: PropKey<bool> = PropKey::new("collapsed");
 
     /// `customWidth` (bool, read only), scoped to the `column` element.
@@ -3655,11 +3661,11 @@ pub mod column {
     pub const NUMBERFORMAT: PropKey<Text> = PropKey::new("numberformat");
 
     /// `outline` (int), scoped to the `column` element.
-    /// Declared by xls, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const OUTLINE: PropKey<i64> = PropKey::new("outline");
 
     /// `outlineLevel` (int), scoped to the `column` element.
-    /// Declared by xls, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const OUTLINE_LEVEL: PropKey<i64> = PropKey::new("outlineLevel");
 
     /// `style` (string), scoped to the `column` element.
@@ -7610,23 +7616,23 @@ pub mod picture {
     pub const CONTRAST: PropKey<i64> = PropKey::new("contrast");
 
     /// `crop` (string), scoped to the `picture` element.
-    /// Declared by docx, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
+    /// Declared by docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const CROP: PropKey<Text> = PropKey::new("crop");
 
     /// `cropBottom` (number | string), scoped to the `picture` element.
-    /// Declared by docx, ppt, pptx, rtf, xls, xlsx.
+    /// Declared by docx, odp, ppt, pptx, rtf, xls, xlsx.
     pub const CROP_BOTTOM: PropKey<f64> = PropKey::new("cropBottom");
 
     /// `cropLeft` (number | string), scoped to the `picture` element.
-    /// Declared by docx, ppt, pptx, rtf, xls, xlsx.
+    /// Declared by docx, odp, ppt, pptx, rtf, xls, xlsx.
     pub const CROP_LEFT: PropKey<f64> = PropKey::new("cropLeft");
 
     /// `cropRight` (number | string), scoped to the `picture` element.
-    /// Declared by docx, ppt, pptx, rtf, xls, xlsx.
+    /// Declared by docx, odp, ppt, pptx, rtf, xls, xlsx.
     pub const CROP_RIGHT: PropKey<f64> = PropKey::new("cropRight");
 
     /// `cropTop` (number | string), scoped to the `picture` element.
-    /// Declared by docx, ppt, pptx, rtf, xls, xlsx.
+    /// Declared by docx, odp, ppt, pptx, rtf, xls, xlsx.
     pub const CROP_TOP: PropKey<f64> = PropKey::new("cropTop");
 
     /// `decorative` (bool), scoped to the `picture` element.
@@ -7742,7 +7748,7 @@ pub mod picture {
     pub const SOURCE: PropKey<Text> = PropKey::new("source");
 
     /// `src` (string), scoped to the `picture` element.
-    /// Declared by doc, docx, keynote, odm, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
+    /// Declared by doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const SRC: PropKey<Text> = PropKey::new("src");
 
     /// `start` (int, read only), scoped to the `picture` element.
@@ -8892,7 +8898,7 @@ pub mod row {
     pub const CELLS: PropKey<i64> = PropKey::new("cells");
 
     /// `collapsed` (bool), scoped to the `row` element.
-    /// Declared by xls, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const COLLAPSED: PropKey<bool> = PropKey::new("collapsed");
 
     /// `cols` (int), scoped to the `row` element.
@@ -8924,11 +8930,11 @@ pub mod row {
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
     /// `outline` (int), scoped to the `row` element.
-    /// Declared by xls, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const OUTLINE: PropKey<i64> = PropKey::new("outline");
 
     /// `outlineLevel` (int), scoped to the `row` element.
-    /// Declared by xls, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const OUTLINE_LEVEL: PropKey<i64> = PropKey::new("outlineLevel");
 
     /// `rowAlign` (enum, read only), scoped to the `row` element.
@@ -10468,12 +10474,16 @@ pub mod sheet {
     use super::*;
 
     /// `autoFilter` (string), scoped to the `sheet` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by ods, xlsb, xlsx.
     pub const AUTO_FILTER: PropKey<Text> = PropKey::new("autoFilter");
 
     /// `colBreaks` (string, read only), scoped to the `sheet` element.
     /// Declared by xlsb, xlsx.
     pub const COL_BREAKS: PropKey<Text> = PropKey::new("colBreaks");
+
+    /// `colGroups` (string), scoped to the `sheet` element.
+    /// Declared by ods.
+    pub const COL_GROUPS: PropKey<Text> = PropKey::new("colGroups");
 
     /// `direction` (enum), scoped to the `sheet` element.
     /// Declared by ods, xls, xlsb, xlsx.
@@ -10536,11 +10546,11 @@ pub mod sheet {
     pub const PRINT_AREA: PropKey<Text> = PropKey::new("printArea");
 
     /// `printTitleCols` (string), scoped to the `sheet` element.
-    /// Declared by xls, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const PRINT_TITLE_COLS: PropKey<Text> = PropKey::new("printTitleCols");
 
     /// `printTitleRows` (string), scoped to the `sheet` element.
-    /// Declared by xls, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const PRINT_TITLE_ROWS: PropKey<Text> = PropKey::new("printTitleRows");
 
     /// `protect` (bool), scoped to the `sheet` element.
@@ -10550,6 +10560,10 @@ pub mod sheet {
     /// `rowBreaks` (string, read only), scoped to the `sheet` element.
     /// Declared by xlsb, xlsx.
     pub const ROW_BREAKS: PropKey<Text> = PropKey::new("rowBreaks");
+
+    /// `rowGroups` (string), scoped to the `sheet` element.
+    /// Declared by ods.
+    pub const ROW_GROUPS: PropKey<Text> = PropKey::new("rowGroups");
 
     /// `tabColor` (color), scoped to the `sheet` element.
     /// Declared by ods, xls, xlsb, xlsx.
@@ -13032,6 +13046,18 @@ pub mod odp {
     }
     pub mod picture {
         use super::super::*;
+        /// `cropBottom` in `odp`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CROP_BOTTOM: PropKey<Text> = PropKey::new("cropBottom");
+        /// `cropLeft` in `odp`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CROP_LEFT: PropKey<Text> = PropKey::new("cropLeft");
+        /// `cropRight` in `odp`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CROP_RIGHT: PropKey<Text> = PropKey::new("cropRight");
+        /// `cropTop` in `odp`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CROP_TOP: PropKey<Text> = PropKey::new("cropTop");
         /// `opacity` in `odp`'s `picture` element.
         /// Declared by the format-qualified schema domain.
         pub const OPACITY: PropKey<f64> = PropKey::new("opacity");

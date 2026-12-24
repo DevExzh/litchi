@@ -5,6 +5,8 @@
 //!
 //! Uses soapberry-zip for high-performance zero-copy ZIP parsing.
 
+mod prefix;
+
 use crate::error::password_required;
 use crate::leniency::ToleranceReport;
 use crate::limits::SourceLimits;
