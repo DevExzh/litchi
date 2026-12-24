@@ -465,8 +465,8 @@ impl<'a> Source<'a> {
 )]
 impl<'a> Format<'a> {
     #[cfg(feature = "xlsx")]
-    pub(crate) fn implicit_xlsx_fit(&self) -> bool {
-        matches!(&self.source, Source::Xlsx(crate::format::xlsx::Props::Sheet { settings, .. }) if settings.implicit_fit())
+    pub(crate) fn active_xlsx_fit(&self) -> bool {
+        matches!(&self.source, Source::Xlsx(crate::format::xlsx::Props::Sheet { settings, .. }) if settings.active_fit().is_some())
     }
 
     #[cfg(feature = "pptx")]

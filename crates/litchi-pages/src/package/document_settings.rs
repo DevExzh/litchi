@@ -4,11 +4,12 @@ use std::fmt;
 use std::sync::Arc;
 
 use litchi_iwa_archive::package::EntryEdit;
+use litchi_iwa_codecs::pages::document_settings::{
+    self as pages_document_settings_codec, DecodeOptions as SettingsDecodeOptions,
+    DocumentSettingsSnapshot, WireResourceLimit,
+};
 use litchi_iwa_common::{WireLimits, encode_varint_into, varint::encoded_len, wire::WireView};
 use litchi_iwa_core::RawMessage;
-use litchi_iwa_protos::pages_document_settings_codec::{
-    self, DecodeOptions as SettingsDecodeOptions, DocumentSettingsSnapshot, WireResourceLimit,
-};
 use thiserror::Error as ThisError;
 
 use super::{Package, PackageError, page_layout};

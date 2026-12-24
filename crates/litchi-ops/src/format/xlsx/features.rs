@@ -330,11 +330,7 @@ fn break_ids(collection: Option<&xlsx::page_breaks::Collection>) -> Option<Value
 }
 
 impl SheetSettings {
-    pub(crate) fn implicit_fit(&self) -> bool {
-        self.fit_enabled && self.fit.is_none()
-    }
-
-    pub(super) fn active_fit(&self) -> Option<(u16, u16)> {
+    pub(crate) fn active_fit(&self) -> Option<(u16, u16)> {
         self.fit_enabled.then_some(self.fit.unwrap_or((1, 1)))
     }
 
@@ -1599,9 +1595,10 @@ pub(crate) enum ValidationKey {
     Prompt,
     ErrorStyle,
     InCellDropdown,
+    ShowDropDown,
 }
 
-keyed!(ValidationKey, ValidationKey, VALIDATION_TABLE, VALIDATION_PROPS, VALIDATION_KEYS, [
+keyed!(static ValidationKey, ValidationKey, VALIDATION_TABLE, VALIDATION_PROPS, VALIDATION_KEYS, [
     entry(read("ref", TEXT), Access::SetAndAdd(ValidationKey::Ref)) => Ref,
     entry(read("type", TEXT), Access::SetAndAdd(ValidationKey::Type)) => Type,
     entry(read("operator", TEXT), Access::SetAndAdd(ValidationKey::Operator)) => Operator,
@@ -1616,6 +1613,7 @@ keyed!(ValidationKey, ValidationKey, VALIDATION_TABLE, VALIDATION_PROPS, VALIDAT
     clearable(read("prompt", TEXT), Access::SetAndAdd(ValidationKey::Prompt)) => Prompt,
     entry(read("errorStyle", TEXT), Access::SetAndAdd(ValidationKey::ErrorStyle)) => ErrorStyle,
     entry(read("inCellDropdown", BOOL), Access::SetAndAdd(ValidationKey::InCellDropdown)) => InCellDropdown,
+    entry(write_only("showDropDown", BOOL), Access::SetAndAdd(ValidationKey::ShowDropDown)) => ShowDropDown,
 ], [alias("range", 0), alias("sqref", 0)]);
 
 fn validation_value(
@@ -1647,6 +1645,7 @@ fn validation_value(
         ValidationKey::Prompt => validation.prompt().map(text),
         ValidationKey::ErrorStyle => Some(Value::Token(validation.error_style().as_str())),
         // `showDropDown` is inverted: true hides the in-cell arrow.
+        ValidationKey::ShowDropDown => None,
         ValidationKey::InCellDropdown => Some(Value::Bool(!validation.show_drop_down())),
     }
 }

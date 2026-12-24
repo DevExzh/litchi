@@ -123,9 +123,6 @@ impl Builder {
         // BrtBeginBundleShs / BrtBundleSh / BrtEndBundleShs - sheet metadata
         self.write_bundle_sheets(writer)?;
 
-        // PivotCache identifiers, if any caches were attached.
-        Self::write_pivot_cache_ids(writer, pivot_cache_rel_ids)?;
-
         // EXTERNALS block with self-references, mirroring SheetJS and
         // [MS-XLSB] examples. This creates a minimal but fully valid
         // extern sheet table for the workbook.
@@ -138,6 +135,9 @@ impl Builder {
         // numerical tolerance. This is tiny and follows the spec example
         // values, so we emit it unconditionally.
         self.write_calc(writer)?;
+
+        // PivotCache identifiers, if any caches were attached.
+        Self::write_pivot_cache_ids(writer, pivot_cache_rel_ids)?;
 
         if let Some(model) = &self.data_model {
             let bytes = crate::data_model::serialize_workbook_records(&model.definition)?;

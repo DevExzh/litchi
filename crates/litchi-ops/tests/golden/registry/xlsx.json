@@ -2591,6 +2591,12 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "autofit": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "propertyGaps": {
@@ -2638,13 +2644,13 @@
         "name": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "displayName": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "ref": {
@@ -5343,6 +5349,12 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "showDropDown": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {

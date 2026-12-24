@@ -3,6 +3,8 @@
     reason = "test fixture uses bounded literal casts, panic-on-failure extraction, exact floating sentinels, or explicit negative fallback solely to state its assertion"
 )]
 
+mod order;
+
 use super::model::{AutoFilter, ColumnInfo, RowInfo};
 use super::*;
 use crate::builder::Builder;
@@ -59,6 +61,8 @@ fn writes_worksheet_web_extension_collection() {
         .iter()
         .position(|record| record.kind() == kind::BEGIN_WEB_EXTENSIONS)
         .unwrap();
+    assert_eq!(records[begin - 1].kind(), kind::FRT_BEGIN);
+    assert_eq!(records[begin + 3].kind(), kind::FRT_END);
     assert!(records[begin].payload().is_empty());
     assert_eq!(records[begin + 1].kind(), kind::WEB_EXTENSION);
     assert_eq!(

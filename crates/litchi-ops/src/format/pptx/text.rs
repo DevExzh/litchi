@@ -46,6 +46,40 @@ pub(crate) fn paragraph_text(paragraph: &Paragraph) -> Cow<'_, str> {
     }
 }
 
+impl super::node::Node<'_> {
+    /// Flattened shape text uses LF for both types of breaks. Replay needs VT for a:br.
+    pub(crate) fn replay_text(&self, flat: String) -> String {
+        let super::node::Item::Tree(tree) = self.item() else {
+            return flat;
+        };
+        let Ok(Some(body)) = tree.body() else {
+            return flat;
+        };
+        if !body
+            .paragraphs
+            .iter()
+            .flat_map(|p| &p.runs)
+            .any(|r| r.kind == RunKind::Break)
+        {
+            return flat;
+        }
+        let mut text = String::with_capacity(flat.len());
+        for (index, paragraph) in body.paragraphs.iter().enumerate() {
+            if index > 0 {
+                text.push('\n');
+            }
+            for run in &paragraph.runs {
+                if run.kind == RunKind::Break {
+                    text.push('\u{b}');
+                } else {
+                    text.push_str(&run.text);
+                }
+            }
+        }
+        text
+    }
+}
+
 /// The table a graphic frame holds.
 fn table(handle: &ShapeHandle) -> Result<Table<'_>> {
     Ok(handle.table()?)
