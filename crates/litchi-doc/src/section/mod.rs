@@ -8,6 +8,8 @@
 pub mod borders;
 pub mod columns;
 
+pub(crate) mod dop;
+pub use dop::LayoutField;
 mod model;
 
 pub use model::{

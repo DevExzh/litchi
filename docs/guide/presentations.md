@@ -235,7 +235,7 @@ back to the primary scale.
 ## Page sizes and shapes in binary PowerPoint files
 
 Before sharing an edited PPT, see
-[Confidential content in PPT and XLS files](editing.md#confidential-content-in-ppt-and-xls-files).
+[Confidential content in DOC, PPT and XLS files](editing.md#confidential-content-in-doc-ppt-and-xls-files).
 
 For PowerPoint 97–2003 files, set `slideSize` on `/` to `standard`, `widescreen`,
 `16:10`, `letter`, `a4`, `35mm`, `overhead`, `banner` or `custom`. A resize
@@ -266,6 +266,26 @@ Set an offset shadow on a shape, line or picture with
 5 points and 40 percent opacity. Only zero blur is supported. Use `shadow=none`
 to remove it. A color alone can be `RRGGBB`, `RRGGBBAA` or a slide scheme
 name such as `accent1`. An explicit opacity percentage overrides the alpha byte.
+
+### Shape fills in PPT
+
+Set one fill at a time on a shape such as `/slide[1]/shape[3]`.
+
+- `pattern=diagBrick:FF0000:FFFFFF` uses a preset with opaque foreground
+  and background colors. The defaults are black and white. For a custom
+  8 by 8 tile, use `pattern=mask=8040201008040201:FF0000:FFFFFF`. The first
+  byte is the top row. Its high bit selects the foreground at the left edge.
+- `image=photo.png` stretches a picture to the shape. Use `image=tile:photo.png`
+  to repeat it. PNG, JPEG, BMP and TIFF sources can be local paths or base64
+  data URIs. Reading a picture or texture fill returns `fill=image`. Reapplying
+  that value keeps the current picture. Supply `image` to change the source.
+- `gradient=FF0000@0,00FF00@25,0000FF@100,angle=45deg` sets a linear
+  gradient. Positions must increase from 0 to 100 percent. For even spacing,
+  use `gradient=linear;FF0000;00FF00;0000FF;45`. Some applications show
+  only the endpoint colors of a binary PowerPoint gradient.
+
+Use `pattern=none`, `image=none` or `gradient=none` to clear that kind of fill.
+Earlier image data can remain recoverable after replacement or removal.
 
 ## Photo albums in binary PowerPoint files
 

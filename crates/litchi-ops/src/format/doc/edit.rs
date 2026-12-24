@@ -15,14 +15,16 @@
 //! unchanged. Signed handles refuse before staging, and the native editor
 //! refuses encrypted sources.
 
+mod assignment;
 pub(crate) mod decoration;
 mod run;
+pub(super) mod story;
 pub(super) use run::color;
-use run::{Format, fill, run_effect, run_script, size, underline};
+use run::{Format, fill};
 
 use litchi_core::selector::{Path, Predicate, Step};
-use litchi_core::{FileFormat, Position, VerticalPosition};
-use litchi_doc::body_text::{CharacterProperty, ParagraphValue, ScriptFont, TextTarget};
+use litchi_core::{FileFormat, Position};
+use litchi_doc::body_text::{CharacterProperty, ParagraphValue, TextTarget};
 
 use super::metadata::Change;
 use super::{Doc, Nav, Node, StepPatch, WriteCommit};
@@ -48,168 +50,6 @@ struct Assignment {
 }
 
 impl Assignment {
-    fn parse(props: &Props<'_>, replay: bool) -> Result<Self> {
-        use super::spec::{RUN_PROPS, RUN_SCRIPT};
-        let mut assignment = Self::default();
-        let mut seen = [None; RUN_PROPS.len() - RUN_SCRIPT];
-        for (key, value) in props.iter() {
-            let name = key.as_str();
-            if name.eq_ignore_ascii_case("text") {
-                assignment.text = Some(
-                    value
-                        .as_text()
-                        .ok_or_else(|| invalid("DOC text requires a text property value", "text"))?
-                        .to_owned(),
-                );
-            } else if name.eq_ignore_ascii_case("bold") {
-                assignment
-                    .formats
-                    .push(Format::Bold(boolean(value, "bold")?));
-            } else if name.eq_ignore_ascii_case("italic") {
-                assignment
-                    .formats
-                    .push(Format::Italic(boolean(value, "italic")?));
-            } else if name.eq_ignore_ascii_case("underline") {
-                assignment
-                    .formats
-                    .push(Format::Underline(underline(value)?));
-            } else if name.eq_ignore_ascii_case("charSpacing") {
-                assignment
-                    .formats
-                    .push(Format::Spacing(layout_twips(value, "charSpacing", true)?));
-            } else if ["superscript", "subscript", "vertAlign"]
-                .iter()
-                .any(|k| name.eq_ignore_ascii_case(k))
-            {
-                use VerticalPosition as V;
-                if assignment
-                    .formats
-                    .iter()
-                    .any(|f| matches!(f, Format::Script(..)))
-                {
-                    return Err(invalid("specify only one vertical alignment", "vertAlign"));
-                }
-                let (position, enabled) = if name.eq_ignore_ascii_case("superscript") {
-                    (V::Superscript, boolean(value, "superscript")?)
-                } else if name.eq_ignore_ascii_case("subscript") {
-                    (V::Subscript, boolean(value, "subscript")?)
-                } else {
-                    let token = super::marks_write::token(
-                        value,
-                        ValueType::Token(&super::spec::VERT_ALIGN),
-                        "vertAlign",
-                    )?;
-                    (
-                        match token {
-                            "superscript" => V::Superscript,
-                            "subscript" => V::Subscript,
-                            _ => V::Normal,
-                        },
-                        true,
-                    )
-                };
-                assignment.formats.push(Format::Script(position, enabled));
-            } else if name.eq_ignore_ascii_case("size") {
-                assignment.formats.push(Format::Size(size(value)?));
-            } else if name.eq_ignore_ascii_case("color") {
-                assignment.formats.push(Format::Color(color(value)?));
-            } else if let Some((index, format)) = run_script(name, value)? {
-                // Compare parsed values so equivalent spellings share one edit.
-                let slot = match index {
-                    10 => 0,  // direction and rtl
-                    12 => 11, // shading and fill
-                    _ => index,
-                };
-                let key = RUN_PROPS[RUN_SCRIPT + index].name;
-                if let Some((previous, position)) = seen[slot] {
-                    if assignment.formats[position] != format {
-                        return Err(conflict(previous, key));
-                    }
-                    continue;
-                }
-                seen[slot] = Some((key, assignment.formats.len()));
-                assignment.formats.push(format);
-            } else if name.eq_ignore_ascii_case("tabs") {
-                decoration::tabs(name, value, &mut assignment.layout)?;
-            } else if let Some(layout) = paragraph_value(name, value)? {
-                assignment.layout.push(layout);
-            } else if ["style", "styleId", "styleName"]
-                .iter()
-                .any(|key| name.eq_ignore_ascii_case(key))
-            {
-                assignment.styles.push(style_value(value, "style")?);
-            } else if name.eq_ignore_ascii_case("rStyle") {
-                assignment.run_style = Some(style_value(value, "rStyle")?);
-            } else if name.eq_ignore_ascii_case("font") {
-                if replay && let PropValue::List(names) = value {
-                    let names: &[String; 5] = names.as_ref().try_into().map_err(|_length| {
-                        invalid("DOC replay requires five font slots", "font")
-                    })?;
-                    if names.iter().all(String::is_empty) {
-                        return Err(invalid(
-                            "DOC replay needs at least one assigned font slot",
-                            "font",
-                        ));
-                    }
-                    assignment
-                        .formats
-                        .push(Format::FontSlots(Box::new(names.clone())));
-                    continue;
-                }
-                let font = value
-                    .as_text()
-                    .filter(|font| !font.is_empty())
-                    .ok_or_else(|| invalid("DOC font requires a non-empty font name", "font"))?;
-                assignment.formats.push(Format::Font(font.to_owned()));
-            } else if let Some(effect) = run_effect(name, value)? {
-                assignment.formats.push(effect);
-            } else {
-                return Err(Error::new(
-                    Code::UnsupportedCapability,
-                    "the requested DOC property is not writable",
-                )
-                .with_property_wire(name.to_owned())
-                .with_format(FileFormat::Doc));
-            }
-        }
-        if let Some((_, index)) = seen[7]
-            && let Format::ScriptFont(ScriptFont::Latin, latin) = &assignment.formats[index]
-            && assignment
-                .formats
-                .iter()
-                .any(|f| matches!(f,Format::Font(name) if name!=latin))
-        {
-            return Err(conflict("font", "font.latin"));
-        }
-        if assignment.formats.iter().any(Format::is_effect) {
-            // Turn off an incompatible effect before enabling another.
-            assignment
-                .formats
-                .sort_by_key(|format| !matches!(format, Format::Effect(_, false)));
-        }
-        Ok(assignment)
-    }
-
-    // Paragraph direction and background belong to the PAPX. The same
-    // keys on runs change only their character properties.
-    fn paragraph_overrides(&mut self) {
-        self.formats.retain(|format| {
-            if let Format::Fill(rgb) = format {
-                self.layout
-                    .push(ParagraphValue::Background(Some((*rgb).into())));
-                false
-            } else if let Format::RightToLeft(rtl) = format {
-                self.layout.push(ParagraphValue::Flag(
-                    litchi_doc::parts::pap::ParagraphFlag::RightToLeft,
-                    *rtl,
-                ));
-                false
-            } else {
-                true
-            }
-        });
-    }
-
     const fn len(&self) -> usize {
         self.formats.len()
             + self.layout.len()
@@ -512,9 +352,9 @@ fn resolve_style(doc: &Doc, name: &str, kind: litchi_doc::parts::styles::StyleKi
     Ok(istd)
 }
 
-fn conflict(first: &'static str, second: &'static str) -> Error {
+fn conflict(first: &str, second: &str) -> Error {
     Error::new(
-        Code::InvalidValue,
+        Code::UnsupportedProperty,
         format!("conflicting DOC assignments to `{first}` and `{second}`"),
     )
     .with_property_wire(second)
@@ -704,10 +544,13 @@ pub(super) fn paragraph_toggle(
         return Ok(None);
     };
     let enabled = matches!(format, Format::Bold(true) | Format::Italic(true));
-    let Target::Paragraph { .. } = Target::of(node, false)? else {
+    let target = Target::of(node, true)?;
+    if !matches!(target, Target::Paragraph { .. })
+        || !replay && target.has_mixed_format(node.doc.reader()?, std::slice::from_ref(&format))
+    {
         return Ok(None);
-    };
-    let holds = Target::of(node, true)?.holds(&format, replay);
+    }
+    let holds = target.holds(&format, replay);
     Ok(Some((property, enabled, holds)))
 }
 
@@ -1080,10 +923,10 @@ impl Doc {
         replay: bool,
     ) -> Result<WriteCommit> {
         self.check_source_for_write()?;
+        let props = Props::from_props(props)?;
         let result = (|| -> Result<WriteCommit> {
-            let props = Props::from_props(props)?;
-            if crate::format::ole_metadata::is_target(&target) {
-                return self.edit_metadata(Change::Properties(&props), limits);
+            if let Some(commit) = self.set_document(&target, &props, limits)? {
+                return Ok(commit);
             }
             if let Some(commit) = self.set_equation(&target, &props, limits)? {
                 return Ok(commit);
@@ -1121,24 +964,38 @@ impl Doc {
             }
             let run_key = assignment.formats.iter().find_map(Format::run_only_key);
             if let Some(key) = run_key {
-                if matches!(targets.first(), Some(Target::Paragraph { .. })) {
-                    return Err(Error::new(
-                        Code::UnsupportedCapability,
-                        format!("DOC `{key}` requires a run target"),
-                    )
-                    .with_property_wire(key)
-                    .with_format(FileFormat::Doc));
+                if matches!(targets.first(), Some(Target::Paragraph { .. }))
+                    && let Some(key) = assignment
+                        .formats
+                        .iter()
+                        .filter_map(Format::run_only_key)
+                        .find(|&name| {
+                            !super::spec::PARAGRAPH_PROPS
+                                .iter()
+                                .any(|p| p.name == name && p.access.set)
+                        })
+                {
+                    return Err(run::refused(
+                        &props,
+                        key,
+                        &format!("DOC `{key}` requires a run target"),
+                    ));
                 }
                 if assignment.text.is_some() {
-                    return Err(Error::new(
-                        Code::UnsupportedCapability,
-                        format!("set DOC `text` and `{key}` separately"),
-                    )
-                    .with_property_wire(key)
-                    .with_format(FileFormat::Doc));
+                    return Err(run::refused(
+                        &props,
+                        key,
+                        &format!("set DOC `text` and `{key}` separately"),
+                    ));
                 }
             }
-            let effects = run_key.is_some();
+            let reader = self.reader()?;
+            let per_run = run_key.is_some()
+                || (!replay
+                    && assignment.text.is_none()
+                    && targets
+                        .iter()
+                        .any(|t| t.has_mixed_format(reader, &assignment.formats)));
             // Identical direct sprmCKul bytes can be masked by a later
             // sprmCIstd or reset. Check effective formatting even on a no-op.
             let underline = assignment
@@ -1155,7 +1012,10 @@ impl Doc {
             // Keep the original view positions even when the editor omits
             // section marks from its paragraph numbering.
             let mut view_positions = Vec::new();
-            if !assignment.layout.is_empty() || mixed_style.is_some() {
+            if !assignment.layout.is_empty()
+                || mixed_style.is_some()
+                || per_run && matches!(targets.first(), Some(Target::Paragraph { .. }))
+            {
                 // CR-terminated edit slots exclude section marks. Resolve once,
                 // including for styles and text in the same assignment.
                 for target in &mut targets {
@@ -1166,7 +1026,7 @@ impl Doc {
                         )
                         .with_format(FileFormat::Doc));
                     };
-                    if mixed_style.is_some() || underline.is_some() {
+                    if mixed_style.is_some() || underline.is_some() || per_run {
                         view_positions.push(*position);
                     }
                     *position = self.edit_position(*position)?;
@@ -1233,9 +1093,16 @@ impl Doc {
                 operations += usize::from(edit.register_fonts(&names)?);
             }
             for target in &targets {
+                if per_run && let Target::Paragraph { position, runs } = target {
+                    assignment.stage_paragraph(&mut edit, *position, paragraph_style, &props)?;
+                    operations += assignment.layout.len() + usize::from(paragraph_style.is_some());
+                    operations +=
+                        assignment.format_runs(self, &mut edit, *position, runs, &props)?;
+                    continue;
+                }
                 // A matching value might be inherited from the outgoing style.
                 let switching_style = run_style.is_some_and(|style| !target.holds(style, replay));
-                let leaf = if effects {
+                let leaf = if per_run {
                     target.effect_target(self)?
                 } else {
                     target.leaf()
@@ -1249,30 +1116,27 @@ impl Doc {
                         operations += usize::from(edit.changes()?.len() != before);
                         continue;
                     }
-                    if let (Format::Fill(_), Target::Run { run, .. }) = (format, target)
-                        && run.properties().shading.is_some()
-                        && super::node::run_fill(run).is_none()
-                    {
-                        return Err(Error::new(
-                            Code::UnsupportedCapability,
-                            "DOC plain fills cannot replace patterned shading",
-                        )
-                        .with_property_wire("fill")
-                        .with_format(FileFormat::Doc));
-                    }
+                    let saved = match (format, target) {
+                        (
+                            Format::Character(_)
+                            | Format::HighAnsi(_)
+                            | Format::Ascii(_)
+                            | Format::ScriptFont(..),
+                            Target::Run { run, .. },
+                        ) if !switching_style => format.matches_saved(self.reader()?, run)?,
+                        _ => target.holds(format, replay),
+                    };
                     if !switching_style
-                        && let (Format::ScriptFont(..), Target::Run { run, .. }) = (format, target)
-                        && format.matches_saved(self.reader()?, run)?
-                    {
-                        continue;
-                    }
-                    if !switching_style
-                        && target.holds(format, replay)
+                        && saved
                         && !(mixed_style.is_some() && matches!(format, Format::Style(_)))
                     {
                         continue;
                     }
-                    format.stage(&mut edit, leaf, replay)?;
+                    if let Target::Run { run, .. } = target {
+                        assignment.stage_run(format, &mut edit, leaf, run, &props, replay)?;
+                    } else {
+                        format.stage(&mut edit, leaf, replay)?;
+                    }
                     operations += 1;
                 }
                 if let Target::Paragraph { position, .. } = target {
@@ -1300,7 +1164,7 @@ impl Doc {
                 }
             }
             let candidate = self.publish(edit, operations, limits)?;
-            if effects || run_style.is_some() || mixed_style.is_some() || underline.is_some() {
+            if per_run || run_style.is_some() || mixed_style.is_some() || underline.is_some() {
                 let mut shift = 0;
                 let replacement = assignment
                     .text
@@ -1317,7 +1181,7 @@ impl Doc {
                             mixed_style,
                         )?,
                         Target::Run { .. } => {
-                            let formats = if effects || run_style.is_some() {
+                            let formats = if per_run || run_style.is_some() {
                                 &assignment.formats
                             } else {
                                 underline.unwrap_or_default()
@@ -1336,7 +1200,7 @@ impl Doc {
             Ok(candidate)
         })();
         self.check_source_for_write()?;
-        result
+        result.map_err(|e| run::target_error(&props, e))
     }
 
     /// [`Self::add_with_limits`] under the default semantic limits.
@@ -1429,7 +1293,7 @@ impl Doc {
             Ok((self.publish(edit, 1, limits)?, paragraph_path(position)))
         })();
         self.check_source()?;
-        result
+        result.map_err(|e| run::target_error(node.props(), e))
     }
 
     fn add_run(
@@ -1454,6 +1318,13 @@ impl Doc {
         )?;
         let mut staged = 0usize;
         for (key, value) in node.props().iter() {
+            if key.eq_ignore_ascii_case("specVanish") {
+                boolean(value, "specVanish")?;
+                return Err(run::unsupported(
+                    key.as_str(),
+                    "a DOC style separator requires a line break",
+                ));
+            }
             if !super::spec::RUN_PROPS
                 .iter()
                 .any(|p| p.access.add && key.eq_ignore_ascii_case(p.name))
@@ -1469,6 +1340,7 @@ impl Doc {
         }
         limit(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
         let mut assignment = Assignment::parse(node.props(), false)?;
+        assignment.default_underline();
         // A character style precedes direct overrides in the CHPX.
         if let Some(name) = assignment.run_style.take() {
             let istd = resolve_style(self, &name, litchi_doc::parts::styles::StyleKind::Character)?;
@@ -1494,7 +1366,9 @@ impl Doc {
             end,
         };
         for format in &assignment.formats {
-            format.stage(&mut edit, span, false)?;
+            format
+                .stage(&mut edit, span, false)
+                .map_err(|e| format.named_error(e, node.props()))?;
         }
         let candidate = self.publish(edit, assignment.len(), limits)?;
 
@@ -1556,6 +1430,7 @@ impl Doc {
         }
         decoration::check_keys(props)?;
         let mut assignment = Assignment::parse(props, false)?;
+        assignment.default_underline();
         assignment.paragraph_overrides();
         let style = assignment.resolve_styles(self)?;
         let text = assignment.text.as_deref().unwrap_or_default();
@@ -1590,7 +1465,9 @@ impl Doc {
                     .map_err(|_| invalid("DOC text is too long", "text"))?,
             };
             for format in &assignment.formats {
-                format.stage(&mut edit, span, false)?;
+                format
+                    .stage(&mut edit, span, false)
+                    .map_err(|e| format.named_error(e, props))?;
             }
         }
         let candidate = self.publish(edit, operations, limits)?;
