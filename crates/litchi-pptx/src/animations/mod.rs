@@ -20,6 +20,8 @@ mod package;
 mod tests;
 
 pub use codec::MAX_TIMING_MILLISECONDS;
+pub use codec::playback::Playback;
+pub(crate) use codec::playback::{render, unsupported};
 pub use model::{
     CommonTimeNode, ConditionEvent, ConditionTarget, DiagramBuild, DiagramBuildType, Direction,
     Duration, Effect, EffectInstance, EventFilter, Fill, GraphicBuild, GraphicBuildMode,

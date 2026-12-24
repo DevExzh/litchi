@@ -1,6 +1,7 @@
 //! Detached composition of ordinary presentation-domain edits.
 
 mod action_extras;
+pub(super) mod animation;
 mod background;
 mod comments;
 #[cfg(feature = "equation")]
@@ -1821,6 +1822,12 @@ impl Edit {
                 plain,
             )?;
         }
+        animation::copy(
+            source_owner.blob(),
+            &mut xml,
+            &shape_id_mapping,
+            self.semantic_limits().animations(),
+        )?;
         if plain {
             // Check every copied root and descendant in source order. An ID
             // alone cannot prove the destination still recognizes the text body.

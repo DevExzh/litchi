@@ -277,6 +277,9 @@ pub(super) fn direction_subtype(effect: &Effect, direction: &Direction) -> Optio
 }
 
 pub(super) fn direction_from_subtype(effect: &Effect, subtype: u32) -> Option<Direction> {
+    if effect.preset_class() == "exit" {
+        return direction_from_subtype(&Effect::from_preset_id(effect.preset_id()), subtype);
+    }
     match effect {
         Effect::FlyIn | Effect::Wipe => match subtype {
             1 => Some(Direction::Up),

@@ -3,6 +3,7 @@
 //! [`semantic`] owns typed model operations, [`xml`] owns namespace-aware
 //! parsing/writing, and [`validation`] owns bounded values and safety policy.
 
+pub(crate) mod playback;
 mod semantic;
 mod validation;
 mod xml;

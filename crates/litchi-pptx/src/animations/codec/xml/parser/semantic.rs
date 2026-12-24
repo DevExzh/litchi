@@ -719,6 +719,14 @@ impl TimingParser {
             return Ok(());
         }
 
+        if let Some(pending) = self.pending.last_mut() {
+            if is_presentationml_name(namespace, element.name(), b"pRg") {
+                pending.paragraph =
+                    attribute(element, b"st", decoder)?.and_then(|s| s.parse().ok());
+            } else if is_presentationml_name(namespace, element.name(), b"animMotion") {
+                pending.path = attribute(element, b"path", decoder)?.map(|v| v.to_string());
+            }
+        }
         if is_presentationml_name(namespace, element.name(), b"cBhvr") {
             if let Some(pending) = self.pending.last_mut()
                 && depth == pending.depth + 3
@@ -905,6 +913,8 @@ impl TimingParser {
                         order,
                     },
                     target: None,
+                    paragraph: None,
+                    path: None,
                     target_element_depth: None,
                     target_seen_in_element: false,
                     explicit_duration,
@@ -1117,6 +1127,13 @@ impl TimingParser {
                 pending.animation.shape_id = pending
                     .target
                     .ok_or_else(|| invalid("preset animation has no shape target"))?;
+                let delay = match self.time_nodes.last().and_then(|f| f.start_delay) {
+                    Some(TimingValue::Milliseconds(ms)) => Some(ms),
+                    _ => None,
+                };
+                self.sequence
+                    .targets
+                    .push((pending.paragraph, pending.path, delay));
                 self.sequence.add(pending.animation);
             }
             let frame = self
@@ -1169,7 +1186,9 @@ impl TimingParser {
             repair.dropped = true;
             repair.dropped_groups.extend(group_id);
         };
+        let mut targets = std::mem::take(&mut sequence.targets).into_iter();
         sequence.animations.retain(|animation| {
+            let target = targets.next().unwrap_or_default();
             let orphaned = if shape_ids.contains(&animation.shape_id) {
                 match &animation.sequence_context {
                     SequenceContext::Interactive {
@@ -1182,6 +1201,8 @@ impl TimingParser {
             };
             if let Some(shape_id) = orphaned {
                 drop_entry(shape_id, animation.group_id);
+            } else {
+                sequence.targets.push(target);
             }
             orphaned.is_none()
         });

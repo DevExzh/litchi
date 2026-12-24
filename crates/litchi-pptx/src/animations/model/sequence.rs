@@ -8,6 +8,8 @@ use crate::leniency::ToleranceReport;
 /// `EffectInstance` sequence for a slide.
 #[derive(Debug, Clone, Default)]
 pub struct Sequence {
+    // Source behavior details aligned with animations, including after orphan repair.
+    pub(in crate::animations) targets: Vec<(Option<u32>, Option<String>, Option<u32>)>,
     /// List of animations in order
     pub animations: Vec<EffectInstance>,
     /// Typed paragraph entries from the slide build list.
