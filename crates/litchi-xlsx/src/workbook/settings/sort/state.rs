@@ -1,12 +1,13 @@
 //! Worksheet, auto-filter and table sort state (ECMA-376 §18.3.1.92).
 
 use super::{Key, Rect, Result, Worksheet, refused, splice};
+use crate::auto_filter::sort;
 use crate::error::malformed;
 use crate::part_edit::WorksheetLayout;
-use crate::sort::SortCondition;
+use crate::part_edit::{Staged, exclusively_owned};
 use crate::sort::{SortBy, SortState};
-use crate::table;
-use std::fmt::Write;
+use litchi_opc::PackURI;
+
 use std::ops::Range;
 
 impl SortState {
@@ -59,38 +60,26 @@ pub(crate) fn read(xml: &[u8]) -> Result<Option<SortState>> {
     {
         return Err(refused("ambiguous sort state"));
     }
-    let Some(block) = block else { return Ok(None) };
-    let get = |name| value(block, name);
-    if flag(get(b"columnSort")?) || flag(get(b"caseSensitive")?) {
-        return Err(refused("unsupported sort direction or case sensitivity"));
-    }
-    let mut state = SortState::new(get(b"ref")?);
-    for item in WorksheetLayout::scan(block)?.children {
-        let tag = &block[item.span];
-        if item.name != b"sortCondition"
-            || state.conditions.len() >= table::MAX_SORT_CONDITIONS
-            || !matches!(value(tag, b"sortBy")?, "" | "value")
-            || !value(tag, b"customList")?.is_empty()
-        {
-            return Err(refused("unsupported sort criteria"));
-        }
-        let mut key = SortCondition::new(value(tag, b"ref")?);
-        key.descending = Some(flag(value(tag, b"descending")?));
-        state.conditions.push(key);
-    }
-    Ok(Some(state))
+    block.map(sort::read).transpose()
 }
 
 fn child<'a>(xml: &'a [u8], layout: &WorksheetLayout, name: &str) -> Option<&'a [u8]> {
     Some(&xml[layout.child(name)?.span.clone()])
 }
 
-fn flag(s: &str) -> bool {
-    matches!(s, "1" | "true" | "on")
+pub(super) fn filter(xml: &[u8]) -> Result<Option<Rect>> {
+    if memchr::memmem::find(xml, b"autoFilter").is_none() {
+        return Ok(None);
+    }
+    let layout = WorksheetLayout::for_settings(xml)?;
+    child(xml, &layout, "autoFilter").map(range).transpose()
 }
 
-fn value<'a>(xml: &'a [u8], key: &[u8]) -> Result<&'a str> {
-    std::str::from_utf8(&xml[super::attribute(xml, key)?]).map_err(malformed)
+fn range(xml: &[u8]) -> Result<Rect> {
+    let span = super::attribute(xml, b"ref")?;
+    Ok(Rect::from_a1(
+        std::str::from_utf8(&xml[span]).map_err(malformed)?,
+    )?)
 }
 
 pub(super) fn matches(area: Rect, saved: Rect) -> bool {
@@ -101,24 +90,47 @@ pub(super) fn matches(area: Rect, saved: Rect) -> bool {
             && saved.rows() + 1 == area.rows())
 }
 
-fn element(prefix: &str, area: Rect, keys: &[Key]) -> String {
-    if keys.is_empty() {
-        return String::new();
+// Clearing needs only the owning range, including for colour and custom-list sorts.
+pub(super) fn clear(
+    staged: &mut Staged,
+    sheet: &Worksheet,
+    uri: &PackURI,
+    request: Option<Rect>,
+) -> Result<()> {
+    let xml = staged.blob(uri)?;
+    let layout = WorksheetLayout::for_settings(xml)?;
+    let mut current = child(xml, &layout, "sortState");
+    if let Some(f) = child(xml, &layout, "autoFilter")
+        && !f.ends_with(b"/>")
+    {
+        current = current.or(child(f, &WorksheetLayout::scan(f)?, "sortState"));
     }
-    let mut out = format!(r#"<{prefix}sortState ref="{}">"#, area.a1());
-    for &(col, descending) in keys {
-        let col = col.a1();
-        let first = area.start().row().get() + 1;
-        let last = area.end().0;
-        let dir = if descending { r#" descending="1""# } else { "" };
-        write!(
-            out,
-            r#"<{prefix}sortCondition{dir} ref="{col}{first}:{col}{last}"/>"#
-        )
-        .expect("string");
+    if let Some(block) = current {
+        let area = range(block)?;
+        if request.is_none_or(|r| matches(r, area)) {
+            if sheet.protection_details()?.protected {
+                return Err(refused("the worksheet is protected"));
+            }
+            staged.replace_blob(uri, write(xml, area, &[], false, false)?)?;
+        }
     }
-    write!(out, "</{prefix}sortState>").expect("string");
-    out
+    if let Some(r) = request {
+        for part in sheet.tables()? {
+            let t = part.table();
+            if let Some(state) = &t.sort_state
+                && (matches(r, Rect::from_a1(&state.ref_range)?) || t.data_range()? == Some(r))
+            {
+                let name = PackURI::new(part.part_name())?;
+                if !exclusively_owned(staged.opc(), [&name])?
+                    || sheet.protection_details()?.protected
+                {
+                    return Err(refused("cannot clear a shared or protected table sort"));
+                }
+                staged.replace_blob(&name, write(staged.blob(&name)?, r, &[], true, false)?)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn write(
@@ -130,7 +142,7 @@ pub(super) fn write(
 ) -> Result<Vec<u8>> {
     let layout = WorksheetLayout::for_settings(xml)?;
     let mut edits = Vec::<(Range<usize>, String)>::new();
-    let mut direct = element(&layout.prefix, area, keys);
+    let mut direct = sort::write(&layout.prefix, area, keys)?;
     if let Some(filter) = layout.child("autoFilter") {
         let span = filter.span.clone();
         let bytes = &xml[span.clone()];

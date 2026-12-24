@@ -85,27 +85,10 @@ impl Package {
             return Err(refused("shared worksheet ownership"));
         }
         let xml = staged.blob(&uri)?;
-        let previous = sheet.sort_state()?;
-        if keys.is_empty() && range.is_none() {
-            if let Some(state) = previous {
-                if sheet.protection_details()?.protected {
-                    return Err(refused("the worksheet is protected"));
-                }
-                let after =
-                    state::write(xml, Rect::from_a1(&state.ref_range)?, keys, false, false)?;
-                staged.replace_blob(&uri, after)?;
-            }
-            return Ok(());
+        if keys.is_empty() {
+            return state::clear(staged, &sheet, &uri, range);
         }
-        let filter = if memchr::memmem::find(xml, b"autoFilter").is_some() {
-            sheet
-                .auto_filter()?
-                .and_then(|f| f.reference)
-                .map(|r| Rect::from_a1(r.as_str()))
-                .transpose()?
-        } else {
-            None
-        };
+        let filter = state::filter(xml)?;
         let requested = match range {
             Some(r) => r,
             None => sheet
@@ -115,7 +98,7 @@ impl Package {
         let (bottom, right) = requested.end();
         let start = requested.start();
         let has_header = header.unwrap_or(range.is_none() && filter.is_some());
-        let area = if has_header && !keys.is_empty() {
+        let area = if has_header {
             if requested.rows() == 1 {
                 return Err(invalid("no data rows after the header"));
             }
@@ -138,44 +121,43 @@ impl Package {
                 return Err(invalid("duplicate sort column"));
             }
         }
-        let equals = |state: &crate::sort::SortState| {
-            state.row_keys().is_some_and(|(saved, old)| {
-                old == keys
-                    && (saved == area
-                        || header.is_none()
-                            && (range.is_none() || state::matches(requested, saved)))
-            })
-        };
-        if previous.as_ref().is_some_and(equals) {
-            return Ok(());
-        }
         let mut table = None;
-        for part in &sheet.tables()? {
+        let tables = sheet.tables()?;
+        for part in &tables {
             let t = part.table();
             if overlaps(t.range()?, area) {
-                if t.sort_state.as_ref().is_some_and(equals) {
-                    return Ok(());
+                let data = t
+                    .data_range()?
+                    .ok_or_else(|| refused("the table has no data rows"))?;
+                if data != area || table.is_some() {
+                    return Err(Error::PartialTableSort(data));
                 }
-                if t.data_range()? != Some(area) || table.is_some() {
-                    return Err(refused("select exactly the table's data rows"));
-                }
-                table = Some(PackURI::new(part.part_name()).map_err(crate::error::malformed)?);
+                table = Some(part);
             }
         }
-        if keys.is_empty()
-            && table.is_none()
-            && previous.is_none_or(|s| {
-                !Rect::from_a1(&s.ref_range).is_ok_and(|r| state::matches(requested, r))
-            })
-        {
-            return Ok(());
-        }
+        // A saved state describes the last sort. Edits since then can have
+        // changed the order, including edits in the same transaction.
+        let previous = if let Some(part) = table {
+            part.table()
+                .sort_state
+                .as_ref()
+                .and_then(crate::sort::SortState::row_keys)
+        } else {
+            sheet.sort_state().ok().flatten().and_then(|s| s.row_keys())
+        };
+        let same = previous.filter(|(saved, old)| {
+            old == keys && (*saved == area || header.is_none() && state::matches(requested, *saved))
+        });
+        let area = same.as_ref().map_or(area, |(saved, _)| *saved);
         for pivot in &sheet.pivot_reports()? {
             if overlaps(Rect::from_a1(&pivot.table.location_ref)?, area) {
                 return Err(refused("cannot sort a pivot table result"));
             }
         }
-        let order = Order::new(&sheet, area, keys)?;
+        let order = Order::new(&sheet, area, keys, book.date_system())?;
+        if same.is_some() && !order.changed() {
+            return Ok(());
+        }
         let mut bytes = raw::worksheet::edit::sort::reorder(xml, &sheet, requested, &order)?;
         if order.changed() {
             if memchr::memmem::find(&bytes, b"hyperlink").is_some()
@@ -186,15 +168,15 @@ impl Package {
             order.notes(staged, &uri)?;
             let main = guard::owner(self.opc())?;
             staged.replace_blob(main.partname(), raw::recalc::invalidate(main.blob())?)?;
-            if main
-                .rels()
-                .iter()
-                .any(|r| r.reltype().ends_with("/calcChain"))
-            {
-                staged.update(|opc| crate::workbook::edit::discard_chain(book, opc))?;
-            }
+            crate::workbook::edit::drop_chain(book, staged)?;
         }
-        if let Some(name) = table {
+        if same.is_some() {
+            // Preserve unmodelled sort attributes when only the rows changed.
+            staged.replace_blob(&uri, bytes)?;
+            return Ok(());
+        }
+        if let Some(part) = table {
+            let name = PackURI::new(part.part_name())?;
             if !exclusively_owned(self.opc(), [&name])? {
                 return Err(refused("shared table ownership"));
             }

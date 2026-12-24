@@ -38,7 +38,7 @@ fn parse(text: &str) -> Result<Vec<(ColumnIndex, bool)>> {
         )
     };
     let mut keys = Vec::new();
-    if !text.trim().eq_ignore_ascii_case("none") {
+    if !text.trim().is_empty() && !text.trim().eq_ignore_ascii_case("none") {
         for field in text.split(',') {
             let mut words = field
                 .split(|c: char| c == ':' || c.is_ascii_whitespace())

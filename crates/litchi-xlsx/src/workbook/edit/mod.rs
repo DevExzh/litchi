@@ -109,10 +109,13 @@ use model::{
     merge_conflicts, project_merges,
 };
 
-/// Invalidate the calculation order with the same ownership checks as cell edits.
-pub(super) fn discard_chain(workbook: &Workbook, package: &mut OpcPackage) -> Result<()> {
-    for change in codec::calculation_chain_removal(workbook)? {
-        change.apply(package)?;
+/// Use the cell editor's calculation-chain checks and graph changes when
+/// a structural edit publishes its worksheet through the part editor.
+pub(super) fn drop_chain(book: &Workbook, staged: &mut crate::part_edit::Staged) -> Result<()> {
+    for change in codec::calculation_chain_removal(book)? {
+        change.apply(staged.opc_mut()?)?;
+        staged.touch(&change.source);
+        staged.touch(change.part.partname());
     }
     Ok(())
 }
