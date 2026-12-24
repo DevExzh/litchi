@@ -464,3 +464,33 @@ fn scoped_removals_preserve_table_order() {
         assert!(cells(&removed).is_empty());
     }
 }
+
+#[test]
+fn adding_a_blank_paragraph_after_a_table_keeps_its_mark() {
+    let blank = create(FileFormat::Rtf).unwrap();
+    let first = blank.add("/body", sample()).unwrap().file;
+    let second = first.add("/body", sample()).unwrap().file;
+    for file in [first, second] {
+        for node in [
+            NewNode::wire("p"),
+            NewNode::wire("p").prop(Key::wire("align"), "center"),
+        ] {
+            let added = file.add("/body", node).unwrap();
+            assert_eq!(added.file.query("p").unwrap().count(), 1);
+            assert_eq!(
+                added
+                    .file
+                    .get(&added.path)
+                    .unwrap()
+                    .view()
+                    .text()
+                    .unwrap()
+                    .unwrap(),
+                ""
+            );
+            let removed = added.file.remove(&added.path).unwrap();
+            assert_eq!(cells(&removed), cells(&file));
+            assert_eq!(removed.query("p").unwrap().count(), 0);
+        }
+    }
+}

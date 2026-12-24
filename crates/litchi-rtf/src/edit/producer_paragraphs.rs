@@ -266,14 +266,7 @@ pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, E
         _ => None,
     };
     let attempt = |replay: bool| -> Result<(Vec<u8>, Package), Error> {
-        let bytes = splice(
-            source_bytes,
-            &cut,
-            operation,
-            &order,
-            replay,
-            source.limits(),
-        )?;
+        let bytes = splice(source_bytes, &cut, operation, &order, replay, &source)?;
         let snapshot =
             Package::from_bytes_with_options(&bytes, source.options()).map_err(|_error| {
                 Error::unsupported_source("the spliced paragraph segments do not parse as RTF")
@@ -3046,8 +3039,9 @@ fn splice(
     operation: &Operation,
     order: &[Slot<'_>],
     replay_state: bool,
-    limits: crate::SourceLimits,
+    package: &Package,
 ) -> Result<Vec<u8>, Error> {
+    let limits = package.limits();
     let blocks = cut.blocks.as_slice();
     let (Some(first), Some(last)) = (blocks.first(), blocks.last()) else {
         return Err(Error::unsupported_source(
@@ -3066,6 +3060,11 @@ fn splice(
             Item::New(text) => {
                 if index + 1 == items.len() && cut.unterminated_last {
                     output.extend_from_slice(br"\par");
+                }
+                if let Operation::RestoreParagraph { position, .. } = operation
+                    && insert::needs_table_break(package, *position, text)
+                {
+                    output.extend_from_slice(br"{\pard\par }");
                 }
                 // A group scopes the new paragraph's reset properties, so
                 // the blocks after it keep the state they had.
