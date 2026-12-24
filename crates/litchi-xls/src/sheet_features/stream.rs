@@ -365,8 +365,8 @@ impl Globals {
 }
 
 /// Older book writers emitted a zero-filled entry for every eight strings,
-/// split into full 8,224-byte records. Only replace that exact placeholder
-/// on a Litchi workbook, never partial, duplicated or foreign indexes.
+/// split into full 8,224-byte records. A subsequent edit could relocate
+/// the entries or replace just the first record, leaving its tail behind.
 pub(crate) fn repair_legacy_index(bytes: &[u8]) -> Option<Vec<u8>> {
     // The writer's fixed WriteAccess record follows the interface records.
     if bytes.get(36..49)? != b"\x5c\x00\x70\x00\x06\x00\x00Litchi" {
@@ -396,10 +396,18 @@ pub(crate) fn repair_legacy_index(bytes: &[u8]) -> Option<Vec<u8>> {
     // A tab edit could shift every placeholder's absolute position by
     // the same amount. The relative offsets and reserved words stay zero.
     let mut pattern = [0u8; 8];
-    pattern[..4].copy_from_slice(data.get(2..6)?);
     let mut size = 0usize;
-    let mut end = head.start;
-    for record in &records[ext..] {
+    let orphan = expected > MAX_PAYLOAD && data.len() < MAX_PAYLOAD;
+    if orphan {
+        if records.get(ext + 1)?.kind != CONTINUE {
+            return None;
+        }
+        size = MAX_PAYLOAD;
+    } else {
+        pattern[..4].copy_from_slice(data.get(2..6)?);
+    }
+    let mut end = head.end;
+    for record in &records[ext + usize::from(orphan)..] {
         if !matches!(record.kind, EXT_SST | CONTINUE) {
             break;
         }
@@ -423,7 +431,9 @@ pub(crate) fn repair_legacy_index(bytes: &[u8]) -> Option<Vec<u8>> {
         end = record.end;
         size += data.len();
     }
-    if size != expected {
+    // An appended string may have crossed the old eight-string boundary.
+    let appended = orphan && unique % 8 == 1 && size == expected - 8;
+    if size != expected && !appended {
         return None;
     }
     let start = head.start;
@@ -437,6 +447,13 @@ pub(crate) fn repair_legacy_index(bytes: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let index = scan.index(first.start).ok()?.to_record_bytes().ok()?;
+    // Only discard a zero tail after a byte-exact, recomputed index.
+    // The editor starts each appended string in its own Continue record.
+    if (orphan && head.bytes(bytes) != index)
+        || (appended && scan.position(scan.entries.last()?).ok()?.1 != 4)
+    {
+        return None;
+    }
     let mut repaired = bytes.to_vec();
     splice(&mut repaired, start, end, &index).ok()?;
     Some(repaired)
@@ -833,6 +850,47 @@ mod tests {
         let end = ext.start + old.len();
         stream.splice(end..end, record(CONTINUE, &[0; 8]).unwrap());
         assert!(repair_legacy_index(&stream).is_none());
+    }
+
+    #[test]
+    fn an_old_index_tail_requires_a_valid_replacement_and_exact_zero_chunks() {
+        use crate::cell_values::{Reference, Value};
+
+        let count = 20_000;
+        let old = old_package(count, 0);
+        let mut edit = old.edit().unwrap();
+        edit.set_value(
+            "Data",
+            Reference::new(0, 0).unwrap(),
+            Value::Text("new".into()),
+        )
+        .unwrap();
+        let saved = edit.commit().unwrap().into_package();
+        let placeholder = placeholder(count, 0);
+        let tail = &placeholder[4 + 8_224..];
+        for correct in [
+            indexed_stream(count),
+            saved.workbook_stream().unwrap().to_vec(),
+        ] {
+            let g = Globals::parse(&correct).unwrap();
+            let ext = g.records[g.first(EXT_SST).unwrap()];
+            let mut stream = correct.clone();
+            splice(&mut stream, ext.end, ext.end, tail).unwrap();
+            assert_eq!(repair_legacy_index(&stream).unwrap(), correct);
+            for at in [ext.start + 6, ext.end + 4, ext.end + tail.len() - 1] {
+                stream[at] ^= 1;
+                assert!(repair_legacy_index(&stream).is_none());
+                stream[at] ^= 1;
+            }
+            splice(
+                &mut stream,
+                ext.end,
+                ext.end + tail.len(),
+                &record(CONTINUE, &[0; 2]).unwrap(),
+            )
+            .unwrap();
+            assert!(repair_legacy_index(&stream).is_none());
+        }
     }
 
     #[test]
