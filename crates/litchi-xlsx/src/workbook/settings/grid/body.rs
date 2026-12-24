@@ -5,8 +5,18 @@ use litchi_sheet::{Cell, formula::text};
 use std::fmt::Write;
 use std::ops::Range;
 
-pub(super) type Edits = Vec<(Range<usize>, String)>;
+#[derive(Default)]
+pub(super) struct Edits(pub Vec<(Range<usize>, String)>);
 
+impl Edits {
+    // Share allocation and growth across all grid and metadata edits.
+    #[inline(never)]
+    pub(super) fn push(&mut self, edit: (Range<usize>, String)) {
+        self.0.push(edit);
+    }
+}
+
+#[inline(never)]
 pub(super) fn inserted(change: Change<'_>, p: &str) -> String {
     let mut out = String::new();
     match change {

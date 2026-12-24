@@ -70,7 +70,7 @@ impl Package {
     ///
     /// # Errors
     /// Refuses an invalid position or a dependency that cannot move safely.
-    #[inline(never)]
+    #[cold]
     pub fn edit_grid(
         &self,
         sheet: usize,
@@ -144,15 +144,15 @@ impl Package {
         let whole = !matches!(change, Change::Cells { .. });
         if whole {
             for part in self.opc().iter_parts() {
-                let ty = part.content_type();
-                if ty.contains("pivot") {
-                    return Err(unsupported("cannot shift pivot source ranges"));
-                }
-                if ty.contains("chart") {
-                    return Err(unsupported("cannot shift chart references"));
-                }
-                if ty.contains("table+xml") {
-                    return Err(unsupported("cannot shift table formulas"));
+                static BLOCKED: [(&str, &str); 3] = [
+                    ("pivot", "cannot shift pivot source ranges"),
+                    ("chart", "cannot shift chart references"),
+                    ("table+xml", "cannot shift table formulas"),
+                ];
+                for (kind, reason) in &BLOCKED {
+                    if part.content_type().contains(kind) {
+                        return Err(unsupported(reason));
+                    }
                 }
             }
         }

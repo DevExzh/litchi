@@ -7,6 +7,16 @@ use litchi_core::xml::escape_xml;
 use litchi_sheet::{Cell, Rect};
 use quick_xml::{NsReader, events::Event};
 
+#[inline(never)]
+fn attribute(
+    bytes: &[u8],
+    start: usize,
+    tag: &quick_xml::events::BytesStart<'_>,
+    key: &[u8],
+) -> GridResult<std::ops::Range<usize>> {
+    guard::attribute(bytes, start, tag, key).map_err(|_| INVALID)
+}
+
 pub(super) fn rewrite(
     bytes: &[u8],
     shift: Shift,
@@ -15,13 +25,15 @@ pub(super) fn rewrite(
     index: usize,
     workbook: bool,
 ) -> crate::Result<Option<Vec<u8>>> {
-    let edits = scan(bytes, shift, change, sheet, index, workbook).map_err(super::unsupported)?;
+    let Edits(edits) =
+        scan(bytes, shift, change, sheet, index, workbook).map_err(super::unsupported)?;
     if edits.is_empty() {
         return Ok(None);
     }
     super::splice(bytes, edits).map(Some)
 }
 
+#[inline(never)]
 fn number(value: &str) -> GridResult<u32> {
     value
         .parse::<u32>()
@@ -32,7 +44,7 @@ fn number(value: &str) -> GridResult<u32> {
 
 // Keep errors compact during the scan. Convert a refusal to the package
 // error once at the edit boundary.
-#[inline(never)]
+#[cold]
 fn scan(
     bytes: &[u8],
     shift: Shift,
@@ -43,7 +55,7 @@ fn scan(
 ) -> GridResult<Edits> {
     let xml = std::str::from_utf8(bytes).map_err(|_| INVALID)?;
     let mut reader = NsReader::from_reader(bytes);
-    let mut edits = Edits::new();
+    let mut edits = Edits::default();
     let mut depth = 0usize;
     let mut prefix = String::new();
     let mut pending = change.filter(|_| shift.insert);
@@ -90,7 +102,7 @@ fn scan(
                     b"mergeCells" if change.is_some() && band.is_none() => {
                         let (begin, count, checkpoint) = merges.take().ok_or(INVALID)?;
                         if kept == 0 {
-                            edits.truncate(checkpoint);
+                            edits.0.truncate(checkpoint);
                             edits.push((begin..end, String::new()));
                         } else if !count.is_empty() && xml[count.clone()] != kept.to_string() {
                             edits.push((count, kept.to_string()));
@@ -135,7 +147,7 @@ fn scan(
         let local = tag.local_name();
         let name = local.as_ref();
         guard::direct(&tag).map_err(|_| INVALID)?;
-        let attr = |key: &[u8]| guard::attribute(bytes, start, &tag, key).map_err(|_| INVALID);
+        let attr = |key: &[u8]| attribute(bytes, start, &tag, key);
         let value = |key: &[u8]| -> GridResult<&str> { Ok(&xml[attr(key)?]) };
         if depth == 0 {
             if name
@@ -338,7 +350,7 @@ fn scan(
                     dimension = Some(attr(b"ref")?);
                 },
                 b"mergeCells" if !empty && band.is_none() => {
-                    merges = Some((start, attr(b"count")?, edits.len()));
+                    merges = Some((start, attr(b"count")?, edits.0.len()));
                     kept = 0;
                 },
                 b"mergeCell" if band.is_none() => {
@@ -459,12 +471,12 @@ fn scan(
     }
     // At equal offsets a moved cell must precede removal of the old
     // occupant. splice sorts by start, retaining this order for ties.
-    let removals = edits.len();
+    let removals = edits.0.len();
     up.place(&prefix, &mut edits)?;
-    if edits.len() != removals {
-        edits.rotate_left(removals);
+    if edits.0.len() != removals {
+        edits.0.rotate_left(removals);
     }
-    if edits.is_empty() {
+    if edits.0.is_empty() {
         return Ok(edits);
     }
     if let Some(r) = dimension

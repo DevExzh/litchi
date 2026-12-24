@@ -24,6 +24,7 @@ struct Line {
     column: Option<u32>,
 }
 
+#[inline(never)]
 fn line(node: &NewNode<'_>, rows: bool) -> Result<Line> {
     let table = if rows {
         &ROW_WRITE_TABLE
@@ -34,13 +35,11 @@ fn line(node: &NewNode<'_>, rows: bool) -> Result<Line> {
     let mut seen = [false; 3];
     for (key, value) in node.props().iter() {
         let k = key.as_str();
-        let slot = if k.eq_ignore_ascii_case(if rows { "cols" } else { "name" }) {
-            2
-        } else if k.eq_ignore_ascii_case("hidden") {
-            1
-        } else if k.eq_ignore_ascii_case(if rows { "height" } else { "width" }) {
-            0
-        } else {
+        static KEYS: [[&str; 3]; 2] = [["width", "hidden", "name"], ["height", "hidden", "cols"]];
+        let Some(slot) = KEYS[usize::from(rows)]
+            .iter()
+            .position(|name| k.eq_ignore_ascii_case(name))
+        else {
             return Err(Error::new(
                 Code::UnsupportedProperty,
                 "unsupported property for worksheet insertion",
@@ -98,6 +97,7 @@ fn line(node: &NewNode<'_>, rows: bool) -> Result<Line> {
     Ok(result)
 }
 
+#[inline(never)]
 fn position(
     source: &xlsx::Package,
     sheet: usize,
@@ -186,6 +186,7 @@ impl Xlsx {
         )
     }
 
+    #[cold]
     pub(super) fn add_line(
         &self,
         source: xlsx::Package,
@@ -209,6 +210,7 @@ impl Xlsx {
         ))
     }
 
+    #[cold]
     pub(super) fn remove_lines(
         &self,
         source: &xlsx::Package,
@@ -262,6 +264,7 @@ impl Xlsx {
         .map(Some)
     }
 
+    #[cold]
     pub(crate) fn shift_cells(
         &self,
         target: PathArg<'_>,
@@ -292,6 +295,7 @@ impl Xlsx {
     }
 }
 
+#[cold]
 pub(crate) fn insert_batch(
     file: &Xlsx,
     items: &[crate::BatchItem<'_>],
