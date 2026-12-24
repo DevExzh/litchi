@@ -1656,6 +1656,8 @@ PropertyKey: TypeAlias = Literal[
     "top",
     "topLinePunct",
     "totalColor",
+    "totalFunction",
+    "totalLabel",
     "totalRow",
     "totalsRow",
     "totalsRowFunction",
