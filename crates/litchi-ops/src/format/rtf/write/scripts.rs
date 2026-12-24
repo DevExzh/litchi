@@ -56,17 +56,39 @@ pub(super) fn validate(props: &Props<'_>, active: u8) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn refusal(props: &Props<'_>, error: Error) -> Error {
-    if matches!(
-        error.code(),
-        Code::UnsupportedCapability | Code::UnsupportedProperty | Code::DocumentProtected
-    ) && let Some((key, _)) = props.iter().find(|(k, _)| index(k.as_str()).is_some())
-    {
-        return Error::new(Code::UnsupportedProperty, error.message().to_owned())
-            .with_property_wire(key.as_str())
-            .with_format(litchi_core::FileFormat::Rtf);
+// Changing the selected font can change the character set used to
+// decode existing bytes. Retry without that font before dropping any
+// independent size, language or emphasis requested in the same item.
+pub(super) fn key<'a>(props: &'a Props<'_>) -> Option<&'a str> {
+    let mut script = None;
+    for (k, _) in props.iter() {
+        let name = k.as_str();
+        match index(name) {
+            Some(0..=4 | 12..=15) => return Some(name),
+            Some(_) if script.is_none() => script = Some(name),
+            _ => {},
+        }
     }
-    error
+    script
+}
+
+pub(super) fn refusal(props: &Props<'_>, error: Error) -> Error {
+    named_refusal(key(props), error)
+}
+
+pub(super) fn named_refusal(key: Option<&str>, error: Error) -> Error {
+    let Some(key) = key else {
+        return error;
+    };
+    match error.code() {
+        Code::DocumentProtected => error.with_property_wire(key),
+        Code::UnsupportedCapability | Code::UnsupportedProperty => {
+            Error::new(Code::UnsupportedProperty, error.message().to_owned())
+                .with_property_wire(key)
+                .with_format(litchi_core::FileFormat::Rtf)
+        },
+        _ => error,
+    }
 }
 
 fn invalid() -> Error {
@@ -154,6 +176,9 @@ pub(super) fn set(
                 .iter()
                 .position(|t| t.eq_ignore_ascii_case(name))
                 .ok_or_else(invalid)?;
+            if current.themes[i - 12] == Some(ROLES[role]) {
+                return Ok(patch);
+            }
             patch = tables
                 .theme_font(patch, FONTS[i - 12], ROLES[role])
                 .map_err(|e| appearance::refusal(e, wire))?;

@@ -52,6 +52,7 @@ fn assignments<'a, 'v>(
 pub(super) struct Resources<'a> {
     pub(super) scripts: [Option<&'a str>; 4],
     pub(super) active: u8,
+    pub(super) themes: [Option<litchi_rtf::font::Theme>; 4],
     pub(super) font: Option<&'a str>,
     pub(super) color: Option<litchi_rtf::color::Value>,
     pub(super) highlight: Option<litchi_rtf::color::Value>,
@@ -62,10 +63,11 @@ pub(super) struct Resources<'a> {
 impl<'a> Resources<'a> {
     pub(super) fn of(file: &'a Rtf, current: RunFormatPatch) -> Self {
         let source = &file.0.package;
+        let fonts = super::super::scripts::FONTS.map(|key| current.script_font(source, key));
         Self {
             active: 1 << current.primary_repertoire() as u8,
-            scripts: super::super::scripts::FONTS
-                .map(|key| current.script_font(source, key).map(|font| font.name())),
+            scripts: fonts.map(|font| font.map(|f| f.name())),
+            themes: fonts.map(|font| font.and_then(|f| f.theme())),
             font: current.font_name(source),
             color: current.foreground(source),
             highlight: current.highlight(source),
@@ -77,6 +79,9 @@ impl<'a> Resources<'a> {
     pub(super) fn common(self, other: Self) -> Self {
         Self {
             active: self.active | other.active,
+            themes: std::array::from_fn(|i| {
+                self.themes[i].filter(|_| self.themes[i] == other.themes[i])
+            }),
             scripts: std::array::from_fn(|i| {
                 self.scripts[i].filter(|_| self.scripts[i] == other.scripts[i])
             }),

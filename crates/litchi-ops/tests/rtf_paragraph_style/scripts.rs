@@ -245,3 +245,156 @@ fn change_the_selected_east_asian_font_without_reencoding_shift_jis() {
     assert!(rtf.contains(r"\'82\'a0"));
     assert!(rtf.contains(r"\u25991?"));
 }
+
+#[test]
+fn word_theme_variants_keep_their_charset_and_choose_a_base_on_change() {
+    let input =
+        include_bytes!("../../../../test-data/microsoft-office/word/word-bidi-eastasia.rtf");
+    let file = open_bytes(input.as_slice()).unwrap();
+    assert_eq!(value(&file, R, "font.csTheme"), "minorBidi");
+    let same = file
+        .set(R, props! {Key::wire("font.csTheme")=>"minorBidi"})
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), input);
+    let changed = file
+        .set(R, props! {Key::wire("font.asciiTheme")=>"majorHAnsi"})
+        .unwrap();
+    assert_eq!(value(&changed, R, "font"), "Aptos Display");
+    let f=open_bytes(br"{\rtf1{\fonttbl{\f0\fcharset0 Plain;}{\fdbmajor\f1\fcharset238 East CE;}{\fdbmajor\f2\fcharset0 East;}}\pard{\dbch\f1 One}{\dbch\f0 Two}\par}".as_slice()).unwrap();
+    let next = f
+        .set(
+            "/body/p[1]/*",
+            props! {Key::wire("font.eaTheme")=>"majorEastAsia"},
+        )
+        .unwrap();
+    assert_eq!(value(&next, R, "font.ea"), "East CE");
+    assert_eq!(value(&next, "/body/p[1]/r[2]", "font.ea"), "East");
+}
+
+#[test]
+fn retained_languages_survive_dump_and_equal_edits() {
+    let src = br"{\rtf1\pard\lang1024\langfe1024\noproof\langnp1033\langfenp1041 A\par}";
+    let f = open_bytes(src.as_slice()).unwrap();
+    for (k, v) in [("lang.latin", "en-US"), ("lang.ea", "ja-JP")] {
+        assert_eq!(value(&f, R, k), v);
+        assert_eq!(
+            f.set(R, props! {Key::wire(k)=>v})
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            src
+        );
+    }
+    replay(&f);
+    let next = f.set(R, props! {Key::wire("lang.latin")=>"fr-FR"}).unwrap();
+    assert_eq!(value(&next, R, "lang.latin"), "fr-FR");
+    assert_eq!(value(&next, R, "noproof"), "true");
+    assert!(
+        String::from_utf8(next.to_bytes().unwrap())
+            .unwrap()
+            .contains(r"\langnp1036")
+    );
+}
+
+#[test]
+fn removing_numbering_also_removes_only_its_fallback_label() {
+    let src=br"{\rtf1{\stylesheet{\s0 Normal;}{\s1\ls1 List;}}{\listtext\pard\plain {3.}\tab}\pard\s1\ls1 A\par{\listtext\pard\plain 4.\tab}\pard\s1\ls1 B\par}";
+    let f = open_bytes(src.as_slice()).unwrap();
+    let edit = f
+        .edit(|e| e.set(P, props! {Key::wire("style")=>"Normal"}))
+        .unwrap();
+    let bytes = edit.file().to_bytes().unwrap();
+    let next = std::str::from_utf8(&bytes).unwrap();
+    assert!(!next.contains("3."), "{next}");
+    assert!(next.contains(r"{\listtext\pard\plain 4.\tab}"));
+    assert_eq!(
+        edit.patch()
+            .inverse()
+            .apply(edit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        src
+    );
+}
+
+#[test]
+fn a_second_assignment_compares_with_the_first_in_the_same_batch() {
+    use litchi_ops::{BatchItem, BatchMode};
+    let src=br"{\rtf1{\fonttbl{\flomajor\f0 Arial;}{\fhimajor\f1 Times;}{\fdbmajor\f2 Mincho;}{\fbimajor\f3 Amiri;}{\flominor\f4 Aptos;}}\pard\rtlch\fcs1\af3\afs24\ab\ai0\alang1025\ltrch\fcs0\kerning2\lang1033\langfe1041\hich\af1\dbch\af2\loch\f0 A\par}";
+    let f = open_bytes(src.as_slice()).unwrap();
+    for (key, other) in [
+        ("font.ascii", "Aptos"),
+        ("font.hAnsi", "Aptos"),
+        ("font.ea", "Times"),
+        ("font.cs", "Times"),
+        ("font.asciiTheme", "minorAscii"),
+        ("font.hAnsiTheme", "minorAscii"),
+        ("font.eaTheme", "minorAscii"),
+        ("font.csTheme", "minorAscii"),
+        ("size.cs", "17pt"),
+        ("bold.cs", "false"),
+        ("italic.cs", "true"),
+        ("lang.latin", "fr-FR"),
+        ("lang.ea", "zh-CN"),
+        ("lang.cs", "he-IL"),
+        ("kern", "22"),
+        ("font.latin", "Arial"),
+    ] {
+        let file = if key == "font.latin" {
+            f.set(R, props! {Key::wire(key)=>"Aptos"}).unwrap()
+        } else {
+            f.clone()
+        };
+        let orig = value(&file, R, key);
+        let item = |v: &str| {
+            let mut item = BatchItem::new("set");
+            item.path = Some(R.into());
+            item.props = Some(props! {Key::wire(key)=>v.to_owned()}.into_iter().collect());
+            item
+        };
+        let first = item(other);
+        let second = item(&orig);
+        let result = file.batch([&first, &second], BatchMode::Atomic).unwrap();
+        assert_eq!(value(result.file(), R, key), orig, "{key}");
+    }
+}
+
+#[test]
+fn complete_definitions_reset_the_parent_and_direct_overrides_survive() {
+    let input=br"{\rtf1{\stylesheet{\s0\ql\li0\ri0\widctlpar\lin0\rin0\fs24\cgrid Normal;}{\s1\ql\li720\ri360\fi-300\sb200\sa400\sl480\slmult1\keep\keepn\pagebb\widctlpar\outlinelevel1\tqr\tx720\brdrt\brdrs\brdrw10\lin720\rin360\fs40\b\i\kerning24\cgrid Parent;}{\s2\ql\li0\ri0\widctlpar\lin0\rin0\fs30\cgrid\sbasedon1 Child;}}\pard\plain\widctlpar A\par\pard\plain Next\par}";
+    let f = open_bytes(input.as_slice()).unwrap();
+    let parent = f.set(P, props! {Key::wire("style")=>"Parent"}).unwrap();
+    let next = parent.set(P, props! {Key::wire("style")=>"Child"}).unwrap();
+    for k in [
+        "indent",
+        "rightIndent",
+        "firstLineIndent",
+        "spaceBefore",
+        "spaceAfter",
+    ] {
+        assert_eq!(value(&next, P, k), "0pt", "{k}");
+    }
+    for k in ["keepNext", "keepLines", "pageBreakBefore"] {
+        assert_eq!(value(&next, P, k), "false", "{k}");
+    }
+    for k in ["border.top", "tabs", "lineSpacing", "outlineLvl"] {
+        assert_eq!(get(&next, P, k), None, "{k}");
+    }
+    assert_eq!(value(&next, R, "bold"), "false");
+    assert_eq!(value(&next, R, "italic"), "false");
+    assert_eq!(value(&next, R, "kern"), "0");
+    let again = next.set(P, props! {Key::wire("style")=>"Parent"}).unwrap();
+    assert_eq!(value(&again, P, "spaceAfter"), "20pt");
+    assert_eq!(value(&again, R, "kern"), "24");
+    let direct = parent
+        .set(
+            P,
+            props! {Key::wire("style")=>"Child",Key::wire("spaceAfter")=>"3pt"},
+        )
+        .unwrap();
+    let changed = direct
+        .set(P, props! {Key::wire("style")=>"Parent"})
+        .unwrap();
+    assert_eq!(value(&changed, P, "spaceAfter"), "3pt");
+}

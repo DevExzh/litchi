@@ -532,13 +532,14 @@ fn set_properties(
             .character_type
             .unwrap_or(litchi_rtf::text::CharacterType::LowAnsi);
         scripts::validate(&props, 1 << active as u8)?;
+        let fonts = super::scripts::FONTS.map(|key| {
+            package
+                .style_property_source(Position::new(index), key)
+                .and_then(|style| package.body().style_format(style).script_font(key))
+        });
         let current = Resources {
-            scripts: super::scripts::FONTS.map(|key| {
-                package
-                    .style_property_source(Position::new(index), key)
-                    .and_then(|style| package.body().style_format(style).script_font(key))
-                    .map(|font| font.name())
-            }),
+            scripts: fonts.map(|font| font.map(|f| f.name())),
+            themes: fonts.map(|font| font.and_then(|f| f.theme())),
             font: local(litchi_rtf::style::Property::Font)
                 .and_then(|f| f.font())
                 .map(|f| f.name()),
@@ -580,7 +581,7 @@ fn set_properties(
         formatting::TABLE_KEYS
             .iter()
             .any(|name| name_eq(key.as_str(), name))
-            || scripts::index(key.as_str()).is_some_and(|i| i < 5)
+            || scripts::index(key.as_str()).is_some_and(|i| !(5..12).contains(&i))
     });
     let mut current: Option<Resources<'_>> = None;
     let mut before_text_bytes = 0usize;

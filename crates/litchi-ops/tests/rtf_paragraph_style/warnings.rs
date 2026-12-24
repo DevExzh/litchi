@@ -310,3 +310,57 @@ fn the_primary_font_follows_the_selected_repertoire() {
         check(input, "/body/p[1]/*", first, second);
     }
 }
+
+#[test]
+fn a_failed_font_splice_names_its_item_and_keeps_the_other_properties() {
+    let src=br"{\rtf1\ansi\ansicpg1252{\fonttbl{\f0 Arial;}{\f1\fcharset128 Mincho;}}\pard A{\dbch\f1 \'82\'a0}C\par}";
+    let file = open_bytes(src.as_slice()).unwrap();
+    let run = "/body/p[1]/r[2]";
+    check(src, run, ("italic", "true"), ("Font.EA", "Arial"));
+    let items = [
+        set("/body/p[1]/r[1]", &[("kern", "8")]),
+        set(
+            run,
+            &[("kern", "12"), ("Font.EA", "Arial"), ("italic", "true")],
+        ),
+        set("/body/p[1]/r[3]", &[("bold.cs", "true")]),
+    ];
+    let error = file.batch(&items, BatchMode::Atomic).unwrap_err();
+    assert_eq!(
+        (error.item(), error.property_wire()),
+        (Some(1), Some("Font.EA"))
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let batch = file
+            .batch_with(
+                &items,
+                &Options::new().unsupported(Unsupported::Warn).mode(mode),
+            )
+            .unwrap();
+        let ItemResult::Applied(applied) = &batch.value()[1] else {
+            panic!("font retry failed")
+        };
+        assert_eq!(applied.warnings.len(), 1);
+        assert_eq!(applied.warnings[0].item(), Some(1));
+        assert_eq!(applied.warnings[0].property_wire(), Some("Font.EA"));
+        assert_eq!(value(batch.file(), run, "italic"), "true");
+        assert_eq!(value(batch.file(), run, "kern"), "12");
+        assert_eq!(file.text().unwrap(), batch.file().text().unwrap());
+    }
+}
+
+#[test]
+fn protected_run_keeps_the_error_class_and_original_key() {
+    let input =
+        include_bytes!("../../../../test-data/microsoft-office/word/word-document-protection.rtf");
+    let file = open_bytes(input.as_slice()).unwrap();
+    let item = set("/body/p[1]/r[1]", &[("KeRn", "20")]);
+    let warning = Options::new().unsupported(Unsupported::Warn);
+    for error in [
+        file.apply_with(&item, &warning).unwrap_err(),
+        file.batch_with([&item], &warning).unwrap_err(),
+    ] {
+        assert_eq!(error.code(), Code::DocumentProtected);
+        assert_eq!(error.property_wire(), Some("KeRn"));
+    }
+}
