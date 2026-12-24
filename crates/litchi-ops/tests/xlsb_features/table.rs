@@ -26,7 +26,7 @@ fn add_and_equal_set_publish_one_reversible_table() {
                 "/Sheet1",
                 NewNode::wire("listobject")
                     .prop(Key::wire("range"), "A1:C6")
-                    .prop(Key::wire("name"), "Data")
+                    .prop(Key::wire("name"), "Sales")
                     .prop(Key::wire("displayName"), "Sales")
                     .prop(Key::wire("columns"), "Item,Qty,Cost")
                     .prop(Key::wire("totalRow"), true)
@@ -57,7 +57,7 @@ fn add_and_equal_set_publish_one_reversible_table() {
     for eager in [true, false] {
         let file = reopen(commit.file(), eager);
         for (key, value) in [
-            ("name", "Data"),
+            ("name", "Sales"),
             ("displayName", "Sales"),
             ("ref", "A1:C6"),
             ("columns", "Item,Qty,Cost"),
@@ -109,7 +109,6 @@ fn add_and_equal_set_publish_one_reversible_table() {
             .set(
                 TABLE,
                 props! {
-                    Key::wire("name") => "SalesData",
                     Key::wire("displayName") => "NewSales",
                     Key::wire("columns") => "Product,Count,Price"
                 },
@@ -117,7 +116,7 @@ fn add_and_equal_set_publish_one_reversible_table() {
             .unwrap();
         assert_eq!(
             prop(&first, "/table[@name=NewSales]", "name").unwrap(),
-            "SalesData"
+            "NewSales"
         );
         assert_eq!(cell(&first, "/Sheet1/B1"), "Count");
         assert_eq!(
@@ -278,4 +277,35 @@ fn totals_need_a_free_row_and_hidden_headers_have_no_filter() {
         .unwrap_err();
     assert_eq!(err.code(), Code::UnsupportedProperty);
     assert_eq!(err.property_wire(), Some("showTotals"));
+}
+
+#[test]
+fn table_names_agree_in_both_orders() {
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("table").prop(Key::wire("ref"), "A1:C4"),
+        )
+        .unwrap()
+        .file;
+    for keys in [
+        props! {Key::wire("name")=>"Sales",Key::wire("DisplayNAME")=>"Table1"},
+        props! {Key::wire("DisplayNAME")=>"Table1",Key::wire("name")=>"Sales"},
+    ] {
+        let err = file.set(TABLE, keys).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some("DisplayNAME"));
+    }
+    for name in ["R", "C", "RC1", "A1", "R23C", "not valid"] {
+        assert_eq!(
+            file.set(TABLE, props! {Key::wire("name")=>name})
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+    }
+    let edited = file
+        .set(TABLE, props! {Key::wire("name")=>"Sales"})
+        .unwrap();
+    assert_eq!(prop(&edited, TABLE, "displayName").unwrap(), "Sales");
 }

@@ -2,13 +2,12 @@
 //! either the header cells or the table part.
 
 use super::{
-    Code, Commit, Operation, Path, Props, Result, SemanticLimits, Xlsb, authored, error,
-    feature_path, invalid,
+    Code, Commit, Path, Props, Result, SemanticLimits, Xlsb, authored, error, feature_path, invalid,
 };
 use crate::format::xlsb::{node, projection, write};
 use crate::node::spec::PropSpec;
 use crate::registry::{Access, Alias, Constraint, Entry, Table};
-use crate::value::{Scalar, ValueType};
+use crate::value::ValueType;
 
 use litchi_xlsb::{
     self as xlsb,
@@ -168,20 +167,26 @@ impl<'a> Request<'a> {
                     continue;
                 },
             };
-            let op = if old.is_some() {
-                Operation::Set
-            } else {
-                Operation::Add
-            };
-            entry
-                .prepare(op, value, |_, value| {
-                    let Some(Scalar::Text(s)) = value else {
-                        return Err(invalid(entry.spec.name, "expected text"));
-                    };
-                    *slot = Some(s.to_owned());
-                    Ok(())
-                })
-                .map_err(|e| e.with_property_wire(key))?;
+            *slot = Some(
+                value
+                    .as_text()
+                    .ok_or_else(|| {
+                        error(Code::InvalidValue, "expected text").with_property_wire(key)
+                    })?
+                    .to_owned(),
+            );
+        }
+        // As in XLSX, a rename sets both identifiers. An unchanged single
+        // key leaves a source with distinct identifiers intact.
+        if let (Some(_), Some(key)) = (keys[0], keys[1])
+            && table.name != table.display_name
+        {
+            return Err(unavailable(key, "displayName must agree with name"));
+        }
+        if keys[0].is_some() && old.is_none_or(|t| t.name != table.name) {
+            table.display_name = table.name.clone();
+        } else if keys[1].is_some() && old.is_none_or(|t| t.display_name != table.display_name) {
+            table.name = table.display_name.clone();
         }
         let mut change =
             crate::format::workbook::table::Change::read(&layout).map_err(|error| {
@@ -286,30 +291,32 @@ impl<'a> Request<'a> {
                 .find(|id| !ids.contains(id))
                 .ok_or_else(|| invalid("name", "no unused table id"))?;
             if table.name.is_none() {
-                table.name = table.display_name.clone().or_else(|| {
-                    (1..u32::MAX)
-                        .map(|i| format!("Table{i}"))
-                        .find(|s| !names.contains(&s.to_lowercase()))
-                });
-            }
-            if table.display_name.is_none() {
+                table.name = (1..u32::MAX)
+                    .map(|i| format!("Table{i}"))
+                    .find(|s| !names.contains(&s.to_lowercase()));
                 table.display_name = table.name.clone();
             }
         }
-        for (i, name) in [table.name.as_deref(), table.display_name.as_deref()]
-            .into_iter()
-            .enumerate()
+        if let (Some(key), Some(name)) =
+            (self.keys[0].or(self.keys[1]), table.display_name.as_deref())
         {
-            let Some(key) = self.keys[i] else {
-                continue;
-            };
-            let Some(name) = name else {
-                continue;
-            };
+            let upper = name.to_ascii_uppercase();
             if xlsb::named_ranges::validate_name(name).is_err()
-                || name.get(..3).is_some_and(|s| s.eq_ignore_ascii_case("_xl"))
+                || matches!(upper.as_str(), "R" | "C")
+                || upper
+                    .strip_prefix("RC")
+                    .is_some_and(|c| c.bytes().all(|b| b.is_ascii_digit()))
+                || name.contains(['?', '؟'])
             {
-                return Err(unavailable(key, "expected an Excel table name"));
+                return Err(
+                    error(Code::InvalidValue, "invalid Excel table name").with_property_wire(key)
+                );
+            }
+            if upper.starts_with("_XL") {
+                return Err(unavailable(
+                    key,
+                    "XLSB reserves table names starting with _xl",
+                ));
             }
             if names.contains(&name.to_lowercase()) {
                 return Err(unavailable(key, "table name already in use"));
