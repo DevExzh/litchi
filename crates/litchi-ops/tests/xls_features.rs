@@ -937,7 +937,12 @@ fn moving_a_validation_compiles_each_supplied_operand_at_the_destination() {
         } else {
             (rule.formula2(), rule.formula1(), original.formula1())
         };
-        assert_eq!(untouched.unwrap().tokens(), before.unwrap().tokens());
+        // The other operand still names the same cells, so the relative
+        // coordinates change when its origin moves to H8.
+        let untouched = untouched.unwrap();
+        let before = before.unwrap();
+        assert_eq!(untouched.rendered(), before.rendered());
+        assert_eq!(untouched.tokens()[0], before.tokens()[0]);
         assert_eq!(
             changed
                 .unwrap()
