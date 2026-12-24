@@ -6,9 +6,9 @@
 //! this crate only reports successful work and the cost attempted by a failed
 //! scan.
 
+use litchi_iwa_codecs::table::formula as numbers_formula_codec;
 use litchi_iwa_common::wire::{WireDescent, WirePreflight, preflight_wire_tree};
 use litchi_iwa_common::{LimitKind, WireLimits};
-use litchi_iwa_protos::numbers_formula_codec;
 
 /// Residual limits and already-spent aggregate costs for one formula scan.
 ///

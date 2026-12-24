@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use litchi_opc::{BlobPart, OpcPackage, PackURI, Part, Relationship};
+use litchi_opc::{BlobPart, OpcPackage, Part, Relationship};
 
 use super::super::model::{Binary, Control};
 use super::super::{
@@ -191,7 +191,7 @@ fn install_patch(package: &mut OpcPackage, patch: &Change) -> Result<()> {
 
     if after.binary.is_none()
         && let Some(binary) = before.binary.as_ref()
-        && !has_inbound_relationship(package, &binary.part_name)?
+        && package.inbound(&binary.part_name).try_count()? == 0
     {
         package.remove_part(&binary.part_name);
     }
@@ -330,7 +330,7 @@ fn ensure_binary_part(
     if package.contains_part(&desired.part_name) {
         let shared_update = before
             .is_some_and(|value| value.bytes.as_ref() != desired.bytes.as_ref())
-            && has_multiple_inbound_relationships(package, &desired.part_name)?;
+            && package.inbound(&desired.part_name).try_count()? > 1;
         let part = package.get_part_mut(&desired.part_name)?;
         if part.content_type() != desired.content_type {
             return Err(Error::ContentType {
@@ -366,29 +366,4 @@ fn ensure_binary_part(
     }
     package.try_add_part(Box::new(part))?;
     Ok(())
-}
-
-fn has_inbound_relationship(package: &OpcPackage, target: &PackURI) -> Result<bool> {
-    Ok(inbound_relationship_count(package, target)? != 0)
-}
-
-fn has_multiple_inbound_relationships(package: &OpcPackage, target: &PackURI) -> Result<bool> {
-    Ok(inbound_relationship_count(package, target)? > 1)
-}
-
-fn inbound_relationship_count(package: &OpcPackage, target: &PackURI) -> Result<usize> {
-    let mut count = 0usize;
-    for relationship in package.rels().iter() {
-        if !relationship.is_external() && relationship.target_partname()? == *target {
-            count += 1;
-        }
-    }
-    for part in package.iter_parts() {
-        for relationship in part.rels().iter() {
-            if !relationship.is_external() && relationship.target_partname()? == *target {
-                count += 1;
-            }
-        }
-    }
-    Ok(count)
 }
