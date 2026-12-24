@@ -464,3 +464,93 @@ fn control_warnings_keep_supported_properties_in_either_order() {
         keys.reverse();
     }
 }
+
+#[test]
+fn paragraph_characters_apply_to_every_run_and_existing_marks() {
+    let file = sample()
+        .add(
+            "/body/p[1]",
+            NewNode::wire("run")
+                .prop(Key::wire("text"), "y")
+                .prop(Key::wire("bold"), true),
+        )
+        .unwrap()
+        .file
+        .add("/body", NewNode::wire("paragraph"))
+        .unwrap()
+        .file;
+    let input = [
+        ("bold", "true"),
+        ("italic", "true"),
+        ("strike", "true"),
+        ("size", "14pt"),
+        ("underline", "double"),
+        ("color", "#AABBCC"),
+        ("highlight", "yellow"),
+    ];
+    let before = file.to_bytes().unwrap();
+    let commit = file
+        .edit(|edit| {
+            edit.set("/body > p", props(&input))?;
+            Ok(())
+        })
+        .unwrap();
+    let bytes = commit.file().to_bytes().unwrap();
+    let reopened = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    for (name, value) in input {
+        for path in [RUN, "/body/p[1]/r[2]"] {
+            assert_value(&reopened, path, name, value);
+        }
+        assert_value(&reopened, "/body/p[2]", &format!("markRPr.{name}"), value);
+    }
+    assert!(
+        !reopened
+            .get("/body/p[1]")
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .any(|p| p.key().starts_with("markRPr."))
+    );
+    assert_eq!(
+        reopened
+            .set("/body > p", props(&input))
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        before
+    );
+    for mut keys in [
+        [
+            ("bold", "false"),
+            ("text", "new"),
+            ("italic", "false"),
+            ("markRPr.bold", "true"),
+        ],
+        [
+            ("markRPr.bold", "true"),
+            ("italic", "false"),
+            ("text", "new"),
+            ("bold", "false"),
+        ],
+    ] {
+        let changed = reopened.set("/body/p[2]", props(&keys)).unwrap();
+        assert_value(&changed, "/body/p[2]/r[1]", "bold", "false");
+        assert_value(&changed, "/body/p[2]", "markRPr.bold", "true");
+        assert_value(&changed, "/body/p[2]", "markRPr.italic", "false");
+        keys[0] = ("Italic", "true");
+        // The last of several values for one property wins.
+        let changed = reopened.set("/body/p[2]", props(&keys)).unwrap();
+        assert_value(&changed, "/body/p[2]/r[1]", "italic", "false");
+    }
+}

@@ -324,6 +324,9 @@ impl Docx {
     fn remove_inner<'p>(&self, target: TargetArg<'p>, snapshot_budget: usize) -> Result<Commit> {
         let editor = self.edit_with_snapshot_budget(snapshot_budget)?;
         let nodes = self.resolve_targets(&target)?;
+        if nodes.iter().any(super::write::text_box::inside) {
+            return self.edit_box_paragraphs(editor, &nodes, None);
+        }
         // Equations, in every story.
         if !nodes.is_empty()
             && nodes
@@ -659,15 +662,21 @@ fn insert_command_paragraphs(
 /// A new paragraph that takes no list: `listStyle` and `start` are refused
 /// (headers, footers and notes, as on `set`).
 pub(super) fn new_paragraph(props: &Props<'_>) -> Result<NewParagraph> {
-    let (paragraph, list) = new_paragraph_with_list(props)?;
-    if list.is_some() {
-        return Err(Error::new(
-            Code::UnsupportedCapability,
-            "list styles are not written in headers, footers and notes",
-        )
-        .with_property_wire("listStyle")
-        .with_format(FileFormat::Docx));
+    // Name each list key as given, so that a caller may leave it out.
+    if let Some((key, _)) = props.iter().find(|(key, _)| {
+        PARAGRAPH_REGISTRY
+            .lookup(key.as_str())
+            .is_some_and(|(_, entry)| super::lists::list_setter(entry.access).is_some())
+    }) {
+        return Err(property_error(
+            Error::new(
+                Code::UnsupportedProperty,
+                "a list can only start in the document body or a table cell",
+            ),
+            key,
+        ));
     }
+    let (paragraph, _) = new_paragraph_with_list(props)?;
     Ok(paragraph)
 }
 
@@ -711,7 +720,8 @@ pub(super) fn new_paragraph_with_list(
                         Ok(())
                     })
                 },
-                (Access::Add(_) | Access::SetAndAdd(Setter::Character(_)), None) => {
+                (Access::Add(_), None) => prepare_run_entry(entry, value, &mut run, &mut has_run),
+                (Access::SetAndAdd(setter), None) if setter.paragraph_run() => {
                     prepare_run_entry(entry, value, &mut run, &mut has_run)
                 },
                 _ => prepare_paragraph_entry(entry, value, &mut paragraph, &mut run, &mut has_run),
@@ -769,15 +779,17 @@ fn prepare_run_entry(
     run: &mut NewRun,
     has_run: &mut bool,
 ) -> Result<()> {
-    entry.prepare(Operation::Add, value, |setter, value| {
-        if setter.is_text() {
-            run_text(run, value)?;
-        } else {
-            setter.apply_run(run.properties_mut(), value)?;
-        }
-        *has_run = true;
-        Ok(())
-    })
+    entry
+        .prepare(Operation::Add, value, |setter, value| {
+            if setter.is_text() {
+                run_text(run, value)?;
+            } else {
+                setter.apply_run(run.properties_mut(), value)?;
+            }
+            *has_run = true;
+            Ok(())
+        })
+        .map_err(|error| super::write::foreign_value(error, entry, value))
 }
 
 fn run_text(run: &mut NewRun, value: Option<crate::value::Scalar<'_>>) -> Result<()> {

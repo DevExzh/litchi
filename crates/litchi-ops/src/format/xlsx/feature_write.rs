@@ -464,19 +464,27 @@ impl Xlsx {
                 change.total,
             )
             .map_err(|err| {
-                if matches!(err, xlsx::Error::Unsupported { .. }) {
-                    let field = if change.reference.is_some() {
-                        "ref"
-                    } else {
-                        "totalRow"
-                    };
-                    let key = props
-                        .iter()
-                        .find(|(k, _)| k.as_str().eq_ignore_ascii_case(field));
-                    return error(Code::UnsupportedProperty, err.to_string())
-                        .with_property_wire(key.map_or(field, |(k, _)| k.as_str()));
+                let total =
+                    matches!(&err, xlsx::Error::Refused(r) if r.operation() == "table_total_row");
+                let moved = |r| before.range().ok() != Some(r);
+                let field = if !total && change.reference.is_some_and(moved) {
+                    "ref"
+                } else if total || change.header.is_none() {
+                    "totalRow"
+                } else {
+                    "headerRow"
+                };
+                let key = props.iter().find(|(k, _)| {
+                    super::tables::canonical(k.as_str()).eq_ignore_ascii_case(field)
+                });
+                match err {
+                    xlsx::Error::Unsupported { .. } => {
+                        error(Code::UnsupportedProperty, err.to_string())
+                    },
+                    xlsx::Error::Refused(r) => error(Code::UnsupportedProperty, r.reason()),
+                    err => authored(err),
                 }
-                authored(err)
+                .with_property_wire(key.map_or(field, |(k, _)| k.as_str()))
             })?;
         }
         let commit = edit.commit()?;

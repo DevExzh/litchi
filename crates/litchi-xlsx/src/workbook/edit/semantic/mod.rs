@@ -9,5 +9,6 @@ mod worksheet;
 
 pub use layout::{Column, Defaults, Row};
 pub use transaction::Edit;
+pub(crate) use transaction::table_heading::encoded as encoded_heading;
 pub(super) use transaction::{SvgLifecycleIntent, validate_store_style_count};
 pub use worksheet::{FormControl, NewSheet, Sheet, Tab};

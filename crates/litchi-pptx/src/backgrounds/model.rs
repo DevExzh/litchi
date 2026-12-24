@@ -58,12 +58,7 @@ impl UnknownColorToken {
         if value.is_empty() || value.chars().count() > MAX_UNKNOWN_COLOR_TOKEN_CHARS {
             return Err(BackgroundColorError::TokenOutOfRange);
         }
-        if value.chars().any(|character| {
-            !matches!(
-                character as u32,
-                0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
-            )
-        }) {
+        if !litchi_core::xml::is_xml_text(value) {
             return Err(BackgroundColorError::InvalidXmlCharacter);
         }
         Ok(Self(value.to_owned()))

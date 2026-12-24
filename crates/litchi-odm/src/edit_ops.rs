@@ -1618,10 +1618,10 @@ pub(crate) fn validate_value(value: &str, scope: &str, empty: bool) -> Result<()
             "{scope} is empty or exceeds the 16 KiB limit"
         )));
     }
-    if value.chars().any(|character| {
-        !matches!(character, '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
-    }) {
-        return Err(invalid(format!("{scope} contains a character forbidden by XML 1.0")));
+    if !litchi_core::xml::is_xml_text(value) {
+        return Err(invalid(format!(
+            "{scope} contains a character forbidden by XML 1.0"
+        )));
     }
     Ok(())
 }

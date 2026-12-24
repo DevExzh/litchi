@@ -1053,7 +1053,7 @@ impl<'a> Budget<'a> {
         if value.len() > self.limits.max_value_bytes() {
             return tracked_invalid(format!("{label} exceeds per-value byte limit"));
         }
-        if !value.chars().all(is_xml_10_scalar) {
+        if !litchi_core::xml::is_xml_text(value) {
             return tracked_invalid(format!("{label} contains a character forbidden by XML 1.0"));
         }
         self.add_bytes(value.len())
@@ -1100,11 +1100,6 @@ fn try_clone_string(value: &str, label: &str) -> Result<String> {
         .map_err(|_error| allocation_invalid(label))?;
     clone.push_str(value);
     Ok(clone)
-}
-
-fn is_xml_10_scalar(value: char) -> bool {
-    matches!(value, '\u{9}' | '\u{A}' | '\u{D}')
-        || matches!(u32::from(value), 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
 }
 
 fn validate_address(address: &CellAddress, budget: &mut Budget<'_>) -> Result<()> {
