@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- DOCX users can format whole paragraphs with `bold`, `size`, `color` and other run settings, edit the paragraphs of text boxes, address elements by their stored identifiers, and list content controls and form fields with `view forms`. Equations in every Office format accept `formula` for `latex`.
+- DOCX users can format whole paragraphs with `bold`, `size`, `color` and other run settings, edit the paragraphs of text boxes, address elements by their stored identifiers, and list content controls and form fields with `view forms`. `formula` is accepted wherever an equation takes `latex`.
 - In `litchi_xlsb::sheet::settings`, `Edit::set_sizes` applies a list of `Resize` requests and reports which changed the sheet. Atomic and best-effort XLSB batches can update thousands of heights, widths and cell values within the existing undo history limit.
 - DOCX users can add and edit block and inline content controls, including checkboxes, date pickers, lists, placeholders and locks.
 - XLS users can inspect chart series and edit names, equal-length ranges, colors, line styles, markers, smoothing and negative-value fills on existing two-dimensional charts. Supported extended fills and lines retain exact RGB colors.

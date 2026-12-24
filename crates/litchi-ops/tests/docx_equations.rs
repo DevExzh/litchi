@@ -623,7 +623,7 @@ fn formula_is_an_equation_input_alias_only() {
             file.set(path, Props::from_wire([(a, "y"), (b, "z")]))
                 .unwrap_err()
                 .code(),
-            Code::InvalidArgument
+            Code::UnsupportedProperty
         );
         assert_eq!(
             file.add(
@@ -634,13 +634,37 @@ fn formula_is_an_equation_input_alias_only() {
             )
             .unwrap_err()
             .code(),
-            Code::InvalidArgument
+            Code::UnsupportedProperty
         );
     }
     assert!(
         file.set(path, Props::from_wire([("formula", "y"), ("FORMULA", "y")]))
             .is_err()
     );
+}
+
+#[cfg(feature = "markdown-equations")]
+#[test]
+fn formula_gives_way_to_another_source() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let file = fixture(false);
+    let omml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>q</m:t></m:r></m:oMath>"#;
+    for source in [("omml", omml), ("latex", "q")] {
+        for props in [[source, ("Formula", "y")], [("Formula", "y"), source]] {
+            let mut item = litchi_ops::BatchItem::new("set");
+            item.path = Some("/body/oMathPara[1]".into());
+            item.props = Some(litchi_ops::Props::from_wire(props));
+            let commit = file
+                .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+                .unwrap();
+            let [warning] = &*commit.value().warnings else {
+                panic!("one skipped property");
+            };
+            assert_eq!(warning.property_wire(), Some("Formula"));
+            let omml = property(commit.file(), "/body/oMathPara[1]", "omml").unwrap();
+            assert!(omml.contains(">q<"), "{omml}");
+        }
+    }
 }
 
 #[cfg(feature = "markdown-equations")]

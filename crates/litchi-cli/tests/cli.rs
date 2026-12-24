@@ -2335,6 +2335,8 @@ fn inline_ppt_titles_preserve_the_unknown_property_policy() {
     }
 }
 
+#[path = "cli/equation_inputs.rs"]
+mod equation_inputs;
 #[path = "cli/xlsx_effects.rs"]
 mod xlsx_effects;
 

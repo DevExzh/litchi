@@ -527,7 +527,7 @@ impl Pptx {
         };
         bound(LimitKind::StagedBytes, geometry, limits.max_staged_bytes())?;
         let available = limits.with_staged_budget(limits.max_staged_bytes() - geometry);
-        let props = crate::format::equation::inputs(node.props())?;
+        let props = crate::format::equation::inputs(node.props(), cfg!(feature = "equation"))?;
         let request = Request::for_add(super::spec::Kind::Equation, &props, &available)?;
         let input = input(
             &props,
@@ -639,7 +639,7 @@ impl Pptx {
         };
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
         let input = input(
-            crate::format::equation::inputs(props)?.as_ref(),
+            crate::format::equation::inputs(props, cfg!(feature = "equation"))?.as_ref(),
             Operation::Set,
             limits,
         )?;

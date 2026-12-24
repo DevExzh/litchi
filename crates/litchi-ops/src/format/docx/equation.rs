@@ -222,7 +222,7 @@ enum Mode {
 /// Admit an equation's `add` or `set` properties: exactly one of `latex`,
 /// `omml` and `mtef`, and, for `add`, the `mode` and the `progId`.
 fn request(props: &Props<'_>, operation: Operation) -> Result<Request> {
-    let props = crate::format::equation::inputs(props)?;
+    let props = crate::format::equation::inputs(props, cfg!(feature = "markdown-equations"))?;
     let mut mode = None;
     let mut source = None;
     let mut prog_id = None;

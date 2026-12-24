@@ -3322,7 +3322,7 @@ fn equation_input(
     operation: Operation,
     limits: &SemanticLimits,
 ) -> Result<(Option<EquationContent>, Option<String>)> {
-    let props = crate::format::equation::inputs(props)?;
+    let props = crate::format::equation::inputs(props, cfg!(feature = "equation"))?;
     let mut content = None;
     let mut anchor = None;
     for (key, name_key, arg) in admit(&features::EQUATION_TABLE, operation, &props)? {
