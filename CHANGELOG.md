@@ -842,6 +842,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- XLSB cells accept the first custom number format in a workbook. Conversions to XLSB retain more conditional formats and long validation lists, and the CLI reports losses by sheet and content type.
 - ODS and FODS preserve significant spaces, tabs and line breaks in cells, formatted runs and comments.
 - New XLSB workbooks, including conversions from XLSX and XLS, now store conditional formats, data validations, hyperlinks and page settings in the order Excel expects. XLSX dumps warn when they skip page fitting, even with only one page count.
 - More XLSB edits, such as merges, sparklines, pictures, slicers and timelines, keep worksheet records in Excel order and preserve sheet and hyperlink identifiers. XLSX sheets with page fitting enabled and no page counts now report `fitToPage=1x1`.
