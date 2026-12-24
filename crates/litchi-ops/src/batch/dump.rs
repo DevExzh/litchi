@@ -11,6 +11,8 @@
 //! charts, SmartArt, comments, fields, resources such as styles and
 //! masters) is skipped and reported in [`Dump::warnings`].
 
+#[cfg(feature = "doc")]
+mod doc;
 #[cfg(feature = "docx")]
 mod docx;
 #[cfg(feature = "ods")]
@@ -239,6 +241,7 @@ impl File {
             file => file,
         } {
             doc_fonts(&mut out, doc)?;
+            doc::settings(&mut out, doc);
             if let Some(key) = out.doc_border_effect {
                 out.warnings.push(
                     Error::new(

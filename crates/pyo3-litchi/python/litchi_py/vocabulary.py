@@ -3562,6 +3562,7 @@ ShapeProps = TypedDict(
         "height": Union[bool, int, float, str, Length],
         "hidden": bool,
         "highlight": Union[str, RGBColor],
+        "image": str,
         "indent": Union[int, float, str, Length],
         "innerShadow": str,
         "italic": bool,
