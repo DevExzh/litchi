@@ -7,6 +7,9 @@ use std::path::PathBuf;
 
 use litchi_ops::{BatchItem, BatchMode, Code, File, NewNode, OpenOptions, Placement, SourceMode};
 
+#[path = "ppt_slide_add/placement.rs"]
+mod placement;
+
 const SAMPLE: &str = "ole/ppt/SampleShow.ppt";
 
 fn fixture(path: &str) -> Vec<u8> {

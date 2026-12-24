@@ -908,3 +908,37 @@ fn repeated_identical_fill_dimensions_do_not_hide_the_inherited_slides_color() {
     );
     reject_background(&bytes, 0);
 }
+
+#[test]
+fn a_missing_master_title_keeps_its_empty_header_before_an_editable_body() {
+    use litchi_ops::{Key, NewNode};
+    let bytes = Package::new().unwrap().to_bytes().unwrap();
+    let source = litchi_ops::open_bytes(patch_document(&bytes, |doc| {
+        let atom = [0, 0, 0xc3, 0xb, 8, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0];
+        let start = doc.windows(atom.len()).position(|p| p == atom).unwrap();
+        doc[start + 8..start + 12].copy_from_slice(&(-1i32).to_le_bytes());
+    }))
+    .unwrap();
+    for layout in ["0", "1", "8"] {
+        let added = source
+            .add(
+                "/",
+                NewNode::wire("slide").prop(Key::wire("layout"), layout),
+            )
+            .unwrap();
+        let file = added
+            .file
+            .set("/slide[1]/shape[1]", wire_entries(&["text=First body"][..]))
+            .unwrap();
+        let package = Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+        let ppt = package.presentation().unwrap();
+        let slide = ppt.slide_at(0).unwrap().unwrap();
+        let bodies = slide.outline_text_bodies();
+        assert_eq!(bodies.len(), if layout == "8" { 3 } else { 2 });
+        assert!(bodies[0].text().unwrap().is_empty());
+        assert_eq!(bodies[1].text().unwrap(), "First body");
+        for (i, body) in slide.outline_text_bodies().iter().enumerate() {
+            assert_eq!(body.text_header_instance() as usize, i);
+        }
+    }
+}

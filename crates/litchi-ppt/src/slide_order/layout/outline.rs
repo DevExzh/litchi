@@ -1,8 +1,10 @@
 //! A positioned placeholder has two owners. The slide holds its shape and
 //! OutlineTextRefAtom, the document holds its text in SlideListWithText.
+mod placement;
 use super::{
     Error, Geometry, P, PlaceholderContext, Refusal, Result, drawing, hints, master_record, wire,
 };
+use crate::Anchor;
 use crate::slide_order::{SlidePayload, Snapshot, blank, read_payload_u32};
 use crate::{
     AtomPlaceholderSize, PlaceholderAtom, Record, RecordType as T, text_interaction::TextType,
@@ -48,39 +50,28 @@ fn text_atom(value: &str, key: &'static str) -> Result<Record> {
     Ok(atom(kind, 0, data))
 }
 
+fn title_role(kind: P) -> TextType {
+    if kind == P::CenterTitle {
+        TextType::CenterTitle
+    } else {
+        TextType::Title
+    }
+}
+
+#[derive(Clone, Copy)]
 struct Slot {
     master: u32,
-    anchor: crate::Anchor,
+    anchor: Anchor,
 }
 
 impl Slot {
-    // Two Content repeats the body master in two half-width slots.
-    // Leave the same 96 master units between them as PowerPoint does.
-    fn bounds(&self, ph: PlaceholderAtom) -> Result<crate::Anchor> {
-        let a = self.anchor;
-        if ph.size != AtomPlaceholderSize::Half {
-            return Ok(a);
-        }
-        let gap = 48.min(a.width() / 8) as i32;
-        let mid = a.left().midpoint(a.right());
-        let (l, r) = if ph.position == 1 {
-            (a.left(), mid - gap)
-        } else {
-            (mid + gap, a.right())
-        };
-        if let (Ok(l), Ok(t), Ok(r), Ok(b)) = (
-            i16::try_from(l),
-            i16::try_from(a.top()),
-            i16::try_from(r),
-            i16::try_from(a.bottom()),
-        ) {
-            Ok(crate::Anchor::small(l, t, r, b)?)
-        } else {
-            Ok(crate::Anchor::full(l, a.top(), r, a.bottom())?)
-        }
-    }
-
-    fn shape(&self, id: u32, ph: PlaceholderAtom, textbox: Vec<u8>) -> Result<Vec<u8>> {
+    fn shape(
+        &self,
+        id: u32,
+        ph: PlaceholderAtom,
+        bounds: Anchor,
+        textbox: Vec<u8>,
+    ) -> Result<Vec<u8>> {
         // PowerPoint's rectangle, with fHaveMaster and fHaveAnchor.
         // The text id belongs to this shape, hspMaster to its master.
         let mut sp = id.to_le_bytes().to_vec();
@@ -89,10 +80,14 @@ impl Slot {
         for (key, value) in [
             (0x007fu16, 0x40000),
             (0x0080, id << 4),
+            (0x0088, 1),
             (0x01bf, 0x10000),
             (0x01ff, 0x10000),
             (0x0301, self.master),
         ] {
+            if key == 0x0088 && !matches!(ph.kind, P::VerticalTitle | P::VerticalBody) {
+                continue;
+            }
             options.extend(key.to_le_bytes());
             options.extend(value.to_le_bytes());
         }
@@ -101,8 +96,8 @@ impl Slot {
             0,
             &[
                 wire::encode(0xf00a, 2, 1, &sp)?,
-                wire::encode(0xf00b, 3, 5, &options)?,
-                self.bounds(ph)?.to_bytes(),
+                wire::encode(0xf00b, 3, (options.len() / 6) as u16, &options)?,
+                bounds.to_bytes(),
                 wire::encode(
                     0xf011,
                     15,
@@ -139,135 +134,205 @@ pub(in crate::slide_order) fn populate(
         Error::Refused(_) => unsupported(requested),
         other => other,
     };
-    // A title master only supplies centered titles and subtitles. Other
-    // layouts use its parent main master, even after a title slide.
-    let (mut master, mut context) =
-        master_record(snapshot, payload.master_id, true).map_err(missing)?;
-    let page = &mut payload.record;
-    if context == PlaceholderContext::TitleMaster && geometry != Geometry::TitleSlide {
-        payload.master_id = read_payload_u32(&master, 28)?;
-        (master, context) = master_record(snapshot, payload.master_id, false).map_err(missing)?;
-        page[28..32].copy_from_slice(&payload.master_id.to_le_bytes());
-    }
-    page[16..20].copy_from_slice(&(geometry as u32).to_le_bytes());
-    page[20..28].copy_from_slice(&layout);
-    if geometry == Geometry::BigObject {
-        return if title.is_some() || body.is_some() {
-            Err(unsupported(requested))
-        } else {
-            Ok(())
-        };
-    }
-    let roles = if context == PlaceholderContext::TitleMaster {
-        [P::MasterCenterTitle, P::MasterSubTitle]
-    } else {
-        [P::MasterTitle, P::MasterBody]
-    };
-    let mut slots = [None, None];
-    drawing(&master, context, snapshot.limits, |shape| {
-        if let Some(ph) = shape.placeholder
-            && let Some(i) = roles.iter().position(|&kind| kind == ph.kind)
-            && ph.position == i as i32
-            && shape.depth == 2
-            && let Some(anchor) = blank::find_nested(shape.bytes, &[0xf010])?
-            && let Ok(anchor) =
-                crate::Anchor::parse(anchor, &crate::client_anchor::Limits::default())
-            && anchor.width() > 0
-            && anchor.height() > 0
-        {
-            slots[i] = Some(Slot {
-                master: shape.id,
-                anchor,
-            });
-        }
-        Ok(())
-    })
+    let template = Template::resolve(
+        snapshot,
+        payload.master_id,
+        geometry == Geometry::TitleSlide,
+    )
     .map_err(missing)?;
+    template.fill(payload, base, geometry, title, body, layout)
+}
 
-    let group_path = &[T::PPDrawing.as_u16(), 0xf002, 0xf003];
-    let group = blank::find_nested(page, group_path)?.ok_or_else(|| unsupported("layout"))?;
-    let mut shapes = wire::payload(group)?.to_vec();
-    let mut count = 2u32; // patriarch and background
-    let mut texts = 0u32;
-    let columns = geometry == Geometry::TwoColumns;
-    for (i, (key, value)) in [("title", title), ("text", body), ("text", None)]
-        .into_iter()
-        .take(if columns { 3 } else { 2 })
-        .enumerate()
-    {
-        if geometry == Geometry::Blank && i == 1 && body.is_none() {
-            break;
-        }
-        let kind = match P::try_from(layout[i]) {
-            Ok(
-                kind @ (P::Title
-                | P::CenterTitle
-                | P::VerticalTitle
-                | P::Body
-                | P::VerticalBody
-                | P::SubTitle),
-            ) => kind,
-            _ if value.is_some() => P::Body,
-            _ => continue,
-        };
-        let Some(slot) = &slots[i.min(1)] else {
-            if value.is_none() && (i > 0 || body.is_none()) {
-                continue;
-            }
-            return Err(unsupported(if value.is_some() { key } else { "text" }));
-        };
-        let role = match kind {
-            P::CenterTitle => TextType::CenterTitle,
-            P::SubTitle => TextType::CenterBody,
-            P::Body if columns => TextType::HalfBody,
-            P::Body | P::VerticalBody => TextType::Body,
-            _ => TextType::Title,
-        };
-        let text = text_atom(value.unwrap_or_default(), key)?;
-        let mut ph = PlaceholderAtom {
-            position: i as i32,
-            kind,
-            size: if columns && i != 0 {
-                AtomPlaceholderSize::Half
-            } else {
-                AtomPlaceholderSize::Full
-            },
-            unused: [0; 2],
-        };
-        let textbox = if layout[i] == kind as u8 {
-            payload.group.push(atom(
-                T::TextHeaderAtom,
-                i as u16,
-                role.value().to_le_bytes().to_vec(),
-            ));
-            payload.group.push(text);
-            texts += 1;
-            wire::encode(
-                T::OutlineTextRefAtom.as_u16(),
-                0,
-                0,
-                &ph.position.to_le_bytes(),
-            )?
-        } else {
-            // A title-only layout has no second outline slot. Keep the
-            // additional body in its own unpositioned placeholder.
-            ph.position = -1;
-            let mut records = wire::encode(
-                T::TextHeaderAtom.as_u16(),
-                0,
-                0,
-                &role.value().to_le_bytes(),
+pub(in crate::slide_order) struct Template {
+    id: u32,
+    slots: [Option<Slot>; 2],
+    centered: Option<crate::DocumentDimensions>,
+}
+
+impl Template {
+    pub(in crate::slide_order) fn resolve(
+        snapshot: &Snapshot,
+        mut id: u32,
+        title: bool,
+    ) -> Result<Self> {
+        let (mut master, mut context) = master_record(snapshot, id, true)?;
+        if context == PlaceholderContext::TitleMaster && !title {
+            id = read_payload_u32(&master, 28)?;
+            (master, context) = master_record(snapshot, id, false)?;
+        } else if title
+            && context == PlaceholderContext::MainMaster
+            && snapshot.document.masters().len() > 1
+        {
+            // Match the selected design by its parent's ID, never by list order.
+            let editor = crate::embedded::object::Editor::open_records_arc_with_limit(
+                snapshot.shared_bytes(),
+                snapshot.limits.max_package_bytes,
+                snapshot.limits,
             )?;
-            records.extend(wire::encode(text.record_type_raw, 0, 0, &text.data)?);
-            records
+            let mut paired = None;
+            for m in snapshot.document.masters() {
+                let bytes = editor.source_record(m.persist_id())?;
+                if wire::record_type(bytes)? == T::Slide.as_u16()
+                    && read_payload_u32(bytes, 28)? == id
+                    && paired.replace(m.master_id()).is_some()
+                {
+                    return Err(unsupported("layout"));
+                }
+            }
+            if let Some(pair) = paired {
+                id = pair;
+                (master, context) = master_record(snapshot, id, true)?;
+            }
+        }
+        let roles = if context == PlaceholderContext::TitleMaster {
+            [P::MasterCenterTitle, P::MasterSubTitle]
+        } else {
+            [P::MasterTitle, P::MasterBody]
         };
-        shapes.extend(slot.shape(base + count, ph, textbox)?);
-        count += 1;
+        let mut slots = [None, None];
+        drawing(&master, context, snapshot.limits, |shape| {
+            if let Some(ph) = shape.placeholder
+                && let Some(i) = roles.iter().position(|&kind| kind == ph.kind)
+                && ph.position == i as i32
+                && shape.depth == 2
+                && let Some(anchor) = blank::find_nested(shape.bytes, &[0xf010])?
+                && let Ok(anchor) = Anchor::parse(anchor, &crate::client_anchor::Limits::default())
+                && anchor.width() > 0
+                && anchor.height() > 0
+            {
+                slots[i] = Some(Slot {
+                    master: shape.id,
+                    anchor,
+                });
+            }
+            Ok(())
+        })?;
+
+        Ok(Self {
+            id,
+            slots,
+            centered: placement::centered(snapshot, context == PlaceholderContext::TitleMaster),
+        })
     }
-    payload.group[0].data[8..12].copy_from_slice(&texts.to_le_bytes());
-    let mut fdg = count.to_le_bytes().to_vec();
-    fdg.extend((base + count - 1).to_le_bytes());
-    *page = blank::replace_nested(page, group_path, &shapes)?;
-    *page = blank::replace_nested(page, &[T::PPDrawing.as_u16(), 0xf002, 0xf008], &fdg)?;
-    Ok(())
+
+    fn fill(
+        &self,
+        payload: &mut SlidePayload,
+        base: u32,
+        geometry: Geometry,
+        title: Option<&str>,
+        body: Option<&str>,
+        layout: [u8; 8],
+    ) -> Result<()> {
+        let page = &mut payload.record;
+        payload.master_id = self.id;
+        page[16..20].copy_from_slice(&(geometry as u32).to_le_bytes());
+        page[20..28].copy_from_slice(&layout);
+        page[28..32].copy_from_slice(&self.id.to_le_bytes());
+        if geometry == Geometry::BigObject {
+            return if title.is_some() || body.is_some() {
+                Err(unsupported(if title.is_some() { "title" } else { "text" }))
+            } else {
+                Ok(())
+            };
+        }
+        let slots = &self.slots;
+        let group_path = &[T::PPDrawing.as_u16(), 0xf002, 0xf003];
+        let group = blank::find_nested(page, group_path)?.ok_or_else(|| unsupported("layout"))?;
+        let mut shapes = wire::payload(group)?.to_vec();
+        let mut count = 2u32; // patriarch and background
+        let mut texts = 0u32;
+        let columns = geometry == Geometry::TwoColumns;
+        let body_slot = if matches!(geometry, Geometry::TwoRowsColumn | Geometry::TwoColumnsRow) {
+            3
+        } else {
+            1
+        };
+        for (i, (key, value)) in [("title", title), ("text", body), ("text", None)]
+            .into_iter()
+            .take(if columns { 3 } else { 2 })
+            .enumerate()
+        {
+            if geometry == Geometry::Blank && i == 1 && body.is_none() {
+                break;
+            }
+            let pos = if i == 1 { body_slot } else { i };
+            let kind = match P::try_from(layout[pos]) {
+                Ok(
+                    kind @ (P::Title
+                    | P::CenterTitle
+                    | P::VerticalTitle
+                    | P::Body
+                    | P::VerticalBody
+                    | P::SubTitle),
+                ) => kind,
+                _ if value.is_some() => P::Body,
+                _ => continue,
+            };
+            let Some(slot) = &slots[i.min(1)] else {
+                if value.is_some() {
+                    return Err(unsupported(key));
+                }
+                // The n-th header belongs to the n-th text slot of the
+                // layout. As PowerPoint does for an absent title, keep its
+                // empty header in front of the body, without a shape.
+                if i == 0 && slots[1].is_some() && layout[body_slot] != 0 {
+                    payload.group.push(atom(
+                        T::TextHeaderAtom,
+                        0,
+                        title_role(kind).value().to_le_bytes().to_vec(),
+                    ));
+                    texts += 1;
+                }
+                continue;
+            };
+            let mut ph = PlaceholderAtom {
+                position: pos as i32,
+                kind,
+                size: AtomPlaceholderSize::Full,
+                unused: [0; 2],
+            };
+            let bounds = placement::place(slots, geometry, &mut ph, self.centered)?;
+            let role = match kind {
+                P::SubTitle => TextType::CenterBody,
+                _ if ph.size == AtomPlaceholderSize::Half => TextType::HalfBody,
+                P::Body | P::VerticalBody => TextType::Body,
+                _ => title_role(kind),
+            };
+            let text = text_atom(value.unwrap_or_default(), key)?;
+            // The reference counts headers, not layout slots: objects may
+            // stand between the title and the body.
+            let ordinal = texts;
+            let textbox = if layout[pos] == kind as u8 {
+                payload.group.push(atom(
+                    T::TextHeaderAtom,
+                    ordinal as u16,
+                    role.value().to_le_bytes().to_vec(),
+                ));
+                payload.group.push(text);
+                texts += 1;
+                wire::encode(T::OutlineTextRefAtom.as_u16(), 0, 0, &ordinal.to_le_bytes())?
+            } else {
+                // A title-only layout has no second outline slot. Keep the
+                // additional body in its own unpositioned placeholder.
+                ph.position = -1;
+                let mut records = wire::encode(
+                    T::TextHeaderAtom.as_u16(),
+                    0,
+                    0,
+                    &role.value().to_le_bytes(),
+                )?;
+                records.extend(wire::encode(text.record_type_raw, 0, 0, &text.data)?);
+                records
+            };
+            shapes.extend(slot.shape(base + count, ph, bounds, textbox)?);
+            count += 1;
+        }
+        payload.group[0].data[8..12].copy_from_slice(&texts.to_le_bytes());
+        let mut fdg = count.to_le_bytes().to_vec();
+        fdg.extend((base + count - 1).to_le_bytes());
+        *page = blank::replace_nested(page, group_path, &shapes)?;
+        *page = blank::replace_nested(page, &[T::PPDrawing.as_u16(), 0xf002, 0xf008], &fdg)?;
+        Ok(())
+    }
 }
