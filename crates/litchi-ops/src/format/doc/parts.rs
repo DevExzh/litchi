@@ -68,18 +68,31 @@ pub(super) fn style_ids(sheet: Option<&StyleSheet>) -> Box<[Box<str>]> {
         .collect()
 }
 
-fn base_id(style: &StyleDefinition) -> String {
-    let builtin = style.invariant_id != USER_STYLE;
-    let mut id = String::with_capacity(style.name.len());
-    for word in style.name.split_whitespace() {
-        let mut characters = word.chars().filter(|character| character.is_alphanumeric());
-        if let Some(first) = characters.next() {
-            if builtin {
-                id.extend(first.to_uppercase());
+pub(super) fn base_id(style: &StyleDefinition) -> String {
+    let user = style.invariant_id == USER_STYLE;
+    // DOC has no field for an id. A replayed built-in style is a user style
+    // that keeps the built-in id as an alias.
+    let identified = style.alias_is_identifier();
+    if !user || identified {
+        let id = derived_id(&style.name, true);
+        if !user || style.aliases.contains(&id) {
+            return id;
+        }
+    }
+    derived_id(&style.name, false)
+}
+
+// The words of a name joined, each with a capital in a built-in style.
+fn derived_id(name: &str, capitals: bool) -> String {
+    let mut id = String::with_capacity(name.len());
+    for word in name.split_whitespace() {
+        let mut capital = capitals;
+        for character in word.chars().filter(|c| c.is_alphanumeric()) {
+            if std::mem::take(&mut capital) {
+                id.extend(character.to_uppercase());
             } else {
-                id.push(first);
+                id.push(character);
             }
-            id.extend(characters);
         }
     }
     id
@@ -92,8 +105,11 @@ fn base_id(style: &StyleDefinition) -> String {
 /// whose alternate names equals `name`. A stylesheet whose names repeat or
 /// are empty therefore still resolves every name to one style.
 pub(super) fn find_style(doc: &Doc, name: &str) -> Option<u16> {
-    let sheet = doc.parsed().stylesheet()?;
-    let ids = doc.style_ids();
+    find_in(doc.parsed().stylesheet()?, doc.style_ids(), name)
+}
+
+/// As [`find_style`], in a stylesheet with staged changes.
+pub(super) fn find_in(sheet: &StyleSheet, ids: &[Box<str>], name: &str) -> Option<u16> {
     let by_id = ids
         .iter()
         .position(|id| !id.is_empty() && id.as_ref() == name);
@@ -112,19 +128,27 @@ pub(super) fn find_style(doc: &Doc, name: &str) -> Option<u16> {
 #[derive(Debug)]
 pub(crate) struct StyleView {
     flags: std::sync::OnceLock<litchi_doc::parts::pap::ParagraphFlags>,
+    pagination: [bool; 3],
+    underline: bool,
+    color: bool,
     paragraph: Option<ParagraphProperties>,
     character: Option<CharacterProperties>,
 }
 
 impl StyleView {
-    pub(super) fn of(style: &StyleDefinition) -> Self {
-        let group = style.paragraph_sprms();
-        let paragraph = group.and_then(|grpprl| ParagraphProperties::from_sprm(grpprl).ok());
-        let character = style
-            .character_properties()
-            .and_then(|grpprl| CharacterProperties::from_sprm(grpprl).ok());
+    pub(super) fn of(sheet: &StyleSheet, style: &StyleDefinition) -> Self {
+        let paragraph = style
+            .paragraph_sprms()
+            .and_then(|group| ParagraphProperties::from_sprm(group).ok());
+        let (character, underline, color) = match sheet.character_settings(style.index) {
+            Some((p, u, c)) => (Some(p), u, c),
+            None => (None, false, false),
+        };
         Self {
             flags: std::sync::OnceLock::new(),
+            pagination: style.pagination_settings(),
+            underline,
+            color,
             paragraph,
             character,
         }
@@ -191,18 +215,18 @@ keys! { spec::STYLE_PROPS;
     S_AUTO_REDEFINE = "autoRedefine", S_HIDDEN = "hidden", S_QUICK = "qFormat",
     S_PRIORITY = "uiPriority", S_SEMI_HIDDEN = "semiHidden",
     S_UNHIDE = "unhideWhenUsed", S_LOCKED = "locked", S_CUSTOM = "customStyle",
-    S_FONT = "font", S_FONT_EA = "font.ea", S_FONT_CS = "font.cs", S_SIZE = "size",
+    S_ASCII="font.ascii",S_ANSI="font.hAnsi",S_LATIN="font.latin",S_FONT = "font", S_FONT_EA = "font.ea", S_FONT_CS = "font.cs", S_SIZE = "size",
     S_SIZE_CS = "size.cs", S_BOLD = "bold", S_BOLD_CS = "bold.cs", S_ITALIC = "italic",
     S_ITALIC_CS = "italic.cs", S_COLOR = "color", S_UNDERLINE = "underline",
     S_STRIKE = "strike", S_DSTRIKE = "dstrike", S_CAPS = "caps",
     S_SMALL_CAPS = "smallCaps", S_VANISH = "vanish", S_HIGHLIGHT = "highlight",
     S_SUPERSCRIPT = "superscript", S_SUBSCRIPT = "subscript",
-    S_CHAR_SPACING = "charSpacing", S_ALIGN = "align", S_SPACE_BEFORE = "spaceBefore",
+    S_CHAR_SPACING = "charSpacing", S_LANG = "lang.latin", S_LANG_CS = "lang.cs", S_ALIGN = "align", S_SPACE_BEFORE = "spaceBefore",
     S_SPACE_AFTER = "spaceAfter", S_FIRST_LINE = "firstLineIndent",
     S_LEFT = "leftIndent", S_RIGHT = "rightIndent", S_OUTLINE = "outlineLvl",
     S_KEEP_NEXT = "keepNext", S_KEEP_LINES = "keepLines",
     S_PAGE_BREAK = "pageBreakBefore", S_WIDOW = "widowControl",
-    S_BASE_PATH = "basedOn.path",
+    S_LINE_RULE = "lineRule", S_BASE_PATH = "basedOn.path",
 }
 
 keys! { spec::LEVEL_PROPS;
@@ -375,7 +399,12 @@ pub(super) fn style_value<'a>(
         S_UNHIDE => style.flags.unhide_when_used.then_some(Value::Bool(true)),
         S_LOCKED => style.flags.locked.then_some(Value::Bool(true)),
         S_CUSTOM => (style.invariant_id == USER_STYLE).then_some(Value::Bool(true)),
-        S_FONT => character(CharacterKey::Font),
+        S_FONT | S_ASCII => character(CharacterKey::Font),
+        S_ANSI => font(doc, view.character.as_ref()?.font_index_other),
+        S_LATIN => font(
+            doc,
+            litchi_doc::body_text::ScriptFont::Latin.index(view.character.as_ref()?),
+        ),
         S_FONT_EA => character(CharacterKey::FontEastAsia),
         S_FONT_CS => character(CharacterKey::FontComplexScript),
         S_SIZE => character(CharacterKey::Size),
@@ -384,7 +413,15 @@ pub(super) fn style_value<'a>(
         S_BOLD_CS => character(CharacterKey::BoldComplexScript),
         S_ITALIC => character(CharacterKey::Italic),
         S_ITALIC_CS => character(CharacterKey::ItalicComplexScript),
+        S_COLOR if view.color && view.character.as_ref()?.color.is_none() => {
+            Some(Value::Color(Color::AUTO))
+        },
         S_COLOR => character(CharacterKey::Color),
+        S_UNDERLINE
+            if view.underline && view.character.as_ref()?.underline == UnderlineStyle::None =>
+        {
+            Some(Value::Token("none"))
+        },
         S_UNDERLINE => character(CharacterKey::Underline),
         S_STRIKE => character(CharacterKey::Strike),
         S_DSTRIKE => character(CharacterKey::DoubleStrike),
@@ -395,8 +432,19 @@ pub(super) fn style_value<'a>(
         S_SUPERSCRIPT => character(CharacterKey::Superscript),
         S_SUBSCRIPT => character(CharacterKey::Subscript),
         S_CHAR_SPACING => character(CharacterKey::Spacing),
+        S_LANG..=S_LANG_CS => {
+            let p = view.character.as_ref()?;
+            let lid = [p.language_id, p.language_id_fe, p.language_id_bidi][index - S_LANG]?;
+            Some(Value::Text(
+                litchi_core::language::language_tag(lid)?.into(),
+            ))
+        },
         S_ALIGN => paragraph
-            .filter(|paragraph| paragraph.justification != Justification::Left)
+            .filter(|paragraph| {
+                paragraph.logical_justification
+                    || paragraph.physical_justification.is_some()
+                    || paragraph.justification != Justification::Left
+            })
             .map(|paragraph| Value::Token(spec::alignment_name(paragraph.justification))),
         S_SPACE_BEFORE => paragraph
             .and_then(|paragraph| paragraph.space_before)
@@ -412,14 +460,17 @@ pub(super) fn style_value<'a>(
             .filter(|level| *level < 9)
             .map(|level| Value::Int(i64::from(level))),
         S_KEEP_NEXT => paragraph
-            .filter(|paragraph| paragraph.keep_with_next)
-            .map(|_| Value::Bool(true)),
+            .filter(|p| p.keep_with_next || view.pagination[0])
+            .map(|p| Value::Bool(p.keep_with_next)),
         S_KEEP_LINES => paragraph
-            .filter(|paragraph| paragraph.keep_on_page)
-            .map(|_| Value::Bool(true)),
+            .filter(|p| p.keep_on_page || view.pagination[1])
+            .map(|p| Value::Bool(p.keep_on_page)),
         S_PAGE_BREAK => paragraph
-            .filter(|paragraph| paragraph.page_break_before)
-            .map(|_| Value::Bool(true)),
+            .filter(|p| p.page_break_before || view.pagination[2])
+            .map(|p| Value::Bool(p.page_break_before)),
+        S_LINE_RULE => paragraph
+            .filter(|p| p.line_spacing.is_some())
+            .map(|p| Value::Token(line_rule(p))),
         S_BASE_PATH => Some(Value::Text(Cow::Owned(format!(
             "/styles/{}",
             doc.style_id(style.base_style?)?
@@ -709,13 +760,17 @@ pub(super) fn width_value(width: litchi_doc::parts::tap::TableWidth) -> Value<'s
     }))
 }
 
-pub(super) fn paragraph_layout(p: &ParagraphProperties, index: usize) -> Option<Value<'static>> {
+fn line_rule(p: &ParagraphProperties) -> &'static str {
     use litchi_doc::parts::pap::LineSpacingType;
-    let rule = match p.line_spacing_type {
+    match p.line_spacing_type {
         LineSpacingType::AtLeast => "atLeast",
         LineSpacingType::Exactly => "exact",
         _ => "auto",
-    };
+    }
+}
+
+pub(super) fn paragraph_layout(p: &ParagraphProperties, index: usize) -> Option<Value<'static>> {
+    let rule = line_rule(p);
     match index {
         23 => {
             let line = f64::from(p.line_spacing?).abs();

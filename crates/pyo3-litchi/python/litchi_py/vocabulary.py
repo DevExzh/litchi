@@ -3871,7 +3871,7 @@ SparklineProps = TypedDict(
 StyleProps = TypedDict(
     "StyleProps",
     {
-        "align": Literal["both", "center", "distribute", "end", "highKashida", "justify", "left", "lowKashida", "mediumKashida", "numTab", "right", "start", "thaiDistribute"],
+        "align": Literal["both", "center", "distribute", "end", "highKashida", "indented", "justify", "left", "lowKashida", "mediumKashida", "numTab", "right", "start", "thaiDistribute"],
         "autoRedefine": bool,
         "autoSpaceDE": bool,
         "autoSpaceDN": bool,

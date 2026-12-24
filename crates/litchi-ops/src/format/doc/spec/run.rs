@@ -112,4 +112,5 @@ pub(crate) static RUN_PROPS: &[PropSpec] = &[
     read("shading.val", ValueType::Text),
     read("shading.fill", ValueType::Color(ColorContext::Word)),
     read("shading.color", ValueType::Color(ColorContext::Word)),
+    prop("style", ValueType::Text, SET_ADD_ONLY),
 ];
