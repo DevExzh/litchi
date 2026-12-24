@@ -67,8 +67,8 @@ impl Edit {
         Ok(())
     }
 
-    /// The ranges of the array formulas and data tables on one worksheet. A
-    /// table may not contain or cut any of them.
+    /// The ranges of the data tables and of the array formulas with more than
+    /// one cell on one worksheet. A table may not contain or cut any of them.
     ///
     /// # Errors
     /// Returns an error for a missing worksheet or a malformed record.
@@ -79,12 +79,19 @@ impl Edit {
             let record = record?;
             if matches!(record.kind(), kind::ARR_FMLA | kind::TABLE) {
                 let mut range = Cursor::new(record.payload(), "formula range", limits);
-                blocks.push(table::Range {
+                let block = table::Range {
                     first_row: range.read_u32()?,
                     last_row: range.read_u32()?,
                     first_column: range.read_u32()?,
                     last_column: range.read_u32()?,
-                });
+                };
+                // Excel allows an array formula of one cell in a table.
+                if record.kind() == kind::TABLE
+                    || block.first_row != block.last_row
+                    || block.first_column != block.last_column
+                {
+                    blocks.push(block);
+                }
             }
         }
         Ok(blocks)

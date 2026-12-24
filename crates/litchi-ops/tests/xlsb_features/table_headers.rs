@@ -229,7 +229,7 @@ fn a_header_cell_refuses_what_no_column_can_be_called() {
     for path in ["/Sheet1/B1", "/Sheet1/B1:B3"] {
         assert_eq!(
             file.remove(path).unwrap_err().code(),
-            Code::UnsupportedCapability
+            Code::UnsupportedProperty
         );
     }
     assert!(file.remove("/Sheet1/B2:B3").is_ok());
@@ -263,7 +263,7 @@ fn import_and_replace_rename_columns() {
             &litchi_ops::import::Options::csv(),
         )
         .unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert_eq!(error.code(), Code::UnsupportedProperty);
 
     let mut item = BatchItem::new("set");
     item.path = Some("/".into());
@@ -349,6 +349,11 @@ fn repeated_headings_leave_later_ones_alone() {
     assert_eq!(
         prop(&file, TABLE, "columns").unwrap(),
         "Item,item3,Column2,Column4,item2"
+    );
+    let file = table(&filled(&[("A1", "Item"), ("C1", "Column2")]), "A1:C3").unwrap();
+    assert_eq!(
+        prop(&file, TABLE, "columns").unwrap(),
+        "Item,Column3,Column2"
     );
 }
 

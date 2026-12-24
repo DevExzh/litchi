@@ -371,14 +371,14 @@ impl<'a> Request<'a> {
                     let mut name = shown.next().unwrap_or_default();
                     let blank = name.is_empty();
                     if blank {
-                        name = format!("Column{id}");
+                        name = "Column".to_owned();
                     }
                     let free = |s: &str| {
                         let s = s.to_lowercase();
                         !seen.contains(&s) && !taken.contains(&s)
                     };
-                    if seen.contains(&name.to_lowercase()) || blank && !free(&name) {
-                        name = (2u32..)
+                    if blank || seen.contains(&name.to_lowercase()) {
+                        name = (if blank { id } else { 2 }..)
                             .map(|i| format!("{name}{i}"))
                             .find(|s| free(s))
                             .unwrap_or_default();

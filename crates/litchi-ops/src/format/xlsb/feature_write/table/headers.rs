@@ -254,6 +254,6 @@ impl Headers {
 fn refused(key: Option<&str>, message: &'static str) -> Error {
     match key {
         Some(key) => unavailable(key, message),
-        None => error(Code::UnsupportedCapability, message),
+        None => error(Code::UnsupportedProperty, message),
     }
 }
