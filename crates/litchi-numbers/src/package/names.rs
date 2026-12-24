@@ -3,6 +3,7 @@
 use litchi_iwa_archive::locality::{
     selected_central_record_preserved, selected_local_record_preserved,
 };
+use litchi_iwa_core::rewrite::validate_canonical_object_length_prefixes;
 use std::collections::HashSet;
 use std::fmt;
 use std::sync::Arc;
@@ -2294,7 +2295,8 @@ fn rewrite_names(
         .map_err(map_core_error)?;
         let mut archive =
             Archive::parse(stream.as_bytes(), archive_limits).map_err(map_core_error)?;
-        validate_canonical_object_length_prefixes(stream.as_bytes(), &archive)?;
+        validate_canonical_object_length_prefixes(stream.as_bytes(), &archive.objects)
+            .ok_or(Error::InvalidSource)?;
         drop(stream);
         for operation in &operations[begin..end] {
             rewrite_native_operation(&mut archive, operation, archive_limits)?;
@@ -2814,35 +2816,6 @@ pub(super) fn preflight_table_name(source: &[u8]) -> Result<&str, Error> {
 fn decode_table_info(source: &[u8]) -> Result<table_info_codec::TableInfoSnapshot, Error> {
     table_info_codec::decode_table_info(source, table_info_decode_options(source))
         .map_err(map_table_info_error)
-}
-
-fn validate_canonical_object_length_prefixes(
-    source: &[u8],
-    archive: &Archive,
-) -> Result<(), Error> {
-    for object in &archive.objects {
-        let offset =
-            usize::try_from(object.header_offset).map_err(|_error| Error::InvalidSource)?;
-        let remaining = source.get(offset..).ok_or(Error::InvalidSource)?;
-        let (header_bytes, prefix_bytes) =
-            decode_varint_from_bytes(remaining).map_err(|_error| Error::InvalidSource)?;
-        if prefix_bytes != encoded_len(header_bytes) {
-            return Err(Error::InvalidSource);
-        }
-        let framed = header_bytes
-            .checked_add(u64::try_from(prefix_bytes).map_err(|_error| Error::InvalidSource)?)
-            .ok_or(Error::InvalidSource)?;
-        if framed != object.header_length
-            || object
-                .header_offset
-                .checked_add(object.header_length)
-                .ok_or(Error::InvalidSource)?
-                != object.data_offset
-        {
-            return Err(Error::InvalidSource);
-        }
-    }
-    Ok(())
 }
 
 fn physical_source(package: &Package) -> Result<&SourceCatalog, Error> {
