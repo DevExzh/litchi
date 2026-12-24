@@ -12,7 +12,8 @@ use crate::Reason;
 type Printed<T> = Result<T, Reason>;
 
 pub(in crate::sheet::ods) fn formula(expr: &Expr) -> Printed<String> {
-    let mut output = String::from("of:=");
+    let mut output = String::with_capacity(32);
+    output.push_str("of:=");
     let mut pending = Vec::with_capacity(16);
     expression(&mut output, expr, 0, &mut pending)?;
     while let Some(step) = pending.pop() {
@@ -22,7 +23,9 @@ pub(in crate::sheet::ods) fn formula(expr: &Expr) -> Printed<String> {
         }
     }
     // Printable ASCII, the usual case, needs no look at each character.
-    let printable = output.bytes().all(|byte| (b' '..=b'~').contains(&byte));
+    let printable = output
+        .bytes()
+        .fold(true, |all, byte| all & (b' '..=b'~').contains(&byte));
     if !printable && !output.chars().all(crate::shared::odf::xml::is_xml_char) {
         return Err(Reason::FormulaNotTranslatable);
     }

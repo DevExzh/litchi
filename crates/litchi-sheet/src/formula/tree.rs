@@ -127,18 +127,37 @@ impl Expr {
     }
 
     /// The first operand that has operands itself.
+    #[inline]
     fn nested(&self) -> Option<&Self> {
-        match self {
-            Self::Call(_, arguments) => arguments.iter().find(|node| node.has_operands()),
-            Self::Unary(_, operand) | Self::Percent(operand) | Self::Paren(operand) => {
-                Some(&**operand).filter(|node| node.has_operands())
+        let operand = match self {
+            Self::Call(_, arguments) => {
+                return arguments.iter().find(|node| node.has_operands());
             },
-            Self::Binary(_, left, right) => [left, right]
-                .into_iter()
-                .map(|node| &**node)
-                .find(|node| node.has_operands()),
-            _ => None,
+            Self::Unary(_, operand) | Self::Percent(operand) | Self::Paren(operand) => operand,
+            Self::Binary(_, left, right) => {
+                if left.has_operands() {
+                    left
+                } else {
+                    right
+                }
+            },
+            _ => return None,
+        };
+        operand.has_operands().then_some(&**operand)
+    }
+
+    /// Prepare this node for being dropped. Most formulas are shallow enough
+    /// to be dropped as they are.
+    #[inline(never)]
+    fn flatten(&mut self) {
+        let mut node = &*self;
+        for _ in 0..SHALLOW {
+            match node.nested() {
+                Some(nested) => node = nested,
+                None => return,
+            }
         }
+        self.dismantle();
     }
 
     /// Drop the nodes on the way down through the first nested operands, each
@@ -267,19 +286,11 @@ impl Clone for Expr {
 /// operand with operands of its own. Each such level takes several more
 /// characters or tokens, so the length of a formula keeps it low.
 impl Drop for Expr {
+    #[inline]
     fn drop(&mut self) {
-        if !self.has_operands() {
-            return;
+        if self.has_operands() {
+            self.flatten();
         }
-        // Most formulas are shallow enough to be dropped as they are.
-        let mut node = &*self;
-        for _ in 0..SHALLOW {
-            match node.nested() {
-                Some(nested) => node = nested,
-                None => return,
-            }
-        }
-        self.dismantle();
     }
 }
 
