@@ -24,6 +24,8 @@
 | Images and package media inventory | 🟡 | ✅ | 🟡 |
 | Embedded objects and OLE-like payload inventory (inert) | 🟡 | ✅ | 🟡 |
 | Embedded charts | ✅ | ✅ | ✅ |
+| Add and remove worksheet charts | ✅ | N/A | ✅ |
+| Flat ODS inline charts | 🟡 | ✅ | 🟡 |
 | Annotations/comments | ✅ | ✅ | ✅ |
 | Hyperlinks and external references | 🟡 | 🟡 | 🟡 |
 | Forms and controls | 🟡 | 🟡 | 🟡 |

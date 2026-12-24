@@ -46,7 +46,34 @@ crates for text, spreadsheet and presentation documents.
 
 ## Embedded spreadsheet charts
 
-Use `/Sheet1/chart[1]` for a packaged chart and
+Add a chart to a sheet in an ODS or FODS workbook. For example, to plot
+two series from a header row and three rows of values, put the category
+labels in column A and the series in columns B and C.
+
+```sh
+litchi add sales.ods /Sheet1 --type chart --prop dataRange=A1:C4 \
+  --prop chartType=stackedColumn --prop title=Sales --prop anchor=E2:L16
+litchi remove sales.ods '/Sheet1/chart[1]'
+```
+
+For data held inside the chart, use `data=East:3,4;West:8,13` with
+`categories=April,May`. You can also give each series separately using
+`series1=East:3,4`, `series2.name=West` and `series2.values=8,13`.
+Use equal numbers of points in every series. A series can have an opaque
+RGB color such as `series1.color=#2266AA`.
+
+The default chart is a column chart. You can also choose `bar`, `line`,
+`area`, `pie`, `doughnut`, `scatter`, `bubble`, `radar`, `stock` or
+`combo`. Column, bar, line and area support the `stacked` and
+`percentStacked` prefixes. A combination chart draws the first series as
+columns and the rest as lines. Scatter and bubble charts use numeric X
+values. Bubble sizes default to the Y values.
+
+The `anchor` range includes both endpoints. You can instead give zero-based
+`x` and `y` coordinates and positive `width` and `height` in cells. Calc
+places the chart at a fixed position on the sheet.
+
+Use `/Sheet1/chart[1]` for a chart and
 `/Sheet1/chart[1]/axis[@role=value]` for its value axis. You can set the
 chart title and its font, size, bold and color, legend position, axis titles,
 bounds, intervals, direction, visibility, gridlines and bar spacing. A minor
@@ -66,8 +93,8 @@ Use `query("chart")` or `query("axis")` to include embedded charts. General
 queries skip them. When the two primary axes have different visibility,
 the chart omits `axisVisible`. Setting it shows or hides both axes.
 
-An edit changes only the chart's `content.xml`. The package keeps its
+In an ODS package, formatting changes only the chart’s `content.xml`. The package keeps its
 replacement image and manifest entry. LibreOffice loads the edited chart,
-but preview-only viewers can still display the old image. Flat spreadsheets
-and inline objects do not support these edits. Dump warns once per sheet
+but preview-only viewers can still display the old image. Removing a chart
+also removes its unshared object and preview. Dump warns once per sheet
 when it omits charts. Replay does not recreate them.
