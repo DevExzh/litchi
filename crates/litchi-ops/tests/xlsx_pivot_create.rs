@@ -278,6 +278,8 @@ fn members_are_sorted_and_repeated_headings_numbered() {
     let file = edit.file();
     // Dates keep the format of their source cells and precede text.
     for (at, value) in [
+        ("D2", "East Sum of Price"),
+        ("E2", "East Max of Price"),
         ("A5", "2023-10-01"),
         ("A6", "2024-01-09"),
         ("A7", "late"),

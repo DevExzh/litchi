@@ -49,7 +49,8 @@ fn label(source: &Source, field: u32, index: usize) -> Result<(Value, Option<u32
     Ok((value, None))
 }
 
-fn total_label(source: &Source, field: u32, index: usize) -> Value {
+/// The caption of a subtotal: the member followed by `Total` or its measure.
+fn total_label(source: &Source, field: u32, index: usize, suffix: &str) -> Value {
     let item = &source.cache.cache_fields[field as usize].shared_items[index];
     let name = if matches!(item, Item::Missing) {
         "(blank)".into()
@@ -57,7 +58,7 @@ fn total_label(source: &Source, field: u32, index: usize) -> Value {
         item.as_string()
     };
     let name = name.trim_end_matches("T00:00:00");
-    Value::text(format!("{name} Total"))
+    Value::text(format!("{name} {suffix}"))
 }
 
 /// The result cells, addressed by worksheet row and by column of the report.
@@ -274,7 +275,12 @@ impl Grid {
                 let depth = group.len() - 1;
                 let field = view.cols[depth].x;
                 let member = view.member(field, group[depth]);
-                cells.put(top + 1 + depth, x, total_label(source, field, member))?;
+                // Several measures each name their total in the member's row.
+                for (m, data) in view.data.iter().enumerate() {
+                    let name = data.name.as_deref().filter(|_| multi).unwrap_or("Total");
+                    let value = total_label(source, field, member, name);
+                    cells.put(top + 1 + depth, x + m, value)?;
+                }
             } else {
                 for (i, &v) in group.iter().enumerate() {
                     if previous.get(..=i) != Some(&group[..=i]) {
@@ -295,7 +301,7 @@ impl Grid {
                                 view.data[m].name.as_deref().unwrap_or_default()
                             )),
                         )?;
-                    } else {
+                    } else if group.len() == nc {
                         cells.put(y, x + m, caption(m))?;
                     }
                 }
@@ -313,7 +319,7 @@ impl Grid {
                 let field = view.rows[d].x;
                 let member = view.member(field, v);
                 if !outline && group.len() < nr && d + 1 == group.len() {
-                    cells.put(y, d, total_label(source, field, member))?;
+                    cells.put(y, d, total_label(source, field, member, "Total"))?;
                 } else if previous.get(..=d) != Some(&group[..=d]) {
                     cells.put_styled(
                         y,
