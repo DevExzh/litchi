@@ -1,5 +1,7 @@
 //! Strict command admission over the shared immutable coordinator.
 
+#[cfg(feature = "doc")]
+mod doc;
 #[cfg(feature = "pptx")]
 mod pptx;
 #[cfg(feature = "rtf")]
@@ -420,6 +422,21 @@ impl File {
                     edit.flush_pending()?;
                     return Err(invalid("DOC font records must be in the first batch item")
                         .with_item(index));
+                }
+                #[cfg(feature = "doc")]
+                if matches!(self, File::Doc(_))
+                    && doc::candidate(&item)
+                    && items.peek().is_some_and(|(_, next)| doc::candidate(next))
+                {
+                    edit.flush_pending()?;
+                    let mut group = vec![item];
+                    while let Some((_, next)) = items
+                        .next_if(|(n, next)| *n < limits.max_operations() && doc::candidate(next))
+                    {
+                        group.push(next);
+                    }
+                    doc::apply(edit, &group, options, &mut results)?;
+                    continue;
                 }
                 #[cfg(feature = "rtf")]
                 if coalesce

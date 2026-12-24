@@ -12,4 +12,4 @@ mod pictures;
 mod tests;
 
 pub use model::{ParsedCustomShow, ParsedSlideComments, Presentation};
-pub use pictures::PictureIndex;
+pub use pictures::{FillPictures, PictureIndex};

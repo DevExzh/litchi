@@ -76,6 +76,7 @@ pub(crate) type BatchStage = fn(
     &mut usize,
 ) -> Option<BatchWrite>;
 pub(crate) type BatchWrite = (write::Commit, Outcomes, Vec<usize>);
+mod effects;
 mod feature_write;
 pub(crate) use feature_write::{batch_drawing_keys, data_bars, drawing_batch};
 mod features;

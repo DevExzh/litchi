@@ -113,6 +113,9 @@ pub(super) fn named_slide(page: &[u8], name: &str) -> Result<Vec<u8>> {
     for child in wire::children(page)? {
         let child = child?;
         match wire::record_type(child)? {
+            0x07f0
+                if wire::record_type(page)? == RecordType::MainMaster.as_u16()
+                    && wire::record_instance(child)? == 6 => {},
             0x07f0 => {
                 if child.len() != 40
                     || child[..2] != [16, 0]

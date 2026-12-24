@@ -349,7 +349,8 @@ impl Table {
 
 /// The row-property elements this reader types. A property's position here
 /// is its bit in [`Row::invalid_properties`].
-const ROW_ELEMENTS: [&str; 10] = [
+const ROW_ELEMENTS: [&str; 11] = [
+    "cnfStyle",
     "gridBefore",
     "gridAfter",
     "wBefore",
@@ -389,6 +390,8 @@ const _: () = assert!(
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Row {
+    /// Direct style regions selected by `w:cnfStyle`.
+    pub conditional_style: Option<super::ConditionalStyle>,
     /// `w:gridBefore`: grid columns skipped before the first cell.
     pub grid_before: Option<u32>,
     /// `w:gridAfter`: grid columns skipped after the last cell.
@@ -422,7 +425,8 @@ impl Row {
 
 /// The cell-property elements this reader types. A property's position here
 /// is its bit in [`Cell::invalid_properties`].
-const CELL_ELEMENTS: [&str; 12] = [
+const CELL_ELEMENTS: [&str; 13] = [
+    "cnfStyle",
     "tcW",
     "gridSpan",
     "hMerge",
@@ -468,6 +472,8 @@ const CELL_MARGINS: usize = position(&CELL_ELEMENTS, "tcMar");
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Cell {
+    /// Direct style regions selected by `w:cnfStyle`.
+    pub conditional_style: Option<super::ConditionalStyle>,
     /// `w:tcW`
     pub width: Option<Width>,
     /// `w:gridSpan`: grid columns spanned, at least 1.
@@ -801,6 +807,10 @@ pub(crate) fn parse_row(xml: &[u8], inherited: &[(Option<Vec<u8>>, Vec<u8>)]) ->
             }
             seen |= bit;
             let valid = match local {
+                b"cnfStyle" => set(
+                    &mut row.conditional_style,
+                    super::ConditionalStyle::read(context, element)?,
+                ),
                 b"gridBefore" => set(&mut row.grid_before, value(context, element, unsigned)?),
                 b"gridAfter" => set(&mut row.grid_after, value(context, element, unsigned)?),
                 b"wBefore" => set(&mut row.width_before, parse_width(context, element)?),
@@ -871,6 +881,10 @@ impl CellReader {
         }
         let cell = &mut self.cell;
         let valid = match local {
+            b"cnfStyle" => set(
+                &mut cell.conditional_style,
+                super::ConditionalStyle::read(context, element)?,
+            ),
             b"tcW" => set(&mut cell.width, parse_width(context, element)?),
             b"gridSpan" => set(
                 &mut cell.grid_span,

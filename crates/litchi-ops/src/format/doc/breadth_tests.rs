@@ -1,3 +1,5 @@
+mod pictures;
+
 use crate::view::Mode;
 use crate::{File, Key, open_bytes, props};
 use base64::Engine as _;

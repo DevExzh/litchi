@@ -347,3 +347,42 @@ fn a_scoped_frame_edit_reads_back_every_selected_name() {
         );
     }
 }
+
+#[test]
+fn keep_aspect_scales_one_axis_only_and_explicit_dimensions_win() {
+    let bytes = variant(|xml| xml.to_owned());
+    let path = "/slide[5]/group[1]";
+    for eager in [false, true] {
+        let file = open(&bytes, eager);
+        for fields in [
+            [("width", "5in"), ("keepAspect", "true")],
+            [("keepAspect", "true"), ("height", "1.25in")],
+        ] {
+            let resized = file
+                .set(path, litchi_ops::Props::from_wire(fields))
+                .unwrap();
+            assert_eq!(&geometry(&resized, path)[2..], &[4572000, 1143000]);
+            let same = resized
+                .set(path, litchi_ops::Props::from_wire(fields))
+                .unwrap();
+            assert!(same.to_bytes().unwrap() == resized.to_bytes().unwrap());
+        }
+        for fields in [
+            [
+                ("width", "5in"),
+                ("height", "2.5in"),
+                ("keepAspect", "true"),
+            ],
+            [
+                ("keepAspect", "true"),
+                ("height", "2.5in"),
+                ("width", "5in"),
+            ],
+        ] {
+            let resized = file
+                .set(path, litchi_ops::Props::from_wire(fields))
+                .unwrap();
+            assert_eq!(&geometry(&resized, path)[2..], &[4572000, 2286000]);
+        }
+    }
+}

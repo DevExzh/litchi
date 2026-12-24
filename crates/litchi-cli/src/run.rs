@@ -249,15 +249,33 @@ fn create(args: &cli::Create, json: bool, out: &mut impl Write) -> Result<u8> {
     Ok(exit::OK)
 }
 
+// Each worksheet effect adds a line per drawing. Buffer these views so
+// stdout does not flush for every property. Other views pass through.
+fn node_output<'a, W: Write>(
+    out: &'a mut W,
+    node: Option<&litchi_ops::node::Node<'_>>,
+) -> std::io::BufWriter<&'a mut W> {
+    let drawing = node.is_some_and(|n| {
+        n.as_xlsx().is_some()
+            && matches!(
+                n.kind(),
+                litchi_ops::ElementKind::Shape | litchi_ops::ElementKind::Picture
+            )
+    });
+    std::io::BufWriter::with_capacity(if drawing { 8192 } else { 0 }, out)
+}
+
 fn get(args: &cli::Get, json: bool, out: &mut impl Write) -> Result<u8> {
     let file = crate::limits::open(&args.file)?;
     let node = file.get(args.path.as_str())?;
+    let mut out = node_output(out, Some(&node));
     let view = node.view_with(ViewOptions::default().depth(args.depth));
     if json {
-        render::view_json(out, &view)?;
+        render::view_json(&mut out, &view)?;
     } else {
-        render::node_text(out, &view, 0)?;
+        render::node_text(&mut out, &view, 0)?;
     }
+    out.flush().map_err(|error| render::io(&error))?;
     Ok(exit::OK)
 }
 
@@ -269,14 +287,16 @@ fn query(args: &cli::Query, json: bool, out: &mut impl Write) -> Result<u8> {
     }
     let options = ViewOptions::default().depth(args.depth);
     let nodes = matches.collect::<Result<Vec<_>>>()?;
+    let mut out = node_output(out, nodes.first());
     if json {
-        render::nodes_json(out, &nodes, options)?;
+        render::nodes_json(&mut out, &nodes, options)?;
     } else {
         for node in &nodes {
-            render::node_text(out, &node.view_with(options), 0)?;
+            render::node_text(&mut out, &node.view_with(options), 0)?;
         }
         writeln!(out, "{} matches", nodes.len()).map_err(|error| render::io(&error))?;
     }
+    out.flush().map_err(|error| render::io(&error))?;
     Ok(exit::OK)
 }
 
