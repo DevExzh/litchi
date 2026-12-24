@@ -108,6 +108,11 @@ fn symbol_runs_keep_their_fonts_and_labels() {
     assert!(document_xml(&f).contains(r#"w:font="Wingdings" w:char="F0FE""#));
     assert_eq!(text(&f, INLINE), "\u{f0fe} Label");
     unchanged(&f, INLINE, "checked", "true");
+    let f = f
+        .set(INLINE, Props::from_wire([("checked", false)]))
+        .unwrap();
+    assert_eq!(text(&f, INLINE), "☐ Label");
+    assert_eq!(text(&f, "/body/p[1]"), text(&file, "/body/p[1]"));
 }
 
 #[test]

@@ -371,6 +371,17 @@ pub(super) fn repaint(
         glyph as u32
     };
     let face = state.and_then(|s| s.font.as_deref());
+    if start == r.start && face.is_some() && !symbolic {
+        // Back to an ordinary font: text readers see the box again.
+        let uri = markup::word_uri(xml, scope)?;
+        let token = quick_xml::escape::escape(glyph.to_string());
+        let mut out = xml.to_vec();
+        out.splice(
+            r,
+            format!(r#"<w:t xmlns:w="{uri}">{token}</w:t>"#).into_bytes(),
+        );
+        return Ok(Some(out));
+    }
     if start == r.start {
         let (code_range, font_range) = attributes
             .ok_or_else(|| unsupported("the symbol needs a character code and a font"))?;
