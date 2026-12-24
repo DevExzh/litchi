@@ -389,31 +389,44 @@ pub(crate) fn repair_legacy_index(bytes: &[u8]) -> Option<Vec<u8>> {
     {
         return None;
     }
-    let mut remaining = 2 + usize::try_from(unique).ok()?.div_ceil(8).checked_mul(8)?;
-    let mut end = records[ext].start;
+    const MAX_PAYLOAD: usize = 8_224;
+    let expected = 2 + usize::try_from(unique).ok()?.div_ceil(8).checked_mul(8)?;
+    let head = records[ext];
+    let data = head.payload(bytes);
+    // A tab edit could shift every placeholder's absolute position by
+    // the same amount. The relative offsets and reserved words stay zero.
+    let mut pattern = [0u8; 8];
+    pattern[..4].copy_from_slice(data.get(2..6)?);
+    let mut size = 0usize;
+    let mut end = head.start;
     for record in &records[ext..] {
-        if record.kind != EXT_SST && record.kind != CONTINUE {
+        if !matches!(record.kind, EXT_SST | CONTINUE) {
             break;
         }
         let data = record.payload(bytes);
-        if remaining == 0 || data.len() != remaining.min(8_224) {
+        if !size.is_multiple_of(MAX_PAYLOAD) || !(2..=MAX_PAYLOAD).contains(&data.len()) {
             return None;
         }
-        let zeros = if record.kind == EXT_SST {
-            data.strip_prefix(&[8, 0])?
+        // Each full record splits an entry before its reserved word.
+        let prefix = if record.kind == EXT_SST {
+            [8, 0]
         } else {
-            data
+            [0, 0]
         };
-        if zeros.iter().any(|&b| b != 0) {
+        if data[..2] != prefix
+            || data[2..]
+                .chunks(8)
+                .any(|chunk| chunk != &pattern[..chunk.len()])
+        {
             return None;
         }
         end = record.end;
-        remaining -= data.len();
+        size += data.len();
     }
-    if remaining != 0 {
+    if size != expected {
         return None;
     }
-    let start = records[ext].start;
+    let start = head.start;
     let frames = litchi_biff::Records::new(&bytes[first.start..start], Default::default())
         .ok()?
         .collect::<std::result::Result<Vec<_>, _>>()
@@ -671,12 +684,11 @@ pub(super) fn u32_at(bytes: &[u8], at: usize) -> u32 {
 mod tests {
     use super::*;
 
-    #[test]
-    fn repairs_only_the_exact_continued_placeholder() {
+    fn indexed_stream(count: u32) -> Vec<u8> {
         use crate::writer::book::{self, Book, Cell, RichText, Value};
 
         let mut sheet = book::Sheet::new("Data");
-        for row in 0..20_000 {
+        for row in 0..count {
             sheet.cells.push(Cell {
                 row,
                 column: 0,
@@ -685,24 +697,134 @@ mod tests {
                 formula: None,
             });
         }
+        sheet.cells.push(Cell {
+            row: count,
+            column: 1,
+            xf: 0,
+            value: Value::Number(0.123456789),
+            formula: None,
+        });
         let package = book::write(&Book {
             sheets: vec![sheet],
             ..Book::default()
         })
         .unwrap()
         .package;
-        let correct = package.workbook_stream().unwrap();
-        let g = Globals::parse(&correct).unwrap();
-        let ext = g.records[g.first(EXT_SST).unwrap()];
-        let mut placeholder = vec![8];
-        placeholder.resize(20_002, 0);
+        package.workbook_stream().unwrap().to_vec()
+    }
+
+    fn placeholder(count: u32, position: u32) -> Vec<u8> {
+        let mut placeholder = 8u16.to_le_bytes().to_vec();
+        for _ in 0..count.div_ceil(8) {
+            placeholder.extend(position.to_le_bytes());
+            placeholder.extend([0; 4]);
+        }
         let mut old = Vec::new();
         for (i, chunk) in placeholder.chunks(8_224).enumerate() {
             old.extend(record(if i == 0 { EXT_SST } else { CONTINUE }, chunk).unwrap());
         }
-        let mut stream = correct.to_vec();
+        old
+    }
+
+    fn old_package(count: u32, position: u32) -> crate::Package {
+        let mut stream = indexed_stream(count);
+        let g = Globals::parse(&stream).unwrap();
+        let ext = g.records[g.first(EXT_SST).unwrap()];
+        splice(
+            &mut stream,
+            ext.start,
+            ext.end,
+            &placeholder(count, position),
+        )
+        .unwrap();
+        let mut writer = litchi_cfb::OleWriter::new();
+        writer.create_stream(&["Workbook"], &stream).unwrap();
+        let mut out = std::io::Cursor::new(Vec::new());
+        writer.write_to(&mut out).unwrap();
+        crate::Package::from_bytes(&out.into_inner()).unwrap()
+    }
+
+    #[test]
+    fn fixed_numbers_then_mixed_edits_keep_cell_offsets() {
+        use crate::cell_values::{Reference, Value};
+        for count in [12, 1_024, 3_000] {
+            let original = old_package(count, 0);
+            let number = Reference::new(count, 1).unwrap();
+            let text = Reference::new(0, 0).unwrap();
+            let mut edit = original.edit().unwrap();
+            edit.set_value("Data", number, Value::Number(17.0)).unwrap();
+            let saved = edit.commit().unwrap();
+            let restored = saved.package().apply(&saved.patch().inverse()).unwrap();
+            assert_eq!(
+                restored.package().to_bytes().unwrap(),
+                original.to_bytes().unwrap()
+            );
+            assert!(
+                saved
+                    .package()
+                    .reader_ref()
+                    .unwrap()
+                    .shared_string_index()
+                    .is_err()
+            );
+            for text_first in [false, true] {
+                let mut changes = [
+                    (number, Value::Number(18.0)),
+                    (text, Value::Text("new".into())),
+                ];
+                if text_first {
+                    changes.reverse();
+                }
+                let mut edit = saved.package().edit().unwrap();
+                for (cell, value) in changes {
+                    edit.set_value("Data", cell, value).unwrap();
+                }
+                let repaired = edit.commit().unwrap().into_package();
+                let index = repaired
+                    .reader_ref()
+                    .unwrap()
+                    .shared_string_index()
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(index.unique_string_count(), count + 1);
+                let mut edit = repaired.edit().unwrap();
+                edit.set_value("Data", number, Value::Number(19.0)).unwrap();
+                edit.commit().unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn shifted_placeholders_allow_rename_then_formatting() {
+        use crate::cell_values::Reference;
+        use crate::sheet_features::edit::CellAppearance;
+        let original = old_package(1_024, 17);
+        let mut edit = original.edit().unwrap();
+        edit.rename_sheet("Data", "S").unwrap();
+        let renamed = edit.commit().unwrap().into_package();
+        let mut edit = renamed.edit_sheet_features().unwrap();
+        let mut change = CellAppearance::default();
+        change.font.bold = Some(true);
+        edit.set_cell_appearance(&[(0, Reference::new(0, 0).unwrap())], &change)
+            .unwrap();
+        let saved = edit.commit().unwrap().into_package();
+        let bytes = saved.workbook_stream().unwrap();
+        let g = Globals::parse(&bytes).unwrap();
+        assert!(
+            g.ext_sst_buckets(&bytes, g.records[g.first(EXT_SST).unwrap()])
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn repairs_only_the_exact_continued_placeholder() {
+        let correct = indexed_stream(20_000);
+        let g = Globals::parse(&correct).unwrap();
+        let ext = g.records[g.first(EXT_SST).unwrap()];
+        let old = placeholder(20_000, 17);
+        let mut stream = correct.clone();
         splice(&mut stream, ext.start, ext.end, &old).unwrap();
-        assert_eq!(repair_legacy_index(&stream).unwrap(), correct.as_ref());
+        assert_eq!(repair_legacy_index(&stream).unwrap(), correct);
         for at in [ext.start + 4, ext.start + 6, ext.start + old.len() - 1] {
             stream[at] ^= 1;
             assert!(repair_legacy_index(&stream).is_none());
