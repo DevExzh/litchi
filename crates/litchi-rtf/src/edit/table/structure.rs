@@ -122,15 +122,19 @@ impl TableChange<'_> {
             }
             // Adjacent rows form a single table. Terminate a pending body
             // paragraph, or separate a preceding table with a paragraph mark.
-            let last = words.last().map(|w| w.control);
-            if matches!(last, Some(C::TableRow))
-                || source
-                    .body()
-                    .paragraphs()
-                    .last()
-                    .is_some_and(|p| p.text_range().end == source.body().len())
+            let last = words
+                .filter(|w| matches!(w.control, C::TableRow | C::Par))
+                .last();
+            if source
+                .body()
+                .paragraphs()
+                .last()
+                .is_some_and(|p| p.text_range().end == source.body().len())
             {
                 out.extend_from_slice(br"{\par }");
+            } else if last.is_some_and(|w| matches!(w.control, C::TableRow)) {
+                // The preceding producer may have left the root in table mode.
+                out.extend_from_slice(br"{\pard\par }");
             }
             for i in 0..count {
                 write_row(
@@ -243,12 +247,14 @@ impl TableChange<'_> {
                     Self::Rows(_, at, counts) => {
                         let pos = if at == r { start } else { end };
                         let mut widths = Vec::new();
+                        let mut inherited = true;
                         for &columns in counts {
                             if !(1..=MAX_TABLE_CELLS_PER_ROW).contains(&columns) {
                                 return Err(unsafe_row());
                             }
                             widths.clear();
-                            if row.cell_count() == columns {
+                            inherited &= row.cell_count() == columns;
+                            if inherited {
                                 let mut prev = row.geometry().left_edge_twips().unwrap_or(0);
                                 for c in row.cells() {
                                     let edge = c.right_boundary().ok_or_else(unsafe_row)?;

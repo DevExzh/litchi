@@ -266,3 +266,46 @@ fn dump_counts_body_history_for_each_table() {
             < 60
     );
 }
+
+#[test]
+fn adjacent_tables_stay_distinct_after_a_root_level_cell() {
+    for tail in ["", r"\pard ", r"\pard\par "] {
+        let source = format!(r"{{\rtf1\ansi\trowd\cellx1000\intbl original\cell\row {tail}}}");
+        let file = open_bytes(source.into_bytes()).unwrap();
+        let two = file.add("/body", sample()).unwrap();
+        assert_eq!(two.path.to_string(), "/body/tbl[2]");
+        assert_eq!(cells(&two.file), ["original", "A", r"\{水}", "🍊", "D"]);
+    }
+}
+
+#[test]
+fn warning_retries_create_one_cell_with_the_supported_keys() {
+    use litchi_ops::{
+        ItemResult,
+        batch::{Options, Unsupported},
+    };
+    let source = create(FileFormat::Rtf)
+        .unwrap()
+        .add("/body", sample())
+        .unwrap()
+        .file;
+    let mut item = BatchItem::new("add");
+    item.kind = Some("cell".into());
+    item.parent = Some(ROW.into());
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        for props in [
+            [("text", "added"), ("WiDtH", "auto")],
+            [("WiDtH", "auto"), ("text", "added")],
+        ] {
+            item.props = Some(Props::from_wire(props));
+            let result = source.batch_with([&item], &opts).unwrap();
+            let ItemResult::Applied(a) = &result.value()[0] else {
+                panic!("cell was not added");
+            };
+            assert_eq!(a.warnings.len(), 1);
+            assert_eq!(a.warnings[0].property_wire(), Some("WiDtH"));
+            assert_eq!(cells(result.file()), ["A", r"\{水}", "added", "🍊", "D"]);
+        }
+    }
+}
