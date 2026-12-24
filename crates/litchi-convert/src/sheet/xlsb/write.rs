@@ -966,9 +966,10 @@ fn write_workbook(
         super::rules::write(
             sheet,
             sheet_index,
+            storage.get(sheet_index),
             &context,
             &unavailable,
-            &mut target,
+            (&mut target, builder.styles_mut()),
             recorder,
         )?;
         if let Some(range) = sheet.autofilter {

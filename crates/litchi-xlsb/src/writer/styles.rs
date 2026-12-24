@@ -47,7 +47,7 @@ pub struct StylesWriter {
     cell_xfs: Vec<CellFormat>,
     pub(crate) default_vertical: VerticalAlignment,
     /// Differential formatting styles referenced by conditional formatting rules
-    dxfs: Vec<DxfStyle>,
+    dxfs: Vec<Vec<u8>>,
 }
 
 impl StylesWriter {
@@ -173,10 +173,28 @@ impl StylesWriter {
     /// rule.dxf_id = Some(dxf_idx as u32);
     /// ```
     pub fn add_dxf_fill(&mut self, fill_color: u32) -> usize {
-        self.dxfs.push(DxfStyle {
+        self.dxfs.push(Self::serialize_dxf(&DxfStyle {
             fill_fg_color: Some(fill_color),
-        });
+        }));
         self.dxfs.len() - 1
+    }
+
+    /// Register a differential format and return its zero-based rule ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the format cannot be encoded or the differential
+    /// format table has reached its limit.
+    pub fn add_differential(
+        &mut self,
+        style: &crate::conditional_formatting::edit::DifferentialStyle,
+    ) -> Result<u32> {
+        if self.dxfs.len() >= crate::conditional_formatting::edit::MAX_DIFFERENTIALS {
+            return Err(Error::Encoding("too many differential formats"));
+        }
+        let id = self.dxfs.len() as u32;
+        self.dxfs.push(style.encode(crate::raw::Limits::DEFAULT)?);
+        Ok(id)
     }
 
     /// Write styles to binary format
@@ -389,9 +407,8 @@ impl StylesWriter {
         temp_writer.write_u32(self.dxfs.len() as u32)?;
         writer.write_record(kind::BEGIN_DXFS, &data)?;
 
-        for dxf in &self.dxfs {
-            let payload = Self::serialize_dxf(dxf);
-            writer.write_record(kind::DXF, &payload)?;
+        for payload in &self.dxfs {
+            writer.write_record(kind::DXF, payload)?;
         }
 
         writer.write_record(kind::END_DXFS, &[])?;
@@ -820,8 +837,14 @@ mod tests {
         assert_eq!(idx1, 0);
         assert_eq!(idx2, 1);
         assert_eq!(writer.dxfs.len(), 2);
-        assert_eq!(writer.dxfs[0].fill_fg_color, Some(0xFFFF0000));
-        assert_eq!(writer.dxfs[1].fill_fg_color, Some(0xFF00FF00));
+        for (payload, rgb) in writer.dxfs.iter().zip([0xFF0000, 0x00FF00]) {
+            let style = crate::conditional_formatting::edit::DifferentialStyle::parse(
+                payload,
+                crate::raw::Limits::DEFAULT,
+            )
+            .unwrap();
+            assert_eq!(style.fill, Some(rgb));
+        }
     }
 
     #[test]

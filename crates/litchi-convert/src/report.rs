@@ -1001,6 +1001,15 @@ impl<'options> Recorder<'options> {
         self.rule_positions.insert((sheet, category), indices);
     }
 
+    #[cfg(feature = "sheet")]
+    pub(crate) fn source_rule(&self, sheet: usize, category: Category, index: usize) -> usize {
+        self.rule_positions
+            .get(&(sheet, category))
+            .and_then(|items| items.get(index))
+            .copied()
+            .unwrap_or(index)
+    }
+
     /// Records a loss.
     ///
     /// # Errors
@@ -1010,13 +1019,8 @@ impl<'options> Recorder<'options> {
         #[cfg(feature = "sheet")]
         let finding = {
             let mut f = finding;
-            if let Location::SheetObject { sheet, index } = &mut f.location
-                && let Some(source) = self
-                    .rule_positions
-                    .get(&(*sheet, f.category))
-                    .and_then(|items| items.get(*index))
-            {
-                *index = *source;
+            if let Location::SheetObject { sheet, index } = &mut f.location {
+                *index = self.source_rule(*sheet, f.category, *index);
             }
             f
         };
