@@ -82,6 +82,15 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
+In PowerPoint 97 and later binary files, add a `slide` under `/` with
+`title` and `text` for the title and body. A newline starts a paragraph.
+With either property, the default layout is Title and Content. Otherwise,
+the default is Blank. The `layout` property accepts
+a name, type or binary layout number. For example, `Title Slide`,
+`titleSlide` and `0` select a centered title and subtitle. Set `title`
+separately on an existing slide with an editable outline title. PPT dumps
+restore slide names, layouts and the first title and body as plain text.
+
 On a PowerPoint 97 or later binary slide with a timing record,
 `advanceTime` sets the automatic delay in milliseconds and `advanceClick`
 controls manual advance. You can set both in one edit. Text shapes and
