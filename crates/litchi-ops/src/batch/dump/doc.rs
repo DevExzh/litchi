@@ -96,7 +96,7 @@ fn estimated_history(out: &Out, document: &Props<'_>, limits: &SemanticLimits) -
 
 #[cold]
 #[inline(never)]
-fn warn(out: &mut Out, message: &'static str) {
+pub(super) fn warn(out: &mut Out, message: &'static str) {
     out.warnings
         .push(Error::new(Code::UnsupportedProperty, message).with_format(FileFormat::Doc));
 }

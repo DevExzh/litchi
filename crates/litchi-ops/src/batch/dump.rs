@@ -13,6 +13,8 @@
 
 #[cfg(feature = "doc")]
 mod doc;
+#[cfg(feature = "doc")]
+mod doc_styles;
 #[cfg(feature = "docx")]
 mod docx;
 #[cfg(feature = "ods")]
@@ -283,20 +285,6 @@ fn doc_fonts(out: &mut Out, doc: &crate::format::doc::Doc) -> Result<()> {
             header.other_font,
             complex,
         ];
-        // Resolved run and paragraph values are emitted separately. A
-        // modified built-in definition also controls future text and can
-        // carry settings that have no writable counterpart.
-        if sheet
-            .resolve_paragraph_style_sprms(0)
-            .is_ok_and(|(_, pap, chp)| !pap.is_empty() || !chp.is_empty())
-            || sheet
-                .resolve_character_style_sprms(10)
-                .is_ok_and(|(_, chp)| !chp.is_empty())
-        {
-            out.warnings.push(Error::new(Code::UnsupportedProperty,
-                "DOC replay retains writable formatting but does not recreate modified default styles")
-                .with_property_wire("style"));
-        }
     }
     let fonts = reader.font_table()?.ok_or_else(refused)?;
     // The blank template has a single shared fallback. If the source
@@ -992,6 +980,10 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
             doc.styles.push(style_id(&style?)?);
         }
     }
+    #[cfg(feature = "doc")]
+    if let Node::Doc(source) = root {
+        doc_styles::emit(out, source, &mut doc.styles)?;
+    }
     // Styles first, so the body's style references resolve on replay.
     for child in children(root) {
         let child = child?;
@@ -1141,6 +1133,7 @@ fn doc_layout(key: &str) -> bool {
     matches!(
         key,
         "align"
+            | "styleId"
             | "indent"
             | "rightIndent"
             | "firstLineIndent"

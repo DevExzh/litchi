@@ -19,6 +19,7 @@ mod assignment;
 pub(crate) mod decoration;
 mod run;
 pub(super) mod story;
+mod style;
 pub(super) use run::color;
 use run::{Format, fill};
 
@@ -447,6 +448,7 @@ pub(super) struct AppendedRun {
 
 impl AppendedRun {
     pub(super) fn plan(
+        doc: &Doc,
         position: usize,
         item: usize,
         props: &Props<'_>,
@@ -457,12 +459,14 @@ impl AppendedRun {
                 matches!(
                     key.as_str(),
                     "bold" | "italic" | "size" | "underline" | "color" | "font"
-                ) || (replay && super::run_effect_key(key.as_str()))
+                ) || (replay && (key == "rStyle" || super::run_effect_key(key.as_str())))
             })
         {
             return None;
         }
-        let formats = Assignment::parse(props, replay).ok()?.formats;
+        let mut assignment = Assignment::parse(props, replay).ok()?;
+        assignment.resolve_styles(doc).ok()?;
+        let formats = assignment.formats;
         Some(Self {
             position,
             item,
@@ -515,7 +519,9 @@ impl AppendedRun {
                 let before = edit.changes()?.len();
                 format.stage(edit, target.effect_target(doc)?, replay)?;
                 count += usize::from(edit.changes()?.len() != before);
-            } else if !target.holds(format, replay) {
+            } else if matches!(self.formats.first(), Some(Format::Style(_)))
+                || !target.holds(format, replay)
+            {
                 format.stage(edit, target.leaf(), replay)?;
                 count += 1;
             }
@@ -931,6 +937,9 @@ impl Doc {
             if let Some(commit) = self.set_equation(&target, &props, limits)? {
                 return Ok(commit);
             }
+            if let Some(index) = self.style_target(&target)? {
+                return self.write_style(index, &props, limits);
+            }
             if let Some(commit) = self.set_mark(&target, &props, limits)? {
                 return Ok(commit);
             }
@@ -950,6 +959,17 @@ impl Doc {
                     "a DOC write needs at least one property",
                 )
                 .with_format(FileFormat::Doc));
+            }
+            if !assignment.styles.is_empty()
+                && target
+                    .path()
+                    .and_then(|p| p.path().last())
+                    .is_some_and(|step| {
+                        step.name().eq_ignore_ascii_case("r")
+                            || step.name().eq_ignore_ascii_case("run")
+                    })
+            {
+                assignment.run_style_alias(self, &props, false)?;
             }
             let paragraph_style = assignment.resolve_styles(self)?;
             let mut targets = resolve_targets(
@@ -1249,6 +1269,11 @@ impl Doc {
             if let Some(added) = self.add_equation(&parent, &node, limits)? {
                 return Ok(added);
             }
+            if parent.element_kind() == super::spec::Kind::Styles
+                && node.kind_name().eq_ignore_ascii_case("style")
+            {
+                return self.add_style(&node, limits);
+            }
             if let Some(added) = self.add_mark(&parent, &node, limits)? {
                 return Ok(added);
             }
@@ -1340,6 +1365,7 @@ impl Doc {
         }
         limit(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
         let mut assignment = Assignment::parse(node.props(), false)?;
+        assignment.run_style_alias(self, node.props(), true)?;
         assignment.default_underline();
         // A character style precedes direct overrides in the CHPX.
         if let Some(name) = assignment.run_style.take() {
@@ -1498,6 +1524,16 @@ impl Doc {
             if Self::is_print_target(&target) {
                 limit(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
                 return self.edit_metadata(Change::RemovePrint, limits);
+            }
+            if let Some(index) = self.style_target(&target)? {
+                limit(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+                limit(LimitKind::Operations, 1, limits.max_operations())?;
+                let mut edit = self.native_edit(limits)?;
+                edit.remove_style(index).map_err(|e| {
+                    Error::new(Code::UnsupportedCapability, e.to_string())
+                        .with_format(FileFormat::Doc)
+                })?;
+                return self.publish(edit, 1, limits);
             }
             if let Some(commit) = self.remove_equation(&target, limits)? {
                 return Ok(commit);

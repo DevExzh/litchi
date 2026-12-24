@@ -481,7 +481,7 @@ const fn read(name: &'static str, ty: ValueType) -> PropSpec {
 pub(crate) const STYLES_PROPS: &[PropSpec] = &[read("count", ValueType::Int)];
 
 mod style;
-pub(crate) use style::STYLE_PROPS;
+pub(crate) use style::{STYLE_PARAGRAPH, STYLE_PROPS};
 
 /// `/numbering`: the numbers of list definitions and instances.
 pub(crate) const NUMBERING_PROPS: &[PropSpec] = &[
@@ -1187,6 +1187,7 @@ const _: () = assert!(
 /// Elements the unified DOC writer sets (including hyperlinks,
 /// bookmarks, tab stops and sections).
 pub(crate) const SETTABLE: &[&str] = &[
+    "style",
     "footnote",
     "endnote",
     "document",
@@ -1204,9 +1205,25 @@ pub(crate) const SETTABLE: &[&str] = &[
     "equation",
 ];
 /// Elements the unified DOC writer creates.
-pub(crate) const ADDABLE: &[&str] = &["p", "r", "hyperlink", "bookmark", "tab", "equation"];
+pub(crate) const ADDABLE: &[&str] = &[
+    "style",
+    "p",
+    "r",
+    "hyperlink",
+    "bookmark",
+    "tab",
+    "equation",
+];
 /// Elements the unified DOC writer removes.
-pub(crate) const REMOVABLE: &[&str] = &["p", "r", "hyperlink", "bookmark", "tab", "equation"];
+pub(crate) const REMOVABLE: &[&str] = &[
+    "style",
+    "p",
+    "r",
+    "hyperlink",
+    "bookmark",
+    "tab",
+    "equation",
+];
 
 /// A gap for an OfficeCLI Word element the table has no kind for:
 /// naming it is `unsupported_capability`.
