@@ -34,6 +34,12 @@ fn unsupported_edits_of_excel_charts_keep_the_part_and_move_the_frame() {
     };
     let original = part(bytes);
     let warn = Options::new().unsupported(Unsupported::Warn);
+    let bad = set(Props::from_wire([("gapWidth", "900"), ("x", "2")]));
+    let error = file.apply_with(bad, &warn).unwrap_err();
+    assert_eq!(
+        (error.code(), error.property_wire()),
+        (Code::InvalidValue, Some("gapWidth"))
+    );
     for (name, value) in [
         ("title.size", "20pt"),
         ("AXISfont", "12:112233:Arial"),

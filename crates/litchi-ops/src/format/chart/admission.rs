@@ -79,7 +79,7 @@ impl super::Assigned {
         } else {
             Code::InvalidArgument
         };
-        Error::new(code, "a chart property was assigned more than once").with_property_wire(wire)
+        Error::new(code, "the chart property was assigned more than once. Warning mode skips every assignment with this spelling").with_property_wire(wire)
     }
 }
 
@@ -212,6 +212,11 @@ pub(super) fn validate(spec: &Spec, keys: &[FormatKey]) -> Result<()> {
     {
         check(spec, keys)?;
     }
+    Err(invalid_spec(error, keys))
+}
+
+pub(super) fn invalid_spec(error: litchi_drawingml::Error, keys: &[FormatKey]) -> Error {
+    use FormatKey as F;
     let message = error.to_string();
     if message.contains("data-label position") {
         let name = if keys.contains(&F::LabelPos) {
@@ -221,12 +226,10 @@ pub(super) fn validate(spec: &Spec, keys: &[FormatKey]) -> Result<()> {
         } else {
             "chartType"
         };
-        return Err(Error::new(Code::UnsupportedProperty, message).with_property_wire(name));
+        return Error::new(Code::UnsupportedProperty, message).with_property_wire(name);
     }
     if message.contains("secondary axis") {
-        return Err(
-            Error::new(Code::UnsupportedProperty, message).with_property_wire("secondaryAxis")
-        );
+        return Error::new(Code::UnsupportedProperty, message).with_property_wire("secondaryAxis");
     }
     static GROUPS: &[(&str, &[F])] = &[
         (
@@ -257,7 +260,7 @@ pub(super) fn validate(spec: &Spec, keys: &[FormatKey]) -> Result<()> {
         .and_then(|(_, group)| keys.iter().find(|key| group.contains(key)))
         .copied()
         .map(property);
-    Err(Error::new(Code::InvalidValue, message).with_property_wire(name.unwrap_or("data")))
+    Error::new(Code::InvalidValue, message).with_property_wire(name.unwrap_or("data"))
 }
 
 /// Consume the ChartEx options here so no classic editor sees a cx part.

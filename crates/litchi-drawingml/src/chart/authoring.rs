@@ -1032,7 +1032,12 @@ impl Spec {
         Ok(())
     }
 
-    fn validate_appearance(&self) -> Result<()> {
+    /// Check chart formatting independently of the series data. This allows
+    /// callers to validate an edit even when a chart has no writable data cache.
+    ///
+    /// # Errors
+    /// Returns [`Error::Invalid`] for inconsistent settings or out-of-range values.
+    pub fn validate_appearance(&self) -> Result<()> {
         let appearance = &self.appearance;
         let invalid = |message: &str| Err(Error::Invalid(message.into()));
         if appearance.colors.len() > MAX_POINTS {

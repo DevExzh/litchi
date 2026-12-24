@@ -28,9 +28,9 @@ mod admission;
 pub(crate) use admission::unsupported_categories;
 #[cfg(all(test, feature = "docx", feature = "pptx", feature = "xlsx"))]
 mod admission_tests;
+pub(crate) mod axis;
 #[cfg(all(test, feature = "xlsx"))]
 mod compatibility_tests;
-pub(crate) mod axis;
 pub(crate) mod defaults;
 pub(super) mod formatting;
 mod plot;
@@ -2747,6 +2747,11 @@ impl ChartEdit {
         if let Some(key) = refused_key {
             // Excel can store series that the authoring model cannot reconstruct.
             // A no-op leaves those bytes alone, including text-form bin values.
+            if let Err(error) = spec.validate_appearance()
+                && original.validate_appearance().is_ok()
+            {
+                return Err(admission::invalid_spec(error, &self.requested));
+            }
             admission::check(&spec, &self.requested)?;
             admission::extended(&mut spec, &mut self.axis_changes, &mut self.formatting)?;
             return if spec == *original {
