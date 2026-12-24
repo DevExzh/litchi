@@ -62,4 +62,16 @@ pub(crate) static CELL_PROPS: &[PropSpec] = &[
     prop("border.right", ValueType::Text, SET_ONLY),
     prop("border.tl2br", ValueType::Text, SET_ONLY),
     prop("border.tr2bl", ValueType::Text, SET_ONLY),
+    prop("font", ValueType::Text, READ_SET),
+    prop(
+        "size",
+        ValueType::Length(super::LengthSpec::FONT_SIZE),
+        READ_SET,
+    ),
+    prop("bold", ValueType::Bool, READ_SET),
+    prop("italic", ValueType::Bool, READ_SET),
+    prop("color", ValueType::Color(ColorContext::Word), READ_SET),
+    prop("underline", ValueType::Token(&super::UNDERLINE), READ_SET),
+    prop("strike", ValueType::Bool, READ_SET),
+    prop("highlight", ValueType::Token(&super::HIGHLIGHT), READ_SET),
 ];

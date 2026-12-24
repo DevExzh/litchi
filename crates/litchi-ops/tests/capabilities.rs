@@ -372,11 +372,7 @@ fn ordinary_reports_hide_native_selection_fields() {
                     !matches!(name, "text" | "fitText"),
                     "{name}"
                 );
-                assert_eq!(
-                    property.set(),
-                    !matches!(name, "width" | "vmerge" | "hmerge"),
-                    "{name}"
-                );
+                assert!(property.set(), "{name}");
                 assert_eq!(
                     property.add(),
                     matches!(
@@ -616,9 +612,19 @@ fn ordinary_reports_hide_native_selection_fields() {
                         | "padding.bottom"
                         | "padding.left"
                         | "padding.right"
+                        | "direction"
+                        | "tblLook"
+                        | "firstRow"
+                        | "lastRow"
+                        | "firstCol"
+                        | "lastCol"
+                        | "bandedRows"
+                        | "bandedCols"
                 )
             {
-                assert!(property.get() && property.set() && !property.add());
+                assert!(property.get() && property.set() && property.add());
+            } else if element.name() == "table" && property.name() == "padding" {
+                assert!(!property.get() && property.set() && property.add());
             } else if element.name() == "table"
                 && (property.name().starts_with("border.") || property.name() == "style")
             {
@@ -641,6 +647,12 @@ fn ordinary_reports_hide_native_selection_fields() {
                         | "hidden"
                         | "height.exact"
                         | "height.atLeast"
+                        | "gridBefore"
+                        | "gridAfter"
+                        | "wBefore"
+                        | "wAfter"
+                        | "cellSpacing"
+                        | "cnfStyle"
                 )
             {
                 // The row height and flags are set; the height
@@ -652,7 +664,12 @@ fn ordinary_reports_hide_native_selection_fields() {
                     property.name()
                 );
                 assert!(property.set(), "row {}", property.name());
-                assert!(!property.add(), "row {}", property.name());
+                assert_eq!(
+                    property.add(),
+                    !matches!(property.name(), "hidden" | "cellSpacing" | "cnfStyle"),
+                    "row {}",
+                    property.name()
+                );
             } else {
                 assert!(property.get());
                 assert!(!property.set());

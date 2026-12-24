@@ -1567,22 +1567,25 @@ fn export_only_splits_inline_text_for_a_real_format_difference() {
         }
         bytes
     };
-    for (codes, fragments) in [([1, 1], 0), ([10, 11], 2)] {
+    for (codes, runs) in [([1, 1], 1), ([10, 11], 2)] {
         let bytes = split(codes);
         let source = litchi_doc::Package::from_bytes(&bytes).unwrap().document();
         let paragraphs = source.paragraphs().unwrap();
         let paragraph = &paragraphs[0];
-        assert_eq!(paragraph.iter_runs().len(), 1);
-        let run = paragraph.iter_runs().next().unwrap();
-        let parts = source
-            .conversion_spans(run, paragraph.properties().style_index, false)
-            .unwrap();
-        assert_eq!(parts.len(), fragments);
+        // Distinct Kul values already separate the native runs. Export
+        // needs no additional fragments to recover the two patterns.
+        assert_eq!(paragraph.iter_runs().len(), runs);
+        for run in paragraph.iter_runs() {
+            let parts = source
+                .conversion_spans(run, paragraph.properties().style_index, false)
+                .unwrap();
+            assert!(parts.is_empty());
+        }
         let result = convert(&bytes, FileFormat::Docx, &Options::new()).unwrap();
         let docx = litchi_docx::Package::from_bytes(&result.output).unwrap();
         let xml = docx.part_xml("/word/document.xml").unwrap().unwrap();
         let text = String::from_utf8_lossy(&xml);
-        if fragments == 0 {
+        if runs == 1 {
             assert!(text.contains("<w:t>This is a fairly simple"));
         } else {
             assert!(text.contains(r#"<w:u w:val="dotDotDash"/></w:rPr><w:t>Th</w:t>"#));

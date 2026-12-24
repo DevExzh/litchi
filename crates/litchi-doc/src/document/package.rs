@@ -591,6 +591,7 @@ impl Document {
 
         Ok(Document::from_state(DocumentState {
             source_limits,
+            layout: crate::section::dop::Layout::read(&fib, &table_stream),
             fib,
             word_document,
             data_stream,

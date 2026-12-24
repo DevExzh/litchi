@@ -232,24 +232,7 @@ pub(crate) static ALIGNMENT: Tokens = Tokens::new(
     &[],
 );
 
-/// Every DOC underline style the native reader distinguishes, under the
-/// OOXML `ST_Underline` spelling. Writes cover KUL values 0 through 4.
-pub(crate) static UNDERLINE: Tokens = Tokens::new(
-    "underline",
-    &[
-        "none",
-        "single",
-        "double",
-        "dotted",
-        "dash",
-        "wave",
-        "thick",
-        "words",
-        "dotDash",
-        "dotDotDash",
-    ],
-    &[],
-);
+pub(crate) use crate::format::word::UNDERLINE;
 
 /// Header and footer story kinds.
 pub(crate) static STORY_TYPE: Tokens = Tokens::new("type", &["default", "even", "first"], &[]);
@@ -323,65 +306,11 @@ pub(super) static VERT_ALIGN: Tokens = Tokens::new(
 
 pub(super) const RUN_SCRIPT: usize = 23;
 
-/// Run properties, in [`super::node::NodeProps`] index order. Values are the
-/// reader's resolved run properties (direct formatting over the style chain).
-pub(crate) static RUN_PROPS: &[PropSpec] = &[
-    prop("text", ValueType::Text, READ_SET_ADD),
-    prop("font", ValueType::Text, READ_SET_ADD),
-    prop(
-        "size",
-        ValueType::Length(LengthSpec::FONT_SIZE),
-        READ_SET_ADD,
-    ),
-    prop("bold", ValueType::Bool, READ_SET_ADD),
-    prop("italic", ValueType::Bool, READ_SET_ADD),
-    prop("color", ValueType::Color(ColorContext::Word), READ_SET_ADD),
-    prop("underline", ValueType::Token(&UNDERLINE), READ_SET_ADD),
-    prop("strike", ValueType::Bool, READ_SET_ADD),
-    prop("caps", ValueType::Bool, READ_SET_ADD),
-    prop("smallcaps", ValueType::Bool, READ_SET_ADD),
-    prop("superscript", ValueType::Bool, READ_SET_ADD),
-    prop("subscript", ValueType::Bool, READ_SET_ADD),
-    // The run's character style (`sprmCIstd`).
-    prop("rStyle", ValueType::Text, READ_SET_ADD),
-    prop("highlight", ValueType::Token(&HIGHLIGHT), READ_SET_ADD),
-    prop("vanish", ValueType::Bool, READ_SET_ADD),
-    read("hidden", ValueType::Bool),
-    prop("dstrike", ValueType::Bool, READ_SET_ADD),
-    prop("outline", ValueType::Bool, READ_SET_ADD),
-    prop("shadow", ValueType::Bool, READ_SET_ADD),
-    prop("emboss", ValueType::Bool, READ_SET_ADD),
-    prop("imprint", ValueType::Bool, READ_SET_ADD),
-    prop(
-        "charSpacing",
-        ValueType::Length(SIGNED_POINTS),
-        READ_SET_ADD,
-    ),
-    prop("vertAlign", ValueType::Token(&VERT_ALIGN), SET_ADD_ONLY),
-    prop("rtl", ValueType::Bool, READ_SET_ADD),
-    prop("bold.cs", ValueType::Bool, READ_SET_ADD),
-    prop("italic.cs", ValueType::Bool, READ_SET_ADD),
-    prop("noproof", ValueType::Bool, READ_SET_ADD),
-    prop(
-        "size.cs",
-        ValueType::Length(LengthSpec::FONT_SIZE),
-        READ_SET_ADD,
-    ),
-    prop("kern", ValueType::Int, READ_SET_ADD),
-    prop("position", ValueType::Length(SIGNED_POINTS), READ_SET_ADD),
-    prop("font.latin", ValueType::Text, READ_SET_ADD),
-    prop("font.ea", ValueType::Text, READ_SET_ADD),
-    prop("font.cs", ValueType::Text, READ_SET_ADD),
-    prop("direction", ValueType::Token(&DIRECTION), READ_SET_ADD),
-    prop("fill", ValueType::Color(ColorContext::Word), READ_SET_ADD),
-    prop(
-        "shading",
-        ValueType::Color(ColorContext::Word),
-        SET_ADD_ONLY,
-    ),
-];
+pub(crate) use run::RUN_PROPS;
 
 mod table;
+/// First text shortcut after the cell layout properties.
+pub(super) const CELL_TEXT: usize = 21;
 pub(crate) use table::{CELL_PROPS, ROW_PROPS, TABLE_PROPS};
 
 /// Header and footer properties, in [`super::node::NodeProps`] index order.
@@ -391,9 +320,25 @@ pub(crate) const STORY_PROPS: &[PropSpec] = &[
 ];
 
 /// Footnote and endnote properties, in [`super::node::NodeProps`] index order.
-pub(crate) const NOTE_PROPS: &[PropSpec] = &[
+pub(crate) static NOTE_PROPS: &[PropSpec] = &[
     prop("text", ValueType::Text, Access::READ),
     prop("number", ValueType::Int, Access::READ),
+    prop("font", ValueType::Text, READ_SET),
+    prop("size", ValueType::Length(LengthSpec::FONT_SIZE), READ_SET),
+    prop("bold", ValueType::Bool, READ_SET),
+    prop("italic", ValueType::Bool, READ_SET),
+    prop("color", ValueType::Color(ColorContext::Word), READ_SET),
+    prop("underline", ValueType::Token(&UNDERLINE), SET_ONLY),
+    prop("font.latin", ValueType::Text, SET_ONLY),
+    prop("font.ea", ValueType::Text, SET_ONLY),
+    prop("font.cs", ValueType::Text, SET_ONLY),
+    prop("bold.cs", ValueType::Bool, SET_ONLY),
+    prop("italic.cs", ValueType::Bool, SET_ONLY),
+    prop(
+        "size.cs",
+        ValueType::Length(LengthSpec::FONT_SIZE),
+        SET_ONLY,
+    ),
 ];
 
 /// Comment properties, in [`super::node::NodeProps`] index order.
@@ -490,7 +435,7 @@ pub(crate) static ORIENTATION: Tokens = Tokens::new("orientation", &["portrait",
 pub(crate) static LINE_NUMBERS: Tokens = Tokens::new(
     "line numbering",
     &["restartPage", "restartSection", "continuous"],
-    &[],
+    &[("page", 0), ("section", 1)],
 );
 
 /// A section's vertical alignment (`sprmSVjc`).
@@ -702,32 +647,8 @@ pub(crate) const TOC_PROPS: &[PropSpec] = &[
     read("pageNumbers", ValueType::Bool),
 ];
 
-/// A section's page setup, under OfficeCLI's section keys.
-pub(crate) const SECTION_PROPS: &[PropSpec] = &[
-    prop("type", ValueType::Token(&SECTION_TYPE), READ_SET),
-    prop("pageWidth", ValueType::Length(EXTENT), READ_SET),
-    prop("pageHeight", ValueType::Length(EXTENT), READ_SET),
-    prop("orientation", ValueType::Token(&ORIENTATION), READ_SET),
-    prop("marginTop", ValueType::Length(SIGNED_POINTS), READ_SET),
-    prop("marginBottom", ValueType::Length(SIGNED_POINTS), READ_SET),
-    prop("marginLeft", ValueType::Length(EXTENT), READ_SET),
-    prop("marginRight", ValueType::Length(EXTENT), READ_SET),
-    prop("marginHeader", ValueType::Length(EXTENT), READ_SET),
-    prop("marginFooter", ValueType::Length(EXTENT), READ_SET),
-    prop("marginGutter", ValueType::Length(EXTENT), READ_SET),
-    prop("columns", ValueType::Int, READ_SET),
-    prop("columnSpace", ValueType::Length(EXTENT), READ_SET),
-    prop("columns.separator", ValueType::Bool, READ_SET),
-    prop("titlePage", ValueType::Bool, READ_SET),
-    prop("pageNumFmt", ValueType::Text, READ_SET),
-    prop("pageStart", ValueType::Int, READ_SET),
-    read("lineNumbers", ValueType::Token(&LINE_NUMBERS)),
-    read("lineNumberCountBy", ValueType::Int),
-    read("lineNumberDistance", ValueType::Int),
-    prop("direction", ValueType::Token(&DIRECTION), READ_SET),
-    prop("rtlGutter", ValueType::Bool, READ_SET),
-    prop("vAlign", ValueType::Token(&SECTION_VALIGN), READ_SET),
-];
+mod section;
+pub(crate) use section::SECTION_PROPS;
 
 /// Paragraph or section direction.
 pub(crate) static DIRECTION: Tokens = Tokens::new("direction", &["ltr", "rtl"], &[]);
@@ -757,6 +678,9 @@ pub(crate) const SHAPE_PROPS: &[PropSpec] = &[
     read("behindDoc", ValueType::Bool),
 ];
 
+mod document;
+pub(super) use document::DOCUMENT_PROPS;
+
 const DOCUMENT: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Document,
     element: crate::vocab::kind_of("document"),
@@ -780,7 +704,7 @@ const DOCUMENT: ElementSpec<Kind> = ElementSpec {
     ],
     identities: &[],
     paths: &["/"],
-    props: &[],
+    props: DOCUMENT_PROPS,
     gap: None,
 };
 
@@ -1325,6 +1249,9 @@ const _: () = assert!(
 /// Elements the unified DOC writer sets (including hyperlinks,
 /// bookmarks, tab stops and sections).
 pub(crate) const SETTABLE: &[&str] = &[
+    "footnote",
+    "endnote",
+    "document",
     "tbl",
     "tr",
     "tc",
@@ -1385,18 +1312,5 @@ pub(crate) const fn alignment_name(
     }
 }
 
-pub(crate) const fn underline_name(style: litchi_doc::parts::chp::UnderlineStyle) -> &'static str {
-    use litchi_doc::parts::chp::UnderlineStyle as U;
-    match style {
-        U::None => "none",
-        U::Single => "single",
-        U::Double => "double",
-        U::Dotted => "dotted",
-        U::Dashed => "dash",
-        U::Wavy => "wave",
-        U::Thick => "thick",
-        U::WordsOnly => "words",
-        U::DashDot => "dotDash",
-        U::DashDotDot => "dotDotDash",
-    }
-}
+mod run;
+pub(crate) use run::{underline_name, underline_style};
