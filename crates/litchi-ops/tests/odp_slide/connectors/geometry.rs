@@ -335,3 +335,72 @@ fn dump_warns_for_shadow_and_stroke_opacity_unless_overridden() {
         }
     }
 }
+
+fn automatic_line(side: &str, [x, y, u, v]: [&str; 4]) -> String {
+    let line = format!(
+        r#"<d:connector d:type="line" d:{side}-shape="a" svg:x1="{x}" svg:y1="{y}" svg:x2="{u}" svg:y2="{v}"/>"#
+    );
+    deck()
+        .replace("d:name=\"A\"", r#"d:name="A" xml:id="a""#)
+        .replace("</d:page>", &format!("{line}</d:page>"))
+}
+
+#[test]
+fn moving_or_resizing_one_automatic_target_keeps_the_free_corner() {
+    let moved = [("x", "14cm"), ("y", "9cm")];
+    let resized = [("width", "20cm"), ("height", "8cm")];
+    for (edit, [fx, fy], [x, y]) in [
+        (moved, ["12cm", "7cm"], ["14cm", "10cm"]),
+        (moved, ["20cm", "7cm"], ["18cm", "10cm"]),
+        (moved, ["16cm", "5cm"], ["16cm", "9cm"]),
+        (moved, ["16cm", "14cm"], ["16cm", "11cm"]),
+        (resized, ["12cm", "7cm"], ["12cm", "10cm"]),
+        (resized, ["0cm", "6cm"], ["2cm", "6cm"]),
+        (resized, ["24cm", "6cm"], ["22cm", "6cm"]),
+        (resized, ["12cm", "0cm"], ["12cm", "2cm"]),
+        (resized, ["12cm", "14cm"], ["12cm", "10cm"]),
+    ] {
+        for side in ["start", "end"] {
+            let directed = |a, b| {
+                if side == "start" {
+                    [a, b, fx, fy]
+                } else {
+                    [fx, fy, a, b]
+                }
+            };
+            let stored = directed("6cm", "3cm");
+            for file in presentations(&automatic_line(side, stored)) {
+                assert_eq!(points(&replay(&file)), stored);
+                let changed = file
+                    .set("/slide[1]/shape[1]", Props::from_wire(edit))
+                    .unwrap();
+                assert_eq!(points(&changed), stored);
+                let rebuilt = replay(&changed);
+                assert_eq!(points(&rebuilt), directed(x, y));
+                assert!(!xml(&rebuilt).contains("-glue-point="));
+                assert_eq!(
+                    changed.dump().unwrap().items(),
+                    rebuilt.dump().unwrap().items()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_automatic_site_within_length_tolerance_keeps_the_original_box() {
+    // The free end is nearer the left side. The stored right site is exact,
+    // then rounded by 500 EMU, then just outside the tolerance.
+    for (stored, expected) in [
+        ("6cm", ["6cm", "3cm"]),
+        ("6.001388cm", ["6.001388cm", "3cm"]),
+        ("6.001391cm", ["2cm", "3cm"]),
+    ] {
+        for file in presentations(&automatic_line("start", [stored, "3cm", "1cm", "1cm"])) {
+            assert_eq!(
+                points(&replay(&file)),
+                [expected[0], expected[1], "1cm", "1cm"]
+            );
+        }
+    }
+}

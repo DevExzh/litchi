@@ -67,7 +67,8 @@ fn automatic_ends_survive_ordinary_and_grouped_replay() {
             let scene = litchi_odp::scene::Scene::parse(&raw).unwrap();
             for (i, line) in scene.pages()[0].objects()[2..].iter().enumerate() {
                 let expected = if i % 5 == 4 {
-                    ["6cm", "2cm", "1cm", "1cm"]
+                    // (6, 2) is not a glue point. The left site is closest to (1, 1).
+                    ["2cm", "3cm", "1cm", "1cm"]
                 } else {
                     ["6cm", "3cm", "14cm", "9cm"]
                 };

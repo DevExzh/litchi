@@ -5,9 +5,9 @@ use crate::{
     Key, PropValue,
     format::odp::{Node, connector},
     node::Value,
-    value::{Length, LengthContext},
+    value::{Length, LengthContext, compare::DIMENSION_TOLERANCE},
 };
-use litchi_odp::scene::{Object, ObjectKind};
+use litchi_odp::scene::{Object, ObjectKind, parts::ConnectorRouting};
 use std::collections::HashMap;
 
 #[inline(never)]
@@ -34,14 +34,44 @@ impl<'a> Targets<'a> {
     }
 
     #[inline(never)]
-    fn resolve(&self, id: &str, site: Option<u32>) -> Option<(usize, Option<[i64; 2]>)> {
+    fn resolve(
+        &self,
+        id: &str,
+        route: &ConnectorRouting,
+        end: usize,
+        coords: &[i64; 4],
+    ) -> Option<(usize, Option<[i64; 2]>)> {
         let (ordinal, rect) = self.boxes[*self.ids.get(id)?];
-        let point = match site {
+        let point = match route.sites[end] {
             Some(i) => Some(*connector::glue_points(rect).get(i as usize)?),
+            None if route.targets[1 - end].is_none() => automatic_end(rect, coords, end),
             None => None,
         };
         Some((ordinal, point))
     }
+}
+
+// Moving a shape leaves the old SVG coordinates in place. For one
+// automatic attachment, keep the free end and use a current site to
+// orient the replay box only when the stored attachment is stale.
+fn automatic_end(rect: [i64; 4], coords: &[i64; 4], end: usize) -> Option<[i64; 2]> {
+    if rect[0] >= rect[2] || rect[1] >= rect[3] {
+        return None;
+    }
+    let sites = connector::glue_points(rect);
+    let attached = 2 * end;
+    let free = 2 - attached;
+    let close = |a: i64, b: i64| i128::from(a.abs_diff(b)) <= DIMENSION_TOLERANCE;
+    if sites
+        .iter()
+        .any(|&[x, y]| close(x, coords[attached]) && close(y, coords[attached + 1]))
+    {
+        return None;
+    }
+    sites.into_iter().min_by_key(|[x, y]| {
+        x.abs_diff(coords[free])
+            .saturating_add(y.abs_diff(coords[free + 1]))
+    })
 }
 
 #[inline(never)]
@@ -128,12 +158,9 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                     omitted = true;
                     continue;
                 };
-                // Only a fixed glue site determines a new corner. Automatic
-                // and free ends keep the coordinates stored on the connector.
                 for (i, id) in route.targets.iter().enumerate() {
                     let Some(id) = id else { continue };
-                    let site = route.sites[i];
-                    let Some((n, point)) = targets.resolve(id, site) else {
+                    let Some((n, point)) = targets.resolve(id, &route, i, &coords) else {
                         omitted = true;
                         continue;
                     };
@@ -141,7 +168,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                         omitted = true;
                         continue;
                     }
-                    ends[i] = Some((n, site));
+                    ends[i] = Some((n, route.sites[i]));
                     if let Some(point) = point {
                         coords[2 * i..2 * i + 2].copy_from_slice(&point);
                     }
