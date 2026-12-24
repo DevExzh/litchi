@@ -870,3 +870,30 @@ fn picture_patch_replays_the_store_and_the_delayed_blip_together() {
         reader.images().unwrap()[0].data().unwrap()
     );
 }
+
+#[test]
+fn first_bitmap_fill_replays_and_reverts_the_new_pictures_stream() {
+    let source = fixture("ole/ppt/text_shapes.ppt");
+    assert!(!source.presentation().unwrap().has_pictures());
+    let mut edit = source.edit().unwrap();
+    let image = include_bytes!("../../../test-data/equations/x-squared.png");
+    let paint = slide_order::DrawingChange::image_fill(image, false).unwrap();
+    edit.set_drawing(
+        Target::new(Position::new(0), Position::new(2)),
+        None,
+        &[paint],
+    )
+    .unwrap();
+    let commit = edit.commit().unwrap();
+    let durable = commit
+        .patch()
+        .to_durable(limits(BlobLimits::new(8, 4 << 20, 8 << 20)))
+        .unwrap();
+    let replayed = source.apply_durable(&durable).unwrap();
+    assert_eq!(bytes(replayed.package()), bytes(commit.package()));
+    let restored = replayed
+        .package()
+        .apply_durable(&durable.inverse())
+        .unwrap();
+    assert!(!restored.package().presentation().unwrap().has_pictures());
+}

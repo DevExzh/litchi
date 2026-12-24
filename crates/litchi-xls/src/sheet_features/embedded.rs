@@ -284,7 +284,7 @@ impl Edit {
     ) -> Result<()> {
         let object = self.remove_object(sheet, position)?;
         if let Some(prop) = object.prop(0x0104) {
-            self.release_blip(prop.value)?;
+            self.release_blip(prop.value, false)?;
         }
         self.drop_empty_group()?;
         if let Some(ole) = &object.ole {
