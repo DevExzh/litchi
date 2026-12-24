@@ -217,12 +217,7 @@ impl Format {
             }
         }
         if let Some(code) = &self.number_format {
-            let units = code.encode_utf16().count();
-            if !(1..=255).contains(&units) || code.contains('\0') {
-                return Err(Error::InvalidFormat(
-                    "a number format must hold 1..=255 UTF-16 units and no NUL",
-                ));
-            }
+            validate_number_format(code)?;
         }
         if self
             .rotation
@@ -553,46 +548,66 @@ fn builtin_number_format(code: &str) -> Option<u16> {
         .min()
 }
 
-// Check the structure of a newly authored column format before interning it.
-// Existing cell codes may contain producer-specific syntax.
-fn validate_column_code(code: &str) -> Result<()> {
+// A producer may use a custom ID for a built-in spelling, or two
+// different IDs for the same code. Keep the cell's original binding.
+fn current_code(styles: &[u8], id: u16, code: &str, limits: crate::raw::Limits) -> Result<bool> {
+    if id != 0 {
+        for record in crate::raw::Records::new(styles, limits) {
+            let record = record?;
+            match record.kind() {
+                kind::END_FMTS | kind::BEGIN_FONTS => break,
+                kind::FMT if record.payload().starts_with(&id.to_le_bytes()) => {
+                    return Ok(crate::styles::parse_num_fmt(record.payload(), limits)
+                        .is_ok_and(|(_, held)| held == code));
+                },
+                _ => {},
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Validate an Excel number format before assigning it to a cell or column.
+///
+/// # Errors
+///
+/// Returns an error for a code outside 1–255 UTF-16 units or with malformed
+/// literals, brackets, character operands or sections.
+pub fn validate_number_format(code: &str) -> Result<()> {
+    if !(1..=255).contains(&code.encode_utf16().count()) {
+        return Err(Error::InvalidFormat(
+            "a number format must hold 1..=255 UTF-16 units",
+        ));
+    }
     if code.chars().any(|c| matches!(c, '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')) {
-        return Err(Error::InvalidFormat("invalid character in column number format"));
+        return Err(Error::InvalidFormat("invalid character in number format"));
     }
     let mut chars = code.chars();
     let mut sections = 1;
     while let Some(ch) = chars.next() {
         match ch {
             '"' if !chars.by_ref().any(|c| c == '"') => {
-                return Err(Error::InvalidFormat(
-                    "unclosed column number format literal",
-                ));
+                return Err(Error::InvalidFormat("unclosed number format literal"));
             },
             '\\' | '_' | '*' if chars.next().is_none() => {
                 return Err(Error::InvalidFormat(
-                    "missing column number format character operand",
+                    "missing number format character operand",
                 ));
             },
             '[' => {
                 let Some((body, rest)) = chars.as_str().split_once(']') else {
-                    return Err(Error::InvalidFormat(
-                        "unclosed column number format bracket",
-                    ));
+                    return Err(Error::InvalidFormat("unclosed number format bracket"));
                 };
                 if body.is_empty() || body.contains(['[', '"', ';']) {
-                    return Err(Error::InvalidFormat("invalid column number format bracket"));
+                    return Err(Error::InvalidFormat("invalid number format bracket"));
                 }
                 chars = rest.chars();
             },
             ']' => {
-                return Err(Error::InvalidFormat(
-                    "unmatched column number format bracket",
-                ));
+                return Err(Error::InvalidFormat("unmatched number format bracket"));
             },
             ';' if sections == 4 => {
-                return Err(Error::InvalidFormat(
-                    "column number format exceeds four sections",
-                ));
+                return Err(Error::InvalidFormat("number format exceeds four sections"));
             },
             ';' => sections += 1,
             _ => {},
@@ -601,7 +616,7 @@ fn validate_column_code(code: &str) -> Result<()> {
     Ok(())
 }
 
-/// Excel omits the number format collection until the first custom code.
+/// Apply a validated number format to the existing column XF.
 pub(crate) fn column_number_format(
     styles: &mut Vec<u8>,
     old: u32,
@@ -613,24 +628,8 @@ pub(crate) fn column_number_format(
         ..Format::default()
     };
     format.validate()?;
-    validate_column_code(code)?;
-    if builtin_number_format(code).is_none() {
-        let mut records = crate::raw::Records::new(styles, limits);
-        let mut insert = None;
-        while let Some(record) = records.next() {
-            match record?.kind() {
-                kind::BEGIN_STYLE_SHEET => insert = Some(records.offset()),
-                kind::BEGIN_FMTS => return restyle(styles, old, &format, limits),
-                _ => {},
-            }
-        }
-        let at = insert.ok_or(Error::InvalidFormat("missing style sheet header"))?;
-        let mut empty = Vec::new();
-        let mut writer = Encoder::new(&mut empty, limits);
-        writer.write_record(kind::BEGIN_FMTS, &0_u32.to_le_bytes())?;
-        writer.write_record(kind::END_FMTS, &[])?;
-        styles.splice(at..at, empty);
-    }
+    crate::writer::StylesWriter::supply_defaults(styles, limits)?;
+
     restyle(styles, old, &format, limits)
 }
 
@@ -707,7 +706,14 @@ pub(super) fn restyle(
             applied |= APPLY_BORDER;
         }
     }
-    if let Some(code) = &format.number_format {
+    if let Some(code) = &format.number_format
+        && !current_code(
+            styles,
+            u16::from_le_bytes([xf[XF_NUMBER_FORMAT], xf[XF_NUMBER_FORMAT + 1]]),
+            code,
+            limits,
+        )?
+    {
         let id = match builtin_number_format(code) {
             Some(id) => id,
             None => super::resources::intern_number_format(styles, code, limits)?,

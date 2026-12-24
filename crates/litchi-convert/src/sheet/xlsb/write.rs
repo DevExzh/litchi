@@ -957,7 +957,10 @@ fn write_workbook(
                     range.last_column,
                     place.clone(),
                 ),
-                (None, None) => continue,
+                (None, None) => {
+                    recorder.dropped(Category::Hyperlinks, location, Reason::UnreadableSource)?;
+                    continue;
+                },
             };
             let hyperlink = match (&link.tooltip, &link.display) {
                 (Some(tooltip), Some(display)) => hyperlink
@@ -976,9 +979,10 @@ fn write_workbook(
         super::rules::write(
             sheet,
             sheet_index,
+            storage.get(sheet_index),
             &context,
             &unavailable,
-            &mut target,
+            (&mut target, builder.styles_mut()),
             recorder,
         )?;
         if let Some(range) = sheet.autofilter {

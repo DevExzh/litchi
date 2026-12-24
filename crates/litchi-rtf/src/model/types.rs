@@ -1657,6 +1657,8 @@ pub struct Formatting {
     pub char_scale: i32,
     /// Kerning (in half-points)
     pub kerning: i32,
+    /// An explicit zero threshold disables kerning inherited from a style.
+    pub kerning_disabled: bool,
     /// Primary language applied to this run.
     pub language: Option<crate::LanguageId>,
     /// East Asian language applied to this run.
@@ -1671,6 +1673,10 @@ pub struct Formatting {
     pub direction: Option<TextDirection>,
     /// Character repertoire selected by `\\loch`, `\\hich`, or `\\dbch`.
     pub character_type: Option<CharacterType>,
+    /// One-based font slots selected explicitly for low ANSI, high ANSI,
+    /// double-byte and complex-script text, in that order. The last
+    /// associated reference also remains available in `associated.font_ref`.
+    pub script_fonts: [Option<NonZeroU16>; 4],
     /// Complex-script selector from `\\fcs0` or `\\fcs1`.
     ///
     /// `None` means that no selector was present; `Some(false)` preserves an
@@ -1721,6 +1727,7 @@ impl Default for Formatting {
             char_spacing: 0,
             char_scale: 100,
             kerning: 0,
+            kerning_disabled: false,
             language: None,
             east_asian_language: None,
             language_no_proof: None,
@@ -1728,6 +1735,7 @@ impl Default for Formatting {
             no_proof: false,
             direction: None,
             character_type: None,
+            script_fonts: [None; 4],
             complex_script: None,
             character_grid: None,
             animated_text: AnimatedTextEffect::default(),

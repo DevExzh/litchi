@@ -41,6 +41,7 @@ impl Range {
 #[derive(Default)]
 pub(super) struct Styles {
     pub(super) omitted_default_lock: bool,
+    pub(super) omitted_number_format: bool,
     omitted_styles: BTreeSet<usize>,
     active: HashMap<u32, Range>,
     row: Option<Range>,
@@ -166,6 +167,15 @@ impl Styles {
         self.finish_row(items);
         for range in std::mem::take(&mut self.active).into_values() {
             self.retain_largest(range, items);
+        }
+        if std::mem::take(&mut self.omitted_number_format) {
+            warnings.push(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    format!("dump skipped invalid XLSB number formats on /sheet[{sheet}]"),
+                )
+                .with_property_wire("numberformat"),
+            );
         }
         if std::mem::take(&mut self.omitted_default_lock) {
             let message = format!(
