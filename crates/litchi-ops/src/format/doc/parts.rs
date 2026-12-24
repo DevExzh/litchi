@@ -472,7 +472,9 @@ pub(super) fn style_value<'a>(
         S_PAGE_BREAK => paragraph
             .filter(|p| p.page_break_before || view.explicit & 4 != 0)
             .map(|p| Value::Bool(p.page_break_before)),
-        S_LINE_RULE => paragraph_layout(paragraph?, 24),
+        S_LINE_RULE => paragraph
+            .filter(|p| p.line_spacing.is_some())
+            .map(|p| Value::Token(line_rule(p))),
         S_BASE_PATH => Some(Value::Text(Cow::Owned(format!(
             "/styles/{}",
             doc.style_id(style.base_style?)?
@@ -762,13 +764,17 @@ pub(super) fn width_value(width: litchi_doc::parts::tap::TableWidth) -> Value<'s
     }))
 }
 
-pub(super) fn paragraph_layout(p: &ParagraphProperties, index: usize) -> Option<Value<'static>> {
+fn line_rule(p: &ParagraphProperties) -> &'static str {
     use litchi_doc::parts::pap::LineSpacingType;
-    let rule = match p.line_spacing_type {
+    match p.line_spacing_type {
         LineSpacingType::AtLeast => "atLeast",
         LineSpacingType::Exactly => "exact",
         _ => "auto",
-    };
+    }
+}
+
+pub(super) fn paragraph_layout(p: &ParagraphProperties, index: usize) -> Option<Value<'static>> {
+    let rule = line_rule(p);
     match index {
         23 => {
             let line = f64::from(p.line_spacing?).abs();

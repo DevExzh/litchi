@@ -2769,7 +2769,12 @@
           "get": true
         },
         "lineRule": {
-          "type": "string",
+          "type": "enum",
+          "values": [
+            "auto",
+            "exact",
+            "atLeast"
+          ],
           "add": true,
           "set": true,
           "get": true

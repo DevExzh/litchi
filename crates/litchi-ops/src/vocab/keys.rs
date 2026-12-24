@@ -9194,7 +9194,7 @@ pub mod run {
     pub const STRIKE: PropKey<tokens::run::Strike> = PropKey::new("strike");
 
     /// `style` (string), scoped to the `run` element.
-    /// Declared by odm, odp, odt, oth.
+    /// Declared by doc, odm, odp, odt, oth.
     pub const STYLE: PropKey<Text> = PropKey::new("style");
 
     /// `subscript` (bool), scoped to the `run` element.
@@ -11244,7 +11244,7 @@ pub mod style {
     pub const LEFT_INDENT: PropKey<Length> = PropKey::new("leftIndent");
 
     /// `lineRule` (enum), scoped to the `style` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const LINE_RULE: PropKey<tokens::style::LineRule> = PropKey::new("lineRule");
 
     /// `lineSpacing` (string), scoped to the `style` element.
@@ -11472,7 +11472,7 @@ pub mod style {
     pub const FONT_LATIN: PropKey<Text> = PropKey::new("font.latin");
 
     /// `lang.latin` (string), scoped to the `style` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const LATIN: PropKey<Text> = PropKey::new("lang.latin");
 
     /// `padding.bottom` (length), scoped to the `style` element.

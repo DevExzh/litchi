@@ -1,5 +1,7 @@
 use super::*;
 
+static LINE_RULE: Tokens = Tokens::new("line rule", &["auto", "exact", "atLeast"], &[]);
+
 /// A style, in the DOCX style order: identity and UI flags,
 /// then the style's own character properties, then its own paragraph
 /// properties. Values are the style's direct `UPX` properties, never the
@@ -73,7 +75,7 @@ pub(crate) static STYLE_PROPS: &[PropSpec] = &[
     prop("keepNext", ValueType::Bool, READ_SET_ADD),
     prop("keepLines", ValueType::Bool, READ_SET_ADD),
     prop("pageBreakBefore", ValueType::Bool, READ_SET_ADD),
-    prop("lineRule", ValueType::Text, READ_SET_ADD),
+    prop("lineRule", ValueType::Token(&LINE_RULE), READ_SET_ADD),
     read("basedOn.path", ValueType::Text),
     prop("widowControl", ValueType::Bool, READ_SET_ADD),
     prop("contextualSpacing", ValueType::Bool, READ_SET_ADD),
