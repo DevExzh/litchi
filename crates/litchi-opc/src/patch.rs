@@ -4,6 +4,7 @@
 //! before publishing a candidate graph.
 
 mod content_types;
+mod family;
 mod graph;
 pub use content_types::ContentTypesChange;
 mod parts;

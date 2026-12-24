@@ -542,24 +542,7 @@ macro_rules! family {
         #[doc = concat!("The result of a ", $what, " edit's `commit`: the new package, the patch and the diagnostics.")]
         pub type Commit = litchi_core::edit::Commit<crate::Package, Patch>;
 
-        #[doc = concat!("The exact, reversible part-level change of a ", $what, " edit.")]
-        #[derive(Debug, Clone, Default, PartialEq, Eq)]
-        pub struct Patch(pub(crate) crate::part_edit::PartPatch);
-
-        impl Patch {
-            /// Whether the patch changes nothing.
-            #[must_use]
-            pub fn is_noop(&self) -> bool {
-                self.0.is_noop()
-            }
-
-            /// The reverse patch.
-            #[must_use]
-            pub fn inverse(&self) -> Self {
-                Self(self.0.inverse())
-            }
-        }
-
+        litchi_opc::graph_family!($what, crate::part_edit::PartPatch, #[derive(Debug, Eq)]);
         pub(crate) fn commit_of(
             (package, patch): (crate::Package, crate::part_edit::PartPatch),
         ) -> Commit {
