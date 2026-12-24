@@ -21,9 +21,9 @@ pub(super) fn emit(
     };
     let mut references = Vec::new();
     // The first style and key that the replay will not have.
-    let mut skipped: Option<(String, &'static str)> = None;
-    let mut skip = |style: &str, key| {
-        skipped.get_or_insert_with(|| (style.to_owned(), key));
+    let mut skipped = None;
+    let mut skip = |style, key| {
+        skipped.get_or_insert((style, key));
     };
     // Names and ids the replay has taken, without regard to case. A new
     // style keeps its id as an alternate name, so both must stay unique.
@@ -46,7 +46,7 @@ pub(super) fn emit(
             continue;
         };
         if !matches!(s.kind, StyleKind::Paragraph | StyleKind::Character) {
-            skip(&s.name, "type");
+            skip(s.name.as_str(), "type");
             continue;
         }
         let default = match index {
@@ -71,7 +71,7 @@ pub(super) fn emit(
             || s.name.trim().is_empty()
             || s.name.encode_utf16().count() > 253
         {
-            skip(&s.name, "name");
+            skip(s.name.as_str(), "name");
             continue;
         }
         if let Some((original, name)) = default {
@@ -83,7 +83,7 @@ pub(super) fn emit(
         let duplicate = names.contains(&name);
         let lower = id.to_lowercase();
         if (duplicate || lower != name) && names.contains(&lower) && default.is_none() {
-            skip(&s.name, "id");
+            skip(s.name.as_str(), "id");
             continue;
         }
         if !duplicate {
@@ -109,26 +109,21 @@ pub(super) fn emit(
                 |(_, name)| s.name == name,
             );
         if unnamed && default.is_none_or(|(_, name)| s.name != name) {
-            skip(&s.name, "name");
+            skip(s.name.as_str(), "name");
         }
-        props = props
-            .into_iter()
-            .filter(|(key, value)| {
-                if key.as_str().starts_with("font")
-                    && value.as_text().is_some_and(|v| v.trim().is_empty())
-                {
-                    skip(&s.name, "font");
-                    return false;
-                }
-                match key.as_str() {
-                    "font.latin" => false,
-                    "name" => !unnamed,
-                    "font" => !separate,
-                    "font.ascii" | "font.hAnsi" => separate,
-                    _ => true,
-                }
-            })
-            .collect();
+        props.retain(&mut |key, value| {
+            if key.starts_with("font") && value.as_text().is_some_and(|v| v.trim().is_empty()) {
+                skip(s.name.as_str(), "font");
+                return false;
+            }
+            match key {
+                "font.latin" => false,
+                "name" => !unnamed,
+                "font" => !separate,
+                "font.ascii" | "font.hAnsi" => separate,
+                _ => true,
+            }
+        });
         doc::one_effect(out, &node, &mut props, &|pair| {
             ([sheet.last_effect(None, Some(s.index), pair), None], false)
         });
@@ -137,17 +132,14 @@ pub(super) fn emit(
         } else {
             out.add("/styles", ElementKind::Style, props);
         }
-        for (lost, key) in [
-            (s.invariant_id != 0xffe && default.is_none(), "customStyle"),
-            (s.aliases.iter().any(|alias| *alias != id), "aliases"),
-            (s.revision.is_some(), "revision"),
-        ]
-        .into_iter()
-        .chain(flags(s).filter(|_| default.is_none()))
-        {
-            if lost {
-                skip(&s.name, key);
-            }
+        if s.aliases.iter().any(|alias| *alias != id) {
+            skip(s.name.as_str(), "aliases");
+        }
+        if s.revision.is_some() {
+            skip(s.name.as_str(), "revision");
+        }
+        if let Some(key) = lost(s).filter(|_| default.is_none()) {
+            skip(s.name.as_str(), key);
         }
         if let (Some((original, _)), true) = (default, duplicate) {
             // The slot keeps the name of the template.
@@ -177,7 +169,7 @@ pub(super) fn emit(
                 {
                     props.push(Key::wire(key), name.to_owned());
                 } else {
-                    skip(&s.name, key);
+                    skip(s.name.as_str(), key);
                 }
             }
         }
@@ -196,10 +188,11 @@ pub(super) fn emit(
     Ok(())
 }
 
-// The settings of the style list in Word, which no assignment writes.
-fn flags(s: &StyleDefinition) -> impl Iterator<Item = (bool, &'static str)> {
+// The first setting no assignment writes, mostly of the style list in Word.
+fn lost(s: &StyleDefinition) -> Option<&'static str> {
     let f = &s.flags;
     [
+        (s.invariant_id != 0xffe, "customStyle"),
         (
             s.post_2000.as_ref().is_some_and(|p| p.priority != 0),
             "uiPriority",
@@ -211,5 +204,6 @@ fn flags(s: &StyleDefinition) -> impl Iterator<Item = (bool, &'static str)> {
         (f.hidden, "hidden"),
         (f.auto_redefine, "autoRedefine"),
     ]
-    .into_iter()
+    .iter()
+    .find_map(|&(set, key)| set.then_some(key))
 }

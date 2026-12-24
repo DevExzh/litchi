@@ -426,10 +426,7 @@ impl Node<'_> {
         {
             return Ok((slots, loss));
         }
-        *props = std::mem::take(props)
-            .into_iter()
-            .filter(|(key, _)| key != "font")
-            .collect();
+        props.retain(&mut |key, _| !key.eq_ignore_ascii_case("font"));
         props.push(
             crate::Key::wire("font"),
             names.into_iter().map(str::to_owned).collect::<Vec<_>>(),

@@ -106,8 +106,6 @@ fn estimated_history(out: &Out, document: &Props<'_>, limits: &SemanticLimits) -
     settings.saturating_add(image.saturating_mul(groups.saturating_mul(2).saturating_add(2)))
 }
 
-#[cold]
-#[inline(never)]
 /// A style or run can store both effects of an exclusive pair, but no
 /// assignment sets both. Keep the one that is shown. The other is switched
 /// off where `last` finds it as the one that the styles of a run show.
@@ -118,64 +116,53 @@ pub(super) fn one_effect(
     last: &dyn Fn([CharacterEffect; 2]) -> ([Option<CharacterEffect>; 2], bool),
 ) {
     use CharacterEffect as E;
-    let skipped = |out: &mut Out, key: &str, kept| {
-        out.warnings.push(
-            Error::new(
-                Code::UnsupportedProperty,
-                format!(
-                    "dump skipped `{key}` of the {} at {}, which excludes `{kept}`",
-                    node.kind(),
-                    node.positional_path()
-                ),
-            )
-            .with_property_wire(key)
-            .with_format(FileFormat::Doc),
-        );
-    };
     // Word stores the second of each pair after the first.
     for (pair, keys) in [
         ([E::Strike, E::DoubleStrike], ["strike", "dstrike"]),
         ([E::SmallCaps, E::Caps], ["smallCaps", "caps"]),
     ] {
         let on = |name: &str| {
-            (props.iter()).position(|(key, value)| {
+            props.iter().any(|(key, value)| {
                 key.as_str().eq_ignore_ascii_case(name) && *value == PropValue::Bool(true)
             })
         };
-        let (Some(first), Some(second)) = (on(keys[0]), on(keys[1])) else {
-            continue;
-        };
-        let ([shown, inherited], both) = last(pair);
-        // A style and its base can each supply one effect. No assignment to
-        // a run is possible then, and the text shows the one of its styles.
-        if both {
-            if shown != inherited {
-                let first = usize::from(shown != Some(pair[0]));
-                skipped(out, keys[first], keys[1 - first]);
-            }
-            *props = std::mem::take(props)
-                .into_iter()
-                .filter(|(key, _)| !keys.iter().any(|k| key.as_str().eq_ignore_ascii_case(k)))
-                .collect();
+        if !on(keys[0]) || !on(keys[1]) {
             continue;
         }
-        let (at, kept, hidden) = if shown == Some(pair[0]) {
-            (second, keys[0], pair[1])
-        } else {
-            (first, keys[1], pair[0])
-        };
-        *props = (std::mem::take(props).into_iter().enumerate())
-            .filter_map(|(i, (key, value))| {
-                if i != at {
-                    return Some((key, value));
-                }
-                skipped(out, key.as_str(), kept);
-                (inherited == Some(hidden)).then_some((key, PropValue::Bool(false)))
-            })
-            .collect();
+        let ([shown, inherited], both) = last(pair);
+        let hidden = usize::from(shown == Some(pair[0]));
+        let [lost, kept] = [keys[hidden], keys[1 - hidden]];
+        // A style and its base can each supply one effect. No assignment to
+        // a run is possible then, and the text shows the one of its styles.
+        let warned = if both { kept } else { lost };
+        if !both || shown != inherited {
+            out.warnings.push(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    format!(
+                        "dump skipped `{warned}` of the {} at {}, which excludes `{}`",
+                        node.kind(),
+                        node.positional_path(),
+                        if both { lost } else { kept }
+                    ),
+                )
+                .with_property_wire(warned)
+                .with_format(FileFormat::Doc),
+            );
+        }
+        props.retain(&mut |key, value| {
+            if key.eq_ignore_ascii_case(lost) {
+                *value = PropValue::Bool(false);
+                !both && inherited == Some(pair[hidden])
+            } else {
+                !both || !key.eq_ignore_ascii_case(kept)
+            }
+        });
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn warn(out: &mut Out, message: &'static str) {
     out.warnings
         .push(Error::new(Code::UnsupportedProperty, message).with_format(FileFormat::Doc));
