@@ -272,7 +272,9 @@ impl Run {
             },
             _ => return None,
         };
-        if node.placement().is_some() || self.append.is_none() && !self.changes.is_empty() {
+        if !matches!(node.placement(), None | Some(crate::Placement::End))
+            || self.append.is_none() && !self.changes.is_empty()
+        {
             return None;
         }
         let slide = crate::path::resolve::get(&Nav::new(&self.base), parent).ok()?;

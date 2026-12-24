@@ -523,7 +523,23 @@ fn agrees<'a>(
     Ok(current
         .as_ref()
         .and_then(|p| p.get(index))
-        .is_some_and(|v| Some(v.as_scalar()) == value))
+        .is_some_and(|v| {
+            if Some(v.as_scalar()) == value {
+                return true;
+            }
+            // A stroke reported in hundredths of a point may have a more
+            // precise metric width in the source.
+            if node.element() == Kind::Connector
+                && let (Scalar::Length(old), Some(Scalar::Length(requested))) =
+                    (v.as_scalar(), value)
+            {
+                let shown = old
+                    .display(crate::value::LengthStyle::LineWidth)
+                    .to_string();
+                return Length::parse(&shown).ok() == Some(requested);
+            }
+            false
+        }))
 }
 
 fn clears_timer(value: &PropValue<'_>) -> bool {

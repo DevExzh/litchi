@@ -103,8 +103,11 @@ fn attach_swap_reopen_and_undo() {
 #[test]
 fn reversed_lines_keep_direction_and_shared_style() {
     let lines=r#"<d:line d:style-name="stroke" svg:x1="5cm" svg:y1="2cm" svg:x2="1cm" svg:y2="2cm" d:layer="layout"/>"#.repeat(2);
-    let src=FLAT.replace("<p:notes>",&format!("{lines}<p:notes>")).replace("</office:automatic-styles>",r##"<style:style style:name="stroke" style:family="graphic"><style:graphic-properties d:stroke="solid" svg:stroke-color="#abcdef"/></style:style></office:automatic-styles>"##);
+    let src=FLAT.replace("<p:notes>",&format!("{lines}<p:notes>")).replace("</office:automatic-styles>",r##"<style:style style:name="stroke" style:family="graphic"><style:graphic-properties d:stroke="solid" svg:stroke-color="#abcdef" svg:stroke-width="0.07cm"/></style:style></office:automatic-styles>"##);
     for file in presentations(&src) {
+        check(&file, PATH, "lineWidth", "1.98pt");
+        let same = file.apply(&set("lineWidth", "1.98pt")).unwrap();
+        assert_eq!(same.file().to_bytes().unwrap(), file.to_bytes().unwrap());
         let props = [
             ("text", "label"),
             ("width", "6cm"),
@@ -179,7 +182,14 @@ fn dump_remaps_targets_and_replays_attachments_in_order() {
                 ("from", "3"),
                 ("to", "4"),
                 ("shape", shape),
-                ("text", shape),
+                (
+                    "text",
+                    if shape == "elbow" {
+                        "two\nlines"
+                    } else {
+                        shape
+                    },
+                ),
             ]);
             if shape != "straight" {
                 props.push(litchi_ops::Key::wire("color"), "#334455");
@@ -218,7 +228,11 @@ fn dump_remaps_targets_and_replays_attachments_in_order() {
                     .text()
                     .unwrap()
                     .as_deref(),
-                Some(*kind)
+                Some(if *kind == "elbow" {
+                    "two\nlines"
+                } else {
+                    *kind
+                })
             );
         }
         assert_eq!(replay.file().dump().unwrap().items(), dump.items());

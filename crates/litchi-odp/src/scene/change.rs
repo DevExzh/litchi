@@ -983,7 +983,7 @@ impl<'a> Planner<'a> {
                 out.push_str(&template(&self.xml[wrapper.start_tag.clone()])?);
             }
             out.push_str(&start);
-            out.push_str(&encode(prefix, line)?.markup);
+            super::markup::append_text(&mut out, prefix, line)?;
             out.push_str("</");
             out.push_str(&end);
             out.push('>');

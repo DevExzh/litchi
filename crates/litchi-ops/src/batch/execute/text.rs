@@ -10,6 +10,14 @@ pub(super) fn add_text_props<'a>(
     kind: &str,
     props: &'a Props<'a>,
 ) -> Result<std::borrow::Cow<'a, Props<'a>>> {
+    if format == Some(FileFormat::Odp)
+        && ["shape", "textbox", "connector", "connection", "line"]
+            .iter()
+            .any(|k| kind.eq_ignore_ascii_case(k))
+    {
+        // The ODP drawing writer accepts one paragraph per line.
+        return Ok(inline_text_props(props));
+    }
     if format == Some(FileFormat::Pptx)
         && ["shape", "textbox", "notes", "placeholder", "ph"]
             .iter()
