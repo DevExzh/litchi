@@ -2326,6 +2326,13 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
         ));
     }
     sheet::rows_and_cells(out, sheet, index, separate)?;
+    #[cfg(feature = "xlsx")]
+    if sheet.as_xlsx().is_some_and(|node| node.dump_omits_pivots()) {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            format!("dump skipped XLSX pivot tables on /sheet[{index}]"),
+        ));
+    }
     #[cfg(feature = "xlsb")]
     if out.format == FileFormat::Xlsb {
         out.xlsb_styles

@@ -397,6 +397,7 @@ PropertyKey: TypeAlias = Literal[
     "adjustRightInd",
     "advanceClick",
     "advanceTime",
+    "aggregate",
     "alias",
     "align",
     "alignment",
@@ -1549,6 +1550,7 @@ PropertyKey: TypeAlias = Literal[
     "showColStripes",
     "showColumnStripes",
     "showDate",
+    "showDrill",
     "showDropDown",
     "showError",
     "showFirstColumn",
@@ -3409,7 +3411,34 @@ PictureProps = TypedDict(
 )
 """The properties ``add`` takes for ``ElementKind.Picture``."""
 
-PivottableProps = TypedDict("PivottableProps", {}, total=False)
+PivottableProps = TypedDict(
+    "PivottableProps",
+    {
+        "aggregate": str,
+        "colGrandTotals": bool,
+        "cols": str,
+        "defaultSubtotal": bool,
+        "filters": str,
+        "grandTotalCaption": str,
+        "grandTotals": Literal["0", "1", "both", "col", "cols", "columns", "false", "no", "none", "off", "on", "row", "rows", "true", "yes"],
+        "layout": Literal["classic", "compact", "outline", "tabular"],
+        "name": str,
+        "position": str,
+        "rowGrandTotals": bool,
+        "rows": str,
+        "showColHeaders": bool,
+        "showColStripes": bool,
+        "showDrill": bool,
+        "showLastColumn": bool,
+        "showRowHeaders": bool,
+        "showRowStripes": bool,
+        "source": str,
+        "style": str,
+        "subtotals": Literal["0", "1", "false", "hide", "no", "off", "on", "show", "true", "yes"],
+        "values": str,
+    },
+    total=False,
+)
 """The properties ``add`` takes for ``ElementKind.Pivottable``."""
 
 PlaceholderProps = TypedDict(
