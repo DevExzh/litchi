@@ -134,8 +134,8 @@ pub fn remove_chart_parts(
     let package = source.package()?;
     let manifest = package.manifest();
     // The object directories without their slash, and the preview images.
-    let mut objects = HashSet::new();
-    let mut images = HashSet::new();
+    let mut objects = Vec::new();
+    let mut images = Vec::new();
     for (path, preview) in charts {
         let root = path
             .strip_suffix("/content.xml")
@@ -144,7 +144,10 @@ pub fn remove_chart_parts(
         if resolve_package_path(root)? != root {
             return Err(malformed());
         }
-        objects.insert(root.to_owned());
+        // Frames can share an object. One use elsewhere has to keep it.
+        if !objects.iter().any(|object| object == root) {
+            objects.push(root.to_owned());
+        }
         images.extend(
             preview
                 .as_deref()
@@ -158,12 +161,11 @@ pub fn remove_chart_parts(
                 }),
         );
     }
-    let owner = |objects: &HashSet<String>, path: &str| {
-        path.match_indices('/')
-            .map(|(at, _)| &path[..at])
-            .chain([path])
-            .find(|dir| objects.contains(*dir))
-            .map(str::to_owned)
+    let owner = |objects: &[String], path: &str| {
+        objects.iter().position(|dir| {
+            path.strip_prefix(dir.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
     };
     let files = package.files()?;
     let all = objects.clone();
@@ -187,9 +189,9 @@ pub fn remove_chart_parts(
                     };
                     if let Ok(target) = resolve_package_path(&relative) {
                         if let Some(used) = owner(&objects, &target) {
-                            objects.remove(&used);
+                            objects.swap_remove(used);
                         }
-                        images.remove(&target);
+                        images.retain(|image| *image != target);
                     }
                 },
                 Event::Eof => break,
@@ -200,7 +202,7 @@ pub fn remove_chart_parts(
     if objects.is_empty() && images.is_empty() {
         return Ok(source.as_bytes().to_vec());
     }
-    let remove = |p: &str| images.contains(p) || owner(&objects, p).is_some();
+    let remove = |p: &str| images.iter().any(|i| i == p) || owner(&objects, p).is_some();
     let omitted: HashSet<_> = files
         .iter()
         .map(String::as_str)

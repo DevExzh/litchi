@@ -3,23 +3,27 @@ use super::{
     Code, Error, Frame, Kind, Ods, Result, SemanticLimits, Variant, invalid, parse_rect, shared,
     unsupported,
 };
+use litchi_core::xml::{escape_xml, is_xml_text};
 use litchi_drawingml::chart::authoring::{Grouping, Series, Spec};
-use litchi_odf_common::{
-    chart::{
-        Class, Dimension, Labels, Position,
-        authoring::{
-            AxisSpec, CachedCell, CachedRow, CachedTable, CachedValue, ChartClass, DataPointSpec,
-            Definition, DomainSpec, ExtensionAttribute, Extensions, GridSpec, LegendSpec,
-            SeriesSpec, serialize_content,
-        },
-    },
-    namespace,
-    value::{Length, LengthUnit},
-};
 use litchi_ods::advanced::sheet_features::{Rect, address};
 use std::collections::{BTreeMap, BTreeSet};
 
 const LOCAL: &str = "local-table";
+
+/// The root of a chart document with the prefixes its parts use.
+const HEAD: &str = r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content office:version="1.2" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:chart="urn:oasis:names:tc:opendocument:xmlns:chart:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles>"#;
+
+/// Append markup and values in turn, starting with markup.
+#[inline(never)]
+fn put(out: &mut String, parts: &[&str]) {
+    for (i, part) in parts.iter().enumerate() {
+        if i % 2 == 0 {
+            out.push_str(part);
+        } else {
+            out.push_str(&escape_xml(part));
+        }
+    }
+}
 
 /// What an add says about the data of its chart.
 #[derive(Default)]
@@ -44,40 +48,77 @@ struct Bound {
     points: u32,
 }
 
+/// Append one cell of the local table.
 #[inline(never)]
-fn cache(spec: &Spec, n: usize, xy: bool, width: usize) -> CachedTable {
-    // Calc takes the first local column for labels only, so X values need a
-    // column of their own behind it.
-    let lead = 1 + usize::from(xy);
-    let mut table = CachedTable::new(LOCAL, (spec.series().len() * width + lead) as u32);
-    table.header_columns = 1;
-    let mut headers = vec![CachedCell::new(CachedValue::Empty); lead];
-    for series in spec.series() {
-        headers.resize(
-            headers.len() + width - 1,
-            CachedCell::new(CachedValue::Empty),
-        );
-        headers.push(CachedCell::new(CachedValue::String(series.name.clone())));
+fn cell(out: &mut String, value: Option<f64>) {
+    match value {
+        Some(value) => put(
+            out,
+            &[
+                r#"<table:table-cell office:value-type="float" office:value=""#,
+                &value.to_string(),
+                r#""/>"#,
+            ],
+        ),
+        None => out.push_str("<table:table-cell/>"),
     }
-    table.header_rows.push(CachedRow::new(headers));
+}
+
+#[inline(never)]
+fn label(out: &mut String, text: &str) {
+    put(
+        out,
+        &[
+            r#"<table:table-cell office:value-type="string"><text:p>"#,
+            text,
+            "</text:p></table:table-cell>",
+        ],
+    );
+}
+
+/// The table inside the chart. Calc takes its first column for labels only,
+/// so X values need a column of their own behind it.
+#[inline(never)]
+fn cache(out: &mut String, spec: &Spec, n: usize, xy: bool, width: usize) {
+    let columns = spec.series().len() * width + usize::from(xy);
+    put(
+        out,
+        &[
+            r#"<table:table table:name="local-table"><table:table-header-columns><table:table-column/></table:table-header-columns><table:table-columns><table:table-column table:number-columns-repeated=""#,
+            &columns.to_string(),
+            r#""/></table:table-columns><table:table-header-rows><table:table-row>"#,
+        ],
+    );
+    for _ in 0..=usize::from(xy) {
+        cell(out, None);
+    }
+    for series in spec.series() {
+        for _ in 1..width {
+            cell(out, None);
+        }
+        label(out, &series.name);
+    }
+    out.push_str("</table:table-row></table:table-header-rows><table:table-rows>");
     let numbers = if xy { spec.x_values() } else { Vec::new() };
     for i in 0..n {
-        let category = match (numbers.get(i), spec.categories().get(i)) {
-            (Some(&x), _) => CachedValue::Float(x),
-            (None, Some(label)) => CachedValue::String(label.clone()),
-            (None, None) => CachedValue::String((i + 1).to_string()),
-        };
-        let mut cells = vec![CachedCell::new(CachedValue::Empty); lead - 1];
-        cells.push(CachedCell::new(category));
-        for series in spec.series() {
-            let value = series.values.get(i);
-            let cell =
-                CachedCell::new(value.map_or(CachedValue::Empty, |&v| CachedValue::Float(v)));
-            cells.resize(cells.len() + width, cell);
+        out.push_str("<table:table-row>");
+        if xy {
+            cell(out, None);
+            cell(out, numbers.get(i).copied());
+        } else {
+            match spec.categories().get(i) {
+                Some(text) => label(out, text),
+                None => label(out, &(i + 1).to_string()),
+            }
         }
-        table.rows.push(CachedRow::new(cells));
+        for series in spec.series() {
+            for _ in 0..width {
+                cell(out, series.values.get(i).copied());
+            }
+        }
+        out.push_str("</table:table-row>");
     }
-    table
+    out.push_str("</table:table-rows></table:table>");
 }
 
 /// Resolve `Sheet1!A1:C5`, or a range on the chart's own sheet.
@@ -180,23 +221,33 @@ fn references(file: &Ods, sheet: u32, kind: Kind, source: &mut Source) -> Result
     Ok(bound)
 }
 
-/// The colors of a series style.
-fn paint(series: &Series, palette: Option<&str>) -> Option<String> {
-    let (rgb, alpha) = match &series.color {
-        Some(color) => (color.rgb().to_string(), color.alpha()),
-        None => (palette?.to_owned(), None),
+/// Append the style of a series, if it has colors.
+#[inline(never)]
+fn paint(
+    styles: &mut String,
+    name: &str,
+    series: &Series,
+    palette: Option<&str>,
+    marked: bool,
+) -> bool {
+    let (rgb, alpha) = match (&series.color, palette) {
+        (Some(color), _) => (color.rgb().to_string(), color.alpha()),
+        (None, Some(rgb)) => (rgb.to_owned(), None),
+        (None, None) => return false,
     };
-    let mut text = format!(
-        r##"<style:graphic-properties draw:fill="solid" draw:fill-color="#{rgb}" svg:stroke-color="#{rgb}""##
-    );
-    if let Some(alpha) = alpha {
+    let symbol = if marked {
+        r#"<style:chart-properties chart:symbol-type="automatic"/>"#
+    } else {
+        ""
+    };
+    let opacity = alpha.map_or_else(String::new, |alpha| {
         let percent = (u32::from(alpha) * 100 + 127) / 255;
-        text.push_str(&format!(
-            r#" draw:opacity="{percent}%" svg:stroke-opacity="{percent}%""#
-        ));
-    }
-    text.push_str("/>");
-    Some(text)
+        format!(r#" draw:opacity="{percent}%" svg:stroke-opacity="{percent}%""#)
+    });
+    styles.push_str(&format!(
+        r##"<style:style style:name="{name}" style:family="chart">{symbol}<style:graphic-properties draw:fill="solid" draw:fill-color="#{rgb}" svg:stroke-color="#{rgb}"{opacity}/></style:style>"##
+    ));
+    true
 }
 
 #[cold]
@@ -223,14 +274,6 @@ pub(super) fn frame(
         Kind::Stock => "chart:stock",
         _ => return Err(unsupported("chartType", "ODF has no such chart type")),
     };
-    let class = ChartClass::parse(family, Some(namespace::CHARTNS))?;
-    let mut definition = Definition::new(class.clone());
-    definition.width = Some(Length::new(bounds[2], LengthUnit::Centimeter));
-    definition.height = Some(Length::new(bounds[3], LengthUnit::Centimeter));
-    definition.legend = Some(LegendSpec {
-        position: Position::Bottom,
-        ..Default::default()
-    });
     let mut series_cells = if source.references.is_empty() {
         Vec::new()
     } else {
@@ -257,6 +300,7 @@ pub(super) fn frame(
     }
     // Calc drops the name of a bubble series whose sizes are its Y cells, so
     // the local table holds both.
+    let mut points = 0;
     let width = if kind == Kind::Bubble && bound.is_none() {
         2
     } else {
@@ -277,9 +321,7 @@ pub(super) fn frame(
                 "chart data exceeds the expanded target limit",
             ));
         }
-        if !linked {
-            definition.cached_table = Some(cache(&spec, n, xy, width));
-        }
+        points = n;
         let first = lead as u32;
         (
             LOCAL.to_owned(),
@@ -310,59 +352,76 @@ pub(super) fn frame(
     } else {
         range.map(|_| address(&name, (row, col, end, last)))
     };
-    for (key, v) in [
-        ("href", if range.is_some() { ".." } else { "." }),
-        ("type", "simple"),
-    ] {
-        definition.extensions.attributes.push(ExtensionAttribute {
-            namespace_uri: Some(namespace::XLINKNS.into()),
-            local_name: key.into(),
-            value: v.into(),
+    let mut styles = String::from(HEAD);
+    let mut body = String::new();
+    put(
+        &mut body,
+        &[
+            r#"</office:automatic-styles><office:body><office:chart><chart:chart chart:class=""#,
+            family,
+            r#"" svg:width=""#,
+            &bounds[2].to_string(),
+            r#"cm" svg:height=""#,
+            &bounds[3].to_string(),
+            r#"cm" xlink:href=""#,
+            if range.is_some() { ".." } else { "." },
+            r#"" xlink:type="simple"><chart:legend chart:legend-position="bottom"/><chart:plot-area"#,
+        ],
+    );
+    if !linked {
+        if let Some(range) = &range {
+            put(&mut body, &[r#" table:cell-range-address=""#, range, "\""]);
+        }
+        body.push_str(if xy {
+            r#" chart:data-source-has-labels="row""#
+        } else {
+            r#" chart:data-source-has-labels="both""#
         });
     }
-    let plot = &mut definition.plot_area;
-    if !linked {
-        plot.cell_range_address = range.clone();
-        plot.data_source_labels = Some(if xy { Labels::Row } else { Labels::Both });
+    let options = [
+        (kind == Kind::Bar, r#" chart:vertical="true""#),
+        (
+            variant.grouping != Grouping::Standard,
+            r#" chart:stacked="true""#,
+        ),
+        (
+            variant.grouping == Grouping::PercentStacked,
+            r#" chart:percentage="true""#,
+        ),
+        (
+            kind == Kind::Stock && count == 4,
+            r#" chart:japanese-candle-stick="true""#,
+        ),
+    ];
+    if options.iter().any(|(used, _)| *used) {
+        body.push_str(r#" chart:style-name="plot""#);
+        styles.push_str(
+            r#"<style:style style:name="plot" style:family="chart"><style:chart-properties"#,
+        );
+        for (_, option) in options.iter().filter(|(used, _)| *used) {
+            styles.push_str(option);
+        }
+        styles.push_str("/></style:style>");
     }
-    let mut styles = String::new();
-    let mut options = String::new();
-    if kind == Kind::Bar {
-        options.push_str(r#" chart:vertical="true""#);
-    }
-    if variant.grouping != Grouping::Standard {
-        options.push_str(r#" chart:stacked="true""#);
-    }
-    if variant.grouping == Grouping::PercentStacked {
-        options.push_str(r#" chart:percentage="true""#);
-    }
-    if kind == Kind::Stock && count == 4 {
-        options.push_str(r#" chart:japanese-candle-stick="true""#);
-    }
-    if !options.is_empty() {
-        plot.style_name = Some("plot".into());
-        styles.push_str(&format!(r##"<style:style style:name="plot" style:family="chart"><style:chart-properties{options}/></style:style>"##));
-    }
-    let mut x = AxisSpec::new(Dimension::X);
-    if !xy && !linked {
-        x.categories_cell_range_address = Some(column(col));
-    }
-    x.name = Some("primary-x".into());
+    body.push_str(r#"><chart:axis chart:dimension="x" chart:name="primary-x""#);
     if !circular {
         styles.push_str(r#"<style:style style:name="axis" style:family="chart"><style:chart-properties chart:display-label="true"/></style:style>"#);
-        x.style_name = Some("axis".into());
+        body.push_str(r#" chart:style-name="axis""#);
     }
-    plot.axes.push(x);
+    body.push('>');
+    if !xy && !linked {
+        put(
+            &mut body,
+            &[
+                r#"<chart:categories table:cell-range-address=""#,
+                &column(col),
+                r#""/>"#,
+            ],
+        );
+    }
+    body.push_str("</chart:axis>");
     if !circular {
-        let mut y = AxisSpec::new(Dimension::Y);
-        y.name = Some("primary-y".into());
-        y.style_name = Some("axis".into());
-        y.grids.push(GridSpec {
-            class: Class::Major,
-            style_name: None,
-            extensions: Extensions::default(),
-        });
-        plot.axes.push(y);
+        body.push_str(r#"<chart:axis chart:dimension="y" chart:name="primary-y" chart:style-name="axis"><chart:grid chart:class="major"/></chart:axis>"#);
     }
     // Without graphic properties Calc uses the same color for every
     // series. Pie slices and stock markers have their own drawing rules.
@@ -370,80 +429,89 @@ pub(super) fn frame(
         "004586", "ff420e", "ffd320", "579d1c", "7e0021", "83caff", "314004", "aecf00",
     ];
     let colored = !circular && kind != Kind::Stock;
-    for (i, (cells, data)) in series_cells.into_iter().zip(spec.series()).enumerate() {
-        let class = if kind == Kind::Combo && i > 0 {
-            ChartClass::line()
+    for (i, (cells, data)) in series_cells.iter().zip(spec.series()).enumerate() {
+        let line = kind == Kind::Combo && i > 0;
+        let class = if line {
+            "chart:line"
         } else if kind == Kind::Doughnut {
             // Calc writes a ring chart with circle series.
-            ChartClass::circle()
+            "chart:circle"
         } else {
-            class.clone()
+            family
         };
-        let mut series = SeriesSpec {
-            values_cell_range_address: Some(cells.values),
-            label_cell_address: cells.label,
-            ..Default::default()
-        };
-        if let Some(paint) = paint(data, colored.then(|| COLORS[i % COLORS.len()])) {
-            // Excel marks the points of these charts unless told otherwise.
-            let marked = matches!(kind, Kind::Line | Kind::Scatter | Kind::Radar)
-                || kind == Kind::Combo && i > 0;
-            let symbol = if marked {
-                r#"<style:chart-properties chart:symbol-type="automatic"/>"#
-            } else {
-                ""
-            };
-            let name = format!("s{i}");
-            styles.push_str(&format!(r#"<style:style style:name="{name}" style:family="chart">{symbol}{paint}</style:style>"#));
-            if circular {
-                // Calc colors the slices one by one.
-                series.data_points.push(DataPointSpec {
-                    repeated: cells.points,
-                    style_name: Some(name.clone()),
-                    ..Default::default()
-                });
-            }
-            series.style_name = Some(name);
-        }
-        if series.label_cell_address.is_none() {
-            // Calc keeps a name that is not in a cell as a quoted string.
-            series.extensions.attributes.push(ExtensionAttribute {
-                namespace_uri: Some(namespace::LOEXTNS.into()),
-                local_name: "label-string".into(),
-                value: format!("\"{}\"", data.name.replace('"', "\"\"")),
-            });
-        }
-        if xy {
-            let domains = [(kind == Kind::Bubble).then_some(cells.y), Some(column(col))];
-            for address in domains.into_iter().flatten() {
-                series.domains.push(DomainSpec {
-                    cell_range_address: address,
-                    extensions: Extensions::default(),
-                });
-            }
-        }
-        series.class = Some(class);
-        plot.series.push(series);
-    }
-    let mut xml =
-        serialize_content(&definition).map_err(|_| invalid("data", "invalid chart content"))?;
-    // Calc reads the plot and axis styles before the chart body.
-    if !styles.is_empty() {
-        let at = xml
-            .find("<office:body>")
-            .ok_or_else(|| invalid("data", "missing ODF chart body"))?;
-        xml.insert_str(
-            at,
-            &format!(
-                r#"<office:automatic-styles xmlns:draw="{}">{styles}</office:automatic-styles>"#,
-                namespace::DRAWNS
-            ),
+        put(
+            &mut body,
+            &[
+                r#"<chart:series chart:class=""#,
+                class,
+                r#"" chart:values-cell-range-address=""#,
+                &cells.values,
+                "\"",
+            ],
         );
+        if let Some(label) = &cells.label {
+            put(&mut body, &[r#" chart:label-cell-address=""#, label, "\""]);
+        } else {
+            // Calc keeps a name that is not in a cell as a quoted string.
+            let name = data.name.replace('"', "\"\"");
+            put(
+                &mut body,
+                &[r#" loext:label-string="&quot;"#, &name, "&quot;\""],
+            );
+        }
+        // Excel marks the points of these charts unless told otherwise.
+        let marked = line || matches!(kind, Kind::Line | Kind::Scatter | Kind::Radar);
+        let palette = colored.then(|| COLORS[i % COLORS.len()]);
+        let name = format!("s{i}");
+        let painted = paint(&mut styles, &name, data, palette, marked);
+        if painted {
+            put(&mut body, &[r#" chart:style-name=""#, &name, "\""]);
+        }
+        body.push('>');
+        if xy {
+            let domains = [
+                (kind == Kind::Bubble).then_some(&cells.y),
+                Some(&column(col)),
+            ];
+            for address in domains.into_iter().flatten() {
+                put(
+                    &mut body,
+                    &[
+                        r#"<chart:domain table:cell-range-address=""#,
+                        address,
+                        r#""/>"#,
+                    ],
+                );
+            }
+        }
+        if painted && circular {
+            // Calc colors the slices one by one.
+            put(
+                &mut body,
+                &[
+                    r#"<chart:data-point chart:repeated=""#,
+                    &cells.points.to_string(),
+                    r#"" chart:style-name=""#,
+                    &name,
+                    r#""/>"#,
+                ],
+            );
+        }
+        body.push_str("</chart:series>");
+    }
+    body.push_str("</chart:plot-area>");
+    if range.is_none() {
+        cache(&mut body, &spec, points, xy, width);
+    }
+    body.push_str("</chart:chart></office:chart></office:body></office:document-content>");
+    styles.push_str(&body);
+    if !is_xml_text(&styles) {
+        return Err(invalid("data", "invalid chart content"));
     }
     Ok(Frame {
         name: None,
         range,
         bounds,
-        xml,
+        xml: styles,
     })
 }
