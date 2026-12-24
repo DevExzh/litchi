@@ -1568,7 +1568,7 @@ const RICH_PARAGRAPH: &str = "RTF rich paragraph preservation";
 const TABLE_EDITOR: &str = "follow-up: native RTF table structure editor";
 const STORY_EDITOR: &str = "follow-up: native RTF story lifecycle editor";
 const FIELD_EDITOR: &str = "follow-up: native RTF field instruction editor";
-const PICTURE_EDITOR: &str = "follow-up: native RTF picture insertion";
+const PICTURE_EDITOR: &str = "follow-up: RTF pictures in tables, notes, headers and footers";
 const STYLE_EDITOR: &str = "follow-up: native RTF style application";
 const LIST_EDITOR: &str = "follow-up: native RTF list editor";
 
