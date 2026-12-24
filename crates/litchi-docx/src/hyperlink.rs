@@ -218,6 +218,9 @@ impl Hyperlink {
                     b"br" | b"cr" if in_hyperlink => current_text.push('\n'),
                     b"noBreakHyphen" if in_hyperlink => current_text.push('\u{2011}'),
                     b"softHyphen" if in_hyperlink => current_text.push('\u{00ad}'),
+                    b"sym" if in_hyperlink => {
+                        current_text.extend(crate::paragraph::run_symbol(&e));
+                    },
                     _ => {},
                 },
                 Ok(Event::Text(e)) if in_hyperlink && in_text => {

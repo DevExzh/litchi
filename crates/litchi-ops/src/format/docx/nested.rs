@@ -1065,6 +1065,7 @@ impl Docx {
             return Ok(Err(editor));
         }
         let mut change = CommentChange::new();
+        let mut text = None;
         for (key, value) in props.iter() {
             let (_, entry) = super::spec::COMMENT_REGISTRY
                 .resolve(key.as_str())
@@ -1089,7 +1090,10 @@ impl Docx {
                         Setter::CommentAuthor => current.with_author(value),
                         Setter::CommentInitials => current.with_initials(value),
                         Setter::CommentDate => current.with_date(value),
-                        Setter::CommentText => current.with_text(value),
+                        Setter::CommentText => {
+                            text = Some(value);
+                            current
+                        },
                         _ => {
                             return Err(Error::new(
                                 Code::UnsupportedProperty,
@@ -1110,6 +1114,13 @@ impl Docx {
             let Value::Comment(comment) = &node.value else {
                 return Err(refusal("the comment node holds no comment"));
             };
+            // New text replaces the runs and symbols of a comment, so a
+            // comment that shows it already keeps them.
+            if let Some(new) = &text
+                && *new != super::props::comment_text(comment)?
+            {
+                change = change.with_text(new.as_str());
+            }
             ids.push(comment.id());
         }
         ids.sort_unstable();

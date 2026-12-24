@@ -337,7 +337,7 @@ impl Run {
                             b"br" | b"cr" => text.push('\n'),
                             b"noBreakHyphen" => text.push('\u{2011}'),
                             b"softHyphen" => text.push('\u{00ad}'),
-                            b"sym" => text.extend(super::text::run_symbol(&e)),
+                            b"sym" => text.extend(super::symbol::run_symbol(&e)),
                             _ => {},
                         }
                         if placement == Placement::Property {
@@ -352,7 +352,7 @@ impl Run {
                         b"br" | b"cr" => text.push('\n'),
                         b"noBreakHyphen" => text.push('\u{2011}'),
                         b"softHyphen" => text.push('\u{00ad}'),
-                        b"sym" => text.extend(super::text::run_symbol(&e)),
+                        b"sym" => text.extend(super::symbol::run_symbol(&e)),
                         _ => {},
                     }
                     if scope.empty(&e) == Placement::Property {

@@ -600,7 +600,7 @@ pub(crate) fn holds_any(xml: &[u8], locals: &[&[u8]]) -> Result<bool> {
 /// field adds its result to the new text, and replacing it loses it.
 pub(crate) const FIELD_MARKUP: &[&[u8]] = &[b"fldChar", b"instrText", b"fldSimple"];
 
-/// The concatenated `w:t` text of the runs of `xml`, skipping runs that
+/// The concatenated `w:t` text and symbols of the runs of `xml`, skipping runs that
 /// hold an element named in `skip` and alternate-content fallbacks: the text
 /// OfficeCLI reads from a header, footer or note.
 pub(crate) fn run_text(xml: &[u8], skip: &[&[u8]]) -> Result<String> {
@@ -611,6 +611,7 @@ pub(crate) fn run_text(xml: &[u8], skip: &[&[u8]]) -> Result<String> {
     let mut skipped = false;
     let mut in_text = false;
     let mut fallback = 0usize;
+    let mut deleted = 0usize;
     loop {
         let event = reader
             .read_event()
@@ -618,6 +619,7 @@ pub(crate) fn run_text(xml: &[u8], skip: &[&[u8]]) -> Result<String> {
         match event {
             Event::Start(element) => match element.local_name().as_ref() {
                 b"Fallback" => fallback += 1,
+                b"del" => deleted += 1,
                 b"r" if fallback == 0 => {
                     in_run += 1;
                     if in_run == 1 {
@@ -632,8 +634,17 @@ pub(crate) fn run_text(xml: &[u8], skip: &[&[u8]]) -> Result<String> {
             Event::Empty(element) if skip.contains(&element.local_name().as_ref()) => {
                 skipped = true;
             },
+            Event::Empty(element)
+                if fallback == 0
+                    && in_run > 0
+                    && deleted == 0
+                    && element.local_name().as_ref() == b"sym" =>
+            {
+                run.extend(crate::paragraph::run_symbol(&element));
+            },
             Event::End(element) => match element.local_name().as_ref() {
                 b"Fallback" => fallback = fallback.saturating_sub(1),
+                b"del" => deleted = deleted.saturating_sub(1),
                 b"r" if fallback == 0 && in_run > 0 => {
                     in_run -= 1;
                     if in_run == 0 && !skipped {

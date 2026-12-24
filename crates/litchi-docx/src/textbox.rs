@@ -586,6 +586,13 @@ fn handle_element(
                     builder.in_text = true;
                 }
             },
+            b"sym" => {
+                if let Some(builder) = stack.last_mut()
+                    && let Some(run) = builder.run.as_mut()
+                {
+                    run.text.extend(crate::paragraph::run_symbol(element));
+                }
+            },
             b"tab" | b"br" | b"cr" => {
                 if let Some(builder) = stack.last_mut()
                     && let Some(run) = builder.run.as_mut()

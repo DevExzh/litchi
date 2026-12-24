@@ -1176,7 +1176,7 @@ fn picture_value<'a>(
 
 /// A comment's text: its paragraphs' text, one per line, as the document
 /// text separates body paragraphs.
-fn comment_text(comment: &litchi_docx::comment::Comment) -> Result<String> {
+pub(super) fn comment_text(comment: &litchi_docx::comment::Comment) -> Result<String> {
     let blocks = comment.blocks()?;
     let mut text = String::new();
     for (index, paragraph) in blocks

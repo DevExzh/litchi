@@ -609,6 +609,11 @@ impl Paragraph {
                         match element.local_name().as_ref() {
                             b"tab" => push_text(&mut pieces, "\t"),
                             b"br" | b"cr" => push_text(&mut pieces, "\n"),
+                            b"sym" => {
+                                if let Some(symbol) = super::symbol::run_symbol(&element) {
+                                    push_text(&mut pieces, symbol.encode_utf8(&mut [0; 4]));
+                                }
+                            },
                             _ => {},
                         }
                     }

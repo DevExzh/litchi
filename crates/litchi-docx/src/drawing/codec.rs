@@ -224,6 +224,9 @@ pub(crate) fn parse(xml_bytes: &[u8]) -> Result<SmallVec<[Object; 4]>> {
                     },
                     b"tab" if in_text_content => text_content.push('\t'),
                     b"br" | b"cr" if in_text_content => text_content.push('\n'),
+                    b"sym" if in_text_content => {
+                        text_content.extend(crate::paragraph::run_symbol(&element));
+                    },
                     _ => {},
                 }
             },

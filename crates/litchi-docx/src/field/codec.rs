@@ -231,6 +231,9 @@ impl Field {
                         b"softHyphen" if in_field_result && field_depth == 1 => {
                             current_result.push('\u{00ad}');
                         },
+                        b"sym" if in_field_result && field_depth == 1 => {
+                            current_result.extend(crate::paragraph::run_symbol(&e));
+                        },
                         _ => {},
                     }
 
@@ -240,6 +243,7 @@ impl Field {
                             b"br" | b"cr" => Some('\n'),
                             b"noBreakHyphen" => Some('\u{2011}'),
                             b"softHyphen" => Some('\u{00ad}'),
+                            b"sym" => crate::paragraph::run_symbol(&e),
                             _ => None,
                         };
                         if let Some(character) = character {
