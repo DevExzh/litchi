@@ -475,7 +475,7 @@ impl PartPatch {
 
         // Root relationships and the content-types image are manifest proof,
         // not part payloads.  They are metadata-only to inspect, so account
-        // them before any State::of call can inflate a source member.
+        // them before any State::read call can inflate a source member.
         if let Some((root_before, root_after)) =
             RelationshipState::root(before, after, PublicationPolicy::Deferred)?
         {
