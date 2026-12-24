@@ -71,8 +71,24 @@ fn warn(out: &mut Out, message: String) {
 }
 
 /// Complete a dump whose content is known: table formatting and pictures.
-pub(super) fn finish(out: &mut Out, body: &litchi_docx::Blocks) -> Result<()> {
+pub(super) fn finish(
+    out: &mut Out,
+    body: &litchi_docx::Blocks,
+    docx: &crate::format::docx::Docx,
+) -> Result<()> {
     Tables::finish(out, body)?;
+    match docx.dump_watermark() {
+        Ok(None) => {},
+        Ok(Some(props))
+            if out.items.len() < crate::transaction::SemanticLimits::default().max_operations() =>
+        {
+            out.add("/body", crate::ElementKind::Watermark, props);
+        },
+        _ => warn(
+            out,
+            "dump skipped a DOCX watermark that cannot be replayed".to_owned(),
+        ),
+    }
     if skipped_pictures(body) {
         out.warnings.push(Error::new(
             Code::UnsupportedElement,

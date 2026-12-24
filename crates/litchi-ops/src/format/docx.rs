@@ -122,6 +122,9 @@ mod layout;
 mod lists;
 mod main_part;
 mod marks;
+mod watermark;
+pub(crate) static WATERMARK_ALIASES: &[crate::registry::PropAlias] =
+    &watermark::TABLE.prop_aliases();
 pub(crate) static TABLE_ALIASES: &[crate::registry::PropAlias] =
     &spec::TABLE_REGISTRY.prop_aliases();
 pub(crate) static PARAGRAPH_ALIASES: &[crate::registry::PropAlias] =

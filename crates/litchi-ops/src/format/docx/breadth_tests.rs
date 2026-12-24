@@ -1848,6 +1848,9 @@ fn document_settings_are_ordered_and_round_trip() {
     }
 }
 
+#[path = "watermark/tests.rs"]
+mod watermark;
+
 #[path = "picture/tests.rs"]
 mod picture;
 

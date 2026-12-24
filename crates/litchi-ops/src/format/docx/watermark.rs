@@ -1,0 +1,264 @@
+//! OfficeCLI's singleton watermark, backed by one VML shape per header part.
+use super::{
+    Docx, DocxEditor, DocxOwner, parts, picture,
+    write::{Commit, WorkEdit},
+};
+use crate::node::{Value, spec::PropSpec};
+use crate::registry::{Access, Alias, Constraint, Entry, Operation, Table};
+use crate::transaction::SemanticLimits;
+use crate::value::{Base, ColorContext, Length, LengthContext, Scalar, ValueType};
+use crate::{Code, Error, Key, Props, Result};
+use litchi_docx::{
+    ImageWatermark,
+    document::{WatermarkEdit, WatermarkShape},
+    header_footer::Role,
+};
+
+const fn key(name: &'static str, index: u8) -> Entry<u8> {
+    let mut spec = PropSpec::new(
+        name,
+        match index {
+            1 => ValueType::Color(ColorContext::Word),
+            3 => ValueType::Int,
+            _ => ValueType::Text,
+        },
+    );
+    spec.access.get = index != 8;
+    Entry {
+        spec,
+        access: Access::SetAndAdd(index),
+        constraint: Constraint::None,
+        clear: false,
+    }
+}
+pub(super) static TABLE: Table<u8, 9, 2> = Table::new(
+    [
+        key("text", 0),
+        key("color", 1),
+        key("font", 2),
+        key("rotation", 3),
+        key("opacity", 4),
+        key("size", 5),
+        key("width", 6),
+        key("height", 7),
+        key("image", 8),
+    ],
+    [
+        Alias {
+            name: "src",
+            entry: 8,
+        },
+        Alias {
+            name: "path",
+            entry: 8,
+        },
+    ],
+);
+pub(super) static PROPS: &[PropSpec] = &TABLE.readable();
+
+fn first(docx: &Docx) -> Result<Option<(WatermarkShape, &str)>> {
+    for (index, story) in parts::stories(docx)?.iter().enumerate() {
+        if story.part().role() == Role::Header
+            && let Some(mark) = WatermarkShape::first(&parts::story_xml(docx, index)?)?
+        {
+            return Ok(Some((mark, story.part().name())));
+        }
+    }
+    Ok(None)
+}
+
+pub(super) fn read(docx: &Docx) -> Result<Option<WatermarkShape>> {
+    Ok(first(docx)?.map(|(shape, _)| shape))
+}
+
+pub(super) fn value<'a>(mark: &WatermarkShape, index: usize) -> Option<Value<'a>> {
+    let text = match index {
+        0 => &mark.text,
+        1 => &mark.color,
+        2 => &mark.font,
+        3 => return Some(Value::from(mark.rotation?)),
+        4 => &mark.opacity,
+        5 => &mark.size,
+        6 => &mark.width,
+        7 => &mark.height,
+        _ => return None,
+    };
+    Some(Value::from(text.clone()?))
+}
+
+fn unsupported() -> Error {
+    Error::new(
+        Code::UnsupportedProperty,
+        "this watermark cannot use that property",
+    )
+}
+
+fn invalid() -> Error {
+    Error::new(Code::InvalidValue, "invalid watermark property value")
+}
+
+fn prepare(
+    props: &Props<'_>,
+    op: Operation,
+    picture: bool,
+) -> Result<(WatermarkShape, Option<ImageWatermark>)> {
+    let mut p = WatermarkShape::default();
+    let mut image = None;
+    let mut seen = 0u16;
+    for (wire, raw) in props.iter() {
+        let name = wire.as_str();
+        let (_, entry) = TABLE
+            .resolve(name)
+            .map_err(|e| e.with_property_wire(name))?;
+        entry
+            .prepare(op, raw, |index, value| {
+                if seen & (1 << index) != 0 {
+                    return Err(invalid());
+                }
+                seen |= 1 << index;
+                let text = match value {
+                    Some(Scalar::Color(color)) => {
+                        let Base::Rgb(rgb) = color.base() else {
+                            return Err(unsupported());
+                        };
+                        if picture {
+                            return Err(unsupported());
+                        }
+                        p.color = Some(rgb.with_alpha(255).to_string());
+                        return Ok(());
+                    },
+                    Some(Scalar::Int(n)) => {
+                        p.rotation = Some(i32::try_from(n).map_err(|_| invalid())?.rem_euclid(360));
+                        return Ok(());
+                    },
+                    Some(Scalar::Text(t))
+                        if !t.trim().is_empty() && !t.chars().any(char::is_control) =>
+                    {
+                        t
+                    },
+                    _ => return Err(invalid()),
+                };
+                match index {
+                    0 => p.text = Some(text.to_owned()),
+                    2 => {
+                        if text.contains([';', '"']) {
+                            return Err(unsupported());
+                        }
+                        p.font = Some(text.to_owned());
+                    },
+                    4 => {
+                        let number = text.parse::<f64>().map_err(|_| invalid())?;
+                        if !(0.0..=1.0).contains(&number) {
+                            return Err(invalid());
+                        }
+                        p.opacity = Some(text.to_owned());
+                    },
+                    5..=7 => {
+                        let context = if index == 5 {
+                            LengthContext::FontSize
+                        } else {
+                            LengthContext::LineWidth
+                        };
+                        let length = Length::parse_in(text, context).map_err(|_| invalid())?;
+                        if length.emu() <= 0 {
+                            return Err(invalid());
+                        }
+                        let size = Some(if ["pt", "cm", "in"].iter().any(|s| text.ends_with(s)) {
+                            text.to_owned()
+                        } else {
+                            format!("{}pt", length.points())
+                        });
+                        match index {
+                            5 => p.size = size,
+                            6 => p.width = size,
+                            _ => p.height = size,
+                        }
+                    },
+                    _ => {
+                        if !picture {
+                            return Err(unsupported());
+                        }
+                        let bytes = picture::read_source(
+                            text,
+                            SemanticLimits::default().max_staged_bytes(),
+                        )?;
+                        image = Some(ImageWatermark::new(bytes).map_err(|_| invalid())?);
+                    },
+                }
+                if picture && matches!(index, 0..=2 | 4 | 5) {
+                    return Err(unsupported());
+                }
+                Ok(())
+            })
+            .map_err(|e| e.with_property_wire(name))?;
+    }
+    if matches!(op, Operation::Add) && image.is_none() && p.text.is_none() {
+        return Err(Error::new(
+            Code::InvalidValue,
+            "a watermark needs text or an image",
+        ));
+    }
+    Ok((p, image))
+}
+
+impl Docx {
+    pub(super) fn watermark(
+        &self,
+        editor: DocxEditor,
+        props: Option<&Props<'_>>,
+        op: Operation,
+    ) -> Result<Commit> {
+        let add = matches!(op, Operation::Add);
+        let is_image = if add {
+            props.is_some_and(|p| {
+                p.iter()
+                    .any(|(k, _)| TABLE.lookup(k.as_str()).is_some_and(|(i, _)| i == 8))
+            })
+        } else {
+            read(self)?.is_some_and(|m| m.image_id.is_some())
+        };
+        let prepared = props.map(|p| prepare(p, op, is_image)).transpose()?;
+        let operation = match &prepared {
+            None => WatermarkEdit::Remove,
+            Some((p, img)) if add => WatermarkEdit::Add(p, img.as_ref()),
+            Some((p, img)) => WatermarkEdit::Set(p, img.as_ref()),
+        };
+        let mut edit = WorkEdit::from(self.eager_editor(editor)?)?;
+        let WorkEdit::Eager(eager) = &mut edit else {
+            return Err(Error::new(
+                Code::InternalError,
+                "a watermark needs the owning package",
+            ));
+        };
+        eager.edit_watermark(operation)?;
+        edit.commit(self)
+    }
+
+    pub(crate) fn dump_watermark(&self) -> Result<Option<Props<'static>>> {
+        let Some((mark, part)) = first(self)? else {
+            return Ok(None);
+        };
+        let mut props = Props::new();
+        for (i, spec) in PROPS.iter().enumerate() {
+            if let Some(v) = value(&mark, i) {
+                props.push(Key::wire(spec.name), v.to_string())
+            }
+        }
+        if let Some(id) = &mark.image_id {
+            let bytes = match self.owner() {
+                DocxOwner::Eager(p) => p.related_part_payload(Some(part), id)?,
+                DocxOwner::Source(p) => p.related_part_payload(Some(part), id)?,
+            }
+            .ok_or_else(unsupported)?;
+            use base64::Engine as _;
+            if bytes.len() > 1024 * 1024 {
+                return Err(unsupported());
+            }
+            let mut uri = "data:application/octet-stream;base64,".to_owned();
+            base64::engine::general_purpose::STANDARD.encode_string(bytes.as_slice(), &mut uri);
+            props.push(Key::wire("image"), uri);
+        }
+        prepare(&props, Operation::Add, mark.image_id.is_some())?;
+        Ok(Some(props))
+    }
+}
