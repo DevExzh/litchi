@@ -10,6 +10,16 @@ use core::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
+#[path = "../scalar.rs"]
+mod scalar;
+use scalar::{canonical_bool, encoded_varint_len};
+#[path = "../reference.rs"]
+mod reference;
+use reference::canonical_int32;
+#[path = "strict_input.rs"]
+mod input;
+use input::{take, take_varint};
+
 use litchi_iwa_protos::buffa_numbers_sheet_order_generated::LitchiIwaProjection as reference_projection;
 use litchi_iwa_protos::buffa_numbers_table_title_generated::LitchiIwaProjection as title_projection;
 
@@ -23,7 +33,6 @@ const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;
 const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;
 const MAX_RECURSION: u32 = 64;
 const MAX_FIELD_NUMBER: u32 = 0x1fff_ffff;
-const MIN_SIGN_EXTENDED_I32: u64 = 0xffff_ffff_8000_0000;
 
 /// Finite aggregate policy for one table-model title projection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -530,63 +539,6 @@ fn skip_group(
             Some(ParseItem::EndGroup(number)) if number == expected_number => return Ok(()),
             Some(ParseItem::EndGroup(_)) | None => return Err(DecodeError::invalid()),
         }
-    }
-}
-
-fn take<'source>(source: &mut &'source [u8], amount: usize) -> Result<&'source [u8], DecodeError> {
-    if source.len() < amount {
-        return Err(DecodeError::invalid());
-    }
-    let (selected, remaining) = source.split_at(amount);
-    *source = remaining;
-    Ok(selected)
-}
-
-fn take_varint(source: &mut &[u8]) -> Result<u64, DecodeError> {
-    let original = *source;
-    let mut value = 0u64;
-    for index in 0..10usize {
-        let byte = *original.get(index).ok_or_else(DecodeError::invalid)?;
-        if index == 9 && byte > 1 {
-            return Err(DecodeError::invalid());
-        }
-        value |= u64::from(byte & 0x7f) << (index * 7);
-        if byte & 0x80 == 0 {
-            let consumed = index + 1;
-            if encoded_varint_len(value) != consumed {
-                return Err(DecodeError::invalid());
-            }
-            *source = &original[consumed..];
-            return Ok(value);
-        }
-    }
-    Err(DecodeError::invalid())
-}
-
-const fn encoded_varint_len(value: u64) -> usize {
-    if value == 0 {
-        1
-    } else {
-        (64usize - value.leading_zeros() as usize).div_ceil(7)
-    }
-}
-
-fn canonical_int32(value: u64) -> Result<i32, DecodeError> {
-    if let Ok(positive) = i32::try_from(value) {
-        return Ok(positive);
-    }
-    if value < MIN_SIGN_EXTENDED_I32 {
-        return Err(DecodeError::invalid());
-    }
-    i32::try_from(i64::from_ne_bytes(value.to_ne_bytes()))
-        .map_err(|_conversion| DecodeError::invalid())
-}
-
-fn canonical_bool(value: u64) -> Result<bool, DecodeError> {
-    match value {
-        0 => Ok(false),
-        1 => Ok(true),
-        _ => Err(DecodeError::invalid()),
     }
 }
 

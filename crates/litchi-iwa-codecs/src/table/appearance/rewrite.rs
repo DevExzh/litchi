@@ -9,6 +9,7 @@ use super::{
     STYLE_SUPER_FIELD, STYLE_VARIATION_FIELD, canonical_value, ensure_input, parse_children_entry,
     parse_field, scan_model, scan_stylesheet,
 };
+use crate::table::varint::encode_varint;
 
 /// Canonical style variation request. The package owner supplies fresh native
 /// identifiers and owns UUID/metadata registration around the returned bytes.
@@ -567,13 +568,6 @@ pub(super) fn encoded_varint_len(mut value: u64) -> usize {
         length += 1;
     }
     length
-}
-fn encode_varint(mut value: u64, output: &mut Vec<u8>) {
-    while value >= 0x80 {
-        output.push((value as u8 & 0x7f) | 0x80);
-        value >>= 7;
-    }
-    output.push(value as u8);
 }
 #[cfg(test)]
 pub(super) fn varint_field(number: u32, value: u64) -> Vec<u8> {

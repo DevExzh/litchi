@@ -15,6 +15,13 @@ use core::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
+#[path = "../scalar.rs"]
+mod scalar;
+use scalar::{canonical_bool, encoded_varint_len};
+#[path = "strict_input.rs"]
+mod input;
+use input::{take, take_varint};
+
 mod rows;
 use rows::BucketSnapshot;
 pub use rows::{
@@ -35,9 +42,9 @@ use parity::{parity_header, parity_header_bucket, parity_tile, parity_tile_row, 
 
 mod wire;
 use wire::{
-    Budget, append_replaced_length_delimited_field, append_replaced_varint_field, canonical_bool,
-    canonical_u32, encoded_varint_len, nested_varint_rewrite_sizes, next_field, replace_size_parts,
-    rewrite_work_upper_bound, set_once, try_reserve_exact, validate_requirements,
+    Budget, append_replaced_length_delimited_field, append_replaced_varint_field, canonical_u32,
+    nested_varint_rewrite_sizes, next_field, replace_size_parts, rewrite_work_upper_bound,
+    set_once, try_reserve_exact, validate_requirements,
 };
 
 const MAX_RECURSION: u32 = 64;

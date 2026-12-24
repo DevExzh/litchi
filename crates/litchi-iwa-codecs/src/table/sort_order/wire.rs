@@ -2,6 +2,7 @@ use super::{
     DecodeError, DecodeLimit, DecodeOptions, DecodeReport, FIELD_SPAN_RESERVE_BATCH,
     MAX_FIELD_NUMBER, size_of,
 };
+use crate::table::varint::varint_len;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FieldSpan {
@@ -361,15 +362,6 @@ fn read_varint(source: &[u8], offset: &mut usize) -> Result<Varint, DecodeError>
         }
     }
     Err(DecodeError::invalid("varint overflow"))
-}
-
-pub(super) fn varint_len(mut value: u64) -> usize {
-    let mut length = 1;
-    while value >= 128 {
-        value >>= 7;
-        length += 1;
-    }
-    length
 }
 
 pub(super) fn read_varint_value(source: &[u8], field: FieldSpan) -> Result<u64, DecodeError> {

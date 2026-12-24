@@ -3,8 +3,8 @@ use super::{
     ParsedModel, ParsedRule, ParsedSort, SORT_ORDER_FIELD, SORT_RULE_COLUMN_FIELD,
     SORT_RULE_DIRECTION_FIELD, SORT_RULES_FIELD, SORT_TYPE_FIELD, SortOrderSnapshot, SortRule,
     decode_table_sort_order, force_buffa, parse_model, size_of, validate_input, validate_rules,
-    varint_len,
 };
+use crate::table::varint::{encode_varint, varint_len};
 
 /// Prepared execution ceilings.  Preparation performs no candidate-output
 /// allocation; the output Vec is reserved only after these limits are checked.
@@ -386,14 +386,6 @@ pub fn rewrite_table_model_sort_order(
 /// Build a canonical nested `TableSortOrderArchive` payload.
 pub fn canonical_table_sort_order(order: &SortOrderSnapshot) -> Result<Vec<u8>, DecodeError> {
     emit_canonical_payload(order)
-}
-
-pub(super) fn encode_varint(mut value: u64, output: &mut Vec<u8>) {
-    while value >= 128 {
-        output.push((value as u8 & 0x7f) | 0x80);
-        value >>= 7;
-    }
-    output.push(value as u8);
 }
 
 fn encoded_varint_len(value: u64) -> usize {

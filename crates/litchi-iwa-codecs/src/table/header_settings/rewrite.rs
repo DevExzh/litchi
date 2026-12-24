@@ -5,6 +5,7 @@ use super::{
     TABLE_COLUMNS_FIELD, TABLE_ROWS_FIELD, TableHeaderSettingsSnapshot, TableHeaderSettingsWrite,
     WireResourceLimit, decode_snapshot_with_budget_mode, skip, validate, varint,
 };
+use crate::table::varint::{encode_varint as push_varint, varint_len};
 
 /// Exact limits required by a prepared table-header rewrite.
 ///
@@ -509,15 +510,6 @@ fn requested_value(write: TableHeaderSettingsWrite, number: u32) -> Option<u64> 
     }
 }
 
-fn varint_len(mut value: u64) -> usize {
-    let mut length = 1;
-    while value >= 128 {
-        value >>= 7;
-        length += 1;
-    }
-    length
-}
-
 fn encoded_varint_field_len(number: u32, value: u64) -> usize {
     varint_len(u64::from(number) << 3) + varint_len(value)
 }
@@ -689,14 +681,6 @@ fn append_varint_field(output: &mut Vec<u8>, number: u32, value: u64) -> Result<
     push_varint(u64::from(number) << 3, output);
     push_varint(value, output);
     Ok(())
-}
-
-fn push_varint(mut value: u64, output: &mut Vec<u8>) {
-    while value >= 128 {
-        output.push((value as u8 & 127) | 128);
-        value >>= 7;
-    }
-    output.push(value as u8);
 }
 
 #[cfg(test)]

@@ -1,5 +1,7 @@
 //! Table codecs shared by Pages, Numbers and Keynote.
 
+mod varint;
+
 #[doc(hidden)]
 pub mod hidden_state;
 

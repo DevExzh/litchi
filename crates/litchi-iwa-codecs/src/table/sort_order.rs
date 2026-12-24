@@ -13,7 +13,7 @@ use buffa::DecodeOptions as BuffaDecodeOptions;
 
 mod rewrite;
 #[cfg(test)]
-use rewrite::encode_varint;
+use super::varint::encode_varint;
 pub use rewrite::{
     PreparedTableModelSortOrderRewrite, PreparedTableSortOrderRewrite, RewriteExecutionLimits,
     RewriteExecutionRequirements, RewriteOutput, canonical_table_sort_order,
@@ -30,7 +30,7 @@ use read::{
 mod wire;
 #[cfg(test)]
 use wire::reserve_field_spans;
-use wire::{Budget, FieldSpan, read_varint_value, scan_fields, varint_len};
+use wire::{Budget, FieldSpan, read_varint_value, scan_fields};
 
 const SORT_ORDER_FIELD: u32 = 44;
 const SORT_TYPE_FIELD: u32 = 1;

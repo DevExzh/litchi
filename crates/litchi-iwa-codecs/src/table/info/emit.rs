@@ -2,6 +2,7 @@ use super::{
     Budget, DRAWABLE_LOCKED_FIELD, DecodeError, DecodeOptions, StrictField, TABLE_MODEL_FIELD,
     TABLE_SUPER_FIELD, TableInfoLockWrite, next_strict_field, require_canonical_bool,
 };
+use crate::table::varint::{encode_varint as push_varint, varint_len};
 
 #[derive(Clone, Copy, Debug)]
 struct FieldSpan<'source> {
@@ -293,15 +294,6 @@ fn next_strict_field_without_budget<'source>(
         .ok_or_else(|| buffa::DecodeError::UnexpectedEof.into())
 }
 
-fn varint_len(mut value: u64) -> usize {
-    let mut length = 1usize;
-    while value >= 0x80 {
-        value >>= 7;
-        length += 1;
-    }
-    length
-}
-
 fn encoded_varint_field_len(number: u32, value: u64) -> usize {
     varint_len(u64::from(number) << 3) + varint_len(value)
 }
@@ -370,12 +362,4 @@ fn append_length_delimited_field(
         output,
     );
     Ok(())
-}
-
-fn push_varint(mut value: u64, output: &mut Vec<u8>) {
-    while value >= 0x80 {
-        output.push((value as u8 & 0x7f) | 0x80);
-        value >>= 7;
-    }
-    output.push(value as u8);
 }

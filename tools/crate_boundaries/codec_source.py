@@ -24,7 +24,7 @@ def iwa_codec_source(path: Path) -> str:
         return f"{match[2]} {{\n{iwa_codec_source(child)}\n}}"
 
     return re.sub(
-        r'(?m)^(?:#\[path = "(\w+\.rs|\.\./input\.rs)"\]\n)?((?:pub )?mod (\w+));$',
+        r'(?m)^(?:#\[path = "(\w+\.rs|\.\./(?:input|scalar|reference)\.rs)"\]\n)?((?:pub )?mod (\w+));$',
         expand,
         path.read_text(encoding="utf-8"),
     )

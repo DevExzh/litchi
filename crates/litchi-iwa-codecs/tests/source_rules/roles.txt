@@ -236,6 +236,8 @@ src/pages/section_background/read.rs lazy buffa_pages_section_background_generat
 src/pages/section_background/rewrite.rs raw
 src/pages/section_background/tests.rs test
 src/pages/section_background/wire.rs raw
+src/reference.rs raw
+src/scalar.rs raw
 src/table/appearance.rs raw
 src/table/appearance/rewrite.rs raw
 src/table/appearance/style.rs raw
@@ -294,8 +296,10 @@ src/table/sort_order/read.rs lazy buffa_numbers_table_sort_order_generated
 src/table/sort_order/rewrite.rs raw
 src/table/sort_order/tests.rs test
 src/table/sort_order/wire.rs raw
+src/table/strict_input.rs raw
 src/table/title.rs lazy buffa_numbers_sheet_order_generated buffa_numbers_table_title_generated
 src/table/title/tests.rs test
+src/table/varint.rs raw
 src/text/annotation_author.rs wire
 src/text/annotation_author/encode.rs bounded buffa_annotation_author_generated
 src/text/annotation_author/read.rs lazy buffa_annotation_author_generated

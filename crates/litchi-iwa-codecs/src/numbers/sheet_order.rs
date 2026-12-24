@@ -9,6 +9,13 @@ use core::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
+#[path = "../scalar.rs"]
+mod scalar;
+use scalar::{canonical_bool, encoded_varint_len};
+#[path = "../reference.rs"]
+mod reference;
+use reference::canonical_int32;
+
 use litchi_iwa_protos::buffa_numbers_sheet_order_generated::LitchiIwaProjection as projection;
 
 const DOCUMENT_SHEETS_FIELD: u32 = 1;
@@ -20,7 +27,6 @@ const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;
 const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;
 const MAX_RECURSION: u32 = 64;
 const MAX_FIELD_NUMBER: u32 = 0x1fff_ffff;
-const MIN_SIGN_EXTENDED_I32: u64 = 0xffff_ffff_8000_0000;
 
 /// Finite policy for one strict owner-payload decode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -594,33 +600,6 @@ fn take_varint(remaining: &mut &[u8]) -> Result<u64, DecodeError> {
         }
     }
     Err(DecodeError::invalid())
-}
-
-const fn encoded_varint_len(value: u64) -> usize {
-    if value == 0 {
-        1
-    } else {
-        (64usize - value.leading_zeros() as usize).div_ceil(7)
-    }
-}
-
-fn canonical_int32(value: u64) -> Result<i32, DecodeError> {
-    if let Ok(positive) = i32::try_from(value) {
-        return Ok(positive);
-    }
-    if value < MIN_SIGN_EXTENDED_I32 {
-        return Err(DecodeError::invalid());
-    }
-    i32::try_from(i64::from_ne_bytes(value.to_ne_bytes()))
-        .map_err(|_conversion| DecodeError::invalid())
-}
-
-fn canonical_bool(value: u64) -> Result<bool, DecodeError> {
-    match value {
-        0 => Ok(false),
-        1 => Ok(true),
-        _ => Err(DecodeError::invalid()),
-    }
 }
 
 struct Budget {

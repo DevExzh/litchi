@@ -2,6 +2,7 @@ use super::{
     BUFFA_PARITY_PASSES, DecodeError, DecodeLimit, DecodeOptions, TABLE_NAME_FIELD,
     TableModelDiscoverySnapshot, decode_parsed_model_with_report, decode_table_model_with_report,
 };
+use crate::table::varint::{encode_varint as push_varint, varint_len};
 
 /// Borrowed table-name rewrite request.  The requested name remains owned by
 /// the caller until the prepared operation is executed.
@@ -560,23 +561,6 @@ fn encoded_length_delimited_field_len(
         ))
         .and_then(|length| length.checked_add(payload_len))
         .ok_or_else(DecodeError::projection)
-}
-
-fn varint_len(mut value: u64) -> usize {
-    let mut length = 1usize;
-    while value >= 128 {
-        value >>= 7;
-        length += 1;
-    }
-    length
-}
-
-fn push_varint(mut value: u64, output: &mut Vec<u8>) {
-    while value >= 128 {
-        output.push((value as u8 & 0x7f) | 0x80);
-        value >>= 7;
-    }
-    output.push(value as u8);
 }
 
 fn check_name_rewrite_limits(
