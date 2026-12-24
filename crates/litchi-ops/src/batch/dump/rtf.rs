@@ -180,5 +180,7 @@ pub(super) fn order(out: &mut Out, first: usize) {
         paragraphs += usize::from(paragraph);
         out.items.push(item);
     }
-    out.items.extend(pending.map(|(_, item)| item));
+    for (_, table) in pending {
+        out.items.push(table);
+    }
 }

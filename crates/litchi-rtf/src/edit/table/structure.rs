@@ -30,6 +30,7 @@ pub enum TableChange<'a> {
     Remove(&'a [Target]),
 }
 
+#[cold]
 fn unsafe_row() -> Error {
     Error::unsupported_source(
         "RTF table edit needs complete, unmerged top-level rows with independent definitions",
@@ -288,8 +289,10 @@ impl TableChange<'_> {
                             edits.push((pos..pos, definition.append_cell(width)?));
                         }
                         cell_text(&mut out, text)?;
-                        edits.push((end_cell..end_cell, out));
-                        edits.sort_unstable_by_key(|(span, _)| span.start);
+                        // Definitions are already in source order. The extra
+                        // cell belongs between the opening and closing copies.
+                        let at = edits.partition_point(|(span, _)| span.start <= end_cell);
+                        edits.insert(at, (end_cell..end_cell, out));
                         return Ok(edits);
                     },
                     _ => {

@@ -23,6 +23,7 @@ pub(in crate::format::rtf::write) fn kind(node: &NewNode<'_>) -> Option<Kind> {
         .map(|(kind, _)| kind)
 }
 
+#[cold]
 fn unsupported() -> Error {
     Error::new(
         Code::UnsupportedProperty,
@@ -30,6 +31,7 @@ fn unsupported() -> Error {
     )
 }
 
+#[inline(never)]
 pub(in crate::format::rtf::write) fn path(target: Target) -> Path<'static> {
     let step = |name, n| Step::new(name).with(Predicate::Index(Position::new(n)));
     match target {
@@ -399,7 +401,7 @@ pub(in crate::format::rtf::write) fn remove(
         };
         targets.push(target);
     }
-    targets.sort_unstable();
+    // The mutation resolver already orders and deduplicates Grid targets.
     let native = native_edit(file, limits)?.commit_table_change(TableChange::Remove(&targets))?;
     publish_format(file, native, limits)
 }

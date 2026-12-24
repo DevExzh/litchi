@@ -447,3 +447,20 @@ fn removal_keeps_a_delimiter_before_following_text() {
         );
     }
 }
+
+#[test]
+fn scoped_removals_preserve_table_order() {
+    use litchi_core::selector::{Path, Scope};
+    use litchi_ops::query::Query;
+    let mut source = create(FileFormat::Rtf).unwrap();
+    for _ in 0..3 {
+        source = source.add("/body", sample()).unwrap().file;
+    }
+    for selector in ["tr", "tbl"] {
+        let q = Query::parse(selector)
+            .unwrap()
+            .with_scope(Scope::Path(Box::new(Path::parse("/body").unwrap())));
+        let removed = source.remove(q).unwrap();
+        assert!(cells(&removed).is_empty());
+    }
+}
