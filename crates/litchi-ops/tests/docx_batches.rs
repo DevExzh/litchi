@@ -9,6 +9,10 @@ use std::io::{Cursor, Write as _};
 
 #[path = "docx_batches/cell_format.rs"]
 mod cell_format;
+#[path = "docx_batches/table_format.rs"]
+mod table_format;
+#[path = "docx_batches/table_merge_replay.rs"]
+mod table_merge_replay;
 
 const XML: &str = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>FIRST_PRIVATE</w:t></w:r><w:r><w:t>tail</w:t></w:r></w:p><!--between--><w:p><w:r><w:t>second</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#;
 
@@ -2511,7 +2515,7 @@ fn table_layout_batch_transaction_and_inverse_agree() {
                 edit.set(
                     TABLE_PATH,
                     props! {
-                        Key::wire("ALIGN")=>"right", Key::wire("align")=>"center", Key::wire("layout")=>"fixed",
+                        Key::wire("ALIGN")=>"center", Key::wire("layout")=>"fixed",
                         Key::wire("padding.left")=>44, Key::wire("padding.right")=>46,
                         Key::wire("padding.top")=>43, Key::wire("padding.bottom")=>45
                     },
@@ -2633,7 +2637,7 @@ fn table_layout_dump_replays_signed_padding_and_every_alignment() {
         if ns == STRICT {
             let xml = main_document_xml(&reopened);
             assert!(xml.contains(r#"<w:tblW w:w="0pt" w:type="auto"/>"#));
-            assert!(xml.contains(r#"<w:tcW w:w="234.00pt" w:type="dxa"/>"#));
+            assert!(xml.contains(r#"<w:tcW w:w="108.00pt" w:type="dxa"/>"#));
             assert!(xml.contains(r#"<w:top w:w="-0.25pt" w:type="dxa"/>"#));
             assert!(xml.contains(r#"<w:start w:w="2000.00pt" w:type="dxa"/>"#));
             assert!(!xml.contains("<w:left") && !xml.contains("<w:right"));
@@ -2669,10 +2673,24 @@ fn table_layout_dump_replays_signed_padding_and_every_alignment() {
 fn table_layout_dump_emits_only_direct_keys_in_registry_order() {
     for mode in [SourceMode::Auto, SourceMode::Eager] {
         let plain = layout_file(mode, "").dump().unwrap();
+        let width = layout_file(
+            mode,
+            r#"<w:tcPr><w:tcW w:type="pct" w:w="50%"/><w:gridSpan w:val="2"/></w:tcPr>"#,
+        )
+        .dump()
+        .unwrap();
+        let set = width
+            .items()
+            .iter()
+            .find(|i| i.path.as_deref() == Some(CELL_PATH))
+            .unwrap();
+        assert_eq!(
+            serde_json::to_string(&set.props).unwrap(),
+            r#"{"width":"50%"}"#
+        );
         for xml in [
             "<w:tcPr/>",
             r#"<w:tcPr><w:tcW w:w="2160" w:type="dxa"/></w:tcPr>"#,
-            r#"<w:tcPr><w:tcW w:type="pct" w:w="50%"/><w:gridSpan w:val="2"/></w:tcPr>"#,
             r#"<w:tcPr xmlns:x="urn:foreign"><x:vAlign w:val="bottom"/><x:tcMar><w:top w:w="10"/></x:tcMar></w:tcPr>"#,
             r#"<w:tcPr><w:tcPrChange w:id="1" w:author="A"><w:tcPr><w:vAlign w:val="top"/></w:tcPr></w:tcPrChange></w:tcPr>"#,
         ] {

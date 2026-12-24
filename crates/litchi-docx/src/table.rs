@@ -551,8 +551,11 @@ impl Row {
         self.xml_data.self_contained_xml()
     }
 
+    /// The row's visible XML fragment, including its cells. Namespace
+    /// declarations inherited from the enclosing table are not repeated.
     #[inline]
-    pub(crate) fn xml_bytes(&self) -> &[u8] {
+    #[must_use]
+    pub fn xml_bytes(&self) -> &[u8] {
         self.xml_data.as_bytes()
     }
 

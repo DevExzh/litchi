@@ -226,8 +226,10 @@ one assignment. For example, setting `bold` to `false` alongside `style`
 keeps the paragraph nonbold even when the new style supplies bold.
 Setting `underline` to `single` replaces an inherited double underline.
 
-In a binary DOC, setting `bold`, `italic`, `underline`, `size`, `color` or
-`font` on a paragraph formats its existing text runs. The paragraph mark
+In a binary DOC, setting `bold`, `italic`, `underline`, `underline.color`,
+`strike`, `highlight`, `size`, `color` or `font` on a paragraph formats its
+existing text runs. You can also set `font.latin`, `font.ea`, `font.cs`,
+`bold.cs`, `italic.cs` and `size.cs` on the paragraph. The paragraph mark
 keeps its own formatting, so later insertions can inherit different values.
 OfficeCLI also formats the paragraph mark on a DOCX paragraph assignment.
 When adding a DOC paragraph, supply non-empty `text` for character formatting.
@@ -239,6 +241,27 @@ Use `rStyle` to select an existing character style and supply direct
 formatting such as `bold`, `size` or `highlight` on the same node.
 Adjacent runs with identical formatting can merge. The returned path
 identifies the saved run containing the inserted text.
+
+On a DOC run, `font.ascii` and `font.hAnsi` select the two Latin faces
+separately. Use a name in the document’s font table. Set `font.hint` to
+`default`, `eastAsia` or `cs` for characters shared by multiple scripts.
+The language keys `lang.latin`, `lang.ea` and `lang.cs` take Windows language
+tags such as `en-US`, `ja-JP` and `ar-SA`. Horizontal `scale` takes an integer
+percentage from 1 to 600. Set `em` to `dot`, `comma`, `circle`, `underDot`
+or `none` for East Asian emphasis marks.
+
+For a coloured wavy underline, set `underline` to `wave` and `underline.color`
+to `#0055CC`. When a style supplies the underline, setting only
+`underline.color` keeps the inherited pattern in DOC and selects a single
+underline in DOCX. The run border `bdr` takes values such as `single;8;336699;0`.
+For patterned shading, use `shading` with a pattern, background and foreground
+such as `pct25;FFFFFF;112233`. Changing `fill` preserves the pattern.
+
+On `/footnote[1]` or `/endnote[1]`, set `font`, `size`, `bold`, `italic`,
+`color`, `underline` or the script font and complex-script formatting keys.
+The note reference keeps its own formatting. On a table cell, set `font`,
+`size`, `bold`, `italic`, `color`, `underline`, `strike` or `highlight` to
+format the cell text.
 
 For a binary DOC, use `/body/tbl[1]/tr[1]/tc[2]` to format the second
 cell of the first row. For example, set `fill` to `#FFEEDD`, `valign` to
@@ -362,6 +385,68 @@ an unlocked control with no data binding. Set `lock=unlocked` in a
 separate edit before renaming a locked control.
 
 ## Section settings in binary Word documents
+
+Use `/` to set document properties and layout together. For example, this
+command changes the title, switches on mirrored margins and sets a half-inch
+default tab interval in one edit.
+
+```sh
+litchi set report.doc / --prop title="Annual report" --prop mirrorMargins=true --prop defaultTabStop=720
+```
+
+| At `/` | Values |
+|---|---|
+| `title`, `subject`, `author`, `description`, `category`, `lastModifiedBy` | Text |
+| `keywords` | A list or text separated by commas or semicolons |
+| `created`, `modified`, `revisionNumber` | RFC 3339 timestamps for the dates and a whole number for the revision |
+| `extended.application`, `extended.company`, `extended.manager`, `extended.template` | Text |
+| `extended.pages`, `extended.words`, `extended.characters`, `extended.totalTime` | Read-only saved statistics, with total editing time in minutes |
+| `mirrorMargins`, `autoHyphenation`, `evenAndOddHeaders` | Boolean settings for the whole document |
+| `defaultTabStop` | A length or a whole number of twips, up to 32767 |
+| `docGrid.type` | `default`, `lines`, `linesAndChars` or `snapToChars` |
+| `docGrid.linePitch`, `docGrid.charSpace` | Line height in twips (1–31680) and character pitch adjustment in 1/4096 point units (−670925 to 6488064) |
+
+The grid keys at `/` read and edit **only the final section**. Enabling a
+grid without a stored or supplied line pitch uses 360 twips (18 points).
+Metadata edits update the OLE property sets. Old values can remain in
+the file. See [Confidential content](editing.md#confidential-content-in-doc-ppt-and-xls-files).
+
+Use `/section[N]` for an existing section, starting at 1. To draw a
+four-point box with a different left edge and number every fifth line,
+run this command.
+
+```sh
+litchi set report.doc '/section[1]' --prop pgBorders=box --prop 'pgBorders.left=double;8;AA8800;10' --prop lineNumberCountBy=5
+```
+
+| At `/section[N]` | Values |
+|---|---|
+| `pgBorders` | `box` or `all` supplies single lines on unspecified edges. `none` clears all four edges. |
+| `pgBorders.top`, `pgBorders.bottom`, `pgBorders.left`, `pgBorders.right` | `style;size;color;space`. Use 2–96 eighths of a point for size, RGB or `auto` for color and 0–31 points for space. Use `none` to clear an edge. |
+| `pgBorders.display`, `pgBorders.offsetFrom`, `pgBorders.zOrder` | Choose `allPages`, `firstPage` or `notFirstPage`, measure from `text` or `page`, and draw in `front` or `back`. |
+| `lineNumbers`, `lineNumberCountBy`, `lineNumberDistance` | Restart on `restartPage` or `restartSection`, or use `continuous`. Count every 1–100 lines. Distance is 0–31680 twips, with 0 for automatic. |
+| `columns.equalWidth`, `colSpaces` | Read-only equal-width flag and individual gaps between unequal columns in twips |
+| `paperSrc.first`, `paperSrc.other` | Printer tray identifiers from 0 through 65535 for the first and subsequent pages |
+| `formProt`, `textDirection` | Whether form protection applies to the section, and text flow `lrTb`, `tbRl` or `btLr` |
+| `footnotePr.numFmt`, `endnotePr.numFmt` | A Word number format such as `decimal`, `upperRoman` or `lowerLetter` |
+| `footnotePr.numRestart`, `endnotePr.numRestart` | `continuous` or `eachSect`. Footnotes also allow `eachPage`. |
+| `footnotePr.numStart`, `endnotePr.numStart` | 0–16383. Section-specific starts require continuous numbering. |
+| `footnotePr.pos`, `endnotePr.pos` | `pageBottom` or `beneath` for footnotes, `sectEnd` or `docEnd` for endnotes |
+
+Within one `set`, repeating a writable key from either table with the same
+value applies it once. Different values for that key conflict. With
+`--unsupported warn`, the command skips that key and applies the others.
+For page setup keys such as `pageWidth`, `marginTop` and `pageStart`, the
+last assignment wins.
+
+Setting `lineNumbers` or `lineNumberDistance` enables numbering, using an
+interval of 1 if it was off. Set `lineNumberCountBy=0` alone to disable it.
+
+In Word 97 and 2000 files, note settings apply to the whole document.
+Endnote placement is document-wide in every DOC version. On a file with
+several sections, a section edit that would change a document-wide note
+setting is refused. Confirming the existing value, such as
+`endnotePr.pos=docEnd`, succeeds without moving any notes.
 
 Binary DOC section edits accept `pageStart` from 0 through 32766, or `off` to continue numbering.
 

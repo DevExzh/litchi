@@ -3,13 +3,11 @@
 use super::{
     Data, Feature, Kind, PropSpec, Result, SheetHandle, Value, ValueType, Xls, int, owned,
 };
-use litchi_xls::chart::{self, AxisKind, CacheKind, GroupKind};
+use litchi_xls::chart::{self, AxisKind, GroupKind};
 
 macro_rules! props {
     ($($name:literal => $ty:ident),+ $(,)?) => { &[$(PropSpec::new($name, ValueType::$ty)),+] };
 }
-pub(in super::super) const SERIES: &[PropSpec] =
-    props!("name"=>Text, "values"=>Text, "categories"=>Text);
 pub(in super::super) const MERGE: &[PropSpec] = props!("ref"=>Text);
 pub(in super::super) const TABLE: &[PropSpec] = props!("name"=>Text, "displayName"=>Text, "ref"=>Text, "style"=>Text,
     "bandedRows"=>Bool,"bandedCols"=>Bool,"firstCol"=>Bool,"lastCol"=>Bool,"headerRow"=>Bool,"totalRow"=>Bool,"columns"=>Text);
@@ -56,8 +54,7 @@ pub(super) fn list(file: &Xls, handle: &SheetHandle<'_>, kind: Kind) -> Result<V
     if kind == Kind::Chart {
         return Ok(file
             .owner()
-            .sheet_charts_with_details(handle.position())?
-            .into_iter()
+            .sheet_chart_sources(handle.position())?
             .enumerate()
             .map(|(i, (entry, details))| chart(i, entry, details))
             .collect());
@@ -194,28 +191,6 @@ pub(super) fn list(file: &Xls, handle: &SheetHandle<'_>, kind: Kind) -> Result<V
     })
 }
 
-fn cached(cells: &[chart::Cache], series: usize, kind: CacheKind) -> Option<Value<'static>> {
-    let mut values = cells
-        .iter()
-        .filter(|v| v.kind == kind && usize::from(v.series) == series)
-        .collect::<Vec<_>>();
-    if values.is_empty() {
-        return None;
-    }
-    values.sort_by_key(|v| v.point);
-    Some(owned(
-        values
-            .iter()
-            .map(|v| match &v.value {
-                chart::Value::Number(n) => n.to_string(),
-                chart::Value::Text(s) => s.clone(),
-                chart::Value::Blank => String::new(),
-            })
-            .collect::<Vec<_>>()
-            .join(","),
-    ))
-}
-
 fn scale(axis: Option<&chart::Axis>) -> [Option<Value<'static>>; 4] {
     let Some(s) = axis.and_then(|a| a.scale.as_ref()) else {
         return [const { None }; 4];
@@ -235,8 +210,10 @@ fn scale(axis: Option<&chart::Axis>) -> [Option<Value<'static>>; 4] {
     ]
 }
 
-fn chart(index: usize, entry: chart::Entry, details: chart::ChartDetails) -> Feature {
-    let c = entry.chart;
+fn chart(index: usize, source: chart::SeriesSource, details: chart::ChartDetails) -> Feature {
+    let rows = std::sync::Arc::new(super::super::series::Rows::new(source, index as u32));
+    let entry = rows.entry();
+    let c = &entry.chart;
     let family = match (c.kind(), c.groups.first().map(|group| &group.kind)) {
         (chart::Kind::Empty, _) => None,
         (chart::Kind::Line, _) => Some("line"),
@@ -259,19 +236,12 @@ fn chart(index: usize, entry: chart::Entry, details: chart::ChartDetails) -> Fea
     };
     let mut children = Vec::new();
     let parent = Some(index as u32);
-    for (i, series) in c.series.iter().enumerate() {
-        children.push(feature(
-            Kind::Series,
-            i,
-            series.name.clone(),
-            vec![
-                series.name.clone().map(owned),
-                cached(&c.cached_values, i, CacheKind::Values),
-                cached(&c.cached_values, i, CacheKind::Categories),
-            ],
-            parent,
-            vec![],
-        ));
+    for i in 0..c.series.len() {
+        children.push(Feature {
+            kind: Kind::Series,
+            index: i as u32,
+            data: Data::Series(rows.clone()),
+        });
     }
     use chart::AxisLineKind::{MajorGridlines, MinorGridlines};
     let mut counts = [0usize; 3];
@@ -369,7 +339,7 @@ fn chart(index: usize, entry: chart::Entry, details: chart::ChartDetails) -> Fea
         c.title.clone(),
         vec![
             family.map(super::text),
-            c.title.map(owned),
+            c.title.clone().map(owned),
             Some(int(c.series.len() as i64)),
             min,
             max,
@@ -388,7 +358,7 @@ fn chart(index: usize, entry: chart::Entry, details: chart::ChartDetails) -> Fea
         children,
     );
     if let Data::Summary(summary) = &mut result.data {
-        summary.chart_location = Some((entry.location, None));
+        summary.chart_location = Some((entry.location.clone(), None));
     }
     result
 }

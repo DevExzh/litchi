@@ -62,9 +62,9 @@ pub use litchi_drawingml::line::PresetDash;
 pub use litchi_drawingml::text::Underline;
 pub use litchi_spreadsheet_drawing::LimitKind;
 pub use objects::{
-    Align, COLUMN_EMU, Change, ElementKind, Image, Limits, MAX_DRAWING_BYTES, MAX_ELEMENTS,
-    MAX_IMAGE_BYTES, Marker, PictureFormat, PictureSpec, Placement, ROW_EMU, SCHEME_COLORS,
-    VerticalAlign, canonical,
+    Align, COLUMN_EMU, Change, Effects, ElementKind, Image, Limits, MAX_DRAWING_BYTES,
+    MAX_ELEMENTS, MAX_IMAGE_BYTES, Marker, PictureFormat, PictureSpec, Placement, ROW_EMU,
+    SCHEME_COLORS, VerticalAlign, canonical,
 };
 
 fn unsupported_drawing() -> Error {
@@ -170,6 +170,7 @@ pub type Element = objects::Element<Rgb>;
 pub type ShapeSpec = objects::ShapeSpec<Rgb>;
 
 impl objects::Color for Rgb {
+    const READ_EFFECTS: bool = true;
     const BLACK: Self = Self::new(0, 0, 0);
 
     fn from_hex(value: &str) -> Option<Self> {
@@ -188,8 +189,7 @@ fn eager_elements(package: &OpcPackage, worksheet: &PackURI) -> Result<Vec<Eleme
     };
     let part = package.get_part(&drawing)?;
     let limits = Limits::from_source_limits(package.read_limits());
-    Ok(objects::read(
-        part.blob(),
+    Ok(objects::DrawingSource::Eager(part.blob_arc()).read(
         part.rels(),
         |target| {
             let image = package.get_part(target).ok()?;
@@ -222,8 +222,7 @@ pub(crate) fn source_elements(
         ));
     }
     let data = part.data()?;
-    Ok(objects::read(
-        data.as_bytes(),
+    Ok(objects::DrawingSource::Source(data).read(
         part.rels(),
         |target| {
             let image = package.part(target).ok()?;

@@ -143,6 +143,24 @@ fn read_registry() -> Registry {
             }
         }
     }
+    // Preserve the original DOC prefix of the public underline enum.
+    if let Some(property) = properties.get_mut("underline") {
+        let prefix = [
+            "none",
+            "single",
+            "double",
+            "dotted",
+            "dash",
+            "wave",
+            "thick",
+            "words",
+            "dotDash",
+            "dotDotDash",
+        ];
+        property
+            .tokens
+            .sort_by_key(|t| prefix.iter().position(|s| s == t).unwrap_or(usize::MAX));
+    }
     for (name, formats) in NODE_TYPES {
         let kind = kinds.entry((*name).to_owned()).or_default();
         kind.formats
@@ -443,6 +461,11 @@ fn scoped_key_type(
     property: &Property,
     enum_name: Option<&String>,
 ) -> KeyType {
+    // The published run key takes a color. The format-qualified keys
+    // also accept a shading pattern and two colors as text.
+    if (element, name) == ("run", "shading") && property.formats.len() > 1 {
+        return KeyType::Plain("Color");
+    }
     // The shared table indent accepts DOCX text. RTF has a twip count.
     if (element, name) == ("table", "indent") && property.types.contains("string") {
         return KeyType::Plain("Text");

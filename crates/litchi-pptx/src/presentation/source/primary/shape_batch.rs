@@ -3,12 +3,33 @@ use super::{Arc, Edit, Position, SlideEditSurface, SourcePayload};
 use crate::opened::ShapeBatch;
 use crate::{Error, Result};
 
+enum Change<'a> {
+    Splice(ShapeBatch<'a>),
+    Move(Position, Position),
+}
+
 impl Edit {
     /// Whether a local formatting change must also replay as a topology patch.
     #[doc(hidden)]
     #[must_use]
     pub fn uses_topology_patch(&self) -> bool {
         self.source.topology.is_some() || self.working.topology.is_some()
+    }
+
+    /// Reorder siblings on an ordinary source slide without changing how
+    /// later edits handle its whitespace. The eager editor handles topology
+    /// changes and source policies requiring separate reservations.
+    #[doc(hidden)]
+    pub fn try_move_drawing(
+        &mut self,
+        slide: Position,
+        from: Position,
+        to: Position,
+    ) -> Result<bool> {
+        if self.uses_topology_patch() {
+            return Ok(false);
+        }
+        Ok(self.change_shapes(slide, Change::Move(from, to))?.is_some())
     }
 
     /// Apply independent shape commands, returning the original scene and direct shape counts.
@@ -18,28 +39,53 @@ impl Edit {
         slide: Position,
         batch: ShapeBatch<'_>,
     ) -> Result<(usize, usize)> {
-        let surface = match batch {
-            ShapeBatch::Append(_) => SlideEditSurface::Append,
-            ShapeBatch::Remove(_) => SlideEditSurface::Expanded,
+        self.change_shapes(slide, Change::Splice(batch))?
+            .ok_or_else(|| {
+                Error::Invalid("managed shape edits require individual reservations".into())
+            })
+    }
+
+    // A source splice and an order change share the slide admission and
+    // publication path. A managed source needs the individual editor.
+    fn change_shapes(
+        &mut self,
+        slide: Position,
+        change: Change<'_>,
+    ) -> Result<Option<(usize, usize)>> {
+        let surface = match change {
+            Change::Splice(ShapeBatch::Append(_)) => SlideEditSurface::Append,
+            Change::Splice(ShapeBatch::Remove(_)) => SlideEditSurface::Expanded,
+            Change::Move(..) => SlideEditSurface::Local("move_drawing"),
         };
-        let mut counts = (0, 0);
+        let mut counts = Some((0, 0));
         self.stage_slide_edit(
             slide,
             surface,
             |_, _| Ok(None),
             |edit| {
                 if edit.context.is_some() {
-                    return Err(Error::Invalid(
-                        "managed shape edits require individual reservations".into(),
-                    ));
+                    counts = None;
+                    return Ok(0);
                 }
-                edit.refuse_enclosed("edit_direct_shapes")?;
-                let (xml, scene, shapes) = batch.splice(
-                    edit.working.as_bytes(),
-                    crate::open_options::selected(edit.source.semantic_limits.as_ref()).shape(),
-                    edit.source.max_output_bytes,
-                )?;
-                counts = (scene, shapes);
+                let limits =
+                    crate::open_options::selected(edit.source.semantic_limits.as_ref()).shape();
+                let bytes = edit.working.as_bytes();
+                let xml = match change {
+                    Change::Move(from, to) => {
+                        let Some(next) = crate::opened::Edit::reorder_xml(bytes, limits, from, to)?
+                        else {
+                            return Ok(0);
+                        };
+                        next
+                    },
+                    Change::Splice(batch) => {
+                        edit.refuse_enclosed("edit_direct_shapes")?;
+                        let (xml, scene, shapes) =
+                            batch.splice(bytes, limits, edit.source.max_output_bytes)?;
+                        counts = Some((scene, shapes));
+                        xml
+                    },
+                };
                 edit.working = SourcePayload::Edited(Arc::new(xml));
                 edit.operation_used = true;
                 Ok(1)
