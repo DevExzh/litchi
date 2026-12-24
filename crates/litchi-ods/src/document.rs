@@ -8,6 +8,7 @@
     clippy::unwrap_used
 )]
 
+mod bands;
 mod chart;
 mod drawing;
 
@@ -1318,6 +1319,16 @@ impl Edit {
         let mut edit = snapshot.edit();
         update(&mut edit)?;
         let commit = edit.commit()?;
+        if commit.changed()
+            && let Some(edit) = commit.splice(package.content_xml().len())
+        {
+            let bytes = crate::advanced::sheet_features::splice_sheet(
+                &self.candidate,
+                vec![edit],
+                self.before.limits.package_bytes,
+            )?;
+            return self.stage_spliced_family("annotation.edit", "annotations", bytes);
+        }
         let bytes = if commit.changed() {
             package
                 .replace_content_xml(commit.content_xml())?

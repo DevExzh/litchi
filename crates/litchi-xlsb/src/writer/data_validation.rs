@@ -45,58 +45,70 @@ use crate::raw::kind;
 use crate::writer::bin_range::{CellRange, parse_range_list, write_bin_range_list};
 use std::io::Write;
 
-/// Write classic and Office 2013 validation collections as required.
-pub fn write_data_validations<W: Write>(
+/// Classic and extension validations occupy separate worksheet positions.
+pub(crate) fn write_data_validations<W: Write>(
     writer: &mut Encoder<W>,
     validations: &[Validation],
-    classic_settings: Settings,
-    extension14_settings: Settings,
-    limits: crate::raw::Limits,
+    group: RecordKind,
+    settings: Settings,
 ) -> Result<()> {
-    limits.validate()?;
-    if validations.is_empty() {
+    let limits = writer.limits().validate()?;
+    let rules = validations.iter().filter(|v| v.record_kind == group);
+    let count = rules.clone().count();
+    if count == 0 {
         return Ok(());
     }
-    for rule in validations {
-        validate_rule(rule)?;
-    }
-
-    let classic = validations
-        .iter()
-        .filter(|rule| rule.record_kind == RecordKind::Classic)
-        .collect::<Vec<_>>();
-    let extension14 = validations
-        .iter()
-        .filter(|rule| rule.record_kind == RecordKind::Extension14)
-        .collect::<Vec<_>>();
-    if classic.len() > 65_534 || extension14.len() > 65_534 {
+    if count > 65_534 {
         return Err(invalid("a validation collection exceeds 65,534 rules"));
     }
-    write_classic_collection(writer, &classic, classic_settings, limits)?;
-    write_extension14_collection(writer, &extension14, extension14_settings, limits)
+    begin_collection(writer, group, count, settings)?;
+    for rule in rules {
+        let ranges = validate_rule(rule)?;
+        match group {
+            RecordKind::Classic => {
+                if let Some(formula) = &rule.list_formula {
+                    write_list_override(writer, formula, limits)?;
+                }
+                writer.write_record(kind::D_VAL, &serialize_classic(rule, limits, &ranges)?)?;
+            },
+            RecordKind::Extension14 => {
+                writer.write_record(
+                    kind::D_VAL14,
+                    &serialize_extension14_validation(rule, limits)?,
+                )?;
+            },
+        }
+    }
+    match group {
+        RecordKind::Classic => writer.write_record(kind::END_D_VALS, &[])?,
+        RecordKind::Extension14 => {
+            writer.write_record(kind::END_D_VALS14, &[])?;
+            writer.write_record(kind::FRT_END, &[])?;
+        },
+    }
+    Ok(())
 }
 
-fn begin_classic<W: Write>(
+fn begin_collection<W: Write>(
     writer: &mut Encoder<W>,
+    group: RecordKind,
     count: usize,
     settings: Settings,
 ) -> Result<()> {
-    // BrtBeginDVals payload: DVals structure (18 bytes) per [MS-XLSB] 2.5.36.
-    //
-    // Layout:
-    //   fWnClosed(1 bit) + reserved(15 bits)  — u16 (2 bytes)
-    //   xLeft                                 — u32 (4 bytes)
-    //   yTop                                  — u32 (4 bytes)
-    //   unused3                               — u32 (4 bytes, MUST be 0)
-    //   idvMac                                — u32 (4 bytes, count of BrtDVal)
-    let mut dvals_buf = Vec::with_capacity(18);
-    dvals_buf.extend_from_slice(&u16::from(settings.input_prompts_disabled).to_le_bytes());
-    dvals_buf.extend_from_slice(&u32::from(settings.prompt_x).to_le_bytes());
-    dvals_buf.extend_from_slice(&u32::from(settings.prompt_y).to_le_bytes());
-    dvals_buf.extend_from_slice(&0u32.to_le_bytes()); // unused3
-    dvals_buf.extend_from_slice(&(count as u32).to_le_bytes()); // idvMac
-    writer.write_record(kind::BEGIN_D_VALS, &dvals_buf)?;
-
+    // Both families use DVals ([MS-XLSB] 2.5.36). BrtBeginDVals14
+    // prefixes it with an FRTBlank and lives in its own FRT.
+    let mut data = [0; 22];
+    data[4..6].copy_from_slice(&u16::from(settings.input_prompts_disabled).to_le_bytes());
+    data[6..10].copy_from_slice(&u32::from(settings.prompt_x).to_le_bytes());
+    data[10..14].copy_from_slice(&u32::from(settings.prompt_y).to_le_bytes());
+    data[18..].copy_from_slice(&(count as u32).to_le_bytes());
+    match group {
+        RecordKind::Classic => writer.write_record(kind::BEGIN_D_VALS, &data[4..])?,
+        RecordKind::Extension14 => {
+            writer.write_record(kind::FRT_BEGIN, &[2, 14, 0, 0])?;
+            writer.write_record(kind::BEGIN_D_VALS14, &data)?;
+        },
+    }
     Ok(())
 }
 
@@ -120,61 +132,11 @@ pub(crate) fn write_prepared<W: Write>(
     payloads: &[Vec<u8>],
     settings: Settings,
 ) -> Result<()> {
-    begin_classic(writer, payloads.len(), settings)?;
+    begin_collection(writer, RecordKind::Classic, payloads.len(), settings)?;
     for payload in payloads {
         writer.write_record(kind::D_VAL, payload)?;
     }
     writer.write_record(kind::END_D_VALS, &[])?;
-    Ok(())
-}
-
-fn write_classic_collection<W: Write>(
-    writer: &mut Encoder<W>,
-    validations: &[&Validation],
-    settings: Settings,
-    limits: crate::raw::Limits,
-) -> Result<()> {
-    if validations.is_empty() {
-        return Ok(());
-    }
-
-    begin_classic(writer, validations.len(), settings)?;
-    for &dv in validations {
-        if let Some(list_formula) = &dv.list_formula {
-            write_list_override(writer, list_formula, limits)?;
-        }
-        let payload = serialize_data_validation(dv, limits)?;
-        writer.write_record(kind::D_VAL, &payload)?;
-    }
-
-    writer.write_record(kind::END_D_VALS, &[])?;
-    Ok(())
-}
-
-fn write_extension14_collection<W: Write>(
-    writer: &mut Encoder<W>,
-    validations: &[&Validation],
-    settings: Settings,
-    limits: crate::raw::Limits,
-) -> Result<()> {
-    if validations.is_empty() {
-        return Ok(());
-    }
-    let mut begin = Vec::with_capacity(22);
-    begin.extend_from_slice(&0u32.to_le_bytes());
-    begin.extend_from_slice(&u16::from(settings.input_prompts_disabled).to_le_bytes());
-    begin.extend_from_slice(&u32::from(settings.prompt_x).to_le_bytes());
-    begin.extend_from_slice(&u32::from(settings.prompt_y).to_le_bytes());
-    begin.extend_from_slice(&0u32.to_le_bytes());
-    begin.extend_from_slice(&(validations.len() as u32).to_le_bytes());
-    writer.write_record(kind::BEGIN_D_VALS14, &begin)?;
-    for &validation in validations {
-        writer.write_record(
-            kind::D_VAL14,
-            &serialize_extension14_validation(validation, limits)?,
-        )?;
-    }
-    writer.write_record(kind::END_D_VALS14, &[])?;
     Ok(())
 }
 
@@ -239,9 +201,8 @@ impl Validation {
         write_data_validations(
             &mut writer,
             std::slice::from_ref(self),
+            self.record_kind,
             Settings::default(),
-            Settings::default(),
-            limits,
         )
     }
 }
@@ -786,9 +747,8 @@ mod tests {
         let result = write_data_validations(
             &mut writer,
             &validations,
+            RecordKind::Classic,
             Settings::default(),
-            Settings::default(),
-            crate::raw::Limits::DEFAULT,
         );
         assert!(result.is_ok());
         assert!(buffer.is_empty()); // No records written for empty list
@@ -824,9 +784,8 @@ mod tests {
         let result = write_data_validations(
             &mut writer,
             &validations,
+            RecordKind::Classic,
             Settings::default(),
-            Settings::default(),
-            crate::raw::Limits::DEFAULT,
         );
         assert!(result.is_ok());
         assert!(!buffer.is_empty());

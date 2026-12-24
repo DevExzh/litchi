@@ -344,6 +344,41 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "printTitleRows": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "printTitleCols": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "rowGroups": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "colGroups": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "autoFilter": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -1263,6 +1298,35 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "outlineLevel": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 7
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "collapsed": {
+          "type": "bool",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "outline": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 7
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -1329,6 +1393,35 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "outlineLevel": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 7
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "collapsed": {
+          "type": "bool",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "outline": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 7
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {

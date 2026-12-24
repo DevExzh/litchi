@@ -95,6 +95,18 @@ These versions support read-only navigation.
 
 LibreOffice Impress does not display ODP cell diagonals (`border.tl2br` and `border.tr2bl`) and removes them when saving.
 
+## Pictures in ODP and FODP
+
+Add a `picture` to a slide with `src` set to a PNG, JPEG or GIF file path or
+base64 data URI. Without a size, the picture uses its pixel dimensions and
+resolution (96 dpi if unspecified). Supplying only `width` or `height` keeps
+its aspect ratio.
+
+Use source-image lengths for `crop`, for example `1cm,2mm,0cm,2mm` for the
+left, top, right and bottom edges. A single length applies to every edge.
+Two lengths specify vertical and horizontal cropping. You can also set
+`cropLeft`, `cropTop`, `cropRight` and `cropBottom` separately.
+
 ## PPTX shape fills and effects
 
 Use these properties when adding a shape or editing one at a path such as
