@@ -391,9 +391,9 @@ inherit again. Reads report the local paint. An explicit empty fill reads
 as `noFill`, and an embedded picture reads as `image`. A slide dump skips
 either with a warning.
 
-Solid backgrounds use `RRGGBBAA` for eight-digit values. Gradient stops and
-pattern colors are opaque: use six hex digits or a theme color, and set the
-opacity of a shape's whole gradient or pattern with `opacity`.
+Solid backgrounds use `RRGGBBAA` for eight-digit values. Use six hex
+digits or a theme color for background gradient stops. Shape gradients
+also accept opaque `AARRGGBB` stops such as `FFFF0000` for red.
 For linear backgrounds, the suffix `;scaled=0` keeps the angle independent
 of the slide's aspect ratio. The placeholder color `phClr` cannot supply a
 slide background.

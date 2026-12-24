@@ -1,6 +1,6 @@
 //! Shape fill and effect values in the PowerPoint property vocabulary.
 use super::spec::ShapeKey as Key;
-use crate::format::chart::formatting::color_name;
+use crate::format::chart::formatting::{color, color_name};
 pub(super) use crate::format::paint::alpha_stop;
 pub(super) use crate::format::paint::gradient;
 use crate::format::paint::{self, points, shadow};
@@ -86,7 +86,7 @@ impl Assignments {
         match key {
             Key::Gradient | Key::LineGradient => {
                 let g = match text {
-                    Some(t) => Some(gradient(t, true)?),
+                    Some(t) => Some(gradient(t, false)?),
                     None => None,
                 };
                 self.bytes += text.map_or(0, str::len);
@@ -100,8 +100,8 @@ impl Assignments {
                 style.pattern = Some(if let Some(s) = text {
                     let mut p = s.split(':');
                     let kind = PatternType::from_token(p.next()?)?;
-                    let fg = paint::opaque(p.next().unwrap_or("000000"))?;
-                    let bg = paint::opaque(p.next().unwrap_or("FFFFFF"))?;
+                    let fg = color(p.next().unwrap_or("000000"))?;
+                    let bg = color(p.next().unwrap_or("FFFFFF"))?;
                     if p.next().is_some() {
                         return None;
                     }

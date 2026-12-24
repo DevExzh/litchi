@@ -39,7 +39,7 @@ pub(super) fn alpha_stop(text: &str) -> bool {
         .any(|part| rgba(part).is_some_and(|(_, alpha)| alpha != 100_000))
 }
 
-/// An opaque color of a presentation, where eight digits are `RRGGBBAA`.
+/// An opaque color where eight digits are `RRGGBBAA`.
 pub(super) fn opaque(text: &str) -> Option<Color> {
     match rgba(text) {
         Some((rgb, 100_000)) => color(rgb),
@@ -48,7 +48,7 @@ pub(super) fn opaque(text: &str) -> Option<Color> {
     }
 }
 
-pub(super) fn gradient(text: &str, presentation: bool) -> Option<LinearGradient> {
+pub(super) fn gradient(text: &str, trailing_alpha: bool) -> Option<LinearGradient> {
     let mut parts = text
         .split([';', ',', '-'])
         .map(str::trim)
@@ -85,9 +85,9 @@ pub(super) fn gradient(text: &str, presentation: bool) -> Option<LinearGradient>
         } else {
             stop
         };
-        // Presentations use trailing alpha, which a bare DrawingML ARGB
-        // stop could silently reinterpret. Sheets accept opaque ARGB.
-        colors.push(if presentation {
+        // Backgrounds and cells use trailing alpha, which a bare DrawingML
+        // ARGB stop could silently reinterpret. Shapes accept opaque ARGB.
+        colors.push(if trailing_alpha {
             opaque(name)?
         } else {
             color(name)?

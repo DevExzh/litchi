@@ -123,9 +123,9 @@ fn gradients_and_patterns_name_the_key_with_a_translucent_color() {
     let file = open(fixture(), SourceMode::Auto);
     let before = file.to_bytes().unwrap();
     for (path, key, value) in [
-        (SHAPE, "Gradient", "FF000080-0000FF-45"),
+        (SHAPE, "Gradient", "12345680-0000FF-45"),
         (SHAPE, "LineGradient", "#FF000080-#0000FF80"),
-        (SHAPE, "Pattern", "pct50:FF000080:FFFFFF"),
+        (SHAPE, "Pattern", "pct50:12345680:FFFFFF"),
         (CELL, "Fill", "FF000080-0000FF-90"),
         (CELL, "Fill", "radial:FF0000-0000FF"),
         (CELL, "Fill", "FF0000-00FF00-0000FF"),
