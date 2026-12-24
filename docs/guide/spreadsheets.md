@@ -115,6 +115,41 @@ to rename it. If you supply both, use the same name. Litchi checks formulas
 for both the old and new names. A matching sheet name or text inside a
 formula string can also prevent a rename.
 
+## Sorting XLSX rows
+
+Set `sort=B desc,C` on `/Sheet1/A1:D50` to order the rows by column B
+from highest to lowest, then by column C from lowest to highest. Add
+`sortHeader=true` to keep the first row in place. A sheet path uses the
+stored cells' extent and assumes a header when the sheet has an auto-filter.
+A range includes its first row by default. For a table, select its entire
+data range, excluding the header and totals.
+
+Hidden rows, including rows excluded by a filter, keep their positions.
+Visible rows with equal keys retain their original order. Numbers and dates
+sort together. Text comparisons ignore case and compare base letters before
+accents. Punctuation and locale-specific ordering can differ from Excel.
+Blanks come last in either direction. If a formula used as a key has no
+cached result, recalculate and save the workbook before sorting.
+
+Values, styles, cached results, notes, comment threads, hyperlinks and
+validation rules follow their cells. Relative references in moved formulas
+adjust to the new location. Row heights move only when the selection covers
+all stored cells in those rows. Cell-bound pictures, shapes and charts that
+fit in one row follow it. The command warns once if a drawing spans rows or
+its anchor cannot move safely.
+
+A sort is refused if it would tear apart a validation rule whose formula has
+relative references, because the cell that the formula counts from would
+no longer be certain. Merged cells and shared or array formulas in the
+selection are refused too.
+
+Formulas outside the selection, fixed-position drawings, conditional formats,
+sparklines, protected ranges, ignored errors and cell watches keep their
+addresses.
+The saved `sort` value reads back as `B:desc,C:asc`. Reapply it to sort
+again after editing the data. Set `sort=none` or pass an empty `sort`
+value to clear the saved setting without rearranging the rows.
+
 ## XLSX column widths
 
 Set `autofit=true` on a column such as `/Sheet1/col[B]` to estimate its width
