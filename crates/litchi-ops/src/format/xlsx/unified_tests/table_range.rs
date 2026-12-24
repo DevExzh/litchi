@@ -225,6 +225,7 @@ fn a_table_needs_a_data_row() {
                 props! {Key::wire("showHeader")=>true},
             ))
             .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
         assert_eq!(error.property_wire(), Some("showHeader"));
         let table = file
             .apply(add(props! {Key::wire("ref")=>"A1:C4"}))
@@ -233,9 +234,101 @@ fn a_table_needs_a_data_row() {
         let error = table
             .apply(set("/Data/table[1]", props! {Key::wire("Range")=>"A1:C1"}))
             .unwrap_err();
-        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(error.code(), Code::UnsupportedProperty);
         assert_eq!(error.property_wire(), Some("Range"));
     }
+}
+
+/// A state that a table cannot have skips its key; the other keys apply.
+#[test]
+fn a_refused_layout_applies_the_other_keys() {
+    let base = |below, range: &'static str, header: bool| {
+        crate::open_bytes(records(below))
+            .unwrap()
+            .apply(add(
+                props! {Key::wire("ref")=>range,Key::wire("headerRow")=>header},
+            ))
+            .unwrap()
+            .into_file()
+    };
+    let row = r#"<row r="5"><c r="B5"><v>9</v></c></row>"#;
+    let array = r#"<row r="5"><c r="B5"><f t="array" ref="B5:B6">ROW(B2:B3)</f><v>1</v></c></row>"#;
+    for (file, key, value) in [
+        (base("", "A1:C4", true), "raNge", "A1:C1"),
+        (base(array, "A1:C4", true), "raNge", "A1:C5"),
+        (base("", "A2:C2", false), "shOwHeader", "true"),
+        (base(row, "A1:C4", true), "shOwTotals", "true"),
+        (base(array, "A1:C4", true), "shOwTotals", "true"),
+        (base("", "A1048575:C1048576", true), "shOwTotals", "true"),
+    ] {
+        let item = set(
+            "/Data/table[1]",
+            Props::new()
+                .with(Key::wire(key), value)
+                .with(Key::wire("firstCol"), true),
+        );
+        let error = file.apply(&item).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty, "{key} {value}");
+        assert_eq!(error.property_wire(), Some(key));
+        let options = Options::new().unsupported(Unsupported::Warn);
+        let single = file.apply_with(&item, &options).unwrap();
+        assert_eq!(single.value().warnings.len(), 1);
+        assert_eq!(single.value().warnings[0].property_wire(), Some(key));
+        let mut files = vec![single.into_file()];
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let other = set("/Data/J1", props! {Key::wire("value")=>"x"});
+            let options = Options::new().unsupported(Unsupported::Warn).mode(mode);
+            let batch = file.batch_with(&[other, item.clone()], &options).unwrap();
+            let crate::ItemResult::Applied(result) = &batch.value()[1] else {
+                panic!("the table command failed")
+            };
+            assert_eq!(result.warnings.len(), 1);
+            assert_eq!(result.warnings[0].property_wire(), Some(key));
+            files.push(batch.into_file());
+        }
+        for changed in files {
+            assert_eq!(table(&changed), table(&file));
+            let node = changed.get("/Data/table[1]").unwrap();
+            let first = node
+                .view()
+                .format()
+                .unwrap()
+                .any(|p| p.key().eq_ignore_ascii_case("firstCol") && p.to_string() == "true");
+            assert!(first, "{key} {value}");
+        }
+    }
+}
+
+#[test]
+fn a_refused_range_does_not_cost_the_totals_row() {
+    let file = crate::open_bytes(records(""))
+        .unwrap()
+        .apply(add(props! {Key::wire("ref")=>"A1:C4"}))
+        .unwrap()
+        .into_file();
+    let item = set(
+        "/Data/table[1]",
+        props! {Key::wire("ref")=>"A1:C1",Key::wire("totalRow")=>true},
+    );
+    let options = Options::new().unsupported(Unsupported::Warn);
+    let commit = file.apply_with(&item, &options).unwrap();
+    assert_eq!(commit.value().warnings.len(), 1);
+    assert_eq!(commit.value().warnings[0].property_wire(), Some("ref"));
+    assert_eq!(table(commit.file()).0, "A1:C5");
+    // A range of another width and a long heading are wrong values.
+    let error = file
+        .apply(set("/Data/table[1]", props! {Key::wire("ref")=>"A1:B4"}))
+        .unwrap_err();
+    assert_eq!(error.code(), Code::InvalidValue);
+    assert_eq!(error.property_wire(), Some("ref"));
+    let long: &'static str = Box::leak("x".repeat(256).into_boxed_str());
+    let error = file
+        .apply(add(
+            props! {Key::wire("ref")=>"E1:F3",Key::wire("columns")=>long},
+        ))
+        .unwrap_err();
+    assert_eq!(error.code(), Code::InvalidValue);
+    assert_eq!(error.property_wire(), Some("columns"));
 }
 
 #[test]

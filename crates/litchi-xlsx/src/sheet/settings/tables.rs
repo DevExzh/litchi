@@ -191,7 +191,11 @@ fn complete_columns(columns: &mut [(String, Option<Function>)]) -> Result<()> {
             *name = text;
         }
         if name.encode_utf16().count() > 255 {
-            return Err(invalid("use table headings of at most 255 characters"));
+            return Err(Error::refused(
+                RefusalKind::InvalidValue,
+                "table_columns",
+                "use table headings of at most 255 characters",
+            ));
         }
     }
     Ok(())
@@ -286,23 +290,13 @@ impl Package {
         if table.columns.len() != data.columns() as usize {
             return Err(invalid("table width does not match its columns"));
         }
-        let (end, right) = data.end();
+        let end = data.end().0;
         let first = data.start().row().get();
         let left = data.start().column().get();
         let mut occupied = false;
         if table.total {
-            let row = Rect::at(end, left, end + 1, right)
-                .map_err(|_| total_refused("the table ends at the last worksheet row"))?;
-            table.range = Rect::new(data.start(), end + 1, right)?;
-            edit.check_table_area(sheet, &target, Some(data), table.range)
-                .map_err(|error| match error {
-                    Error::Unsupported { feature } => total_refused(feature),
-                    error => error,
-                })?;
-            occupied = crate::workbook::cell_search::occupied(edit.staged.blob(&uri)?, row)?;
-            if occupied && !table.reuse_total {
-                return Err(total_refused("the row below the table is occupied"));
-            }
+            (table.range, occupied) =
+                edit.add_total_row(sheet, &target, data, table.reuse_total)?;
         }
         if let Some(name) = &table.style.name {
             table.style.name = table_style(&edit, name)?;
@@ -398,6 +392,33 @@ impl Package {
 }
 
 impl Edit {
+    /// The range of a table with a totals row below its other rows, and
+    /// whether that row is occupied. `reuse` accepts an occupied row.
+    #[cold]
+    pub(super) fn add_total_row(
+        &self,
+        sheet: usize,
+        table: &litchi_opc::PackURI,
+        data: Rect,
+        reuse: bool,
+    ) -> Result<(Rect, bool)> {
+        let (end, right) = data.end();
+        let row = Rect::at(end, data.start().column().get(), end + 1, right)
+            .map_err(|_| total_refused("the table ends at the last worksheet row"))?;
+        let grown = Rect::new(data.start(), end + 1, right)?;
+        self.check_table_area(sheet, table, Some(data), grown)
+            .map_err(|error| match error {
+                Error::Unsupported { feature } => total_refused(feature),
+                error => error,
+            })?;
+        let xml = self.staged.blob(&self.staged.worksheet(sheet)?)?;
+        let occupied = crate::workbook::cell_search::occupied(xml, row)?;
+        if occupied && !reuse {
+            return Err(total_refused("the row below the table is occupied"));
+        }
+        Ok((grown, occupied))
+    }
+
     /// Remove one independently owned table, leaving the worksheet cells intact.
     ///
     /// # Errors

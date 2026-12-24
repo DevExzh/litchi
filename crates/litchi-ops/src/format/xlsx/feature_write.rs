@@ -461,9 +461,12 @@ impl Xlsx {
                 change.total,
             )
             .map_err(|err| {
-                let field = if change.reference.is_some() {
+                let total =
+                    matches!(&err, xlsx::Error::Refused(r) if r.operation() == "table_total_row");
+                let moved = |r| before.range().ok() != Some(r);
+                let field = if !total && change.reference.is_some_and(moved) {
                     "ref"
-                } else if change.total.is_some() {
+                } else if total || change.header.is_none() {
                     "totalRow"
                 } else {
                     "headerRow"
@@ -475,6 +478,7 @@ impl Xlsx {
                     xlsx::Error::Unsupported { .. } => {
                         error(Code::UnsupportedProperty, err.to_string())
                     },
+                    xlsx::Error::Refused(r) => error(Code::UnsupportedProperty, r.reason()),
                     err => authored(err),
                 }
                 .with_property_wire(key.map_or(field, |(k, _)| k.as_str()))

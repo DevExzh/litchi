@@ -258,6 +258,7 @@ impl Xlsx {
                             "table_total" => func_key,
                             "table_total_row" => key(9),
                             "table_style" => key(3),
+                            "table_columns" => keys[10].unwrap_or(range_key),
                             "table_name" => name_key,
                             _ => range_key,
                         },

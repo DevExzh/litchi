@@ -232,15 +232,8 @@ impl Edit {
             .map(u32::from)
             .unwrap_or(before.totals_row_count.unwrap_or(0));
         let old_totals = before.totals_row_count.unwrap_or(0);
-        if old_totals == 0 && totals > 0 {
-            let (end_row, end_col) = range.end();
-            let extra = Rect::at(end_row, range.start().column().get(), end_row + 1, end_col)?;
-            let worksheet = self.staged.worksheet(sheet)?;
-            if crate::workbook::cell_search::occupied(self.staged.blob(&worksheet)?, extra)? {
-                return Err(invalid("the row below the table is occupied"));
-            }
-            range = Rect::new(range.start(), end_row + 1, end_col)?;
-        } else if reference.is_none() && old_totals > 0 && totals == 0 {
+        let grows = old_totals == 0 && totals > 0;
+        if reference.is_none() && old_totals > 0 && totals == 0 {
             let (end_row, end_col) = range.end();
             range = Rect::new(
                 range.start(),
@@ -250,20 +243,26 @@ impl Edit {
                 end_col,
             )?;
         }
+        if range.columns() as usize != before.columns.len() {
+            return Err(invalid("the table range must keep its columns"));
+        }
         // A table that a file stores without data rows can still be changed.
         let empty = before_range.rows() <= before.header_row_count.unwrap_or(1) + old_totals;
-        if range.columns() as usize != before.columns.len()
-            || range.rows() < headers + totals + u32::from(!empty)
-            || range.rows() <= totals
-        {
-            return Err(invalid(
-                "the table range must keep its columns and hold a data row besides the header and totals",
-            ));
+        let inside = if grows { 0 } else { totals };
+        if range.rows() < headers + inside + u32::from(!empty) || range.rows() <= inside {
+            return Err(Error::Unsupported {
+                feature: "a table without a data row besides its header and totals",
+            });
+        }
+        if range != before_range {
+            self.check_table_area(sheet, &uri, Some(before_range), range)?;
+        }
+        if grows {
+            range = self.add_total_row(sheet, &uri, range, false)?.0;
         }
         let start = table_root(xml)?.0;
         let mut changes = Vec::new();
         if range != before_range {
-            self.check_table_area(sheet, &uri, Some(before_range), range)?;
             changes.push(("ref", Some(range.a1())));
         }
         if let Some(header) = header {
