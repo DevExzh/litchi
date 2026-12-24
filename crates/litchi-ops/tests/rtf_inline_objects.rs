@@ -137,6 +137,12 @@ fn links_fields_and_bookmarks_have_independent_addresses() {
         .add(P, NewNode::wire("bookmark").prop(Key::wire("name"), "Here"))
         .unwrap();
     assert_eq!(property(&bookmark.file, "/bookmark[1]", "name"), "Here");
+    let dump = bookmark.file.dump().unwrap();
+    let replay = litchi_ops::create(FileFormat::Rtf)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(property(replay.file(), "/bookmark[1]", "name"), "Here");
     assert_eq!(
         bookmark
             .file

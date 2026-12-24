@@ -6,10 +6,11 @@ use crate::{Key, transaction::SemanticLimits};
 use litchi_rtf::{BodyStoryEvent as Event, ImageType, Package, Picture};
 
 pub(super) fn append(out: &mut Out, package: &Package) {
-    if package.fields().is_empty() && package.pictures().is_empty() {
+    let raw = package.raw();
+    let bookmarks = raw.bookmarks().bookmarks();
+    if package.fields().is_empty() && package.pictures().is_empty() && bookmarks.is_empty() {
         return;
     }
-    let raw = package.raw();
     // A wrapper is a body event. Direct picture order is the number
     // of preceding events. Neither axis needs a second scan per object.
     let mut wrappers = raw
@@ -52,8 +53,9 @@ pub(super) fn append(out: &mut Out, package: &Package) {
         })
         .peekable();
     let mut seen = std::collections::HashSet::new();
-    let mut budget = 2 * 1024 * 1024usize;
-    let mut skipped = !raw.bookmarks().bookmarks().is_empty();
+    const INLINE_BUDGET: usize = 2 * 1024 * 1024;
+    let mut budget = INLINE_BUDGET;
+    let mut skipped = false;
     let max = SemanticLimits::default().max_operations();
     for (i, p) in package.body().paragraphs().enumerate() {
         let end = p.text_range().end;
@@ -111,8 +113,49 @@ pub(super) fn append(out: &mut Out, package: &Package) {
             }
         }
     }
+    if !bookmarks.is_empty() {
+        // A point bookmark publishes one snapshot of the entire rebuilt body.
+        // Bound the cumulative work, including formatting emitted on replay.
+        let mut points = bookmarks.iter().peekable();
+        let mut history = SemanticLimits::default().max_snapshot_bytes() / 4;
+        let charge = package
+            .body()
+            .len()
+            .saturating_mul(8)
+            .saturating_add(INLINE_BUDGET - budget)
+            .saturating_add(out.items.len().saturating_mul(1024))
+            .saturating_mul(4);
+        for (i, p) in package.body().paragraphs().enumerate() {
+            let start = p.text_range().start;
+            while let Some(mark) = points.next_if(|m| m.position <= start) {
+                if mark.position != start
+                    || !mark.content.is_empty()
+                    || mark.name.is_empty()
+                    || mark.name.len() > 255
+                    || !mark
+                        .name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    || !package.tables().is_empty()
+                    || out.items.len() >= max
+                    || charge > history
+                {
+                    skipped = true;
+                    continue;
+                }
+                let mut props = Props::new();
+                props.push(Key::wire("name"), mark.name.to_string());
+                out.add(&format!("/body/p[{}]", i + 1), ElementKind::Bookmark, props);
+                history -= charge;
+            }
+        }
+        skipped |= points.peek().is_some();
+    }
     if skipped || fields.peek().is_some() || pictures.peek().is_some() {
-        out.warnings.push(Error::new(Code::UnsupportedElement,"dump skipped RTF bookmarks, fields or pictures outside replayable positions, formats or limits"));
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            "dump skipped RTF bookmarks, fields or pictures outside replayable positions, formats or limits",
+        ));
     }
 }
 
@@ -123,7 +166,8 @@ fn picture(pic: &Picture<'_>) -> Option<Props<'static>> {
         ImageType::Jpeg => "jpeg",
         _ => return None,
     };
-    if !litchi_imgconv::frame::complete(pic.data())
+    if pic.image_type == ImageType::Jpeg && !pic.data().ends_with(&[0xff, 0xd9])
+        || !litchi_imgconv::frame::complete(pic.data())
         || litchi_imgconv::frame::dimensions(pic.data()).is_none()
     {
         return None;
