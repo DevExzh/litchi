@@ -335,6 +335,8 @@ pub(in crate::format::pptx) fn spelled(props: &Props<'_>, err: crate::Error) -> 
                 || (key == "zorder" && super::super::stacking::key(k.as_str()))
         })
         && key != name.as_str()
+        // A repeated chart key already names the later assignment exactly.
+        && !props.iter().any(|(k, _)| k.as_str() == key)
     {
         return err.with_property_wire(name.as_str());
     }
@@ -479,6 +481,12 @@ impl Request {
                 .iter()
                 .any(|field: &Field<'_>| field.key.eq_ignore_ascii_case(key))
             {
+                if kind == Kind::Chart {
+                    return Err(crate::format::chart::Assigned::duplicate(
+                        key,
+                        name.as_str(),
+                    ));
+                }
                 return Err(error(
                     Code::InvalidArgument,
                     "a property was assigned more than once",
