@@ -16,7 +16,7 @@ use add_shape::add_shape;
 use presentation::{dimension_plan, master_id};
 use ruler::ruler_plans;
 pub(crate) mod coalesce;
-mod elements;
+pub(crate) mod elements;
 mod equations;
 pub(crate) mod find;
 pub(super) mod picture;

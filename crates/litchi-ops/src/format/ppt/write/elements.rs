@@ -446,6 +446,18 @@ const NAMED_JUMPS: [(&str, litchi_ppt::hyperlink::InteractionJump); 5] = [
     ("endshow", litchi_ppt::hyperlink::InteractionJump::EndShow),
 ];
 
+/// The `link` text that sets this target in a deck with `slides` slides.
+pub(crate) fn replayed_link(
+    target: &litchi_ppt::hyperlink::Target,
+    slides: usize,
+) -> Option<String> {
+    let text = crate::format::ppt::elements::link_text(target);
+    match parse_link(&text, slides) {
+        Ok(Some(parsed)) if parsed == *target => Some(text.into_owned()),
+        _ => None,
+    }
+}
+
 /// Parse the PPTX `link` vocabulary; `None` removes.
 fn parse_link(value: &str, slides: usize) -> Result<Option<litchi_ppt::hyperlink::Target>> {
     use litchi_ppt::hyperlink::Target;

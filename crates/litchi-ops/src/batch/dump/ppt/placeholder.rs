@@ -1,5 +1,6 @@
 //! Compare the placeholders of a deck with those that a replay adds.
-use super::{ElementKind, File, FileFormat, Kind, Layout, Loss, Out, Props, Result, ShapeEnum};
+use super::losses::{Kept, Loss, Losses};
+use super::{ElementKind, File, FileFormat, Kind, Layout, Out, Props, Result, ShapeEnum};
 use crate::batch::{BatchItem, BatchMode};
 use crate::format::ppt::{layout::names, node::length};
 use crate::{Key, value::Color};
@@ -7,8 +8,8 @@ use litchi_ppt::odraw::{self, prop::Id};
 use litchi_ppt::shapes::shape::Shape as _;
 use litchi_ppt::{Presentation, Slide, text_edit::TextRuns};
 
-/// A `set` of these properties at a path, and what is lost without it.
-pub(super) type Command = (String, Props<'static>, Loss);
+/// A `set` of these properties at a path on the slide of this number.
+pub(super) type Command = (usize, String, Props<'static>, Kept);
 
 /// One shared copy of the conversion to a property value.
 #[inline(never)]
@@ -26,11 +27,19 @@ pub(super) struct Placed {
     pub(super) layout: Layout,
     pub(super) bounds: Bounds,
     pub(super) format: Option<Format>,
+    /// The item that adds the slide.
+    pub(super) item: usize,
+    pub(super) look: Props<'static>,
+    pub(super) link: Option<Props<'static>>,
 }
 
 impl Placed {
     /// The path in the replayed deck, which adds the title first.
-    fn path(&self) -> String {
+    pub(super) fn hidden(&self) -> bool {
+        self.look.iter().any(|(key, _)| *key == "hidden")
+    }
+
+    pub(super) fn path(&self) -> String {
         format!("/slide[{}]/shape[{}]", self.slide, self.slot + 1)
     }
 }
@@ -132,7 +141,7 @@ impl Probe {
             for (key, value) in [("x", x), ("y", y), ("width", width), ("height", height)] {
                 push(&mut props, key, length(value).to_string());
             }
-            commands.push((place.path(), props, Loss::Placement));
+            commands.push((place.slide, place.path(), props, Kept::Position));
         }
         commands
     }
@@ -174,7 +183,7 @@ impl Probe {
                 }
             }
             if !props.is_empty() {
-                commands.push((place.path(), props, Loss::Formatting));
+                commands.push((place.slide, place.path(), props, Kept::Format));
             }
         }
         Ok(complete)
@@ -198,22 +207,67 @@ impl Probe {
     }
 }
 
-/// Whether the shape has a look of its own that no command restores.
-pub(super) fn decorated(shape: &odraw::Shape<'_>) -> bool {
+/// The properties of a shape that one `set` writes in one revision.
+pub(super) fn look(
+    shape: &ShapeEnum<'static>,
+    native: &odraw::Shape<'_>,
+    losses: &mut Losses,
+) -> Props<'static> {
+    let mut props = Props::new();
+    // fHidden and its use bit in the group shape properties, [MS-ODRAW] 2.3.4.44.
+    const HIDDEN: i32 = 0x0002_0002;
+    let flags = native.props().get_int(Id::from(0x03bf)).unwrap_or(0);
+    if flags & HIDDEN == HIDDEN {
+        push(&mut props, "hidden", "true".into());
+    }
+    for (key, label) in [("name", shape.name()), ("alt", shape.description())] {
+        if let Some(label) = label.filter(|label| !label.is_empty()) {
+            if label.chars().any(char::is_control) || label.len() > 4096 {
+                losses.add(Loss::Name);
+            } else {
+                push(&mut props, key, label.into());
+            }
+        }
+    }
+    if native.props().get_int(Id::WrapText) == Some(2) {
+        push(&mut props, "wrap", "false".into());
+    }
+    props
+}
+
+/// Whether a placeholder has a look that no command here restores. A
+/// property that is not known to be harmless counts.
+pub(super) fn altered(shape: &odraw::Shape<'_>, vertical: bool) -> bool {
     let props = shape.props();
-    props.get_bool(Id::Filled) == Some(true)
-        || props.get_bool(Id::AnyLine) == Some(true)
-        || props.get_bool(Id::Shadow) == Some(true)
-        || props.get_int(Id::Rotation).unwrap_or(0) != 0
-        || [
-            Id::TextLeft,
-            Id::TextTop,
-            Id::TextRight,
-            Id::TextBottom,
-            Id::AnchorText,
-        ]
-        .into_iter()
-        .any(|id| props.get_int(id).is_some())
+    // Fits the shape to its text.
+    const FIT: u16 = 0x00be;
+    shape
+        .flags()
+        .intersects(odraw::Flags::FLIP_H | odraw::Flags::FLIP_V)
+        || [Id::Filled, Id::AnyLine, Id::Shadow, Id::from(FIT)]
+            .into_iter()
+            .any(|id| props.get_bool(id) == Some(true))
+        || props.iter().any(|prop| {
+            let id = prop.id();
+            let value = props.get_int(id);
+            match id.raw() {
+                // The rotation, and the default margins in EMU.
+                0x0004 => value != Some(0),
+                0x0081 | 0x0083 => value != Some(91_440),
+                0x0082 | 0x0084 => value != Some(45_720),
+                // `look` restores the wrapping.
+                0x0085 => !matches!(value, Some(0 | 2)),
+                // The text flow.
+                0x0088 => value != Some(i32::from(vertical)),
+                // Locks, the text ID, the master shape, the name, the
+                // description, the PowerPoint 2007 copy, the flags tested
+                // above, and colors that only a fill, line or shadow uses.
+                0x007f | 0x0080 | 0x00bf | 0x0181 | 0x0183 | 0x01bf | 0x01c0 | 0x01c2 | 0x01d6
+                | 0x01ff | 0x0201 | 0x023f | 0x0301 | 0x033f | 0x0380 | 0x0381 | 0x0388
+                | 0x03a9 | 0x03bf => false,
+                _ => true,
+            }
+        })
 }
 
 /// The keys of a character format with their [MS-PPT] CFMasks bits.
@@ -274,7 +328,7 @@ pub(super) fn format(
         own |= run.format.masks();
     }
     let known = KEYS.iter().fold(0, |known, (_, mask)| known | mask);
-    let complete = !runs.has_paragraph_styles() && own & !known == 0;
+    let complete = !runs.has_paragraph_styles() && !runs.has_languages() && own & !known == 0;
     if own == 0 && complete {
         return Ok(None);
     }

@@ -284,6 +284,14 @@ impl TextRuns {
                 .any(|(_, level, format)| *level != 0 || format.masks() != 0)
     }
 
+    /// Whether part of the text states a proofing language.
+    #[must_use]
+    pub fn has_languages(&self) -> bool {
+        self.languages
+            .iter()
+            .any(|(_, language)| language.is_some())
+    }
+
     /// The text hyperlinks, in record order.
     #[must_use]
     pub fn links(&self) -> &[TextLink] {

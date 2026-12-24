@@ -3056,8 +3056,6 @@ impl Transaction {
         self.insert_payloads(position, vec![plan.payload.clone()])
     }
 
-    /// Allocates the persist and slide identifiers of an inserted slide and
-    /// stages its slide-list group and persisted record.
     /// Publishes the complete order atomically through an append-only PPT
     /// user edit and reopens the whole candidate before returning it.
     ///

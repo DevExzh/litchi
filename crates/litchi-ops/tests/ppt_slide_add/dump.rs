@@ -70,7 +70,12 @@ fn warnings(file: &File) -> Vec<String> {
     let dump = file.dump().expect("dump");
     dump.warnings()
         .iter()
-        .inspect(|warning| assert_eq!(warning.code(), Code::UnsupportedElement))
+        .inspect(|warning| {
+            assert!(matches!(
+                warning.code(),
+                Code::UnsupportedElement | Code::LimitExceeded
+            ));
+        })
         .map(|warning| warning.message().to_string())
         .collect()
 }
@@ -159,7 +164,9 @@ fn content_that_no_command_restores_warns_once_for_each_kind() {
     ]);
     assert_eq!(
         warnings(&filled),
-        ["PPT dump leaves out fills, lines, margins and rotations of placeholders"]
+        [
+            "PPT dump leaves out fills, lines, margins, rotations and the stacking order of placeholders"
+        ]
     );
     let partly = deck(vec![set(
         "/slide[1]/shape[2]/paragraph[1]/run[1]",
@@ -168,7 +175,7 @@ fn content_that_no_command_restores_warns_once_for_each_kind() {
     assert_eq!(
         warnings(&partly),
         [
-            "PPT dump leaves out paragraph formats and character formats that vary within a placeholder"
+            "PPT dump leaves out paragraph formats, text languages and character formats that vary within a placeholder"
         ]
     );
 }
@@ -258,10 +265,238 @@ fn later_formats_that_exceed_the_replay_history_warn_and_the_rest_replays() {
             .into_file();
     }
     let dump = file.dump().expect("dump");
-    assert_eq!(dump.warnings().len(), 1, "{:?}", dump.warnings());
+    let formats = dump.items().len() - 201;
+    assert!((80..125).contains(&formats), "{formats}");
+    let [warning] = dump.warnings() else {
+        panic!("{:?}", dump.warnings());
+    };
+    assert_eq!(warning.code(), Code::LimitExceeded);
+    let message = warning.message().to_string();
+    assert!(
+        message.contains(&format!("{} commands for the text formats", 125 - formats)),
+        "{message}"
+    );
     let copy = created()
         .batch(dump.items(), BatchMode::Atomic)
         .expect("replay")
         .into_file();
     assert_eq!(super::previews(&copy).len(), 200);
+}
+
+/// Every property that `get` reports for these elements either has a value
+/// here, which the dump must restore or name, or a reason to be absent. A
+/// new property without an entry fails.
+#[test]
+fn every_property_of_a_slide_and_a_placeholder_is_dumped_or_named() {
+    const DERIVED: &str = "";
+    let placeholder: &[(&str, &str)] = &[
+        ("name", "Foo"),
+        ("alt", "Hello"),
+        // It follows from the layout.
+        ("placeholderType", DERIVED),
+        ("x", "72pt"),
+        ("y", "72pt"),
+        ("width", "72pt"),
+        ("height", "72pt"),
+        ("rotation", "10"),
+        // Not writable on a placeholder.
+        ("flipH", DERIVED),
+        ("flipV", "true"),
+        ("hidden", "true"),
+        ("list", "none"),
+        ("font.latin", "Arial"),
+        ("size", "20"),
+        ("bold", "true"),
+        ("italic", "true"),
+        ("underline", "single"),
+        ("color", "FF0000"),
+        ("fill", "FF0000"),
+        ("line", "FF0000"),
+        ("lineWidth", "3pt"),
+        ("valign", "bottom"),
+        ("wrap", "false"),
+        ("textDirection", "vertical90"),
+        ("opacity", "50"),
+        ("margin", "5pt"),
+        ("align", "center"),
+        ("direction", "rtl"),
+        ("lineSpacing", "150%"),
+        ("spaceBefore", "50%"),
+        ("spaceAfter", "50%"),
+        ("indent", "1cm"),
+        ("marginLeft", "1cm"),
+        ("font", "Arial"),
+        ("font.ea", "Arial"),
+        ("lang", "ja-JP"),
+        ("link", "http://x.y/"),
+        // It needs a link: another test sets both.
+        ("tooltip", DERIVED),
+        ("zorder", "1"),
+    ];
+    let slide: &[(&str, &str)] = &[
+        ("name", "Foo"),
+        ("slideNumber", DERIVED),
+        ("hidden", "true"),
+        ("background", "FF0000"),
+        // They change a background that exists.
+        ("background.alpha", DERIVED),
+        ("background.mode", DERIVED),
+        ("transition", "fade"),
+        ("advanceTime", "2000"),
+        ("advanceClick", "false"),
+        // It changes a transition that exists.
+        ("transitionSpeed", DERIVED),
+        // `set` cannot create notes: a fixture shows their warning.
+        ("notes", DERIVED),
+        ("layout", "Two Content"),
+        ("layoutType", "twoColumns"),
+        // A new deck has one master.
+        ("masterId", DERIVED),
+        ("title", "Other"),
+    ];
+    let schema = litchi_ops::schema(FileFormat::Ppt);
+    for (element, path, values) in [
+        ("placeholder", "/slide[1]/shape[2]", placeholder),
+        ("slide", "/slide[1]", slide),
+    ] {
+        let mut listed: Vec<&str> = values.iter().map(|(key, _)| *key).collect();
+        let element = schema.element_named(element).expect("element");
+        let mut known: Vec<&str> = element
+            .properties()
+            .filter(|property| property.get())
+            .map(|property| property.name())
+            .collect();
+        listed.sort_unstable();
+        known.sort_unstable();
+        assert_eq!(known, listed, "{path}");
+        for &(key, wanted) in values.iter().filter(|(_, wanted)| *wanted != DERIVED) {
+            let file = deck(vec![set(path, Props::new().with(Key::wire(key), wanted))]);
+            let before = value(&deck(Vec::new()), path, key);
+            let after = value(&file, path, key);
+            let dump = file.dump().expect("dump");
+            if !dump.warnings().is_empty() {
+                continue;
+            }
+            let copy = created()
+                .batch(dump.items(), BatchMode::Atomic)
+                .expect("replay")
+                .into_file();
+            assert_eq!(value(&copy, path, key), after, "{path} {key} is lost");
+            assert!(
+                before != after || matches!(key, "font" | "font.latin" | "text"),
+                "{path} {key}: the value changes nothing"
+            );
+        }
+    }
+}
+
+#[test]
+fn hidden_text_stays_hidden_and_links_keep_their_tips() {
+    let link = Props::new()
+        .with(Key::wire("link"), "https://example.invalid/a")
+        .with(Key::wire("tooltip"), "Tip");
+    let copy = replayed(&deck(vec![
+        set(
+            "/slide[1]/shape[2]",
+            Props::new().with(Key::wire("hidden"), "true"),
+        ),
+        set("/slide[1]/shape[1]", link),
+        set(
+            "/slide[2]/shape[1]",
+            Props::new().with(Key::wire("link"), "slide[1]"),
+        ),
+    ]));
+    for (path, key, expected) in [
+        ("/slide[1]/shape[2]", "hidden", "true"),
+        ("/slide[2]/shape[2]", "hidden", "false"),
+        ("/slide[1]/shape[1]", "link", "https://example.invalid/a"),
+        ("/slide[1]/shape[1]", "tooltip", "Tip"),
+        ("/slide[2]/shape[1]", "link", "slide[1]"),
+    ] {
+        assert_eq!(value(&copy, path, key).as_deref(), Some(expected), "{path}");
+    }
+}
+
+#[test]
+fn the_footer_of_a_presentation_warns() {
+    let shown = "poi/test-data/slideshow/bug58144-headers-footers-2003.ppt";
+    let found = warnings(&super::eager(&fixture(shown)));
+    assert!(
+        found
+            .iter()
+            .any(|text| text.contains("headers and footers")),
+        "{found:?}"
+    );
+    // This one holds a date format, but shows nothing.
+    let unshown = "poi/test-data/slideshow/WithComments.ppt";
+    let found = warnings(&super::eager(&fixture(unshown)));
+    assert!(
+        !found
+            .iter()
+            .any(|text| text.contains("headers and footers")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn text_that_cannot_be_hidden_again_is_left_out() {
+    // Long names make every revision large.
+    let name = "n".repeat(8000);
+    let slides: Vec<_> = (1..=100)
+        .map(|n| {
+            slide(
+                Props::new()
+                    .with(Key::wire("name"), name.clone())
+                    .with(Key::wire("title"), format!("Title {n}"))
+                    .with(Key::wire("text"), format!("Secret {n}")),
+            )
+        })
+        .collect();
+    let mut file = created()
+        .batch(&slides, BatchMode::Atomic)
+        .expect("slides")
+        .into_file();
+    let hide: Vec<_> = (1..=100)
+        .map(|n| {
+            set(
+                &format!("/slide[{n}]/shape[2]"),
+                Props::new().with(Key::wire("hidden"), "true"),
+            )
+        })
+        .collect();
+    for part in hide.chunks(25) {
+        file = file
+            .batch(part, BatchMode::Atomic)
+            .expect("hide")
+            .into_file();
+    }
+    let dump = file.dump().expect("dump");
+    let found = warnings(&file);
+    assert!(
+        found.iter().any(|text| text.contains("hidden text")),
+        "{found:?}"
+    );
+    let copy = created()
+        .batch(dump.items(), BatchMode::Atomic)
+        .expect("replay")
+        .into_file();
+    let all = format!("{}\n", copy.text().expect("text"));
+    assert!(
+        all.contains("Title 100\n") && all.contains("Secret 1\n"),
+        "{all}"
+    );
+    let (mut hidden, mut missing) = (0, 0);
+    for n in 1..=100 {
+        let path = format!("/slide[{n}]/shape[2]");
+        if value(&copy, &path, "hidden").as_deref() == Some("true") {
+            hidden += 1;
+        } else {
+            assert!(!all.contains(&format!("Secret {n}\n")), "{path} is visible");
+            missing += 1;
+        }
+    }
+    assert!(
+        hidden > 0 && missing > 0,
+        "{hidden} hidden, {missing} missing"
+    );
 }
