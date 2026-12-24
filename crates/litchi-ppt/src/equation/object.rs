@@ -287,6 +287,19 @@ pub(super) fn add_picture(document: &mut Node, pictures: &mut Vec<u8>, png: &[u8
     Ok(u32::from(count))
 }
 
+fn preview_length(pictures: &[u8], offset: usize) -> Option<usize> {
+    let mut at = 0;
+    while at <= offset {
+        let (record, len) = litchi_odraw::Record::parse(pictures, at, Default::default()).ok()?;
+        if at == offset {
+            litchi_odraw::image::Blip::from_record(record, Default::default()).ok()?;
+            return Some(len);
+        }
+        at += len;
+    }
+    None
+}
+
 /// Drop one reference to picture-store entry `index` (one-based). The last
 /// reference frees the entry as PowerPoint does (an empty entry keeps the
 /// other entries' indexes) and removes its BLIP from the `Pictures`
@@ -295,6 +308,7 @@ pub(super) fn release_picture(
     document: &mut Node,
     pictures: &mut Vec<u8>,
     index: u32,
+    uses: &mut [u32],
 ) -> Result<()> {
     // A frame whose `pib` names no picture-store entry has nothing to
     // release.
@@ -317,23 +331,38 @@ pub(super) fn release_picture(
     let Some(payload) = entry.payload_mut().filter(|payload| payload.len() >= 36) else {
         return Ok(());
     };
-    let refs = u32::from_le_bytes([payload[24], payload[25], payload[26], payload[27]]);
-    if refs > 1 {
-        payload[24..28].copy_from_slice(&(refs - 1).to_le_bytes());
-        return Ok(());
+    if let Some(remaining) = uses.get_mut(index as usize) {
+        if *remaining == 0 {
+            return Ok(());
+        }
+        *remaining -= 1;
+        if *remaining != 0 {
+            payload[24..28].copy_from_slice(&remaining.to_le_bytes());
+            return Ok(());
+        }
     }
-    let size = u32::from_le_bytes([payload[20], payload[21], payload[22], payload[23]]);
     let offset = u32::from_le_bytes([payload[28], payload[29], payload[30], payload[31]]);
-    let delayed = payload.len() == 36 && size > 0;
+    let delayed = payload.len() == 36 && payload[0] != 0;
     *entry = Node::atom(2, 0, FBSE, vec![0; 36]);
     if !delayed {
         return Ok(());
     }
+    // The FBSE size may omit the BLIP header or be stale. Only drain a
+    // whole record at a verified boundary, never another slot's bytes.
     let start = offset as usize;
-    let end = start.saturating_add(size as usize);
-    if end > pictures.len() {
-        // The BLIP is not where the entry says; leave the stream alone.
+    let Some(size) = preview_length(pictures, start) else {
         return Ok(());
+    };
+    let end = start + size;
+    for other in children.iter() {
+        if other.record_type() == FBSE
+            && let Some(data) = other.payload().filter(|p| p.len() >= 36 && p[0] != 0)
+        {
+            let at = u32::from_le_bytes([data[28], data[29], data[30], data[31]]) as usize;
+            if (start..end).contains(&at) {
+                return Ok(());
+            }
+        }
     }
     pictures.drain(start..end);
     for other in children.iter_mut() {
@@ -344,9 +373,8 @@ pub(super) fn release_picture(
             continue;
         };
         let at = u32::from_le_bytes([payload[28], payload[29], payload[30], payload[31]]);
-        let other_size = u32::from_le_bytes([payload[20], payload[21], payload[22], payload[23]]);
-        if other_size > 0 && at >= offset.saturating_add(size) {
-            payload[28..32].copy_from_slice(&(at - size).to_le_bytes());
+        if payload[0] != 0 && at != u32::MAX && at as usize >= end {
+            payload[28..32].copy_from_slice(&(at - size as u32).to_le_bytes());
         }
     }
     Ok(())

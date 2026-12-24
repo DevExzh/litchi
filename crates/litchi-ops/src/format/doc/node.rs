@@ -504,18 +504,26 @@ impl<'f> Node<'f> {
             Item::BodyParagraph { .. } | Item::Paragraph(_) | Item::CellParagraph(..) => {
                 return self.paragraph_format(None);
             },
-            Item::Run { run, .. } => (run_props(run), NodeProps::Run { run, doc }),
+            Item::Run { run, .. } => (
+                run_props(run),
+                NodeProps::Run {
+                    run,
+                    doc,
+                    replay: false,
+                },
+            ),
             Item::Table(table) => (spec::TABLE_PROPS, NodeProps::Table(table)),
             Item::Row(row) => (spec::ROW_PROPS, NodeProps::Row(row)),
-            Item::Cell(cell, width) => (spec::CELL_PROPS, NodeProps::Cell(cell, *width)),
+            Item::Cell(cell, width) => (spec::CELL_PROPS, NodeProps::Cell(cell, *width, doc)),
             Item::Story { story, number } => match story.as_ref() {
                 Story::HeaderFooter(story) => (spec::STORY_PROPS, NodeProps::HeaderFooter(story)),
-                Story::Note(_) => (spec::NOTE_PROPS, NodeProps::Note(*number)),
+                Story::Note(note) => (spec::NOTE_PROPS, NodeProps::Note(*number, note, doc)),
                 Story::Comment(comment) => {
                     (spec::COMMENT_PROPS, NodeProps::Comment { comment, doc })
                 },
             },
             Item::Bare => match self.kind {
+                Kind::Document => (spec::DOCUMENT_PROPS, NodeProps::Document(doc)),
                 Kind::Styles => (
                     spec::STYLES_PROPS,
                     NodeProps::Count(
@@ -590,7 +598,15 @@ impl<'f> Node<'f> {
             Item::Revision(rev) => (spec::REVISION_PROPS, NodeProps::Revision(rev)),
             Item::Field(field) => (spec::FIELD_PROPS, NodeProps::Field(field)),
             Item::Toc(field) => (spec::TOC_PROPS, NodeProps::Toc(field)),
-            Item::Section(section) => (spec::SECTION_PROPS, NodeProps::Section(section)),
+            Item::Section(section) => (
+                spec::SECTION_PROPS,
+                NodeProps::Section(
+                    section,
+                    doc,
+                    doc.parsed()
+                        .page_border_lines(self.own_position().map_or(0, Position::get)),
+                ),
+            ),
             Item::Tab(stop) => (spec::TAB_PROPS, NodeProps::Tab(stop)),
             Item::TextBox(text_box) => (spec::TEXT_BOX_PROPS, NodeProps::TextBox(text_box)),
             Item::Shape(anchor) => (spec::SHAPE_PROPS, NodeProps::Shape(anchor)),
@@ -643,6 +659,7 @@ const fn kind_step(kind: Kind) -> &'static str {
 /// order.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum NodeProps<'a> {
+    Document(&'a Doc),
     Picture(&'a super::objects::Picture),
     Revision(&'a litchi_doc::Revision),
     FormField(&'a litchi_doc::LegacyFormField),
@@ -655,12 +672,13 @@ pub(crate) enum NodeProps<'a> {
     Run {
         run: &'a litchi_doc::Run,
         doc: &'a Doc,
+        replay: bool,
     },
     Table(&'a litchi_doc::Table),
     Row(&'a litchi_doc::Row),
-    Cell(&'a litchi_doc::Cell, Option<i32>),
+    Cell(&'a litchi_doc::Cell, Option<i32>, &'a Doc),
     HeaderFooter(&'a litchi_doc::HeaderFooter),
-    Note(usize),
+    Note(usize, &'a litchi_doc::Footnote, &'a Doc),
     Comment {
         comment: &'a litchi_doc::Comment,
         doc: &'a Doc,
@@ -694,7 +712,11 @@ pub(crate) enum NodeProps<'a> {
     Bookmark(&'a litchi_doc::Bookmark),
     Field(&'a litchi_doc::FieldText),
     Toc(&'a litchi_doc::FieldText),
-    Section(&'a litchi_doc::section::Section),
+    Section(
+        &'a litchi_doc::section::Section,
+        &'a Doc,
+        Option<&'a [Option<litchi_doc::parts::pap::Border>; 4]>,
+    ),
     Tab(&'a litchi_doc::parts::pap::TabStop),
     TextBox(&'a super::marks::TextBox),
     Shape(&'a litchi_doc::parts::spa::ShapeAnchor),
@@ -709,6 +731,7 @@ impl<'a> NodeProps<'a> {
     /// it. Text entries are node members and are read through `text`.
     pub(crate) fn get(&mut self, index: usize) -> Option<Value<'a>> {
         match *self {
+            Self::Document(doc) => super::metadata::value(doc, index),
             Self::Paragraph {
                 paragraph,
                 doc,
@@ -767,15 +790,28 @@ impl<'a> NodeProps<'a> {
                     _ => None,
                 }
             },
-            Self::Run { run, doc } => run::value(run, doc, index),
+            Self::Run { run, doc, replay } => {
+                if replay && matches!(index, 15 | 30..=34 | 36 | 37 | 47..=49) {
+                    return None;
+                }
+                run::value(run, doc, index)
+            },
             Self::Table(table) => table::table_value(table, index),
             Self::Row(row) => table::row_value(row, index),
-            Self::Cell(cell, grid_width) => table::cell_value(cell, grid_width, index),
+            Self::Cell(cell, grid_width, doc) => match index {
+                spec::CELL_TEXT.. => run::uniform(
+                    cell.paragraphs_including_nested(),
+                    doc,
+                    index - spec::CELL_TEXT,
+                ),
+                _ => table::cell_value(cell, grid_width, index),
+            },
             Self::HeaderFooter(story) => match index {
                 1 => Some(Value::Token(story_type(story.header_footer_type))),
                 _ => None,
             },
-            Self::Note(number) => match index {
+            Self::Note(number, note, doc) => match index {
+                2..=6 => run::uniform(&note.paragraphs, doc, index - 2),
                 1 => i64::try_from(number).ok().map(Value::Int),
                 _ => None,
             },
@@ -813,7 +849,10 @@ impl<'a> NodeProps<'a> {
             Self::Bookmark(bookmark) => super::marks::bookmark_value(bookmark, index),
             Self::Field(field) => super::marks::field_value(field, index),
             Self::Toc(field) => super::marks::toc_value(field, index),
-            Self::Section(section) => super::marks::section_value(section, index),
+            Self::Section(section, doc, lines) if index >= 23 => {
+                super::marks_write::section::read(section, doc, lines, index)
+            },
+            Self::Section(section, ..) => super::marks::section_value(section, index),
             Self::Tab(stop) => super::marks::tab_value(stop, index),
             Self::TextBox(text_box) => super::marks::text_box_value(text_box, index),
             Self::Picture(pic) => super::objects::picture_value(pic, index),
