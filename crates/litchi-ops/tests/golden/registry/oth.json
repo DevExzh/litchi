@@ -729,6 +729,10 @@
             "superscript",
             "subscript"
           ],
+          "valueAliases": {
+            "sub": "subscript",
+            "super": "superscript"
+          },
           "add": true,
           "set": true,
           "get": true
@@ -1214,6 +1218,10 @@
             "superscript",
             "subscript"
           ],
+          "valueAliases": {
+            "sub": "subscript",
+            "super": "superscript"
+          },
           "add": true,
           "set": true,
           "get": true
@@ -1457,6 +1465,10 @@
             "superscript",
             "subscript"
           ],
+          "valueAliases": {
+            "sub": "subscript",
+            "super": "superscript"
+          },
           "add": true,
           "set": true,
           "get": true
