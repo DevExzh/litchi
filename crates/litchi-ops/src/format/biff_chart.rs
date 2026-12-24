@@ -19,6 +19,8 @@ pub(crate) enum ChartKey {
     GapWidth,
     Overlap,
     VaryColors,
+    #[cfg(feature = "xls")]
+    Plot(u8),
 }
 
 static ORDER: Tokens = Tokens::new(
