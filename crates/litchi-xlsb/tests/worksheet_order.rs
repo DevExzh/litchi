@@ -68,6 +68,19 @@ fn check_insert(first: Kind, last: Kind, edit: impl Fn(&Package) -> Package) {
 }
 
 #[test]
+fn watches_and_phonetic_defaults() {
+    use litchi_xlsb::cell_watches::{Alignment, Info, Type, Watch};
+
+    check_insert(kind::PHONETIC_INFO, kind::END_CELL_WATCHES, |source| {
+        let mut edit = source.edit_cell_watches().unwrap();
+        edit.add(0, Watch::new(2, 3).unwrap()).unwrap();
+        edit.set_phonetic(0, Info::new(0, Type::Hiragana, Alignment::Center))
+            .unwrap();
+        edit.commit().unwrap().into_package()
+    });
+}
+
+#[test]
 fn both_merge_writers() {
     let range = MergedCell::new(0, 1, 0, 1);
     check_insert(kind::BEGIN_MERGE_CELLS, kind::END_MERGE_CELLS, |source| {
@@ -171,6 +184,38 @@ fn slicers() {
 }
 
 #[test]
+fn removing_the_last_slicer_ignores_the_wrapper_version() {
+    let mut opc = Package::from_bytes(include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-pivot-controls.xlsb"
+    ))
+    .unwrap()
+    .into_opc();
+    let part = opc
+        .get_part_mut(&PackURI::new("/xl/worksheets/sheet1.bin").unwrap())
+        .unwrap();
+    let mut bytes = part.blob().to_vec();
+    let start = Records::new(&bytes, Limits::DEFAULT)
+        .map(Result::unwrap)
+        .find(|r| r.kind() == kind::BEGIN_SLICERS_EX)
+        .unwrap()
+        .offset();
+    bytes[start - 4..start].copy_from_slice(&[3, 15, 0, 0]);
+    part.set_blob(bytes.clone());
+    let before = Package::from_opc(opc).unwrap();
+    let mut edit = before.edit_slicers().unwrap();
+    edit.remove_views(1).unwrap();
+    let (after, patch) = edit.commit().unwrap().into_parts();
+    assert!(
+        !Records::new(sheet(&after), Limits::DEFAULT)
+            .any(|r| r.unwrap().kind() == kind::BEGIN_SLICERS_EX)
+    );
+    assert_eq!(
+        sheet(after.apply_slicers(&patch.inverse()).unwrap().package()),
+        bytes
+    );
+}
+
+#[test]
 fn timelines() {
     check_insert(kind::BEGIN_TIMELINES_EX, kind::END_TIMELINES_EX, |source| {
         let mut edit = source.edit_timelines().unwrap();
@@ -220,4 +265,74 @@ fn merges_follow_custom_views_and_precede_tables() {
         let undo = after.apply_merged_cells(&patch.inverse()).unwrap();
         assert_eq!(undo.package().to_bytes().unwrap(), input);
     }
+}
+
+#[test]
+fn editing_binary_columns_orders_unsorted_and_overlapping_spans() {
+    use litchi_xlsb::sheet::settings::Layout;
+    let source = Package::new().unwrap();
+    let data = sheet(&source);
+    let at = Records::new(data, Limits::DEFAULT)
+        .map(Result::unwrap)
+        .find(|record| record.kind() == kind::BEGIN_SHEET_DATA)
+        .unwrap()
+        .offset();
+    let mut bytes = data[..at].to_vec();
+    let mut writer = Encoder::new(&mut bytes, Limits::DEFAULT);
+    writer.write_record(kind::BEGIN_COL_INFOS, &[]).unwrap();
+    for (first, last, width) in [(7u32, 7u32, 2304u32), (3, 3, 2048), (1, 5, 3072)] {
+        let mut info = [0; 18];
+        info[..4].copy_from_slice(&first.to_le_bytes());
+        info[4..8].copy_from_slice(&last.to_le_bytes());
+        info[8..12].copy_from_slice(&width.to_le_bytes());
+        info[16] = 2;
+        writer.write_record(kind::COL_INFO, &info).unwrap();
+    }
+    writer.write_record(kind::END_COL_INFOS, &[]).unwrap();
+    bytes.extend_from_slice(&data[at..]);
+    let mut opc = source.into_opc();
+    opc.get_part_mut(&PackURI::new("/xl/worksheets/sheet1.bin").unwrap())
+        .unwrap()
+        .set_blob(bytes);
+    let book = Package::from_opc(opc).unwrap();
+    let mut edit = book
+        .edit_worksheet_settings_with_options(Default::default())
+        .unwrap();
+    let hide = Layout {
+        hidden: Some(true),
+        ..Default::default()
+    };
+    for index in [6, 2, 0] {
+        edit.set_column_layout(
+            0,
+            litchi_sheet::Column::new(index).unwrap(),
+            &hide,
+            None,
+            None,
+        )
+        .unwrap();
+    }
+    let updated = edit.commit().unwrap().into_package();
+    let columns: Vec<_> = Records::new(sheet(&updated), Limits::DEFAULT)
+        .map(Result::unwrap)
+        .filter(|r| r.kind() == kind::COL_INFO)
+        .map(|r| {
+            let info = r.payload();
+            let field = |i: usize| u32::from_le_bytes(info[i..i + 4].try_into().unwrap());
+            (field(0), field(4), field(8), info[16])
+        })
+        .collect();
+    assert_eq!(
+        columns.iter().map(|v| (v.0, v.1)).collect::<Vec<_>>(),
+        [(0, 0), (1, 1), (2, 2), (3, 3), (4, 5), (6, 6), (7, 7)]
+    );
+    assert_eq!(
+        columns[1..5],
+        [
+            (1, 1, 3072, 2),
+            (2, 2, 3072, 3),
+            (3, 3, 2048, 2),
+            (4, 5, 3072, 2)
+        ]
+    );
 }

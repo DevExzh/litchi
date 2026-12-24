@@ -139,9 +139,8 @@ fn test_write_data_validations_empty() {
     let result = write_data_validations(
         &mut writer,
         &validations,
+        RecordKind::Classic,
         Settings::default(),
-        Settings::default(),
-        crate::raw::Limits::DEFAULT,
     );
     assert!(result.is_ok());
     assert!(buffer.is_empty()); // No records written for empty list
@@ -177,9 +176,8 @@ fn test_write_data_validations_single() {
     let result = write_data_validations(
         &mut writer,
         &validations,
+        RecordKind::Classic,
         Settings::default(),
-        Settings::default(),
-        crate::raw::Limits::DEFAULT,
     );
     assert!(result.is_ok());
     assert!(!buffer.is_empty());

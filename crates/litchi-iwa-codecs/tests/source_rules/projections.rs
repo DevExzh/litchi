@@ -11,10 +11,11 @@ fn production(codec: &str) -> String {
         let mut fields = row.split_ascii_whitespace();
         let path = fields.next().unwrap();
         // Sibling codecs can share a leaf module with their own local types.
-        let shared = Path::new(&file)
-            .parent()
-            .and_then(|parent| Path::new(path).strip_prefix(parent).ok())
-            .is_some_and(|name| root.contains(&format!("#[path = \"{}\"]", name.display())));
+        let shared = (path == "src/input.rs" && root.contains("#[path = \"../input.rs\"]"))
+            || Path::new(&file)
+                .parent()
+                .and_then(|parent| Path::new(path).strip_prefix(parent).ok())
+                .is_some_and(|name| root.contains(&format!("#[path = \"{}\"]", name.display())));
         if (path == file || path.starts_with(&directory) || shared) && fields.next() != Some("test")
         {
             source.push_str(&production_codec_source(&fs::read_to_string(path).unwrap()));
