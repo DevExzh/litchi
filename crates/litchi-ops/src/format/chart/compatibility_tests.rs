@@ -219,31 +219,54 @@ fn setting_a_reported_series_fill_preserves_foreign_chart_content() {
 }
 
 #[test]
-fn warning_retry_keeps_the_first_spelling_of_a_repeated_chart_key() {
-    let file = crate::create(FileFormat::Xlsx)
-        .unwrap()
-        .add("/Sheet1", chart("column"))
-        .unwrap()
-        .file;
+fn repeated_chart_sets_use_only_the_last_value_before_checking_conflicts() {
+    let source = crate::create(FileFormat::Xlsx).unwrap();
+    let column = source.add("/Sheet1", chart("column")).unwrap().file;
+    let line = source.add("/Sheet1", chart("line")).unwrap().file;
     let warn = Options::new().unsupported(Unsupported::Warn);
-    for repeated in ["colors", "COLORS"] {
-        let item = set(Props::from_wire([
-            ("colors", "112233"),
-            (repeated, "334455"),
-            ("title", "Kept"),
-        ]));
-        let changed = file.apply_with(item, &warn).unwrap();
-        assert_eq!(changed.value().warnings.len(), 1);
-        assert_eq!(changed.value().warnings[0].property_wire(), Some(repeated));
-        let chart = changed.file().get(CHART).unwrap();
-        let mut props = chart.view().format().unwrap();
+    for (file, fields) in [
+        (
+            &column,
+            [
+                ("chartType", "pie"),
+                ("showMarkers", "false"),
+                ("TYPE", "line"),
+            ],
+        ),
+        (
+            &line,
+            [
+                ("Marker", "circle"),
+                ("showMarkers", "false"),
+                ("marker", "none"),
+            ],
+        ),
+        (
+            &line,
+            [
+                ("showMarkers", "false"),
+                ("marker", "circle"),
+                ("SHOWMARKERS", "true"),
+            ],
+        ),
+    ] {
+        let expected = file
+            .apply(set(Props::from_wire(fields[1..].iter().copied())))
+            .unwrap();
+        let edit = file
+            .apply_with(set(Props::from_wire(fields)), &warn)
+            .unwrap();
+        assert!(edit.value().warnings.is_empty());
         assert_eq!(
-            props
-                .find(|p| p.key() == "colors")
-                .unwrap()
-                .value()
-                .to_string(),
-            "112233"
+            edit.file().to_bytes().unwrap(),
+            expected.file().to_bytes().unwrap()
         );
     }
+    let repeated = set(Props::from_wire([
+        ("marker", "square"),
+        ("MARKER", "circle"),
+    ]));
+    let ignored = column.apply_with(repeated, &warn).unwrap();
+    assert_eq!(ignored.value().warnings.len(), 1);
+    assert_eq!(ignored.value().warnings[0].property_wire(), Some("MARKER"));
 }

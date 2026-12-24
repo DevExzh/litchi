@@ -67,14 +67,17 @@ impl Notices {
         index: usize,
         warnings: &mut Vec<crate::Error>,
     ) {
-        let Some(mask) = UNUSED.get().filter(|m| *m != 0) else {
+        let Some(mut mask) = UNUSED.get().filter(|m| *m != 0) else {
             return;
         };
         let Some(props) = props else { return };
-        for (key, _) in props {
+        // Report an ignored setting once, using its final spelling.
+        let start = warnings.len();
+        for (key, _) in props.as_slice().iter().rev() {
             if let Some(i) = super::format_index(key.as_str())
                 && mask & bit(super::FORMAT_PROPS[i].0) != 0
             {
+                mask &= !bit(super::FORMAT_PROPS[i].0);
                 warnings.push(
                     crate::Error::new(
                         crate::Code::UnsupportedProperty,
@@ -85,6 +88,7 @@ impl Notices {
                 );
             }
         }
+        warnings[start..].reverse();
     }
 }
 

@@ -700,12 +700,12 @@ impl Docx {
         };
         let mut edit = ChartEdit::default();
         let mut size = (None, None);
-        let mut assigned = shared::Assigned::default();
+        let last = CHART_WRITE_TABLE.last_values(props);
+        let props = last.as_ref().unwrap_or(props);
         for (key, value) in shared::defaults::type_first(props) {
-            let (index, entry) = CHART_WRITE_TABLE
+            let (_, entry) = CHART_WRITE_TABLE
                 .resolve(key.as_str())
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
-            assigned.assign(index, entry.spec.name, key.as_str())?;
             let name = entry.spec.name;
             let entry = shared::axis::input(&entry);
             let result = entry.prepare(Operation::Set, value, |setter, scalar| {

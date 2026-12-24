@@ -58,6 +58,36 @@ pub(crate) fn unsupported_categories() -> Error {
 }
 
 impl<S: Copy, const N: usize, const A: usize> ChartTable<S, N, A> {
+    /// XLSX and DOCX chart sets take the last assignment to each key.
+    /// Resolve repeats before checking chart types or marker conflicts.
+    #[cfg(any(feature = "docx", feature = "xlsx"))]
+    pub(crate) fn last_values<'p>(&self, props: &'p Props<'_>) -> Option<Props<'p>> {
+        if props.len() < 2 {
+            return None;
+        }
+        let mut seen = super::Assigned::default();
+        let mut skipped = Vec::new();
+        for (pos, (key, _)) in props.as_slice().iter().enumerate().rev() {
+            if let Some((index, _)) = self.lookup(key.as_str())
+                && !seen.insert(index)
+            {
+                skipped.push(pos);
+            }
+        }
+        if skipped.is_empty() {
+            return None;
+        }
+        let mut kept = Props::with_capacity(props.len() - skipped.len());
+        for (pos, (key, value)) in props.iter().enumerate() {
+            if skipped.last() == Some(&pos) {
+                skipped.pop();
+            } else {
+                kept.push(key.reborrow(), value.reborrow());
+            }
+        }
+        Some(kept)
+    }
+
     /// Delayed validation works with canonical names. Warning retries must see
     /// the original key, including aliases such as series.shadow.
     #[cold]
@@ -86,13 +116,14 @@ impl super::Assigned {
     }
 
     pub(crate) fn duplicate(name: &str, wire: &str) -> Error {
-        let code = if super::format_index(name).is_some() {
+        if super::format_index(name).is_some() {
             super::defaults::Notices::duplicate();
-            Code::UnsupportedProperty
-        } else {
-            Code::InvalidArgument
-        };
-        Error::new(code, "the chart property was assigned more than once").with_property_wire(wire)
+        }
+        Error::new(
+            Code::InvalidArgument,
+            "the chart property was assigned more than once",
+        )
+        .with_property_wire(wire)
     }
 }
 

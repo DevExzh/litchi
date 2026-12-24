@@ -155,6 +155,13 @@ fn apply_skipping(
             },
             _ => error,
         };
+        // A repeated chart format key can be skipped on add to keep the chart.
+        #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+        let error = if verb == Verb::Add && Notices::is_duplicate() {
+            error.caused_by_argument(Code::UnsupportedProperty)
+        } else {
+            error
+        };
         let Some(rest) = props.and_then(|props| without_refused(format, props, &error)) else {
             // The command failed for another reason after skipping: the
             // error is that of the reduced command, so it carries what was

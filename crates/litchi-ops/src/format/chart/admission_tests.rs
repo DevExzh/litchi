@@ -177,7 +177,7 @@ fn matrix(format: FileFormat, parent: &str, child: Option<(&str, &str)>) {
     ]));
     assert_eq!(
         source.apply(&duplicate).unwrap_err().code(),
-        Code::UnsupportedProperty
+        Code::InvalidArgument
     );
     let kept = source.apply_with(&duplicate, &options).unwrap();
     assert!(kept.value().changed);
@@ -188,12 +188,21 @@ fn matrix(format: FileFormat, parent: &str, child: Option<(&str, &str)>) {
         ("dataLabels", "true"),
         ("DaTaLabels", "false"),
     ]));
-    let edited = kept.file().apply_with(repeated, &options).unwrap();
-    assert!(edited.value().changed);
-    assert_eq!(
-        edited.value().warnings[0].property_wire(),
-        Some("DaTaLabels")
-    );
+    for policy in [&Options::new(), &options] {
+        let edited = kept.file().apply_with(&repeated, policy);
+        if format == FileFormat::Pptx {
+            let error = edited.unwrap_err();
+            assert_eq!(error.code(), Code::InvalidArgument);
+            assert_eq!(error.property_wire(), Some("DaTaLabels"));
+        } else {
+            let edited = edited.unwrap();
+            assert!(edited.value().warnings.is_empty());
+            assert_eq!(
+                edited.file().to_bytes().unwrap(),
+                kept.file().to_bytes().unwrap()
+            );
+        }
+    }
 
     for &family in FAMILIES {
         // Exercise every family on each host. The shared variant checks
