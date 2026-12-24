@@ -1661,10 +1661,12 @@ impl<'f> Node<'f> {
                 (
                     CELL_READ_PROPS,
                     PropKind::Cell(
-                        selected
-                            .map(|cell| cell.properties())
-                            .transpose()?
-                            .unwrap_or_default(),
+                        Box::new(
+                            selected
+                                .map(|cell| cell.properties())
+                                .transpose()?
+                                .unwrap_or_default(),
+                        ),
                         merge,
                         selected
                             .and_then(|cell| cell.display_text_body().ok().flatten())
@@ -1907,7 +1909,7 @@ enum PropKind<'a> {
     ),
     Notes(&'a str),
     Cell(
-        litchi_pptx::table::CellProperties,
+        Box<litchi_pptx::table::CellProperties>,
         [Option<i64>; 4],
         Option<Box<litchi_drawingml::text::body::reader::DisplayBody>>,
     ),

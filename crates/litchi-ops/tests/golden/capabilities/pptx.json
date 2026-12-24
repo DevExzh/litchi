@@ -707,7 +707,7 @@
         },
         "transition": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },

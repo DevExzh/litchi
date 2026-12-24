@@ -940,6 +940,25 @@ fn strict_scene(scene: Scene) -> Result<Scene> {
 }
 
 impl super::node::Node<'_> {
+    /// The value that restores a slide's transition, and whether it keeps
+    /// every detail. `None` means the slide has no visual effect.
+    pub(crate) fn replay_transition(&self) -> Result<Option<(Option<String>, bool)>> {
+        let super::node::Item::Slide(slide) = self.item() else {
+            return Ok(None);
+        };
+        let Some(transition) = slide.facts(self.file())?.transition.as_ref() else {
+            return Ok(None);
+        };
+        let Some(name) = transition_name(transition) else {
+            return Ok(None);
+        };
+        use super::write::transition;
+        Ok(Some(match transition::shorthand(transition) {
+            Some(text) => (Some(text), true),
+            None => (transition::parse(&name).is_ok().then_some(name), false),
+        }))
+    }
+
     pub(crate) fn has_notes_page(&self) -> bool {
         use litchi_opc::constants::relationship_type::{NOTES_SLIDE, STRICT_NOTES_SLIDE};
         self.slide()
