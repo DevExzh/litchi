@@ -184,3 +184,20 @@ fn replacing_bitmap_or_shade_discards_only_the_outgoing_fill_metadata() {
     assert!(fields.0.range(0x18d..=0x194).next().is_none());
     assert_eq!(fields.get(Id::LineColor).unwrap(), Some(0x123456));
 }
+
+#[test]
+fn copied_placement_replaces_every_size_and_origin() {
+    let mut fields = Fields::default();
+    for id in [0x189, 0x18a, 0x195, 0x198, 0x199, 0x19a, 0x19b] {
+        fields.set(Id::from(id), 42).unwrap();
+    }
+    fields.set(Id::FillRectTop, 456).unwrap();
+    let source = [Some(7), None, None, Some(-1), None, None, Some(9)];
+    fields.place(source).unwrap();
+    let kept: Vec<_> = fields.0.iter().map(|(id, f)| (*id, f.value)).collect();
+    let expected = [(0x189, 7), (0x192, 456), (0x198, -1), (0x19b, 9)];
+    assert_eq!(kept, expected);
+    // A source without placement uses the defaults for all of them.
+    fields.place([None; 7]).unwrap();
+    assert_eq!(fields.0.len(), 1);
+}
