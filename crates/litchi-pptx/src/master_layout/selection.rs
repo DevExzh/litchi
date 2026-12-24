@@ -38,6 +38,7 @@ enum Rank {
 pub(crate) struct Search<'a> {
     selector: Selector<'a>,
     index: Option<usize>,
+    kind: Option<&'static str>,
     ordinal: usize,
     rank: Rank,
     target: Option<PackURI>,
@@ -51,8 +52,13 @@ impl<'a> Search<'a> {
             Selector::Hint(name) => name.parse().ok(),
             Selector::Exact(_) => None,
         };
+        let kind = match selector {
+            Selector::Exact(_) | Selector::Hint("") => None,
+            Selector::Hint(hint) => type_word(hint),
+        };
         Self {
             selector,
+            kind,
             index,
             ordinal: 0,
             rank: Rank::Missing,
@@ -70,10 +76,17 @@ impl<'a> Search<'a> {
             return Ok(());
         } else if !hint.is_empty()
             && (name.eq_ignore_ascii_case(hint)
-                || !name.is_ascii() && name.to_lowercase() == hint.to_lowercase())
+                || !name.is_ascii()
+                    && name
+                        .chars()
+                        .flat_map(char::to_lowercase)
+                        .eq(hint.chars().flat_map(char::to_lowercase)))
         {
             Rank::Folded
-        } else if !hint.is_empty() && self.rank < Rank::Type && matches_type(xml, hint)? {
+        } else if self.rank < Rank::Type
+            && let Some(kind) = self.kind
+            && matches_type(xml, kind)?
+        {
             Rank::Type
         } else if Some(self.ordinal) == self.index {
             Rank::Index
@@ -101,6 +114,35 @@ impl<'a> Search<'a> {
         self.target
             .ok_or_else(|| Error::SlideLayoutNameNotFound(name.to_owned()))
     }
+}
+
+fn type_word(hint: &str) -> Option<&'static str> {
+    static ALIASES: &[(&str, &str)] = &[
+        ("title_only", "titleOnly"),
+        ("twoContent", "twoObj"),
+        ("two_content", "twoObj"),
+        ("twoCol", "twoColTx"),
+        ("titleContent", "obj"),
+        ("title_content", "obj"),
+        ("section", "secHead"),
+        ("sectionHeader", "secHead"),
+        ("comparison", "twoTxTwoObj"),
+        ("contentWithCaption", "objTx"),
+        ("caption", "objTx"),
+        ("pictureWithCaption", "picTx"),
+        ("picTxt", "picTx"),
+        ("custom", "cust"),
+    ];
+    super::SlideLayoutKind::ALL
+        .iter()
+        .map(|kind| kind.as_str())
+        .find(|s| s.eq_ignore_ascii_case(hint))
+        .or_else(|| {
+            ALIASES
+                .iter()
+                .find(|(word, _)| word.eq_ignore_ascii_case(hint))
+                .map(|(_, token)| *token)
+        })
 }
 
 fn matches_type(xml: &[u8], hint: &str) -> Result<bool> {

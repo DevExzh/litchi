@@ -501,6 +501,8 @@ fn slide_layout_hints_follow_deck_order_and_staged_names() {
             ("blank", "Blank"),
             ("TiTle", "Title Slide"),
             ("tWOoBJ", "Two Content"),
+            ("title_only", "Title Only"),
+            ("twoContent", "Two Content"),
             ("3", "Section Header"),
         ] {
             let added = source.add("/", slide(hint)).unwrap().file;
