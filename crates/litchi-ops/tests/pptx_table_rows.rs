@@ -628,3 +628,32 @@ fn merged_dividers_follow_the_anchor_and_update_existing_copies() {
         );
     }
 }
+
+#[test]
+fn slide_cell_coordinates_expand_to_row_and_cell_steps() {
+    let path = "/slide[1]/table[1]/cell[1,2]";
+    let canonical = "/slide[1]/table[1]/tr[1]/tc[2]";
+    assert_eq!(
+        litchi_ops::path::Path::parse(path).unwrap().to_string(),
+        canonical
+    );
+    for invalid in [
+        "0,1",
+        "1,0",
+        "-1,2",
+        "1,2,3",
+        "1,",
+        "1,999999999999999999999",
+    ] {
+        assert!(litchi_ops::path::Path::parse(&format!("{TABLE}/cell[{invalid}]")).is_err());
+    }
+    for eager in [false, true] {
+        let file = open(&fixture(), eager);
+        assert_eq!(text(&file, path), "b1");
+        let edited = file
+            .set(path, props! {litchi_ops::Key::wire("text")=>"new"})
+            .unwrap();
+        assert_eq!(text(&reopen(&edited, eager), canonical), "new");
+        assert_eq!(text(&edited, "/slide[1]/table[1]/cell[2,1]"), "a2");
+    }
+}
