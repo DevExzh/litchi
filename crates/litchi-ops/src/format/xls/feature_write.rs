@@ -26,8 +26,8 @@ use sf::edit::{
 use std::mem::size_of;
 
 use super::features::{
-    self, AutofilterKey, BreakKey, CfKey, CommentKey, Data, EquationKey, Feature, HyperlinkKey,
-    PictureKey, ShapeKey, ValidationKey,
+    self, BreakKey, CfKey, CommentKey, Data, EquationKey, Feature, HyperlinkKey, PictureKey,
+    ShapeKey, ValidationKey,
 };
 use super::node::{Item, Node};
 use super::spec::Kind;
@@ -195,6 +195,7 @@ macro_rules! publish {
     }};
 }
 
+pub(super) mod filter;
 #[path = "name_write.rs"]
 mod name_write;
 pub(super) mod picture;
@@ -535,7 +536,7 @@ impl Xls {
             Kind::Picture | Kind::Shape => self.set_drawing(sheet, feature, props, limits)?,
             Kind::Cf => self.set_cf(sheet, feature, props, limits)?,
             Kind::DataValidation => self.set_validation(sheet, feature, props, limits)?,
-            Kind::Autofilter => self.set_autofilter(sheet, props, limits)?,
+            Kind::Autofilter => self.filter(sheet, Some(&feature.data), None, props, limits)?,
             Kind::Equation => self.set_equation(sheet, feature, props, limits)?,
             Kind::RowBreak | Kind::ColBreak => self.set_break(sheet, feature, props, limits)?,
             _ => {
@@ -599,7 +600,7 @@ impl Xls {
                     .remove_validation(sheet, index)
                     .map_err(native)?)
             },
-            Data::Autofilter(_) => {
+            Data::Autofilter(..) => {
                 publish!(self, limits, |edit| edit
                     .set_auto_filter(sheet, None)
                     .map_err(native)?)
@@ -2987,62 +2988,6 @@ impl Xls {
         let spec = state.leaf(Some((current, rule)))?;
         let (commit, ()) = publish!(self, limits, |edit| edit
             .set_validation(sheet, index, &spec)
-            .map_err(native)?);
-        Ok(commit)
-    }
-}
-
-// ---------------------------------------------------------------------------
-// The auto-filter
-
-fn filter_range(key: &'static str, value: &str) -> Result<sf::Area> {
-    parse_area(value).ok_or_else(|| invalid(key, "the range is not an A1 range"))
-}
-
-impl Xls {
-    fn add_autofilter(
-        &self,
-        parent: &Parent,
-        props: &Props<'_>,
-        limits: &SemanticLimits,
-    ) -> Result<(WriteCommit, Path<'static>)> {
-        let mut range = parent.reference.clone();
-        for (key, _, arg) in admit(&features::AUTOFILTER_TABLE, Operation::Add, props)? {
-            if key == AutofilterKey::Range {
-                range = arg.text();
-            }
-        }
-        let range = range.ok_or_else(|| missing("range", "an auto-filter needs a range"))?;
-        let area = filter_range("range", &range)?;
-        let (commit, ()) = publish!(self, limits, |edit| edit
-            .set_auto_filter(parent.sheet, Some(area))
-            .map_err(native)?);
-        Ok((commit, feature_path(parent.sheet, "autofilter", None)))
-    }
-
-    fn set_autofilter(
-        &self,
-        sheet: usize,
-        props: &Props<'_>,
-        limits: &SemanticLimits,
-    ) -> Result<WriteCommit> {
-        let current = self
-            .features_of(sheet, Kind::Autofilter)?
-            .into_iter()
-            .find_map(|feature| match feature.data {
-                Data::Autofilter(filter) => Some(filter),
-                _ => None,
-            })
-            .ok_or_else(|| error(Code::PathNotFound, "the worksheet has no auto-filter"))?;
-        let mut area = current.area;
-        for (key, name, arg) in admit(&features::AUTOFILTER_TABLE, Operation::Set, props)? {
-            if key == AutofilterKey::Range {
-                area = Some(filter_range(name, &arg.text().unwrap_or_default())?);
-            }
-        }
-        let area = area.ok_or_else(|| missing("range", "the auto-filter has no range to keep"))?;
-        let (commit, ()) = publish!(self, limits, |edit| edit
-            .set_auto_filter(sheet, Some(area))
             .map_err(native)?);
         Ok(commit)
     }

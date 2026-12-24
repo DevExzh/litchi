@@ -231,6 +231,44 @@ Choose either a fixed `width` or `autofit=true` in one edit.
 Set `numberformat` on a column to change its default Excel format code.
 Existing cells keep their individual formats.
 
+## XLS worksheet filters
+
+Set `autoFilter` on a worksheet to an A1 range such as `B2:D50`. Use
+`true` for the used range and `false` or `none` to remove the filter.
+The first row contains the headings. Resize a range with active criteria
+on its `autofilter` node to keep the conditions on their column offsets.
+
+To filter the data, add an `autofilter` with `range=B2:D50`, or set
+criteria on `/Sheet1/autofilter`. Column offsets start at zero, so
+`criteria0.contains=West` and `criteria2.gte=50` keep rows where column
+B contains West and column D is at least 50. A filter uses stored cell
+values, including the stored results of formulas. A row that depends on a
+formula without a stored result stays as it is, and the command warns with
+the number of such rows.
+
+- Compare with `equals`, `notEquals`, `gt`, `gte`, `lt` or `lte`.
+- Match text with `contains`, `doesNotContain`, `beginsWith` or `endsWith`.
+- Use `between=10,20` for an inclusive interval or `notBetween=10,20`
+  for values outside it. Two separate comparisons on one column match
+  if either holds.
+- Use `top`, `bottom`, `topPercent` or `bottomPercent` for numeric rankings.
+  Use `blanks=true` or `nonBlanks=true` to test for empty cells.
+- `notEquals` and `doesNotContain` also show empty cells. Add a second
+  condition to hide them: `["and","notEquals=Red","nonBlanks=true"]`.
+- Give dates as serial numbers: `criteria0.gte=45296` for 2024-01-05.
+
+Read back `criteria0`, `criteria1` and so on. A single condition uses
+`operator=value`, with Excel wildcards for text matches. Two conditions
+use a JSON string such as `["and","gte=10","lte=20"]`. You can pass
+either form back to the same key. An empty value such as `criteria0=`
+clears the condition of one column. Extended filters such as color and
+icon filters are read-only.
+
+Changing a condition or the range applies the filter to every row of the
+range. Setting what the filter already holds changes nothing. Use
+`reapply=true` to apply the filter again after cell edits, and
+`reapply=false` to change a condition without showing or hiding rows.
+
 ## XLS merged cells
 
 Set `merge` to `true` on a range such as `/Sheet1/A1:C2`. The top-left
@@ -252,6 +290,8 @@ cell or a range of stored cells can combine `font.name`, `font.size`,
 `font.color`, `font.bold`, `font.italic`, `strike`, `underline` and
 `numberformat` with alignment, fill, border and protection settings.
 Set `quotePrefix` to `true` to mark prefixed text without changing the stored value.
+A range with cells that are not stored accepts `fill` and
+`alignment.horizontal`, which create blank cells, but no font or number format.
 Include the top-left cell when formatting a merged region.
 Use `null` to clear an underline or restore the General number format.
 

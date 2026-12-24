@@ -204,6 +204,14 @@ changing a system colour replaces it with a fixed RGB value. Assigning its
 stored RGB value keeps the system reference. The workbook must already
 have a theme.
 
+Use `add --type pivottable` on an XLSX sheet to [create a pivot table](guide/editing.md#creating-an-xlsx-pivot-table).
+For example, to group a sales range by region and year, run
+
+```sh
+litchi add sales.xlsx /Report --type pivottable --prop 'source=Orders!A1:C101' \
+  --prop position=B3 --prop rows=Region --prop cols=Year --prop values=Sales:sum
+```
+
 For an existing XLSX pivot such as `/Sheet2/pivottable[1]`, `get` lists the
 source, row and column fields, page filters and `Field:aggregate` values.
 `dataFieldNumberFormats` lists stored number format IDs in value order,
@@ -222,7 +230,7 @@ Changes to totals, captions, blank rows, repeated labels or layout require a ref
 local worksheet range. They set `refreshOnLoad` on the shared cache.
 Field subtotal items change immediately. Saved cells, row and column items,
 and cache records stay unchanged until the spreadsheet application refreshes
-the report. Creating or removing pivots and changing their source
+the report. Removing pivots and changing their source
 or field assignments are unsupported.
 
 For a Numbers cell, `set --prop value=42.5` assigns text. To write a number

@@ -50,14 +50,18 @@ pub(super) fn emit(
         };
         // Pictures are independent native edits. Budget their before and after
         // snapshots and the larger snapshots of any trailing sheet settings.
-        let (slots, remaining, size) =
-            budget.get_or_insert_with(|| replay_cost::remaining(&out.items, source, metadata));
+        let (slots, remaining, size) = budget.get_or_insert_with(|| {
+            replay_cost::remaining(&out.items, source, metadata, &mut out.xls_runs.estimate)
+        });
         let path = format!("/sheet[{}]", sheet + 1);
         let mut omitted = false;
-        let mut limited = false;
-        for (i, frame) in frames.iter().enumerate() {
-            if *slots == 0 || i >= 1023 || *remaining < *size {
-                limited = true;
+        // Plain cells can free history and item slots. The per-sheet frame
+        // limit and the per-picture byte limit are independent of cell data.
+        let mut fixed_limit = frames.len() > 1023;
+        let mut budget_limited = false;
+        for frame in frames.iter().take(1023) {
+            if *slots == 0 || *remaining < *size {
+                budget_limited = true;
                 break;
             }
             let Some(id) = frame.picture_id else {
@@ -85,8 +89,12 @@ pub(super) fn emit(
                     continue;
                 };
                 growth += bytes.len();
-                if bytes.len() > 3 * 1024 * 1024 - 8192 || picture_cost(growth) > *remaining {
-                    limited = true;
+                if bytes.len() > 3 * 1024 * 1024 - 8192 {
+                    fixed_limit = true;
+                    continue;
+                }
+                if picture_cost(growth) > *remaining {
+                    budget_limited = true;
                     continue;
                 }
                 let mut src = format!(
@@ -105,7 +113,7 @@ pub(super) fn emit(
             };
             let cost = picture_cost(growth);
             if cost > *remaining {
-                limited = true;
+                budget_limited = true;
                 continue;
             }
             props.push(Key::wire("src"), src);
@@ -114,12 +122,12 @@ pub(super) fn emit(
             *remaining -= cost;
             *size += growth;
         }
-        if limited && out.xls_runs.present {
+        if budget_limited && out.xls_runs.present {
             out.items.truncate(start);
             out.warnings.truncate(warnings);
             return true;
         }
-        let what = match (omitted, limited) {
+        let what = match (omitted, fixed_limit || budget_limited) {
             (true, true) => {
                 "unsupported XLS pictures, offsets or formatting and pictures beyond replay limits"
             },
