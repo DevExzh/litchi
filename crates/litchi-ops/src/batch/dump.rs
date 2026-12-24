@@ -1976,6 +1976,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     #[cfg(feature = "xls")]
     let mut sheet_settings = Vec::new();
     #[cfg(feature = "xls")]
+    let mut filters = Vec::new();
+    #[cfg(feature = "xls")]
     let mut layout = sheet::XlsLayout::default();
     #[cfg(feature = "ods")]
     let mut bands = ods::Layout::default();
@@ -1990,7 +1992,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         // XLS replays tab color with the other sheet settings. Renames use
         // the tab editor and must remain separate, including on the first tab.
         let exclude: &[&str] = if separate {
-            &["hidden", "tabColor"]
+            &["hidden", "tabColor", "autoFilter"]
         } else {
             &["hidden"]
         };
@@ -2054,7 +2056,9 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
                 Command::Set,
                 &["name", "hidden"],
             )? {
-                if key.as_str() == "visibility" {
+                if key.as_str() == "autoFilter" {
+                    filters.push((sheets, value));
+                } else if key.as_str() == "visibility" {
                     hidden.push((sheets, Props::new().with(key, value)));
                 } else {
                     props.push(key, value);
@@ -2111,6 +2115,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             book.owner().reader_ref()?.get_ref().get_ref().len()
         };
         xls::workbook(out, root, sheet_settings, source, layout, book, sheets)?;
+        xls::filters::emit(out, book, filters, source);
     }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.
