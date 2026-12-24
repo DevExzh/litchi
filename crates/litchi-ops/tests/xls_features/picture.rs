@@ -477,3 +477,34 @@ fn links_with_the_tail_excel_writes_are_read_and_kept() {
         Some(url)
     );
 }
+
+#[test]
+fn removing_a_frame_preserves_an_undercounted_shared_blip() {
+    let image = || NewNode::wire("picture").prop(Key::wire("src"), PNG);
+    let first = workbook().add("/Sheet1", image()).unwrap().file;
+    let two = first.add("/Sheet1", image()).unwrap().file;
+    let mut bytes = two.to_bytes().unwrap();
+    let at = bytes
+        .windows(4)
+        .position(|p| p == [0x62, 0, 7, 0xf0])
+        .unwrap();
+    assert_eq!(bytes[at + 32..at + 36], 2u32.to_le_bytes());
+    bytes[at + 32] = 1;
+    let file = litchi_ops::open_bytes(bytes).unwrap();
+    let removed = file.remove(FIRST).unwrap();
+    let saved = reopen(&removed, false);
+    assert_eq!(
+        prop(&saved, FIRST, "contentType").as_deref(),
+        Some("image/png")
+    );
+    let entry = |file| {
+        let group = drawing_records(&stream(file), 0xeb, false);
+        let at = group
+            .windows(4)
+            .position(|p| p == [0x62, 0, 7, 0xf0])
+            .unwrap();
+        let len = u32::from_le_bytes(group[at + 4..at + 8].try_into().unwrap()) as usize;
+        group[at..at + 8 + len].to_vec()
+    };
+    assert_eq!(entry(&saved), entry(&first));
+}

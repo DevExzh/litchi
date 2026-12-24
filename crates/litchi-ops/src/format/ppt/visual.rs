@@ -69,6 +69,7 @@ impl SlideStyles {
         };
         let mut styles = HashMap::new();
         let mut masters = HashMap::new();
+        let mut pictures = litchi_ppt::presentation::FillPictures::new(reader);
         let mut pending = drawing.shapes().iter().collect::<Vec<_>>();
         while let Some(shape) = pending.pop() {
             pending.extend(shape.children());
@@ -83,7 +84,7 @@ impl SlideStyles {
                 let defaults = masters
                     .entry(key)
                     .or_insert_with(|| reader.drawing_defaults(slide, props).unwrap_or_default());
-                ShapeStyle::from_shape(shape, defaults)
+                ShapeStyle::from_shape(shape, defaults, &mut pictures)
             });
         }
         let style = styles.get(&id).cloned().unwrap_or_default();
@@ -98,11 +99,19 @@ impl SlideStyles {
     }
 }
 
+#[derive(Clone)]
+enum ShapeFill {
+    Paint(String),
+    Pattern([u8; 8], [[u8; 3]; 2]),
+    Image,
+}
+
 #[derive(Clone, Default)]
 pub(in crate::format::ppt) struct ShapeStyle {
     pub(in crate::format::ppt) rotation: i32,
     direct: Vec<(&'static str, Value<'static>)>,
-    fill: Option<String>,
+    pub(in crate::format::ppt) stale_shade: bool,
+    fill: Option<ShapeFill>,
     line: Option<String>,
     width: Option<i32>,
     geometry: Option<u16>,
@@ -125,7 +134,11 @@ impl ShapeStyle {
             if shape.id() == id {
                 let props = shape.props();
                 let defaults = reader.drawing_defaults(slide, props).unwrap_or_default();
-                return Ok(Self::from_shape(shape, &defaults));
+                return Ok(Self::from_shape(
+                    shape,
+                    &defaults,
+                    &mut litchi_ppt::presentation::FillPictures::new(reader),
+                ));
             }
             pending.extend(shape.children());
         }
@@ -135,6 +148,7 @@ impl ShapeStyle {
     fn from_shape(
         shape: &odraw::Shape<'_>,
         defaults: &litchi_ppt::slide_order::DrawingDefaults,
+        pictures: &mut litchi_ppt::presentation::FillPictures<'_>,
     ) -> Self {
         let props = shape.props();
         let scalar = |id| props.get_int(id).or_else(|| defaults.scalar(id));
@@ -147,12 +161,26 @@ impl ShapeStyle {
         .map(scalar);
         Self {
             direct: super::super::styles::read(props, defaults),
+            stale_shade: defaults.stale_shade_colors(props),
+            fill: match scalar(Id::FillType) {
+                Some(2 | 3) if defaults.filled(props) => Some(ShapeFill::Image),
+                Some(1) if defaults.filled(props) => {
+                    match litchi_ppt::slide_order::DrawingChange::read_bitmap(
+                        props, defaults, pictures,
+                    ) {
+                        Some(litchi_ppt::slide_order::DrawingChange::Pattern(mask, colors)) => {
+                            Some(ShapeFill::Pattern(mask, colors))
+                        },
+                        _ => None,
+                    }
+                },
+                _ => color(defaults, shape, Id::FillColor, Id::Filled).map(ShapeFill::Paint),
+            },
             rotation: scalar(Id::Rotation).unwrap_or(0),
             geometry: Some(shape.native_kind().raw()),
             flip_h: shape.flags().contains(odraw::Flags::FLIP_H),
             flip_v: shape.flags().contains(odraw::Flags::FLIP_V),
             width: scalar(Id::LineWidth),
-            fill: color(defaults, shape, Id::FillColor, Id::Filled),
             line: color(defaults, shape, Id::LineColor, Id::AnyLine),
             crop: crops
                 .iter()
@@ -188,7 +216,16 @@ impl ShapeStyle {
 
     pub(in crate::format::ppt) fn value(&self, key: &str) -> Option<Value<'static>> {
         match key {
-            "fill" => self.fill.clone().map(|v| Value::Text(Cow::Owned(v))),
+            "pattern" | "fill" => match self.fill.as_ref()? {
+                ShapeFill::Image if key == "fill" => Some(Value::Text(Cow::Borrowed("image"))),
+                ShapeFill::Paint(text) if key == "fill" => {
+                    Some(Value::Text(Cow::Owned(text.clone())))
+                },
+                ShapeFill::Pattern(mask, colors) if key == "pattern" => Some(Value::Text(
+                    Cow::Owned(super::super::styles::bitmap::format(*mask, *colors)),
+                )),
+                _ => None,
+            },
             "line" => self.line.clone().map(|v| Value::Text(Cow::Owned(v))),
             "lineWidth" => self
                 .width

@@ -84,11 +84,12 @@
 //! Not covered: `OfficeCLI`'s read-only `effective.*` keys (they need style
 //! resolution), Word 2010 text effects and OpenType features (read by
 //! [`crate::Run::effects`] and [`crate::Run::open_type`]), East Asian layout,
-//! run `w:fitText`, paragraph frames, conditional-formatting stamps
+//! run `w:fitText`, paragraph frames, paragraph conditional-formatting stamps
 //! (`w:cnfStyle`), the paragraph `w:divId` (read by
 //! [`crate::Paragraph::division_id`]), floating-table positioning, and
 //! revision attribution.
 
+mod conditional;
 mod edit;
 mod paragraph;
 mod run;
@@ -105,6 +106,7 @@ use std::borrow::Cow;
 
 use quick_xml::events::BytesStart;
 
+pub use conditional::ConditionalStyle;
 pub use edit::{TableLayoutUpdate, TablePropertyUpdate, validate_attribute_size};
 pub use paragraph::{
     Indentation, Justification, Numbering, Paragraph, ParagraphBorders, TabKind, TabLeader,

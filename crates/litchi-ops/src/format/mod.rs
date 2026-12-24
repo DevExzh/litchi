@@ -75,7 +75,7 @@ pub(crate) mod signature;
 #[cfg(any(feature = "odp", feature = "pptx"))]
 mod slide_transition;
 #[cfg(any(feature = "doc", feature = "docx"))]
-mod word_shading;
+mod word;
 #[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
 pub(crate) mod workbook;
 #[cfg(feature = "xls")]

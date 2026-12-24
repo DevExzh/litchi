@@ -23,6 +23,21 @@ impl WorkEdit {
         path: &litchi_docx::document::ElementPath,
         assignments: &[Assignment<'_>],
     ) -> Result<()> {
+        CellEdit::Body(self).apply(path, assignments)
+    }
+}
+
+pub(super) enum CellEdit<'a> {
+    Body(&'a mut WorkEdit),
+    Story(&'a mut litchi_docx::document::raw::Tree),
+}
+
+impl CellEdit<'_> {
+    pub(super) fn apply(
+        &mut self,
+        path: &litchi_docx::document::ElementPath,
+        assignments: &[Assignment<'_>],
+    ) -> Result<()> {
         use litchi_docx::properties::{Cell, Paragraph, Run};
         let mut direct = false;
         let mut text = false;
@@ -30,9 +45,16 @@ impl WorkEdit {
         for a in assignments {
             match a.setter() {
                 Setter::TableLayout(_) => {},
-                Setter::CellText => self
-                    .apply_element(path, TargetKind::Cell, a)
-                    .map_err(|error| property_error(error, &a.key))?,
+                Setter::CellText => match self {
+                    Self::Body(edit) => edit.apply_element(path, TargetKind::Cell, a),
+                    Self::Story(story) => a.entry.prepare(Operation::Set, &a.value, |_, v| {
+                        story
+                            .replace_cell_text_at(path, super::text_value(v)?)
+                            .map_err(|e| story_refusal(e.into(), a))?;
+                        Ok(())
+                    }),
+                }
+                .map_err(|error| property_error(error, &a.key))?,
                 Setter::CellFitRuns => {
                     fit = Some(a.entry.prepare(Operation::Set, &a.value, |_, value| {
                         Ok(bool_value(value)?.unwrap_or(false))
@@ -63,11 +85,14 @@ impl WorkEdit {
                     }
                 }
             };
-            let staged = both!(self, |edit| edit
-                .format_cell_at(path, &mut apply)
-                .map(|_| ())
-                .map_err(Error::from));
-            result.and(staged)?;
+            let staged = match self {
+                Self::Body(edit) => both!(edit, |edit| edit
+                    .format_cell_at(path, &mut apply)
+                    .map(|_| ())),
+                Self::Story(story) => story.format_cell_at(path, &mut apply).map(|_| ()),
+            }
+            .map_err(Error::from);
+            result.and(staged.map_err(|error| super::table::direct_error(error, assignments)))?;
         }
         if text || fit.is_some() {
             let mut paragraph_error = None;
@@ -84,7 +109,7 @@ impl WorkEdit {
                         }
                         Ok(())
                     }) {
-                        paragraph_error = Some(error);
+                        paragraph_error = Some(property_error(error, &a.key));
                         break;
                     }
                 }
@@ -103,7 +128,7 @@ impl WorkEdit {
                             s.apply_run(r, v)
                         })
                     {
-                        run_error = Some(error);
+                        run_error = Some(property_error(error, &a.key));
                         break;
                     }
                 }
@@ -114,15 +139,46 @@ impl WorkEdit {
                     s.cell_text()
                         && !matches!(s, Setter::ParagraphAlign | Setter::ParagraphDirection)
                 });
-            let staged = both!(self, |edit| if needs_runs {
-                edit.format_cell_text_at(path, &mut paragraph, &mut run, fit)
-            } else {
-                edit.format_cell_prose_at(path, &mut paragraph, &mut run)
+            let staged = match self {
+                Self::Story(story) => story
+                    .format_cell_text_at(path, &mut paragraph, &mut run, fit, !needs_runs)
+                    .map(|_| ()),
+                Self::Body(edit) => both!(edit, |edit| if needs_runs {
+                    edit.format_cell_text_at(path, &mut paragraph, &mut run, fit)
+                } else {
+                    edit.format_cell_prose_at(path, &mut paragraph, &mut run)
+                }
+                .map(|_| ())),
             }
-            .map(|_| ())
-            .map_err(Error::from));
+            .map_err(Error::from);
+            let staged = staged.map_err(|error| {
+                if matches!(self, Self::Story(_))
+                    && let Some(a) = assignments
+                        .iter()
+                        .find(|a| a.setter() == Setter::CellFitRuns)
+                        .or_else(|| {
+                            assignments.iter().find(|a| {
+                                a.setter().cell_text() && a.setter() != Setter::ParagraphAlign
+                            })
+                        })
+                        .or_else(|| assignments.iter().find(|a| a.setter().cell_text()))
+                {
+                    return story_refusal(error, a);
+                }
+                error
+            });
             paragraph_error.or(run_error).map_or(staged, Err)?;
         }
         Ok(())
     }
+}
+
+fn story_refusal(error: Error, assignment: &Assignment<'_>) -> Error {
+    if matches!(
+        error.code(),
+        crate::Code::UnsupportedCapability | crate::Code::UnsupportedType
+    ) {
+        return super::table::unsupported(assignment.key.as_str(), error.message());
+    }
+    error
 }
