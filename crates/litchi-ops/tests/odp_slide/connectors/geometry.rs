@@ -1,0 +1,200 @@
+//! Compare actual directed endpoints, including the opposite corner on replay.
+use super::{FIRST, FLAT, PATH, presentations, xml};
+use litchi_ops::{BatchItem, BatchMode, File, NewNode, Props};
+
+fn deck() -> String {
+    let (start, rest) = FLAT.split_once("<d:frame").unwrap();
+    let (_, end) = rest.split_once("</d:page>").unwrap();
+    format!(
+        r#"{start}<d:rect d:name="A" svg:x="2cm" svg:y="2cm" svg:width="4cm" svg:height="2cm"/></d:page>{end}"#
+    )
+}
+
+fn points(file: &File) -> [String; 4] {
+    let raw = xml(file);
+    let scene = litchi_odp::scene::Scene::parse(&raw).unwrap();
+    scene
+        .connector_points(&raw, &scene.pages()[0].objects()[1])
+        .unwrap()
+        .map(|s| s.into_owned())
+}
+
+fn replay(file: &File) -> File {
+    litchi_ops::create(litchi_core::FileFormat::Odp)
+        .unwrap()
+        .batch(file.dump().unwrap().items(), BatchMode::Atomic)
+        .unwrap()
+        .into_file()
+}
+
+#[test]
+fn one_end_is_the_nearest_corner_and_the_free_end_is_opposite() {
+    for file in presentations(&deck()) {
+        for (target, index) in [("from", "fromIdx"), ("to", "toIdx")] {
+            for (x, y, free_x, free_y) in [
+                ("6cm", "3cm", "12cm", "7cm"),
+                ("0cm", "3cm", "0cm", "7cm"),
+                ("6cm", "-1cm", "12cm", "-1cm"),
+                ("0cm", "-1cm", "0cm", "-1cm"),
+            ] {
+                let axes = [("x", x), ("y", y), ("width", "6cm"), ("height", "4cm")];
+                let link = [(target, "1"), (index, "3")];
+                let expected = if target == "from" {
+                    ["6cm", "3cm", free_x, free_y]
+                } else {
+                    [free_x, free_y, "6cm", "3cm"]
+                };
+                let props = Props::from_wire(link.into_iter().chain(axes));
+                let added = file
+                    .add(
+                        FIRST,
+                        NewNode::wire("connector")
+                            .with_props(props.clone())
+                            .unwrap(),
+                    )
+                    .unwrap()
+                    .file;
+                assert_eq!(points(&added), expected, "{target} {x} {y}");
+                assert_eq!(points(&replay(&added)), points(&added));
+                let line = file
+                    .add(
+                        FIRST,
+                        NewNode::wire("line")
+                            .with_props(Props::from_wire(axes))
+                            .unwrap(),
+                    )
+                    .unwrap()
+                    .file;
+                let before = line.set(PATH, Props::from_wire(link)).unwrap();
+                assert_eq!(points(&before), expected);
+                let mut batch = BatchItem::new("set");
+                batch.path = Some(PATH.into());
+                batch.props = Some(Props::from_wire(axes.into_iter().chain(link)));
+                let changed = line.batch([batch], BatchMode::Atomic).unwrap();
+                assert_eq!(points(changed.file()), expected);
+                assert_eq!(
+                    changed.file().set(PATH, props).unwrap().to_bytes().unwrap(),
+                    changed.file().to_bytes().unwrap()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn detach_preserves_the_route_and_removes_the_site() {
+    for file in presentations(&deck()) {
+        for (target, idx, attr) in [("from", "fromIdx", "start"), ("to", "toIdx", "end")] {
+            let props = Props::from_wire([
+                (target, "1"),
+                (idx, "3"),
+                ("shape", "elbow"),
+                ("x", "6cm"),
+                ("y", "3cm"),
+                ("width", "6cm"),
+                ("height", "4cm"),
+            ]);
+            let added = file
+                .add(FIRST, NewNode::wire("connector").with_props(props).unwrap())
+                .unwrap()
+                .file;
+            for clear in ["none", ""] {
+                let edit = added
+                    .edit(|tx| tx.set(PATH, Props::from_wire([(target, clear)])))
+                    .unwrap();
+                let detached = edit.file();
+                let raw = xml(detached);
+                assert!(
+                    !raw.contains(&format!("{attr}-shape="))
+                        && !raw.contains(&format!("{attr}-glue-point="))
+                );
+                assert_eq!(points(detached), points(&added));
+                assert_eq!(
+                    detached
+                        .apply(super::set(target, clear))
+                        .unwrap()
+                        .file()
+                        .to_bytes()
+                        .unwrap(),
+                    detached.to_bytes().unwrap()
+                );
+                assert_eq!(
+                    edit.patch()
+                        .inverse()
+                        .apply(detached)
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    added.to_bytes().unwrap()
+                );
+                assert!(detached.remove("/slide[1]/shape[1]").is_ok());
+                let batch = added
+                    .batch(
+                        [super::set(target, clear), super::set(target, "1")],
+                        BatchMode::Atomic,
+                    )
+                    .unwrap();
+                assert!(xml(batch.file()).contains(&format!("{attr}-shape=")));
+            }
+        }
+    }
+}
+
+#[test]
+fn an_existing_single_attachment_follows_new_bounds_and_replays_the_same_diagonal() {
+    for (side, key) in [("start", "from"), ("end", "to")] {
+        let data=deck().replace("d:name=\"A\"",r#"d:name="A" xml:id="box""#).replace("</d:page>",&format!(r#"<d:connector d:type="line" d:{side}-shape="box" d:{side}-glue-point="1" svg:x1="6cm" svg:y1="3cm" svg:x2="12cm" svg:y2="7cm"/></d:page>"#));
+        for file in presentations(&data) {
+            if side == "start" {
+                assert_eq!(points(&file), points(&replay(&file)));
+            }
+            let args = Props::from_wire([
+                ("y", "3cm"),
+                ("width", "5cm"),
+                ("x", "1cm"),
+                ("height", "4cm"),
+            ]);
+            let changed = file.set(PATH, args).unwrap();
+            let expected = if key == "from" {
+                ["6cm", "3cm", "1cm", "7cm"]
+            } else {
+                ["1cm", "7cm", "6cm", "3cm"]
+            };
+            assert_eq!(points(&changed), expected);
+            assert_eq!(points(&replay(&changed)), expected);
+        }
+    }
+}
+
+#[test]
+fn clearing_an_end_and_setting_its_index_is_a_named_conflict() {
+    use litchi_ops::{
+        Code,
+        batch::{Options, Unsupported},
+    };
+    for file in presentations(&deck()) {
+        let line = file.add(FIRST, NewNode::wire("line")).unwrap().file;
+        for (target, site) in [("from", "startIDX"), ("to", "ToIdx")] {
+            for keys in [
+                [(target, "none"), (site, "1")],
+                [(site, "1"), (target, "none")],
+            ] {
+                let mut cmd = super::set("color", "#112233");
+                for (key, value) in keys {
+                    cmd.props
+                        .as_mut()
+                        .unwrap()
+                        .push(litchi_ops::Key::wire(key), value);
+                }
+                let error = line.apply(&cmd).unwrap_err();
+                assert_eq!(error.code(), Code::UnsupportedProperty);
+                assert_eq!(error.property_wire(), Some(site));
+                let result = line
+                    .apply_with(&cmd, &Options::new().unsupported(Unsupported::Warn))
+                    .unwrap();
+                super::check(result.file(), PATH, "color", "#112233");
+                assert_eq!(result.value().warnings[0].property_wire(), Some(site));
+            }
+        }
+    }
+}

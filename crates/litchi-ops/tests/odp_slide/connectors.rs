@@ -1,4 +1,6 @@
 //! Connector edits in packages and flat presentations.
+#[path = "connectors/geometry.rs"]
+mod geometry;
 use super::{FIRST, FLAT, check, presentations, xml};
 use litchi_ops::{
     BatchItem, BatchMode, Code, NewNode, Props,

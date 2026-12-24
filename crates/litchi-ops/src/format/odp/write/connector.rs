@@ -101,7 +101,54 @@ fn facing(a: [i64; 2], b: [i64; 2]) -> u32 {
     }
 }
 
-type Ends = [Option<(usize, u32)>; 2];
+// Find the two diagonally opposite corners without summing coordinates.
+// An unattached end must never be placed back on the chosen glue point.
+fn single_end(
+    coords: &mut [i64; 4],
+    i: usize,
+    sites: [[i64; 2]; 4],
+    site: Option<u32>,
+    axes: [Option<i64>; 4],
+) -> u32 {
+    let mut edges = [[0; 2]; 2];
+    for axis in 0..2 {
+        let a = coords[axis];
+        let b = coords[axis + 2];
+        let low = axes[axis].unwrap_or(a.min(b));
+        edges[axis] = [
+            low,
+            axes[axis + 2].map_or(a.max(b), |n| low.saturating_add(n)),
+        ];
+    }
+    let distance = |a: i64, [lo, hi]: [i64; 2]| a.abs_diff(lo).min(a.abs_diff(hi));
+    let n = site.map_or_else(
+        || {
+            (0..4)
+                .min_by_key(|&n| {
+                    distance(sites[n][0], edges[0]).saturating_add(distance(sites[n][1], edges[1]))
+                })
+                .unwrap_or(0)
+        },
+        |n| n as usize,
+    );
+    for axis in 0..2 {
+        let point = sites[n][axis];
+        let [lo, hi] = edges[axis];
+        let far = if point.abs_diff(lo) <= point.abs_diff(hi) {
+            hi
+        } else {
+            lo
+        };
+        // With no explicit bounds retarget only the attached end unless
+        // the old free end is precisely the corner we are attaching.
+        let free = 2 * (1 - i) + axis;
+        if axes[axis].is_some() || axes[axis + 2].is_some() || coords[free] == point {
+            coords[free] = far;
+        }
+        coords[2 * i + axis] = point;
+    }
+    n as u32
+}
 
 #[inline(never)]
 fn attachments(
@@ -110,21 +157,18 @@ fn attachments(
     object: Option<&Object>,
     request: &Request,
     props: &Props<'_>,
-    explicit: bool,
+    edit: &mut Connector,
     coords: &mut [i64; 4],
-) -> Result<(Ends, &'static str)> {
+) -> Result<&'static str> {
     let invalid = |key, msg| error(props, key, Code::InvalidValue, msg);
     let refuse = |key, msg| error(props, key, Code::UnsupportedProperty, msg);
-    let mut ends = [None; 2];
-    if request.targets == [None, None] && request.sites == [None, None] {
-        return Ok((ends, "shape"));
-    }
+    let explicit = request.axes.iter().all(Option::is_some);
+    let mut sites = request.sites;
     let scene = file.scene()?;
     let objects = scene.pages()[page].objects();
     let xml = file.content_xml()?;
     let mut positions = [None; 2];
     let mut changed = [false; 2];
-    let sites = request.sites;
 
     let mut key = "shape";
     let attr = |name| object.and_then(|o| scene.connector_attribute(xml, o, name));
@@ -132,6 +176,15 @@ fn attachments(
         let old = attr(IDS[i]);
         let site = attr(SITES[i]).and_then(|v| v.parse().ok()).unwrap_or(0);
         let target = request.targets[i].as_deref();
+        if target.is_some_and(|v| {
+            v.is_empty() || v.eq_ignore_ascii_case("none") || v.eq_ignore_ascii_case("clear")
+        }) {
+            if sites[i].is_some() {
+                return Err(refuse(SITE[i], "a detached end has no connection site"));
+            }
+            edit.clear[i] = old.is_some() || attr(SITES[i]).is_some();
+            continue;
+        }
         let Some(value) = target.or(old.as_deref()) else {
             if sites[i].is_some() {
                 return Err(refuse(
@@ -147,11 +200,15 @@ fn attachments(
         let existing =
             same || pos.is_some_and(|n| old.is_some() && objects[n].id() == old.as_deref());
         if existing && sites[i].is_none_or(|s| s == site) {
+            sites[i] = Some(site);
             continue;
         }
         key = if existing { SITE[i] } else { END[i] };
         let Some(n) = pos else {
-            return Err(invalid(key, "expected a drawing on the connector's slide"));
+            return Err(invalid(
+                key,
+                "expected a top-level drawing on the connector's slide",
+            ));
         };
         let shape = &objects[n];
         if object.is_some_and(|o| std::ptr::eq(o, shape)) {
@@ -186,11 +243,14 @@ fn attachments(
     if changed.contains(&true) && positions[0] == positions[1] {
         return Err(invalid(key, "a connector requires distinct targets"));
     }
-    if object.is_none() && !explicit && positions.iter().flatten().count() == 1 {
+    let single = positions.iter().flatten().count() == 1;
+    if object.is_none() && !explicit && single {
         return Err(invalid(key, "a single attachment needs all four bounds"));
     }
     for i in 0..2 {
-        let Some(n) = positions[i].filter(|_| changed[i]) else {
+        let Some(n) = positions[i]
+            .filter(|_| changed[i] || (single && explicit && sites[i].is_some_and(|v| v < 4)))
+        else {
             continue;
         };
         let other = positions[1 - i]
@@ -199,12 +259,21 @@ fn attachments(
         let site = match rectangle(&objects[n]) {
             Some(rect @ [x, y, u, v]) => {
                 let c = center(rect);
-                let site = sites[i].unwrap_or_else(|| other.map_or(0, |b| facing(c, b)));
-                let pair = [[c[0], y], [u, c[1]], [c[0], v], [x, c[1]]][site as usize];
-                coords[2 * i..2 * i + 2].copy_from_slice(&pair);
-                site
+                let pairs = [[c[0], y], [u, c[1]], [c[0], v], [x, c[1]]];
+                if single {
+                    single_end(coords, i, pairs, sites[i], request.axes)
+                } else {
+                    let site = sites[i].unwrap_or_else(|| other.map_or(0, |b| facing(c, b)));
+                    coords[2 * i..2 * i + 2].copy_from_slice(&pairs[site as usize]);
+                    site
+                }
             },
-            None if explicit => sites[i].unwrap_or(0),
+            None if explicit => {
+                if single && changed[i] {
+                    *coords = [0; 4];
+                }
+                sites[i].unwrap_or(0)
+            },
             None => {
                 return Err(error(
                     props,
@@ -218,9 +287,11 @@ fn attachments(
                 ));
             },
         };
-        ends[i] = Some((n, site));
+        if changed[i] {
+            edit.ends[i] = Some((n, site));
+        }
     }
-    Ok((ends, key))
+    Ok(key)
 }
 
 fn prepare(
@@ -274,10 +345,9 @@ fn prepare(
     let old = object.and_then(|o| points(scene, xml, o));
     // A free line starts one inch wide, as in the PPTX adapter.
     let mut coords = old.unwrap_or([0, 0, 914_400, 0]);
-    let (ends, mut key) = attachments(file, page, object, request, props, explicit, &mut coords)?;
-    edit.ends = ends;
-    let reroute = ends != [None, None] || edit.route.is_some();
-    if object.is_some() && old.is_none() && !explicit && ends.contains(&None) {
+    let mut key = attachments(file, page, object, request, props, &mut edit, &mut coords)?;
+    let reroute = edit.ends != [None, None] || edit.route.is_some();
+    if object.is_some() && old.is_none() && !explicit && edit.ends.contains(&None) {
         if !reroute && axes.iter().all(Option::is_none) {
             return Ok(edit);
         }
@@ -327,7 +397,7 @@ pub(super) fn set(
     plan: &mut Plan,
 ) -> Result<()> {
     let connector = prepare(node.file(), at.page, node.object(), values, props)?;
-    if connector.points.is_some() || connector.text.is_some() {
+    if connector.points.is_some() || connector.text.is_some() || connector.clear.contains(&true) {
         plan.staged = plan
             .staged
             .saturating_add(connector.text.as_ref().map_or(0, String::len));

@@ -16,6 +16,8 @@ pub struct Connector {
     pub points: Option<[String; 4]>,
     /// Top-level object index on this page and ODF glue point at each changed end.
     pub ends: [Option<(usize, u32)>; 2],
+    /// Detach these ends without removing their stored coordinates.
+    pub clear: [bool; 2],
     /// Plain label. None preserves existing text.
     pub text: Option<String>,
     /// Name of a new drawing.
@@ -169,16 +171,23 @@ impl Planner<'_> {
                 attribute(&mut attrs, draw, "type", Some(kind.to_owned()));
             }
             for (i, target) in edit.ends.iter().enumerate() {
-                if let Some((index, site)) = *target {
-                    let id = self.endpoint_id(page, index, draw)?;
-                    attribute(&mut attrs, draw, ["start-shape", "end-shape"][i], Some(id));
-                    attribute(
-                        &mut attrs,
-                        draw,
-                        ["start-glue-point", "end-glue-point"][i],
+                let (id, site) = if let Some((index, site)) = *target {
+                    (
+                        Some(self.endpoint_id(page, index, draw)?),
                         Some(site.to_string()),
-                    );
-                }
+                    )
+                } else if edit.clear[i] {
+                    (None, None)
+                } else {
+                    continue;
+                };
+                attribute(&mut attrs, draw, ["start-shape", "end-shape"][i], id);
+                attribute(
+                    &mut attrs,
+                    draw,
+                    ["start-glue-point", "end-glue-point"][i],
+                    site,
+                );
             }
         }
         if let Some(points) = &edit.points {
