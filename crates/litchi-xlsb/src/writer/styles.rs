@@ -186,7 +186,6 @@ impl StylesWriter {
     ///
     /// ```text
     /// BrtBeginStyleSheet
-    ///   BrtBeginFmts / BrtFmt* / BrtEndFmts            (optional, currently empty)
     ///   BrtBeginFonts / BrtFont* / BrtEndFonts         (at least one Calibri font)
     ///   BrtBeginFills / BrtFill* / BrtEndFills         (two fills: none, gray125)
     ///   BrtBeginBorders / BrtBorder* / BrtEndBorders   (one default border)
@@ -200,10 +199,6 @@ impl StylesWriter {
     pub(crate) fn write<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
         // BrtBeginStyleSheet
         writer.write_record(kind::BEGIN_STYLE_SHEET, &[])?;
-
-        // Custom number formats are not currently emitted; we still write an
-        // empty FMTS block to match SheetJS' minimal writer layout.
-        self.write_default_formats(writer)?;
 
         // Fonts, fills, borders
         self.write_default_fonts(writer)?;
@@ -225,14 +220,47 @@ impl StylesWriter {
         Ok(())
     }
 
-    /// Write default number formats
-    fn write_default_formats<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
-        let mut count_data = Vec::new();
-        let mut temp_writer = Encoder::new(&mut count_data, crate::raw::Limits::DEFAULT);
-        temp_writer.write_u32(0)?; // count = 0 (no custom formats)
-        writer.write_record(kind::BEGIN_FMTS, &count_data)?;
-        // Built-in formats don't need to be written
-        writer.write_record(kind::END_FMTS, &[])?;
+    /// Materialize the implicit defaults before allocating an index. A
+    /// newly authored resource must never become the default of other cells.
+    pub(crate) fn supply_defaults(bytes: &mut Vec<u8>, limits: crate::raw::Limits) -> Result<()> {
+        let mut records = crate::raw::Records::new(bytes, limits);
+        let mut after = [0; 5];
+        let mut at = 0;
+        while let Some(record) = records.next() {
+            let index = match record?.kind() {
+                kind::BEGIN_STYLE_SHEET | kind::END_FMTS => {
+                    at = records.offset();
+                    continue;
+                },
+                kind::END_FONTS => 0,
+                kind::END_FILLS => 1,
+                kind::END_BORDERS => 2,
+                kind::END_CELL_STYLE_XFS => 3,
+                kind::END_CELL_XFS => 4,
+                _ => continue,
+            };
+            after[index] = records.offset();
+            if index == 4 {
+                break;
+            }
+        }
+        if !after.contains(&0) || at == 0 {
+            return Ok(());
+        }
+        let defaults = Self::new();
+        for index in (0..5).rev().filter(|&i| after[i] == 0) {
+            let mut block = Vec::new();
+            let mut writer = Encoder::new(&mut block, limits);
+            match index {
+                0 => defaults.write_default_fonts(&mut writer)?,
+                1 => defaults.write_fills(&mut writer)?,
+                2 => defaults.write_borders(&mut writer)?,
+                3 => defaults.write_default_cell_style_xfs(&mut writer)?,
+                _ => defaults.write_default_cell_xfs(&mut writer)?,
+            }
+            let offset = after[..index].iter().copied().max().unwrap_or(0).max(at);
+            bytes.splice(offset..offset, block);
+        }
         Ok(())
     }
 

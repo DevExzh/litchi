@@ -264,9 +264,7 @@ impl Edit {
         layout.group(&mut changed[17], 16)?;
         let mut staged = self.staged.clone();
         if let Some(code) = number_format {
-            let styles = crate::conditional_formatting::edit::styles_part(staged.opc())?.ok_or(
-                Error::InvalidFormat("column formatting needs a styles part"),
-            )?;
+            let styles = crate::conditional_formatting::edit::editable_styles(&mut staged)?;
             let mut bytes = staged.blob(&styles)?.to_vec();
             let xf = crate::cell_values::column_number_format(
                 &mut bytes,

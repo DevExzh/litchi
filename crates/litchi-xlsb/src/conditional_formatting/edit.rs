@@ -373,6 +373,19 @@ pub(crate) fn styles_part(package: &litchi_opc::OpcPackage) -> Result<Option<Pac
     Ok(None)
 }
 
+/// Supply the styles part and its workbook relationship together.
+pub(crate) fn editable_styles(staged: &mut Staged) -> Result<PackURI> {
+    if let Some(uri) = styles_part(staged.opc())? {
+        return Ok(uri);
+    }
+    let limits = staged.raw_limits();
+    let workbook = staged.opc().main_document_part()?.partname().clone();
+    let uri = crate::cell_values::resources::ensure_styles_part(staged.opc_mut()?, limits)?;
+    staged.touch(&workbook);
+    staged.touch(&uri);
+    Ok(uri)
+}
+
 /// The differential formats of a styles stream.
 pub(crate) fn read_differentials(
     styles: &[u8],
@@ -438,13 +451,20 @@ impl Edit {
     /// # Errors
     ///
     /// Returns an error for a style [`DifferentialStyle::encode`] refuses, a
-    /// workbook without a styles part, more than [`MAX_DIFFERENTIALS`]
+    /// malformed styles part, more than [`MAX_DIFFERENTIALS`]
     /// formats, or a changed edit of a signed workbook.
     pub fn add_differential(&mut self, style: &DifferentialStyle) -> Result<u32> {
         let payload = style.encode(self.staged.raw_limits())?;
-        let styles = styles_part(self.staged.opc())?
-            .ok_or_else(|| invalid("the workbook has no styles part"))?;
-        let mut bytes = self.staged.blob(&styles)?.to_vec();
+        let mut created = None;
+        let styles = match styles_part(self.staged.opc())? {
+            Some(uri) => uri,
+            None => editable_styles(created.insert(self.staged.clone()))?,
+        };
+        let mut bytes = created
+            .as_ref()
+            .unwrap_or(&self.staged)
+            .blob(&styles)?
+            .to_vec();
         let existing = crate::cell_values::resources::collection(
             &bytes,
             kind::BEGIN_DXFS,
@@ -471,7 +491,12 @@ impl Edit {
             &payload,
             limits,
         )?;
-        self.staged.replace_blob(&styles, bytes)?;
+        if let Some(mut staged) = created {
+            staged.replace_blob(&styles, bytes)?;
+            self.staged = staged;
+        } else {
+            self.staged.replace_blob(&styles, bytes)?;
+        }
         u32::try_from(existing.len()).map_err(|_overflow| invalid("too many differential formats"))
     }
 

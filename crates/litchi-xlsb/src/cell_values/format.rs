@@ -553,6 +553,25 @@ fn builtin_number_format(code: &str) -> Option<u16> {
         .min()
 }
 
+// A producer may use a custom ID for a built-in spelling, or two
+// different IDs for the same code. Keep the cell's original binding.
+fn current_code(styles: &[u8], id: u16, code: &str, limits: crate::raw::Limits) -> Result<bool> {
+    if id != 0 {
+        for record in crate::raw::Records::new(styles, limits) {
+            let record = record?;
+            match record.kind() {
+                kind::END_FMTS | kind::BEGIN_FONTS => break,
+                kind::FMT if record.payload().starts_with(&id.to_le_bytes()) => {
+                    return Ok(crate::styles::parse_num_fmt(record.payload(), limits)
+                        .is_ok_and(|(_, held)| held == code));
+                },
+                _ => {},
+            }
+        }
+    }
+    Ok(false)
+}
+
 // Check the structure of a newly authored column format before interning it.
 // Existing cell codes may contain producer-specific syntax.
 fn validate_column_code(code: &str) -> Result<()> {
@@ -601,7 +620,7 @@ fn validate_column_code(code: &str) -> Result<()> {
     Ok(())
 }
 
-/// Excel omits the number format collection until the first custom code.
+/// Apply a validated number format to the existing column XF.
 pub(crate) fn column_number_format(
     styles: &mut Vec<u8>,
     old: u32,
@@ -614,23 +633,7 @@ pub(crate) fn column_number_format(
     };
     format.validate()?;
     validate_column_code(code)?;
-    if builtin_number_format(code).is_none() {
-        let mut records = crate::raw::Records::new(styles, limits);
-        let mut insert = None;
-        while let Some(record) = records.next() {
-            match record?.kind() {
-                kind::BEGIN_STYLE_SHEET => insert = Some(records.offset()),
-                kind::BEGIN_FMTS => return restyle(styles, old, &format, limits),
-                _ => {},
-            }
-        }
-        let at = insert.ok_or(Error::InvalidFormat("missing style sheet header"))?;
-        let mut empty = Vec::new();
-        let mut writer = Encoder::new(&mut empty, limits);
-        writer.write_record(kind::BEGIN_FMTS, &0_u32.to_le_bytes())?;
-        writer.write_record(kind::END_FMTS, &[])?;
-        styles.splice(at..at, empty);
-    }
+
     restyle(styles, old, &format, limits)
 }
 
@@ -707,7 +710,14 @@ pub(super) fn restyle(
             applied |= APPLY_BORDER;
         }
     }
-    if let Some(code) = &format.number_format {
+    if let Some(code) = &format.number_format
+        && !current_code(
+            styles,
+            u16::from_le_bytes([xf[XF_NUMBER_FORMAT], xf[XF_NUMBER_FORMAT + 1]]),
+            code,
+            limits,
+        )?
+    {
         let id = match builtin_number_format(code) {
             Some(id) => id,
             None => super::resources::intern_number_format(styles, code, limits)?,
