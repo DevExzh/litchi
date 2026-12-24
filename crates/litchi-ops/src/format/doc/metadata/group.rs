@@ -142,6 +142,7 @@ impl<'a> Settings<'a> {
                 Some(properties) => properties.as_ref(),
                 None => {
                     initial = self.doc.metadata_edit(&self.limits)?;
+                    initial.check_change_access()?;
                     initial.properties()?
                 },
             };

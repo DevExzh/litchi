@@ -260,3 +260,33 @@ fn existing_page_setup_keys_keep_the_last_assignment() {
         }
     }
 }
+
+#[test]
+fn cancelled_metadata_changes_still_require_permission_for_each_item() {
+    let bytes = include_bytes!(
+        "../../../../../test-data/microsoft-office/word/word-document-protection.doc"
+    );
+    let doc = open_bytes(bytes.to_vec()).unwrap();
+    let author = prop(&doc, "/", "author").unwrap();
+    let mut restore = BatchItem::new("set");
+    restore.path = Some("/".into());
+    restore.props = Some(Props::from_wire([("author", author)]));
+    let items = [set("/", &[("author", "Temporary author")]), restore];
+    let error = doc.batch(&items, BatchMode::Atomic).unwrap_err();
+    assert_eq!(error.item(), Some(0));
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = doc
+            .batch_with(
+                &items,
+                &Options::new().mode(mode).unsupported(Unsupported::Warn),
+            )
+            .unwrap();
+        let ItemResult::Applied(first) = &commit.value()[0] else {
+            panic!("expected a warning")
+        };
+        assert_eq!(first.warnings[0].property_wire(), Some("author"));
+        assert!(!first.changed);
+        assert_eq!(commit.file().to_bytes().unwrap(), bytes);
+    }
+}
