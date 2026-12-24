@@ -101,6 +101,14 @@ const fn underline(style: UnderlineStyle) -> Underline {
         UnderlineStyle::WordsOnly => Underline::Words,
         UnderlineStyle::DashDot => Underline::DotDash,
         UnderlineStyle::DashDotDot => Underline::DotDotDash,
+        UnderlineStyle::DottedHeavy => Underline::DottedHeavy,
+        UnderlineStyle::DashedHeavy => Underline::DashedHeavy,
+        UnderlineStyle::DashDotHeavy => Underline::DashDotHeavy,
+        UnderlineStyle::DashDotDotHeavy => Underline::DashDotDotHeavy,
+        UnderlineStyle::WavyHeavy => Underline::WavyHeavy,
+        UnderlineStyle::DashLong => Underline::DashLong,
+        UnderlineStyle::WavyDouble => Underline::WavyDouble,
+        UnderlineStyle::DashLongHeavy => Underline::DashLongHeavy,
     }
 }
 
