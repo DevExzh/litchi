@@ -391,28 +391,28 @@ impl SheetHandle {
         })
     }
 
-    fn has_charts(&self) -> Result<bool> {
+    fn drawing_links(&self) -> Result<xlsb::drawing::DrawingLinks> {
         if !self.is_grid() {
-            return Ok(false);
+            return Ok(Default::default());
         }
         Ok(match self {
             Self::Eager { file, .. } => match &file.0.owner {
                 XlsbOwner::Eager(package) => {
-                    super::projection(package)?.has_drawing_charts(self.position().get())?
+                    super::projection(package)?.drawing_links(self.position().get())?
                 },
                 XlsbOwner::Source(_) => return Err(lost_owner()),
             },
-            Self::Source { sheet, .. } => sheet.has_drawing_charts()?,
+            Self::Source { sheet, .. } => sheet.drawing_links()?,
         })
     }
 }
 
 impl Node<'_> {
-    /// Whether a dump of this worksheet leaves charts out.
-    pub(crate) fn dump_omits_charts(&self) -> Result<bool> {
+    /// Drawing links a dump of this worksheet leaves out.
+    pub(crate) fn dump_drawing_links(&self) -> xlsb::drawing::DrawingLinks {
         match self.item() {
-            Item::Sheet(sheet) => sheet.handle.has_charts(),
-            _ => Ok(false),
+            Item::Sheet(sheet) => sheet.handle.drawing_links().unwrap_or_default(),
+            _ => Default::default(),
         }
     }
 }

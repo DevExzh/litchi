@@ -4159,6 +4159,7 @@ fn wrap_xlsx<T>(
     value: T,
 ) -> Result<(Step, T)> {
     let check_settings_ownership = commit.check_settings_ownership;
+    let skipped_anchors = commit.skipped_anchors;
     let leaf_operations = commit.operations();
     let snapshot_bytes = commit.snapshot_bytes();
     let (after, source, target, _) = commit.into_parts();
@@ -4168,6 +4169,7 @@ fn wrap_xlsx<T>(
             after: File::Xlsx(after),
             leaf: Leaf::Xlsx(Box::new(XlsxLeaf {
                 check_settings_ownership,
+                skipped_anchors,
                 source,
                 target,
             })),

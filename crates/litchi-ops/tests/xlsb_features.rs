@@ -6,6 +6,8 @@
 
 #[path = "xlsb_features/cell.rs"]
 mod cell;
+#[path = "xlsx_features/effects.rs"]
+mod effects;
 #[path = "xlsb_features/picture.rs"]
 mod picture;
 #[path = "xlsb_features/source.rs"]

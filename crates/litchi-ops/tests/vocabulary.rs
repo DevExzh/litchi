@@ -711,6 +711,10 @@ fn scoped_ident(element: &str, name: &str) -> String {
     {
         return name.split('.').map(screaming).collect::<Vec<_>>().join("_");
     }
+    // sheet::SORT already controls protection.sort.
+    if (element, name) == ("sheet", "sort") {
+        return "ROW_SORT".to_owned();
+    }
     // Cell padding already publishes TOP, LEFT, BOTTOM and RIGHT.
     if element == "tc" && (name.starts_with("border.") || name.starts_with("merge.")) {
         name.split('.').map(screaming).collect::<Vec<_>>().join("_")

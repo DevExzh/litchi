@@ -99,6 +99,12 @@ pub enum Error {
     /// A staging or apply operation refused a well-formed request.
     #[error("XLSX {} refused ({}): {}", .0.operation(), .0.kind(), .0.reason())]
     Refused(litchi_core::edit::Refusal),
+    /// A sort key depends on a formula that has not been calculated.
+    #[error("sort key {0} has no cached formula result. Recalculate the workbook before sorting")]
+    UncalculatedSortKey(Address),
+    /// A table's header, totals or only some of its data would move.
+    #[error("select exactly the table's data range {0} to sort its rows")]
+    PartialTableSort(Rect),
     /// An invalid assignment to a worksheet sparkline or its group.
     #[error("invalid sparkline property {property}: {reason}")]
     InvalidSparklineProperty {
