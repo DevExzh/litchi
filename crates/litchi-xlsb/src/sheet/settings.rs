@@ -11,7 +11,7 @@ use litchi_sheet::{
 use std::ops::Range;
 
 mod dimensions;
-pub use dimensions::Layout;
+pub use dimensions::{Layout, Resize};
 mod page;
 pub(crate) mod print;
 pub(crate) mod titles;

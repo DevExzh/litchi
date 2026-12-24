@@ -6,13 +6,14 @@ use litchi_iwa_archive::{
     Limits as ArchiveLimits,
     package::{Catalog, EntryEdit},
 };
+use litchi_iwa_codecs::numbers::names as numbers_names_codec;
 use litchi_iwa_common::wire::{
     append_varint_field, patch_varint_field, repeated_length_delimited_payloads,
     rewrite_repeated_length_delimited_fields, transform_length_delimited_field,
 };
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
 use litchi_iwa_protos::Message as _;
-use litchi_iwa_protos::{numbers_names_codec, tsp, tst};
+use litchi_iwa_protos::{tsp, tst};
 use litchi_numbers::table::dimension::transaction::Error as TransactionError;
 use litchi_numbers::{
     Package, SheetSelector, TableSelector,

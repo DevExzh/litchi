@@ -13,13 +13,14 @@ use std::sync::Arc;
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::{Catalog, Entry, EntryEdit, ExactArtifacts};
+use litchi_iwa_codecs::table::info as table_info_codec;
+use litchi_iwa_codecs::table::title as numbers_table_title_codec;
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes,
     varint::encoded_len,
     wire::{NestedFieldEdit, NestedFieldReplacement, WireView, patch_nested_fields_batched},
 };
 use litchi_iwa_core::{Archive, ArchiveObject, FieldType, RawMessage, SnappyStream};
-use litchi_iwa_protos::{numbers_table_title_codec, table_info_codec};
 use thiserror::Error as ThisError;
 
 use super::{Package, PhysicalSource, ReadError, SemanticLimitKind};

@@ -229,7 +229,7 @@ impl Grid {
     }
 
     /// The worksheet's complete grid.
-    fn full(&self) -> Result<&xlsb::sheet::Grid> {
+    pub(super) fn full(&self) -> Result<&xlsb::sheet::Grid> {
         let Some(complete) = &self.complete else {
             return Ok(&self.leaf);
         };
