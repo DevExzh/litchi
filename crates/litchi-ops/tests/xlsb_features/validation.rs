@@ -20,6 +20,11 @@ fn list_references_remain_formulas_when_reapplying_displayed_text() {
         .set(path, props! { Key::wire("formula1") => shown.as_str() })
         .unwrap();
     assert_eq!(unchanged.to_bytes().unwrap(), file.to_bytes().unwrap());
+    let moved = file
+        .set(path, props! { Key::wire("ref") => "J20" })
+        .unwrap();
+    assert_eq!(prop(&moved, path, "formula1").as_deref(), Some("A1:A4"));
+    assert_eq!(prop(&moved, path, "ref").as_deref(), Some("J20"));
     for props in [
         props! { Key::wire("ref") => "J20", Key::wire("formula1") => shown.as_str() },
         props! { Key::wire("formula1") => shown.as_str(), Key::wire("ref") => "J20" },
