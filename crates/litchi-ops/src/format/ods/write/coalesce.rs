@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use super::super::feature_write;
+use super::super::{charts::publish::Appends, feature_write};
 use litchi_ods::{
     Cell,
     advanced::sheet_features::{DrawingKind, drawing::Assignment},
@@ -98,6 +98,7 @@ impl Ods {
 /// A run of independent assignments over one base snapshot.
 pub(crate) struct Run {
     base: Ods,
+    charts: Option<Box<Appends>>,
     drawings: Vec<Assignment>,
     drawing_sheet: Option<u32>,
     cells: BTreeMap<u32, BTreeMap<(u32, u32), Cell>>,
@@ -115,6 +116,7 @@ impl Run {
         base.admit_edit()?;
         Ok(Self {
             base: base.clone(),
+            charts: None,
             drawings: Vec::new(),
             drawing_sheet: None,
             cells: BTreeMap::new(),
@@ -133,9 +135,27 @@ impl Run {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<Plan>> {
+        if self.charts.is_some() {
+            return Ok(None);
+        }
         self.base.cell_plan(target, props, limits)
     }
 
+    pub(crate) fn appending_charts(&self) -> bool {
+        self.charts.is_some()
+    }
+    pub(crate) fn chart(
+        &mut self,
+        parent: &crate::PathArg<'_>,
+        node: &crate::NewNode<'_>,
+        item: usize,
+    ) -> Result<Option<litchi_core::selector::Path<'static>>> {
+        let path = Appends::append(&self.base, &mut self.charts, parent, node, &self.limits)?;
+        if path.is_some() {
+            self.first = Some(item);
+        }
+        Ok(path)
+    }
     /// Whether `plan` must start a new run: its coordinate was planned
     /// already, or it would exceed the staging budget.
     pub(crate) fn requires_barrier(&self, plan: &Plan, limits: &SemanticLimits) -> bool {
@@ -186,6 +206,9 @@ impl Run {
 
     /// Commit the run as one leaf edit.
     pub(crate) fn commit(self) -> Result<(Ods, Commit)> {
+        if let Some(run) = self.charts {
+            return Ok((self.base, run.commit(&self.limits)?));
+        }
         let mut edit = self.base.leaf_edit()?;
         if let Some(sheet) = self.drawing_sheet
             && !self.drawings.is_empty()

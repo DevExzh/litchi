@@ -1426,6 +1426,36 @@ impl Edit {
         node: impl IntoNode<'n>,
         _item: usize,
     ) -> Result<Option<Path<'static>>> {
+        #[cfg(feature = "ods")]
+        if matches!(self.current, File::Ods(_)) {
+            let node = node.into_node()?;
+            if !node.kind_name().eq_ignore_ascii_case("chart") {
+                return Ok(None);
+            }
+            let parent = parent.into_path()?;
+            let path = if let RunState::OdsCells(run) = &mut self.pending
+                && run.appending_charts()
+            {
+                run.chart(&parent, &node, _item)
+            } else {
+                self.flush_pending()?;
+                let File::Ods(handle) = &self.current else {
+                    return Err(pending());
+                };
+                let mut run = crate::format::ods::write::coalesce::Run::new(handle, &self.limits)?;
+                let path = run.chart(&parent, &node, _item);
+                if matches!(path, Ok(Some(_))) {
+                    self.begin(RunState::OdsCells(run));
+                }
+                path
+            };
+            // Let ordinary admission handle warnings and retries for a refused item.
+            if let Ok(Some(path)) = path {
+                self.operations += 1;
+                return Ok(Some(path));
+            }
+            return Ok(None);
+        }
         #[cfg(feature = "xlsx")]
         if let File::Xlsx(handle) = &self.current {
             let parent = parent.into_path()?;
@@ -1561,6 +1591,10 @@ impl Edit {
 
     /// Whether this edit currently owns a format with an add coalescer.
     pub(crate) fn supports_coalesced_add(&self) -> bool {
+        #[cfg(feature = "ods")]
+        if matches!(self.current, File::Ods(_)) && self.limits == SemanticLimits::default() {
+            return true;
+        }
         #[cfg(feature = "xlsx")]
         if matches!(self.current, File::Xlsx(_)) {
             return true;
