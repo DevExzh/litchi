@@ -4,7 +4,7 @@ use super::spec::Kind;
 use super::steps::{siblings, tree_kind};
 use super::structure::error;
 use super::write::{Commit, Proof, native_snapshot_budget, opened_edit_options};
-use super::{Nav, Pptx};
+use super::{Editable, Nav, Pptx};
 use crate::path::PathArg;
 use crate::path::navigate::ElementKind as _;
 use crate::target::TargetArg;
@@ -77,7 +77,17 @@ fn arrange(
             .with_property_wire("zorder")
     })?;
     let from = tree.handle.position();
-    let mut drawings = siblings(&tree.handle).filter(is_content);
+    // Named extremes pass ink as well, without changing the public
+    // numbering of the addressable drawings.
+    let extreme = value.as_text().is_some_and(|s| {
+        ["top", "bottom", "front", "back"]
+            .iter()
+            .any(|v| v.eq_ignore_ascii_case(s.trim()))
+    });
+    let included = |h: &litchi_pptx::shape::owned::Handle| {
+        is_content(h) || (extreme && matches!(h.view(), litchi_pptx::shape::Shape::Content(_)))
+    };
+    let mut drawings = siblings(&tree.handle).filter(included);
     let current = drawings
         .position(|s| s.position() == from)
         .ok_or_else(|| error(Code::InvalidPath, "drawing is missing from its parent"))?;
@@ -87,7 +97,7 @@ fn arrange(
     {
         return Ok((commit, tree.ordinal as usize));
     }
-    let mut drawings = siblings(&tree.handle).filter(is_content);
+    let mut drawings = siblings(&tree.handle).filter(included);
     let ordinal = drawings
         .by_ref()
         .take(dest)
@@ -99,14 +109,10 @@ fn arrange(
         .position();
     let file = first.as_ref().map_or(original, |c| &c.after);
     let source = file.editable_owner_for_write()?;
-    let base = super::smartart::eager(&source, file.0.ooxml_limits)?;
     let budget = limits
         .max_snapshot_bytes()
         .saturating_sub(first.as_ref().map_or(0, Commit::snapshot_bytes));
-    let mut native = base.edit_with_options(opened_edit_options(native_snapshot_budget(
-        &limits.with_snapshot_budget(budget),
-    )))?;
-    native.move_drawing(slide as usize, from, to).map_err(|e| {
+    let refused = |e: litchi_pptx::Error| {
         if e.refusal().is_some() || matches!(e, litchi_pptx::Error::Invalid(_)) {
             error(
                 Code::UnsupportedProperty,
@@ -116,8 +122,36 @@ fn arrange(
         } else {
             crate::Error::from(e)
         }
-    })?;
-    let next = file.commit_native(source, native)?;
+    };
+    let mut deferred = None;
+    if let Editable::Source(package) = &source {
+        let mut native = package.edit_with_options(super::write::source_edit_options(budget))?;
+        if native
+            .try_move_drawing(Position::new(slide as usize), from, to)
+            .map_err(refused)?
+        {
+            deferred = Some(native.commit()?.into_parts());
+        }
+    }
+    let next = if let Some((target, patch)) = deferred {
+        let after = file.adopt_source(target.clone())?;
+        Commit::new(
+            after,
+            source,
+            Editable::Source(target),
+            Proof::Source(patch),
+            1,
+        )
+    } else {
+        let base = super::smartart::eager(&source, file.0.ooxml_limits)?;
+        let mut native = base.edit_with_options(opened_edit_options(native_snapshot_budget(
+            &limits.with_snapshot_budget(budget),
+        )))?;
+        native
+            .move_drawing(slide as usize, from, to)
+            .map_err(refused)?;
+        file.commit_native(source, native)?
+    };
     let commit = match first {
         Some(c) => Commit::new(
             next.after,

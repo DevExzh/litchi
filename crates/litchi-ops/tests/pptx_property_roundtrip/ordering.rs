@@ -323,3 +323,44 @@ fn warning_mode_only_skips_the_unavailable_drawing_assignment() {
         assert!(file.to_bytes().unwrap() == bytes);
     }
 }
+
+#[test]
+fn moves_pass_ink_and_a_later_edit_preserves_xml_trivia() {
+    let bytes = edit_part(&fixture(CONNECTIONS), SLIDE, |s| {
+        replace(
+            s,
+            "</p:spTree>",
+            r#"
+   <p:contentPart r:id="rId9"/>  </p:spTree>"#,
+        )
+    });
+    for (mode, file) in owners(&bytes).enumerate() {
+        let mut order = BatchItem::new("set");
+        order.path = Some(SHAPE.into());
+        order.props = Some(Props::from_wire([("zorder", "front")]));
+        let first = file.apply(&order).unwrap();
+        let xml = slide_xml(first.file());
+        assert!(xml.find("contentPart").unwrap() < xml.find("Rectangle 7").unwrap());
+        let mut change = BatchItem::new("set");
+        change.path = Some(SHAPE.into());
+        change.props = Some(Props::from_wire([("fill", "FF0000")]));
+        let expected = owners(&first.file().to_bytes().unwrap())
+            .nth(mode)
+            .unwrap()
+            .apply(&change)
+            .unwrap();
+        let together = file.batch(&[order, change], BatchMode::Atomic).unwrap();
+        assert_eq!(slide_xml(together.file()), slide_xml(expected.file()));
+        if mode == 0 {
+            assert!(slide_xml(together.file()).contains("\n   <p:contentPart"));
+        }
+        let back = together
+            .file()
+            .set(SECOND, props! {Key::wire("zorder")=>"back"})
+            .unwrap();
+        assert!(
+            slide_xml(&back).find("Rectangle 7").unwrap()
+                < slide_xml(&back).find("contentPart").unwrap()
+        );
+    }
+}

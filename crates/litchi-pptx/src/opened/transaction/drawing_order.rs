@@ -27,6 +27,29 @@ impl Edit {
         let selected = self.resolve_slide(slide.into())?;
         let xml = self.working.get_part(&selected.part_name)?.blob();
         let limits = self.semantic_limits().shape();
+        let Some(next) = Self::reorder_xml(xml, limits, from, to)? else {
+            return Ok(false);
+        };
+        self.working
+            .get_part_mut(&selected.part_name)?
+            .set_blob(next);
+        let payload = self.working.get_part(&selected.part_name)?.blob_arc();
+        self.scene_read.insert(
+            selected.part_name,
+            super::SceneRead {
+                payload: std::sync::Arc::downgrade(&payload),
+                preserve_xml: true,
+            },
+        );
+        Ok(true)
+    }
+
+    pub(crate) fn reorder_xml(
+        xml: &[u8],
+        limits: crate::shape::Limits,
+        from: Position,
+        to: Position,
+    ) -> Result<Option<Vec<u8>>> {
         let scene = Scene::read(xml, limits)?;
         let source = scene.shape(from.get())?;
         let anchor = scene.shape(to.get())?;
@@ -35,7 +58,7 @@ impl Edit {
             return Err(invalid("drawing order requires siblings"));
         }
         if from == to {
-            return Ok(false);
+            return Ok(None);
         }
         let first = source.span()?.range(scene.xml().len())?;
         let last = anchor.span()?.range(scene.xml().len())?;
@@ -61,17 +84,6 @@ impl Edit {
             Scene::read(&next, limits)?;
             next
         };
-        self.working
-            .get_part_mut(&selected.part_name)?
-            .set_blob(next);
-        let payload = self.working.get_part(&selected.part_name)?.blob_arc();
-        self.scene_read.insert(
-            selected.part_name,
-            super::SceneRead {
-                payload: std::sync::Arc::downgrade(&payload),
-                preserve_xml: true,
-            },
-        );
-        Ok(true)
+        Ok(Some(next))
     }
 }

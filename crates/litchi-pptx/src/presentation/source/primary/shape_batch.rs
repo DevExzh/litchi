@@ -11,6 +11,44 @@ impl Edit {
         self.source.topology.is_some() || self.working.topology.is_some()
     }
 
+    /// Reorder siblings on an ordinary source slide without changing how
+    /// later edits handle its whitespace. The eager editor handles topology
+    /// changes and source policies requiring separate reservations.
+    #[doc(hidden)]
+    pub fn try_move_drawing(
+        &mut self,
+        slide: Position,
+        from: Position,
+        to: Position,
+    ) -> Result<bool> {
+        if self.uses_topology_patch() {
+            return Ok(false);
+        }
+        let mut supported = true;
+        self.stage_slide_edit(
+            slide,
+            SlideEditSurface::Local("move_drawing"),
+            |_, _| Ok(None),
+            |edit| {
+                if edit.context.is_some() {
+                    supported = false;
+                    return Ok(0);
+                }
+                let limits =
+                    crate::open_options::selected(edit.source.semantic_limits.as_ref()).shape();
+                let Some(next) =
+                    crate::opened::Edit::reorder_xml(edit.working.as_bytes(), limits, from, to)?
+                else {
+                    return Ok(0);
+                };
+                edit.working = SourcePayload::Edited(Arc::new(next));
+                edit.operation_used = true;
+                Ok(1)
+            },
+        )?;
+        Ok(supported)
+    }
+
     /// Apply independent shape commands, returning the original scene and direct shape counts.
     #[doc(hidden)]
     pub fn edit_direct_shapes(
