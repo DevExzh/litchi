@@ -549,6 +549,8 @@ fn paragraph_characters_apply_to_every_run_and_existing_marks() {
         assert_value(&changed, "/body/p[2]", "markRPr.bold", "true");
         assert_value(&changed, "/body/p[2]", "markRPr.italic", "false");
         keys[0] = ("Italic", "true");
-        assert!(file.set("/body/p[1]", props(&keys)).is_err());
+        // The last of several values for one property wins.
+        let changed = reopened.set("/body/p[2]", props(&keys)).unwrap();
+        assert_value(&changed, "/body/p[2]/r[1]", "italic", "false");
     }
 }
