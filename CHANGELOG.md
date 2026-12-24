@@ -834,6 +834,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - New XLSB workbooks, including conversions from XLSX and XLS, now store conditional formats, data validations, hyperlinks and page settings in the order Excel expects. XLSX dumps warn when they skip page fitting, even with only one page count.
 - XLSB preserves relative references in validation rules and keeps reference unions and intersections during conversion. Deeply nested and very long spreadsheet formulas now calculate and convert, or return a limit error, without overflowing the stack.
+- `litchi_sheet::formula::Expr` now implements `Drop`, so that very long formulas are freed without overflowing the stack. Code that moves operands out of an `Expr` by pattern must borrow, clone or `std::mem::replace` them instead.
 - More XLSB edits, such as merges, sparklines, pictures, slicers and timelines, keep worksheet records in Excel order and preserve sheet and hyperlink identifiers. XLSX sheets with page fitting enabled and no page counts now report `fitToPage=1x1`.
 - Large XLSX dumps with row heights and formatted cells replay without extra undo history. Batches stream long runs of cell values and group picture and shape edits. Pictures added to Strict drawings remain editable. Dumps warn about data bars that use the positive color for negative values even when a tab or line break precedes the rule ID.
 - Hiding, outlining or best-fitting an XLS column that has no stored width no longer makes it narrower.
