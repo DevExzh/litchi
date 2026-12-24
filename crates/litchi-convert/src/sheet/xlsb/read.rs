@@ -325,7 +325,7 @@ pub(crate) fn read(
             .get(&xf.num_fmt_id)
             .filter(|_| !crate::sheet::numfmt::is_builtin_id(number_format))
             .and_then(|code| {
-                (0..50).find(|id| crate::sheet::numfmt::builtin(*id) == Some(code.as_str()))
+                (0..50).find(|id| crate::sheet::numfmt::builtin_code(*id) == Some(code.as_str()))
             })
             .unwrap_or(number_format);
         let model = Xf {

@@ -4,11 +4,11 @@
 use litchi_core::RGBColor;
 
 /// The first id a custom number format may use.
-pub(super) const FIRST_CUSTOM: u16 = 164;
+pub const FIRST_CUSTOM: u16 = 164;
 
 /// The code of a built-in number format id ([MS-XLSB] 2.4.648, ECMA-376
 /// §18.8.30), in the en-US locale.
-pub(super) const fn builtin(id: u16) -> Option<&'static str> {
+pub const fn builtin_code(id: u16) -> Option<&'static str> {
     Some(match id {
         0 => "General",
         1 => "0",
@@ -52,13 +52,13 @@ pub(super) const fn builtin(id: u16) -> Option<&'static str> {
 
 /// Whether `id` is a built-in number format id (0..=163) that needs no
 /// FORMAT record of its own.
-pub(super) const fn is_builtin_id(id: u16) -> bool {
+pub const fn is_builtin_id(id: u16) -> bool {
     id < FIRST_CUSTOM
 }
 
 /// The 64 entries of the default indexed palette: 0-7 the fixed EGA
 /// colours, 8-63 the default BIFF8 palette.
-pub(super) const DEFAULT_PALETTE: [(u8, u8, u8); 64] = [
+pub static DEFAULT_PALETTE: [(u8, u8, u8); 64] = [
     (0x00, 0x00, 0x00),
     (0xFF, 0xFF, 0xFF),
     (0xFF, 0x00, 0x00),
@@ -126,7 +126,7 @@ pub(super) const DEFAULT_PALETTE: [(u8, u8, u8); 64] = [
 ];
 
 /// The default palette entry `index` (0..=63) as RGB.
-pub(super) fn default_color(index: usize) -> Option<RGBColor> {
+pub fn default_color(index: usize) -> Option<RGBColor> {
     DEFAULT_PALETTE
         .get(index)
         .map(|(red, green, blue)| RGBColor::new(*red, *green, *blue))
@@ -134,7 +134,7 @@ pub(super) fn default_color(index: usize) -> Option<RGBColor> {
 
 /// The default Office 2007 theme colours: dk1, lt1, dk2, lt2, accent1-6,
 /// hlink, folHlink.
-pub(super) const DEFAULT_THEME: [(u8, u8, u8); 12] = [
+pub static DEFAULT_THEME: [(u8, u8, u8); 12] = [
     (0x00, 0x00, 0x00),
     (0xFF, 0xFF, 0xFF),
     (0x1F, 0x49, 0x7D),
@@ -151,7 +151,7 @@ pub(super) const DEFAULT_THEME: [(u8, u8, u8); 12] = [
 
 /// Applies a SpreadsheetML tint (thousandths, -1000..=1000) to a colour
 /// through HLS luminance, as ECMA-376 §18.8.19 describes.
-pub(super) fn apply_tint(color: RGBColor, tint: i16) -> RGBColor {
+pub fn apply_tint(color: RGBColor, tint: i16) -> RGBColor {
     if tint == 0 {
         return color;
     }
@@ -237,10 +237,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn wire_codes_keep_escapes_and_leave_locale_ids_unmapped() {
+        assert_eq!(builtin_code(5), Some(r##""$"#,##0_);\("$"#,##0\)"##));
+        assert_eq!(builtin_code(59), None);
+        assert_eq!(crate::number_format::builtin(59), Some("0"));
+    }
+
+    #[test]
     fn builtin_formats_and_tints() {
-        assert_eq!(builtin(0), Some("General"));
-        assert_eq!(builtin(49), Some("@"));
-        assert_eq!(builtin(23), None);
+        assert_eq!(builtin_code(0), Some("General"));
+        assert_eq!(builtin_code(49), Some("@"));
+        assert_eq!(builtin_code(23), None);
         let white = RGBColor::new(255, 255, 255);
         assert_eq!(apply_tint(white, -500), RGBColor::new(128, 128, 128));
         let black = RGBColor::new(0, 0, 0);
