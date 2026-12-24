@@ -376,11 +376,24 @@ impl Doc {
                     .iter()
                     .next()
                     .ok_or_else(|| unsupported("a picture needs a source"))?;
-                if props.len() != 1 || key.as_str() != "src" {
+                if props.len() != 1 || !key.as_str().eq_ignore_ascii_case("src") {
                     return Err(unsupported("set the DOC picture src to replace its bitmap"));
                 }
                 let data = super::objects::source(text(value, "src")?, limits.max_staged_bytes())?;
-                edit.replace_picture_payload(pic.cp, pic.image.drawing_shape_id(), &data)?;
+                use litchi_doc::body_text::{DrawingDependency, Error::Refused, Refusal};
+                use litchi_doc::package::edit::Error::Body;
+                edit.replace_picture_payload(pic.cp, pic.image.drawing_shape_id(), &data)
+                    .map_err(|err| match err {
+                        Body(Refused(Refusal::DrawingDependency {
+                            dependency: DrawingDependency::PictureGraphCollision,
+                        })) => Error::new(
+                            Code::UnsupportedProperty,
+                            "the DOC picture shares its store entry",
+                        )
+                        .with_property_wire(key.as_str().to_owned())
+                        .with_format(FileFormat::Doc),
+                        other => other.into(),
+                    })?;
                 operations += 1;
             },
             (Kind::Hyperlink, Item::Hyperlink(link)) => {

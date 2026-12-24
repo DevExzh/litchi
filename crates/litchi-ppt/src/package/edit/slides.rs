@@ -6,8 +6,7 @@ impl Edit {
     ///
     /// # Errors
     ///
-    /// Refuses missing or ambiguous shapes, targets with explicit shade stops
-    /// and changes to signed presentations.
+    /// Refuses missing or ambiguous shapes and changes to signed presentations.
     pub fn set_gradients(
         &mut self,
         slide: Position,
@@ -16,9 +15,15 @@ impl Edit {
         self.stage(changes.len(), |edit| {
             let fills = changes
                 .iter()
-                .map(|&(index, shade)| (index, shade, None))
+                .map(|&(index, shade)| {
+                    (
+                        index,
+                        crate::slide_order::DrawingChange::Gradient(shade),
+                        None,
+                    )
+                })
                 .collect::<Vec<_>>();
-            edit.set_gradients(slide, &fills)
+            edit.set_shape_fills(slide, &fills)
         })
     }
 
@@ -32,7 +37,29 @@ impl Edit {
         slide: Position,
         changes: &[(Position, crate::slide_order::LinearGradient, Option<i32>)],
     ) -> Result<()> {
-        self.stage(changes.len(), |edit| edit.set_gradients(slide, changes))
+        self.stage(changes.len(), |edit| {
+            let fills = changes
+                .iter()
+                .map(|&(i, g, a)| (i, crate::slide_order::DrawingChange::Gradient(g), a))
+                .collect::<Vec<_>>();
+            edit.set_shape_fills(slide, &fills)
+        })
+    }
+
+    /// Apply gradients, pictures, textures or patterns to distinct slide shapes.
+    /// Each tuple specifies the shape, fill and optional uniform 16.16 opacity.
+    /// To keep the existing paint, use a fill opacity scalar alone.
+    ///
+    /// # Errors
+    ///
+    /// Refuses repeated, missing or ambiguous shapes, other property changes
+    /// and changes to signed presentations.
+    pub fn set_shape_fills(
+        &mut self,
+        slide: Position,
+        changes: &[(Position, crate::slide_order::DrawingChange, Option<i32>)],
+    ) -> Result<()> {
+        self.stage(changes.len(), |edit| edit.set_shape_fills(slide, changes))
     }
 
     /// Replace embedded pictures on top-level slide frames in one edit.

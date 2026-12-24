@@ -16,7 +16,7 @@ pub(crate) mod coalesce;
 mod elements;
 mod equations;
 pub(crate) mod find;
-mod picture;
+pub(super) mod picture;
 use text::native_edit_error;
 mod table;
 mod text;
@@ -128,6 +128,8 @@ impl ShapeValues {
                 n.saturating_add(size_of_val(d)).saturating_add(match d {
                     Name(s) | Description(s) => s.len(),
                     ColumnWidths(widths) => size_of_val(widths.as_slice()),
+                    Image { data, .. } => data.len(),
+                    GradientStops { stops, .. } => size_of_val(stops.as_ref()),
                     _ => 0,
                 })
             }))
@@ -465,6 +467,7 @@ fn admit_plans(
     use litchi_ppt::slide_order::DrawingChange;
     let mut actions = size_of_val(plans).saturating_add(size_of_val(spans));
     let mut payload = 0usize;
+    let mut previous_image = None;
     for plan in plans {
         let drawing = match plan {
             Plan::Shape(shape) => shape.drawing.as_slice(),
@@ -475,6 +478,14 @@ fn admit_plans(
         for value in drawing {
             if let DrawingChange::Name(s) | DrawingChange::Description(s) = value {
                 payload = payload.saturating_add(s.len());
+            } else if let DrawingChange::Image { data, .. } = value {
+                // An expanded selection shares one admitted image between its plans.
+                if !previous_image.is_some_and(|prior| std::sync::Arc::ptr_eq(prior, data)) {
+                    payload = payload.saturating_add(data.len());
+                    previous_image = Some(data);
+                }
+            } else if let DrawingChange::GradientStops { stops, .. } = value {
+                actions = actions.saturating_add(size_of_val(stops.as_ref()));
             } else if let DrawingChange::ColumnWidths(widths) = value {
                 actions = actions.saturating_add(size_of_val(widths.as_slice()));
             }
@@ -959,8 +970,9 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
     let mut current = None;
     let mut mask = 0;
     for (i, (key, requested)) in props.iter().enumerate() {
-        if kind == Kind::Picture
-            && (key.eq_ignore_ascii_case("path") || key.eq_ignore_ascii_case("src"))
+        if (kind == Kind::Picture
+            && (key.eq_ignore_ascii_case("path") || key.eq_ignore_ascii_case("src")))
+            || (kind == Kind::Shape && key.eq_ignore_ascii_case("image"))
         {
             mask |= 1 << i;
             continue;
@@ -1021,7 +1033,7 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
                     .unwrap_or(false)
                     || requested.as_text().is_some_and(|s| s == value.to_string())
             });
-        if !equal {
+        if !equal || (spec.name == "gradient" && super::styles::stale_shade(node)?) {
             mask |= 1 << i;
         }
     }
@@ -1547,10 +1559,19 @@ fn build_plans(
                 limits.max_expanded_targets(),
             )?;
         }
-        let per_target = values.charge();
+        let image = values
+            .drawing
+            .iter()
+            .find_map(|d| match d {
+                DrawingChange::Image { data, .. } => Some(data.len()),
+                _ => None,
+            })
+            .unwrap_or(0);
+        let per_target = values.charge().saturating_sub(image);
         let staged = nodes
             .len()
             .checked_mul(per_target)
+            .and_then(|n| n.checked_add(image))
             .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
         if staged > limits.max_staged_bytes() {
             return Err(staged_limit(staged, limits.max_staged_bytes()));
@@ -1974,8 +1995,13 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
                     if let Some(Scalar::Text(s)) = value {
                         bound(LimitKind::StagedBytes, s.len(), limits.max_staged_bytes())?;
                     }
-                    super::styles::admit(&mut values.drawing, entry.spec.name, value)
-                        .map_err(|e| e.with_property_wire(entry.spec.name))
+                    super::styles::admit(
+                        &mut values.drawing,
+                        entry.spec.name,
+                        value,
+                        limits.max_staged_bytes(),
+                    )
+                    .map_err(|e| e.with_property_wire(entry.spec.name))
                 },
                 ShapeSetter::Text => {
                     let text = match value {
@@ -2440,7 +2466,7 @@ fn stage_plans(
     let package = file.editable_package_for_write_with_snapshot_limit(snapshot_budget)?;
     let mut edit = package.edit().map_err(native_edit_error)?;
     picture::stage(&mut edit, &plans, limits)?;
-    if plans.len() > 1 && spans.is_empty() && coalesce::stage_gradients(&mut edit, &plans)? {
+    if plans.len() > 1 && spans.is_empty() && coalesce::stage_fills(&mut edit, &plans)? {
         return edit.commit().map_err(native_edit_error);
     }
     for &(target, start, length, format) in spans {

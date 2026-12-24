@@ -4,7 +4,7 @@ use super::{
 };
 use base64::Engine as _;
 
-pub(super) fn read(src: &str, maximum: usize) -> Result<Vec<u8>> {
+pub(in crate::format::ppt) fn read(src: &str, maximum: usize) -> Result<Vec<u8>> {
     let check = |n| bound(LimitKind::StagedBytes, n, maximum);
     let Some(uri) = src.strip_prefix("data:") else {
         return crate::format::picture_bytes(src, maximum, check);
