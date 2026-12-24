@@ -219,7 +219,7 @@ impl File {
             file => file,
         } {
             doc_fonts(&mut out, doc)?;
-            doc::settings(&mut out, &root, doc)?;
+            doc::settings(&mut out, doc);
             if let Some(key) = out.doc_border_effect {
                 out.warnings.push(
                     Error::new(

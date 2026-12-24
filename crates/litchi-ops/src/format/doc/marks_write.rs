@@ -33,7 +33,7 @@ fn unsupported(message: &'static str) -> Error {
 
 #[cold]
 #[inline(never)]
-fn invalid(message: &'static str, key: &str) -> Error {
+pub(super) fn invalid(message: &'static str, key: &str) -> Error {
     Error::new(Code::InvalidValue, message)
         .with_property_wire(key.to_owned())
         .with_format(FileFormat::Doc)

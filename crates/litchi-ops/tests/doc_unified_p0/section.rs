@@ -306,8 +306,8 @@ fn metadata_and_layout_replay_before_large_body_replacements() {
         .unwrap();
     let dump = file.dump().unwrap();
     let items = dump.items();
-    assert_eq!(items[1].path.as_deref(), Some("/"));
-    assert_eq!(items[2].path.as_deref(), Some(FIRST));
+    assert_eq!(items[1].path.as_deref(), Some(FIRST));
+    assert_eq!(items[2].path.as_deref(), Some("/"));
     assert_eq!(
         items
             .iter()

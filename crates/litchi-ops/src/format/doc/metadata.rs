@@ -196,6 +196,66 @@ pub(super) fn value(doc: &Doc, index: usize) -> Option<Value<'_>> {
     Some(Value::Text(Cow::Borrowed(field.as_deref()?)))
 }
 
+/// Preserve the wire type, including the metadata keyword list.
+#[inline(never)]
+pub(super) fn replay_value(value: Value<'_>) -> crate::PropValue<'static> {
+    use crate::PropValue as P;
+    match value {
+        Value::Int(n) => P::Int(n),
+        Value::Bool(b) => P::Bool(b),
+        Value::Text(text) => P::from(text.into_owned()),
+        Value::Token(token) => P::from(token),
+        Value::List(strings) => P::from(strings.into_owned()),
+        _ => P::from(value.to_string()),
+    }
+}
+
+/// Read cached document settings by the same indices as the node view.
+/// A new document supplies the producer and the default layout.
+pub(crate) fn replay_document(doc: &Doc) -> (Props<'static>, bool) {
+    use crate::Key;
+    let mut target = SummaryProperties::new();
+    let mut props = Props::new();
+    let mut skipped = false;
+    for (i, spec) in DOCUMENT_PROPS.iter().enumerate() {
+        if !spec.access.set {
+            continue;
+        }
+        if i == 21 {
+            match doc
+                .parsed()
+                .layout_value(litchi_doc::section::LayoutField::TabStop)
+            {
+                Some(1..=32767) => {},
+                None | Some(0) => continue,
+                _ => {
+                    skipped = true;
+                    continue;
+                },
+            }
+        }
+        let Some(v) = value(doc, i) else { continue };
+        match (i, &v) {
+            (10, Value::Text(app)) if app == litchi_core::producer::NAME => continue,
+            (18..=20, Value::Bool(false))
+            | (22, Value::Token("default"))
+            | (23..=24, Value::Int(0)) => continue,
+            _ => {},
+        }
+        let wire = replay_value(v);
+        if i < 18 {
+            let name = if i == 10 { "application" } else { spec.name };
+            let assignment = Props::new().with(Key::wire(name), wire.reborrow());
+            if ole_metadata::apply(&mut target, &assignment, FileFormat::Doc).is_err() {
+                skipped = true;
+                continue;
+            }
+        }
+        props.push(Key::wire(spec.name), wire);
+    }
+    (props, skipped)
+}
+
 impl Doc {
     pub(super) fn set_document(
         &self,
@@ -328,11 +388,6 @@ impl<'a> Root<'a> {
                 grid_key.get_or_insert(name);
             }
             let key = name;
-            let bad = || {
-                Error::new(Code::InvalidValue, "invalid DOC setting")
-                    .with_property_wire(key)
-                    .with_format(FileFormat::Doc)
-            };
             match index {
                 18 => settings.mirror_margins = Some(boolean(v, key)?),
                 19 => settings.auto_hyphenation = Some(boolean(v, key)?),
@@ -343,7 +398,10 @@ impl<'a> Root<'a> {
                         Err(_) => unsigned_twips(v, key)?,
                     };
                     if interval > 32767 {
-                        return Err(bad());
+                        return Err(super::marks_write::invalid(
+                            "the DOC tab interval must be 0 through 32767 twips",
+                            key,
+                        ));
                     }
                     settings.default_tab_stop = Some(interval);
                 },
@@ -356,14 +414,20 @@ impl<'a> Root<'a> {
                 23 => {
                     let pitch = int(v, key)?;
                     if !(1..=31680).contains(&pitch) {
-                        return Err(bad());
+                        return Err(super::marks_write::invalid(
+                            "the DOC grid line pitch must be 1 through 31680 twips",
+                            key,
+                        ));
                     }
                     grid.push(V::GridLinePitch(pitch as u16));
                 },
                 24 => {
                     let space = int(v, key)?;
                     if !(-670925..=6488064).contains(&space) {
-                        return Err(bad());
+                        return Err(super::marks_write::invalid(
+                            "the DOC grid character spacing must be -670925 through 6488064",
+                            key,
+                        ));
                     }
                     grid.push(V::GridCharSpace(space as i32));
                 },

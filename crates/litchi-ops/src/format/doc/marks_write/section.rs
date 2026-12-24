@@ -406,27 +406,32 @@ impl<'a> Layout<'a> {
             ));
         }
         for (side, old) in [b.top, b.left, b.bottom, b.right].into_iter().enumerate() {
-            // As in DOCX, explicit sides take precedence over the box,
-            // independently of the order in which they were supplied.
-            let Some(mut line) = self.edges[side].or(self.all) else {
-                continue;
-            };
-            let actual = self.lines.and_then(|l| l[side]);
-            if line.style == BorderStyle::None && actual.is_none() && old.is_none() {
-                continue;
-            }
-            if let Some(edge) = actual
-                && line.style != BorderStyle::None
-            {
-                line.shadow = edge.shadow;
-                line.frame = edge.frame;
-            }
-            values.push(V::PageBorder(side as u8, line));
+            self.finish_edge(values, side, old.is_some());
         }
         if (b.apply_to, b.depth, b.offset_from) != self.source {
             values.push(V::BorderPlacement(b.apply_to, b.depth, b.offset_from));
         }
         Ok(())
+    }
+    // All four sides have the same precedence and flag preservation rules.
+    #[inline(never)]
+    fn finish_edge(&self, values: &mut Vec<V>, side: usize, had_border: bool) {
+        // As in DOCX, explicit sides take precedence over the box,
+        // independently of the order in which they were supplied.
+        let Some(mut line) = self.edges[side].or(self.all) else {
+            return;
+        };
+        let actual = self.lines.and_then(|l| l[side]);
+        if line.style == BorderStyle::None && actual.is_none() && !had_border {
+            return;
+        }
+        if let Some(edge) = actual
+            && line.style != BorderStyle::None
+        {
+            line.shadow = edge.shadow;
+            line.frame = edge.frame;
+        }
+        values.push(V::PageBorder(side as u8, line));
     }
 }
 
@@ -588,13 +593,7 @@ pub(crate) fn replay_section(doc: &super::Doc) -> (Props<'static>, bool) {
             _ => continue,
         };
         if let Some(v) = v {
-            let prop = match v {
-                Value::Int(n) => PropValue::Int(n),
-                Value::Bool(flag) => PropValue::Bool(flag),
-                Value::Text(text) => PropValue::Text(text),
-                Value::Token(token) => PropValue::from(token),
-                _ => PropValue::from(v.to_string()),
-            };
+            let prop = super::super::metadata::replay_value(v);
             props.push(Key::wire(spec.name), prop);
         }
     }

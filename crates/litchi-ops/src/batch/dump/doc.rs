@@ -1,48 +1,10 @@
 //! Settings that can be restored to the one section on a blank DOC.
-use super::{Code, Command, ElementKind, Error, FileFormat, Node, Out, Props, Result};
-use crate::format::{doc, ole_metadata};
+use super::{Code, Error, FileFormat, Out, Props};
+use crate::format::doc;
 use crate::transaction::SemanticLimits;
 
-pub(super) fn settings(out: &mut Out, root: &Node<'_>, source: &doc::Doc) -> Result<()> {
-    let mut document = Props::new();
-    let mut target = litchi_ole_common::property_set::SummaryProperties::new();
-    let mut skipped = false;
-    for (key, value) in out.props(root, ElementKind::Document, Command::Set, &[])? {
-        let include = match key.as_str() {
-            "extended.application" if value.as_text() == Some(litchi_core::producer::NAME) => false,
-            "mirrorMargins" | "autoHyphenation" | "evenAndOddHeaders" => {
-                matches!(value, crate::PropValue::Bool(true))
-            },
-            "defaultTabStop" => match source
-                .parsed()
-                .layout_value(litchi_doc::section::LayoutField::TabStop)
-            {
-                Some(1..=32767) => true,
-                Some(0) | None => false,
-                _ => {
-                    skipped = true;
-                    false
-                },
-            },
-            "docGrid.type" | "docGrid.charSpace" | "docGrid.linePitch" => {
-                !matches!(value, crate::PropValue::Int(0)) && value.as_text() != Some("default")
-            },
-            name => {
-                let name = if name == "extended.application" {
-                    "application"
-                } else {
-                    name
-                };
-                let assignment = Props::new().with(crate::Key::wire(name), value.reborrow());
-                let valid = ole_metadata::apply(&mut target, &assignment, FileFormat::Doc).is_ok();
-                skipped |= !valid;
-                valid
-            },
-        };
-        if include {
-            document.push(key, value);
-        }
-    }
+pub(super) fn settings(out: &mut Out, source: &doc::Doc) {
+    let (document, skipped) = doc::replay_document(source);
     if skipped {
         warn(
             out,
@@ -58,7 +20,7 @@ pub(super) fn settings(out: &mut Out, root: &Node<'_>, source: &doc::Doc) -> Res
     }
     let added = usize::from(!document.is_empty()) + usize::from(!section.is_empty());
     if added == 0 {
-        return Ok(());
+        return;
     }
     let limits = SemanticLimits::default();
     if out.items.len() + added > limits.max_operations() {
@@ -71,11 +33,10 @@ pub(super) fn settings(out: &mut Out, root: &Node<'_>, source: &doc::Doc) -> Res
     } else {
         // Keep the font declaration first. Settings then share endpoints
         // on the small template and never split an append or layout run.
-        out.set("/", document);
         out.set("/section[1]", section);
+        out.set("/", document);
         out.items[1..].rotate_right(added);
     }
-    Ok(())
 }
 
 /// Estimate an upper working size from the emitted text, without reading
@@ -162,7 +123,6 @@ mod tests {
         let File::Doc(doc) = &file else {
             unreachable!()
         };
-        let root = file.get("/").unwrap();
         for message in ["snapshot budget", "batch item limit"] {
             let mut out = Out::new(FileFormat::Doc);
             out.items.push(BatchItem::new("meta"));
@@ -184,7 +144,7 @@ mod tests {
                     });
             }
             let before = out.items.clone();
-            settings(&mut out, &root, doc).unwrap();
+            settings(&mut out, doc);
             assert_eq!(out.items, before);
             assert_eq!(out.warnings.len(), 1);
             assert!(out.warnings[0].message().contains(message));
