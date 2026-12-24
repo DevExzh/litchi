@@ -92,6 +92,7 @@ mod runs;
 mod selection;
 pub(crate) mod sheet;
 mod sheet_write;
+mod sort;
 mod spec;
 mod structure;
 mod views;

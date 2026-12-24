@@ -432,6 +432,12 @@ impl Xlsx {
         if let Some(link) = link {
             return self.set_cell_link(&target, &props, &link, limits);
         }
+        if props
+            .iter()
+            .any(|(key, _)| super::sort::TABLE.lookup(key.as_str()).is_some())
+        {
+            return super::sort::set(self, &target, &props, limits);
+        }
         if let Some(commit) = self.try_set_merge(&target, &props, limits)? {
             return Ok(commit);
         }

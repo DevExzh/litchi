@@ -25,6 +25,8 @@ use presentation::presentation;
 mod charts;
 #[cfg(feature = "xlsx")]
 mod data_bars;
+#[cfg(feature = "xlsx")]
+mod sorts;
 #[cfg(feature = "xlsb")]
 mod xlsb;
 
@@ -1851,6 +1853,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     let workbook_start = out.items.len();
     #[cfg(feature = "xlsx")]
     let mut bars = data_bars::Bars::default();
+    #[cfg(feature = "xlsx")]
+    let mut sorts = sorts::Sorts::default();
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
     let mut sheets = 0_usize;
@@ -1877,6 +1881,13 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         } else {
             &["hidden"]
         };
+        #[cfg(feature = "xlsx")]
+        let props = if format == FileFormat::Xlsx {
+            sorts.collect(out, &child, sheets, exclude)?
+        } else {
+            out.props(&child, ElementKind::Sheet, Command::Add, exclude)?
+        };
+        #[cfg(not(feature = "xlsx"))]
         let props = out.props(&child, ElementKind::Sheet, Command::Add, exclude)?;
         if sheets == 1 {
             // The created workbook has its first sheet already.
@@ -2041,6 +2052,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         out.set("/", settings);
         bars.emit(out);
+        sorts.emit(out);
     }
     Ok(())
 }

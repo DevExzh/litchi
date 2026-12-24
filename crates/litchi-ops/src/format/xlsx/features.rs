@@ -308,6 +308,7 @@ fn sqref(validation: &xlsx::data_validation::Validation) -> String {
 // Listing
 
 pub(crate) struct SheetSettings {
+    pub(crate) sort: Option<Result<(xlsx::Rect, String)>>,
     common: super::spec::print::Settings,
     paper: Option<u32>,
     fit: Option<(u16, u16)>,
@@ -352,6 +353,12 @@ impl SheetSettings {
             6 => self.protection.hash.clone().map(owned),
             7 => self.protection.salt.clone().map(owned),
             8 => self.protection.spin_count.map(int),
+            9 => self
+                .sort
+                .as_ref()?
+                .as_ref()
+                .ok()
+                .map(|(_, v)| owned(v.clone())),
             _ => None,
         }
     }
@@ -401,6 +408,11 @@ impl SheetHandle {
             Ok(details.settings)
         })?;
         Ok(SheetSettings {
+            sort: if request.is_none_or(|k| k.eq_ignore_ascii_case("sort")) {
+                self.sort().transpose()
+            } else {
+                None
+            },
             common,
             paper,
             fit,
