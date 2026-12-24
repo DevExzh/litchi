@@ -46,7 +46,7 @@ impl DrawingSource {
     ) -> Result<Vec<Element<C>>> {
         let limits = limits.validate()?;
         let (mut elements, _, _) = scan::inventory(self.bytes(), limits, Some(self))?;
-        resolve(&mut elements, relationships, image, limits)?;
+        resolve(&mut elements, relationships, &image, limits)?;
         Ok(elements)
     }
 }

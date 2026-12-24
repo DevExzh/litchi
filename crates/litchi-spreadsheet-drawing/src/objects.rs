@@ -847,7 +847,7 @@ fn fragment_elements(fragment: &str) -> Result<usize> {
 fn resolve<C>(
     elements: &mut [Element<C>],
     relationships: &Relationships,
-    image: impl Fn(&PackURI) -> Option<(String, u64)>,
+    image: &dyn Fn(&PackURI) -> Option<(String, u64)>,
     limits: Limits,
 ) -> Result<()> {
     for element in elements {
@@ -1507,7 +1507,7 @@ pub fn read<C: Color>(
 ) -> Result<Vec<Element<C>>> {
     let limits = limits.validate()?;
     let (mut elements, _, _) = scan(xml, limits)?;
-    resolve(&mut elements, relationships, image, limits)?;
+    resolve(&mut elements, relationships, &image, limits)?;
     Ok(elements)
 }
 
