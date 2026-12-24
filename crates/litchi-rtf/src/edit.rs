@@ -59,7 +59,7 @@ pub use producer_paragraphs::appearance::{LineRule, ParagraphAppearance};
 pub use resources::RunTables;
 pub use run_format::{RunFormatPatch, Script};
 use run_format::{byte_offsets, run_transport, slot};
-pub use table::{TableFormat, TableTarget};
+pub use table::{BodyTables, TableChange, TableFormat, TableTarget};
 pub use transfer::TransferPlan;
 
 /// Finite step and retained-weight bounds for [`History`].

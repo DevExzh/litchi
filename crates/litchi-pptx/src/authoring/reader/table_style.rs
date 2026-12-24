@@ -116,36 +116,18 @@ impl Reader<'_> {
         let rows = table.rows.len();
         let cols = table.columns.len();
         let flag = |name| props.attr_bool(name) == Some(true);
+        let switches = crate::table::Properties {
+            first_row: flag("firstRow"),
+            last_row: flag("lastRow"),
+            first_col: flag("firstCol"),
+            last_col: flag("lastCol"),
+            band_row: flag("bandRow"),
+            band_col: flag("bandCol"),
+            style_id: None,
+        };
         for (r, (_, cells)) in table.rows.iter_mut().enumerate() {
             for (c, cell) in cells.iter_mut().enumerate() {
-                let top = r == 0 && flag("firstRow");
-                let bottom = r + 1 == rows && flag("lastRow");
-                let left = c == 0 && flag("firstCol");
-                let right = c + 1 == cols && flag("lastCol");
-                let h = if (r.saturating_sub(usize::from(flag("firstRow")))) % 2 == 0 {
-                    "band1H"
-                } else {
-                    "band2H"
-                };
-                let v = if (c.saturating_sub(usize::from(flag("firstCol")))) % 2 == 0 {
-                    "band1V"
-                } else {
-                    "band2V"
-                };
-                // Most specific first. Explicit cell and run settings take precedence.
-                for (name, active) in [
-                    ("nwCell", top && left),
-                    ("neCell", top && right),
-                    ("swCell", bottom && left),
-                    ("seCell", bottom && right),
-                    ("firstRow", top),
-                    ("lastRow", bottom),
-                    ("firstCol", left),
-                    ("lastCol", right),
-                    (h, flag("bandRow")),
-                    (v, flag("bandCol")),
-                    ("wholeTbl", true),
-                ] {
+                for (name, active) in switches.regions(r, c, rows, cols) {
                     if active && let Some(region) = regions.get(name) {
                         region.apply(
                             cell,
@@ -185,5 +167,44 @@ impl Region {
                 run.props.latin.clone_from(&self.text.latin);
             }
         }
+    }
+}
+
+impl crate::table::Properties {
+    /// Applicable cell regions, most specific first.
+    pub(crate) fn regions(
+        &self,
+        r: usize,
+        c: usize,
+        rows: usize,
+        cols: usize,
+    ) -> [(&'static str, bool); 11] {
+        let top = r == 0 && self.first_row;
+        let bottom = r + 1 == rows && self.last_row;
+        let left = c == 0 && self.first_col;
+        let right = c + 1 == cols && self.last_col;
+        let h = if (r.saturating_sub(usize::from(self.first_row))) % 2 == 0 {
+            "band1H"
+        } else {
+            "band2H"
+        };
+        let v = if (c.saturating_sub(usize::from(self.first_col))) % 2 == 0 {
+            "band1V"
+        } else {
+            "band2V"
+        };
+        [
+            ("nwCell", top && left),
+            ("neCell", top && right),
+            ("swCell", bottom && left),
+            ("seCell", bottom && right),
+            ("firstRow", top),
+            ("lastRow", bottom),
+            ("firstCol", left),
+            ("lastCol", right),
+            (h, self.band_row),
+            (v, self.band_col),
+            ("wholeTbl", true),
+        ]
     }
 }

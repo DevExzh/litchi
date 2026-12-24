@@ -95,8 +95,19 @@ pub(super) fn parse_formats(
     let mut text_deleted = false;
     let mut mapped_opaque_records = 0usize;
     let mut pending_begin = false;
-    for value in records.iter().skip(1).take(records.len() - 2) {
+    for (i, value) in records.iter().enumerate().skip(1).take(records.len() - 2) {
         let data = &input[value.body_start..value.body_end];
+        if value.kind == 0x089e
+            && let Some(details) = details.as_deref_mut()
+        {
+            if legend_depth == Some(depth) {
+                details.legend_overlay = super::package::plot::overlay(data);
+            } else if depth == 1
+                && let Some(n) = super::package::plot::blanks::read(input, data, &records[i + 1..])
+            {
+                details.blank_override = Some(n);
+            }
+        }
         if pending_line.is_some() && value.kind != LINE_FORMAT {
             return invalid(
                 value.kind,
@@ -202,6 +213,9 @@ pub(super) fn parse_formats(
                 depth -= 1;
             },
             CHART => {
+                if let Some(details) = details.as_deref_mut() {
+                    details.plot_fill = Some(super::FrameFill::None);
+                }
                 let area = super::chart_area::decode(data)?;
                 let rect = area.rect();
                 chart.x = rect.x;
@@ -604,6 +618,14 @@ pub(super) fn parse_formats(
             FRAME | CRT_LINK | SERIES_FORMAT | SERIES_PARENT | BAR_SHAPE => {
                 match value.kind {
                     FRAME => {
+                        if let Some(details) = details.as_deref_mut() {
+                            let fill = || super::package::plot::frame(input, &records[i + 1..]);
+                            if depth == 1 {
+                                details.chart_fill = fill();
+                            } else if depth == 2 && records[i - 1].kind == PLOT_AREA {
+                                details.plot_fill = fill();
+                            }
+                        }
                         frame::Frame::from_payload(data)
                             .map_err(|error| graph_error(FRAME, error))?;
                     },

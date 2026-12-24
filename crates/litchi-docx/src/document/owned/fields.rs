@@ -2,14 +2,80 @@
 
 use litchi_core::Position;
 
-use super::super::transaction::fields::{Fields, Outcome, Update};
+use super::super::transaction::fields::{FieldOptions, Fields, Outcome, Update};
 use super::super::{
     ElementPath, Result,
     marks::{self, Change, Kind, Properties},
 };
-use super::Edit;
+use super::{Edit, NoteKind, StoryTarget, equation_object::Owner};
+use crate::part_scan;
 
 impl Edit<crate::Package> {
+    /// Remove a field and any images, objects and notes used only by it.
+    ///
+    /// # Errors
+    /// Returns an error for a stale index, an incomplete field or an
+    /// unreadable document relationship or notes part.
+    pub fn remove_field(&mut self, fields: &Fields, field: usize) -> Result<()> {
+        let mut before = self.referenced_main_relationships()?;
+        self.refresh_fields(fields, &[Update::RemoveField { field }])?;
+        for kind in [NoteKind::Footnote, NoteKind::Endnote] {
+            let ids = fields.released_notes(field, kind);
+            if ids.is_empty() {
+                continue;
+            }
+            let Some((part, rel)) = self.related_part(kind.relationship(self.is_strict()?))? else {
+                continue;
+            };
+            let Some(xml) = self.part_payload(&part)? else {
+                continue;
+            };
+            let tree = part_scan::scan(&xml, 1)?;
+            let mut updated = Vec::new();
+            let mut cursor = 0;
+            let mut keep = false;
+            for i in tree.children(0) {
+                let note = &tree.elements[i];
+                if note.is(kind.local_name().as_bytes()) {
+                    if matches!(
+                        note.attribute(b"type"),
+                        Some("separator" | "continuationSeparator" | "continuationNotice")
+                    ) {
+                        continue;
+                    }
+                    if note
+                        .attribute(b"id")
+                        .and_then(|id| id.trim().parse().ok())
+                        .is_some_and(|id| ids.binary_search(&id).is_ok())
+                    {
+                        updated.extend_from_slice(&xml[cursor..note.start]);
+                        cursor = note.end;
+                        continue;
+                    }
+                }
+                keep = true;
+            }
+            if cursor == 0 {
+                continue;
+            }
+            if keep {
+                updated.extend_from_slice(&xml[cursor..]);
+                let owner = Owner::Story {
+                    target: StoryTarget::Part(&part),
+                    part: part.clone(),
+                };
+                let referenced = self.owner_referenced(&owner)?;
+                self.replace_part(&part, updated)?;
+                self.drop_released(&owner, &referenced)?;
+            } else {
+                // Notes use implicit relationships. Release the part only
+                // after its last ordinary note is gone.
+                before.insert(rel);
+            }
+        }
+        self.drop_released_relationships(&before)
+    }
+
     /// Edit a main-story mark. Permission start ids must be unique across stories.
     /// Removing a boundary keeps its partner and all intervening text.
     ///
@@ -35,7 +101,7 @@ impl Edit<crate::Package> {
     /// As [`Self::edit_story`] and [`Self::edit_inline_mark`].
     pub fn edit_story_inline_mark(
         &mut self,
-        target: super::StoryTarget<'_>,
+        target: StoryTarget<'_>,
         paragraph: &ElementPath,
         kind: Kind,
         change: Change<'_>,
@@ -214,5 +280,21 @@ impl<P: Clone> Edit<P> {
     ) -> Result<Position> {
         self.inner_mut()?
             .insert_field_at(paragraph, at, instruction, result)
+    }
+
+    /// Insert a complex field with optional locking and vertical placement.
+    ///
+    /// # Errors
+    /// As [`Self::insert_field_at`].
+    pub fn insert_formatted_field_at(
+        &mut self,
+        paragraph: &ElementPath,
+        at: Option<Position>,
+        instruction: &str,
+        result: Option<&str>,
+        options: FieldOptions,
+    ) -> Result<Position> {
+        self.inner_mut()?
+            .insert_formatted_field_at(paragraph, at, instruction, result, options)
     }
 }

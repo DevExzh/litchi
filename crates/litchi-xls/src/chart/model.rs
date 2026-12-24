@@ -943,6 +943,14 @@ pub struct ChartDetails {
     pub(super) axis_title_deleted: [bool; 3],
     /// Office 2007 layout attached to the legend.
     pub legend_layout: Option<crate::CrtLayout12>,
+    /// Excel's display override for blank values (0 for gap, 2 for span).
+    pub blank_override: Option<u8>,
+    /// Overlay flag in the legend's Excel chart extension.
+    pub legend_overlay: Option<bool>,
+    /// Explicit fill of the outer chart frame.
+    pub chart_fill: Option<super::FrameFill>,
+    /// Plot fill, including no fill when Excel omitted the frame.
+    pub plot_fill: Option<super::FrameFill>,
 }
 
 impl ChartDetails {

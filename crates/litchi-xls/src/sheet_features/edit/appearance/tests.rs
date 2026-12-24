@@ -839,22 +839,17 @@ fn pivot_ranges_and_secondary_pie_masks_are_font_free() {
 }
 
 #[test]
-fn null_index_placeholders_still_allow_unrelated_defined_names() {
+fn litchi_placeholders_are_repaired_when_adding_defined_names() {
     let bytes = include_bytes!("../../../../../../test-data/workbook-display/formatted-sheets.xls");
     let package = crate::Package::from_bytes(bytes).unwrap();
     let mut edit = package.edit_sheet_features().unwrap();
-    edit.ensure_ready().unwrap();
-    refused_unchanged(&mut edit);
-    let index = |data: &[u8]| {
-        let g = globals(data).unwrap();
-        g.records[g.first(EXT_SST).unwrap()].payload(data).to_vec()
-    };
-    let before = index(&edit.stream);
-    assert!(before[2..].iter().all(|&b| b == 0));
     edit.add_defined_name("Totals", "Summary!$A$1:$B$4", None)
         .unwrap();
-    assert_eq!(before, index(&edit.stream));
     let saved = edit.commit().unwrap().into_package();
+    let stream = saved.workbook_stream().unwrap();
+    let g = globals(&stream).unwrap();
+    let ext = g.records[g.first(EXT_SST).unwrap()];
+    assert!(g.ext_sst_buckets(&stream, ext).is_some());
     assert_eq!(saved.reader_ref().unwrap().defined_names().len(), 1);
 }
 

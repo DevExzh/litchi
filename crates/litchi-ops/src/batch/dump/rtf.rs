@@ -1,0 +1,219 @@
+//! Build the rectangular grid in one item. Only cells containing the
+//! data delimiters need separate text assignments.
+
+pub(super) mod objects;
+
+use super::{Code, ElementKind, Error, FileFormat, Out, Props};
+use crate::{Key, format::rtf::Node, transaction::SemanticLimits};
+use litchi_rtf::{TableCellBorders, TableRowBorders, TableRowHeight};
+
+#[derive(Default)]
+pub(super) struct Tables {
+    pub(super) pending: Vec<(usize, super::BatchItem<'static>)>,
+    bytes: usize,
+    warned: bool,
+}
+
+pub(super) fn table(out: &mut Out, node: &Node<'_>, parent: &str) {
+    if !emit(out, node, parent) && !out.rtf_tables.warned {
+        out.rtf_tables.warned = true;
+        out.warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                "dump omitted RTF tables outside the body, unsupported cell content or formatting, or tables beyond replay limits",
+            )
+            .with_format(FileFormat::Rtf),
+        );
+    }
+}
+
+/// Half the space between cells that `add table` writes, in twips.
+const ADDED_HALF_GAP: u16 = 108;
+
+/// The cell borders `add table` writes for a table with these row borders.
+fn added_borders(
+    row: &TableRowBorders,
+    r: usize,
+    last_row: usize,
+    c: usize,
+    last_col: usize,
+) -> TableCellBorders {
+    let side = |outer: bool, edge, inner| if outer { edge } else { inner };
+    TableCellBorders {
+        top: side(r == 0, row.top, row.horizontal),
+        bottom: side(r == last_row, row.bottom, row.horizontal),
+        left: side(c == 0, row.left, row.vertical),
+        right: side(c == last_col, row.right, row.vertical),
+        ..Default::default()
+    }
+}
+
+fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
+    let Some((table, body, position, loss)) = node.replay_table() else {
+        return false;
+    };
+    let Some(first) = table.rows().first() else {
+        return false;
+    };
+    let cols = table
+        .rows()
+        .iter()
+        .map(|r| r.cell_count())
+        .max()
+        .unwrap_or(0);
+    let cells = cols.saturating_mul(table.row_count());
+    let limits = SemanticLimits::default();
+    if cols == 0 || cells > limits.max_staged_bytes() / 512 {
+        return false;
+    }
+    let mut exact = !loss;
+    let mut data = String::new();
+    let mut extra = Vec::new();
+    let mut props = Props::new();
+    let mut widths = String::new();
+    let left = first.geometry().left_edge_twips().unwrap_or(0);
+    let mut last = left;
+    for c in first.cells() {
+        let Some(edge) = c
+            .right_boundary()
+            .filter(|&e| e > last && e.saturating_sub(left) <= 31680)
+        else {
+            widths.clear();
+            break;
+        };
+        if !widths.is_empty() {
+            widths.push(',');
+        }
+        widths.push_str(&edge.saturating_sub(last).to_string());
+        last = edge;
+    }
+    if !widths.is_empty() && first.cell_count() == cols {
+        props.push(Key::wire("colWidths"), widths);
+    } else {
+        exact = false;
+    }
+    let borders = first.borders();
+    for (key, side) in [
+        ("border.top", borders.top),
+        ("border.bottom", borders.bottom),
+        ("border.left", borders.left),
+        ("border.right", borders.right),
+        ("border.horizontal", borders.horizontal),
+        ("border.vertical", borders.vertical),
+    ] {
+        if let Some(b) = side {
+            if let Some(text) = node.table_border(&b) {
+                props.push(Key::wire(key), text);
+            } else {
+                exact = false;
+            }
+        }
+    }
+    let mut size = cells * 512;
+    let last_row = table.row_count() - 1;
+    for (r, row) in table.rows().iter().enumerate() {
+        let geometry = row.geometry();
+        exact &= row.cell_count() == cols
+            && row.borders() == borders
+            && row.table_style().is_none()
+            && *row.padding() == Default::default()
+            && *row.spacing() == Default::default()
+            && row.direction().is_none()
+            && geometry.height() == TableRowHeight::Automatic
+            && geometry.left_edge_twips().unwrap_or(0) == 0
+            && geometry.indent().is_none_or(|i| i.value() == 0)
+            && geometry.half_gap_twips() == Some(ADDED_HALF_GAP)
+            && row.positioning().is_empty()
+            && row.shading() == Default::default()
+            && *row.layout() == Default::default();
+        if r != 0 {
+            data.push(';');
+        }
+        for (i, c) in row.cells().iter().enumerate() {
+            exact &= c.merge() == Default::default()
+                && c.story_events().is_empty()
+                && c.picture_references().is_empty()
+                && c.paragraphs().iter().all(|p| {
+                    p.alignment() == litchi_rtf::Alignment::Left
+                        && !p.has_additional_formatting()
+                        && p.frame().is_none()
+                })
+                && *c.layout() == Default::default()
+                && *c.padding() == Default::default()
+                && *c.spacing() == Default::default()
+                && c.shading() == Default::default()
+                && *c.borders() == added_borders(borders, r, last_row, i, cols - 1)
+                && first
+                    .cells()
+                    .get(i)
+                    .is_some_and(|a| a.right_boundary() == c.right_boundary());
+            let text = c.text();
+            size = size.saturating_add(text.len().saturating_mul(12));
+            if size > limits.max_staged_bytes()
+                || text
+                    .chars()
+                    .any(|ch| ch.is_control() && !matches!(ch, '\t' | '\n'))
+            {
+                return false;
+            }
+            if i != 0 {
+                data.push(',');
+            }
+            if text.contains([',', ';']) {
+                extra.push((r, i, text));
+            } else {
+                data.push_str(text);
+            }
+        }
+    }
+    let state = &mut out.rtf_tables;
+    // Tables share one body edit. Charge the complete encoded grid and
+    // any later cell text commands against the same replay limits.
+    let bytes = state.bytes.saturating_add(size);
+    let t = state.pending.len() + 1;
+    let operations = out.items.len() + t + extra.len();
+    let overhead = operations.saturating_mul(512);
+    if operations > limits.max_operations()
+        || bytes.saturating_add(body).saturating_add(overhead) > limits.max_staged_bytes()
+        || bytes / 4 + body + overhead / 4 >= litchi_rtf::SourceLimits::default().max_events()
+    {
+        return false;
+    }
+    state.bytes = bytes;
+    props.push(Key::wire("rows"), table.row_count());
+    props.push(Key::wire("cols"), cols);
+    props.push(Key::wire("data"), data);
+    out.add(parent, ElementKind::Table, props);
+    if let Some(item) = out.items.pop() {
+        out.rtf_tables.pending.push((position, item));
+    }
+    for (r, i, text) in extra {
+        out.set(
+            &format!("{parent}/tbl[{t}]/tr[{}]/tc[{}]", r + 1, i + 1),
+            Props::new().with(Key::wire("text"), text.to_owned()),
+        );
+    }
+    exact
+}
+
+// Body children expose paragraphs first. Merge the two ordered streams,
+// keeping delimiter-bearing cell assignments after all the adds.
+pub(super) fn order(out: &mut Out, first: usize) {
+    let mut pending = std::mem::take(&mut out.rtf_tables.pending)
+        .into_iter()
+        .peekable();
+    let mut paragraphs = 0;
+    for item in out.items.split_off(first) {
+        let paragraph = item.kind.as_deref() == Some("paragraph");
+        if paragraph || item.command.as_str() == "set" {
+            while let Some((_, table)) = pending.next_if(|(n, _)| *n <= paragraphs) {
+                out.items.push(table);
+            }
+        }
+        paragraphs += usize::from(paragraph);
+        out.items.push(item);
+    }
+    for (_, table) in pending {
+        out.items.push(table);
+    }
+}

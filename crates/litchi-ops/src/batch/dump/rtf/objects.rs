@@ -5,7 +5,7 @@ use super::{Code, ElementKind, Error, Out, Props};
 use crate::{Key, transaction::SemanticLimits};
 use litchi_rtf::{BodyStoryEvent as Event, ImageType, Package, Picture};
 
-pub(super) fn append(out: &mut Out, package: &Package) {
+pub(in crate::batch::dump) fn append(out: &mut Out, package: &Package) {
     let raw = package.raw();
     let bookmarks = raw.bookmarks().bookmarks();
     if package.fields().is_empty() && package.pictures().is_empty() && bookmarks.is_empty() {
