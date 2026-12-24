@@ -59,21 +59,33 @@ pub(super) fn validate(props: &Props<'_>, active: u8) -> Result<()> {
 // Changing the selected font can change the character set used to
 // decode existing bytes. Retry without that font before dropping any
 // independent size, language or emphasis requested in the same item.
-pub(super) fn key<'a>(props: &'a Props<'_>) -> Option<&'a str> {
+pub(super) fn key<'a>(props: &'a Props<'_>, active: u8) -> Option<&'a str> {
     let mut script = None;
+    let mut font = None;
     for (k, _) in props.iter() {
         let name = k.as_str();
-        match index(name) {
-            Some(0..=4 | 12..=15) => return Some(name),
-            Some(_) if script.is_none() => script = Some(name),
-            _ => {},
+        let Some(i) = index(name) else {
+            continue;
+        };
+        let selected = match i {
+            0 => 3,
+            1..=4 => 1 << (i - 1),
+            12..=15 => 1 << (i - 12),
+            _ => {
+                script.get_or_insert(name);
+                continue;
+            },
+        };
+        if selected & active != 0 {
+            return Some(name);
         }
+        font.get_or_insert(name);
     }
-    script
+    font.or(script)
 }
 
 pub(super) fn refusal(props: &Props<'_>, error: Error) -> Error {
-    named_refusal(key(props), error)
+    named_refusal(key(props, 0), error)
 }
 
 pub(super) fn named_refusal(key: Option<&str>, error: Error) -> Error {

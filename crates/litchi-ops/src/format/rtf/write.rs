@@ -563,6 +563,12 @@ fn set_properties(
             }
             patch = run_property(file, patch, current, name, value, &mut tables)?;
         }
+        // A matching font role needs no style change, even for a
+        // read-only definition. Keep all nonempty patches subject to
+        // the native style restrictions.
+        if patch.is_empty() && !props.is_empty() {
+            return publish_format(file, native_edit(file, limits)?.commit()?, limits);
+        }
         let native = file
             .0
             .package
@@ -612,7 +618,9 @@ fn set_properties(
                 before_text_bytes,
                 limits,
             )
-            .map_err(|e| scripts::refusal(&props, e));
+            .map_err(|e| {
+                scripts::named_refusal(scripts::key(&props, current.unwrap_or_default().active), e)
+            });
         },
         MutationTargets::Destination(targets) => {
             return destination::publish_texts(file, targets.as_slice(), &props, limits);

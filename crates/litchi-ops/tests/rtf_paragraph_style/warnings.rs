@@ -317,6 +317,7 @@ fn a_failed_font_splice_names_its_item_and_keeps_the_other_properties() {
     let file = open_bytes(src.as_slice()).unwrap();
     let run = "/body/p[1]/r[2]";
     check(src, run, ("italic", "true"), ("Font.EA", "Arial"));
+    check(src, run, ("font.cs", "Arial"), ("Font.EA", "Arial"));
     let items = [
         set("/body/p[1]/r[1]", &[("kern", "8")]),
         set(
