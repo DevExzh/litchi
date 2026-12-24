@@ -949,7 +949,7 @@ pub struct ChartDetails {
     pub legend_overlay: Option<bool>,
     /// Explicit fill of the outer chart frame.
     pub chart_fill: Option<super::FrameFill>,
-    /// Explicit fill of the plot frame.
+    /// Plot fill, including no fill when Excel omitted the frame.
     pub plot_fill: Option<super::FrameFill>,
 }
 

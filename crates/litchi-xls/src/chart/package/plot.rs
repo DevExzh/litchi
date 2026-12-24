@@ -109,7 +109,6 @@ pub(crate) fn plot_replacement(
     let word = |at, n: u16| (at..at + 2, n.to_le_bytes().to_vec());
     let (range, bytes) = match change {
         Legend(_) | LegendOverlay(_) => legend::patch(input, &records, c, &stored.details, change)?,
-        PlotFill(FrameFill::None) if !c.plot_area_present => return Ok(None),
         ChartFill(v) | PlotFill(v) => fill::patch(
             input,
             &records,

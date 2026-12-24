@@ -213,6 +213,9 @@ pub(super) fn parse_formats(
                 depth -= 1;
             },
             CHART => {
+                if let Some(details) = details.as_deref_mut() {
+                    details.plot_fill = Some(super::FrameFill::None);
+                }
                 let area = super::chart_area::decode(data)?;
                 let rect = area.rect();
                 chart.x = rect.x;

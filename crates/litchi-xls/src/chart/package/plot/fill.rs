@@ -153,6 +153,13 @@ pub(super) fn patch(
             _ => (),
         }
     }
+    if plot
+        && target.is_none()
+        && fill == FrameFill::None
+        && !records.iter().any(|r| r.kind == PLOT_AREA)
+    {
+        return Ok((0..0, Vec::new()));
+    }
     let current = target
         .map(|t| parse(input, t).ok_or_else(unsupported))
         .transpose()?;

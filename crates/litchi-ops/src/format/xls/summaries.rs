@@ -390,11 +390,7 @@ fn chart(index: usize, source: chart::SeriesSource, details: chart::ChartDetails
             },
             details.legend_overlay.map(Value::Bool),
             details.chart_fill.map(super::chart::fill_value),
-            if c.plot_area_present {
-                details.plot_fill.map(super::chart::fill_value)
-            } else {
-                Some(super::text("none"))
-            },
+            details.plot_fill.map(super::chart::fill_value),
             gap_depth,
             angle,
             explosion.map(int),
