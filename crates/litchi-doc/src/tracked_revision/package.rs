@@ -50,6 +50,7 @@ mod layout;
 mod pictures;
 mod properties;
 mod styles;
+pub(crate) use styles::StyleUsers;
 
 pub(crate) use equation::ObjectFieldInsert;
 pub(crate) use properties::BookmarkRange;

@@ -2,6 +2,8 @@
 
 #[cfg(feature = "doc")]
 mod doc;
+#[cfg(feature = "doc")]
+pub(crate) use doc::{Skip as DocSkip, StyleChange as DocStyleChange};
 #[cfg(feature = "pptx")]
 mod pptx;
 #[cfg(feature = "rtf")]

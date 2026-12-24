@@ -4,6 +4,7 @@
 use super::{CharacterEffect, CharacterValue, Edit, Error, ParagraphValue, Refusal, Result};
 use crate::parts::styles::{StyleDefinition, StyleKind, StyleSheet};
 use crate::sprm::Grpprl;
+use crate::tracked_revision::StyleUsers;
 use crate::writer::stylesheet;
 use std::collections::HashSet;
 
@@ -106,7 +107,7 @@ impl StyleUpdate<'_> {
                 || name.contains([',', '\0'])
                 || units > 253
                 || names.contains(&name.to_lowercase())
-                    && !existing.is_some_and(|s| s.name.to_lowercase() == name.to_lowercase())
+                    && existing.is_none_or(|s| s.name.to_lowercase() != name.to_lowercase())
             {
                 return Err(key);
             }
@@ -199,6 +200,7 @@ pub struct StyleEdits<'a> {
     names: HashSet<String>,
     changes: usize,
     property: Option<&'static str>,
+    users: Option<StyleUsers>,
 }
 
 impl Edit {
@@ -217,11 +219,17 @@ impl Edit {
             names,
             changes: 0,
             property: None,
+            users: None,
         })
     }
     pub(crate) fn write_style(&mut self, index: u16, change: &StyleUpdate<'_>) -> Result<()> {
         let mut styles = self.styles()?;
         styles.stage(index, change)?;
+        styles.finish()
+    }
+    pub(crate) fn remove_style(&mut self, index: u16) -> Result<()> {
+        let mut styles = self.styles()?;
+        styles.remove(index)?;
         styles.finish()
     }
 }
@@ -446,11 +454,7 @@ impl StyleEdits<'_> {
             return Ok(false);
         }
         self.property = None;
-        let observed = self.edit.changes.len() + self.edit.auxiliary_operations + self.changes + 1;
-        let limit = self.edit.source.transaction_limits.operations;
-        if observed > limit {
-            return Err(Error::Refused(Refusal::OperationLimit { observed, limit }));
-        }
+        self.admit()?;
         let prior = change
             .name
             .and_then(|_| original.map(|s| s.name.to_lowercase()));
@@ -458,21 +462,75 @@ impl StyleEdits<'_> {
             .stage_record(index, record, change.linked)
             .map_err(Error::Invalid)?;
         if let Some(name) = prior {
-            // Word files can hold several styles of one name.
-            let shared = self.sheet.styles().iter().flatten().any(|s| {
-                std::iter::once(&s.name)
-                    .chain(&s.aliases)
-                    .any(|other| other.to_lowercase() == name)
-            });
-            if !shared {
-                self.names.remove(&name);
-            }
+            self.release(&name);
         }
         for name in [change.name, change.alias].into_iter().flatten() {
             self.names.insert(name.to_lowercase());
         }
         self.changes += 1;
         Ok(true)
+    }
+
+    /// Clear an unused custom style without renumbering the others.
+    ///
+    /// # Errors
+    /// Refuses built-in styles and names the user of a referenced one.
+    pub fn remove(&mut self, index: u16) -> Result<()> {
+        let refuse = |reason| Err(Error::Refused(Refusal::StyleRemoval(reason)));
+        let target = self.sheet.get(index).ok_or(INVALID)?;
+        if index < 15
+            || target.invariant_id != 0xffe
+            || !matches!(target.kind, StyleKind::Paragraph | StyleKind::Character)
+        {
+            return refuse(
+                "only unused custom paragraph or character styles can be removed".to_owned(),
+            );
+        }
+        if let Some(user) = self.sheet.styles().iter().flatten().find(|s| {
+            s.index != index
+                && (s.base_style == Some(index) || s.next_style == index || link(s) == Some(index))
+        }) {
+            return refuse(format!("style '{}' uses this style", user.name));
+        }
+        // Style edits never change the text, so one scan serves the group.
+        if self.users.is_none() {
+            self.users = Some(self.edit.editor.style_users().map_err(Error::Invalid)?);
+        }
+        if let Some(user) = self.users.as_ref().and_then(|users| users.of(index)) {
+            return refuse(user.to_owned());
+        }
+        self.admit()?;
+        let released = std::iter::once(&target.name)
+            .chain(&target.aliases)
+            .map(|name| name.to_lowercase())
+            .collect::<Vec<_>>();
+        self.sheet.clear_slot(index);
+        for name in released {
+            self.release(&name);
+        }
+        self.changes += 1;
+        Ok(())
+    }
+
+    fn admit(&self) -> Result<()> {
+        let observed = self.edit.changes.len() + self.edit.auxiliary_operations + self.changes + 1;
+        let limit = self.edit.source.transaction_limits.operations;
+        if observed > limit {
+            return Err(Error::Refused(Refusal::OperationLimit { observed, limit }));
+        }
+        Ok(())
+    }
+
+    // Word files can hold several styles of one name.
+    fn release(&mut self, name: &str) {
+        let shared = self.sheet.styles().iter().flatten().any(|s| {
+            std::iter::once(&s.name)
+                .chain(&s.aliases)
+                .any(|other| other.to_lowercase() == name)
+        });
+        if !shared {
+            self.names.remove(name);
+        }
     }
 
     /// Publish all staged definitions as one STSH.
@@ -517,50 +575,4 @@ fn rewrite_set(record: &mut Vec<u8>, offset: &mut usize, replacement: Option<&[u
         *offset = start + bytes.len();
     }
     Ok(())
-}
-
-impl Edit {
-    pub(crate) fn remove_style(&mut self, index: u16) -> Result<()> {
-        let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
-        let target = sheet.get(index).ok_or(INVALID)?;
-        if index < 15
-            || target.invariant_id != 0xffe
-            || !matches!(target.kind, StyleKind::Paragraph | StyleKind::Character)
-        {
-            return Err(Error::Refused(Refusal::StyleRemoval(
-                "only unused custom paragraph or character styles can be removed".to_owned(),
-            )));
-        }
-        if let Some(user) = sheet.styles().iter().flatten().find(|s| {
-            s.index != index
-                && (s.base_style == Some(index) || s.next_style == index || link(s) == Some(index))
-        }) {
-            return Err(Error::Refused(Refusal::StyleRemoval(format!(
-                "style '{}' uses this style",
-                user.name
-            ))));
-        }
-        if let Some(user) = self.editor.style_user(index).map_err(Error::Invalid)? {
-            return Err(Error::Refused(Refusal::StyleRemoval(user)));
-        }
-        let source = self
-            .editor
-            .table_slice(1)
-            .map_err(Error::Invalid)?
-            .ok_or(INVALID)?;
-        let mut data = source.to_vec();
-        let mut offset = 2 + usize::from(word(source, 0));
-        for slot in &sheet.styles()[..usize::from(index)] {
-            offset += 2 + slot
-                .as_ref()
-                .map_or(0, |s| s.raw_std.len().next_multiple_of(2));
-        }
-        put(&mut data, offset, 0);
-        data.drain(offset + 2..offset + 2 + target.raw_std.len().next_multiple_of(2));
-        self.ensure_operation_capacity()?;
-        self.editor.publish_styles(&data).map_err(Error::Invalid)?;
-        self.auxiliary_changed = true;
-        self.auxiliary_operations += 1;
-        Ok(())
-    }
 }

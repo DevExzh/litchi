@@ -387,3 +387,121 @@ fn renames_in_one_batch_keep_later_paths_and_share_one_publication() {
     check(result.file(), "/styles/New399", "bold", "true");
     assert!(result.file().to_bytes().unwrap().len() < 120_000);
 }
+
+fn remove(path: String) -> litchi_ops::BatchItem<'static> {
+    let mut item = litchi_ops::BatchItem::new("remove");
+    item.path = Some(path.into());
+    item
+}
+
+#[test]
+fn many_styles_are_removed_in_one_publication_in_dependency_order() {
+    let mut items = Vec::new();
+    for n in 0..1000 {
+        let mut item = add(&[]);
+        let base = format!("S{}", n - 1);
+        let mut props = vec![("name", format!("S{n}"))];
+        if n % 10 != 0 {
+            props.push(("basedOn", base));
+        }
+        item.props = Some(Props::from_wire(props));
+        items.push(item);
+    }
+    let full = blank()
+        .batch(&items, BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    let removals = (0..1000)
+        .rev()
+        .map(|n| remove(format!("/styles/S{n}")))
+        .collect::<Vec<_>>();
+    let result = full.batch(&removals, BatchMode::Atomic).unwrap();
+    assert!(result.file().get("/styles/S0").is_err());
+    let undone = result.patch().inverse().apply(result.file()).unwrap();
+    assert_eq!(undone.to_bytes().unwrap(), full.to_bytes().unwrap());
+
+    let wrong = [
+        remove("/styles/S999".into()),
+        remove("/styles/S990".into()),
+        remove("/styles/S998".into()),
+    ];
+    let error = full.batch(&wrong, BatchMode::Atomic).unwrap_err();
+    assert_eq!(error.item(), Some(1));
+    assert!(error.message().contains("S991"), "{error}");
+    // A name is free again once its style is gone.
+    let again = [remove("/styles/S999".into()), add(&[("name", "s999")])];
+    full.batch(&again, BatchMode::Atomic).unwrap();
+}
+
+#[test]
+fn skipped_properties_do_not_split_a_large_batch() {
+    let mut items = Vec::new();
+    for n in 0..600 {
+        let mut item = add(&[]);
+        item.props = Some(Props::from_wire([
+            ("name", format!("S{n}")),
+            ("fOnt.eaTheme", "majorEastAsia".to_owned()),
+            ("font", "W".repeat(150)),
+            ("italic", "true".to_owned()),
+        ]));
+        items.push(item);
+    }
+    let options = Options::new().unsupported(Unsupported::Warn);
+    let result = blank().batch_with(&items, &options).unwrap();
+    check(result.file(), "/styles/S599", "italic", "true");
+    let mut alone = items[0].clone();
+    let named = |item: &litchi_ops::ItemResult| {
+        let litchi_ops::ItemResult::Applied(applied) = item else {
+            panic!("expected an applied item")
+        };
+        applied
+            .warnings
+            .iter()
+            .map(|e| {
+                (
+                    e.code(),
+                    e.property_wire().map(str::to_owned),
+                    e.to_string(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let single = blank()
+        .batch_with(std::slice::from_ref(&alone), &options)
+        .unwrap();
+    assert_eq!(named(&single.value()[0]).len(), 2);
+    assert_eq!(named(&result.value()[0]), named(&single.value()[0]));
+    // A style that keeps nothing but refused properties is not changed.
+    alone = set(NORMAL, &[("COLOR", "accent1")]).into_owned();
+    let nothing = [alone.clone(), alone];
+    let kept = blank().batch_with(&nothing, &options).unwrap();
+    assert_eq!(kept.file().to_bytes().unwrap(), blank().to_bytes().unwrap());
+}
+
+#[test]
+fn a_refused_style_leaves_no_font_and_later_items_still_share_a_publication() {
+    let mut items = vec![add(&[
+        ("name", "Bad"),
+        ("font", "Never Used"),
+        ("size", "0pt"),
+    ])];
+    for n in 0..500 {
+        let mut item = add(&[]);
+        item.props = Some(Props::from_wire([("name", format!("S{n}"))]));
+        items.push(item);
+    }
+    let result = blank()
+        .batch_with(&items, &Options::new().mode(BatchMode::BestEffort))
+        .unwrap();
+    assert!(matches!(
+        result.value()[0],
+        litchi_ops::ItemResult::Failed(_)
+    ));
+    let bytes = result.file().to_bytes().unwrap();
+    assert!(bytes.len() < 80_000, "{}", bytes.len());
+    let face = "Never Used"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect::<Vec<_>>();
+    assert!(!bytes.windows(face.len()).any(|w| w == face));
+}

@@ -2,9 +2,10 @@
 
 use super::super::{Doc, Nav, WriteCommit, marks_write, node::Item, parts, spec};
 use super::{Assignment, Format, conflict, invalid, limit, run};
+use crate::batch::{DocSkip as Skip, DocStyleChange as StyleChange};
 use crate::error::{Code, Error, Result};
 use crate::props::{Key, Props};
-use crate::transaction::{LimitKind, SemanticLimits};
+use crate::transaction::{DocReport as Report, LimitKind, SemanticLimits};
 use crate::{NewNode, TargetArg};
 use litchi_core::selector::{Path, Step};
 use litchi_doc::body_text::{CharacterValue, StyleEdits, StyleUpdate};
@@ -314,75 +315,127 @@ impl Names {
     }
 }
 
+// Assign one item. In warning mode drop each property the style refuses and
+// assign the others, as the dispatcher does for a command of its own.
+fn assign_skipping(
+    group: &mut StyleEdits<'_>,
+    names: &Names,
+    index: u16,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+    skip: Option<Skip>,
+) -> Result<(bool, Vec<Error>)> {
+    let mut warnings = Vec::new();
+    let mut rest = None;
+    loop {
+        let props = rest.as_ref().unwrap_or(props);
+        if !warnings.is_empty() && props.is_empty() && group.sheet().get(index).is_some() {
+            return Ok((false, warnings));
+        }
+        let error = match assign(group, names, index, props, limits) {
+            Ok(changed) => return Ok((changed, warnings)),
+            Err(error) => error,
+        };
+        let Some(next) = skip.and_then(|skip| skip(props, &error)) else {
+            return Err(error);
+        };
+        warnings.push(error);
+        rest = Some(next);
+    }
+}
+
 impl Doc {
+    /// Stage the longest prefix of style commands and publish it at once.
+    /// None asks for each item to be applied alone.
     pub(crate) fn style_group(
         &self,
         items: &[crate::BatchItem<'_>],
         limits: &SemanticLimits,
-        report: &mut dyn FnMut(bool, Option<Path<'static>>),
-    ) -> Option<(WriteCommit, usize)> {
+        skip: Option<Skip>,
+        report: &mut Report<'_>,
+    ) -> Option<(Option<WriteCommit>, usize)> {
         self.check_source_for_write().ok()?;
-        let mut edit = self.native_edit(limits).ok()?;
-        let mut group = edit.styles().ok()?;
-        let mut names = Names::new(group.sheet());
-        let mut count = 0;
-        for item in items {
-            let Some((target, props)) = item.doc_style_assignment() else {
-                break;
-            };
-            let index = match target {
-                Some(key) => {
-                    let Some(index) = names.lookup(key) else {
-                        break;
-                    };
-                    index
-                },
-                None => group.sheet().header().style_count,
-            };
-            let changed = match assign(&mut group, &names, index, props, limits) {
-                Ok(changed) => changed,
-                Err(_) => {
-                    // A font registration is a separate native operation. If
-                    // the style failed after it, discard this private attempt.
-                    if props.iter().any(|(k, _)| {
+        let mut items = items;
+        loop {
+            let mut edit = self.native_edit(limits).ok()?;
+            let mut group = edit.styles().ok()?;
+            let mut names = Names::new(group.sheet());
+            let mut done = Vec::new();
+            let mut again = false;
+            for item in items {
+                let Some(change) = item.doc_style_change() else {
+                    break;
+                };
+                let (index, props) = match change {
+                    StyleChange::Add(props) => (group.sheet().header().style_count, props),
+                    StyleChange::Set(id, props) => {
+                        let Some(index) = names.lookup(id) else {
+                            break;
+                        };
+                        (index, props)
+                    },
+                    StyleChange::Remove(id) => {
+                        let Some(index) = names.lookup(id) else {
+                            break;
+                        };
+                        if group.remove(index).is_err() {
+                            break;
+                        }
+                        names = Names::new(group.sheet());
+                        done.push((true, None, Vec::new()));
+                        continue;
+                    },
+                };
+                let adding = matches!(change, StyleChange::Add(_));
+                let Ok((changed, warnings)) =
+                    assign_skipping(&mut group, &names, index, props, limits, skip)
+                else {
+                    // A font is registered before its style is staged. Repeat
+                    // the items before the refused one without that font.
+                    again = props.iter().any(|(k, _)| {
                         k.as_str()
                             .get(..4)
                             .is_some_and(|s| s.eq_ignore_ascii_case("font"))
-                    }) {
-                        return None;
-                    }
+                    });
                     break;
-                },
-            };
-            let path = if target.is_none() {
-                let style = group.sheet().get(index)?;
-                let mut id = parts::base_id(style);
-                if id.is_empty() || names.ids.contains_key(&id) {
-                    id.push_str(&index.to_string());
-                    while names.ids.contains_key(&id) {
-                        id.push('_');
+                };
+                let path = if adding {
+                    let style = group.sheet().get(index)?;
+                    let mut id = parts::base_id(style);
+                    if id.is_empty() || names.ids.contains_key(&id) {
+                        id.push_str(&index.to_string());
+                        while names.ids.contains_key(&id) {
+                            id.push('_');
+                        }
                     }
-                }
-                names.ids.insert(id.clone(), index);
-                names.labels(style);
-                Some(Path::from_steps([Step::new("styles"), Step::new(id)]))
-            } else {
-                None
-            };
-            report(changed, path);
-            count += 1;
-            // A rename can change ids disambiguated by slot.
-            if target.is_some() && changed && props.get(Key::wire("name")).is_some() {
-                names = Names::new(group.sheet());
+                    names.ids.insert(id.clone(), index);
+                    names.labels(style);
+                    Some(Path::from_steps([Step::new("styles"), Step::new(id)]))
+                } else {
+                    // A rename can change ids disambiguated by slot.
+                    if changed && props.get(Key::wire("name")).is_some() {
+                        names = Names::new(group.sheet());
+                    }
+                    None
+                };
+                done.push((changed, path, warnings));
             }
+            let count = done.len();
+            if count == 0 {
+                return Some((None, 0));
+            }
+            if again {
+                items = &items[..count];
+                continue;
+            }
+            group.finish().ok()?;
+            let commit = self.publish(edit, count, limits).ok()?;
+            self.check_source_for_write().ok()?;
+            for (changed, path, warnings) in done {
+                report(changed, path, warnings);
+            }
+            return Some((Some(commit), count));
         }
-        if count == 0 {
-            return None;
-        }
-        group.finish().ok()?;
-        let commit = self.publish(edit, count, limits).ok()?;
-        self.check_source_for_write().ok()?;
-        Some((commit, count))
     }
 }
 

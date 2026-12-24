@@ -87,6 +87,10 @@ impl StyleSheet {
         Ok(())
     }
 
+    pub(crate) fn clear_slot(&mut self, index: u16) {
+        self.styles[usize::from(index)] = None;
+    }
+
     pub(crate) fn encode_records(&self, source: &[u8]) -> Vec<u8> {
         let mut data = source[..20 + self.stshi_tail.len()].to_vec();
         data[2..4].copy_from_slice(&self.header.style_count.to_le_bytes());
