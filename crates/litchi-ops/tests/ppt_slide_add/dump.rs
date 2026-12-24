@@ -500,3 +500,13 @@ fn text_that_cannot_be_hidden_again_is_left_out() {
         "{hidden} hidden, {missing} missing"
     );
 }
+
+#[test]
+fn speaker_notes_warn() {
+    let noted = "office-interop/libreoffice-resaved/45543-transition-litchi.ppt";
+    let found = warnings(&super::eager(&fixture(noted)));
+    assert!(
+        found.iter().any(|text| text.contains("speaker notes")),
+        "{found:?}"
+    );
+}
