@@ -536,7 +536,11 @@ fn slide_layout_hints_follow_deck_order_and_staged_names() {
             Some("Title Slide")
         );
         let err = changed.file().add("/", slide("bLaNk")).unwrap_err();
-        assert!(err.suggestion().unwrap().contains("BLANK"));
+        let positions = err.suggestion().unwrap();
+        assert!(
+            positions.contains("2 (BLANK)") && positions.contains("7 (Blank)"),
+            "{positions}"
+        );
         assert_eq!(
             changed
                 .patch()
@@ -548,4 +552,60 @@ fn slide_layout_hints_follow_deck_order_and_staged_names() {
             deck.to_bytes().unwrap()
         );
     }
+}
+
+#[test]
+fn a_dump_restores_the_details_of_a_transition() {
+    use litchi_ops::{Key, props};
+    let source = open_source(fixture());
+    for value in [
+        "fade",
+        "fade-thru-black",
+        "push-right",
+        "wipe-up-slow",
+        "split-vertical-in",
+        "split-horizontal-out",
+        "cover-leftdown",
+        "wheel-8",
+        "morph-byword",
+        "vortex-down-1500",
+        "box-out",
+    ] {
+        let deck = source
+            .set("/slide[1]", props! { Key::wire("transition") => value })
+            .unwrap();
+        let dump = deck.dump().unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .all(|w| w.property_wire() != Some("transition")),
+            "{value}"
+        );
+        let restored = dump
+            .items()
+            .iter()
+            .filter_map(|item| item.props.as_ref())
+            .find_map(|props| props.get(Key::wire("transition")))
+            .and_then(|value| value.as_text())
+            .unwrap()
+            .to_owned();
+        let again = source
+            .set(
+                "/slide[1]",
+                props! { Key::wire("transition") => restored.as_str() },
+            )
+            .unwrap();
+        assert!(
+            again.to_bytes().unwrap() == deck.to_bytes().unwrap(),
+            "{value}: {restored}"
+        );
+    }
+    let error = source
+        .set(
+            "/slide[1]",
+            props! { Key::wire("transition") => "cube-left" },
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert!(error.suggestion().unwrap().contains("prism"));
 }

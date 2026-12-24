@@ -17,6 +17,7 @@ use std::sync::Arc;
 impl Pptx {
     #[cold]
     pub(super) fn layout_error(&self, cause: litchi_pptx::Error, key: &str) -> Error {
+        let ambiguous = matches!(cause, litchi_pptx::Error::AmbiguousSlideLayoutName { .. });
         let err = match cause {
             litchi_pptx::Error::SlideLayoutNameNotFound(_) => super::write::native_error(cause),
             litchi_pptx::Error::AmbiguousSlideLayoutName { .. } => {
@@ -33,18 +34,35 @@ impl Pptx {
                         names.extend(
                             layouts
                                 .iter()
-                                .filter_map(|layout| layout.name().map(str::to_owned)),
+                                .map(|layout| layout.name().map(str::to_owned)),
                         );
                     }
                 }
             },
             PptxOwner::Eager(package) => {
                 if let Ok(layouts) = package.presentation().and_then(|p| p.slide_layouts()) {
-                    names.extend(layouts.iter().filter_map(|layout| layout.name().ok()));
+                    names.extend(layouts.iter().map(|layout| layout.name().ok()));
                 }
             },
         }
-        err.with_suggestion(format!("available layouts are {}", names.join(", ")))
+        let names = names
+            .into_iter()
+            .zip(1..)
+            .filter_map(|(name, position)| {
+                let name = name?;
+                Some(if ambiguous {
+                    format!("{position} ({name})")
+                } else {
+                    name
+                })
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        err.with_suggestion(if ambiguous {
+            format!("use the position of a layout: {names}")
+        } else {
+            format!("available layouts are {names}")
+        })
     }
 
     /// Whether this owner can add an empty slide through the source-native
