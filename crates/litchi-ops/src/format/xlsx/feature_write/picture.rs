@@ -5,26 +5,10 @@ use litchi_xlsx::drawing::edit::PictureSpec;
 use super::{
     Arg, Code, Commit, Geometry, Kind, Operation, Parent, Path, PictureFormat, PictureKey, Props,
     Result, SemanticLimits, Xlsx, classify, error, feature_path, features, flip_value, invalid,
-    link_target, measure, part_edit_options, read_source,
+    measure, part_edit_options, read_source,
 };
 
-// Existing click targets are inert, including workbook jumps and schemes
-// that cannot be authored. Keep duplicates for the normal admission error.
-pub(super) fn without_unchanged_link<'a>(props: &'a Props<'_>, current: &str) -> Option<Props<'a>> {
-    let mut links = props
-        .iter()
-        .filter(|(key, _)| key.as_str().eq_ignore_ascii_case("hyperlink"));
-    if links.next()?.1.as_text()? != current || links.next().is_some() {
-        return None;
-    }
-    let mut remaining = Props::with_capacity(props.len() - 1);
-    for (key, value) in props.iter() {
-        if !key.as_str().eq_ignore_ascii_case("hyperlink") {
-            remaining.push(key.reborrow(), value.reborrow());
-        }
-    }
-    Some(remaining)
-}
+pub(super) use crate::format::workbook::drawing::effects::without_unchanged_link;
 
 pub(super) fn admit(
     operation: Operation,
@@ -50,93 +34,13 @@ pub(super) fn picture_property(
     name: &'static str,
     arg: &Arg,
 ) -> Result<()> {
-    use litchi_drawingml::lexical::{percentage, percentage_in};
-
-    let raw = arg.text().unwrap_or_default();
-    let value = raw.trim();
-    let bad = || invalid(name, "invalid picture formatting value");
-    let edge = |s: &str| {
-        let s = s.trim();
-        if s.ends_with('%') {
-            percentage(s)
-        } else {
-            percentage(&format!("{s}%"))
-        }
-        .map_err(|_| bad())
-    };
-    match key {
-        PictureKey::Shadow | PictureKey::Glow | PictureKey::Reflection | PictureKey::SoftEdge => {
-            super::super::effects::set(format, name, arg.text().as_deref())?;
-        },
-        PictureKey::Decorative => format.decorative = Some(arg.flag()),
-        PictureKey::Hyperlink => {
-            format.hyperlink = Some(if value.is_empty() || value.eq_ignore_ascii_case("none") {
-                None
-            } else {
-                if link_target(name, value)?.0.is_some() {
-                    return Err(error(
-                        Code::UnsupportedProperty,
-                        "a drawing hyperlink needs an external target",
-                    )
-                    .with_property_wire(name));
-                }
-                if raw
-                    .chars()
-                    .any(|c| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}'))
-                {
-                    return Err(invalid(
-                        name,
-                        "a drawing hyperlink cannot contain control characters",
-                    ));
-                }
-                Some(raw)
-            });
-        },
-        PictureKey::Opacity => {
-            format.opacity = Some(if value.ends_with('%') {
-                percentage_in(value, 0, 100_000).map_err(|_| bad())?
-            } else {
-                let fraction = arg.number(name)?;
-                if !(0.0..=1.0).contains(&fraction) {
-                    return Err(bad());
-                }
-                (fraction * 100_000.0).round() as i32
-            });
-        },
-        PictureKey::Crop if value.contains('=') => {
-            for assignment in value.split(',') {
-                let (label, amount) = assignment.split_once('=').ok_or_else(bad)?;
-                let index = ["l", "t", "r", "b"]
-                    .iter()
-                    .position(|key| label.trim().eq_ignore_ascii_case(key))
-                    .ok_or_else(bad)?;
-                if format.crop[index].replace(edge(amount)?).is_some() {
-                    return Err(invalid(name, "a crop edge was assigned more than once"));
-                }
-            }
-        },
-        PictureKey::Crop => {
-            let mut parts = value.split(',');
-            let left = edge(parts.next().ok_or_else(bad)?)?;
-            format.crop = match (parts.next(), parts.next(), parts.next(), parts.next()) {
-                (None, None, None, None) => [left; 4],
-                (Some(h), None, None, None) => {
-                    let h = edge(h)?;
-                    [h, left, h, left]
-                },
-                (Some(t), Some(r), Some(b), None) => [left, edge(t)?, edge(r)?, edge(b)?],
-                _ => return Err(bad()),
-            }
-            .map(Some);
-        },
-        _ => {
-            let Some(i) = key.side() else {
-                return Err(bad());
-            };
-            format.crop[i] = Some(edge(value)?);
-        },
-    }
-    Ok(())
+    super::super::effects::picture_property(
+        format,
+        key,
+        name,
+        arg.text(),
+        litchi_core::FileFormat::Xlsx,
+    )
 }
 
 impl Xlsx {

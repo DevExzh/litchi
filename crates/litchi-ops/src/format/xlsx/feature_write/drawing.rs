@@ -7,16 +7,7 @@ use super::{
     margin, measure, parse_color, part_edit_options, picture, read_source, xlsx,
 };
 
-// The registry uses canonical names. Warning-mode retries and diagnostics
-// must identify the actual assignment, including the caller's capitalization.
-pub(super) fn spelled(error: crate::Error, props: &Props<'_>) -> crate::Error {
-    if let Some(name) = error.property_wire()
-        && let Some((key, _)) = props.iter().find(|(k, _)| k.eq_ignore_ascii_case(name))
-    {
-        return error.with_property_wire(key.as_str());
-    }
-    error
-}
+pub(super) use crate::format::workbook::drawing::effects::spelled;
 
 pub(super) fn format_error(err: xlsx::Error, format: &PictureFormat) -> crate::Error {
     if let xlsx::Error::Refused(refusal) = &err {
