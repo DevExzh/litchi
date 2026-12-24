@@ -163,7 +163,12 @@ pub(crate) fn load_timeline_caches_limited(
         .iter_parts()
         .filter(|part| super::is_cache_content(part.content_type()))
     {
-        if !targets.contains(part.partname().as_str()) {
+        if !targets.contains(part.partname().as_str())
+            && !package
+                .inbound(part.partname())
+                .excluding(litchi_opc::Exclude::Owners(&[part.partname()]))
+                .any()
+        {
             return Err(invalid(format!(
                 "orphan View Cache part '{}'",
                 part.partname()
@@ -544,7 +549,12 @@ pub(crate) fn load_timelines_limited(
         .iter_parts()
         .filter(|part| super::is_views_content(part.content_type()))
     {
-        if !targets.contains(part.partname().as_str()) {
+        if !targets.contains(part.partname().as_str())
+            && !package
+                .inbound(part.partname())
+                .excluding(litchi_opc::Exclude::Owners(&[part.partname()]))
+                .any()
+        {
             return Err(invalid(format!("orphan Views part '{}'", part.partname())));
         }
     }

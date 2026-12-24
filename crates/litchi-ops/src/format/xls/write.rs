@@ -85,6 +85,7 @@ pub(crate) struct WriteCommit {
 #[derive(Debug, Clone)]
 enum CellAssignment {
     Value(NativeValue),
+    Runs(super::runs::Runs),
     Clear,
     /// A formula expression without its leading `=`.
     Formula(String),
@@ -1191,7 +1192,7 @@ pub(super) fn staged_limit(observed: usize, maximum: usize) -> Error {
     .with_format(FileFormat::Xls)
 }
 
-fn snapshot_limit(observed: usize, maximum: usize) -> Error {
+pub(super) fn snapshot_limit(observed: usize, maximum: usize) -> Error {
     Error::from(TransactionError::Limit {
         kind: LimitKind::SnapshotBytes,
         observed,

@@ -15,14 +15,13 @@ pub mod author;
 /// The dependent-cache refresh of value writes for the Keynote and Pages
 /// table owners.
 pub mod refresh;
+use litchi_iwa_codecs::table::cells::dependency;
+use litchi_iwa_codecs::table::cells::storage;
+use litchi_iwa_codecs::table::formula as formula_codec;
 use litchi_iwa_common::formula::{FiniteF64, FormulaCachedValue};
 use litchi_iwa_common::{varint, wire::WireView};
 #[cfg(test)]
 use litchi_iwa_protos::Message as _;
-use litchi_iwa_protos::{
-    numbers_formula_codec as formula_codec, numbers_table_cell_dependency_codec as dependency,
-    numbers_table_cell_storage_codec as storage,
-};
 
 const AVERAGE_FUNCTION_ID: u32 = 15;
 const COUNT_FUNCTION_ID: u32 = 30;

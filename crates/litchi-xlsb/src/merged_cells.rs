@@ -4,6 +4,7 @@
 //! `BrtMergeCell` from `[MS-XLSB]` section 2.4.713. Package and worksheet
 //! orchestration remains in the host crate.
 
+use litchi_core::selector::column_letters;
 use thiserror::Error;
 
 /// Exact byte length of a `BrtMergeCell` payload.
@@ -169,23 +170,10 @@ fn read_u32(data: &[u8], offset: usize) -> u32 {
 }
 
 fn cell_reference(row: u32, col: u32) -> String {
-    let Some(column) = col.checked_add(1) else {
+    if row == u32::MAX || col == u32::MAX {
         return format!("R{row}C{col}");
-    };
-    let Some(row) = row.checked_add(1) else {
-        return format!("R{row}C{col}");
-    };
-    format!("{}{}", column_name(column), row)
-}
-
-fn column_name(mut column: u32) -> String {
-    let mut name = String::new();
-    while column > 0 {
-        column -= 1;
-        name.push(char::from(b'A' + (column % 26) as u8));
-        column /= 26;
     }
-    name.chars().rev().collect()
+    format!("{}{}", column_letters(col), row + 1)
 }
 
 #[cfg(test)]
@@ -196,6 +184,14 @@ mod tests {
     fn range_string_uses_a1_notation() {
         let merged = MergedCell::new(0, 1, 0, 1);
         assert_eq!(merged.to_range_string(), "A1:B2");
+    }
+
+    #[test]
+    fn range_string_preserves_unrepresentable_one_based_coordinates() {
+        let merged = MergedCell::new(0, u32::MAX, 26, 27);
+        assert_eq!(merged.to_range_string(), "AA1:R4294967295C27");
+        let merged = MergedCell::new(0, 1, 16_383, u32::MAX);
+        assert_eq!(merged.to_range_string(), "XFD1:R1C4294967295");
     }
 
     #[test]

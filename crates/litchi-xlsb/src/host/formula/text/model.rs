@@ -19,5 +19,9 @@ pub(crate) struct CompilationContext<'a> {
 #[derive(Debug, Clone, Copy)]
 pub(super) enum FormulaEncoding {
     Cell,
-    Shared { base_row: u32, base_col: u32 },
+    Offset {
+        base_row: u32,
+        base_col: u32,
+        shared: bool,
+    },
 }

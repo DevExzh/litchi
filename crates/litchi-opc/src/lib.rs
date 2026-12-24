@@ -73,12 +73,13 @@ pub use execution::OpenSession;
 pub use limits::{SourceLimitKind, SourceLimits, SourceLimitsBuilder};
 pub use members::{NonPartMember, NonPartReason};
 pub use package::{
-    CanonicalRelationshipsPlan, CompressedPartTransfer, ContentTypeEdit, ContentTypeFragment,
-    ContentTypeFragmentEdit, ContentTypeFragmentKey, ContentTypeFragmentPlan, ContentTypeFragments,
-    ContentTypesEditPlan, FontEmbedding, OpcPackage, OwnedContentTypes, OwnedRelationships,
-    PackageIdentity, RelationshipEdit, RelationshipFragment, RelationshipFragmentEdit,
-    RelationshipFragmentPlan, RelationshipFragments, RelationshipSourcePlan, RelationshipsEditPlan,
-    RetainedArchiveMetrics, SaveOptions,
+    BrokenTarget, CanonicalRelationshipsPlan, CompressedPartTransfer, ContentTypeEdit,
+    ContentTypeFragment, ContentTypeFragmentEdit, ContentTypeFragmentKey, ContentTypeFragmentPlan,
+    ContentTypeFragments, ContentTypesEditPlan, Exclude, FontEmbedding, Inbound, InboundIndex,
+    OpcPackage, OwnedContentTypes, OwnedRelationships, PackageIdentity, RelationshipEdit,
+    RelationshipFragment, RelationshipFragmentEdit, RelationshipFragmentPlan,
+    RelationshipFragments, RelationshipSourcePlan, RelationshipsEditPlan, RetainedArchiveMetrics,
+    SaveOptions,
 };
 pub use packuri::{PackURI, PackUriError, PackUriErrorKind};
 pub use part::{BlobPart, Part, PartMetadata, XmlPart};

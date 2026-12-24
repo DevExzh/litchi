@@ -163,6 +163,13 @@ impl TableColumn {
             totals_row_formula: None,
         }
     }
+
+    /// The text of the heading cell, with the escapes of the stored name decoded.
+    #[must_use]
+    pub fn heading(&self) -> String {
+        crate::raw::strings::decode_spreadsheet_text(&self.name)
+            .unwrap_or_else(|_| self.name.clone())
+    }
 }
 
 /// Table type enum.

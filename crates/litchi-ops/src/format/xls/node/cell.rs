@@ -49,6 +49,23 @@ impl<'f> Node<'f> {
 }
 
 impl<'a> CellProps<'a> {
+    pub(crate) fn dump_run_xf(&self) -> Option<u16> {
+        let CellState::Stored(cell) = self.state else {
+            return None;
+        };
+        if !self.file.0.has_runs
+            || cell.sst == u32::MAX
+            || !self.file.owner().is_rich_string(cell.sst)
+        {
+            return None;
+        }
+        Some(cell.xf)
+    }
+
+    pub(crate) fn dump_runs(&self, cache: &mut super::super::ReplayFonts) -> Option<String> {
+        super::super::runs::json(self.file, self.state, Some(cache))
+    }
+
     pub(crate) fn dump_content(&self) -> (Option<String>, Option<String>, Option<&'static str>) {
         let kind = self.get(CellKey::Type).map(|v| v.to_string());
         let formula = self.get(CellKey::Formula).map(|v| v.to_string());
@@ -73,7 +90,8 @@ impl<'a> CellProps<'a> {
         if self.dumping
             && matches!(
                 key,
-                CellKey::Merge
+                CellKey::Runs
+                    | CellKey::Merge
                     | CellKey::MergeAnchor
                     | CellKey::Display
                     | CellKey::Tooltip
@@ -133,6 +151,13 @@ impl<'a> CellProps<'a> {
             CellState::Missing => return None,
         };
         match key {
+            CellKey::Runs => {
+                if !self.file.0.has_runs {
+                    return None;
+                }
+                super::super::runs::json(self.file, self.state, None)
+                    .map(|s| Value::Text(Cow::Owned(s)))
+            },
             CellKey::Type => Some(Value::Token(cell_type(value))),
             CellKey::Formula => match self.state {
                 CellState::Stored(cell) => cell

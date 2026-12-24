@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use litchi_core::xml::ReaderOrigin;
+use litchi_ooxml_common::xml::prefix::{Binding, XML_NAMESPACE, XMLNS_NAMESPACE, resolve_prefix};
 use quick_xml::XmlVersion;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesDecl, BytesRef, BytesStart, Event};
@@ -27,8 +28,6 @@ const STRICT_DRAWINGML: &[u8] = b"http://purl.oclc.org/ooxml/drawingml/main";
 const MCE: &[u8] = b"http://schemas.openxmlformats.org/markup-compatibility/2006";
 const SVG_BLIP_NAMESPACE: &[u8] = b"http://schemas.microsoft.com/office/drawing/2016/SVG/main";
 const SVG_EXTENSION_URI: &[u8] = b"{96DAC541-7B7A-43D3-8B79-37D633B846F1}";
-const XML_NAMESPACE: &[u8] = b"http://www.w3.org/XML/1998/namespace";
-const XMLNS_NAMESPACE: &[u8] = b"http://www.w3.org/2000/xmlns/";
 
 // These are intentionally local to the owner scanner.  The source package
 // loader already limits the slide member, but keeping the parser's own cap
@@ -94,13 +93,6 @@ struct Frame {
     namespace_declarations: usize,
     context_before: Arc<NamespaceContext>,
     source_start: usize,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Binding {
-    prefix: Vec<u8>,
-    uri: Vec<u8>,
-    depth: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -324,7 +316,7 @@ impl Namespaces {
         let (local, prefix) = name.decompose();
         let _ = local;
         match prefix {
-            Some(prefix) => self.resolve_prefix(prefix.as_ref(), true),
+            Some(prefix) => resolve_prefix(&self.by_prefix, prefix.as_ref(), true).map_err(invalid),
             None => Ok(self
                 .by_prefix
                 .get(&[][..])
@@ -337,23 +329,10 @@ impl Namespaces {
         let (_, prefix) = name.decompose();
         match prefix {
             None => Ok(None),
-            Some(prefix) => self.resolve_prefix(prefix.as_ref(), false),
+            Some(prefix) => {
+                resolve_prefix(&self.by_prefix, prefix.as_ref(), false).map_err(invalid)
+            },
         }
-    }
-
-    fn resolve_prefix(&self, prefix: &[u8], prefixed: bool) -> Result<Option<&[u8]>> {
-        if prefix == b"xml" {
-            return Ok(Some(XML_NAMESPACE));
-        }
-        let Some(binding) = self.by_prefix.get(prefix).and_then(|stack| stack.last()) else {
-            return Err(invalid("XML name uses an unbound namespace prefix"));
-        };
-        if binding.uri.is_empty() && prefixed {
-            return Err(invalid(
-                "a prefixed XML name cannot use an empty namespace binding",
-            ));
-        }
-        Ok((!binding.uri.is_empty()).then_some(binding.uri.as_slice()))
     }
 }
 
