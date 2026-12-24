@@ -758,6 +758,7 @@ class BoundaryPolicyTests(unittest.TestCase):
             "litchi-drawingml",
             "litchi-ooxml-common",
             "litchi-opc",
+            "litchi-sheet",
         }
 
         self.assertEqual(
