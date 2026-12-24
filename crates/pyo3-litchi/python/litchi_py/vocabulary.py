@@ -4147,7 +4147,23 @@ VideoProps = TypedDict(
 )
 """The properties ``add`` takes for ``ElementKind.Video``."""
 
-WatermarkProps = TypedDict("WatermarkProps", {}, total=False)
+WatermarkProps = TypedDict(
+    "WatermarkProps",
+    {
+        "color": Union[str, RGBColor],
+        "font": str,
+        "height": str,
+        "image": str,
+        "opacity": str,
+        "path": str,
+        "rotation": Union[int, float],
+        "size": str,
+        "src": str,
+        "text": str,
+        "width": str,
+    },
+    total=False,
+)
 """The properties ``add`` takes for ``ElementKind.Watermark``."""
 
 WorkbookProps = TypedDict("WorkbookProps", {}, total=False)

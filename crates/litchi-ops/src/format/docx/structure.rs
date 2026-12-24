@@ -196,6 +196,15 @@ impl Docx {
                 ]),
             ));
         }
+        if node.kind_name().eq_ignore_ascii_case("watermark") {
+            if !matches!(parent.element_kind(), Kind::Body | Kind::Document)
+                || !matches!(placement, None | Some(Placement::End))
+            {
+                return Err(refusal("a watermark belongs to the document"));
+            }
+            let commit = self.watermark(editor, Some(node.props()), None)?;
+            return Ok((commit, Path::from_steps([Step::new("watermark")])));
+        }
         let kind = new_kind(node.kind_name())?;
         let (planned, anchor) = match (kind, parent.element_kind()) {
             (NewKind::Paragraph, Kind::Body) => {

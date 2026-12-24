@@ -9670,11 +9670,11 @@
       "element": "watermark",
       "parent": "document",
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -9684,39 +9684,57 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "color": {
-          "type": "string",
-          "add": false,
-          "set": false,
+          "type": "color",
+          "add": true,
+          "set": true,
           "get": true
         },
         "font": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "rotation": {
-          "type": "int",
-          "add": false,
-          "set": false,
+          "type": "number",
+          "add": true,
+          "set": true,
           "get": true
         },
         "opacity": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "size": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
+        },
+        "width": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "height": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "image": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
