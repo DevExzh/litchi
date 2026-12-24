@@ -202,11 +202,11 @@ fn assignments_use_the_last_staged_definition() {
         ("keepLines", "false"),
         ("pageBreakBefore", "false"),
     ];
-    let first = file.apply(&set(NORMAL, &a)).unwrap().into_file();
+    let first = file.apply(set(NORMAL, &a)).unwrap().into_file();
     let saved = first.to_bytes().unwrap();
     assert_eq!(
         first
-            .apply(&set(NORMAL, &a))
+            .apply(set(NORMAL, &a))
             .unwrap()
             .file()
             .to_bytes()
@@ -327,7 +327,7 @@ fn a_revision_keeps_the_original_upx_and_author() {
     let file = open_bytes(cursor.into_inner()).unwrap();
     let before = sheet(&file);
     let changed = file
-        .apply(&set(
+        .apply(set(
             "/styles/Revised",
             &[("bold", "false"), ("keepLines", "true")],
         ))
