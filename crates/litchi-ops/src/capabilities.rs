@@ -3503,6 +3503,7 @@ impl Element {
                         | "formfield"
                         | "field"
                         | "toc"
+                        | "sdt"
                         // Cells and grid columns.
                         | "tc"
                         | "col"
@@ -3576,8 +3577,6 @@ impl Element {
                 && readable);
         #[cfg(not(feature = "pptx"))]
         let remove = structural;
-        // DOCX content controls are removable but not yet addable; cells
-        // and grid columns are both.
         #[cfg(feature = "docx")]
         let remove = remove
             || (self.adapter == Adapter::Docx

@@ -11,11 +11,12 @@ use crate::model::source::CellRange;
 use crate::model::structure::Visibility;
 use litchi_core::{Error, Result, xml::escape_xml};
 use litchi_odf_common::leniency::{ContentDefect, DefectLocation, ToleranceReport};
+use litchi_odf_common::text::{push_control, space_count};
 use litchi_odf_common::{ResolvedReader, XmlStreamLimits};
 use quick_xml::{
     XmlVersion,
     encoding::Decoder,
-    events::{BytesStart, BytesText, Event},
+    events::{BytesStart, Event},
     name::{Namespace, NamespaceResolver, ResolveResult},
     reader::NsReader,
 };
@@ -40,6 +41,7 @@ enum Kind {
     Table,
     Row,
     Cell,
+    ListItem,
     Text,
     Other,
 }
@@ -208,6 +210,7 @@ impl Attributes {
                 }
             } else if namespace == OFFICE_NAMESPACE.as_bytes() {
                 match local {
+                    b"string-value" => lexical.string_value = Some(value),
                     b"value-type" => lexical.value_type = Some(value),
                     b"value" => lexical.value = Some(value),
                     b"date-value" => lexical.date_value = Some(value),
@@ -223,8 +226,16 @@ impl Attributes {
     }
 
     fn cell(self, text: String, hyperlinks: Vec<Link>) -> Result<(Cell, Option<u16>)> {
-        // String cells take their value from the complete paragraph text.
+        // Keep the explicit value separate from the displayed paragraphs.
+        // A set of the displayed text must also fix a stale string-value.
+        let mut text = text;
         let value = match self.value {
+            CellValue::Text(value) if !value.is_empty() => {
+                if text.is_empty() {
+                    text.clone_from(&value);
+                }
+                CellValue::Text(value)
+            },
             CellValue::Empty if !text.is_empty() => CellValue::Text(text.clone()),
             CellValue::Text(_) => CellValue::Text(text.clone()),
             value => value,
@@ -260,6 +271,7 @@ impl Attributes {
 #[derive(Default)]
 struct ValueAttributes<'a> {
     value_type: Option<Cow<'a, str>>,
+    string_value: Option<Cow<'a, str>>,
     value: Option<Cow<'a, str>>,
     date_value: Option<Cow<'a, str>>,
     time_value: Option<Cow<'a, str>>,
@@ -279,8 +291,10 @@ impl ValueAttributes<'_> {
         };
         let value_type = self.value_type.as_deref();
         let value = match value_type {
-            None => CellValue::Empty,
-            Some("string") => CellValue::Text(String::new()),
+            None if self.string_value.is_none() => CellValue::Empty,
+            None | Some("string") => {
+                CellValue::Text(self.string_value.unwrap_or_default().into_owned())
+            },
             Some(kind @ ("float" | "double" | "decimal")) => {
                 match finite_float(self.value.as_deref()) {
                     Some(value) => CellValue::Number(value),
@@ -444,14 +458,16 @@ impl OpenCell {
         element: &BytesStart<'_>,
         resolver: &NamespaceResolver,
         decoder: Decoder,
+        expansion: &mut usize,
     ) -> Result<()> {
         if self.annotation_depth > 0 || self.note_depth > 0 {
             return Ok(());
         }
-        if local == b"p" {
-            if parent == Some(Kind::Cell) {
+        if matches!(local, b"p" | b"h") {
+            if matches!(parent, Some(Kind::Cell | Kind::ListItem)) {
                 if self.paragraph_count > 0 {
-                    self.append_characters("\n")?;
+                    self.reserve(1)?;
+                    self.text.push('\n');
                 }
                 self.paragraph_count = self.paragraph_count.checked_add(1).ok_or_else(|| {
                     Error::InvalidFormat("ODS cell paragraph count overflows usize".to_string())
@@ -487,15 +503,40 @@ impl OpenCell {
                         )
                     })?;
             }
-        } else if self.open_hyperlink.is_some() {
+        } else if self.paragraph_open && matches!(local, b"s" | b"tab" | b"line-break") {
+            self.control(local, element, resolver, decoder, expansion)?;
+        } else if self.open_hyperlink.is_some() && local != b"span" {
             return Err(Error::InvalidFormat(
-                "ODS cell hyperlinks may contain character data only".to_string(),
+                "ODS cell hyperlinks may contain only text and spans".to_string(),
             ));
         }
         self.text_depth = self.text_depth.checked_add(1).ok_or_else(|| {
             Error::InvalidFormat("ODS cell inline text depth overflows usize".to_string())
         })?;
         Ok(())
+    }
+
+    fn control(
+        &mut self,
+        local: &[u8],
+        element: &BytesStart<'_>,
+        resolver: &NamespaceResolver,
+        decoder: Decoder,
+        expansion: &mut usize,
+    ) -> Result<()> {
+        let (ch, count) = match local {
+            // A damaged count stands for a single space.
+            b"s" => (' ', space_count(element, resolver, decoder).unwrap_or(1)),
+            b"tab" => ('\t', 1),
+            _ => ('\n', 1),
+        };
+        if count > *expansion {
+            return Err(Error::InvalidFormat(
+                "ODS space expansion exceeds the document limit".into(),
+            ));
+        }
+        self.reserve(count)?;
+        push_control(&mut self.text, ch, count, expansion)
     }
 
     fn handle_empty_text(
@@ -505,51 +546,57 @@ impl OpenCell {
         element: &BytesStart<'_>,
         resolver: &NamespaceResolver,
         decoder: Decoder,
+        expansion: &mut usize,
     ) -> Result<()> {
-        self.start_text(local, parent, element, resolver, decoder)?;
+        if self.paragraph_open
+            && self.annotation_depth == 0
+            && self.note_depth == 0
+            && matches!(local, b"s" | b"tab" | b"line-break")
+        {
+            return self.control(local, element, resolver, decoder, expansion);
+        }
+        self.start_text(local, parent, element, resolver, decoder, expansion)?;
         self.end_text(local)
     }
 
-    fn append_text(&mut self, parent: Option<&Kind>, text: &BytesText<'_>) -> Result<()> {
-        // Ignore XML indentation before decoding it. This only applies to
-        // ordinary text events, never to an explicit reference or CDATA.
-        if parent == Some(&Kind::Cell) && text.iter().all(u8::is_ascii_whitespace) {
-            return Ok(());
-        }
-        // Both worksheet readers take UTF-8 input. Only CR and CRLF
-        // require XML 1.0 line ending normalization.
-        if !text.contains(&b'\r')
-            && let Ok(value) = std::str::from_utf8(text)
-        {
-            return self.append_characters(value);
-        }
-        let value = text
-            .xml10_content()
-            .map_err(|error| Error::InvalidFormat(format!("invalid ODS cell text: {error}")))?;
-        self.append_characters(&value)
-    }
-
-    fn append_characters(&mut self, value: &str) -> Result<()> {
-        if self.annotation_depth > 0 || self.note_depth > 0 {
-            return Ok(());
-        }
-        let next = self.text.len().checked_add(value.len()).ok_or_else(|| {
-            Error::InvalidFormat("ODS cell text length overflows usize".to_string())
-        })?;
-        if next > validation::MAX_TEXT_BYTES {
+    fn reserve(&mut self, extra: usize) -> Result<()> {
+        if extra > validation::MAX_TEXT_BYTES.saturating_sub(self.text.len()) {
             return Err(Error::InvalidFormat(
                 "ODS cell text exceeds the worksheet text safety limit".to_string(),
             ));
         }
-        self.text.try_reserve(value.len()).map_err(|_error| {
-            Error::InvalidFormat("ODS cell text allocation failed".to_string())
-        })?;
-        self.text.push_str(value);
-        if let Some(open) = self.open_hyperlink.as_mut() {
-            open.link.text.try_reserve(value.len()).map_err(|_error| {
-                Error::InvalidFormat("ODS hyperlink text allocation failed".to_string())
-            })?;
-            open.link.text.push_str(value);
+        // A short initial fragment is often followed by inline controls.
+        // Reserve enough for the rest of a small cell on its first allocation.
+        let extra = if self.text.capacity() == 0 {
+            extra.max(16)
+        } else {
+            extra
+        };
+        self.text
+            .try_reserve(extra)
+            .map_err(|_| Error::InvalidFormat("ODS cell text allocation failed".to_string()))
+    }
+
+    /// Append character data of a paragraph. Calc keeps the raw white space
+    /// of a cell and so does this; indentation between the paragraphs is not
+    /// text. Both readers consume UTF-8 XML, where only CR and CRLF need XML
+    /// line ending normalization.
+    fn append_data(&mut self, raw: &[u8]) -> Result<()> {
+        if !self.in_paragraph_text() {
+            return Ok(());
+        }
+        self.reserve(raw.len())?;
+        if let [byte @ b' '..=b'~'] = raw {
+            self.text.push(char::from(*byte));
+            return Ok(());
+        }
+        let value = std::str::from_utf8(raw)
+            .map_err(|error| Error::InvalidFormat(format!("invalid ODS cell text: {error}")))?;
+        let mut lines = value.split('\r');
+        self.text.push_str(lines.next().unwrap_or_default());
+        for line in lines {
+            self.text.push('\n');
+            self.text.push_str(line.strip_prefix('\n').unwrap_or(line));
         }
         Ok(())
     }
@@ -558,8 +605,16 @@ impl OpenCell {
         let character = crate::xml_reference::decode(reference).map_err(|error| {
             Error::InvalidFormat(format!("invalid ODS XML character reference: {error}"))
         })?;
-        let mut encoded = [0_u8; 4];
-        self.append_characters(character.encode_utf8(&mut encoded))
+        // A referenced CR is data, not a line ending to normalize.
+        if self.in_paragraph_text() {
+            self.reserve(character.len_utf8())?;
+            self.text.push(character);
+        }
+        Ok(())
+    }
+
+    fn in_paragraph_text(&self) -> bool {
+        self.paragraph_open && self.annotation_depth == 0 && self.note_depth == 0
     }
 
     fn end_text(&mut self, local: &[u8]) -> Result<()> {
@@ -572,11 +627,7 @@ impl OpenCell {
                 let anchor = self.text.get(range.clone()).ok_or_else(|| {
                     Error::InvalidFormat("ODS hyperlink range is not valid UTF-8".to_string())
                 })?;
-                if anchor != open.link.text {
-                    return Err(Error::InvalidFormat(
-                        "ODS hyperlink text does not match its cell text range".to_string(),
-                    ));
-                }
+                open.link.text = anchor.to_owned();
                 open.link.set_range(range);
                 open.link.validate_storage()?;
                 if self.hyperlinks.len() >= validation::MAX_PHYSICAL_RUNS {
@@ -599,7 +650,7 @@ impl OpenCell {
             ));
         }
         self.text_depth -= 1;
-        if local == b"p" && self.paragraph_open {
+        if matches!(local, b"p" | b"h") && self.paragraph_open {
             if self.open_hyperlink.is_some() {
                 return Err(Error::InvalidFormat(
                     "ODS cell paragraph closed while a hyperlink is open".to_string(),
@@ -684,6 +735,7 @@ fn parse_impl(
     let mut current_sheet: Option<Sheet> = None;
     let mut current_row: Option<Row> = None;
     let mut current_cell: Option<OpenCell> = None;
+    let mut expansion = validation::MAX_CONTENT_XML_BYTES;
 
     loop {
         let (namespace, event) = reader
@@ -730,7 +782,7 @@ fn parse_impl(
                 match kind {
                     Kind::Root => {},
                     Kind::Body | Kind::Workbook | Kind::DdeLink | Kind::DdeCache => {},
-                    Kind::Other => {
+                    Kind::Other | Kind::ListItem => {
                         if current_cell
                             .as_ref()
                             .is_some_and(|cell| cell.open_hyperlink.is_some())
@@ -748,6 +800,7 @@ fn parse_impl(
                                 &element,
                                 reader.resolver(),
                                 reader.decoder(),
+                                &mut expansion,
                             )?;
                         }
                     },
@@ -946,10 +999,11 @@ fn parse_impl(
                                 &element,
                                 reader.resolver(),
                                 reader.decoder(),
+                                &mut expansion,
                             )?;
                         }
                     },
-                    Kind::Other => {
+                    Kind::Other | Kind::ListItem => {
                         if current_cell
                             .as_ref()
                             .is_some_and(|cell| cell.open_hyperlink.is_some())
@@ -969,15 +1023,12 @@ fn parse_impl(
             },
             Event::Text(text) => {
                 if let Some(cell) = current_cell.as_mut() {
-                    cell.append_text(stack.last(), &text)?;
+                    cell.append_data(text.as_ref())?;
                 }
             },
             Event::CData(text) => {
                 if let Some(cell) = current_cell.as_mut() {
-                    let value = text.decode().map_err(|error| {
-                        Error::InvalidFormat(format!("invalid ODS cell text: {error}"))
-                    })?;
-                    cell.append_characters(&value)?;
+                    cell.append_data(text.as_ref())?;
                 }
             },
             Event::GeneralRef(reference) => {
@@ -1067,7 +1118,8 @@ fn parse_impl(
                     | Kind::DdeLink
                     | Kind::DdeCache
                     | Kind::Text
-                    | Kind::Other => {},
+                    | Kind::Other
+                    | Kind::ListItem => {},
                 }
                 let _ = element;
             },
@@ -1523,6 +1575,7 @@ pub(crate) struct WorksheetHandler {
     current_sheet: Option<Sheet>,
     current_row: Option<Row>,
     current_cell: Option<OpenCell>,
+    expansion: usize,
     tolerance: ToleranceReport,
 }
 
@@ -1541,6 +1594,7 @@ impl WorksheetHandler {
             current_sheet: None,
             current_row: None,
             current_cell: None,
+            expansion: validation::MAX_CONTENT_XML_BYTES,
             tolerance: ToleranceReport::default(),
         }
     }
@@ -1691,7 +1745,7 @@ impl WorksheetHandler {
                 match kind {
                     Kind::Root => {},
                     Kind::Body | Kind::Workbook | Kind::DdeLink | Kind::DdeCache => {},
-                    Kind::Other => {
+                    Kind::Other | Kind::ListItem => {
                         if namespace == NamespaceKind::Table {
                             self.column_header(local.as_ref(), element, resolver, decoder, true);
                         } else {
@@ -1716,6 +1770,7 @@ impl WorksheetHandler {
                                 element,
                                 resolver,
                                 decoder,
+                                &mut self.expansion,
                             )?;
                         }
                     },
@@ -1942,10 +1997,11 @@ impl WorksheetHandler {
                                 element,
                                 resolver,
                                 decoder,
+                                &mut self.expansion,
                             )?;
                         }
                     },
-                    Kind::Other => {
+                    Kind::Other | Kind::ListItem => {
                         if namespace == NamespaceKind::Table {
                             self.column_header(local.as_ref(), element, resolver, decoder, false);
                         } else {
@@ -1971,15 +2027,12 @@ impl WorksheetHandler {
             },
             Event::Text(text) => {
                 if let Some(cell) = self.current_cell.as_mut() {
-                    cell.append_text(self.stack.last(), text)?;
+                    cell.append_data(text.as_ref())?;
                 }
             },
             Event::CData(text) => {
                 if let Some(cell) = self.current_cell.as_mut() {
-                    let value = text.decode().map_err(|error| {
-                        Error::InvalidFormat(format!("invalid ODS cell text: {error}"))
-                    })?;
-                    cell.append_characters(&value)?;
+                    cell.append_data(text.as_ref())?;
                 }
             },
             Event::GeneralRef(reference) => {
@@ -2070,7 +2123,7 @@ impl WorksheetHandler {
                     | Kind::DdeLink
                     | Kind::DdeCache
                     | Kind::Text => {},
-                    Kind::Other => {
+                    Kind::Other | Kind::ListItem => {
                         if self.column_depth > self.stack.len() {
                             self.end_band();
                             self.column_depth = self.stack.len();
@@ -2465,8 +2518,10 @@ fn classify(namespace: NamespaceKind, local: &[u8]) -> Kind {
         && (local == b"table-cell" || local == b"covered-table-cell")
     {
         Kind::Cell
+    } else if namespace == NamespaceKind::Text && matches!(local, b"list-item" | b"list-header") {
+        Kind::ListItem
     } else if namespace == NamespaceKind::Text
-        && (local == b"p"
+        && (matches!(local, b"p" | b"h")
             || local == b"span"
             || local == b"a"
             || local == b"line-break"
@@ -2907,17 +2962,26 @@ pub(crate) fn matches_staged_sheet(actual: &Sheet, staged: &Sheet) -> bool {
 
 /// Render row fragments under an exact allocation and output byte bound.
 pub(crate) fn write_rows_bounded(rows: &[Row], max_bytes: usize) -> Result<String> {
-    write_rows_with_calcext_bounded(rows, max_bytes, false, &[])
+    write_rows_with_calcext_bounded(rows, max_bytes, SourceAttributes::default(), &[])
 }
 
-/// Render rows for a provenance splice. With `calcext`, every typed cell
+/// Attributes seen in the source rows that a rewrite of them has to restate.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct SourceAttributes {
+    /// LibreOffice's `calcext:value-type` on typed cells.
+    pub(crate) calcext: bool,
+    /// An `office:string-value`, which can differ from the paragraphs.
+    pub(crate) string_value: bool,
+}
+
+/// Render rows for a provenance splice. With `source.calcext`, every typed cell
 /// also carries LibreOffice's `calcext:value-type` restatement of its
 /// `office:value-type`, as the source rows did; the row binds the
 /// namespace itself.
 pub(crate) fn write_rows_with_calcext_bounded(
     rows: &[Row],
     max_bytes: usize,
-    calcext: bool,
+    source: SourceAttributes,
     mut visibility: &[(std::ops::Range<usize>, Visibility)],
 ) -> Result<String> {
     let mut output = String::new();
@@ -2944,7 +3008,7 @@ pub(crate) fn write_rows_with_calcext_bounded(
                 stop - start,
                 max_bytes,
                 true,
-                calcext,
+                source,
                 flag,
             )?;
             start = stop;
@@ -3149,7 +3213,7 @@ fn write_row_bounded(
         row.repeat(),
         max_bytes,
         bind_namespaces,
-        false,
+        SourceAttributes::default(),
         None,
     )
 }
@@ -3160,32 +3224,13 @@ pub(super) fn write_row_with_calcext_bounded(
     repeat: usize,
     max_bytes: usize,
     bind_namespaces: bool,
-    calcext: bool,
+    source: SourceAttributes,
     visibility: Option<Visibility>,
 ) -> Result<()> {
     validation::validate_cell_runs(&row.cells)?;
     bounded_push(output, "<table:table-row", max_bytes)?;
     if bind_namespaces {
-        bounded_push(
-            output,
-            concat!(
-                " xmlns:table=\"",
-                "urn:oasis:names:tc:opendocument:xmlns:table:1.0",
-                "\" xmlns:office=\"",
-                "urn:oasis:names:tc:opendocument:xmlns:office:1.0",
-                "\" xmlns:text=\"",
-                "urn:oasis:names:tc:opendocument:xmlns:text:1.0",
-                "\" xmlns:xlink=\"",
-                "http://www.w3.org/1999/xlink",
-                "\""
-            ),
-            max_bytes,
-        )?;
-        if calcext {
-            bounded_push(output, " xmlns:calcext=\"", max_bytes)?;
-            bounded_push(output, CALCEXT_NAMESPACE, max_bytes)?;
-            bounded_push(output, "\"", max_bytes)?;
-        }
+        write_fragment_namespaces(output, max_bytes, source.calcext)?;
     }
     if let Some(value) = visibility {
         bounded_push(output, " table:visibility=\"", max_bytes)?;
@@ -3212,16 +3257,41 @@ pub(super) fn write_row_with_calcext_bounded(
     }
     bounded_push(output, ">", max_bytes)?;
     for cell in &row.cells {
-        write_cell_bounded(output, cell, max_bytes, calcext && bind_namespaces)?;
+        write_cell_bounded(output, cell, max_bytes, source, false)?;
     }
     bounded_push(output, "</table:table-row>", max_bytes)
 }
 
-fn write_cell_bounded(
+fn write_fragment_namespaces(output: &mut String, max_bytes: usize, calcext: bool) -> Result<()> {
+    bounded_push(
+        output,
+        concat!(
+            " xmlns:table=\"",
+            "urn:oasis:names:tc:opendocument:xmlns:table:1.0",
+            "\" xmlns:office=\"",
+            "urn:oasis:names:tc:opendocument:xmlns:office:1.0",
+            "\" xmlns:text=\"",
+            "urn:oasis:names:tc:opendocument:xmlns:text:1.0",
+            "\" xmlns:xlink=\"",
+            "http://www.w3.org/1999/xlink",
+            "\""
+        ),
+        max_bytes,
+    )?;
+    if calcext {
+        bounded_push(output, " xmlns:calcext=\"", max_bytes)?;
+        bounded_push(output, CALCEXT_NAMESPACE, max_bytes)?;
+        bounded_push(output, "\"", max_bytes)?;
+    }
+    Ok(())
+}
+
+pub(super) fn write_cell_bounded(
     output: &mut String,
     cell: &Cell,
     max_bytes: usize,
-    calcext: bool,
+    source: SourceAttributes,
+    bind_namespaces: bool,
 ) -> Result<()> {
     validation::validate_cell(cell)?;
     let covered = matches!(cell.merge, Merge::Covered);
@@ -3234,6 +3304,9 @@ fn write_cell_bounded(
         },
         max_bytes,
     )?;
+    if bind_namespaces {
+        write_fragment_namespaces(output, max_bytes, source.calcext)?;
+    }
     if cell.repeat() > 1 {
         bounded_push(output, " table:number-columns-repeated=\"", max_bytes)?;
         bounded_push(output, &cell.repeat().to_string(), max_bytes)?;
@@ -3258,7 +3331,25 @@ fn write_cell_bounded(
     }
     if !covered {
         write_value_attributes_bounded(output, &cell.value, max_bytes)?;
-        if calcext && let Some(token) = calcext_token(&cell.value) {
+        // Calc shows the explicit value, so a rewritten row must keep the one
+        // of a neighboring cell whose paragraphs say something else.
+        if source.string_value
+            && let CellValue::Text(value) = &cell.value
+            && !value.is_empty()
+            && *value != cell.text
+        {
+            bounded_push(output, " office:string-value=\"", max_bytes)?;
+            // Attribute values normalize literal tabs and line endings.
+            let value = escape_xml(value)
+                .replace('\t', "&#9;")
+                .replace('\n', "&#10;")
+                .replace('\r', "&#13;");
+            bounded_push(output, &value, max_bytes)?;
+            bounded_push(output, "\"", max_bytes)?;
+        }
+        if source.calcext
+            && let Some(token) = calcext_token(&cell.value)
+        {
             bounded_push(output, " calcext:value-type=\"", max_bytes)?;
             bounded_push(output, token, max_bytes)?;
             bounded_push(output, "\"", max_bytes)?;
@@ -3511,16 +3602,6 @@ fn write_cell_inner(
     Ok(())
 }
 
-// A literal CR becomes LF during XML input normalization.
-fn escape_cell_text(text: &str) -> String {
-    let escaped = escape_xml(text);
-    if escaped.contains('\r') {
-        escaped.replace('\r', "&#13;")
-    } else {
-        escaped
-    }
-}
-
 /// Writes cell text as one `text:p` per line: the reader joins a cell's
 /// paragraphs with LF, so each LF starts a new paragraph. A hyperlink that
 /// spans a break is written as one anchor per paragraph.
@@ -3552,7 +3633,7 @@ fn write_cell_paragraphs(
             let to = range.end.min(end);
             bounded_push(
                 output,
-                &escape_cell_text(&text[cursor..range.start.max(cursor)]),
+                &litchi_odf_common::text::inline(&text[cursor..range.start.max(cursor)]),
                 max_bytes,
             )?;
             if range.start >= start && range.end <= end {
@@ -3568,7 +3649,11 @@ fn write_cell_paragraphs(
             }
             links.next();
         }
-        bounded_push(output, &escape_cell_text(&text[cursor..end]), max_bytes)?;
+        bounded_push(
+            output,
+            &litchi_odf_common::text::inline(&text[cursor..end]),
+            max_bytes,
+        )?;
         bounded_push(output, "</text:p>", max_bytes)?;
         start = end + 1;
     }
@@ -3578,6 +3663,13 @@ fn write_cell_paragraphs(
 fn requires_xml_space_preserve(text: &str) -> bool {
     text.bytes()
         .any(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r'))
+}
+
+/// Text of a link as plain characters: Calc drops `text:s`, `text:tab` and
+/// `text:line-break` inside `text:a` but keeps raw white space there. A literal
+/// CR becomes LF during XML input normalization.
+pub(crate) fn link_text(text: &str) -> String {
+    escape_xml(text).replace('\r', "&#13;")
 }
 
 fn write_link_bounded(output: &mut String, link: &Link, max_bytes: usize) -> Result<()> {
@@ -3624,7 +3716,7 @@ fn write_link_bounded(output: &mut String, link: &Link, max_bytes: usize) -> Res
         bounded_push(output, "\"", max_bytes)?;
     }
     bounded_push(output, ">", max_bytes)?;
-    bounded_push(output, &escape_cell_text(&link.text), max_bytes)?;
+    bounded_push(output, &link_text(&link.text), max_bytes)?;
     bounded_push(output, "</text:a>", max_bytes)
 }
 

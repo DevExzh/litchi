@@ -65,9 +65,6 @@ fn warn_names_the_original_run_key_and_applies_the_rest() {
         ("color", "#ff000080"),
         ("font.underline", "singleAccounting"),
         ("underline", "doubleacct"),
-        ("Text", "a\nb"),
-        ("text", "a  b"),
-        ("text", "a\tb"),
         ("superscript", "true"),
         ("subscript", "true"),
     ] {
@@ -80,7 +77,7 @@ fn warn_names_the_original_run_key_and_applies_the_rest() {
                 props.push(("superscript", "true"));
             }
             props.push((key, value));
-            if add && !key.eq_ignore_ascii_case("text") {
+            if add {
                 props.push(("text", "new"));
             }
             let item = command(add, &props);
@@ -88,17 +85,10 @@ fn warn_names_the_original_run_key_and_applies_the_rest() {
             assert_eq!(strict.code(), Code::UnsupportedProperty, "{key}");
             assert_eq!(strict.property_wire(), Some(key));
             for mode in MODES {
-                let result = warn(&file, &item, mode);
-                if add && key.eq_ignore_ascii_case("text") {
-                    let err = result.err().unwrap();
-                    assert_eq!(err.code(), Code::MissingProperty);
-                    assert_eq!(err.warnings()[0].property_wire(), Some(key));
-                } else {
-                    let (after, warnings) = result.must();
-                    assert_eq!(warnings, [key]);
-                    let path = if add { "/S/A1/run[3]" } else { "/S/A1/run[2]" };
-                    assert_eq!(json(&after, path)["format"]["italic"], true);
-                }
+                let (after, warnings) = warn(&file, &item, mode).must();
+                assert_eq!(warnings, [key]);
+                let path = if add { "/S/A1/run[3]" } else { "/S/A1/run[2]" };
+                assert_eq!(json(&after, path)["format"]["italic"], true);
             }
         }
     }
@@ -153,6 +143,26 @@ fn unavailable_run_style_does_not_block_a_text_edit() {
                     assert_eq!(warnings, ["FoNt.Italic"]);
                     assert_eq!(super::text(&after, "/S/A1"), "onenew");
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn replacing_opaque_content_names_only_the_text_key() {
+    let rows = r#"<table:table-column/><table:table-row><table:table-cell office:value-type="string"><text:p>a<text:span><text:date>old</text:date></text:span></text:p></table:table-cell></table:table-row>"#;
+    for bytes in styled_inputs("", rows) {
+        let file = open_bytes(bytes).must();
+        for keys in [
+            [("TeXt", "a\tb"), ("italic", "true")],
+            [("italic", "true"), ("TeXt", "a\tb")],
+        ] {
+            let item = command(false, &keys);
+            for mode in MODES {
+                let (after, warnings) = warn(&file, &item, mode).must();
+                assert_eq!(warnings, ["TeXt"]);
+                assert_eq!(json(&after, "/S/A1/run[2]")["format"]["italic"], true);
+                assert!(super::content_xml(&after).contains("<text:date>old</text:date>"));
             }
         }
     }
