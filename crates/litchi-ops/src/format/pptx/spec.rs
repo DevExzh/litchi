@@ -3615,9 +3615,9 @@ const THEME_WRITE_ALIASES: [crate::registry::Alias; 14] = {
         alias("minorFont.cs", ThemeKey::BodyFontComplexScript),
     ]
 };
-pub(super) const THEME_WRITE_TABLE: crate::registry::Table<ThemeKey, { THEME_FIELDS.len() }, 14> =
-    crate::registry::Table::new(theme_write_entries(), THEME_WRITE_ALIASES);
-pub(crate) static THEME_CAPABILITY_PROPS: &[PropSpec] = &THEME_WRITE_TABLE.readable();
+pub(super) static THEME_WRITE_TABLE: Properties<ThemeKey, { THEME_FIELDS.len() }, 14> =
+    Properties::new(theme_write_entries(), THEME_WRITE_ALIASES);
+pub(crate) static THEME_CAPABILITY_PROPS: &[PropSpec] = &THEME_WRITE_TABLE.props;
 pub(super) use THEME_CAPABILITY_PROPS as THEME_PROPS;
 
 const fn background_constraint(field: usize) -> crate::registry::Constraint {
