@@ -1355,6 +1355,14 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         format: "odp",
+        element: "picture",
+        fixture: "create()",
+        parent: "/slide[1]",
+        props: &[("src", PNG)],
+        start: false,
+    },
+    Recipe {
+        format: "odp",
         element: "shape",
         fixture: "create() + add slide",
         parent: "/slide[1]",

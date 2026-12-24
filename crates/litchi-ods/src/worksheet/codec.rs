@@ -1,5 +1,7 @@
 //! Streaming ODF worksheet parser and canonical table writer.
 
+mod bands;
+mod filters;
 pub(crate) mod objects;
 
 use super::{Cell, CellValue, Row, Sheet};
@@ -13,7 +15,7 @@ use litchi_odf_common::{ResolvedReader, XmlStreamLimits};
 use quick_xml::{
     XmlVersion,
     encoding::Decoder,
-    events::{BytesStart, Event},
+    events::{BytesStart, BytesText, Event},
     name::{Namespace, NamespaceResolver, ResolveResult},
     reader::NsReader,
 };
@@ -508,6 +510,25 @@ impl OpenCell {
         self.end_text(local)
     }
 
+    fn append_text(&mut self, parent: Option<&Kind>, text: &BytesText<'_>) -> Result<()> {
+        // Ignore XML indentation before decoding it. This only applies to
+        // ordinary text events, never to an explicit reference or CDATA.
+        if parent == Some(&Kind::Cell) && text.iter().all(u8::is_ascii_whitespace) {
+            return Ok(());
+        }
+        // Both worksheet readers take UTF-8 input. Only CR and CRLF
+        // require XML 1.0 line ending normalization.
+        if !text.contains(&b'\r')
+            && let Ok(value) = std::str::from_utf8(text)
+        {
+            return self.append_characters(value);
+        }
+        let value = text
+            .xml10_content()
+            .map_err(|error| Error::InvalidFormat(format!("invalid ODS cell text: {error}")))?;
+        self.append_characters(&value)
+    }
+
     fn append_characters(&mut self, value: &str) -> Result<()> {
         if self.annotation_depth > 0 || self.note_depth > 0 {
             return Ok(());
@@ -948,10 +969,7 @@ fn parse_impl(
             },
             Event::Text(text) => {
                 if let Some(cell) = current_cell.as_mut() {
-                    let value = text.xml_content(XmlVersion::Explicit1_0).map_err(|error| {
-                        Error::InvalidFormat(format!("invalid ODS cell text: {error}"))
-                    })?;
-                    cell.append_characters(&value)?;
+                    cell.append_text(stack.last(), &text)?;
                 }
             },
             Event::CData(text) => {
@@ -1386,10 +1404,12 @@ pub struct LayoutIndex {
     sheets: Vec<SheetLayout>,
     hidden: Vec<(usize, usize)>,
     columns: Vec<ColumnLayout>,
+    filters: filters::Filters,
 }
 
 #[derive(Clone, Debug)]
 struct SheetLayout {
+    axes: Option<Box<[bands::Axis; 2]>>,
     protected: Option<bool>,
     print_ranges: Option<String>,
     column_layout: bool,
@@ -1459,6 +1479,7 @@ impl LayoutIndex {
             _ => None,
         };
         self.sheets.push(SheetLayout {
+            axes: None,
             protected,
             print_ranges: get(b"print-ranges"),
             column_layout: false,
@@ -1498,6 +1519,7 @@ pub(crate) struct WorksheetHandler {
     columns: ColumnDefaults,
     column: usize,
     column_depth: usize,
+    cursor: bands::Cursor,
     current_sheet: Option<Sheet>,
     current_row: Option<Row>,
     current_cell: Option<OpenCell>,
@@ -1515,6 +1537,7 @@ impl WorksheetHandler {
             columns: ColumnDefaults::default(),
             column: 0,
             column_depth: 0,
+            cursor: bands::Cursor::default(),
             current_sheet: None,
             current_row: None,
             current_cell: None,
@@ -1526,20 +1549,37 @@ impl WorksheetHandler {
     // the runs carrying defaults occupy space, regardless of repetition.
     fn column_header(
         &mut self,
+        local: &[u8],
         tag: &BytesStart<'_>,
         resolver: &NamespaceResolver,
         decoder: Decoder,
         open: bool,
     ) {
+        if self.current_sheet.is_none()
+            && local == b"database-range"
+            && self.stack.len() == 4
+            && self.stack[2] == Kind::Workbook
+        {
+            self.columns
+                .layout
+                .index_filter(tag, resolver, decoder, open);
+        }
         if self.stack.len() != self.column_depth
             || self.current_sheet.is_none()
             || self.column == usize::MAX
         {
             return;
         }
-        match tag.local_name().as_ref() {
-            b"table-column-group" | b"table-columns" | b"table-header-columns" if open => {
-                self.column_depth += 1
+        match local {
+            b"table-rows" | b"table-columns" if open => self.column_depth += 1,
+            b"table-row-group" | b"table-column-group" if open => {
+                let collapsed = bands::collapsed(tag, resolver, decoder);
+                self.start_band(local == b"table-row-group", Some(collapsed));
+                self.column_depth += 1;
+            },
+            b"table-header-rows" | b"table-header-columns" if open => {
+                self.start_band(local == b"table-header-rows", None);
+                self.column_depth += 1;
             },
             b"table-column" => {
                 let start = self.column;
@@ -1653,7 +1693,7 @@ impl WorksheetHandler {
                     Kind::Body | Kind::Workbook | Kind::DdeLink | Kind::DdeCache => {},
                     Kind::Other => {
                         if namespace == NamespaceKind::Table {
-                            self.column_header(element, resolver, decoder, true);
+                            self.column_header(local.as_ref(), element, resolver, decoder, true);
                         } else {
                             self.object_link(element, resolver, decoder);
                         }
@@ -1696,6 +1736,7 @@ impl WorksheetHandler {
                         self.columns.layout.push_sheet(element, resolver, decoder);
                         self.column_depth = self.stack.len() + 1;
                         self.column = 0;
+                        self.cursor.row = 0;
                         self.current_sheet = Some(Sheet {
                             name: attributes.name.unwrap_or_else(|| "Sheet1".to_string()),
                             rows: Vec::new(),
@@ -1856,6 +1897,7 @@ impl WorksheetHandler {
                             "sheet row",
                             "ODS worksheet row allocation failed",
                         )?;
+                        self.cursor.row = self.cursor.row.saturating_add(row.repeat());
                         sheet.rows.push(row);
                     },
                     Kind::Cell => {
@@ -1905,7 +1947,7 @@ impl WorksheetHandler {
                     },
                     Kind::Other => {
                         if namespace == NamespaceKind::Table {
-                            self.column_header(element, resolver, decoder, false);
+                            self.column_header(local.as_ref(), element, resolver, decoder, false);
                         } else {
                             self.object_link(element, resolver, decoder);
                         }
@@ -1929,10 +1971,7 @@ impl WorksheetHandler {
             },
             Event::Text(text) => {
                 if let Some(cell) = self.current_cell.as_mut() {
-                    let value = text.xml_content(XmlVersion::Explicit1_0).map_err(|error| {
-                        Error::InvalidFormat(format!("invalid ODS cell text: {error}"))
-                    })?;
-                    cell.append_characters(&value)?;
+                    cell.append_text(self.stack.last(), text)?;
                 }
             },
             Event::CData(text) => {
@@ -2011,6 +2050,7 @@ impl WorksheetHandler {
                             "sheet row",
                             "ODS worksheet row allocation failed",
                         )?;
+                        self.cursor.row = self.cursor.row.saturating_add(row.repeat());
                         sheet.rows.push(row);
                     },
                     Kind::Table => {
@@ -2030,7 +2070,12 @@ impl WorksheetHandler {
                     | Kind::DdeLink
                     | Kind::DdeCache
                     | Kind::Text => {},
-                    Kind::Other => self.column_depth = self.column_depth.min(self.stack.len()),
+                    Kind::Other => {
+                        if self.column_depth > self.stack.len() {
+                            self.end_band();
+                            self.column_depth = self.stack.len();
+                        }
+                    },
                 }
                 let _ = element;
             },
@@ -2336,6 +2381,31 @@ mod attribute_error_order_tests {
         let sheets = parse(&xml).expect("an annotated cell parses");
         let cell = &sheets[0].rows[0].cells[0];
         assert_eq!(cell.text, "visible");
+    }
+
+    #[test]
+    fn only_indentation_directly_in_a_cell_is_dropped() {
+        let spans = "<text:span>Hello</text:span> <text:span>world</text:span>";
+        for block in [
+            format!("<text:h>{spans}</text:h>"),
+            format!(
+                "<text:list><text:list-item><text:p>{spans}</text:p></text:list-item></text:list>"
+            ),
+            format!(
+                "<text:list><text:list-item><text:h>{spans}</text:h></text:list-item></text:list>"
+            ),
+            format!("<text:p>{spans}</text:p>"),
+        ] {
+            let xml = document(&format!(
+                "<table:table-cell office:value-type=\"string\">\n  {block}\n</table:table-cell>"
+            ));
+            let sheets = parse(&xml).expect("the cell parses");
+            assert_eq!(sheets[0].rows[0].cells[0].text, "Hello world", "{block}");
+            let projected =
+                super::WorksheetHandler::project_lexical(&xml).expect("the cell projects");
+            let (sheets, ..) = projected.finish().expect("the projection finishes");
+            assert_eq!(sheets[0].rows[0].cells[0].text, "Hello world", "{block}");
+        }
     }
 
     #[test]
@@ -3084,7 +3154,7 @@ fn write_row_bounded(
     )
 }
 
-fn write_row_with_calcext_bounded(
+pub(super) fn write_row_with_calcext_bounded(
     output: &mut String,
     row: &Row,
     repeat: usize,

@@ -171,6 +171,7 @@ impl Prefixes {
     }
 
     /// The prefix bound to `ns`, or its conventional spelling.
+    #[inline(never)]
     pub(crate) fn prefix(&self, ns: Ns) -> &str {
         if ns == Ns::Xml {
             return "xml";
@@ -211,6 +212,7 @@ impl Prefixes {
     }
 
     /// Whether the qualified `name` is `ns:local`.
+    #[inline(never)]
     pub(crate) fn is(&self, name: &[u8], ns: Ns, local: &str) -> bool {
         let prefix = self.prefix(ns).as_bytes();
         name.len() == prefix.len() + 1 + local.len()
@@ -220,12 +222,14 @@ impl Prefixes {
     }
 
     /// Split a qualified name into its namespace and local name.
+    #[inline(never)]
     pub(crate) fn resolve<'n>(&self, name: &'n [u8]) -> Option<(Ns, &'n [u8])> {
         let colon = memchr::memchr(b':', name)?;
         Some((self.namespace(&name[..colon])?, &name[colon + 1..]))
     }
 
     /// Write `ns:local` into `out`.
+    #[inline(never)]
     pub(crate) fn push_name(&self, out: &mut String, ns: Ns, local: &str) {
         out.push_str(self.prefix(ns));
         out.push(':');
@@ -234,6 +238,7 @@ impl Prefixes {
 }
 
 /// The offset just past the `>` closing the tag that starts at `start`.
+#[inline(never)]
 pub(crate) fn tag_end(bytes: &[u8], start: usize) -> Option<usize> {
     let mut quote = None;
     let mut index = start + 1;
@@ -254,6 +259,7 @@ pub(crate) fn tag_end(bytes: &[u8], start: usize) -> Option<usize> {
 }
 
 /// The qualified name of the tag `tag` (starting with `<`).
+#[inline(never)]
 pub(crate) fn tag_name(tag: &str) -> &str {
     let body = tag.trim_start_matches('<').trim_start_matches('/');
     let end = body
@@ -270,7 +276,19 @@ pub(crate) fn tag_name_local(name: &[u8]) -> &[u8] {
     }
 }
 
+/// The decoded value of `ns:local` in `tag`.
+#[inline(never)]
+pub(super) fn attribute<'a>(
+    tag: &'a str,
+    p: &Prefixes,
+    ns: Ns,
+    local: &str,
+) -> Option<Cow<'a, str>> {
+    attributes(tag).find_map(|(key, v)| p.is(key.as_bytes(), ns, local).then(|| unescape(v)))
+}
+
 /// The raw (still escaped) attributes of one start tag, in source order.
+#[inline(never)]
 pub(crate) fn attributes(tag: &str) -> Attributes<'_> {
     let name = tag_name(tag);
     let offset = tag.find(name).map_or(tag.len(), |index| index + name.len());
