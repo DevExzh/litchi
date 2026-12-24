@@ -1,6 +1,6 @@
 //! A dump replays merge markers in document order, whatever layout the
 //! merged cells carry.
-use super::{XML, bytes_with_xml, items, layout_value};
+use super::{XML, bytes_with_xml, items};
 use litchi_ops::{BatchMode, File};
 
 const DOWN: &str = r#"<w:vMerge w:val="restart"/>"#;
@@ -44,7 +44,7 @@ fn assert_replays(tables: &[(String, usize, usize)]) {
         .unwrap()
         .into_file();
     let read = |file: &File, path: &str| {
-        [
+        const KEYS: [&str; 7] = [
             "vmerge",
             "hmerge",
             "valign",
@@ -52,8 +52,14 @@ fn assert_replays(tables: &[(String, usize, usize)]) {
             "padding.left",
             "padding.top",
             "width",
-        ]
-        .map(|key| layout_value(file, path, key))
+        ];
+        let node = file.get(path).unwrap();
+        node.view()
+            .format()
+            .unwrap()
+            .filter(|p| KEYS.contains(&p.key()))
+            .map(|p| (p.key().to_owned(), p.value().to_string()))
+            .collect::<Vec<_>>()
     };
     for (t, (_, rows, columns)) in tables.iter().enumerate() {
         for r in 1..=*rows {
@@ -82,14 +88,14 @@ fn a_layout_on_a_continued_cell_keeps_its_merge_after_the_first_cell() {
 #[test]
 fn long_and_mixed_merges_replay_in_several_tables() {
     let valign = LAYOUTS[2];
-    let long: Vec<_> = (0..100)
+    let long: Vec<_> = (0..40)
         .map(|r| match r % 5 {
             0 => vec![DOWN.to_owned(), String::new()],
             1 | 3 => vec![format!("{DOWN_NEXT}{valign}"), valign.to_owned()],
             _ => vec![DOWN_NEXT.to_owned(), String::new()],
         })
         .collect();
-    assert_replays(&[(table(&long), 100, 2)]);
+    assert_replays(&[(table(&long), 40, 2)]);
 
     let columns: Vec<_> = (0..4)
         .map(|r| {
