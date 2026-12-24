@@ -389,7 +389,7 @@ impl Pptx {
                     },
                     SlideProperty::Notes => unreachable!("notes are not an add setter"),
                     SlideProperty::Transition => {
-                        transition = Some(super::write::transition::assignment(value)?)
+                        transition = super::write::transition::assignment(value)?
                     },
                     SlideProperty::Hidden => {
                         let Some(Scalar::Bool(value)) = value else {
@@ -408,17 +408,12 @@ impl Pptx {
             });
             prepared.map_err(|e| e.with_property_wire(key.as_str()))?;
         }
-        if advance.assigned() && matches!(transition, Some(None)) {
-            return Err(error(
-                Code::InvalidValue,
-                "cannot clear the transition and assign its timing together",
-            )
-            .with_property_wire("transition"));
-        }
+        // A new slide has no transition that `none` could clear, so its
+        // timing still applies.
         let transition = if advance.assigned() {
-            advance.apply(transition.flatten())
+            advance.apply(transition)
         } else {
-            transition.flatten()
+            transition
         };
         // Explicit empty values fail the registry's NotEmpty check.
         let layout = layout.unwrap_or_default();
