@@ -1,5 +1,6 @@
 //! Shared units for direct OfficeArt properties on shapes, frames and cells.
 
+pub(super) mod background;
 pub(super) mod bitmap;
 mod gradient;
 

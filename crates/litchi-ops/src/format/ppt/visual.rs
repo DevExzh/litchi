@@ -290,35 +290,6 @@ fn color(
     Some(Color::rgb(r, g, b).to_string())
 }
 
-pub(super) fn background(
-    slide: &Slide<'_>,
-    reader: &litchi_ppt::Presentation,
-) -> Result<Option<String>> {
-    let Some(drawing) = slide.officeart_drawing()? else {
-        return Ok(None);
-    };
-    for root in drawing.records() {
-        if root.kind() != odraw::RecordKind::DgContainer {
-            continue;
-        }
-        let container = odraw::Container::try_new(root.clone()).map_err(litchi_ppt::Error::from)?;
-        for record in container
-            .find_all(odraw::RecordKind::SpContainer)
-            .map_err(litchi_ppt::Error::from)?
-        {
-            let shape = odraw::Shape::from_record(record, root.limits())
-                .map_err(litchi_ppt::Error::from)?;
-            if shape.flags().contains(odraw::Flags::BACKGROUND) {
-                let defaults = reader
-                    .drawing_defaults(slide, shape.props())
-                    .unwrap_or_default();
-                return Ok(color(&defaults, &shape, Id::FillColor, Id::Filled));
-            }
-        }
-    }
-    Ok(None)
-}
-
 #[derive(Default)]
 pub(in crate::format::ppt) struct ParagraphStyle {
     font: Option<String>,
@@ -331,6 +302,7 @@ pub(in crate::format::ppt) struct ParagraphStyle {
     align: Option<&'static str>,
     indent: Option<i32>,
     margin: Option<i16>,
+    tabs: Option<std::sync::Arc<litchi_ppt::text_edit::TextRuns>>,
     level: Option<u16>,
 }
 
@@ -444,6 +416,7 @@ impl ParagraphStyle {
                 litchi_ppt::text_run::ParagraphTextDirection::RightToLeft => "rtl",
             }),
             spacing: [style.line, style.before, style.after],
+            tabs: index.and_then(|_| body.tab_stops().map(|_| std::sync::Arc::clone(&body))),
             list,
             align,
             indent,
@@ -499,6 +472,25 @@ impl ParagraphStyle {
             "list" => self.list.clone().map(|v| Value::Text(Cow::Owned(v))),
             "align" => self.align.map(Value::Token),
             "indent" => self.indent.map(super::length),
+            "tabs" => Some(Value::List(Cow::Owned(
+                self.tabs
+                    .as_ref()?
+                    .tab_stops()?
+                    .iter()
+                    .map(|s| {
+                        let pos = i32::from(s.position) * 5;
+                        let length = if pos % 2 == 0 && (-63360..=63360).contains(&pos) {
+                            (pos / 2).to_string()
+                        } else {
+                            format!("{}pt", f64::from(s.position) / 8.)
+                        };
+                        format!(
+                            "{length}{}",
+                            ["", ":center", ":right", ":decimal"][usize::from(s.alignment)]
+                        )
+                    })
+                    .collect(),
+            ))),
             "marginLeft" => self.margin.map(|v| super::length(i32::from(v))),
             "level" => self.level.map(|v| Value::Int(i64::from(v))),
             _ => self.character.value(key),
