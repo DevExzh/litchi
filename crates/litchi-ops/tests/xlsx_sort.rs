@@ -271,3 +271,26 @@ fn table_data_and_pivot_results_are_distinct_targets() {
         );
     }
 }
+
+#[test]
+fn sorting_with_a_new_filter_uses_its_header_in_either_order() {
+    let f = sheet(DATA, "");
+    let first = f
+        .set(
+            "/Sheet1",
+            props! {Key::wire("sort")=>"B desc",Key::wire("autoFilter")=>"A1:C3"},
+        )
+        .unwrap();
+    let last = f
+        .set(
+            "/Sheet1",
+            props! {Key::wire("autoFilter")=>"A1:C3",Key::wire("sort")=>"B desc"},
+        )
+        .unwrap();
+    assert_eq!(first.to_bytes().unwrap(), last.to_bytes().unwrap());
+    assert_eq!(read(&last, "/Sheet1/B2", "value").as_deref(), Some("10"));
+    assert_eq!(
+        read(&last, "/Sheet1/A2:C3", "sort").as_deref(),
+        Some("B:desc")
+    );
+}

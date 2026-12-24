@@ -118,16 +118,34 @@ pub(super) fn set(
     drop(node);
     let max = limits.max_snapshot_bytes();
     let source = file.editor_for_write_with_snapshot_limit(max)?;
-    let options = super::feature_write::part_edit_options(&source, max);
-    let native = source
+    // A replacement filter owns its own sort state. Apply it before sorting
+    // so its header is considered and it cannot erase a new nested sort.
+    let mut proof = 0;
+    let mut input = source.clone();
+    if rest
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("autoFilter"))
+    {
+        if source
+            .workbook_ref()
+            .sheet(position)?
+            .is_some_and(|sheet| sheet.protection_details().is_ok_and(|p| p.protected))
+        {
+            return Err(unsupported("the worksheet is protected"));
+        }
+        let commit = file.set_with_limits(target.clone(), std::mem::take(&mut rest), limits)?;
+        proof = commit.snapshot_bytes();
+        input = commit.into_parts().2;
+    }
+    let options = super::feature_write::part_edit_options(&input, max);
+    let native = input
         .sort_rows(position, area, &keys, header, options)
         .map_err(|e| {
             Error::from(e)
                 .with_format(FileFormat::Xlsx)
                 .with_property_wire(names[0].unwrap_or("sort").to_owned())
         })?;
-    let mut changed = native.diagnostics().changed();
-    let mut proof = native.patch().retained_bytes();
+    proof = proof.saturating_add(native.patch().retained_bytes());
     let mut after = native.into_package();
     if !rest.is_empty() {
         let next = file
@@ -135,8 +153,8 @@ pub(super) fn set(
             .set_with_limits(target.clone(), rest, limits)?;
         proof = proof.saturating_add(next.snapshot_bytes());
         after = next.into_parts().2;
-        changed = !source.same_content(&after)?;
     }
+    let changed = !source.same_content(&after)?;
     file.publish_with_limit(source, after, changed, proof, max)
 }
 

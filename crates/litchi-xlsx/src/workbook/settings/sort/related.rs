@@ -9,13 +9,15 @@ use quick_xml::events::Event;
 impl Order {
     // Split at the edges of the sorted band, then coalesce consecutive
     // destinations. A rule covering all sorted rows retains its original ref.
-    fn ranges(&self, range: Rect, out: &mut Vec<String>) -> Result<()> {
+    fn ranges(&self, original: &str, out: &mut Vec<String>) -> Result<()> {
+        let range = Rect::from_a1(original)
+            .map_err(|_| refused("cannot remap a validation or hyperlink range"))?;
         let tab = self.area;
         let top = range.start().row().get();
         let left = range.start().column().get();
         let (bottom, right) = range.end();
         if !overlaps(range, tab) || top <= tab.start().row().get() && bottom >= tab.end().0 {
-            out.push(range.a1());
+            out.push(original.to_owned());
             return Ok(());
         }
         let mut push = |t, l, b, r| -> Result<()> {
@@ -47,18 +49,29 @@ impl Order {
     }
 
     pub(super) fn references(&self, xml: &[u8]) -> Result<Vec<u8>> {
-        let mut reader = quick_xml::Reader::from_reader(xml);
+        let mut reader = quick_xml::NsReader::from_reader(xml);
         let mut edits = Vec::new();
         loop {
             let start = xml.len() - reader.get_ref().len();
-            let event = reader.read_event().map_err(malformed)?;
+            let (ns, event) = reader.read_resolved_event().map_err(malformed)?;
             let empty = matches!(event, Event::Empty(_));
             let tag = match event {
                 Event::Start(tag) | Event::Empty(tag) => tag,
                 Event::Eof => break,
                 _ => continue,
             };
-            let key = match tag.local_name().as_ref() {
+            let local = tag.local_name();
+            if !crate::raw::namespace::is_spreadsheetml_name(&ns, tag.name(), local.as_ref())
+                && local.as_ref() != b"ThreadedComment"
+            {
+                if local.as_ref() == b"dataValidation"
+                    && matches!(ns,quick_xml::name::ResolveResult::Bound(uri) if uri.as_ref()==b"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main")
+                {
+                    return Err(refused("cannot remap an extended validation range"));
+                }
+                continue;
+            }
+            let key = match local.as_ref() {
                 b"comment" | b"ThreadedComment" | b"hyperlink" => &b"ref"[..],
                 b"dataValidation" => b"sqref",
                 _ => continue,
@@ -72,7 +85,7 @@ impl Order {
             }
             let mut ranges = Vec::new();
             for part in original.split_ascii_whitespace() {
-                self.ranges(Rect::from_a1(part)?, &mut ranges)?;
+                self.ranges(part, &mut ranges)?;
             }
             if ranges.len() > 1 && key == b"ref" {
                 if !empty || tag.local_name().as_ref() != b"hyperlink" {

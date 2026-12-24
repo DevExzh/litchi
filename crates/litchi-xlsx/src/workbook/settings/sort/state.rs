@@ -51,7 +51,7 @@ pub(crate) fn read(xml: &[u8]) -> Result<Option<SortState>> {
     }
     let mut reader = quick_xml::NsReader::from_reader(xml);
     let decoder = reader.decoder();
-    let mut depth = 0;
+    let mut depth = 0usize;
     let mut filter = false;
     let mut level = None;
     let mut state: Option<SortState> = None;
@@ -90,7 +90,9 @@ pub(crate) fn read(xml: &[u8]) -> Result<Option<SortState>> {
                 if level == Some(depth) {
                     level = None;
                 }
-                depth -= 1;
+                depth = depth
+                    .checked_sub(1)
+                    .ok_or_else(|| refused("invalid sort state nesting"))?;
             },
             Event::Eof => return Ok(state),
             _ => {},
@@ -142,7 +144,13 @@ pub(super) fn write(
         let nested = filtered && !table && !keys.is_empty();
         if bytes.ends_with(b"/>") {
             if nested {
-                let name = format!("{}autoFilter", layout.prefix);
+                let name = std::str::from_utf8(
+                    bytes[1..]
+                        .split(|b| b" \t\r\n/".contains(b))
+                        .next()
+                        .unwrap_or_default(),
+                )
+                .map_err(malformed)?;
                 edits.push((span.end - 2..span.end, format!(">{direct}</{name}>")));
             }
         } else {
