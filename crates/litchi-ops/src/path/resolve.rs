@@ -307,7 +307,25 @@ fn classify<'s, 'f, N: Navigate<'f>>(
     } else {
         self::rule(spot, kind)?
     };
-    let select = select(spot, step, rule, parent_is_root, path.raw)?;
+    // OfficeCLI exposes numbering identifiers and revision authors on
+    // ordinary Word paths. Other native keys still require a raw path.
+    let word_identity = N::FORMAT == litchi_core::FileFormat::Docx
+        && matches!(canonical, "abstractNum" | "num" | "revision");
+    let select = if word_identity
+        && canonical == "revision"
+        && let [one] = step.predicates()
+        && one
+            .identity()
+            .is_some_and(|(key, _)| key.eq_ignore_ascii_case("author"))
+    {
+        static AUTHOR: &[vocabulary::Identity] = &[vocabulary::Identity {
+            key: "author",
+            case: vocabulary::Case::Exact,
+        }];
+        Select::Identity(Identities::new(step.predicates(), AUTHOR))
+    } else {
+        select(spot, step, rule, parent_is_root, path.raw || word_identity)?
+    };
     Ok(Some((
         Resolved {
             kind,

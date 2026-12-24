@@ -497,7 +497,12 @@ pub(super) fn child<'f>(
                             "invalid numbering identifier",
                         ));
                     };
-                    Some(ids.iter().position(|id| *id == wanted))
+                    let mut found = ids.iter().enumerate().filter(|(_, id)| **id == wanted);
+                    let first = found.next().map(|(i, _)| i);
+                    if found.next().is_some() {
+                        return Ok(Lookup::Ambiguous(2 + found.count()));
+                    }
+                    Some(first)
                 },
                 Some(None) => Some(None),
                 None => pick(ids.len(), select),

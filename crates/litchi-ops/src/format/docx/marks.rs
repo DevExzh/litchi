@@ -238,13 +238,27 @@ pub(super) fn child<'f>(
         (Value::Document, Kind::Revision) => {
             let all = super::objects::revisions(docx)?;
             let selected = match select {
-                Select::Identity(ids) => Some(all.iter().position(|rev| {
-                    ids.iter().all(|(key, value)| match key.key {
-                        "id" => rev.id() == value,
-                        "type" => super::objects::revision_type(rev).eq_ignore_ascii_case(value),
-                        _ => false,
-                    })
-                })),
+                Select::Identity(ids) => {
+                    let mut matches = all.iter().enumerate().filter(|(_, rev)| {
+                        ids.iter().all(|(key, value)| match key.key {
+                            "id" => rev.id() == value,
+                            "type" => {
+                                super::objects::revision_type(rev).eq_ignore_ascii_case(value)
+                            },
+                            "author" => rev.author() == Some(value),
+                            _ => false,
+                        })
+                    });
+                    let first = matches.next().map(|(i, _)| i);
+                    if ids
+                        .iter()
+                        .any(|(key, _)| matches!(key.key, "id" | "author"))
+                        && matches.next().is_some()
+                    {
+                        return Ok(Lookup::Ambiguous(2 + matches.count()));
+                    }
+                    Some(first)
+                },
                 _ => pick(all.len(), select),
             };
             found(selected.map(|index| {
