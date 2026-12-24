@@ -4,15 +4,15 @@ use std::sync::Arc;
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::Entry;
+use litchi_iwa_codecs::pages::section::{
+    DecodeLimit, DecodeOptions, DecodeReport, SectionSettingsSnapshot,
+    decode_section_settings_with_report,
+};
 use litchi_iwa_common::{
     decode_varint_from_bytes,
     wire::{NestedFieldEdit, NestedFieldReplacement, WireView, patch_nested_fields_batched},
 };
 use litchi_iwa_core::SnappyStream;
-use litchi_iwa_protos::pages_section_codec::{
-    DecodeLimit, DecodeOptions, DecodeReport, SectionSettingsSnapshot,
-    decode_section_settings_with_report,
-};
 
 use super::{Package, section_transaction as transaction};
 use crate::{
@@ -254,10 +254,7 @@ fn decode_settings(
     settings_from_snapshot(snapshot, path)
 }
 
-fn map_decode_error(
-    error: &litchi_iwa_protos::pages_section_codec::DecodeError,
-    path: Path,
-) -> Error {
+fn map_decode_error(error: &litchi_iwa_codecs::pages::section::DecodeError, path: Path) -> Error {
     let Some(limit) = error.resource_limit() else {
         return Error::InvalidSource { path };
     };

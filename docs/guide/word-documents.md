@@ -363,6 +363,68 @@ separate edit before renaming a locked control.
 
 ## Section settings in binary Word documents
 
+Use `/` to set document properties and layout together. For example, this
+command changes the title, switches on mirrored margins and sets a half-inch
+default tab interval in one edit.
+
+```sh
+litchi set report.doc / --prop title="Annual report" --prop mirrorMargins=true --prop defaultTabStop=720
+```
+
+| At `/` | Values |
+|---|---|
+| `title`, `subject`, `author`, `description`, `category`, `lastModifiedBy` | Text |
+| `keywords` | A list or text separated by commas or semicolons |
+| `created`, `modified`, `revisionNumber` | RFC 3339 timestamps for the dates and a whole number for the revision |
+| `extended.application`, `extended.company`, `extended.manager`, `extended.template` | Text |
+| `extended.pages`, `extended.words`, `extended.characters`, `extended.totalTime` | Read-only saved statistics, with total editing time in minutes |
+| `mirrorMargins`, `autoHyphenation`, `evenAndOddHeaders` | Boolean settings for the whole document |
+| `defaultTabStop` | A length or a whole number of twips, up to 32767 |
+| `docGrid.type` | `default`, `lines`, `linesAndChars` or `snapToChars` |
+| `docGrid.linePitch`, `docGrid.charSpace` | Line height in twips (1–31680) and character pitch adjustment in 1/4096 point units (−670925 to 6488064) |
+
+The grid keys at `/` read and edit **only the final section**. Enabling a
+grid without a stored or supplied line pitch uses 360 twips (18 points).
+Metadata edits update the OLE property sets. Old values can remain in
+the file. See [Confidential content](editing.md#confidential-content-in-doc-ppt-and-xls-files).
+
+Use `/section[N]` for an existing section, starting at 1. To draw a
+four-point box with a different left edge and number every fifth line,
+run this command.
+
+```sh
+litchi set report.doc '/section[1]' --prop pgBorders=box --prop 'pgBorders.left=double;8;AA8800;10' --prop lineNumberCountBy=5
+```
+
+| At `/section[N]` | Values |
+|---|---|
+| `pgBorders` | `box` or `all` supplies single lines on unspecified edges. `none` clears all four edges. |
+| `pgBorders.top`, `pgBorders.bottom`, `pgBorders.left`, `pgBorders.right` | `style;size;color;space`. Use 2–96 eighths of a point for size, RGB or `auto` for color and 0–31 points for space. Use `none` to clear an edge. |
+| `pgBorders.display`, `pgBorders.offsetFrom`, `pgBorders.zOrder` | Choose `allPages`, `firstPage` or `notFirstPage`, measure from `text` or `page`, and draw in `front` or `back`. |
+| `lineNumbers`, `lineNumberCountBy`, `lineNumberDistance` | Restart on `restartPage` or `restartSection`, or use `continuous`. Count every 1–100 lines. Distance is 0–31680 twips, with 0 for automatic. |
+| `columns.equalWidth`, `colSpaces` | Read-only equal-width flag and individual gaps between unequal columns in twips |
+| `paperSrc.first`, `paperSrc.other` | Printer tray identifiers from 0 through 65535 for the first and subsequent pages |
+| `formProt`, `textDirection` | Whether form protection applies to the section, and text flow `lrTb`, `tbRl` or `btLr` |
+| `footnotePr.numFmt`, `endnotePr.numFmt` | A Word number format such as `decimal`, `upperRoman` or `lowerLetter` |
+| `footnotePr.numRestart`, `endnotePr.numRestart` | `continuous` or `eachSect`. Footnotes also allow `eachPage`. |
+| `footnotePr.numStart`, `endnotePr.numStart` | 0–16383. Section-specific starts require continuous numbering. |
+| `footnotePr.pos`, `endnotePr.pos` | `pageBottom` or `beneath` for footnotes, `sectEnd` or `docEnd` for endnotes |
+
+Within one `set`, repeating a writable key from either table with the same
+value applies it once. Different values for that key conflict. With
+`--unsupported warn`, the command skips that key and applies the others.
+For page setup keys such as `pageWidth`, `marginTop` and `pageStart`, the
+last assignment wins.
+
+Setting `lineNumbers` or `lineNumberDistance` enables numbering, using an
+interval of 1 if it was off. Set `lineNumberCountBy=0` alone to disable it.
+
+In Word 97 and 2000 files, note settings apply to the whole document.
+Endnote placement is document-wide in every DOC version. On a file with
+several sections, a section edit that would change a document-wide note
+setting is refused. Confirming the existing value, such as
+`endnotePr.pos=docEnd`, succeeds without moving any notes.
+
 Binary DOC section edits accept `pageStart` from 0 through 32766, or `off` to continue numbering.
 
 DOCX-to-DOC conversion uses decimal page numbers when `w:pgNumType` omits `w:fmt`. Explicit formats or starts that cannot be represented produce a section finding. Strict conversion refuses these values before publishing the DOC.

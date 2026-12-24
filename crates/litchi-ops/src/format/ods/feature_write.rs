@@ -656,31 +656,7 @@ const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 
 /// A picture source: a base64 `data:` URI or a local file path.
 fn read_source(src: &str) -> Result<Vec<u8>> {
-    if let Some(rest) = src.strip_prefix("data:") {
-        let (header, payload) = rest
-            .split_once(',')
-            .ok_or_else(|| invalid("src", "a data URI needs a comma before its payload"))?;
-        if !header.ends_with(";base64") {
-            return Err(error(
-                Code::UnsupportedCapability,
-                "only base64 data URIs are accepted",
-            )
-            .with_property_wire("src"));
-        }
-        if payload.len() / 4 * 3 > MAX_IMAGE_BYTES {
-            return Err(invalid("src", "the image is too large"));
-        }
-        use base64::Engine as _;
-        return base64::engine::general_purpose::STANDARD
-            .decode(payload.trim())
-            .map_err(|_| invalid("src", "the data URI payload is not base64"));
-    }
-    crate::format::picture_bytes(src, MAX_IMAGE_BYTES, |size| {
-        if size > MAX_IMAGE_BYTES {
-            return Err(invalid("src", "the image is too large"));
-        }
-        Ok(())
-    })
+    Ok(crate::format::picture_source::read(src, MAX_IMAGE_BYTES, FileFormat::Ods)?.0)
 }
 
 /// The extension and media type of image bytes.

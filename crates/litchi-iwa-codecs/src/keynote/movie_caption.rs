@@ -9,7 +9,7 @@ use std::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-#[path = "input.rs"]
+#[path = "../input.rs"]
 mod input;
 use input::{take_exact, take_varint};
 

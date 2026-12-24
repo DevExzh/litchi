@@ -27,25 +27,38 @@ pub fn write_conditional_formattings<W: Write>(
     writer: &mut Encoder<W>,
     cond_fmts: &[Formatting],
 ) -> Result<()> {
-    validate_extension_links(cond_fmts)?;
-    let mut priorities = HashSet::new();
-    for rule in cond_fmts.iter().flat_map(|formatting| &formatting.rules) {
-        let priority = rule
-            .extension14
-            .map_or(i64::from(rule.priority), |metadata| {
-                i64::from(metadata.priority)
-            });
-        if priority > 0 && !priorities.insert(priority) {
-            return Err(invalid("BrtBeginCFRule priority", "duplicate"));
-        }
-    }
+    Formatting::validate_collection(cond_fmts)?;
     for formatting in cond_fmts {
-        match formatting.record_kind {
-            RecordKind::Classic => write_single_cond_formatting(writer, formatting)?,
-            RecordKind::Extension14 => write_single_cond_formatting14(writer, formatting)?,
-        }
+        formatting.write_records(writer)?;
     }
     Ok(())
+}
+
+impl Formatting {
+    // Classic rules can refer to rules in the extension block. Check the two
+    // groups together before emitting either one.
+    pub(crate) fn validate_collection(cond_fmts: &[Self]) -> Result<()> {
+        validate_extension_links(cond_fmts)?;
+        let mut priorities = HashSet::new();
+        for rule in cond_fmts.iter().flat_map(|formatting| &formatting.rules) {
+            let priority = rule
+                .extension14
+                .map_or(i64::from(rule.priority), |metadata| {
+                    i64::from(metadata.priority)
+                });
+            if priority > 0 && !priorities.insert(priority) {
+                return Err(invalid("BrtBeginCFRule priority", "duplicate"));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn write_records<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
+        match self.record_kind {
+            RecordKind::Classic => write_single_cond_formatting(writer, self),
+            RecordKind::Extension14 => write_single_cond_formatting14(writer, self),
+        }
+    }
 }
 
 fn write_single_cond_formatting<W: Write>(

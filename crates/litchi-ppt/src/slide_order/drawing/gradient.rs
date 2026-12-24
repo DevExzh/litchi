@@ -116,6 +116,12 @@ pub(super) fn shade_field(id: u16) -> bool {
 }
 
 impl Fields<'_> {
+    // Share one map traversal implementation across the three fill changes.
+    #[inline(never)]
+    pub(super) fn drop_fill_fields(&mut self, remove: fn(u16) -> bool) {
+        self.0.retain(|&id, _| !remove(id));
+    }
+
     // Resolve both ends before applying any key, independent of wire order.
     pub(super) fn prepare_shade(
         &mut self,
@@ -153,7 +159,7 @@ impl Fields<'_> {
             self.bit(0x1bf, 2, false)?;
         }
         if let Some(bitmap) = changes.iter().find(|c| c.is_bitmap()) {
-            self.0.retain(|&id, _| !shade_field(id));
+            self.drop_fill_fields(shade_field);
             if matches!(bitmap, DrawingChange::Pattern(..)) {
                 self.set(Id::FillBackOpacity, opacity.unwrap_or(alpha))?;
             }
@@ -206,8 +212,7 @@ impl Fields<'_> {
             return Err(invalid("expected a gradient angle below 360 degrees"));
         }
         // A linear shade replaces preset colors and any old focal geometry.
-        self.0
-            .retain(|&id, _| !matches!(id, 0x18d..=0x194 | 0x196 | 0x197 | 0x19c));
+        self.drop_fill_fields(|id| matches!(id, 0x18d..=0x194 | 0x196 | 0x197 | 0x19c));
         self.set(Id::FillType, 4)?;
         // [MS-ODRAW] 2.3.7.14 and 2.3.7.15 measure from the vertical.
         // Positive angles with focus zero start at the background color.

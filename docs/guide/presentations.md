@@ -95,6 +95,18 @@ These versions support read-only navigation.
 
 LibreOffice Impress does not display ODP cell diagonals (`border.tl2br` and `border.tr2bl`) and removes them when saving.
 
+## Pictures in ODP and FODP
+
+Add a `picture` to a slide with `src` set to a PNG, JPEG or GIF file path or
+base64 data URI. Without a size, the picture uses its pixel dimensions and
+resolution (96 dpi if unspecified). Supplying only `width` or `height` keeps
+its aspect ratio.
+
+Use source-image lengths for `crop`, for example `1cm,2mm,0cm,2mm` for the
+left, top, right and bottom edges. A single length applies to every edge.
+Two lengths specify vertical and horizontal cropping. You can also set
+`cropLeft`, `cropTop`, `cropRight` and `cropBottom` separately.
+
 ## PPTX shape fills and effects
 
 Use these properties when adding a shape or editing one at a path such as
@@ -187,7 +199,7 @@ back to the primary scale.
 ## Page sizes and shapes in binary PowerPoint files
 
 Before sharing an edited PPT, see
-[Confidential content in PPT and XLS files](editing.md#confidential-content-in-ppt-and-xls-files).
+[Confidential content in DOC, PPT and XLS files](editing.md#confidential-content-in-doc-ppt-and-xls-files).
 
 For PowerPoint 97–2003 files, set `slideSize` on `/` to `standard`, `widescreen`,
 `16:10`, `letter`, `a4`, `35mm`, `overhead`, `banner` or `custom`. A resize

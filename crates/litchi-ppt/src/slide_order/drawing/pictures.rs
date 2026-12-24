@@ -108,13 +108,22 @@ fn retarget(shape: &[u8], previous: u32, next: u32, out: &mut Vec<u8>) -> Result
 fn stored_images<'a>(
     blocks: &[image::Block<'a>],
     delay: image::Delay<'a>,
+    fills: bool,
 ) -> HashMap<&'a [u8], usize> {
     // Inactive slots can still own a delayed BLIP retained for undo.
     // Match the actual bytes too, since a producer can repeat a UID.
     let mut stored = HashMap::new();
     for (i, block) in blocks.iter().enumerate() {
-        if let image::Block::Entry(entry) = block
-            && entry.size() != 0
+        let image::Block::Entry(entry) = block else {
+            continue;
+        };
+        // Picture-frame source replacement supports delayed slots only.
+        let data = if fills
+            && entry.record().len() > 36
+            && let Ok(image::Storage::Embedded(blip)) = entry.storage()
+        {
+            blip.data()
+        } else if entry.size() != 0
             && let Some(offset) = entry.delay_offset()
             && let Ok(image::Block::Blip(blip)) = delay.at(offset)
             && entry.size() as usize == blip.record().len() as usize + 8
@@ -123,8 +132,11 @@ fn stored_images<'a>(
                 .uids()
                 .is_some_and(|ids| ids.effective() == entry.uid())
         {
-            stored.insert(blip.data(), i + 1);
-        }
+            blip.data()
+        } else {
+            continue;
+        };
+        stored.insert(data, i + 1);
     }
     stored
 }
@@ -173,7 +185,7 @@ impl Transaction {
         let delay = image::Delay::new(&original, Default::default());
         let context = image::Context::new().with_delay(delay);
         let mut pictures = original.clone();
-        let mut stored = stored_images(&blocks, delay);
+        let mut stored = stored_images(&blocks, delay, false);
         let mut changed = Vec::new();
         let mut pages = vec![Vec::new(); self.working.document.slides().len()];
         let positions: HashMap<_, _> = self
@@ -352,26 +364,35 @@ pub(super) fn release_slots(
         return Ok(None);
     }
     let live = reader.picture_references(slots)?;
-    let mut result = document.to_vec();
-    for (i, entry) in wire::children(store)?.enumerate() {
-        let entry = entry?;
-        let id = i + 1;
-        if id > slots {
-            return Err(missing());
+    let mut entries = Vec::with_capacity(store.len());
+    for (id, entry) in (1..).zip(wire::children(store)?) {
+        let mut entry = entry?;
+        let mut header;
+        if old[id] != new[id] {
+            if wire::record_type(entry)? != 0xf007 {
+                return Err(missing());
+            }
+            let refs = live[id]
+                .checked_sub(old[id])
+                .and_then(|n| n.checked_add(new[id]))
+                .ok_or_else(missing)?;
+            let (fixed, rest) = entry.split_first_chunk::<44>().ok_or_else(missing)?;
+            // [MS-ODRAW] 2.2.32: an empty FBSE cannot contain a BLIP.
+            // The optional name precedes the embedded data.
+            if refs == 0 && rest.len() > usize::from(fixed[41]) {
+                header = [0; 44];
+                header[..8].copy_from_slice(&[2, 0, 7, 0xf0, 36, 0, 0, 0]);
+                entry = &[];
+            } else {
+                header = *fixed;
+                header[32..36].copy_from_slice(&refs.to_le_bytes());
+                entry = rest;
+            }
+            entries.extend_from_slice(&header);
         }
-        if old[id] == new[id] {
-            continue;
-        }
-        if wire::record_type(entry)? != 0xf007 || entry.len() < 44 {
-            return Err(missing());
-        }
-        let refs = live[id]
-            .checked_sub(old[id])
-            .and_then(|n| n.checked_add(new[id]))
-            .ok_or_else(missing)?;
-        let offset = entry.as_ptr() as usize - document.as_ptr() as usize + 32;
-        result[offset..offset + 4].copy_from_slice(&refs.to_le_bytes());
+        entries.extend_from_slice(entry);
     }
+    let result = replace_nested(document, STORE, &entries)?;
     Ok(Some(result))
 }
 
@@ -399,7 +420,8 @@ impl FillStore {
             .iter()
             .map(|c| c.bitmap_payload())
             .collect::<Vec<_>>();
-        let mut stored = stored_images(&blocks, image::Delay::new(source, Default::default()));
+        let mut stored =
+            stored_images(&blocks, image::Delay::new(source, Default::default()), true);
         let mut result = Self {
             existing: blocks.len() as u32,
             ..Self::default()

@@ -3,10 +3,10 @@
 use std::sync::Arc;
 
 use litchi_core::Position;
-use litchi_iwa_common::{WireLimits, color::RgbColorSpace, wire::WireView};
-use litchi_iwa_protos::pages_section_background_codec::{
+use litchi_iwa_codecs::pages::section_background::{
     self as codec, BackgroundSnapshot, BackgroundWrite, DecodeOptions, RgbSpace,
 };
+use litchi_iwa_common::{WireLimits, color::RgbColorSpace, wire::WireView};
 
 use super::{Package, section_transaction as transaction};
 use crate::{

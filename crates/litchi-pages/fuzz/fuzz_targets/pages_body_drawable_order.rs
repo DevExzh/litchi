@@ -14,10 +14,11 @@ use std::{hint::black_box, io, sync::OnceLock};
 use libfuzzer_sys::fuzz_target;
 use litchi_iwa_archive::Limits;
 use litchi_iwa_archive::package::Catalog;
+use litchi_iwa_codecs::pages::drawable_order as pages_drawable_order_codec;
 use litchi_iwa_common::wire::{append_length_delimited_field, append_varint_field};
 use litchi_iwa_core::{Archive, ArchiveObject, Limits as CoreLimits, RawMessage, SnappyStream};
 use litchi_iwa_protos::Message as _;
-use litchi_iwa_protos::{pages_drawable_order_codec, tp, tsa, tsp};
+use litchi_iwa_protos::{tp, tsa, tsp};
 use litchi_pages::{BodyDrawableSelector, DrawableLayerMove, Package, Position};
 
 const MAX_INPUT_BYTES: usize = 64 * 1024;

@@ -6,6 +6,8 @@ use litchi_core::binary::{read_u16_le_at, read_u32_le_at};
 use litchi_sheet::{Column, Row};
 use std::ops::Range;
 
+mod order;
+
 /// Partial layout of one worksheet row or column.
 #[derive(Debug, Default)]
 pub struct Layout {
@@ -47,7 +49,7 @@ struct Slot<'a> {
 
 // A worksheet can have several column blocks. Keep the first matching span
 // (as the reader does), but verify ordering through the last block.
-fn column_slot(data: &[u8], limits: Limits, index: u32) -> Result<Slot<'_>> {
+fn column_slot(data: &[u8], limits: Limits, index: u32) -> Result<Option<Slot<'_>>> {
     let mut default = 8 * 256;
     let mut previous = None;
     let mut found = None;
@@ -66,14 +68,10 @@ fn column_slot(data: &[u8], limits: Limits, index: u32) -> Result<Slot<'_>> {
             kind::COL_INFO => {
                 let first = read_u32_le_at(bytes, 0)?;
                 let last = read_u32_le_at(bytes, 4)?;
-                if previous.is_some_and(|col| first < col) {
-                    return Err(Error::refused(
-                        litchi_core::edit::RefusalKind::UnsupportedContent,
-                        "edit",
-                        "worksheet column records are out of order",
-                    ));
+                if previous.is_some_and(|col| first <= col) {
+                    return Ok(None);
                 }
-                previous = Some(first);
+                previous = Some(last);
                 if (first..=last).contains(&index) {
                     found.get_or_insert((start..records.offset(), bytes));
                 } else if first > index {
@@ -85,12 +83,12 @@ fn column_slot(data: &[u8], limits: Limits, index: u32) -> Result<Slot<'_>> {
                 let at = next.or(end).unwrap_or(start);
                 let wrap = found.is_none() && end.is_none();
                 let (span, payload) = found.unwrap_or((at..at, &[]));
-                return Ok(Slot {
+                return Ok(Some(Slot {
                     span,
                     payload,
                     default,
                     wrap,
-                });
+                }));
             },
             _ => {},
         }
@@ -229,7 +227,16 @@ impl Edit {
         let data = self.staged.blob(&uri)?;
         let limits = self.staged.raw_limits();
         let index = column.get();
-        let slot = column_slot(data, limits, index)?;
+        let normalized;
+        let (data, slot) = match column_slot(data, limits, index)? {
+            Some(slot) => (data, slot),
+            None => {
+                normalized = order::normalize(data, limits)?;
+                let slot = column_slot(&normalized, limits, index)?
+                    .ok_or(Error::InvalidFormat("overlapping normalized columns"))?;
+                (normalized.as_slice(), slot)
+            },
+        };
         let mut original = [0; 18];
         original[8..12].copy_from_slice(&u32::from(slot.default).to_le_bytes());
         let (first, last) = if slot.span.is_empty() {
@@ -321,22 +328,23 @@ mod tests {
             writer.write_record(kind::END_COL_INFOS, &[]).unwrap();
         }
         writer.write_record(kind::BEGIN_SHEET_DATA, &[]).unwrap();
-        let later = column_slot(&sheet, Limits::DEFAULT, 4).unwrap();
+        let later = column_slot(&sheet, Limits::DEFAULT, 4).unwrap().unwrap();
         assert_eq!(read_u32_le_at(later.payload, 8).unwrap(), 4000);
-        let gap = column_slot(&sheet, Limits::DEFAULT, 2).unwrap();
+        let gap = column_slot(&sheet, Limits::DEFAULT, 2).unwrap().unwrap();
         assert_eq!(gap.span, later.span.start..later.span.start);
         assert!(!gap.wrap);
-        let after = column_slot(&sheet, Limits::DEFAULT, 6).unwrap();
+        let after = column_slot(&sheet, Limits::DEFAULT, 6).unwrap().unwrap();
         assert_eq!(after.span.start, later.span.end);
         let second = later.span.end - later.payload.len();
         sheet[second..second + 4].copy_from_slice(&0_u32.to_le_bytes());
-        let first = column_slot(&sheet, Limits::DEFAULT, 0).unwrap();
-        let at = first.span.end - first.payload.len();
-        sheet[at..at + 4].copy_from_slice(&1_u32.to_le_bytes());
-        assert!(matches!(
-            column_slot(&sheet, Limits::DEFAULT, 1),
-            Err(Error::Refused(_))
-        ));
+        assert!(column_slot(&sheet, Limits::DEFAULT, 0).unwrap().is_none());
+        let ordered = order::normalize(&sheet, Limits::DEFAULT).unwrap();
+        for (index, width) in [(0, 3000), (1, 3000), (2, 4000), (5, 4000)] {
+            let slot = column_slot(&ordered, Limits::DEFAULT, index)
+                .unwrap()
+                .unwrap();
+            assert_eq!(read_u32_le_at(slot.payload, 8).unwrap(), width);
+        }
     }
 
     #[test]
