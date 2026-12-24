@@ -61,6 +61,21 @@ pub(super) fn apply_item(
             ..result
         });
     }
+    #[cfg(feature = "xlsb")]
+    if result.changed
+        && let Some(message) = edit.dropped_warning()
+    {
+        let mut warnings = result.warnings.into_vec();
+        warnings.push(
+            Error::new(Code::UnsupportedProperty, message)
+                .with_format(litchi_core::FileFormat::Xlsb)
+                .with_item(index),
+        );
+        return Ok(Applied {
+            warnings: warnings.into_boxed_slice(),
+            ..result
+        });
+    }
     Ok(result)
 }
 
@@ -141,7 +156,21 @@ fn apply_skipping(
             },
             _ => error,
         };
-        let Some(rest) = props.and_then(|props| without_refused(format, props, &error)) else {
+        // A table cannot be made without its range, so the refusal of the
+        // range is the error of the command.
+        #[cfg(feature = "xlsb")]
+        let vital = format == Some(litchi_core::FileFormat::Xlsb)
+            && verb == Verb::Add
+            && (item.kind.as_deref()).is_some_and(|kind| {
+                kind.eq_ignore_ascii_case("table") || kind.eq_ignore_ascii_case("listobject")
+            })
+            && (error.property_wire()).is_some_and(crate::format::xlsb::is_range);
+        #[cfg(not(feature = "xlsb"))]
+        let vital = false;
+        let rest = props
+            .filter(|_| !vital)
+            .and_then(|props| without_refused(format, props, &error));
+        let Some(rest) = rest else {
             // The command failed for another reason after skipping: the
             // error is that of the reduced command, so it carries what was
             // skipped (`Error::warnings`) rather than hiding the cause.
