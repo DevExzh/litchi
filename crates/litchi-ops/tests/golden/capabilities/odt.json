@@ -2410,14 +2410,12 @@
         },
         "width": {
           "type": "length",
-          "unit": "emu",
           "add": true,
           "set": true,
           "get": true
         },
         "height": {
           "type": "length",
-          "unit": "emu",
           "add": true,
           "set": true,
           "get": true
@@ -2466,14 +2464,12 @@
         },
         "hPosition": {
           "type": "length",
-          "unit": "emu",
           "add": true,
           "set": true,
           "get": true
         },
         "vPosition": {
           "type": "length",
-          "unit": "emu",
           "add": true,
           "set": true,
           "get": true
@@ -2550,14 +2546,12 @@
         },
         "width": {
           "type": "length",
-          "unit": "emu",
           "add": true,
           "set": true,
           "get": true
         },
         "height": {
           "type": "length",
-          "unit": "emu",
           "add": true,
           "set": true,
           "get": true
@@ -2606,14 +2600,12 @@
         },
         "hPosition": {
           "type": "length",
-          "unit": "emu",
           "add": true,
           "set": true,
           "get": true
         },
         "vPosition": {
           "type": "length",
-          "unit": "emu",
           "add": true,
           "set": true,
           "get": true
