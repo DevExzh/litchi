@@ -18,7 +18,7 @@ fn value(file: &File, key: &str) -> Option<String> {
 fn unsupported_shades_leave_supported_assignments_in_warning_mode() {
     let file = source();
     for input in [
-        "FF0000-00FF00-0000FF",
+        "FF0000-00FF00-0000FF-angle=45.5",
         "radial:FF0000-0000FF",
         "FF0000-0000FF-450",
         "FF0000@10,0000FF@90",

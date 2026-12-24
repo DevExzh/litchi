@@ -390,6 +390,14 @@ impl Editor {
         Ok(())
     }
 
+    /// Invert creation of the root Pictures stream by a fill edit.
+    pub(crate) fn undo_pictures_stream(&mut self) {
+        let path = self.presentation_stream_path("Pictures");
+        self.streams.retain(|(p, _)| *p != path);
+        self.directory.streams.retain(|(p, _)| *p != path);
+        self.state = self.state.with_staged_change();
+    }
+
     /// Returns the typed embedded-object collection represented by this edit.
     #[must_use]
     pub(crate) fn objects(&self) -> &Collection {

@@ -139,11 +139,12 @@ fn wildcard_results_on_tracked_presentations() {
     // Keep the original corpus digest stable. The additional legacy
     // fixtures have explicit expectations for both wildcard selectors.
     for (name, all, shapes) in [
-        ("405073.ppt", 16, 16),
-        ("435894.ppt", 18, 18),
-        ("758901.ppt", 21, 0),
+        ("govdocs1/ppt/405073.ppt", 16, 16),
+        ("govdocs1/ppt/435894.ppt", 18, 18),
+        ("govdocs1/ppt/758901.ppt", 21, 0),
+        ("poi/test-data/slideshow/44770.ppt", 83, 48),
     ] {
-        let path = root.join("test-data/govdocs1/ppt").join(name);
+        let path = root.join("test-data").join(name);
         let i = paths.iter().position(|p| p == &path).unwrap();
         let file = litchi_ops::open_bytes(std::fs::read(paths.swap_remove(i)).unwrap()).unwrap();
         assert_eq!(names(&file, "*").len(), all, "{name}");

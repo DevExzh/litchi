@@ -465,19 +465,53 @@ impl RevisionEditor {
         };
     }
 
-    /// Point section `index` at a new SEPX holding `grpprl`, appended to the
-    /// `WordDocument` stream; the old SEPX bytes stay unreferenced.
-    pub(crate) fn set_section_grpprl(&mut self, index: usize, grpprl: &[u8]) -> Result<()> {
+    pub(crate) fn dop_bytes(&self) -> Result<&[u8]> {
+        let (offset, length) = fib_pair(&self.word, super::DOP)?;
+        slice(&self.table, offset, length, "DOP")
+    }
+
+    pub(crate) fn document_wide_notes(&self) -> Result<bool> {
+        Ok(crate::section::dop::document_notes(usize::from(u16_at(
+            &self.word, 152,
+        )?)))
+    }
+
+    /// Publish the replacement SEPX and any coupled document properties
+    /// together. The original tables may be shared with other sections.
+    pub(crate) fn set_section_layout(
+        &mut self,
+        section: Option<(usize, &[u8])>,
+        dop: Option<&[u8]>,
+    ) -> Result<()> {
         let mut candidate = self.clone();
-        candidate.append_section_grpprl(index, grpprl)?;
+        candidate.append_section_layout(section, dop)?;
         candidate.commit()?;
         *self = candidate;
+        Ok(())
+    }
+
+    pub(crate) fn append_section_layout(
+        &mut self,
+        section: Option<(usize, &[u8])>,
+        dop: Option<&[u8]>,
+    ) -> Result<()> {
+        if let Some((index, grpprl)) = section {
+            self.append_section_grpprl(index, grpprl)?;
+        }
+        if let Some(bytes) = dop {
+            append_table_block(&mut self.word, &mut self.table, super::DOP, bytes)?;
+        }
         Ok(())
     }
 
     /// Append the native SEPX and the directory of CP tables in their historical
     /// order. Callers either discard this editor on failure or work on a clone.
     pub(crate) fn append_section_grpprl(&mut self, index: usize, grpprl: &[u8]) -> Result<()> {
+        self.stage_section_grpprl(index, grpprl)?;
+        self.finish_sections()
+    }
+
+    pub(crate) fn stage_section_grpprl(&mut self, index: usize, grpprl: &[u8]) -> Result<()> {
         if self.section_bounds == SectionBounds::Unchecked {
             self.begin_section_scope(SectionBounds::Unchecked);
         }
@@ -500,6 +534,10 @@ impl RevisionEditor {
             .get_mut(index * 12 + 2..index * 12 + 6)
             .ok_or_else(|| corrupted("section index is out of range"))?;
         record.copy_from_slice(&fc.to_le_bytes());
+        Ok(())
+    }
+
+    pub(crate) fn finish_sections(&mut self) -> Result<()> {
         self.append_clx_and_cp_tables()?;
         self.patch_sizes()?;
         Ok(())
