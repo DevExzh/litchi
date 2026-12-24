@@ -926,6 +926,10 @@
         {
           "element": "ptab",
           "pathSegment": "ptab"
+        },
+        {
+          "element": "sdt",
+          "pathSegment": "sdt"
         }
       ],
       "properties": {
@@ -3056,7 +3060,7 @@
             "min": 0,
             "max": 4294967295
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3066,7 +3070,7 @@
             "min": 0,
             "max": 4294967295
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3075,7 +3079,7 @@
           "constraint": {
             "notEmpty": true
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3088,7 +3092,7 @@
             "right",
             "start"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3097,7 +3101,7 @@
           "constraint": {
             "notEmpty": true
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3107,7 +3111,7 @@
             "min": 0,
             "max": 9223372036854775807
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3117,14 +3121,17 @@
             "fixed",
             "autofit"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "tblLook": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
           "get": true
         },
         "direction": {
@@ -3133,68 +3140,90 @@
             "ltr",
             "rtl"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "padding.top": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "padding.bottom": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "padding.left": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "padding.right": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "firstRow": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "tblLook.firstRow"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         },
         "lastRow": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "tblLook.lastRow"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         },
         "firstCol": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "firstColumn",
+            "tblLook.firstColumn"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         },
         "lastCol": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "lastColumn",
+            "tblLook.lastColumn"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         },
         "bandedRows": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "bandRow",
+            "tblLook.bandRow"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         },
         "bandedCols": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "bandCol",
+            "tblLook.bandCol"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         },
         "caption": {
@@ -3202,7 +3231,7 @@
           "constraint": {
             "notEmpty": true
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3211,7 +3240,7 @@
           "constraint": {
             "notEmpty": true
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3299,6 +3328,12 @@
           "add": true,
           "set": true,
           "get": false
+        },
+        "padding": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -3340,7 +3375,7 @@
           "constraint": {
             "notEmpty": true
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3357,13 +3392,13 @@
         },
         "header": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "cantSplit": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3388,32 +3423,57 @@
         },
         "gridBefore": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
           "get": true
         },
         "wBefore": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
           "get": true
         },
         "gridAfter": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
           "get": true
         },
         "wAfter": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
           "get": true
         },
         "cellSpacing": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 9223372036854775807
+          },
           "add": false,
-          "set": false,
+          "set": true,
+          "get": true
+        },
+        "cnfStyle": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": false,
+          "set": true,
           "get": true
         },
         "cols": {
@@ -3432,7 +3492,7 @@
             "notEmpty": true
           },
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
@@ -3442,7 +3502,7 @@
             "notEmpty": true
           },
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         }
@@ -3499,7 +3559,7 @@
             "notEmpty": true
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "valign": {
@@ -3521,7 +3581,7 @@
             "continue"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "hmerge": {
@@ -3531,7 +3591,7 @@
             "continue"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "colspan": {
@@ -3695,6 +3755,15 @@
           "set": true,
           "get": false
         },
+        "cnfStyle": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "align": {
           "type": "enum",
           "values": [
@@ -3852,13 +3921,14 @@
       "parent": [
         "body",
         "cell",
-        "sdt"
+        "sdt",
+        "paragraph"
       ],
       "elementAliases": [
         "contentcontrol"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -3866,7 +3936,8 @@
       },
       "paths": {
         "positional": [
-          "/body/sdt[N]"
+          "/body/sdt[N]",
+          "/body/p[N]/sdt[M]"
         ]
       },
       "children": [
@@ -3890,7 +3961,7 @@
       "properties": {
         "type": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -3902,86 +3973,86 @@
             "contentLocked",
             "sdtContentLocked"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "alias": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "tag": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "checked": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "format": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "items": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "placeholder": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "placeholderText": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "date.fullDate": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "date.calendar": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "date.lid": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "date.storeMappedDataAs": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "comboBox.lastValue": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "dropDown.lastValue": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "editable": {
@@ -3989,6 +4060,12 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {

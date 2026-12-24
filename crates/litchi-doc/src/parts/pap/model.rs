@@ -817,7 +817,7 @@ pub struct Borders {
 }
 
 /// Border definition.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Border {
     /// Border style
     pub style: BorderStyle,
@@ -834,7 +834,7 @@ pub struct Border {
 }
 
 /// Border styles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BorderStyle {
     None,
     Single,

@@ -49,7 +49,7 @@ pub(super) fn text<'n>(node: &'n Node<'_>) -> Result<Option<Cow<'n, str>>> {
         Value::Cell(cell) => Some(Cow::Owned(cell.text()?)),
         Value::Hyperlink(link) => Some(Cow::Borrowed(link.link().text())),
         Value::Sdt(block) => match block.indexed()?.content_control() {
-            Some(control) => Some(Cow::Owned(control.text()?)),
+            Some(control) => Some(Cow::Owned(super::control::text(&control)?)),
             None => None,
         },
         Value::Equation(block) => equation_latex(block)?.map(Cow::Owned),
@@ -1435,6 +1435,11 @@ fn width_text<'a>(width: Width) -> NodeValue<'a> {
     }))
 }
 
+fn replay_width(width: Width) -> Option<String> {
+    let value = width_text(width).to_string();
+    (super::nested::cell_width(&value).ok() == Some(width)).then_some(value)
+}
+
 /// A `pct` width in fiftieths of a percent, as `FormatPctWidth` writes it.
 fn percent(fiftieths: i64) -> String {
     let value = fiftieths as f64 / 50.0;
@@ -1557,6 +1562,7 @@ fn table_value<'a>(table: &TableProps, index: usize) -> Option<NodeValue<'a>> {
     }
 }
 
+const W_CONDITIONAL: usize = index_of(ROW_PROPS, "cnfStyle");
 const W_HEIGHT: usize = index_of(ROW_PROPS, "height");
 const W_HEIGHT_RULE: usize = index_of(ROW_PROPS, "height.rule");
 const W_HEADER: usize = index_of(ROW_PROPS, "header");
@@ -1572,6 +1578,10 @@ const W_CELL_SPACING: usize = index_of(ROW_PROPS, "cellSpacing");
 fn row<'a>(props: &direct::Row, index: usize) -> Option<NodeValue<'a>> {
     let on = |value: Option<bool>| (value == Some(true)).then_some(NodeValue::Bool(true));
     match index {
+        W_CONDITIONAL => Some(NodeValue::Text(Cow::Owned(format!(
+            "{:012b}",
+            props.conditional_style?.mask()
+        )))),
         W_HEIGHT => props
             .height
             .map(|height| NodeValue::Text(Cow::Owned(format!("{}dxa", height.value.0)))),
@@ -1670,6 +1680,7 @@ fn cell_text(cell: &litchi_docx::Cell) -> Result<CellText> {
     Ok(values)
 }
 
+const C_CONDITIONAL: usize = index_of(CELL_PROPS, "cnfStyle");
 const C_WIDTH: usize = index_of(CELL_PROPS, "width");
 const C_VALIGN: usize = index_of(CELL_PROPS, "valign");
 const C_VMERGE: usize = index_of(CELL_PROPS, "vmerge");
@@ -1696,6 +1707,10 @@ fn cell<'a>(props: &direct::Cell, index: usize) -> Option<NodeValue<'a>> {
     };
     let margins = props.margins.as_ref();
     match index {
+        C_CONDITIONAL => Some(NodeValue::Text(Cow::Owned(format!(
+            "{:012b}",
+            props.conditional_style?.mask()
+        )))),
         C_WIDTH => props.width.map(|width| match width {
             Width::Twips(twips) => NodeValue::Text(Cow::Owned(format!("{}dxa", twips.0))),
             other => width_text(other),
@@ -1746,7 +1761,7 @@ fn cell<'a>(props: &direct::Cell, index: usize) -> Option<NodeValue<'a>> {
 /// No properties means no layout. Also skip ordinary width-only cells,
 /// but preserve the old warnings for invalid widths, duplicate containers
 /// and other malformed properties even when they cannot contribute a key.
-fn plain_cell(xml: &[u8]) -> bool {
+fn plain_cell(xml: &[u8], expected: Option<u32>) -> bool {
     use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
     use quick_xml::events::Event;
 
@@ -1785,44 +1800,125 @@ fn plain_cell(xml: &[u8]) -> bool {
     if width.local_name().as_ref() != b"tcW" || !matches!(reader.read_event(), Ok(Event::Eof)) {
         return false;
     }
+    let mut matched = expected.is_none();
     width.checked_attributes().all(|attr| {
         let Ok(attr) = attr else { return false };
         let raw = attr.value.as_ref();
         match attr.key.local_name().as_ref() {
-            b"w" => (1..=18).contains(&raw.len()) && raw.iter().all(u8::is_ascii_digit),
-            b"type" => matches!(raw, b"dxa" | b"auto" | b"nil" | b"pct"),
+            b"w" => {
+                if let Some(n) = expected {
+                    matched = std::str::from_utf8(raw)
+                        .ok()
+                        .and_then(|s| s.parse::<u32>().ok())
+                        == Some(n);
+                }
+                (1..=18).contains(&raw.len()) && raw.iter().all(u8::is_ascii_digit)
+            },
+            b"type" => {
+                raw == b"dxa" || expected.is_none() && matches!(raw, b"auto" | b"nil" | b"pct")
+            },
             _ => false,
         }
-    })
+    }) && matched
 }
 
+static CELL_LAYOUT: [usize; 6] = [
+    C_VALIGN,
+    C_PADDING_TOP,
+    C_PADDING_BOTTOM,
+    C_PADDING_LEFT,
+    C_PADDING_RIGHT,
+    C_TEXT_DIRECTION,
+];
+
 impl Node<'_> {
-    /// Only the direct cell layout keys can follow a table add. Use
-    /// the same projection and key order as the public cell view.
-    pub(crate) fn dump_cell_layout(&self) -> Result<Option<crate::Props<'static>>> {
+    pub(crate) fn dump_grid(block: litchi_docx::IndexedBlock) -> Result<Vec<Option<u32>>> {
+        super::column::grid(&block.into())
+    }
+
+    pub(crate) fn dump_row(direct: &direct::Row, fits: bool) -> (crate::Props<'static>, bool) {
+        let mut props = crate::Props::new();
+        let mut omitted =
+            direct.invalid_properties().next().is_some() || direct.justification.is_some();
+        for (i, spec) in ROW_PROPS.iter().enumerate() {
+            let Some(value) = row(direct, i) else {
+                continue;
+            };
+            let name = match i {
+                W_HEIGHT_RULE | W_ALIGN => continue,
+                W_HEIGHT => match direct.height.and_then(|h| h.rule) {
+                    Some(direct::HeightRule::Exact) => "height.exact",
+                    Some(direct::HeightRule::AtLeast) => "height.atLeast",
+                    _ => spec.name,
+                },
+                W_GRID_BEFORE | W_GRID_AFTER if !fits => {
+                    omitted = true;
+                    continue;
+                },
+                _ => spec.name,
+            };
+            let key = crate::Key::wire(name);
+            match value {
+                NodeValue::Bool(b) => props.push(key, b),
+                NodeValue::Int(n) if n >= 0 => props.push(key, n),
+                NodeValue::Text(t)
+                    if !matches!(i, W_WIDTH_BEFORE | W_WIDTH_AFTER)
+                        || super::nested::cell_width(&t).is_ok() =>
+                {
+                    props.push(key, t.into_owned())
+                },
+                _ => omitted = true,
+            }
+        }
+        (props, omitted)
+    }
+
+    pub(crate) fn has_dumped_layout(direct: &direct::Cell) -> bool {
+        CELL_LAYOUT
+            .iter()
+            .any(|&index| cell(direct, index).is_some())
+    }
+
+    /// Emit the existing cell layout and count additional edits without
+    /// allocating their wire values or retaining individual cell nodes.
+    pub(crate) fn dump_cell_layout(
+        &self,
+        width: u32,
+        pending: &mut usize,
+        markers: &mut usize,
+    ) -> Result<Option<crate::Props<'static>>> {
         let Value::Cell(source) = &self.value else {
             return Ok(None);
         };
-        if plain_cell(source.xml_bytes()) {
+        if let Some(raw) = source
+            .xml_bytes()
+            .strip_prefix(br#"<w:tc><w:tcPr><w:tcW w:w=""#)
+            && let Some(end) = memchr::memchr(b'"', raw)
+            && let Some(rest) = raw[end..]
+                .strip_prefix(br#"" w:type="dxa"/></w:tcPr>"#)
+                .or_else(|| raw[end..].strip_prefix(br#"" w:type="dxa"></w:tcW></w:tcPr>"#))
+            && let Some(n) = std::str::from_utf8(&raw[..end])
+                .ok()
+                .and_then(|s| s.parse::<u32>().ok())
+            && memchr::memmem::find(rest, b"tcPr").is_none()
+        {
+            *pending += usize::from(n != width);
+            return Ok(None);
+        }
+        if plain_cell(source.xml_bytes(), Some(width)) {
             return Ok(None);
         }
         let direct = source.properties()?;
         require_valid(direct.invalid_properties().next().is_some())?;
-        if direct.vertical_align.is_none()
-            && direct.margins.is_none()
-            && direct.text_direction.is_none()
-        {
-            return Ok(None);
-        }
         let mut props = crate::Props::new();
-        for index in [
-            C_VALIGN,
-            C_PADDING_TOP,
-            C_PADDING_BOTTOM,
-            C_PADDING_LEFT,
-            C_PADDING_RIGHT,
-            C_TEXT_DIRECTION,
-        ] {
+        let has_merge = direct.vertical_merge.is_some() || direct.horizontal_merge.is_some();
+        let changed_width = direct
+            .width
+            .filter(|&w| w != Width::Twips(direct::Twips(i64::from(width))));
+        *markers += usize::from(has_merge);
+        *pending +=
+            usize::from(has_merge || direct.conditional_style.is_some() || changed_width.is_some());
+        for &index in &CELL_LAYOUT {
             let key = crate::Key::wire(CELL_PROPS[index].name);
             match cell(&direct, index) {
                 Some(NodeValue::Token(value)) => props.push(key, value),
@@ -1831,6 +1927,39 @@ impl Node<'_> {
             }
         }
         Ok(Some(props))
+    }
+
+    pub(crate) fn dump_cell_extras(
+        direct: &direct::Cell,
+        width: u32,
+        merges: bool,
+    ) -> crate::Props<'static> {
+        let mut props = crate::Props::new();
+        let changed_width = direct
+            .width
+            .filter(|&w| w != Width::Twips(direct::Twips(i64::from(width))));
+        if merges {
+            for (key, marker) in [
+                ("vmerge", direct.vertical_merge),
+                ("hmerge", direct.horizontal_merge),
+            ] {
+                if let Some(m) = marker {
+                    props.push(crate::Key::wire(key), m.as_str());
+                }
+            }
+        }
+        if let Some(style) = direct.conditional_style {
+            props.push(
+                crate::Key::wire("cnfStyle"),
+                format!("{:012b}", style.mask()),
+            );
+        }
+        if let Some(w) = changed_width
+            && let Some(value) = replay_width(w)
+        {
+            props.push(crate::Key::wire("width"), value);
+        }
+        props
     }
 }
 
@@ -1948,7 +2077,7 @@ mod tests {
             r#"<q:tcW q:type="auto" q:w="0"></q:tcW>"#,
         ] {
             let xml = format!("<w:tc><w:tcPr> {width} </w:tcPr><w:p/></w:tc>");
-            assert!(plain_cell(xml.as_bytes()), "{width}");
+            assert!(plain_cell(xml.as_bytes(), None), "{width}");
         }
         for properties in [
             r#"<w:tcW w:w="2160"/><w:vAlign w:val="center"/>"#,
@@ -1958,7 +2087,7 @@ mod tests {
             r#"<w:tcW w:w="20"/></w:tcPr><w:tcPr>"#,
         ] {
             let xml = format!("<w:tc><w:tcPr>{properties}</w:tcPr><w:p/></w:tc>");
-            assert!(!plain_cell(xml.as_bytes()), "{properties}");
+            assert!(!plain_cell(xml.as_bytes(), None), "{properties}");
         }
     }
 }

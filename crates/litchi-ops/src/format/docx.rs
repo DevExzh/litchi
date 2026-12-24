@@ -122,6 +122,8 @@ mod layout;
 mod lists;
 mod main_part;
 mod marks;
+pub(crate) static TABLE_ALIASES: &[crate::registry::PropAlias] =
+    &spec::TABLE_REGISTRY.prop_aliases();
 pub(crate) static PARAGRAPH_ALIASES: &[crate::registry::PropAlias] =
     &spec::PARAGRAPH_REGISTRY.prop_aliases();
 pub(crate) const FORM_ALIASES: &[crate::registry::PropAlias] =
@@ -206,6 +208,7 @@ pub(crate) struct DocxState {
     /// read, each on first use. A source-backed owner's reads
     /// through them are still fenced against the source.
     parts: parts::Cache,
+    control_ids: OnceLock<control::Ids>,
 }
 
 /// What a DOCX write starts from.
@@ -522,6 +525,7 @@ impl Docx {
             ooxml_limits,
             body: OnceLock::new(),
             parts: parts::Cache::default(),
+            control_ids: OnceLock::new(),
         }
     }
 
@@ -572,10 +576,9 @@ impl Docx {
         let tolerance = self.0.tolerance.get().cloned();
         // `Docx::edit` only creates an unsigned editor for a removal-
         // authorized state after the leaf has removed the signature parts.
-        Self(
-            self.0
-                .committed(Self::state(owner, tolerance, &options, self.0.ooxml_limits)),
-        )
+        let mut state = Self::state(owner, tolerance, &options, self.0.ooxml_limits);
+        state.control_ids = self.0.control_ids.clone();
+        Self(self.0.committed(state))
     }
 
     /// The body block index of this handle's package, if a path step has read it.

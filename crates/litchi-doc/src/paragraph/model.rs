@@ -416,6 +416,7 @@ pub struct Run {
     text: String,
     /// Character formatting properties
     properties: Arc<CharacterProperties>,
+    pub(crate) modifiers: crate::parts::chp::RunModifiers,
     /// The LaTeX of the embedded MTEF equation this run shows.
     mtef_equation_latex: Option<Arc<str>>,
     /// Embedded image (metadata only, data loaded lazily via `Document::image_data`)
@@ -438,6 +439,7 @@ impl Run {
         Self {
             text,
             properties: properties.into(),
+            modifiers: Default::default(),
             mtef_equation_latex: None,
             image: None,
             insertion_revision: None,
@@ -457,6 +459,7 @@ impl Run {
         Self {
             text,
             properties: properties.into(),
+            modifiers: Default::default(),
             mtef_equation_latex: Some(latex),
             image: None,
             insertion_revision: None,
@@ -476,6 +479,7 @@ impl Run {
         Self {
             text,
             properties: properties.into(),
+            modifiers: Default::default(),
             mtef_equation_latex: None,
             image: Some(image),
             insertion_revision: None,
@@ -519,6 +523,24 @@ impl Run {
     /// Record where the run was read from (internal use).
     pub(crate) fn set_cp_range(&mut self, range: CpRange) {
         self.cp_range = Some(range);
+    }
+
+    /// East Asian emphasis mark code from sprmCKcd.
+    #[must_use]
+    pub fn emphasis(&self) -> Option<u8> {
+        self.modifiers.emphasis
+    }
+
+    /// Whether the characters follow the document grid.
+    #[must_use]
+    pub fn snap_to_grid(&self) -> Option<bool> {
+        self.modifiers.snap_to_grid
+    }
+
+    /// Whether a Kul operand specifies the underline, including explicit none.
+    #[must_use]
+    pub fn underline_specified(&self) -> bool {
+        self.modifiers.underline_specified
     }
 
     /// Check if this run is bold.
@@ -791,6 +813,7 @@ impl Run {
         Self {
             text: text.to_owned(),
             properties: Arc::new(properties),
+            modifiers: self.modifiers,
             cp_range: Some(range),
             mtef_equation_latex: self.mtef_equation_latex.clone(),
             image: self.image,

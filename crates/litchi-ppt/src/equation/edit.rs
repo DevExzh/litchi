@@ -129,6 +129,9 @@ struct State {
     collection_changed: bool,
     /// Slides opened by this edit: their source bytes and expanded tree.
     edited: BTreeMap<usize, (Vec<u8>, Node)>,
+    // Live references at the start of the edit. Each new preview gets
+    // its own appended slot. Only releases can change the original counts.
+    picture_uses: Option<Vec<u32>>,
     pictures_before: Option<Vec<u8>>,
     pictures: Vec<u8>,
     /// Storage records written (`Some`) or removed (`None`).
@@ -184,6 +187,10 @@ impl Edit {
                 collection,
                 collection_changed: false,
                 edited: BTreeMap::new(),
+                picture_uses: presentation.image_store().ok().and_then(|store| {
+                    let slots = store.map_or(0, |s| usize::from(s.len()));
+                    presentation.picture_references(slots).ok()
+                }),
                 pictures: pictures_before.clone().unwrap_or_default(),
                 pictures_before,
                 storages: BTreeMap::new(),
@@ -435,8 +442,8 @@ impl Edit {
         let options = measure.with_scale((PREVIEW_DENSITY * zoom).clamp(1.0, 16.0))?;
         let preview = render_fitting(&native, options, limits)?;
 
-        if let Some(picture) = located.picture {
-            object::release_picture(&mut state.document, &mut state.pictures, picture)?;
+        if let (Some(picture), Some(uses)) = (located.picture, &mut state.picture_uses) {
+            object::release_picture(&mut state.document, &mut state.pictures, picture, uses)?;
         }
         let picture =
             object::add_picture(&mut state.document, &mut state.pictures, preview.bytes())?;
@@ -493,8 +500,8 @@ impl Edit {
             .remove(index);
         adjust_shape_count(slide_node, false)?;
         state.unregister_shape()?;
-        if let Some(picture) = located.picture {
-            object::release_picture(&mut state.document, &mut state.pictures, picture)?;
+        if let (Some(picture), Some(uses)) = (located.picture, &mut state.picture_uses) {
+            object::release_picture(&mut state.document, &mut state.pictures, picture, uses)?;
         }
         if !state.object_shown(located.object_id)? {
             state.collection.remove(located.object_id)?;
@@ -546,6 +553,7 @@ impl State {
             collection: self.collection.clone(),
             collection_changed: self.collection_changed,
             edited: self.edited.clone(),
+            picture_uses: self.picture_uses.clone(),
             pictures_before: self.pictures_before.clone(),
             pictures: self.pictures.clone(),
             storages: self.storages.clone(),
@@ -844,6 +852,7 @@ impl State {
             collection,
             collection_changed,
             edited,
+            picture_uses: _,
             pictures_before,
             pictures,
             storages,

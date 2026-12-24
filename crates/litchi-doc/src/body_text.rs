@@ -31,9 +31,9 @@ pub(crate) use effects::{PendingEffects, insert_character_fragment};
 mod properties;
 mod segments;
 
-pub(crate) use properties::Layouts;
 use properties::MarkChange;
 pub use properties::{FieldPart, HyperlinkInsert, ParagraphValue, SectionValue, TableValue};
+pub(crate) use properties::{Layouts, SectionChanges};
 
 use crate::DateTime;
 use crate::package::{Error as PackageError, OpenOptions as PackageOpenOptions};
@@ -568,6 +568,12 @@ pub enum Refusal {
     StyleNotFound,
     /// A property value is outside what the DOC structure can store.
     InvalidProperty,
+    /// The stored DOP does not contain this setting.
+    MissingLayoutField(crate::section::LayoutField),
+    /// A document-wide note setting would also change another section.
+    DocumentWideNote(crate::section::LayoutField),
+    /// The section ignores this offset when note numbering restarts.
+    InactiveNoteStart(crate::section::LayoutField),
     /// No main-story field begins at the requested position.
     FieldNotFound,
     /// A bookmark name is empty, too long, holds other characters than
@@ -640,6 +646,9 @@ impl Refusal {
             | Self::StructuralContent
             | Self::DrawingDependency { .. }
             | Self::TrackedText
+            | Self::MissingLayoutField(_)
+            | Self::DocumentWideNote(_)
+            | Self::InactiveNoteStart(_)
             | Self::ReplacementContainsStructuralContent
             | Self::AmbiguousReviewRanges
             | Self::CharacterFormattingCapacity
@@ -800,6 +809,9 @@ impl std::fmt::Display for Refusal {
             ),
             Self::StyleNotFound => formatter
                 .write_str("the DOC stylesheet has no style of the required kind at that index"),
+            Self::MissingLayoutField(_) => formatter.write_str("the document properties do not contain this field"),
+            Self::DocumentWideNote(_) => formatter.write_str("this note setting affects all sections in this document"),
+            Self::InactiveNoteStart(_) => formatter.write_str("a section note start requires continuous numbering"),
             Self::InvalidProperty => {
                 formatter.write_str("the DOC property value is outside its stored range")
             },
@@ -3247,9 +3259,7 @@ impl Edit {
             .editor
             .replace_bitmap(cp, shape, bytes)
             .map_err(Error::Invalid)?
-            .ok_or(Error::Refused(Refusal::DrawingDependency {
-                dependency: DrawingDependency::UnsupportedPictureGraph,
-            }))?;
+            .map_err(|dependency| Error::Refused(Refusal::DrawingDependency { dependency }))?;
         if changed {
             self.auxiliary_operations += 1;
             self.auxiliary_changed = true;

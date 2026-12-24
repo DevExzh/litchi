@@ -11,6 +11,10 @@
 //! charts, SmartArt, comments, fields, resources such as styles and
 //! masters) is skipped and reported in [`Dump::warnings`].
 
+#[cfg(feature = "doc")]
+mod doc;
+#[cfg(feature = "docx")]
+mod docx;
 #[cfg(feature = "ods")]
 mod ods;
 #[cfg(feature = "odt")]
@@ -208,8 +212,20 @@ impl File {
                 };
                 owner.ensure_current()?;
                 result?;
+                if let Some(body) = docx.cached_body() {
+                    docx::finish(&mut out, body)?;
+                }
             },
-            (Plan::Document, _) => document(&mut out, &root, format)?,
+            (Plan::Document, _) => {
+                document(&mut out, &root, format)?;
+                #[cfg(feature = "docx")]
+                if let File::Signed(signed) = self
+                    && let File::Docx(docx) = signed.file()
+                    && let Some(body) = docx.cached_body()
+                {
+                    docx::finish(&mut out, body)?;
+                }
+            },
             (Plan::Workbook, _) => workbook(&mut out, &root, self, format)?,
             (Plan::Presentation, _) => presentation(&mut out, &root, format)?,
         }
@@ -219,11 +235,12 @@ impl File {
             file => file,
         } {
             doc_fonts(&mut out, doc)?;
+            doc::settings(&mut out, doc);
             if let Some(key) = out.doc_border_effect {
                 out.warnings.push(
                     Error::new(
                         Code::UnsupportedProperty,
-                        "DOC paragraph borders replay without shadow or frame effects",
+                        "DOC borders replay without shadow or frame effects",
                     )
                     .with_format(FileFormat::Doc)
                     .with_property_wire(key),
@@ -340,6 +357,8 @@ fn meta() -> BatchItem<'static> {
 }
 
 struct Out {
+    #[cfg(feature = "docx")]
+    docx_tables: docx::Tables,
     #[cfg(feature = "odt")]
     omitted_odt_urls: bool,
     omitted_rtf_pictures: bool,
@@ -392,6 +411,8 @@ impl Out {
     fn new(format: FileFormat) -> Self {
         Self {
             format,
+            #[cfg(feature = "docx")]
+            docx_tables: docx::Tables::default(),
             #[cfg(feature = "odt")]
             omitted_odt_urls: false,
             omitted_rtf_pictures: false,
@@ -514,6 +535,10 @@ impl Out {
             && let Node::Doc(doc) = node
         {
             Some(doc.dump_paragraph(&mut dropped, &mut self.doc_border_effect)?)
+        } else if element == ElementKind::Run
+            && let Node::Doc(doc) = node
+        {
+            Some(doc.dump_run(&mut dropped, &mut self.doc_border_effect))
         } else {
             format
         };
@@ -582,7 +607,15 @@ impl Out {
             if self.format == FileFormat::Docx
                 && matches!(
                     (element, key),
-                    (ElementKind::Run, "rtl" | "fill")
+                    (
+                        ElementKind::Table,
+                        "firstRow"
+                            | "lastRow"
+                            | "firstCol"
+                            | "lastCol"
+                            | "bandedRows"
+                            | "bandedCols"
+                    ) | (ElementKind::Run, "rtl" | "fill")
                         | (ElementKind::Style, "bidi")
                         | (
                             ElementKind::Run | ElementKind::Style,
@@ -1154,10 +1187,20 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
     let mut tables = 0_usize;
     #[cfg(feature = "docx")]
     let mut warned_layout = false;
+    #[cfg(feature = "docx")]
+    let mut warned_controls = false;
     for child in children(body) {
         let child = child?;
         match child.kind() {
             ElementKind::Paragraph => {
+                #[cfg(feature = "docx")]
+                if !warned_controls && child.as_docx().is_some_and(|p| p.has_inline_controls()) {
+                    out.warnings.push(Error::new(
+                        Code::UnsupportedElement,
+                        "dump does not preserve inline content controls",
+                    ));
+                    warned_controls = true;
+                }
                 paragraphs += 1;
                 let paragraph_path = format!("{path}/p[{paragraphs}]");
                 if paragraph(
@@ -1220,6 +1263,10 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
         // formatting. Create them from the blank template before setting
         // any layout, so absent indents and spacing stay absent on replay.
         group_doc_settings(out, first_item, paragraphs, &single_runs);
+    }
+    #[cfg(feature = "doc")]
+    if out.format == FileFormat::Doc {
+        doc::limit_run_settings(out);
     }
     #[cfg(feature = "odt")]
     odt::group(out, first_item);
@@ -1614,13 +1661,7 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str, styles: &[String])
             out.skip(&child);
             continue;
         }
-        // DOC's font assignment already preserves all script slots.
-        let excluded: &[&str] = if out.format == FileFormat::Doc {
-            &["text", "direction", "font.latin", "font.ea", "font.cs"]
-        } else {
-            &["text"]
-        };
-        let props = out.props(&child, ElementKind::Run, Command::Set, excluded)?;
+        let props = out.props(&child, ElementKind::Run, Command::Set, &["text"])?;
         let props = out.known_styles(&child, props, styles);
         #[cfg(feature = "doc")]
         let (props, index) = if let Some(node) = child.as_doc() {
@@ -1760,6 +1801,11 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
         crate::Key::wire("cols"),
         i64::try_from(columns).unwrap_or(i64::MAX),
     );
+    #[cfg(feature = "docx")]
+    let grid = match table.as_docx() {
+        Some(node) => docx::Tables::grid(out, node, index, rows.len(), columns)?,
+        None => Vec::new(),
+    };
     out.add(parent, ElementKind::Table, add);
     out.set(&path, rest);
     for (r, row_cells) in cells.iter().enumerate() {
@@ -1769,19 +1815,11 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
             if let Some(docx) = cell.as_docx() {
                 // The table add created this cell. Keep layout separate from
                 // its paragraphs so no cell text replacement is needed.
-                match docx.dump_cell_layout() {
-                    Ok(Some(props)) => out.set(&cell_path, props),
-                    Ok(None) => {},
-                    // Malformed direct formatting must not prevent the
-                    // existing paragraph dump from preserving cell content.
-                    Err(error) if error.code() == Code::CorruptFile => {
-                        out.warnings.push(Error::new(
-                            Code::UnsupportedProperty,
-                            format!("dump skipped unreadable cell formatting at {cell_path}"),
-                        ));
-                    },
-                    Err(error) => return Err(error),
-                }
+                let width = grid
+                    .get(c)
+                    .copied()
+                    .unwrap_or_else(|| (9360 / columns).max(1) as u32);
+                docx::Tables::cell(out, docx, &cell_path, width)?;
             }
             let mut paragraphs = 0_usize;
             for child in children(cell) {
@@ -1806,6 +1844,10 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
         // A short row: the created table has a cell the source lacks.
         for c in (row_cells.len()..columns).rev() {
             out.remove(&format!("{path}/tr[{}]/tc[{}]", r + 1, c + 1));
+        }
+        #[cfg(feature = "docx")]
+        if out.format == FileFormat::Docx {
+            docx::Tables::row(out, &rows[r])?;
         }
     }
     Ok(())
