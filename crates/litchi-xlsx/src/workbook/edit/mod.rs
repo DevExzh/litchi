@@ -108,3 +108,11 @@ use model::{
     GraphAction, GraphChange, PartChange, StyleGuard, defaults_after, ensure_merge_area,
     merge_conflicts, project_merges,
 };
+
+/// Invalidate the calculation order with the same ownership checks as cell edits.
+pub(super) fn discard_chain(workbook: &Workbook, package: &mut OpcPackage) -> Result<()> {
+    for change in codec::calculation_chain_removal(workbook)? {
+        change.apply(package)?;
+    }
+    Ok(())
+}

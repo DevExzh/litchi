@@ -88,7 +88,7 @@ impl Order {
                     return Err(refused("cannot move complex validation formula markup"));
                 }
                 let formula = quick_xml::escape::unescape(raw).map_err(malformed)?;
-                let shifted = crate::formula::shared::translate_formula(
+                let shifted = crate::raw::formula::translate(
                     &formula,
                     from.row().get(),
                     from.column().get(),

@@ -178,13 +178,8 @@ fn moved(
             if let Event::Start(tag) = reader.read_event().map_err(crate::error::malformed)?
                 && tag.local_name().as_ref() == b"f"
             {
-                let translated = crate::formula::shared::translate_formula(
-                    f.text(),
-                    from.row().get(),
-                    0,
-                    dest,
-                    0,
-                );
+                let translated =
+                    crate::raw::formula::translate(f.text(), from.row().get(), 0, dest, 0);
                 out.extend_from_slice(&xml[pos..span.start + reader.buffer_position() as usize]);
                 out.extend_from_slice(escape_xml(&translated).as_bytes());
                 pos = span.start

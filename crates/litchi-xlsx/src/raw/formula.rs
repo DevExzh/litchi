@@ -117,7 +117,7 @@ struct ParsedReference<'a> {
     end: usize,
 }
 
-pub(super) fn translate(
+pub(crate) fn translate(
     formula: &str,
     origin_row: u32,
     origin_column: u32,

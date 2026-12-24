@@ -60,9 +60,10 @@ fn parse(text: &str) -> Result<Vec<(ColumnIndex, bool)>> {
     Ok(keys)
 }
 
+#[cold]
 pub(super) fn set(
     file: &Xlsx,
-    target: &TargetArg<'_>,
+    target: TargetArg<'_>,
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
@@ -118,25 +119,18 @@ pub(super) fn set(
     drop(node);
     let max = limits.max_snapshot_bytes();
     let source = file.editor_for_write_with_snapshot_limit(max)?;
-    // A replacement filter owns its own sort state. Apply it before sorting
-    // so its header is considered and it cannot erase a new nested sort.
-    let mut proof = 0;
-    let mut input = source.clone();
-    if rest
-        .iter()
-        .any(|(k, _)| k.eq_ignore_ascii_case("autoFilter"))
-    {
-        if source
-            .workbook_ref()
-            .sheet(position)?
-            .is_some_and(|sheet| sheet.protection_details().is_ok_and(|p| p.protected))
-        {
-            return Err(unsupported("the worksheet is protected"));
+    // Resolve the original target before other sheet properties can rename
+    // it. A newly assigned filter then supplies the implicit header.
+    let (input, mut proof) = if rest.is_empty() {
+        (source.clone(), 0)
+    } else {
+        if rest.get(crate::Key::wire("protect")).is_some() {
+            return Err(unsupported("change protection separately from sorting"));
         }
-        let commit = file.set_with_limits(target.clone(), std::mem::take(&mut rest), limits)?;
-        proof = commit.snapshot_bytes();
-        input = commit.into_parts().2;
-    }
+        let commit = file.set_with_limits(target, rest, limits)?;
+        let bytes = commit.snapshot_bytes();
+        (commit.into_parts().2, bytes)
+    };
     let options = super::feature_write::part_edit_options(&input, max);
     let native = input
         .sort_rows(position, area, &keys, header, options)
@@ -146,14 +140,7 @@ pub(super) fn set(
                 .with_property_wire(names[0].unwrap_or("sort").to_owned())
         })?;
     proof = proof.saturating_add(native.patch().retained_bytes());
-    let mut after = native.into_package();
-    if !rest.is_empty() {
-        let next = file
-            .adopt_workbook(after)
-            .set_with_limits(target.clone(), rest, limits)?;
-        proof = proof.saturating_add(next.snapshot_bytes());
-        after = next.into_parts().2;
-    }
+    let after = native.into_package();
     let changed = !source.same_content(&after)?;
     file.publish_with_limit(source, after, changed, proof, max)
 }

@@ -12,7 +12,6 @@ mod package;
 mod tests;
 
 pub use codec::parse_table_xml;
-pub(crate) use codec::{parse_sort_condition, parse_sort_state};
 pub use model::{
     Table, TableColumn, TableFormula, TableStyleInfo, TableType, TotalsRowFunction, validate_table,
 };

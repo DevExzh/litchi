@@ -50,6 +50,7 @@ impl Package {
     /// # Errors
     /// Refuses ambiguous ownership, protected or merged cells, partial tables,
     /// pivot results and grouped formulas that cannot move independently.
+    #[cold]
     pub fn sort_rows(
         &self,
         position: usize,
@@ -157,8 +158,8 @@ impl Package {
         {
             return Ok(crate::opc::Commit::new(staged.commit()?));
         }
-        for pivot in sheet.pivot_tables()? {
-            if overlaps(Rect::from_a1(&pivot.location_ref)?, area) {
+        for pivot in sheet.pivot_reports()? {
+            if overlaps(Rect::from_a1(&pivot.table.location_ref)?, area) {
                 return Err(refused("cannot sort a pivot table result"));
             }
         }
@@ -178,7 +179,7 @@ impl Package {
                 .iter()
                 .any(|r| r.reltype().ends_with("/calcChain"))
             {
-                staged.update(crate::chain::remove)?;
+                staged.update(|opc| crate::workbook::edit::discard_chain(book, opc))?;
             }
         }
         if let Some(name) = table {

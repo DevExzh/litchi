@@ -3,9 +3,9 @@
 use super::{Key, Rect, Result, Worksheet, refused, splice};
 use crate::error::malformed;
 use crate::part_edit::WorksheetLayout;
+use crate::sort::SortCondition;
 use crate::sort::{SortBy, SortState};
 use crate::table;
-use quick_xml::events::Event;
 use std::fmt::Write;
 use std::ops::Range;
 
@@ -49,55 +49,48 @@ pub(crate) fn read(xml: &[u8]) -> Result<Option<SortState>> {
     if memchr::memmem::find(xml, b"sortState").is_none() {
         return Ok(None);
     }
-    let mut reader = quick_xml::NsReader::from_reader(xml);
-    let decoder = reader.decoder();
-    let mut depth = 0usize;
-    let mut filter = false;
-    let mut level = None;
-    let mut state: Option<SortState> = None;
-    loop {
-        let (ns, event) = reader.read_resolved_event().map_err(malformed)?;
-        let start = matches!(event, Event::Start(_));
-        match event {
-            Event::Start(tag) | Event::Empty(tag) => {
-                let name = tag.local_name();
-                let main =
-                    crate::raw::namespace::is_spreadsheetml_name(&ns, tag.name(), name.as_ref());
-                if depth == 1 {
-                    filter = main && name.as_ref() == b"autoFilter";
-                }
-                if main && name.as_ref() == b"sortState" && (depth == 1 || depth == 2 && filter) {
-                    if state.is_some() {
-                        return Err(refused("ambiguous worksheet sort state"));
-                    }
-                    state = Some(table::parse_sort_state(&tag, decoder)?);
-                    level = start.then_some(depth + 1);
-                } else if main
-                    && name.as_ref() == b"sortCondition"
-                    && level == Some(depth)
-                    && let Some(state) = &mut state
-                {
-                    if state.conditions.len() == table::MAX_SORT_CONDITIONS {
-                        return Err(refused("too many sort conditions"));
-                    }
-                    state
-                        .conditions
-                        .push(table::parse_sort_condition(&tag, decoder)?);
-                }
-                depth += usize::from(start);
-            },
-            Event::End(_) => {
-                if level == Some(depth) {
-                    level = None;
-                }
-                depth = depth
-                    .checked_sub(1)
-                    .ok_or_else(|| refused("invalid sort state nesting"))?;
-            },
-            Event::Eof => return Ok(state),
-            _ => {},
-        }
+    crate::part_edit::core_edit_names(xml, &[b"sortState", b"sortCondition"])?;
+    let layout = WorksheetLayout::for_settings(xml)?;
+    let mut block = child(xml, &layout, "sortState");
+    if let Some(filter) = child(xml, &layout, "autoFilter")
+        && !filter.ends_with(b"/>")
+        && let Some(nested) = child(filter, &WorksheetLayout::scan(filter)?, "sortState")
+        && block.replace(nested).is_some()
+    {
+        return Err(refused("ambiguous sort state"));
     }
+    let Some(block) = block else { return Ok(None) };
+    let get = |name| value(block, name);
+    if flag(get(b"columnSort")?) || flag(get(b"caseSensitive")?) {
+        return Err(refused("unsupported sort direction or case sensitivity"));
+    }
+    let mut state = SortState::new(get(b"ref")?);
+    for item in WorksheetLayout::scan(block)?.children {
+        let tag = &block[item.span];
+        if item.name != b"sortCondition"
+            || state.conditions.len() >= table::MAX_SORT_CONDITIONS
+            || !matches!(value(tag, b"sortBy")?, "" | "value")
+            || !value(tag, b"customList")?.is_empty()
+        {
+            return Err(refused("unsupported sort criteria"));
+        }
+        let mut key = SortCondition::new(value(tag, b"ref")?);
+        key.descending = Some(flag(value(tag, b"descending")?));
+        state.conditions.push(key);
+    }
+    Ok(Some(state))
+}
+
+fn child<'a>(xml: &'a [u8], layout: &WorksheetLayout, name: &str) -> Option<&'a [u8]> {
+    Some(&xml[layout.child(name)?.span.clone()])
+}
+
+fn flag(s: &str) -> bool {
+    matches!(s, "1" | "true" | "on")
+}
+
+fn value<'a>(xml: &'a [u8], key: &[u8]) -> Result<&'a str> {
+    std::str::from_utf8(&xml[super::attribute(xml, key)?]).map_err(malformed)
 }
 
 pub(super) fn matches(area: Rect, saved: Rect) -> bool {
