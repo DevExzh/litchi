@@ -96,24 +96,27 @@ pub fn append_pictures(source: &OwnedPackage, pictures: &[(&str, &[u8])]) -> Res
 ///
 /// # Errors
 /// Returns an error if the retained XML or ZIP members cannot be preserved.
+#[cold]
+#[inline(never)]
 pub fn prune_pictures(bytes: Vec<u8>, removed: &[String]) -> Result<Vec<u8>> {
-    let mut paths: HashSet<_> = removed
-        .iter()
-        .filter_map(|path| resolve_package_path(path).ok())
-        .filter(|path| path.starts_with("Pictures/"))
-        .collect();
-    if paths.is_empty() {
+    if removed.is_empty() {
         return Ok(bytes);
     }
     let source = OwnedPackage::from_bytes(bytes)?;
     let package = source.package()?;
-    paths.retain(|path| {
-        package.has_file(path)
+    let mut paths = HashSet::new();
+    for removed in removed {
+        if let Ok(path) = resolve_package_path(removed)
+            && path.starts_with("Pictures/")
+            && package.has_file(&path)
             && package
                 .manifest()
-                .get_media_type(path)
+                .get_media_type(&path)
                 .is_some_and(|ty| ty.starts_with("image/"))
-    });
+        {
+            paths.insert(path);
+        }
+    }
     // Include links in master pages, fills, and embedded object parts. A
     // foreign or damaged part cannot prove that the picture is unused.
     for path in package.files()? {

@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 #[derive(Default)]
 pub(in crate::batch::dump) struct Frames {
-    seen: HashMap<String, Option<String>>,
+    seen: HashMap<String, String>,
     pub(super) nested: bool,
     next: [usize; 3],
     emitted: bool,
@@ -17,6 +17,7 @@ pub(in crate::batch::dump) struct Frames {
 }
 
 impl Frames {
+    #[inline(never)]
     fn source(&mut self, node: &Node<'_>) -> Option<String> {
         let native = node.as_odt()?;
         let child = native.leaf()?;
@@ -24,11 +25,11 @@ impl Frames {
             .attribute(litchi_odt::body::Attribute::Href)
             .and_then(|s| litchi_odf_common::package::resolve_package_path(&s).ok());
         if let Some(src) = path.as_ref().and_then(|p| self.seen.get(p)) {
-            return src.clone();
+            return (!src.is_empty()).then(|| src.clone());
         }
         // Avoid inflating the same unusable image for each occurrence.
         if let Some(path) = &path {
-            self.seen.insert(path.clone(), None);
+            self.seen.insert(path.clone(), String::new());
         }
         let bytes = drawing::picture_data(native)?;
         let format = Format::sniff(&bytes)?;
@@ -44,7 +45,7 @@ impl Frames {
         if let Some(path) = path {
             self.seen.insert(
                 path,
-                Some(format!("odf:Pictures/image{n}.{}", format.extension())),
+                format!("odf:Pictures/image{n}.{}", format.extension()),
             );
         }
         Some(format!(
@@ -65,6 +66,7 @@ fn warn(out: &mut Out) {
     }
 }
 
+#[inline(never)]
 pub(in crate::batch::dump) fn emit(out: &mut Out, frame: &Node<'_>, path: &str) -> Result<()> {
     let mut added = false;
     for child in super::super::children(frame) {

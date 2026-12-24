@@ -65,6 +65,7 @@ pub struct FrameUpdate {
 
 impl<'a> Node<'a> {
     #[doc(hidden)]
+    #[inline(never)]
     pub fn frame_property(self, key: FrameProperty) -> Option<Cow<'a, str>> {
         let (ns, local) = key.name();
         if key.graphic() {
@@ -82,6 +83,7 @@ impl<'a> Node<'a> {
             .is_some()
     }
 
+    #[inline(never)]
     fn description(self) -> Option<Range<usize>> {
         let range = self.content_range();
         let xml = &self.body.content()[range.clone()];
@@ -130,6 +132,8 @@ impl<'a> Node<'a> {
 }
 
 impl BodyEdits {
+    #[cold]
+    #[inline(never)]
     pub(crate) fn frame(
         &mut self,
         body: Body<'_>,

@@ -13,7 +13,8 @@ use std::ops::Range;
 
 #[derive(Debug, Default)]
 pub(in crate::body::edit) struct Pictures {
-    additions: std::collections::BTreeMap<String, Vec<u8>>,
+    additions: Vec<(String, Vec<u8>)>,
+    staged: std::collections::HashSet<String>,
     removed: Vec<String>,
     next: [u32; 3],
 }
@@ -25,6 +26,8 @@ impl Pictures {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(in crate::body::edit) fn publish(self, mut bytes: Vec<u8>) -> Result<Vec<u8>> {
         if !self.additions.is_empty() {
             let additions: Vec<_> = self
@@ -64,6 +67,8 @@ impl Node<'_> {
 }
 
 impl BodyEdits {
+    #[cold]
+    #[inline(never)]
     pub(super) fn reuse_picture(
         &self,
         source: &OwnedPackage,
@@ -74,7 +79,7 @@ impl BodyEdits {
         let staged = self
             .pictures
             .as_ref()
-            .is_some_and(|media| media.additions.contains_key(path));
+            .is_some_and(|media| media.staged.contains(path));
         if self.styles.shared
             || !path.starts_with("Pictures/")
             || litchi_odf_common::package::resolve_package_path(path)? != path
@@ -93,6 +98,8 @@ impl BodyEdits {
         ))
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn stage_picture(
         &mut self,
         source: &OwnedPackage,
@@ -140,7 +147,8 @@ impl BodyEdits {
             &mut media.next[format as usize],
             |name| archive.has_file(name) || archive.manifest().entries.contains_key(name),
         )?;
-        media.additions.insert(path.clone(), bytes);
+        media.staged.insert(path.clone());
+        media.additions.push((path.clone(), bytes));
         if let Some(image) = child {
             media.removed(image);
             self.claim(body, image.id(), start_tag_range(image), Claim::StartTag)?;

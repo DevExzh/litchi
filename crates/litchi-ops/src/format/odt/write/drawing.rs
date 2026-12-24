@@ -56,6 +56,7 @@ fn floating(frame: LeafNode<'_>) -> bool {
     frame.attribute(Attribute::AnchorType).as_deref() != Some("as-char")
 }
 
+#[inline(never)]
 pub(in crate::format::odt) fn value(child: LeafNode<'_>, index: usize) -> Option<Value<'_>> {
     let frame = child.parent().filter(|n| n.kind() == LeafKind::Frame)?;
     let prop = |key| frame.frame_property(key);
@@ -96,6 +97,13 @@ fn unsupported(key: &str) -> Error {
     .with_property_wire(key)
 }
 
+#[inline(never)]
+fn assign(update: &mut FrameUpdate, key: P, value: String) {
+    update.properties.push((key, value));
+}
+
+#[cold]
+#[inline(never)]
 fn prepare(
     file: &Odt,
     kind: Kind,
@@ -131,6 +139,11 @@ fn prepare(
             .enumerate()
             .find(|(_, s)| s.name.eq_ignore_ascii_case(name))
             .ok_or_else(|| unsupported(supplied))?;
+        let i = if kind == Kind::TextBox {
+            (i + 1) % 14
+        } else {
+            i
+        };
         let mask = 1 << i;
         if seen & mask != 0 {
             return Err(unsupported(supplied));
@@ -189,13 +202,14 @@ fn prepare(
                 if n.emu() <= 0 {
                     return Err(wrong(key));
                 }
-                if old != Some(Value::Length(n)) || frame.is_some_and(|f| f.relative_extent(i == 1))
+                if !matches!(old, Some(Value::Length(held)) if held == n)
+                    || frame.is_some_and(|f| f.relative_extent(i == 1))
                 {
                     size[i - 1] = Some(odf_length(n));
                 }
             },
             (3, Coerced::Text(alt)) => {
-                if !matches!(old,Some(Value::Text(ref s)) if *s==alt) {
+                if !matches!(old, Some(Value::Text(ref s)) if *s == alt) {
                     result.alt = Some(alt);
                 }
             },
@@ -220,22 +234,22 @@ fn prepare(
                 if i == 5 {
                     wrap = Some(raw);
                 }
-                if old != Some(Value::from(wire)) {
-                    result.properties.push((k, raw.into()));
+                if !matches!(old, Some(Value::Text(ref s)) if s==wire) {
+                    assign(&mut result, k, raw.into());
                 }
             },
             (10 | 11, Coerced::Length(n)) => {
                 if !matches!(old, Some(ref held) if super::paragraph::equal(v,spec.ty,held)?) {
                     let (offset, mode, absolute) = AXES[i - 10];
-                    result.properties.push((offset, odf_length(n)));
-                    result.properties.push((mode, absolute.into()));
+                    assign(&mut result, offset, odf_length(n));
+                    assign(&mut result, mode, absolute.into());
                 }
             },
             (12, Coerced::Bool(b)) => behind = Some((b, supplied)),
             (13, Coerced::Int(n)) => {
                 let z = u32::try_from(n).map_err(|_| wrong(key))?;
-                if old != Some(Value::from(z)) {
-                    result.properties.push((P::Z, z.to_string()));
+                if !matches!(old, Some(Value::Int(held)) if held == i64::from(z)) {
+                    assign(&mut result, P::Z, z.to_string());
                 }
             },
             _ => return Err(wrong(key)),
@@ -249,18 +263,19 @@ fn prepare(
     }
     for (a, b) in [(8, 10), (9, 11)] {
         if seen & (1 << a) != 0 && seen & (1 << b) != 0 {
-            return Err(wrong(specs[b].name));
+            return Err(wrong(spec::PICTURE_PROPS[b].name));
         }
     }
     if result.properties.iter().any(|(key, raw)| {
         matches!(key, P::HorizontalRel | P::VerticalRel) && matches!(raw.as_str(), "char" | "line")
     }) {
-        result.properties.push((P::Anchor, "char".into()));
+        assign(&mut result, P::Anchor, "char".into());
     } else if frame.is_none_or(|f| floating(f) != anchor) {
-        result.properties.push((
+        assign(
+            &mut result,
             P::Anchor,
             if anchor { "paragraph" } else { "as-char" }.into(),
-        ));
+        );
     }
     if let Some((b, key)) = behind {
         if b && wrap.is_some_and(|w| w != "run-through") {
@@ -270,7 +285,7 @@ fn prepare(
         if b && wrap.is_none()
             && frame.and_then(|f| f.frame_property(P::Wrap)).as_deref() != Some("run-through")
         {
-            result.properties.push((P::Wrap, "run-through".into()));
+            assign(&mut result, P::Wrap, "run-through".into());
         }
         if (b
             || wrap == Some("run-through")
@@ -281,7 +296,7 @@ fn prepare(
                 .unwrap_or("foreground")
                 != layer
         {
-            result.properties.push((P::Layer, layer.into()));
+            assign(&mut result, P::Layer, layer.into());
         }
     }
     let mut extent = [1_800_000, 900_000];
@@ -306,7 +321,7 @@ fn prepare(
     }
     for (key, v) in [P::Width, P::Height].into_iter().zip(size) {
         if let Some(raw) = v {
-            result.properties.push((key, raw));
+            assign(&mut result, key, raw);
         }
     }
     Ok(result)
@@ -325,6 +340,8 @@ fn image_data(file: &Odt, child: LeafNode<'_>) -> Option<Vec<u8>> {
     child.inline_picture()
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn insert(
     edit: &mut Edit,
     parent: &Node<'_>,
@@ -350,6 +367,8 @@ pub(super) fn insert(
     Ok(path)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn set(
     file: &Odt,
     nodes: &[Node<'_>],
@@ -387,6 +406,8 @@ pub(super) fn set(
     super::finish(file, edit, nodes.len(), limits)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn add(
     file: &Odt,
     path: &super::PathArg<'_>,

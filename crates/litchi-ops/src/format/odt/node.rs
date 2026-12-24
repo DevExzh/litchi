@@ -408,7 +408,7 @@ impl<'f> Project<'f> for Node<'f> {
             Kind::Section => spec::SECTION_PROPS,
             Kind::Frame => spec::FRAME_PROPS,
             Kind::Picture if self.query_result => &spec::PICTURE_PROPS[..1],
-            Kind::TextBox if self.query_result => &spec::TEXT_BOX_PROPS[..1],
+            Kind::TextBox if self.query_result => return Ok(Format::empty()),
             Kind::Picture => spec::PICTURE_PROPS,
             Kind::TextBox => spec::TEXT_BOX_PROPS,
             Kind::Footnote | Kind::Endnote => spec::NOTE_PROPS,

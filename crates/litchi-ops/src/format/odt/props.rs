@@ -516,11 +516,9 @@ fn body_value<'a>(kind: Kind, leaf: LeafNode<'a>, index: usize) -> Option<Value<
             0 => text(leaf.style_name()),
             _ => None,
         },
-        Kind::ListItem | Kind::TextBox => match index {
-            1.. if kind == Kind::TextBox => super::write::drawing::value(leaf, index),
-            0 => leaf.text().ok().map(Value::Text),
-            _ => None,
-        },
+        Kind::ListItem => leaf.text().ok().map(Value::Text),
+        Kind::TextBox if index == 13 => leaf.text().ok().map(Value::Text),
+        Kind::TextBox => super::write::drawing::value(leaf, index + 1),
         Kind::Table => match index {
             0 => text(leaf.attribute(Attribute::Name)),
             1 => Some(count(

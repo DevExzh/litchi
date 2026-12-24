@@ -2538,12 +2538,6 @@
         }
       ],
       "properties": {
-        "text": {
-          "type": "string",
-          "add": true,
-          "set": true,
-          "get": true
-        },
         "width": {
           "type": "length",
           "add": true,
@@ -2618,6 +2612,12 @@
         },
         "relativeHeight": {
           "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "text": {
+          "type": "string",
           "add": true,
           "set": true,
           "get": true
