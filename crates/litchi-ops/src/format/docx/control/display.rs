@@ -18,6 +18,18 @@ struct State {
 }
 
 impl State {
+    /// Whether the character only has its meaning in the state's own font.
+    /// Other fonts merely draw an ordinary character, which stays text.
+    fn symbol_font(&self) -> bool {
+        self.font.as_deref().is_some_and(|font| {
+            matches!(self.symbol, '\u{e000}'..='\u{f8ff}')
+                || ["Symbol", "Wingdings", "Webdings"].iter().any(|name| {
+                    font.get(..name.len())
+                        .is_some_and(|s| s.eq_ignore_ascii_case(name))
+                })
+        })
+    }
+
     fn matches(&self, c: char) -> bool {
         self.symbol == c || (self.symbol as u32 <= 255 && c as u32 == 0xf000 + self.symbol as u32)
     }
@@ -59,7 +71,8 @@ struct Display {
     // A candidate occupies one XML character or one symbol element.
     mark: Option<Mark>,
     ambiguous: bool,
-    styles: Vec<Range<usize>>,
+    styles: Vec<(Range<usize>, String)>,
+    runs: Vec<Range<usize>>,
     symbols: Vec<Edit>,
 }
 
@@ -91,8 +104,8 @@ impl Display {
         let mut stack = Vec::new();
         let mut start = 0;
         let mut first = false;
-        let mut style = 0;
-        let mut font = None;
+        let mut style = (0, String::new());
+        let mut run = 0;
         loop {
             let begin = reader.buffer_position() as usize;
             let event = reader
@@ -141,24 +154,21 @@ impl Display {
                             (Part::Content, b"p") => Part::Paragraph,
                             (Part::Content | Part::Paragraph, b"r") => {
                                 first = true;
-                                font = None;
+                                run = begin;
+                                if empty {
+                                    d.runs.push(begin..end);
+                                }
                                 Part::Run
                             },
                             (Part::Run | Part::Properties, b"rPr") => Part::Format,
-                            (Part::Format, b"rStyle")
-                                if attribute(&reader, &e, b"val").as_deref()
-                                    == Some("PlaceholderText") =>
-                            {
+                            (Part::Format, b"rStyle") => {
+                                let id = attribute(&reader, &e, b"val").unwrap_or_default();
                                 if empty {
-                                    d.styles.push(begin..end);
+                                    d.styles.push((begin..end, id));
                                 } else {
-                                    style = begin;
+                                    style = (begin, id);
                                 }
                                 Part::Style
-                            },
-                            (Part::Format, b"rFonts") => {
-                                font = attribute(&reader, &e, b"ascii");
-                                Part::Other
                             },
                             (Part::Run, b"t") if first => {
                                 start = begin;
@@ -228,10 +238,12 @@ impl Display {
                         stack.push(part);
                     }
                 },
-                Event::End(_) => {
-                    if let Some(Part::Style) = stack.pop() {
-                        d.styles.push(style..end);
-                    }
+                Event::End(_) => match stack.pop() {
+                    Some(Part::Style) => {
+                        d.styles.push((style.0..end, std::mem::take(&mut style.1)));
+                    },
+                    Some(Part::Run) => d.runs.push(run..end),
+                    _ => {},
                 },
                 Event::Text(_) | Event::GeneralRef(_) if first && matches!(parent, Part::Text) => {
                     let raw = std::str::from_utf8(&xml[begin..end]).unwrap_or_default();
@@ -247,7 +259,7 @@ impl Display {
                         d.mark(Mark {
                             range: begin..begin + len,
                             glyph: c,
-                            font: font.take(),
+                            font: None,
                             start,
                             attributes: None,
                         });
@@ -279,16 +291,34 @@ pub(in crate::format::docx) fn text(
     Ok(control.text()?)
 }
 
-pub(super) fn clear_prompt(xml: &mut Vec<u8>, scope: &InScopeNamespaces) -> Result<()> {
+/// Keep only the first run of a prompt, whose whole content is about to be
+/// replaced.
+pub(super) fn join_prompt(xml: &mut Vec<u8>, scope: &InScopeNamespaces) -> Result<()> {
+    for run in Display::scan(xml, scope, false)?.runs.iter().skip(1).rev() {
+        xml.drain(run.clone());
+    }
+    Ok(())
+}
+
+/// Remove the prompt flag and the prompt style, whose identifier depends on
+/// the language of the Word that wrote it.
+pub(super) fn clear_prompt(
+    xml: &mut Vec<u8>,
+    scope: &InScopeNamespaces,
+    styles: Option<&litchi_docx::styles::catalog::Catalog>,
+) -> Result<()> {
     markup::remove(xml, scope, "showingPlcHdr")?;
     if memchr::memmem::find(xml, b"rStyle").is_none() {
         return Ok(());
     }
-    let remove = Display::scan(xml, scope, false)?.styles;
-    if !remove.is_empty() {
-        let edits = remove.into_iter().map(|r| (r, Vec::new())).collect();
-        *xml =
-            std::sync::Arc::unwrap_or_clone(super::super::review::splice(xml, edits, usize::MAX)?);
+    for (range, id) in Display::scan(xml, scope, false)?.styles.into_iter().rev() {
+        if id == "PlaceholderText"
+            || styles
+                .and_then(|s| s.get(&id)?.name())
+                .is_some_and(|name| name.eq_ignore_ascii_case("Placeholder Text"))
+        {
+            xml.drain(range);
+        }
     }
     Ok(())
 }
@@ -331,59 +361,56 @@ pub(super) fn repaint(
             ))
         };
     };
-    let expected_font = state.and_then(|s| s.font.as_deref());
-    let same_font = expected_font.is_none()
-        || expected_font == font.as_deref()
-        || (font.is_none() && expected_font == Some("MS Gothic") && matches!(glyph, '☐' | '☒'));
-    if equal
-        && (old == glyph || state.is_some_and(|s| s.matches(old)))
-        && (same_font || font.is_none())
-    {
+    if equal && (old == glyph || state.is_some_and(|s| s.matches(old))) {
         return Ok(None);
     }
-    let sym = start == r.start;
-    if !sym && same_font {
-        let mut out = xml.to_vec();
+    let symbolic = state.is_some_and(State::symbol_font);
+    let code = if symbolic && glyph as u32 <= 255 {
+        0xf000 + glyph as u32
+    } else {
+        glyph as u32
+    };
+    let face = state.and_then(|s| s.font.as_deref());
+    if start == r.start {
+        let (code_range, font_range) = attributes
+            .ok_or_else(|| unsupported("the symbol needs a character code and a font"))?;
+        let mut edits = vec![(code_range, format!("{code:04X}").into_bytes())];
+        if let Some(face) = face
+            && font.as_deref() != Some(face)
+        {
+            edits.push((
+                font_range,
+                quick_xml::escape::escape(face).as_bytes().to_vec(),
+            ));
+        }
+        return Ok(Some(std::sync::Arc::unwrap_or_clone(
+            super::super::review::splice(xml, edits, usize::MAX)?,
+        )));
+    }
+    let mut out = xml.to_vec();
+    let Some(face) = face.filter(|_| symbolic) else {
         out.splice(r, quick_xml::escape::escape(glyph.to_string()).bytes());
         return Ok(Some(out));
+    };
+    let uri = markup::word_uri(xml, scope)?;
+    let s = format!(
+        r#"<w:sym xmlns:w="{uri}" w:font="{}" w:char="{code:04X}"/>"#,
+        quick_xml::escape::escape(face)
+    );
+    let rest = &xml[r.end..];
+    if rest.starts_with(b"</") {
+        // The symbol was the whole text element.
+        let end = memchr::memchr(b'>', rest).map_or(r.end, |n| r.end + n + 1);
+        out.splice(start..end, s.bytes());
+        return Ok(Some(out));
     }
-    {
-        let font = expected_font.or(font.as_deref()).unwrap_or("MS Gothic");
-        let code = if glyph as u32 <= 255 {
-            0xf000 + glyph as u32
-        } else {
-            glyph as u32
-        };
-        if sym {
-            let (code_range, font_range) = attributes
-                .ok_or_else(|| unsupported("the symbol needs a character code and a font"))?;
-            let mut edits = vec![(code_range, format!("{code:04X}").into_bytes())];
-            if !same_font {
-                edits.push((
-                    font_range,
-                    quick_xml::escape::escape(font).as_bytes().to_vec(),
-                ));
-            }
-            return Ok(Some(std::sync::Arc::unwrap_or_clone(
-                super::super::review::splice(xml, edits, usize::MAX)?,
-            )));
-        }
-        let mut out = xml.to_vec();
-        let uri = markup::word_uri(xml, scope)?;
-        let s = format!(
-            r#"<w:sym xmlns:w="{uri}" w:font="{}" w:char="{code:04X}"/>"#,
-            quick_xml::escape::escape(font)
-        );
-        // The label now begins at the start of its text element.
-        if xml.get(r.end) == Some(&b' ')
-            && !xml[start..r.start].windows(9).any(|b| b == b"xml:space")
-        {
-            let pos = r.start - 1;
-            out.splice(pos..r.end, r#" xml:space="preserve">"#.bytes());
-        } else {
-            out.drain(r);
-        }
-        out.splice(start..start, s.bytes());
-        Ok(Some(out))
+    // The label now begins at the start of its text element.
+    if rest.starts_with(b" ") && !xml[start..r.start].windows(9).any(|b| b == b"xml:space") {
+        let pos = r.start - 1;
+        out.splice(pos..r.end, r#" xml:space="preserve">"#.bytes());
+    } else {
+        out.drain(r);
     }
+    out.splice(start..start, s.bytes());
+    Ok(Some(out))
 }

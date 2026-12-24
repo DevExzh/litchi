@@ -32,7 +32,7 @@ fn package(document: &str) -> Vec<u8> {
         ("word/document.xml", document),
         (
             "word/styles.xml",
-            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#,
+            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="character" w:styleId="Platzhaltertext"><w:name w:val="Placeholder Text"/></w:style></w:styles>"#,
         ),
     ] {
         zip.start_file(name, options).expect("start fixture member");

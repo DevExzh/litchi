@@ -412,12 +412,13 @@ impl Docx {
                             "the control determines its own displayed content",
                         )));
                     }
+                    if change.index == TEXT && control.details()?.showing_placeholder {
+                        display::join_prompt(fragment.to_mut(), &scope).map_err(named)?;
+                    }
                     markup::apply(fragment.to_mut(), &scope, kind, change, inline)
                         .map_err(named)?;
-                    if matches!(
-                        change.index,
-                        TEXT | DATE | COMBO_VALUE | DROPDOWN_VALUE | PLACEHOLDER
-                    ) {
+                    // A date or a list choice alone leaves the prompt on show.
+                    if matches!(change.index, TEXT | PLACEHOLDER) {
                         filled = Some(change);
                     }
                 }
@@ -425,7 +426,9 @@ impl Docx {
                     && control.details()?.showing_placeholder
                     && explicit.is_none_or(|c| c.token == "false")
                 {
-                    display::clear_prompt(fragment.to_mut(), &scope)
+                    // Without a readable styles part only the usual id is known.
+                    let styles = super::parts::styles(self).ok().flatten();
+                    display::clear_prompt(fragment.to_mut(), &scope, styles)
                         .map_err(|e| e.with_property_wire(&*change.wire))?;
                 }
                 if let std::borrow::Cow::Owned(bytes) = fragment {

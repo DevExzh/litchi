@@ -134,12 +134,11 @@ fn filling_a_prompt_honors_explicit_placeholder_in_both_orders() {
                     .set(BLOCK, Props::from_wire(props.iter().copied()))
                     .unwrap();
                 let xml = document_xml(&filled);
-                assert_eq!(xml.contains("showingPlcHdr"), flag == Some("true"), "{xml}");
-                assert_eq!(
-                    xml.contains("PlaceholderText"),
-                    flag == Some("true"),
-                    "{xml}"
-                );
+                // A date or a list choice alone leaves the prompt on show.
+                let prompt =
+                    flag == Some("true") || (flag.is_none() && !matches!(key, "text" | "checked"));
+                assert_eq!(xml.contains("showingPlcHdr"), prompt, "{xml}");
+                assert_eq!(xml.contains("PlaceholderText"), prompt, "{xml}");
                 assert!(xml.contains("<w:b/>"));
                 if key == "date.fullDate" {
                     assert_eq!(
@@ -152,6 +151,77 @@ fn filling_a_prompt_honors_explicit_placeholder_in_both_orders() {
             }
         }
     }
+}
+
+#[test]
+fn filling_a_prompt_replaces_every_run_and_a_localized_style() {
+    let style = STYLE.replace("PlaceholderText", "Platzhaltertext");
+    let run = |s: &str| format!("<w:r>{style}<w:t>{s}</w:t></w:r>");
+    let file = source(
+        "<w:showingPlcHdr/><w:date/>",
+        &format!("{}{}{}", run("Click "), run("a "), run("date")),
+        true,
+    );
+    for props in [
+        [("date.fullDate", "2020-02-02"), ("text", "2/2/2020")],
+        [("text", "2/2/2020"), ("date.fullDate", "2020-02-02")],
+    ] {
+        let f = file.set(INLINE, Props::from_wire(props)).unwrap();
+        let xml = document_xml(&f);
+        assert_eq!(text(&f, INLINE), "2/2/2020");
+        assert!(!xml.contains("showingPlcHdr") && !xml.contains("Platzhaltertext"));
+        assert_eq!(xml.matches("<w:b/>").count(), 1, "{xml}");
+    }
+    // Several runs of real content still keep their formatting.
+    let file = source("<w:text/>", &format!("{}{}", run("a"), run("b")), true);
+    warns(&file, INLINE, ("TeXt", "x"), ("tag", "ok"));
+}
+
+#[test]
+fn an_ordinary_state_font_keeps_the_box_as_text() {
+    let states = r#"<c:checkbox><c:checked c:val="1"/><c:checkedState c:font="MS Mincho" c:val="2612"/><c:uncheckedState c:font="MS Mincho" c:val="2610"/></c:checkbox>"#;
+    let runs = r#"<w:r><w:rPr><w:rFonts w:ascii="MS Gothic"/></w:rPr><w:t>☒</w:t></w:r>"#;
+    let file = source(states, runs, true);
+    unchanged(&file, INLINE, "checked", "true");
+    let f = file
+        .set(INLINE, Props::from_wire([("checked", false)]))
+        .unwrap();
+    assert!(document_xml(&f).contains(&runs.replace('☒', "☐")));
+    unchanged(&f, INLINE, "checked", "false");
+    let back = f
+        .set(INLINE, Props::from_wire([("checked", true)]))
+        .unwrap();
+    assert_eq!(document_xml(&back), document_xml(&file));
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data");
+    let mut boxes = 0;
+    let mut folders = vec![root];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|e| e != "docx") {
+                continue;
+            }
+            let Ok(file) = litchi_ops::open_bytes(std::fs::read(&path).unwrap()) else {
+                continue;
+            };
+            let Ok(controls) = file.query("sdt") else {
+                continue;
+            };
+            for control in controls.flatten() {
+                let at = control.path().to_string();
+                if let Some(value) = property(&file, &at, "checked") {
+                    unchanged(&file, &at, "checked", &value);
+                    boxes += 1;
+                }
+            }
+        }
+    }
+    assert!(boxes > 0);
 }
 
 #[test]
@@ -179,9 +249,22 @@ fn text_breaks_list_choices_and_empty_placeholder_references_round_trip() {
         &f,
         "/body",
         "/body/sdt[2]",
-        &[("type", "dropdown"), ("items", "A, , B | 2,,")],
+        &[
+            ("text", "a\r\nb"),
+            ("type", "dropdown"),
+            ("items", "A, , B | 2,,"),
+        ],
     );
     assert_eq!(property(&f, "/body/sdt[2]", "items").unwrap(), "A,B|2");
+    assert_eq!(text(&f, "/body/sdt[2]"), "a\nb");
+    for (kind, path) in [("sdt", "/body/sdt[3]"), ("contentControl", "/body/sdt[3]")] {
+        let mut item = BatchItem::new("add");
+        item.parent = Some("/body".into());
+        item.kind = Some(kind.into());
+        item.props = Some(Props::from_wire([("text", "a\nb"), ("tag", "q")]));
+        let edit = f.batch([item], BatchMode::Atomic).unwrap();
+        assert_eq!(text(edit.file(), path), "a\nb");
+    }
     let f = source(
         r#"<w:comboBox><w:listItem w:value=" B"/></w:comboBox>"#,
         "<w:r/>",
