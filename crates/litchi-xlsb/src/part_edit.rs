@@ -51,10 +51,7 @@ fn internal_links(package: &OpcPackage) -> impl Iterator<Item = &litchi_opc::Rel
 }
 
 pub(crate) fn is_referenced(package: &OpcPackage, target: &PackURI) -> bool {
-    internal_links(package).any(|link| {
-        link.target_partname()
-            .is_ok_and(|name| name.is_equivalent_to(target))
-    })
+    package.inbound(target).any()
 }
 
 // Ownership uses OPC equivalence. Separately, Calc may show an empty
@@ -120,6 +117,7 @@ pub(crate) fn exclusively_owned<const N: usize>(
     Ok(seen.into_iter().all(|found| found))
 }
 
+#[cold]
 pub(crate) fn invalid(message: &'static str) -> Error {
     Error::InvalidFormat(message)
 }
@@ -1209,7 +1207,9 @@ impl PartPatch {
                     .set_blob_shared(Arc::clone(&after.blob));
                 continue;
             }
-            target.remove_part(&delta.name);
+            if delta.before.is_some() {
+                target.remove_part(&delta.name);
+            }
             if let Some(after) = &delta.after {
                 target.add_part(Box::new(after.to_part(delta.name.clone())?));
             }

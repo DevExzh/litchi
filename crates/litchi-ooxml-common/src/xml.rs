@@ -12,6 +12,8 @@ use crate::binding_tracker::{BindingTracker, BindingTrackerError};
 use crate::xml::attributes::BytesStartExt as _;
 
 pub mod attributes;
+#[doc(hidden)]
+pub mod prefix;
 /// Namespace-aware readers sharing the OPC declaration decoder.
 pub use litchi_opc::xml_namespace as namespace;
 /// Namespace-aware, bounded surgery for local sheet-name dependencies.
@@ -67,25 +69,10 @@ fn map_binding_error(error: BindingTrackerError) -> XmlError {
 /// Returns an error when input violates OOXML constraints, exceeds a configured
 /// bound, or an underlying XML or package operation fails.
 pub fn decode_xml_reference(reference: &BytesRef<'_>) -> Result<String> {
-    if let Some(character) = reference
-        .resolve_char_ref()
-        .map_err(|error| XmlError::Malformed(error.to_string()))?
-    {
-        return Ok(character.to_string());
-    }
-    let name = reference
-        .decode()
-        .map_err(|error| XmlError::Malformed(error.to_string()))?;
-    match name.as_ref() {
-        "amp" => Ok("&".to_string()),
-        "lt" => Ok("<".to_string()),
-        "gt" => Ok(">".to_string()),
-        "quot" => Ok("\"".to_string()),
-        "apos" => Ok("'".to_string()),
-        _ => Err(XmlError::Invalid(format!(
-            "unsupported XML entity reference '&{name};'"
-        ))),
-    }
+    litchi_opc::decode_xml_reference(reference).map_err(|error| match error {
+        litchi_opc::ReferenceError::Malformed(message) => XmlError::Malformed(message),
+        litchi_opc::ReferenceError::Unsupported(message) => XmlError::Invalid(message),
+    })
 }
 
 #[must_use]

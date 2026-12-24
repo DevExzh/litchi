@@ -1,4 +1,4 @@
-//! Private-type Buffa codec for the TSWP text-storage projection.
+//! Hidden Buffa codec for the TSWP text-storage projection.
 //!
 //! The generated projection contains only repeated UTF-8 field 3 from
 //! `TSWP.StorageArchive`. Callers must complete their schema-directed wire

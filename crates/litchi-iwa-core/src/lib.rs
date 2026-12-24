@@ -10,6 +10,8 @@
 pub mod archive;
 mod error;
 mod limits;
+#[doc(hidden)]
+pub mod rewrite;
 mod snappy;
 
 pub use archive::{

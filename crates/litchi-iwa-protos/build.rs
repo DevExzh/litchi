@@ -38,25 +38,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed={PROTO_DIRECTORY}");
     println!("cargo:rerun-if-changed={BUFFA_PROJECTION_DIRECTORY}");
     println!("cargo:rerun-if-changed=src/archive_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_table_cell_storage_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_table_cell_pop_up_menu_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_table_cell_control_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_table_cell_number_format_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_table_cell_percentage_format_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_table_cell_currency_format_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_table_cell_scientific_format_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_table_cell_fraction_format_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_table_cell_text_format_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_table_cell_date_time_format_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_table_cell_custom_format_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_table_cell_duration_format_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_table_cell_dependency_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_table_cell_dependency_codec/inbound.rs");
-    println!("cargo:rerun-if-changed=src/numbers_table_cell_dependency_codec/removal.rs");
     println!("cargo:rerun-if-changed=src/package_metadata_codec.rs");
     println!("cargo:rerun-if-changed=src/package_metadata_codec/component_removal.rs");
     println!("cargo:rerun-if-changed=src/package_metadata_media_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_formula_codec.rs");
     println!("cargo:rerun-if-changed=src/production_codec_guard.rs");
     println!("cargo:rerun-if-changed=src/lib.rs");
     // `enforce_source_rules` also reads consumers of these codecs in the Pages
@@ -2307,51 +2291,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_archive_header_generated {",
         ),
         (
-            "src/numbers_table_cell_storage_codec.rs",
-            "crate::buffa_numbers_table_cell_storage_generated::",
-            "mod buffa_numbers_table_cell_storage_generated {",
-        ),
-        (
-            "src/numbers_table_cell_pop_up_menu_codec.rs",
-            "crate::buffa_numbers_table_cell_pop_up_menu_generated::",
-            "mod buffa_numbers_table_cell_pop_up_menu_generated {",
-        ),
-        (
-            "src/numbers_table_cell_pop_up_menu_codec.rs",
-            "crate::buffa_numbers_table_cell_currency_format_generated::",
-            "mod buffa_numbers_table_cell_currency_format_generated {",
-        ),
-        (
-            "src/numbers_table_cell_pop_up_menu_codec.rs",
-            "crate::buffa_numbers_table_cell_fraction_format_generated::",
-            "mod buffa_numbers_table_cell_fraction_format_generated {",
-        ),
-        (
-            "src/numbers_table_cell_pop_up_menu_codec.rs",
-            "crate::buffa_numbers_table_cell_text_format_generated::",
-            "mod buffa_numbers_table_cell_text_format_generated {",
-        ),
-        (
-            "src/numbers_table_cell_pop_up_menu_codec.rs",
-            "crate::buffa_numbers_table_cell_date_time_format_generated::",
-            "mod buffa_numbers_table_cell_date_time_format_generated {",
-        ),
-        (
-            "src/numbers_table_cell_custom_format_codec.rs",
-            "crate::buffa_numbers_table_cell_custom_format_generated::",
-            "mod buffa_numbers_table_cell_custom_format_generated {",
-        ),
-        (
-            "src/numbers_table_cell_pop_up_menu_codec.rs",
-            "crate::buffa_numbers_table_cell_duration_format_generated::",
-            "mod buffa_numbers_table_cell_duration_format_generated {",
-        ),
-        (
-            "src/numbers_table_cell_dependency_codec.rs",
-            "crate::buffa_numbers_table_cell_dependency_generated::",
-            "mod buffa_numbers_table_cell_dependency_generated {",
-        ),
-        (
             "src/package_metadata_codec.rs",
             "crate::buffa_package_metadata_generated::",
             "mod buffa_package_metadata_generated {",
@@ -2361,28 +2300,13 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "crate::buffa_package_metadata_media_generated::",
             "mod buffa_package_metadata_media_generated {",
         ),
-        (
-            "src/numbers_formula_codec.rs",
-            "crate::buffa_formula_generated::",
-            "pub mod buffa_formula_generated {",
-        ),
     ];
     // Not every focused codec needs a generated view.  Keep those raw-only
     // paths explicit as well, so adding a new `*_codec.rs` cannot silently
     // bypass the production ingress review.  Raw entries are checked below
     // for the same forbidden Prost/owned-view markers and for accidental
     // Buffa usage.
-    const RAW_CODECS: &[&str] = &[
-        "src/numbers_table_cell_control_codec.rs",
-        "src/numbers_table_cell_number_format_codec.rs",
-        "src/numbers_table_cell_percentage_format_codec.rs",
-        "src/numbers_table_cell_currency_format_codec.rs",
-        "src/numbers_table_cell_scientific_format_codec.rs",
-        "src/numbers_table_cell_fraction_format_codec.rs",
-        "src/numbers_table_cell_text_format_codec.rs",
-        "src/numbers_table_cell_date_time_format_codec.rs",
-        "src/numbers_table_cell_duration_format_codec.rs",
-    ];
+    const RAW_CODECS: &[&str] = &[];
 
     let mut expected_paths = CODECS
         .iter()
@@ -4365,40 +4289,6 @@ fn enforce_table_cell_projection_provenance(
         "message RangeCoordinateArchive {\n  required uint32 top_left_column = 1;\n  required uint32 top_left_row = 2;\n  required uint32 bottom_right_column = 3;\n  required uint32 bottom_right_row = 4;\n}",
         "message InternalRangeReferenceArchive {\n  required uint32 owner_id = 1;\n  required bytes range = 2;\n}",
     ];
-    const ROUTER_SYMBOLS: &[&str] = &[
-        "pub fn decode_table_model(",
-        "pub fn decode_data_store(",
-        "pub fn decode_tile_storage(",
-        "pub fn decode_tile(",
-        "pub fn decode_tile_row_info(",
-        "pub fn decode_header_storage(",
-        "pub fn decode_header_storage_bucket(",
-        "pub fn decode_header(",
-        "pub fn rewrite_header_storage_bucket_sizes(",
-        "pub fn plan_header_storage_bucket_sizes<'source>(",
-        "pub fn execute_header_storage_bucket_size_plan(",
-        "pub fn decode_table_data_list(",
-        "pub fn decode_table_data_list_entry(",
-        "pub fn decode_table_data_list_segment(",
-        "pub fn decode_calculation_engine(",
-        "pub fn decode_dependency_tracker(",
-        "pub fn decode_formula_owner_dependencies(",
-        "pub fn decode_cell_record(",
-        "pub fn decode_cell_record_tile(",
-        "pub fn decode_range_back_dependency(",
-        "pub fn decode_range_precedents_tile(",
-        "pub fn decode_from_to_range(",
-        "pub fn decode_expanded_edges(",
-        "pub fn decode_cell_coordinate(",
-        "pub fn decode_range_reference(",
-        "pub fn decode_internal_range_reference(",
-        "pub trait StorageVisitor",
-        "pub struct HeaderRecord<'source>",
-        "fn visit_header_record(&mut self, record: HeaderRecord<'_>)",
-        "pub trait DependencyVisitor",
-        "if snapshot.deprecated_is_external == Some(true)",
-        "payloads: <redacted>",
-    ];
     let tst = fs::read_to_string(proto_directory.join("TSTArchives.proto"))?;
     let tsce = fs::read_to_string(proto_directory.join("TSCEArchives.proto"))?;
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
@@ -4407,14 +4297,7 @@ fn enforce_table_cell_projection_provenance(
         fs::read_to_string(projection_directory.join("TSTTableCellStorageArchive.proto"))?;
     let dependency =
         fs::read_to_string(projection_directory.join("TSCETableCellDependenciesArchive.proto"))?;
-    let storage_codec = fs::read_to_string("src/numbers_table_cell_storage_codec.rs")?;
-    let dependency_codec = fs::read_to_string("src/numbers_table_cell_dependency_codec.rs")?;
     let lib = fs::read_to_string("src/lib.rs")?;
-    let production = [storage_codec.as_str(), dependency_codec.as_str()]
-        .into_iter()
-        .map(production_codec_source)
-        .collect::<Vec<_>>()
-        .join("\n");
     if !REQUIRED_CANONICAL
         .iter()
         .all(|declaration| canonical.contains(declaration))
@@ -4428,24 +4311,12 @@ fn enforce_table_cell_projection_provenance(
         || !DEPENDENCY_PROJECTION_MESSAGES
             .iter()
             .all(|message| dependency.matches(message).count() == 1)
-        || !ROUTER_SYMBOLS
-            .iter()
-            .all(|symbol| production.contains(symbol))
         || storage.contains("repeated ")
         || dependency.contains("repeated ")
         || storage.len() > 5 * 1024
         || dependency.len() > 5 * 1024
-        || !lib.contains("mod buffa_numbers_table_cell_storage_generated {")
-        || !lib.contains("mod buffa_numbers_table_cell_dependency_generated {")
-        || !lib.contains("pub mod numbers_table_cell_storage_codec;")
-        || !lib.contains("pub mod numbers_table_cell_dependency_codec;")
-        || production.contains("RepeatedView")
-        || production.contains("LazyRepeatedView")
-        || production.contains("prost::")
-        || production.contains("to_owned_message")
-        || production.contains("encode_to_vec")
-        || production.contains("try_encode")
-        || production.contains(".encode(")
+        || !lib.contains("pub mod buffa_numbers_table_cell_storage_generated {")
+        || !lib.contains("pub mod buffa_numbers_table_cell_dependency_generated {")
     {
         return Err("Numbers table-cell projections/codecs drifted from canonical TST/TSCE envelopes, exceeded source budgets, exposed repeated generated storage, or introduced production encoding".into());
     }
@@ -4456,22 +4327,8 @@ fn enforce_numbers_table_cell_pop_up_menu_projection_provenance(
     proto_directory: &Path,
     projection_directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
-    const ROUTER_MARKERS: [&str; 12] = [
-        "pub struct PopUpMenuModelSnapshot<'source>",
-        "pub struct CellSpecSnapshot<'source>",
-        "pub fn decode_popup_menu_model(",
-        "pub fn decode_popup_menu_model_with_report(",
-        "pub fn decode_cell_spec(",
-        "pub fn prepare_popup_menu_model_write<'items>(",
-        "pub fn prepare_cell_spec_write(",
-        "pub struct RewriteExecutionRequirements",
-        "pub struct RewriteExecutionLimits",
-        "pub struct PreparedPopUpMenuModelWrite",
-        "pub struct PreparedCellSpecWrite",
-        "const POPUP_INTERACTION_TYPE: u32 = 7;",
-    ];
     const PRIVATE_MODULE_MARKERS: [&str; 2] = [
-        "mod buffa_numbers_table_cell_pop_up_menu_generated {",
+        "pub mod buffa_numbers_table_cell_pop_up_menu_generated {",
         "/buffa-numbers-table-cell-pop-up-menu/iwa_numbers_table_cell_pop_up_menu_buffa_protos.rs",
     ];
     const PROJECTION_MARKERS: [&str; 17] = [
@@ -4498,9 +4355,7 @@ fn enforce_numbers_table_cell_pop_up_menu_projection_provenance(
     let tsk = fs::read_to_string(proto_directory.join("TSKArchives.proto"))?;
     let projection =
         fs::read_to_string(projection_directory.join("TSTTableCellPopUpMenuArchive.proto"))?;
-    let codec = fs::read_to_string("src/numbers_table_cell_pop_up_menu_codec.rs")?;
     let lib = fs::read_to_string("src/lib.rs")?;
-    let production_codec = production_codec_source(&codec);
     let canonical = [
         "message PopUpMenuModel {",
         "repeated .TST.PopUpMenuModel.CellValue item = 1 [deprecated = true];",
@@ -4532,17 +4387,9 @@ fn enforce_numbers_table_cell_pop_up_menu_projection_provenance(
         .any(|field| tsk.matches(field).count() != 1)
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
-        || !ROUTER_MARKERS
-            .iter()
-            .all(|marker| codec.matches(marker).count() == 1)
         || !PRIVATE_MODULE_MARKERS
             .iter()
             .all(|marker| lib.matches(marker).count() == 1)
-        || production_codec.contains("prost::")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err(
             "Numbers table-cell popup projection/codec drifted from the strict TST/TSCE route, exposed repeated generated storage, or introduced production encoding".into(),
@@ -4844,38 +4691,6 @@ fn enforce_numbers_table_cell_custom_format_codec_provenance(
     proto_directory: &Path,
     projection_directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
-    const CODEC_MARKERS: [&str; 30] = [
-        "pub const CUSTOM_FORMAT_REGISTRY_MESSAGE_TYPE: u32 = 222;",
-        "pub const CUSTOM_FORMAT_LIST_MESSAGE_TYPE: u32 = CUSTOM_FORMAT_REGISTRY_MESSAGE_TYPE;",
-        "pub const CUSTOM_FORMAT_REGISTRY_REFERENCE_FIELD: u32 = 9;",
-        "pub const CUSTOM_FORMAT_LIST_KIND: u32 = 6;",
-        "pub const NATIVE_CUSTOM_NUMBER_FORMAT_TYPE: u32 = 270;",
-        "pub const NATIVE_CUSTOM_TEXT_FORMAT_TYPE: u32 = 271;",
-        "pub const NATIVE_CUSTOM_DATE_TIME_FORMAT_TYPE: u32 = 272;",
-        "pub const NATIVE_CUSTOM_FRACTION_SENTINEL: u32 = u32::MAX - 2;",
-        "pub struct FormatStructSnapshot<'source>",
-        "pub struct FormatStructWrite<'source>",
-        "pub struct CustomFormatSnapshot<'source>",
-        "pub struct CustomFormatWrite<'source, 'conditions>",
-        "pub struct CustomFormatListSnapshot<'source>",
-        "pub struct CustomFormatListWrite<'source, 'items>",
-        "pub struct PreparedCustomFormatRewrite<'source, 'conditions>",
-        "pub struct PreparedCustomFormatListRewrite<'source, 'items>",
-        "pub fn decode_format_struct(",
-        "pub fn decode_custom_format(",
-        "pub fn decode_custom_format_list(",
-        "pub fn prepare_custom_format_rewrite<'source, 'conditions>(",
-        "pub fn rewrite_custom_format(",
-        "pub fn prepare_custom_format_write<'source, 'conditions>(",
-        "pub fn canonical_custom_format(",
-        "pub fn prepare_custom_format_list_rewrite<'source, 'items>(",
-        "pub fn rewrite_custom_format_list(",
-        "pub fn prepare_custom_format_list_write<'source, 'items>(",
-        "pub fn canonical_custom_format_list(",
-        "fn decode_uuid_with_budget(",
-        "fn validate_unique_uuids(",
-        "buffa_numbers_table_cell_custom_format_generated::",
-    ];
     const PROJECTION_MARKERS: [&str; 12] = [
         "syntax = \"proto2\";",
         "package LitchiIwaNumbersTableCellCustomFormatProjection;",
@@ -4895,15 +4710,10 @@ fn enforce_numbers_table_cell_custom_format_codec_provenance(
     let tsk = fs::read_to_string(proto_directory.join("TSKArchives.proto"))?;
     let projection =
         fs::read_to_string(projection_directory.join("TSTTableCellCustomFormatArchive.proto"))?;
-    let codec = fs::read_to_string("src/numbers_table_cell_custom_format_codec.rs")?;
     let lib = fs::read_to_string("src/lib.rs")?;
-    let production_codec = production_codec_source(&codec);
-    if !CODEC_MARKERS
+    if !PROJECTION_MARKERS
         .iter()
-        .all(|marker| codec.matches(marker).count() == 1)
-        || !PROJECTION_MARKERS
-            .iter()
-            .all(|marker| projection.matches(marker).count() == 1)
+        .all(|marker| projection.matches(marker).count() == 1)
         || tn
             .matches("optional .TSP.Reference custom_format_list = 9;")
             .count()
@@ -4920,20 +4730,9 @@ fn enforce_numbers_table_cell_custom_format_codec_provenance(
         || projection.len() > 3 * 1024
         || projection.contains("import ")
         || lib
-            .matches("pub mod numbers_table_cell_custom_format_codec;")
+            .matches("pub mod buffa_numbers_table_cell_custom_format_generated {")
             .count()
             != 1
-        || lib
-            .matches("mod buffa_numbers_table_cell_custom_format_generated {")
-            .count()
-            != 1
-        || !production_codec.contains("crate::buffa_numbers_table_cell_custom_format_generated::")
-        || !production_codec.contains("decode_lazy_view(")
-        || production_codec.contains("prost::")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err(
             "Numbers table-cell Custom projection/codec drifted from TSK custom archives, exposed generated storage, or introduced production encoding".into(),
@@ -4994,29 +4793,6 @@ fn enforce_numbers_table_cell_text_format_codec_provenance(
     proto_directory: &Path,
     projection_directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
-    const CODEC_MARKERS: [&str; 21] = [
-        "pub const EXPLICIT_TEXT_FORMAT: u16 = 0x0080;",
-        "pub const EXPLICIT_CONVERTED_TEXT_FORMAT: u16 = 0x0081;",
-        "pub const TEXT_CELL_FORMAT_KIND: u32 = 5;",
-        "pub enum TextFormatEncoding",
-        "pub struct TextFormatSnapshot<'source>",
-        "pub struct TextFormatWrite(core::TextFormatWrite);",
-        "pub struct PreparedTextFormatRewrite<'source>",
-        "pub struct PreparedTextFormatWrite(core::PreparedTextFormatWrite);",
-        "pub fn decode_text_format(",
-        "pub fn decode_text_format_with_report(",
-        "pub fn decode_text_format_encoding(",
-        "pub fn prepare_text_format_rewrite<'source>(",
-        "pub fn rewrite_text_format(",
-        "pub fn prepare_text_format_write(",
-        "pub use prepare_text_format_write as prepare_text_format_append;",
-        "pub fn canonical_text_format(",
-        "pub use rewrite_text_format as rewrite_table_cell_text_format;",
-        "core::decode_text_format(source, options)",
-        "core::decode_text_format_with_report(source, options)",
-        "core::prepare_text_format_rewrite(source, write.0, options)",
-        "core::canonical_text_format(write.0, options)",
-    ];
     const PROJECTION_MARKERS: [&str; 5] = [
         "syntax = \"proto2\";",
         "package LitchiIwaNumbersTableCellTextFormatProjection;",
@@ -5027,33 +4803,19 @@ fn enforce_numbers_table_cell_text_format_codec_provenance(
     let tsk = fs::read_to_string(proto_directory.join("TSKArchives.proto"))?;
     let projection =
         fs::read_to_string(projection_directory.join("TSTTableCellTextFormatArchive.proto"))?;
-    let codec = fs::read_to_string("src/numbers_table_cell_text_format_codec.rs")?;
     let lib = fs::read_to_string("src/lib.rs")?;
-    let production_codec = production_codec_source(&codec);
-    if !CODEC_MARKERS
+    if !PROJECTION_MARKERS
         .iter()
-        .all(|marker| codec.matches(marker).count() == 1)
-        || !PROJECTION_MARKERS
-            .iter()
-            .all(|marker| projection.matches(marker).count() >= 1)
+        .all(|marker| projection.matches(marker).count() >= 1)
         || tsk.matches("message FormatStructArchive {").count() != 1
         || tsk.matches("optional uint32 format_type = 1;").count() != 1
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
         || projection.contains("import ")
         || lib
-            .matches("pub mod numbers_table_cell_text_format_codec;")
+            .matches("pub mod buffa_numbers_table_cell_text_format_generated {")
             .count()
             != 1
-        || lib
-            .matches("mod buffa_numbers_table_cell_text_format_generated {")
-            .count()
-            != 1
-        || production_codec.contains("prost::")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err(
             "Numbers table-cell Text projection/codec drifted from TSK.FormatStructArchive, exposed generated storage, or introduced production encoding".into(),
@@ -5066,25 +4828,6 @@ fn enforce_numbers_table_cell_date_time_format_codec_provenance(
     proto_directory: &Path,
     projection_directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
-    const CODEC_MARKERS: [&str; 17] = [
-        "pub use core::NATIVE_DATE_TIME_FORMAT_TYPE;",
-        "pub use core::{",
-        "pub struct DateTimeFormatSnapshot<'source>",
-        "pub struct DateTimeFormatWrite<'source>",
-        "pub struct PreparedDateTimeFormatRewrite<'source>",
-        "pub struct PreparedDateTimeFormatWrite<'source>",
-        "pub fn decode_date_time_format(",
-        "pub fn decode_date_time_format_with_report(",
-        "pub fn prepare_date_time_format_rewrite<'source>(",
-        "pub fn rewrite_date_time_format(",
-        "pub fn prepare_date_time_format_write<'source>(",
-        "pub use prepare_date_time_format_write as prepare_date_time_format_append;",
-        "pub fn canonical_date_time_format(",
-        "pub use rewrite_date_time_format as rewrite_table_cell_date_time_format;",
-        "core::decode_date_time_format(source, options)",
-        "core::prepare_date_time_format_rewrite(source, write.0, options)",
-        "core::canonical_date_time_format(write.0, options)",
-    ];
     const PROJECTION_MARKERS: [&str; 6] = [
         "syntax = \"proto2\";",
         "package LitchiIwaNumbersTableCellDateTimeFormatProjection;",
@@ -5096,17 +4839,10 @@ fn enforce_numbers_table_cell_date_time_format_codec_provenance(
     let tsk = fs::read_to_string(proto_directory.join("TSKArchives.proto"))?;
     let projection =
         fs::read_to_string(projection_directory.join("TSTTableCellDateTimeFormatArchive.proto"))?;
-    let codec = fs::read_to_string("src/numbers_table_cell_date_time_format_codec.rs")?;
-    let core_codec = fs::read_to_string("src/numbers_table_cell_pop_up_menu_codec.rs")?;
     let lib = fs::read_to_string("src/lib.rs")?;
-    let production_codec = production_codec_source(&codec);
-    let production_core_codec = production_codec_source(&core_codec);
-    if !CODEC_MARKERS
+    if !PROJECTION_MARKERS
         .iter()
-        .all(|marker| codec.matches(marker).count() == 1)
-        || !PROJECTION_MARKERS
-            .iter()
-            .all(|marker| projection.matches(marker).count() >= 1)
+        .all(|marker| projection.matches(marker).count() >= 1)
         || tsk.matches("message FormatStructArchive {").count() != 1
         || tsk.matches("optional uint32 format_type = 1;").count() != 1
         || tsk
@@ -5117,21 +4853,9 @@ fn enforce_numbers_table_cell_date_time_format_codec_provenance(
         || projection.contains("repeated ")
         || projection.contains("import ")
         || lib
-            .matches("pub mod numbers_table_cell_date_time_format_codec;")
+            .matches("pub mod buffa_numbers_table_cell_date_time_format_generated {")
             .count()
             != 1
-        || lib
-            .matches("mod buffa_numbers_table_cell_date_time_format_generated {")
-            .count()
-            != 1
-        || !production_core_codec
-            .contains("crate::buffa_numbers_table_cell_date_time_format_generated::")
-        || !production_core_codec.contains("decode_lazy_view(")
-        || production_codec.contains("prost::")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err(
             "Numbers table-cell DateTime projection/codec drifted from TSK.FormatStructArchive, exposed generated storage, or introduced production encoding".into(),
@@ -5149,60 +4873,6 @@ fn enforce_numbers_table_cell_duration_format_codec_provenance(
     // moving helpers or adding comments must not weaken the provenance check,
     // while renaming or replacing one of the family-specific invariants must
     // fail the build before a generated view is forced.
-    const CORE_MARKERS: [&str; 19] = [
-        "pub const NATIVE_DURATION_FORMAT_TYPE: u32 = 268;",
-        "pub const NATIVE_DURATION_STYLE_COLON: u32 = 0;",
-        "pub const NATIVE_DURATION_STYLE_ABBREVIATED: u32 = 1;",
-        "pub const NATIVE_DURATION_STYLE_FULL_NAMES: u32 = 2;",
-        "pub const NATIVE_DURATION_UNIT_WEEKS: u32 = 1;",
-        "pub const NATIVE_DURATION_UNIT_DAYS: u32 = 2;",
-        "pub const NATIVE_DURATION_UNIT_HOURS: u32 = 4;",
-        "pub const NATIVE_DURATION_UNIT_MINUTES: u32 = 8;",
-        "pub const NATIVE_DURATION_UNIT_SECONDS: u32 = 16;",
-        "pub const NATIVE_DURATION_UNIT_MILLISECONDS: u32 = 32;",
-        "pub(crate) fn decode_duration_format(",
-        "pub(crate) fn decode_duration_format_with_report(",
-        "fn scan_duration_format<'source>(",
-        "fn buffa_duration_format_parity(",
-        "pub(crate) fn prepare_duration_format_rewrite<'source>(",
-        "pub(crate) fn rewrite_duration_format(",
-        "pub(crate) fn prepare_duration_format_write(",
-        "pub(crate) fn canonical_duration_format(",
-        "fn verify_duration_format_candidate(",
-    ];
-    const CODEC_MARKERS: [&str; 31] = [
-        "use crate::numbers_table_cell_pop_up_menu_codec as core;",
-        "pub use core::NATIVE_DURATION_FORMAT_TYPE;",
-        "pub use core::NATIVE_DURATION_STYLE_COLON;",
-        "pub use core::NATIVE_DURATION_STYLE_ABBREVIATED;",
-        "pub use core::NATIVE_DURATION_STYLE_FULL_NAMES;",
-        "pub use core::NATIVE_DURATION_UNIT_WEEKS;",
-        "pub use core::NATIVE_DURATION_UNIT_DAYS;",
-        "pub use core::NATIVE_DURATION_UNIT_HOURS;",
-        "pub use core::NATIVE_DURATION_UNIT_MINUTES;",
-        "pub use core::NATIVE_DURATION_UNIT_SECONDS;",
-        "pub use core::NATIVE_DURATION_UNIT_MILLISECONDS;",
-        "pub enum DurationStyle",
-        "pub enum DurationUnit",
-        "pub struct DurationFormatSnapshot<'source>",
-        "pub struct DurationFormatWrite(core::DurationFormatWrite);",
-        "pub struct PreparedDurationFormatRewrite<'source>",
-        "pub struct PreparedDurationFormatWrite(core::PreparedDurationFormatWrite);",
-        "pub fn decode_duration_format(",
-        "pub fn decode_duration_format_with_report(",
-        "pub fn prepare_duration_format_rewrite<'source>(",
-        "pub fn rewrite_duration_format(",
-        "pub fn prepare_duration_format_write(",
-        "pub use prepare_duration_format_write as prepare_duration_format_append;",
-        "pub fn canonical_duration_format(",
-        "pub use rewrite_duration_format as rewrite_table_cell_duration_format;",
-        "core::decode_duration_format(source, options)",
-        "core::decode_duration_format_with_report(source, options)",
-        "core::prepare_duration_format_rewrite(source, write.0, options)",
-        "core::rewrite_duration_format(source, write.0, options)",
-        "core::prepare_duration_format_write(write.0, options)",
-        "core::canonical_duration_format(write.0, options)",
-    ];
     const PROJECTION_MARKERS: [&str; 9] = [
         "syntax = \"proto2\";",
         "package LitchiIwaNumbersTableCellDurationFormatProjection;",
@@ -5217,20 +4887,10 @@ fn enforce_numbers_table_cell_duration_format_codec_provenance(
     let tsk = fs::read_to_string(proto_directory.join("TSKArchives.proto"))?;
     let projection =
         fs::read_to_string(projection_directory.join("TSTTableCellDurationFormatArchive.proto"))?;
-    let codec = fs::read_to_string("src/numbers_table_cell_duration_format_codec.rs")?;
-    let core_codec = fs::read_to_string("src/numbers_table_cell_pop_up_menu_codec.rs")?;
     let lib = fs::read_to_string("src/lib.rs")?;
-    let production_codec = production_codec_source(&codec);
-    let production_core_codec = production_codec_source(&core_codec);
-    if !CODEC_MARKERS
+    if !PROJECTION_MARKERS
         .iter()
-        .all(|marker| rust_code_marker_count(&codec, marker) == 1)
-        || !CORE_MARKERS
-            .iter()
-            .all(|marker| rust_code_marker_count(&core_codec, marker) == 1)
-        || !PROJECTION_MARKERS
-            .iter()
-            .all(|marker| projection.matches(marker).count() == 1)
+        .all(|marker| projection.matches(marker).count() == 1)
         || tsk.matches("message FormatStructArchive {").count() != 1
         || tsk.matches("optional uint32 format_type = 1;").count() != 1
         || tsk.matches("optional uint32 duration_style = 7;").count() != 1
@@ -5250,21 +4910,9 @@ fn enforce_numbers_table_cell_duration_format_codec_provenance(
         || projection.contains("repeated ")
         || projection.contains("import ")
         || lib
-            .matches("pub mod numbers_table_cell_duration_format_codec;")
+            .matches("pub mod buffa_numbers_table_cell_duration_format_generated {")
             .count()
             != 1
-        || lib
-            .matches("mod buffa_numbers_table_cell_duration_format_generated {")
-            .count()
-            != 1
-        || !production_core_codec
-            .contains("crate::buffa_numbers_table_cell_duration_format_generated::")
-        || !production_core_codec.contains("decode_lazy_view(")
-        || production_codec.contains("prost::")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err(
             "Numbers table-cell Duration projection/codec drifted from TSK.FormatStructArchive, exposed generated storage, or introduced production encoding".into(),
@@ -5276,207 +4924,8 @@ fn enforce_numbers_table_cell_duration_format_codec_provenance(
 fn enforce_numbers_table_cell_control_codec_provenance(
     proto_directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
-    const CODEC_MARKERS: [&str; 50] = [
-        "pub const STEPPER_INTERACTION_TYPE: u32 = 4;",
-        "pub const SLIDER_INTERACTION_TYPE: u32 = 5;",
-        "pub const STAR_RATING_INTERACTION_TYPE: u32 = 6;",
-        "pub const CHECKBOX_INTERACTION_TYPE: u32 = 8;",
-        "pub struct ControlCellSpecSnapshot<'source>",
-        "pub struct ControlFormatSnapshot<'source>",
-        "pub struct ControlFormatWrite<'source>",
-        "pub fn decode_control_cell_spec_with_report(",
-        "pub fn decode_control_format_with_report(",
-        "pub fn prepare_control_cell_spec_write(",
-        "pub struct PreparedControlCellSpecWrite",
-        "pub fn prepare_control_format_write(",
-        "pub fn prepare_control_format_write_fields<'source>(",
-        "pub struct PreparedControlFormatWrite",
-        "pub fn canonical_control_format_fields(",
-        "fn validate_control_cell_spec_values(",
-        "fn emit_fixed64_field(",
-        "pub struct RewriteExecutionRequirements",
-        "pub struct RewriteExecutionLimits",
-        "pub const NATIVE_NUMBER_FORMAT_TYPE: u32 = 256;",
-        "pub const NATIVE_CURRENCY_FORMAT_TYPE: u32 = 257;",
-        "pub const NATIVE_PERCENTAGE_FORMAT_TYPE: u32 = 258;",
-        "pub const NATIVE_SCIENTIFIC_FORMAT_TYPE: u32 = 259;",
-        "pub const NATIVE_FRACTION_FORMAT_TYPE: u32 = 262;",
-        "pub const NATIVE_SCIENTIFIC_NEGATIVE_STYLE: u32 = 0;",
-        "pub const NATIVE_SCIENTIFIC_SHOW_THOUSANDS_SEPARATOR: bool = false;",
-        "pub const NATIVE_AUTOMATIC_DECIMAL_PLACES: u32 = 253;",
-        "pub struct NumberFormatSnapshot<'source>",
-        "pub struct NumberFormatWrite",
-        "pub(crate) fn decode_decimal_format_with_report(",
-        "pub(crate) fn prepare_decimal_format_rewrite<'source>(",
-        "pub(crate) fn prepare_decimal_format_write(",
-        "pub(crate) fn rewrite_decimal_format(",
-        "pub(crate) fn canonical_decimal_format(",
-        "pub(crate) fn decode_currency_format_with_report(",
-        "pub(crate) fn prepare_currency_format_rewrite<'source>(",
-        "pub(crate) fn prepare_currency_format_write<'source>(",
-        "pub(crate) fn rewrite_currency_format(",
-        "pub(crate) fn canonical_currency_format(",
-        "pub(crate) fn decode_fraction_format_with_report(",
-        "pub(crate) fn prepare_fraction_format_rewrite<'source>(",
-        "pub(crate) fn prepare_fraction_format_write(",
-        "pub(crate) fn rewrite_fraction_format(",
-        "pub(crate) fn canonical_fraction_format(",
-        "pub fn decode_number_format_with_report(",
-        "pub fn prepare_number_format_rewrite<'source>(",
-        "pub struct PreparedNumberFormatRewrite<'source>",
-        "pub fn prepare_number_format_write(",
-        "pub fn canonical_number_format(",
-        "pub struct PreparedNumberFormatWrite",
-    ];
-    const NEUTRAL_MARKERS: [&str; 20] = [
-        "pub use crate::numbers_table_cell_pop_up_menu_codec::{\n    CHECKBOX_INTERACTION_TYPE",
-        "PreparedControlCellSpecWrite as PreparedCellSpecWrite",
-        "PreparedControlFormatWrite as PreparedFormatWrite",
-        "ControlFormatSnapshot, ControlFormatWrite,",
-        "decode_control_cell_spec, decode_control_cell_spec_with_report, decode_control_format",
-        "decode_control_format_with_report",
-        "prepare_control_cell_spec_write as prepare_cell_spec_write",
-        "prepare_control_format_write_fields as prepare_format_write_fields",
-        "canonical_control_format_fields as canonical_format_fields",
-        "rewrite_control_format_fields as rewrite_format_fields",
-        "NumberFormatSnapshot, NumberFormatWrite, PreparedNumberFormatRewrite,",
-        "PreparedNumberFormatWrite, canonical_number_format, decode_number_format,",
-        "decode_number_format_with_report, prepare_number_format_append, prepare_number_format_rewrite,",
-        "prepare_number_format_write, rewrite_number_format, rewrite_table_cell_number_format,",
-        "pub use crate::numbers_table_cell_percentage_format_codec::{",
-        "canonical_percentage_format, decode_percentage_format, decode_percentage_format_with_report,",
-        "pub use crate::numbers_table_cell_currency_format_codec::{",
-        "canonical_currency_format, decode_currency_format, decode_currency_format_with_report,",
-        "pub use crate::numbers_table_cell_scientific_format_codec::{",
-        "canonical_scientific_format, decode_scientific_format, decode_scientific_format_with_report,",
-    ];
-    const PERCENTAGE_MARKERS: [&str; 23] = [
-        "use crate::numbers_table_cell_pop_up_menu_codec as core;",
-        "pub use core::NATIVE_PERCENTAGE_FORMAT_TYPE;",
-        "pub const MAX_PERCENTAGE_DECIMAL_PLACES: u32 = core::MAX_NUMBER_DECIMAL_PLACES;",
-        "pub struct PercentageFormatSnapshot<'source>(",
-        "pub struct PercentageFormatWrite(core::NumberFormatWrite);",
-        "pub const fn from_snapshot(snapshot: PercentageFormatSnapshot<'_>)",
-        "pub struct PreparedPercentageFormatRewrite<'source>(",
-        "pub struct PreparedPercentageFormatWrite(core::PreparedNumberFormatWrite);",
-        "pub fn decode_percentage_format(",
-        "pub fn decode_percentage_format_with_report(",
-        "pub fn prepare_percentage_format_rewrite<'source>(",
-        "pub fn rewrite_percentage_format(",
-        "pub fn prepare_percentage_format_write(",
-        "pub use prepare_percentage_format_write as prepare_percentage_format_append;",
-        "pub fn canonical_percentage_format(",
-        "pub use rewrite_percentage_format as rewrite_table_cell_percentage_format;",
-        "core::decode_decimal_format(source, NATIVE_PERCENTAGE_FORMAT_TYPE,",
-        "core::decode_decimal_format_with_report(source, NATIVE_PERCENTAGE_FORMAT_TYPE,",
-        "core::prepare_decimal_format_rewrite(source, write.0, NATIVE_PERCENTAGE_FORMAT_TYPE",
-        "core::rewrite_decimal_format(source, write.0, NATIVE_PERCENTAGE_FORMAT_TYPE",
-        "core::prepare_decimal_format_write(write.0, NATIVE_PERCENTAGE_FORMAT_TYPE,",
-        "core::canonical_decimal_format(write.0, NATIVE_PERCENTAGE_FORMAT_TYPE,",
-        ".map(PreparedPercentageFormatRewrite)",
-    ];
-    const CURRENCY_MARKERS: [&str; 25] = [
-        "use crate::numbers_table_cell_pop_up_menu_codec as core;",
-        "pub use core::NATIVE_CURRENCY_FORMAT_TYPE;",
-        "pub const MAX_CURRENCY_DECIMAL_PLACES: u32 = core::MAX_NUMBER_DECIMAL_PLACES;",
-        "pub struct CurrencyFormatSnapshot<'source>(",
-        "pub struct CurrencyFormatWrite<'source>(core::CurrencyFormatWrite<'source>);",
-        "pub const fn from_snapshot(snapshot: CurrencyFormatSnapshot<'source>)",
-        "pub struct PreparedCurrencyFormatRewrite<'source>(",
-        "pub struct PreparedCurrencyFormatWrite<'source>(",
-        "pub fn decode_currency_format(",
-        "pub fn decode_currency_format_with_report(",
-        "pub fn prepare_currency_format_rewrite<'source>(",
-        "pub fn rewrite_currency_format(",
-        "pub fn prepare_currency_format_write<'source>(",
-        "pub use prepare_currency_format_write as prepare_currency_format_append;",
-        "pub fn canonical_currency_format(",
-        "pub use rewrite_currency_format as rewrite_table_cell_currency_format;",
-        "core::decode_currency_format(source, options)",
-        "core::decode_currency_format_with_report(source, options)",
-        "core::prepare_currency_format_rewrite(source, write.0, options)",
-        "core::rewrite_currency_format(source, write.0, options)",
-        "core::prepare_currency_format_write(write.0, options)",
-        "core::canonical_currency_format(write.0, options)",
-        ".map(CurrencyFormatSnapshot)",
-        ".map(PreparedCurrencyFormatRewrite)",
-        ".map(PreparedCurrencyFormatWrite)",
-    ];
-    const SCIENTIFIC_MARKERS: [&str; 27] = [
-        "use crate::numbers_table_cell_pop_up_menu_codec as core;",
-        "pub use core::NATIVE_SCIENTIFIC_FORMAT_TYPE;",
-        "pub use core::NATIVE_AUTOMATIC_DECIMAL_PLACES;",
-        "pub const MAX_SCIENTIFIC_DECIMAL_PLACES: u32 = core::MAX_NUMBER_DECIMAL_PLACES;",
-        "pub use core::NATIVE_SCIENTIFIC_NEGATIVE_STYLE;",
-        "pub use core::NATIVE_SCIENTIFIC_SHOW_THOUSANDS_SEPARATOR;",
-        "pub struct ScientificFormatSnapshot<'source>(",
-        "pub struct ScientificFormatWrite(core::NumberFormatWrite);",
-        "pub const fn from_snapshot(snapshot: ScientificFormatSnapshot<'_>)",
-        "pub struct PreparedScientificFormatRewrite<'source>(",
-        "pub struct PreparedScientificFormatWrite(core::PreparedNumberFormatWrite);",
-        "pub fn decode_scientific_format(",
-        "pub fn decode_scientific_format_with_report(",
-        "pub fn prepare_scientific_format_rewrite<'source>(",
-        "pub fn rewrite_scientific_format(",
-        "pub fn prepare_scientific_format_write(",
-        "pub use prepare_scientific_format_write as prepare_scientific_format_append;",
-        "pub fn canonical_scientific_format(",
-        "pub use rewrite_scientific_format as rewrite_table_cell_scientific_format;",
-        "core::decode_decimal_format(source, NATIVE_SCIENTIFIC_FORMAT_TYPE,",
-        "core::decode_decimal_format_with_report(source, NATIVE_SCIENTIFIC_FORMAT_TYPE,",
-        "core::prepare_decimal_format_rewrite(source, write.0, NATIVE_SCIENTIFIC_FORMAT_TYPE",
-        "core::rewrite_decimal_format(source, write.0, NATIVE_SCIENTIFIC_FORMAT_TYPE",
-        "core::prepare_decimal_format_write(write.0, NATIVE_SCIENTIFIC_FORMAT_TYPE",
-        "core::canonical_decimal_format(write.0, NATIVE_SCIENTIFIC_FORMAT_TYPE",
-        ".map(PreparedScientificFormatRewrite)",
-        ".map(PreparedScientificFormatWrite)",
-    ];
-    const FRACTION_MARKERS: [&str; 30] = [
-        "use crate::numbers_table_cell_pop_up_menu_codec as core;",
-        "pub use core::NATIVE_FRACTION_FORMAT_TYPE;",
-        "pub use core::NATIVE_FRACTION_UP_TO_ONE_DIGIT;",
-        "pub use core::NATIVE_FRACTION_UP_TO_TWO_DIGITS;",
-        "pub use core::NATIVE_FRACTION_UP_TO_THREE_DIGITS;",
-        "pub use core::NATIVE_FRACTION_HALVES;",
-        "pub use core::NATIVE_FRACTION_QUARTERS;",
-        "pub use core::NATIVE_FRACTION_EIGHTHS;",
-        "pub use core::NATIVE_FRACTION_SIXTEENTHS;",
-        "pub use core::NATIVE_FRACTION_TENTHS;",
-        "pub use core::NATIVE_FRACTION_HUNDREDTHS;",
-        "pub struct FractionFormatSnapshot<'source>(",
-        "pub struct FractionFormatWrite(core::FractionFormatWrite);",
-        "pub const fn from_snapshot(snapshot: FractionFormatSnapshot<'_>)",
-        "pub struct PreparedFractionFormatRewrite<'source>(",
-        "pub struct PreparedFractionFormatWrite(core::PreparedFractionFormatWrite);",
-        "pub fn decode_fraction_format(",
-        "pub fn decode_fraction_format_with_report(",
-        "pub fn prepare_fraction_format_rewrite<'source>(",
-        "pub fn rewrite_fraction_format(",
-        "pub fn prepare_fraction_format_write(",
-        "pub use prepare_fraction_format_write as prepare_fraction_format_append;",
-        "pub fn canonical_fraction_format(",
-        "pub use rewrite_fraction_format as rewrite_table_cell_fraction_format;",
-        "core::decode_fraction_format(source, options)",
-        "core::decode_fraction_format_with_report(source, options)",
-        "core::prepare_fraction_format_rewrite(source, write.0, options)",
-        "core::rewrite_fraction_format(source, write.0, options)",
-        ".map(PreparedFractionFormatRewrite)",
-        ".map(PreparedFractionFormatWrite)",
-    ];
     let tst = fs::read_to_string(proto_directory.join("TSTArchives.proto"))?;
     let tsk = fs::read_to_string(proto_directory.join("TSKArchives.proto"))?;
-    let codec = fs::read_to_string("src/numbers_table_cell_pop_up_menu_codec.rs")?;
-    let neutral = fs::read_to_string("src/numbers_table_cell_control_codec.rs")?;
-    let percentage = fs::read_to_string("src/numbers_table_cell_percentage_format_codec.rs")?;
-    let currency = fs::read_to_string("src/numbers_table_cell_currency_format_codec.rs")?;
-    let scientific = fs::read_to_string("src/numbers_table_cell_scientific_format_codec.rs")?;
-    let fraction = fs::read_to_string("src/numbers_table_cell_fraction_format_codec.rs")?;
-    let lib = fs::read_to_string("src/lib.rs")?;
-    let production_codec = production_codec_source(&codec);
-    let production_percentage = production_codec_source(&percentage);
-    let production_currency = production_codec_source(&currency);
-    let production_scientific = production_codec_source(&scientific);
-    let production_fraction = production_codec_source(&fraction);
     const CELL_SPEC_FIELDS: [&str; 3] = [
         "optional double range_control_min = 3;",
         "optional double range_control_max = 4;",
@@ -5490,84 +4939,12 @@ fn enforce_numbers_table_cell_control_codec_provenance(
         "optional uint32 slider_orientation = 25;",
         "optional uint32 slider_position = 26;",
     ];
-    if !CODEC_MARKERS
+    if !CELL_SPEC_FIELDS
         .iter()
-        .all(|marker| codec.matches(marker).count() == 1)
-        || !NEUTRAL_MARKERS
-            .iter()
-            .all(|marker| neutral.matches(marker).count() == 1)
-        || !PERCENTAGE_MARKERS
-            .iter()
-            .all(|marker| production_percentage.matches(marker).count() == 1)
-        || !CURRENCY_MARKERS
-            .iter()
-            .all(|marker| production_currency.matches(marker).count() == 1)
-        || !SCIENTIFIC_MARKERS
-            .iter()
-            .all(|marker| production_scientific.matches(marker).count() == 1)
-        || !FRACTION_MARKERS
-            .iter()
-            .all(|marker| production_fraction.matches(marker).count() == 1)
-        || !CELL_SPEC_FIELDS
-            .iter()
-            .all(|field| tst.matches(field).count() == 1)
+        .all(|field| tst.matches(field).count() == 1)
         || !FORMAT_FIELDS
             .iter()
             .all(|field| tsk.matches(field).count() == 1)
-        || lib
-            .matches("pub mod numbers_table_cell_control_codec;")
-            .count()
-            != 1
-        || lib.matches("pub mod table_cell_control_codec {").count() != 1
-        || lib
-            .matches("pub mod numbers_table_cell_percentage_format_codec;")
-            .count()
-            != 1
-        || lib
-            .matches("pub mod numbers_table_cell_currency_format_codec;")
-            .count()
-            != 1
-        || lib
-            .matches("pub mod numbers_table_cell_scientific_format_codec;")
-            .count()
-            != 1
-        || lib
-            .matches("pub mod numbers_table_cell_fraction_format_codec;")
-            .count()
-            != 1
-        || production_codec.contains("prost::")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
-        || production_percentage.contains("prost::")
-        || production_percentage.contains("to_owned_message")
-        || production_percentage.contains("encode_to_vec")
-        || production_percentage.contains("try_encode")
-        || production_percentage.contains(".encode(")
-        || production_percentage.contains("pub type PercentageFormat")
-        || production_percentage.contains("pub type PreparedPercentageFormat")
-        || production_currency.contains("prost::")
-        || production_currency.contains("to_owned_message")
-        || production_currency.contains("encode_to_vec")
-        || production_currency.contains("try_encode")
-        || production_currency.contains(".encode(")
-        || production_currency.contains("pub type CurrencyFormat")
-        || production_currency.contains("pub type PreparedCurrencyFormat")
-        || production_scientific.contains("prost::")
-        || production_scientific.contains("to_owned_message")
-        || production_scientific.contains("encode_to_vec")
-        || production_scientific.contains("try_encode")
-        || production_scientific.contains(".encode(")
-        || production_scientific.contains("pub type ScientificFormat")
-        || production_scientific.contains("pub type PreparedScientificFormat")
-        || production_fraction.contains("prost::")
-        || production_fraction.contains("to_owned_message")
-        || production_fraction.contains("encode_to_vec")
-        || production_fraction.contains("try_encode")
-        || production_fraction.contains(".encode(")
-        || production_fraction.contains("pub type FractionFormat")
-        || production_fraction.contains("pub type PreparedFractionFormat")
     {
         return Err(
             "Numbers control-cell codec drifted from the strict CellSpec/FormatStruct route or introduced generated/encoding ownership".into(),
@@ -5652,29 +5029,11 @@ fn enforce_numbers_table_data_list_provenance(
         "required int32 list_type = 1;",
         "required bytes key_range = 2;",
     ];
-    const SEGMENT_CODEC_FIELDS: [&str; 13] = [
-        "pub struct TableDataListSegmentSnapshot<'source> {",
-        "key_range_location: u32,",
-        "key_range_length: u32,",
-        "pub fn decode_table_data_list_segment_with_visitor<'source>(",
-        "fn decode_table_data_list_segment_in<'source>(",
-        "let mut key_range = None;",
-        "let mut key_range_location = None;",
-        "let mut key_range_length = None;",
-        "let (location, length) = decode_range(raw, budget, child_depth)?;",
-        "key_range = Some(raw);",
-        "3 => visitor.visit_list_entry(decode_table_data_list_entry_in(",
-        "key_range_location: key_range_location.ok_or_else(DecodeError::invalid)?,",
-        "key_range_length: key_range_length.ok_or_else(DecodeError::invalid)?,",
-    ];
-    const SEGMENT_CODEC_PARITY: &str =
-        "if view.list_type != snapshot.list_type || view.key_range != snapshot.key_range {";
 
     let tst = fs::read_to_string(proto_directory.join("TSTArchives.proto"))?;
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
     let projection =
         fs::read_to_string(projection_directory.join("TSTTableCellStorageArchive.proto"))?;
-    let codec = fs::read_to_string("src/numbers_table_cell_storage_codec.rs")?;
     let Some(table_data_list) = proto_message_block(&tst, "TableDataList") else {
         return Err("Numbers TableDataList provenance lost its canonical message block".into());
     };
@@ -5734,10 +5093,6 @@ fn enforce_numbers_table_data_list_provenance(
         && sha256_hex(projection_table_data_list_entry) == PROJECTION_TABLE_DATA_LIST_ENTRY_DIGEST
         && sha256_hex(projection_table_data_list_segment)
             == PROJECTION_TABLE_DATA_LIST_SEGMENT_DIGEST;
-    let codec_scope_ok = SEGMENT_CODEC_FIELDS
-        .iter()
-        .all(|field| codec.contains(field))
-        && codec.contains(SEGMENT_CODEC_PARITY);
 
     let wire_owner_path = Path::new("../litchi-numbers-wire/src/table_data_list.rs");
     let adapter_paths = [Path::new("../litchi-numbers/src/package/extractor.rs")];
@@ -5804,7 +5159,7 @@ fn enforce_numbers_table_data_list_provenance(
     });
     let route_scope_ok = wire_scope_ok && adapters_scope_ok;
 
-    if !canonical_scope_ok || !projection_scope_ok || !codec_scope_ok || !route_scope_ok {
+    if !canonical_scope_ok || !projection_scope_ok || !route_scope_ok {
         return Err(
             "Numbers TableDataList/TableDataListSegment provenance drifted: native 6005/6201/6011 routes, message-scoped fields/digests, entries=3, key_range, or parsed segment fields no longer match"
                 .into(),
@@ -6007,28 +5362,6 @@ fn enforce_formula_projection_provenance(
         "message ASTRowCoordinateArchive {",
         "required sint32 row = 1;",
     ];
-    const SYMBOLS: &[&str] = &[
-        "pub struct DecodeOptions",
-        "pub struct FormulaContext",
-        "pub enum FormulaNode",
-        "pub struct LocalPrecedent",
-        "pub struct UnsupportedLocal",
-        "pub trait FormulaVisitor",
-        "pub trait FormulaDependencyVisitor",
-        "pub struct DecodeReport",
-        "pub fn inspect_formula_archive",
-        "pub fn inspect_formula_dependencies_with_visitor",
-        "pub fn decode_formula_archive_with_visitor",
-        "pub enum FormulaRenderEvent",
-        "pub trait FormulaRenderVisitor",
-        "pub fn decode_formula_archive_for_render",
-        "pub enum FormulaWriteNode",
-        "pub struct FormulaWritePlan",
-        "pub struct FormulaWriteRequirements",
-        "pub fn plan_formula_archive",
-        "pub fn execute_formula_archive_plan",
-        "preflight_callback_pass",
-    ];
     let canonical = fs::read_to_string(proto_directory.join("TSCEArchives.proto"))?;
     let projection = fs::read_to_string(projection_directory.join("TSCEFormulaArchive.proto"))?;
     let projection_schema = projection
@@ -6117,23 +5450,13 @@ message AbsoluteRangeArchive {
 required uint32 begin = 1;
 optional uint32 end = 2;
 }"#;
-    let codec = fs::read_to_string("src/numbers_formula_codec.rs")?;
-    let production = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if !CANONICAL.iter().all(|item| canonical.contains(item))
         || projection_schema != EXPECTED_SCHEMA
         || projection.contains("repeated ")
         || projection.len() > 4 * 1024
         || lib.matches("pub mod buffa_formula_generated {").count() != 1
-        || lib.matches("pub mod numbers_formula_codec;").count() != 1
         || !lib.contains("#[doc(hidden)]\npub mod buffa_formula_generated {")
-        || !SYMBOLS.iter().all(|symbol| codec.contains(symbol))
-        || production.contains("prost::")
-        || production.contains("to_owned_message")
-        || production.contains("encode_to_vec")
-        || production.contains("try_encode")
-        || production.contains("RepeatedView")
-        || production.contains("LazyRepeatedView")
     {
         return Err("FormulaArchive projection/codec drifted from canonical TSCE fields, exposed generated repeated storage, or introduced owned/generated decoding".into());
     }

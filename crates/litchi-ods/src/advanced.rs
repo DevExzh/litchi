@@ -3039,10 +3039,9 @@ fn add_fragment_prefix(prefixes: &mut Vec<String>, qname: &[u8]) -> Result<()> {
 }
 
 fn escape_sheet_name_attribute(value: &str) -> String {
-    escape_xml(value)
-        .replace('\t', "&#x9;")
-        .replace('\n', "&#xA;")
-        .replace('\r', "&#xD;")
+    let mut output = String::with_capacity(value.len());
+    litchi_core::xml::AttributeEscapes::ALL.write_string(&mut output, value);
+    output
 }
 
 fn escape_sheet_name_attribute_bounded(value: &str) -> Result<String> {
@@ -3054,19 +3053,7 @@ fn escape_sheet_name_attribute_bounded(value: &str) -> Result<String> {
     output
         .try_reserve_exact(capacity)
         .map_err(|_error| invalid_error("ODS sheet name escape allocation failed"))?;
-    for character in value.chars() {
-        match character {
-            '&' => output.push_str("&amp;"),
-            '<' => output.push_str("&lt;"),
-            '>' => output.push_str("&gt;"),
-            '"' => output.push_str("&quot;"),
-            '\'' => output.push_str("&apos;"),
-            '\t' => output.push_str("&#x9;"),
-            '\n' => output.push_str("&#xA;"),
-            '\r' => output.push_str("&#xD;"),
-            character => output.push(character),
-        }
-    }
+    litchi_core::xml::AttributeEscapes::ALL.write_string(&mut output, value);
     Ok(output)
 }
 

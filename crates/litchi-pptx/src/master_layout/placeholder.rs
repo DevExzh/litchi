@@ -901,22 +901,7 @@ fn escape_xml_bounded(value: &str, limits: Limits) -> Result<Vec<u8>> {
             resource: "p232 placeholder escaped XML bytes",
             source,
         })?;
-    for character in value.chars() {
-        match character {
-            '&' => escaped.extend_from_slice(b"&amp;"),
-            '<' => escaped.extend_from_slice(b"&lt;"),
-            '>' => escaped.extend_from_slice(b"&gt;"),
-            '"' => escaped.extend_from_slice(b"&quot;"),
-            '\'' => escaped.extend_from_slice(b"&apos;"),
-            '\t' => escaped.extend_from_slice(b"&#x9;"),
-            '\n' => escaped.extend_from_slice(b"&#xA;"),
-            '\r' => escaped.extend_from_slice(b"&#xD;"),
-            _ => {
-                let mut buffer = [0; 4];
-                escaped.extend_from_slice(character.encode_utf8(&mut buffer).as_bytes());
-            },
-        }
-    }
+    litchi_core::xml::AttributeEscapes::ALL.write_bytes(&mut escaped, value);
     Ok(escaped)
 }
 

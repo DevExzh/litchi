@@ -2753,6 +2753,8 @@ const fn view_gap(adapter: Adapter, mode: Mode) -> Option<&'static GapSpec> {
         #[cfg(feature = "doc")]
         Adapter::Doc => shared_view_gap(mode),
         #[cfg(feature = "docx")]
+        Adapter::Docx if matches!(mode, Mode::Forms) => None,
+        #[cfg(feature = "docx")]
         Adapter::Docx => shared_view_gap(mode),
         #[cfg(feature = "xlsx")]
         Adapter::Xlsx => shared_view_gap(mode),
@@ -3513,8 +3515,10 @@ impl Element {
         let add = add
             || (self.adapter == Adapter::Xlsb
                 && self.retains_source != Some(false)
-                && (matches!(self.data().canonical, "sheet" | "namedrange" | "cell")
-                    || crate::format::xlsb::FEATURE_ELEMENTS.contains(&self.data().canonical))
+                && (matches!(
+                    self.data().canonical,
+                    "sheet" | "namedrange" | "cell" | "table"
+                ) || crate::format::xlsb::FEATURE_ELEMENTS.contains(&self.data().canonical))
                 && readable);
         #[cfg(feature = "doc")]
         let add = add

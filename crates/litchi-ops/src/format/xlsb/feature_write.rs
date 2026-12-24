@@ -21,6 +21,7 @@
 
 mod dimensions;
 pub(super) mod sparkline;
+pub(super) mod table;
 
 use super::appearance;
 use std::sync::OnceLock;
@@ -52,15 +53,18 @@ use crate::target::TargetArg;
 use crate::transaction::SemanticLimits;
 use crate::value::{Color, ColorContext, Length, Scalar};
 
+#[cold]
 fn error(code: Code, message: impl Into<String>) -> Error {
     Error::new(code, message.into()).with_format(FileFormat::Xlsb)
 }
 
+#[cold]
 fn invalid(key: &'static str, message: impl Into<String>) -> Error {
     error(Code::InvalidValue, message).with_property_wire(key)
 }
 
 /// A leaf refusal of authored input: an invalid value, not a corrupt file.
+#[cold]
 fn authored(error: xlsb::package::PackageError) -> Error {
     use xlsb::package::PackageError as Leaf;
     match error {
@@ -77,6 +81,7 @@ fn authored(error: xlsb::package::PackageError) -> Error {
     }
 }
 
+#[cold]
 fn authored_axis(error: xlsb::package::PackageError) -> Error {
     match error {
         xlsb::package::PackageError::Drawing(litchi_drawingml::Error::Invalid(message)) => {
@@ -86,6 +91,7 @@ fn authored_axis(error: xlsb::package::PackageError) -> Error {
     }
 }
 
+#[cold]
 fn native(error: xlsb::package::PackageError) -> Error {
     Error::from(error).with_format(FileFormat::Xlsb)
 }
@@ -125,9 +131,19 @@ pub(crate) struct Images {
     /// probe is discarded.  Unsigned feature commits intentionally keep this
     /// absent so publishing a normal no-op does not walk retained payloads.
     native: Option<NativeFeatureProof>,
+    /// What the command had to drop.
+    warning: Option<&'static str>,
 }
 
 impl Images {
+    pub(crate) const fn warning(&self) -> Option<&'static str> {
+        self.warning
+    }
+
+    pub(super) const fn set_warning(&mut self, warning: Option<&'static str>) {
+        self.warning = warning;
+    }
+
     fn image(file: &Xlsb) -> Vec<u8> {
         let mut bytes = Vec::new();
         match file.write_to(&mut bytes) {
@@ -338,12 +354,21 @@ impl Xlsb {
         last: Commit,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
+        self.combine_within(prior, last, limits.max_snapshot_bytes())
+    }
+
+    pub(super) fn combine_within(
+        &self,
+        prior: usize,
+        last: Commit,
+        maximum: usize,
+    ) -> Result<Commit> {
         if prior == 0 {
             return Ok(last);
         }
         let retained = prior.saturating_add(last.snapshot_bytes());
-        if retained > limits.max_snapshot_bytes() {
-            return Err(snapshot_limit(retained, limits.max_snapshot_bytes()));
+        if retained > maximum {
+            return Err(snapshot_limit(retained, maximum));
         }
         let after = last.into_file();
         Ok(Commit::from_feature(
@@ -357,6 +382,7 @@ impl Xlsb {
                 parts: 1,
                 authored_operations: 1,
                 native: None,
+                warning: None,
             },
         ))
     }
@@ -583,48 +609,8 @@ impl Xlsb {
         let Item::Table(table) = node.item() else {
             return Ok(None);
         };
-        let change = crate::format::workbook::table::Change::read(props)?;
-        let mut style = table.part.style_info.clone().unwrap_or_default();
-        let styling = change.name.is_some()
-            || change.rows.is_some()
-            || change.columns.is_some()
-            || change.first.is_some()
-            || change.last.is_some();
-        if let Some(name) = change.name {
-            style.name = name;
-        }
-        if let Some(v) = change.rows {
-            style.show_row_stripes = v;
-        }
-        if let Some(v) = change.columns {
-            style.show_column_stripes = v;
-        }
-        if let Some(v) = change.first {
-            style.show_first_column = v;
-        }
-        if let Some(v) = change.last {
-            style.show_last_column = v;
-        }
-        let base = self.editor_for_write()?;
-        let mut edit = base.edit_worksheet_settings_with_options(feature_edit_options!(
-            settings,
-            limits.max_snapshot_bytes()
-        ))?;
-        if styling {
-            edit.set_table_style(node.sheet_position(), table.index, &style)?;
-        }
-        if change.reference.is_some() || change.header.is_some() || change.total.is_some() {
-            edit.set_table_layout(
-                node.sheet_position(),
-                table.index,
-                change.reference,
-                change.header,
-                change.total,
-            )
-            .map_err(authored)?;
-        }
-        self.publish(edit.commit()?, 1, limits.max_snapshot_bytes())
-            .map(Some)
+        self.write_table(node.sheet_position(), Some(table), props, limits)
+            .map(|(commit, _)| Some(commit))
     }
 
     pub(super) fn set_direction(
@@ -781,6 +767,7 @@ impl Xlsb {
                 parts,
                 authored_operations,
                 native,
+                warning: None,
             },
         ))
     }
@@ -2919,6 +2906,7 @@ fn apply_validation(
     operation: Operation,
 ) -> Result<()> {
     let admitted = admit(&features::VALIDATION_TABLE, operation, props)?;
+    let original_type = validation.validation_type;
     // The type first: a list's formula is quoted by type.
     for (key, name, arg) in &admitted {
         if *key == ValidationKey::Type {
@@ -2954,7 +2942,17 @@ fn apply_validation(
                 formula1_set = true;
                 validation.formula1 = arg
                     .text()
-                    .map(|value| validation_formula(name, &value, list))
+                    .map(|value| {
+                        // A reference list displays without the leading '='.
+                        // Keep its meaning even when the range changes too.
+                        if original_type == validation.validation_type
+                            && validation.formula1.as_ref() == Some(&value)
+                        {
+                            Ok(value)
+                        } else {
+                            validation_formula(name, &value, list)
+                        }
+                    })
                     .transpose()?;
                 validation.formula1_binary = None;
                 validation.list_formula = None;

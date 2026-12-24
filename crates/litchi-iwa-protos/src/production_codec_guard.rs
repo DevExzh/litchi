@@ -10,22 +10,6 @@ mod tests {
     const FOCUSED_CODECS: &[(&str, &str)] = &[
         ("archive", include_str!("archive_codec.rs")),
         (
-            "numbers_table_cell_storage",
-            include_str!("numbers_table_cell_storage_codec.rs"),
-        ),
-        (
-            "numbers_table_cell_dependency",
-            include_str!("numbers_table_cell_dependency_codec.rs"),
-        ),
-        (
-            "numbers_table_cell_dependency_inbound",
-            include_str!("numbers_table_cell_dependency_codec/inbound.rs"),
-        ),
-        (
-            "numbers_table_cell_dependency_removal",
-            include_str!("numbers_table_cell_dependency_codec/removal.rs"),
-        ),
-        (
             "package_metadata",
             include_str!("package_metadata_codec.rs"),
         ),
@@ -33,7 +17,6 @@ mod tests {
             "package_metadata_component_removal",
             include_str!("package_metadata_codec/component_removal.rs"),
         ),
-        ("numbers_formula", include_str!("numbers_formula_codec.rs")),
     ];
 
     #[test]
@@ -453,12 +436,6 @@ mod oracle {
         let build_script = include_str!("../build.rs");
         for (name, _) in FOCUSED_CODECS {
             let source_path = match *name {
-                "numbers_table_cell_dependency_inbound" => {
-                    "numbers_table_cell_dependency_codec/inbound.rs".to_owned()
-                },
-                "numbers_table_cell_dependency_removal" => {
-                    "numbers_table_cell_dependency_codec/removal.rs".to_owned()
-                },
                 "package_metadata_component_removal" => {
                     "package_metadata_codec/component_removal.rs".to_owned()
                 },
@@ -485,9 +462,6 @@ mod oracle {
             "PROJECTION_TABLE_DATA_LIST_SEGMENT_DIGEST",
             "repeated .TST.TableDataList.ListEntry entries = 3;",
             "required .TSP.Range key_range = 2;",
-            "key_range_location: u32,",
-            "key_range_length: u32,",
-            "3 => visitor.visit_list_entry(decode_table_data_list_entry_in(",
             "enforce_table_cell_storage_projection_budget(",
         ] {
             assert!(

@@ -9,7 +9,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
-use litchi_opc::{OpcPackage, PackURI};
+use litchi_opc::{PackURI, Part};
 
 use super::super::transaction::GraphChange;
 use super::super::{Error, Result};
@@ -102,7 +102,7 @@ impl Edit<Package> {
         let mut parts = if relationships.is_empty() {
             Vec::new()
         } else {
-            self.unreachable_parts(&roots, &released, false)?
+            self.unreachable_parts(&roots, &released)?
         };
         // A relationship this edit added and no longer needs goes with the
         // part it added, so nothing it staged survives.
@@ -146,7 +146,7 @@ impl Edit<Package> {
                     Some(part) => change
                         .part_relationships
                         .iter()
-                        .filter(|owned| owned.part == part)
+                        .filter(|owned| owned.part.eq_ignore_ascii_case(part))
                         .map(|owned| &owned.relationship)
                         .collect(),
                 };
@@ -168,7 +168,7 @@ impl Edit<Package> {
             let mut present: Vec<TransferPart> = Vec::new();
             for (change, forward) in inner.staged_graph_changes() {
                 for part in change.parts.iter() {
-                    present.retain(|existing| existing.name != part.name);
+                    present.retain(|existing| !existing.name.eq_ignore_ascii_case(&part.name));
                     if forward {
                         present.push(part.clone());
                     }
@@ -190,38 +190,35 @@ impl Edit<Package> {
     ) -> Result<Vec<TransferPart>> {
         let package = self.package.opc_package();
         let main = package.main_document_part().map_err(crate::Error::from)?;
-        let main_name = main.partname().as_str().to_owned();
-        let base_of = |part: Option<&str>| -> String {
-            let name = part.unwrap_or(&main_name);
-            name[..=name.rfind('/').unwrap_or(0)].to_owned()
-        };
-        let resolve = |part: Option<&str>, target: &str| -> Option<String> {
-            PackURI::from_rel_ref(&base_of(part), target)
-                .ok()
-                .map(|name| name.as_str().to_owned())
+        let main_name = main.partname().as_str();
+        let resolve = |part: Option<&str>, target: &str| {
+            staged_target(part.unwrap_or(main_name), target)
+                .map(|name| name.as_str().to_ascii_lowercase())
         };
         let staged_parts = self.staged_parts()?;
         // Every target something still names: the package's relationships,
         // and the relationships this edit added that stay.
         let mut named: BTreeSet<String> = BTreeSet::new();
+        let dropped = |owner: &str, id: &str| {
+            dropped.iter().any(|(part, removed)| {
+                id == removed && owner.eq_ignore_ascii_case(part.as_deref().unwrap_or(main_name))
+            })
+        };
         for part in package.iter_parts() {
-            let owner_name = part.partname().as_str().to_owned();
             for relationship in part.rels().iter() {
-                let key = (
-                    (owner_name != main_name).then(|| owner_name.clone()),
-                    relationship.r_id().to_owned(),
-                );
-                if relationship.is_external() || dropped.contains(&key) {
+                if relationship.is_external()
+                    || dropped(part.partname().as_str(), relationship.r_id())
+                {
                     continue;
                 }
                 if let Ok(target) = relationship.target_partname() {
-                    named.insert(target.as_str().to_owned());
+                    named.insert(target.as_str().to_ascii_lowercase());
                 }
             }
         }
         for relationship in package.rels().iter() {
             if let Ok(target) = relationship.target_partname() {
-                named.insert(target.as_str().to_owned());
+                named.insert(target.as_str().to_ascii_lowercase());
             }
         }
         let mut owners: Vec<Option<String>> = vec![None];
@@ -244,7 +241,7 @@ impl Edit<Package> {
         for part in &owners {
             for relationship in self.staged_relationships(part.as_deref())? {
                 if relationship.external
-                    || dropped.contains(&(part.clone(), relationship.id.clone()))
+                    || dropped(part.as_deref().unwrap_or(main_name), &relationship.id)
                 {
                     continue;
                 }
@@ -265,7 +262,11 @@ impl Edit<Package> {
         let kept_names = |target: &str, removing: &[String]| {
             staged_parts
                 .iter()
-                .filter(|part| !removing.contains(&part.name))
+                .filter(|part| {
+                    !removing
+                        .iter()
+                        .any(|name| part.name.eq_ignore_ascii_case(name))
+                })
                 .any(|part| targets_of(part).iter().any(|named| named == target))
         };
         // The roots, then every added part only removed parts reach, until
@@ -281,7 +282,9 @@ impl Edit<Package> {
             pending.remove(0);
             if removing.contains(&target)
                 || named.contains(&target)
-                || !staged_parts.iter().any(|part| part.name == target)
+                || !staged_parts
+                    .iter()
+                    .any(|part| part.name.eq_ignore_ascii_case(&target))
             {
                 continue;
             }
@@ -291,20 +294,26 @@ impl Edit<Package> {
                 continue;
             }
             removing.push(target.clone());
-            if let Some(part) = staged_parts.iter().find(|part| part.name == target) {
+            if let Some(part) = staged_parts
+                .iter()
+                .find(|part| part.name.eq_ignore_ascii_case(&target))
+            {
                 pending.extend(targets_of(part));
             }
         }
         let mut removed = Vec::with_capacity(removing.len());
         for name in removing {
-            let Some(part) = staged_parts.iter().find(|part| part.name == name) else {
+            let Some(part) = staged_parts
+                .iter()
+                .find(|part| part.name.eq_ignore_ascii_case(&name))
+            else {
                 continue;
             };
-            let Some(blob) = self.part_payload(&name)? else {
+            let Some(blob) = self.part_payload(&part.name)? else {
                 continue;
             };
             removed.push(TransferPart {
-                name,
+                name: part.name.clone(),
                 content_type: part.content_type.clone(),
                 blob,
                 relationships: Arc::clone(&part.relationships),
@@ -315,8 +324,7 @@ impl Edit<Package> {
 
     /// The parts to remove with `roots` once the main relationships named
     /// by `dropped` are gone: every part a root reaches that nothing else
-    /// still reaches, roots first. With `forced`, the roots themselves are
-    /// always removed.
+    /// still reaches, roots first.
     ///
     /// Reachability is taken after every removal this edit has already
     /// staged: a part an earlier removal of the same edit takes, and a main
@@ -326,19 +334,19 @@ impl Edit<Package> {
         &self,
         roots: &[PackURI],
         dropped: &BTreeSet<String>,
-        forced: bool,
     ) -> Result<Vec<TransferPart>> {
-        self.unreachable_parts_without(roots, dropped, &BTreeSet::new(), forced)
+        self.unreachable_parts_without(roots, dropped, &BTreeSet::new(), true)
     }
 
     /// As [`Self::unreachable_parts`], once the relationships `owned` names
-    /// (a part and a relationship identifier of it) are gone too.
+    /// (a part and a relationship identifier of it) are gone too. A caller
+    /// supplying a complete list of candidates can omit their descendants.
     pub(super) fn unreachable_parts_without(
         &self,
         roots: &[PackURI],
         dropped: &BTreeSet<String>,
         owned: &BTreeSet<(String, String)>,
-        forced: bool,
+        include_descendants: bool,
     ) -> Result<Vec<TransferPart>> {
         let package = self.package.opc_package();
         let main_name = package
@@ -347,18 +355,17 @@ impl Edit<Package> {
             .partname()
             .clone();
         let staged = self.staged_names()?;
+        let gone = |name: &PackURI| {
+            !staged.removed.is_empty()
+                && staged.removed.contains(&name.as_str().to_ascii_lowercase())
+        };
         let mut dropped = dropped.clone();
         dropped.extend(staged.dropped_relationships.iter().cloned());
-        let mut owned = owned.clone();
+        let mut owned = owned
+            .iter()
+            .map(|(name, id)| (name.to_ascii_lowercase(), id.clone()))
+            .collect::<BTreeSet<_>>();
         owned.extend(staged.dropped_part_relationships.iter().cloned());
-        let forced_roots: HashSet<&str> = if forced {
-            roots.iter().map(PackURI::as_str).collect()
-        } else {
-            HashSet::new()
-        };
-        let gone = |name: &PackURI| {
-            forced_roots.contains(name.as_str()) || staged.removed.contains(name.as_str())
-        };
         let internal_targets = |relationships: &litchi_opc::Relationships,
                                 skip_dropped: bool,
                                 part: Option<&PackURI>| {
@@ -368,7 +375,11 @@ impl Edit<Package> {
                 .filter(|relationship| !(skip_dropped && dropped.contains(relationship.r_id())))
                 .filter(|relationship| {
                     part.is_none_or(|part| {
-                        !owned.contains(&(part.as_str().to_owned(), relationship.r_id().to_owned()))
+                        owned.is_empty()
+                            || !owned.contains(&(
+                                part.as_str().to_ascii_lowercase(),
+                                relationship.r_id().to_owned(),
+                            ))
                     })
                 })
                 .filter_map(|relationship| relationship.target_partname().ok())
@@ -376,61 +387,67 @@ impl Edit<Package> {
         };
         // One pass: everything still reachable from the package root, or
         // named by a staged addition or replacement.
-        let mut reachable: HashSet<PackURI> = HashSet::new();
+        // Resolve aliases to the stored name before recording membership.
+        // The same spelling must be used to remove the ZIP member and undo it.
+        let mut reachable = HashSet::new();
         let mut pending = internal_targets(package.rels(), false, None);
-        for name in &staged.kept {
-            if let Ok(name) = PackURI::new(name.clone()) {
-                pending.push(name);
-            }
-        }
+        pending.extend(
+            staged
+                .kept
+                .into_iter()
+                .filter_map(|name| PackURI::new(name).ok()),
+        );
         while let Some(name) = pending.pop() {
-            if gone(&name) || !reachable.insert(name.clone()) {
+            let Some(part) = package.part_metadata(&name) else {
+                continue;
+            };
+            let stored = part.partname();
+            if gone(stored) || !reachable.insert(stored) {
                 continue;
             }
-            if let Ok(part) = package.get_part(&name) {
-                pending.extend(internal_targets(
-                    part.rels(),
-                    name == main_name,
-                    Some(&name),
-                ));
-            }
+            pending.extend(internal_targets(
+                part.rels(),
+                stored == &main_name,
+                Some(stored),
+            ));
         }
         // Everything a root reaches that is not reachable otherwise.
-        let mut removed: HashSet<PackURI> = HashSet::new();
+        let mut removed = HashSet::new();
         let mut ordered = Vec::new();
         let mut pending: Vec<PackURI> = roots.iter().rev().cloned().collect();
         while let Some(name) = pending.pop() {
-            let take = forced_roots.contains(name.as_str())
-                || (!reachable.contains(&name) && !staged.removed.contains(name.as_str()));
-            if !take || removed.contains(&name) || package.get_part(&name).is_err() {
+            let Some(part) = package.part_metadata(&name) else {
+                continue;
+            };
+            let stored = part.partname();
+            if reachable.contains(stored) || gone(stored) || !removed.insert(stored) {
                 continue;
             }
-            removed.insert(name.clone());
-            ordered.push(name.clone());
-            if let Ok(part) = package.get_part(&name) {
-                let mut targets = internal_targets(part.rels(), false, Some(&name));
+            // Keep an undecodable candidate and its dependencies intact.
+            let Ok(part) = package.get_part(stored) else {
+                continue;
+            };
+            ordered.push(transfer_part(part));
+            if include_descendants {
+                let mut targets = internal_targets(part.rels(), false, Some(stored));
                 targets.sort_by(|left, right| right.as_str().cmp(left.as_str()));
                 pending.extend(targets);
             }
         }
-        ordered
-            .iter()
-            .map(|name| transfer_part(package, name))
-            .collect()
+        Ok(ordered)
     }
 
     /// What this edit's staged graph changes do: the parts and main
     /// relationships they remove, and the parts and relationship targets
     /// they add or replace.
     fn staged_names(&self) -> Result<Staged> {
-        let base = self
+        let main = self
             .package
             .opc_package()
             .main_document_part()
             .map_err(crate::Error::from)?
             .partname()
-            .base_uri()
-            .to_owned();
+            .as_str();
         self.inner_ref(|inner| {
             let mut staged = Staged::default();
             for (change, forward) in inner.staged_graph_changes() {
@@ -438,7 +455,7 @@ impl Edit<Package> {
                     if forward {
                         staged.kept.insert(part.name.clone());
                     } else {
-                        staged.removed.insert(part.name.clone());
+                        staged.removed.insert(part.name.to_ascii_lowercase());
                     }
                 }
                 for part in change.replaced.iter() {
@@ -449,11 +466,9 @@ impl Edit<Package> {
                     if !forward {
                         staged
                             .dropped_part_relationships
-                            .insert((owned.part.clone(), relationship.id.clone()));
+                            .insert((owned.part.to_ascii_lowercase(), relationship.id.clone()));
                     } else if !relationship.external
-                        && let Ok(owner) = PackURI::new(owned.part.clone())
-                        && let Ok(target) =
-                            PackURI::from_rel_ref(owner.base_uri(), &relationship.target)
+                        && let Some(target) = staged_target(&owned.part, &relationship.target)
                     {
                         staged.kept.insert(target.as_str().to_owned());
                     }
@@ -463,7 +478,7 @@ impl Edit<Package> {
                     if !forward {
                         staged.dropped_relationships.insert(relationship.id.clone());
                     } else if !relationship.external
-                        && let Ok(target) = PackURI::from_rel_ref(&base, &relationship.target)
+                        && let Some(target) = staged_target(main, &relationship.target)
                     {
                         staged.kept.insert(target.as_str().to_owned());
                     }
@@ -472,6 +487,17 @@ impl Edit<Package> {
             staged
         })
     }
+}
+
+// Staged relationships have no OPC owner object yet. Resolve their path
+// like Relationship::target_partname, including fragment-only self links.
+fn staged_target(owner: &str, target: &str) -> Option<PackURI> {
+    let path = target.split(['?', '#']).next()?;
+    if path.is_empty() {
+        return PackURI::new(owner).ok();
+    }
+    let base = &owner[..=owner.rfind('/')?];
+    PackURI::from_rel_ref(base, path).ok()
 }
 
 #[derive(Default)]
@@ -490,11 +516,10 @@ struct Staged {
     dropped_part_relationships: BTreeSet<(String, String)>,
 }
 
-/// The exact content of the part `name`, as a removal records it.
-fn transfer_part(package: &OpcPackage, name: &PackURI) -> Result<TransferPart> {
-    let part = package.get_part(name).map_err(crate::Error::from)?;
-    Ok(TransferPart {
-        name: name.as_str().to_owned(),
+/// The exact content and stored name of a part as a removal records it.
+fn transfer_part(part: &dyn Part) -> TransferPart {
+    TransferPart {
+        name: part.partname().as_str().to_owned(),
         content_type: part.content_type().to_owned(),
         blob: part.blob_arc(),
         relationships: part
@@ -507,5 +532,5 @@ fn transfer_part(package: &OpcPackage, name: &PackURI) -> Result<TransferPart> {
                 external: relationship.is_external(),
             })
             .collect(),
-    })
+    }
 }

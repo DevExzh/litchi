@@ -1278,7 +1278,9 @@ fn capabilities_match_live_paths_queries_and_views() {
                     "/body/tbl[1]/tr[2]/tc[1]/tbl",
                 );
             // Story paragraphs live in the parts fixture.
-            let owner = if path.starts_with("/header") || path.starts_with("/footnote") {
+            let owner = if path.starts_with("/body/textbox") {
+                file_for("textbox")
+            } else if path.starts_with("/header") || path.starts_with("/footnote") {
                 file_for("header")
             } else {
                 file_for(element.name())
@@ -1317,7 +1319,10 @@ fn capabilities_match_live_paths_queries_and_views() {
     }
 }
 
+mod foreign_values;
+mod native_paths;
 mod settings;
+mod story_positions;
 
 #[path = "breadth_tests.rs"]
 mod breadth;

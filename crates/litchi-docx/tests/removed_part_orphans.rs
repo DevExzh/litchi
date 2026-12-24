@@ -194,3 +194,158 @@ fn one_edit_removing_every_user_of_a_shared_image_removes_it() {
     let restored = changed.apply(&patch.inverse()).unwrap().into_package();
     assert_eq!(restored.to_bytes().unwrap(), base.to_bytes().unwrap());
 }
+
+#[test]
+fn a_header_keeps_the_picture_it_names_with_different_case() {
+    let header = format!(
+        r#"<w:hdr {NAMESPACES}><w:p>{}</w:p></w:hdr>"#,
+        picture(2, r#"r:embed="rId1">"#)
+    );
+    let base = package(
+        &[picture(1, r#"r:embed="rId1">"#)],
+        r#"<w:headerReference w:type="default" r:id="rIdH"/>"#,
+        &[
+            ("rId1", IMAGE, "media/image1.png"),
+            ("rIdH", HEADER, "header1.xml"),
+        ],
+        &[
+            ("/word/media/image1.png", "image/png", png(1), &[]),
+            (
+                "/word/header1.xml",
+                ct::WML_HEADER,
+                header.as_bytes().to_vec(),
+                &[("rId1", IMAGE, "media/IMAGE1.PNG")],
+            ),
+        ],
+    );
+    let mut edit = base.edit().unwrap();
+    edit.remove_picture_at(&paragraph(0), Position::new(0))
+        .unwrap();
+    let (changed, patch) = edit.commit().unwrap().into_parts();
+    let reopened = Package::from_bytes(&changed.to_bytes().unwrap()).unwrap();
+    let part = reopened
+        .opc_package()
+        .get_part(&pack("/word/header1.xml"))
+        .unwrap();
+    assert_eq!(part.blob(), header.as_bytes());
+    let image = part.rels().get("rId1").unwrap().target_partname().unwrap();
+    assert_eq!(
+        reopened.opc_package().get_part(&image).unwrap().blob(),
+        png(1)
+    );
+    assert_eq!(
+        changed
+            .apply(&patch.inverse())
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap(),
+        base.to_bytes().unwrap()
+    );
+    // When the last reference goes, remove the stored spelling only once.
+    let mut edit = base.edit().unwrap();
+    edit.remove_picture_at(&paragraph(0), Position::new(0))
+        .unwrap();
+    edit.remove_header_footer("/word/header1.xml").unwrap();
+    assert_eq!(
+        part_names(&edit.commit().unwrap().into_package()),
+        ["/word/document.xml"]
+    );
+}
+
+#[test]
+fn detaching_a_header_keeps_the_story_and_image_reached_from_the_package() {
+    let base = package(
+        &[],
+        r#"<w:headerReference w:type="default" r:id="rIdH"/>"#,
+        &[("rIdH", HEADER, "header1.xml")],
+        &[
+            (
+                "/word/header1.xml",
+                ct::WML_HEADER,
+                format!(r#"<w:hdr {NAMESPACES}><w:p/></w:hdr>"#).into_bytes(),
+                &[("rId1", IMAGE, "media/a.png")],
+            ),
+            ("/word/media/a.png", "image/png", png(2), &[]),
+        ],
+    );
+    let mut raw = base.opc_package().clone();
+    raw.relate_to("WORD/header1.xml", "urn:keep");
+    let base = Package::from_opc_package(raw).unwrap();
+    let mut edit = base.edit().unwrap();
+    edit.remove_header_footer("/word/header1.xml").unwrap();
+    assert!(edit.header_footer_entries().unwrap().is_empty());
+    let (changed, patch) = edit.commit().unwrap().into_parts();
+    assert_eq!(part_names(&changed), part_names(&base));
+    assert!(changed.header_footer_entries().unwrap().is_empty());
+    assert_eq!(
+        changed
+            .apply(&patch.inverse())
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap(),
+        base.to_bytes().unwrap()
+    );
+}
+
+fn shared_target_survives(
+    path: &str,
+    name: &str,
+    remove: impl FnOnce(&mut litchi_docx::document::Edit),
+) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data")
+        .join(path);
+    let mut opc = OpcPackage::open(path, Default::default()).unwrap();
+    let name = pack(name);
+    opc.relate_to(&name.as_str().to_ascii_uppercase(), "urn:keep");
+    let original = opc.get_part(&name).unwrap().blob().to_vec();
+    let base = Package::from_bytes(&PackageWriter::to_bytes(&opc).unwrap()).unwrap();
+    let mut edit = base.edit().unwrap();
+    remove(&mut edit);
+    let (changed, patch) = edit.commit().unwrap().into_parts();
+    let reopened = Package::from_bytes(&changed.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        reopened.opc_package().get_part(&name).unwrap().blob(),
+        original
+    );
+    assert_eq!(
+        reopened.opc_package().inbound(&name).try_count().unwrap(),
+        1
+    );
+    assert_eq!(
+        changed
+            .apply(&patch.inverse())
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap(),
+        base.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn a_package_alias_keeps_a_removed_chart() {
+    shared_target_survives(
+        "libreoffice-core/oox/qa/unit/data/chart-data-label-char-color.docx",
+        "/word/charts/chart1.xml",
+        |edit| {
+            edit.remove_chart_at(&paragraph(0), Position::new(0))
+                .unwrap();
+        },
+    );
+}
+
+#[cfg(feature = "equation")]
+#[test]
+fn a_package_alias_keeps_a_removed_equation_object() {
+    shared_target_survives(
+        "libreoffice-core/sw/qa/core/data/ooxml/pass/fdo78906.docx",
+        "/word/embeddings/oleObject1.bin",
+        |edit| {
+            edit.remove_equation_object_at(None, &paragraph(0), Position::new(0))
+                .unwrap();
+        },
+    );
+}

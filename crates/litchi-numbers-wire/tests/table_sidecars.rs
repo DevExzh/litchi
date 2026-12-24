@@ -6,13 +6,13 @@
 //! selected fallible copies.  This keeps the tests independent of generated
 //! package models and makes missing, empty, and malformed sidecars explicit.
 
+use litchi_iwa_codecs::table::cells::storage;
+use litchi_iwa_codecs::table::formula as numbers_formula_codec;
 use litchi_iwa_codecs::text::comment_storage::{
     self as comment_storage_codec, DecodeLimit as CommentDecodeLimit,
 };
 use litchi_iwa_common::formula::render::FormulaRenderBudget;
 use litchi_iwa_common::table::cell::value::Value;
-use litchi_iwa_protos::numbers_formula_codec;
-use litchi_iwa_protos::numbers_table_cell_storage_codec as storage;
 use litchi_numbers_wire::cell_value::{CellValueSource, ValueSource};
 use litchi_numbers_wire::formula_envelope::{
     AttemptedFormulaEnvelopeCost, FormulaEnvelopeLimits, FormulaEnvelopeReport,

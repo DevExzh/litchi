@@ -111,7 +111,7 @@ impl Snapshot {
                 .get_part_mut(&workbook_uri)?
                 .rels_mut()
                 .remove(&relationship_id);
-            if !part_is_referenced(package, &part_uri) {
+            if !package.inbound(&part_uri).any() {
                 package.remove_part(&part_uri);
             }
         }
@@ -269,20 +269,4 @@ impl SourceRelationship {
             mode: relationship.target_mode(),
         }
     }
-}
-
-fn part_is_referenced(package: &OpcPackage, target: &PackURI) -> bool {
-    package.iter_parts().any(|part| {
-        part.rels().iter().any(|relationship| {
-            !relationship.is_external()
-                && relationship
-                    .target_partname()
-                    .is_ok_and(|part_name| part_name == *target)
-        })
-    }) || package.rels().iter().any(|relationship| {
-        !relationship.is_external()
-            && relationship
-                .target_partname()
-                .is_ok_and(|part_name| part_name == *target)
-    })
 }

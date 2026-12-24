@@ -6,6 +6,7 @@
 use super::model::{Client, Info, Namespace, Part};
 use crate::{Error, Result};
 use litchi_core::xml::ReaderOrigin;
+use litchi_core::xml::is_alphanumeric_name;
 use litchi_ooxml_common::mce::{Capabilities, Limits as MceLimits, process_markup_compatibility};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::{BlobPart, OpcPackage, PackURI, SourceLimits};
@@ -849,7 +850,7 @@ fn validate_model(value: &Info, limits: Limits) -> Result<()> {
     }
     let mut prefixes = HashSet::new();
     for declaration in &value.namespace_declarations {
-        if (!declaration.prefix.is_empty() && !ncname(&declaration.prefix))
+        if (!declaration.prefix.is_empty() && !is_alphanumeric_name(&declaration.prefix))
             || matches!(declaration.prefix.as_str(), "xml" | "xmlns")
             || declaration.uri.is_empty()
             || !prefixes.insert(declaration.prefix.as_str())
@@ -955,7 +956,7 @@ fn validate_date_time(value: &str, limits: Limits) -> Result<()> {
 }
 
 fn validate_relationship_id(value: &str) -> Result<()> {
-    if ncname(value) {
+    if is_alphanumeric_name(value) {
         Ok(())
     } else {
         Err(invalid(
@@ -1034,16 +1035,6 @@ fn other_namespace(namespace: &ResolveResult<'_>) -> bool {
     matches!(namespace, ResolveResult::Bound(value) if value.as_ref() != P)
 }
 
-fn ncname(value: &str) -> bool {
-    let mut characters = value.chars();
-    characters
-        .next()
-        .is_some_and(|character| character == '_' || character.is_alphabetic())
-        && characters.all(|character| {
-            character == '_' || character == '-' || character == '.' || character.is_alphanumeric()
-        })
-}
-
 fn bounded(value: &str, limits: Limits) -> Result<()> {
     if value.len() > limits.max_string_bytes() {
         Err(limit(
@@ -1065,20 +1056,7 @@ fn write_u32_attr(output: &mut Vec<u8>, name: &str, value: u32) {
 }
 
 fn escape(output: &mut Vec<u8>, value: &str) {
-    for character in value.chars() {
-        match character {
-            '&' => output.extend_from_slice(b"&amp;"),
-            '<' => output.extend_from_slice(b"&lt;"),
-            '"' => output.extend_from_slice(b"&quot;"),
-            '\t' => output.extend_from_slice(b"&#x9;"),
-            '\n' => output.extend_from_slice(b"&#xA;"),
-            '\r' => output.extend_from_slice(b"&#xD;"),
-            _ => {
-                let mut bytes = [0; 4];
-                output.extend_from_slice(character.encode_utf8(&mut bytes).as_bytes());
-            },
-        }
-    }
+    litchi_core::xml::AttributeEscapes::MINIMAL.write_bytes(output, value);
 }
 
 fn xml_error(error: impl std::fmt::Display) -> Error {

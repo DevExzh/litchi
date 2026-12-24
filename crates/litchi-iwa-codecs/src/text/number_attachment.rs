@@ -561,7 +561,7 @@ fn next_field<'source>(
     if source.is_empty() {
         return Ok(None);
     }
-    let (tag, canonical) = take_varint(source)?;
+    let (tag, canonical) = read_varint(source)?;
     if !canonical {
         return Err(DecodeError::noncanonical("field key"));
     }
@@ -574,7 +574,7 @@ fn next_field<'source>(
     let wire_type = (tag & 7) as u8;
     let value = match wire_type {
         0 => {
-            let (value, canonical) = take_varint(source)?;
+            let (value, canonical) = read_varint(source)?;
             if !canonical {
                 return Err(DecodeError::noncanonical("varint"));
             }
@@ -585,7 +585,7 @@ fn next_field<'source>(
             Value::Fixed64
         },
         2 => {
-            let (length, canonical) = take_varint(source)?;
+            let (length, canonical) = read_varint(source)?;
             if !canonical {
                 return Err(DecodeError::noncanonical("length"));
             }
@@ -639,7 +639,7 @@ fn skip_group(
         if source.is_empty() {
             return Err(DecodeError::invalid("unterminated group"));
         }
-        let (tag, canonical) = take_varint(source)?;
+        let (tag, canonical) = read_varint(source)?;
         if !canonical {
             return Err(DecodeError::noncanonical("group key"));
         }
@@ -659,7 +659,7 @@ fn skip_group(
         budget.field()?;
         match wire_type {
             0 => {
-                let (_, canonical) = take_varint(source)?;
+                let (_, canonical) = read_varint(source)?;
                 if !canonical {
                     return Err(DecodeError::noncanonical("group varint"));
                 }
@@ -668,7 +668,7 @@ fn skip_group(
                 take_exact(source, 8)?;
             },
             2 => {
-                let (length, canonical) = take_varint(source)?;
+                let (length, canonical) = read_varint(source)?;
                 if !canonical {
                     return Err(DecodeError::noncanonical("group length"));
                 }
@@ -700,45 +700,19 @@ fn skip_group(
     }
 }
 
-fn take_varint(source: &mut &[u8]) -> Result<(u64, bool), DecodeError> {
-    let original = *source;
-    let mut value = 0u64;
-    for index in 0..10usize {
-        let byte = *original
-            .get(index)
-            .ok_or_else(|| DecodeError::invalid("truncated varint"))?;
-        if index == 9 && byte > 1 {
-            return Err(DecodeError::invalid("varint overflow"));
-        }
-        value |= u64::from(byte & 0x7f) << (index * 7);
-        if byte & 0x80 == 0 {
-            let consumed = index + 1;
-            *source = &original[consumed..];
-            return Ok((value, canonical_varint_len(value) == consumed));
-        }
-    }
-    Err(DecodeError::invalid("varint too long"))
-}
-
-fn canonical_varint_len(mut value: u64) -> usize {
-    let mut length = 1;
-    while value >= 0x80 {
-        value >>= 7;
-        length += 1;
-    }
-    length
+fn read_varint(source: &mut &[u8]) -> Result<(u64, bool), DecodeError> {
+    crate::input::take_varint(source).map_err(|error| match error {
+        buffa::DecodeError::UnexpectedEof => DecodeError::invalid("truncated varint"),
+        buffa::DecodeError::VarintTooLong => DecodeError::invalid("varint overflow"),
+        _ => DecodeError::invalid("varint too long"),
+    })
 }
 
 fn take_exact<'source>(
     source: &mut &'source [u8],
     length: usize,
 ) -> Result<&'source [u8], DecodeError> {
-    if source.len() < length {
-        return Err(DecodeError::invalid("truncated field"));
-    }
-    let (selected, remaining) = source.split_at(length);
-    *source = remaining;
-    Ok(selected)
+    crate::input::take_exact(source, length).map_err(|_| DecodeError::invalid("truncated field"))
 }
 
 #[cfg(test)]

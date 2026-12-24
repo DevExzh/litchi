@@ -29,6 +29,17 @@ mod chart_attr;
 pub mod doc;
 #[cfg(feature = "docx")]
 pub mod docx;
+#[cfg(any(
+    feature = "doc",
+    feature = "docx",
+    feature = "ppt",
+    feature = "pptx",
+    feature = "xls",
+    feature = "xlsx"
+))]
+mod equation;
+#[cfg(any(feature = "doc", feature = "docx"))]
+mod forms;
 #[cfg(any(feature = "ppt", feature = "pptx"))]
 pub(crate) mod group_space;
 #[cfg(iwork_adapter)]

@@ -92,10 +92,7 @@ fn text(value: &str, field: &str) -> Result<()> {
             "smart-tag {field} exceeds {MAX_TEXT_BYTES} bytes"
         )));
     }
-    if value
-        .chars()
-        .any(|ch| !matches!(ch, '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}'))
-    {
+    if !litchi_core::xml::is_xml_text(value) {
         return Err(invalid(format!(
             "smart-tag {field} contains a character forbidden by XML 1.0"
         )));
