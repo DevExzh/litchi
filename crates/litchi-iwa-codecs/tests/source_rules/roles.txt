@@ -193,6 +193,7 @@ src/lib.rs structural
 src/numbers/mod.rs structural
 src/numbers/names.rs lazy buffa_numbers_names_generated
 src/numbers/sheet_order.rs lazy buffa_numbers_sheet_order_generated
+src/numbers/sheet_order/tests.rs test
 src/pages/body.rs wire
 src/pages/body/read.rs lazy buffa_pages_body_generated
 src/pages/body/tests.rs test
