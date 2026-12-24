@@ -539,3 +539,53 @@ fn edits_beside_an_equation_change_the_named_paragraph() {
     assert!(!xml.contains(">Old<"));
     assert_eq!(xml.matches("<m:t>q<").count(), 2);
 }
+
+#[test]
+fn unsupported_box_children_are_named_on_text_edits() {
+    for (tag, reason) in [
+        ("<w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>", "table"),
+        (
+            "<w:sdt><w:sdtContent><w:p/></w:sdtContent></w:sdt>",
+            "content control",
+        ),
+    ] {
+        let body = alternate_box().replace("<w:txbxContent>", &format!("<w:txbxContent>{tag}"));
+        let file = open(&body, false);
+        for error in [
+            file.add(BOX_PATH, crate::NewNode::wire("paragraph"))
+                .unwrap_err(),
+            file.set(BOX_PATH, props! {Key::wire("text")=>"new"})
+                .unwrap_err(),
+            file.set("/body/textbox[1]/p[1]", props! {Key::wire("bold")=>true})
+                .unwrap_err(),
+        ] {
+            assert!(
+                error.message().contains(BOX_PATH) && error.message().contains(reason),
+                "{error}"
+            );
+        }
+        // The text is the only refused property, under the caller's spelling.
+        let items = crate::batch::from_bytes(
+            br#"[{"command":"set","path":"/body/textbox[1]","props":{"Text":"new","alt":"Note"}}]"#,
+            &Default::default(),
+        )
+        .unwrap();
+        let error = file.batch(&items, crate::BatchMode::Atomic).unwrap_err();
+        assert_eq!(error.property_wire(), Some("Text"));
+        for mode in [crate::BatchMode::Atomic, crate::BatchMode::BestEffort] {
+            let options = crate::batch::Options::new()
+                .mode(mode)
+                .unsupported(crate::batch::Unsupported::Warn);
+            let commit = file.batch_with(&items, &options).unwrap();
+            let crate::ItemResult::Applied(result) = &commit.value()[0] else {
+                panic!("{:?}", commit.value());
+            };
+            assert_eq!(result.warnings.len(), 1);
+            assert_eq!(result.warnings[0].property_wire(), Some("Text"));
+            assert!(
+                doc_xml(commit.file()).contains(r#"descr="Note""#),
+                "{mode:?}"
+            );
+        }
+    }
+}

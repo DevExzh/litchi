@@ -818,6 +818,7 @@ impl Error {
     /// received the argument can tell the two apart.
     #[cfg(any(
         feature = "docx",
+        feature = "pptx",
         feature = "xlsx",
         feature = "xlsb",
         feature = "ods",
@@ -1997,6 +1998,7 @@ impl Classify for litchi_xlsx::Error {
             // limits.
             Self::Refused(refusal) => refusal.classify(),
             Self::InvalidSparklineProperty { .. } => Class::of(Code::InvalidValue),
+            Self::TableFormulaReference(_) => Class::of(Code::UnsupportedCapability),
             Self::UnreadableFormulas { .. } => Class::of(Code::UnsupportedProperty),
             Self::PatchConflict { .. } => Class::of(Code::InvalidInput),
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),

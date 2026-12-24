@@ -155,6 +155,16 @@ impl node::Node<'_> {
     }
 }
 
+pub(super) fn border_text(file: &Rtf, side: &litchi_rtf::Border) -> Option<String> {
+    let (name, size) = border_name(side)?;
+    let color = if side.color_ref == 0 {
+        String::new()
+    } else {
+        channel(file, Some(side.color_ref))?
+    };
+    Some(format!("{name};{size};{color};{}", side.space / 20))
+}
+
 fn border_name(side: &litchi_rtf::Border) -> Option<(&'static str, i32)> {
     if !side.is_visible() || side.width > 75 || side.space % 20 != 0 || side.space > 31680 {
         return None;
@@ -293,16 +303,7 @@ pub(super) fn get(file: &Rtf, p: ParagraphFormat<'_>, i: usize) -> Option<Value<
         21..=26 => {
             let b = p.borders();
             let side = *[&b.top, &b.left, &b.bottom, &b.right, &b.between, &b.bar].get(i - 21)?;
-            let (name, size) = border_name(side)?;
-            let color = if side.color_ref == 0 {
-                String::new()
-            } else {
-                channel(file, Some(side.color_ref))?
-            };
-            Some(Value::Text(Cow::Owned(format!(
-                "{name};{size};{color};{}",
-                side.space / 20
-            ))))
+            Some(Value::Text(Cow::Owned(border_text(file, side)?)))
         },
         27 => tabs::get(p.tab_stops()),
         28 => Some(Value::Token(match p.direction()? {

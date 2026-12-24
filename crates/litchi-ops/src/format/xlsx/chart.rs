@@ -560,19 +560,13 @@ impl Xlsx {
         // and for the final chart edit.
         let mut range_series: Vec<(usize, String, &'static str)> = Vec::new();
         let mut numbers: Vec<usize> = Vec::new();
-        for (key, value) in node.props().iter() {
+        for (key, value) in shared::defaults::type_first(node.props()) {
             let (index, entry) = CHART_WRITE_TABLE
                 .resolve(key.as_str())
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
-            if !assigned.insert(index) {
-                return Err(error(
-                    Code::InvalidArgument,
-                    "a chart property was assigned more than once",
-                )
-                .with_property_wire(entry.spec.name));
-            }
+            assigned.assign(index, entry.spec.name, key.as_str())?;
             let entry = shared::axis::input(&entry);
-            entry.prepare(Operation::Add, value, |setter, scalar| {
+            let result = entry.prepare(Operation::Add, value, |setter, scalar| {
                 match setter {
                     ChartSetter::ChartType => {
                         let value = text(scalar).unwrap_or_default();
@@ -656,7 +650,8 @@ impl Xlsx {
                     },
                 }
                 Ok(())
-            })?;
+            });
+            result.map_err(|e| e.with_property_wire(key.as_str()))?;
         }
         if let Some([x, y, w, h]) = placement {
             origin = [x, y];
@@ -737,7 +732,9 @@ impl Xlsx {
                 super::XlsxOwner::Eager(p) => p.has_theme()?,
             })
         })?;
-        let (mut spec, axes, formatting) = props.into_chart()?;
+        let (mut spec, axes, formatting) = props
+            .into_chart()
+            .map_err(|e| CHART_WRITE_TABLE.named(e, node.props()))?;
         for (number, cache, key) in references {
             let index = numbers.iter().position(|held| *held == number).unwrap_or(0);
             edits.source(index as u32, key, cache);
@@ -1220,7 +1217,13 @@ impl Xlsx {
         let mut geometry = [None::<u32>; 4];
         let mut placement = None;
         let summary = || item.summary();
-        for (key, value) in props.iter() {
+        let last = if matches!(node.item(), Item::Chart(_)) {
+            CHART_WRITE_TABLE.last_values(props)
+        } else {
+            None
+        };
+        let props = last.as_ref().unwrap_or(props);
+        for (key, value) in shared::defaults::type_first(props) {
             match node.item() {
                 Item::Chart(_) => {
                     let (_, entry) = CHART_WRITE_TABLE
@@ -1228,7 +1231,7 @@ impl Xlsx {
                         .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
                     let name = entry.spec.name;
                     let entry = shared::axis::input(&entry);
-                    entry.prepare(Operation::Set, value, |setter, scalar| {
+                    let result = entry.prepare(Operation::Set, value, |setter, scalar| {
                         staged.add(scalar_text_bytes(scalar), name)?;
                         match setter {
                             ChartSetter::Title => edit.title = Some(text(scalar)),
@@ -1250,7 +1253,7 @@ impl Xlsx {
                                 };
                                 let summary = summary()?;
                                 let axis = summary.axis(role).ok_or_else(|| {
-                                    error(Code::UnsupportedCapability, "the chart has no such axis")
+                                    error(Code::UnsupportedProperty, "the chart has no such axis")
                                         .with_property_wire(name)
                                 })?;
                                 edit.axis_titles.push((axis.id, text(scalar)));
@@ -1285,7 +1288,8 @@ impl Xlsx {
                             },
                         }
                         Ok(())
-                    })?;
+                    });
+                    result.map_err(|e| e.with_property_wire(key.as_str()))?;
                 },
                 Item::Series(_) => {
                     let index = item
@@ -1354,6 +1358,7 @@ impl Xlsx {
         if !axis_format && series.is_none() {
             return self
                 .publish_chart(sheet, item, edit, geometry, placement, limits)
+                .map_err(|e| CHART_WRITE_TABLE.named(e, props))
                 .map(Some);
         }
 

@@ -5,6 +5,8 @@
 //! survives a save and reopen.
 #![cfg(feature = "docx")]
 
+#[path = "docx_unified_nested/add_paths.rs"]
+mod add_paths;
 #[path = "docx_unified_nested/controls.rs"]
 mod controls;
 

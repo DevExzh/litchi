@@ -211,6 +211,7 @@ fn scale(axis: Option<&chart::Axis>) -> [Option<Value<'static>>; 4] {
 }
 
 fn chart(index: usize, source: chart::SeriesSource, details: chart::ChartDetails) -> Feature {
+    let explosion = source.explosion;
     let rows = std::sync::Arc::new(super::super::series::Rows::new(source, index as u32));
     let entry = rows.entry();
     let c = &entry.chart;
@@ -333,6 +334,36 @@ fn chart(index: usize, source: chart::SeriesSource, details: chart::ChartDetails
                 )
         })
         .map(|g| Value::Bool(g.vary_colors));
+    let (angle, hole, bubble) = match group.map(|g| &g.kind) {
+        Some(GroupKind::Pie {
+            rotation,
+            hole_size,
+            ..
+        }) => (
+            (!c.is_3d()).then(|| int(*rotation)),
+            (*hole_size != 0).then(|| int(*hole_size)),
+            None,
+        ),
+        Some(GroupKind::Scatter {
+            bubble_size_percent,
+            flags,
+            ..
+        }) if flags & 1 != 0 => (None, None, Some(int(*bubble_size_percent))),
+        _ => (None, None, None),
+    };
+    let gap_depth = if group.is_some()
+        && matches!(
+            c.kind(),
+            chart::Kind::Bar | chart::Kind::Line | chart::Kind::Area
+        ) {
+        c.unknown_records
+            .iter()
+            .find(|r| r.record_type == 0x103a)
+            .and_then(|r| litchi_xls::Chart3d::parse(&r.data).ok())
+            .map(|v| int(v.gap()))
+    } else {
+        None
+    };
     let mut result = feature(
         Kind::Chart,
         index,
@@ -353,6 +384,23 @@ fn chart(index: usize, source: chart::SeriesSource, details: chart::ChartDetails
             value.and_then(|(i, a)| orientation(i, a)),
             grid(MajorGridlines),
             grid(MinorGridlines),
+            match &c.legend {
+                Some(l) => super::chart::legend(details.legend_position(l)),
+                None => Some(super::text("none")),
+            },
+            details.legend_overlay.map(Value::Bool),
+            details.chart_fill.map(super::chart::fill_value),
+            details.plot_fill.map(super::chart::fill_value),
+            gap_depth,
+            angle,
+            explosion.map(int),
+            hole,
+            bubble,
+            super::chart::blanks(
+                details
+                    .blank_override
+                    .unwrap_or((c.sheet_properties >> 16) as u8),
+            ),
         ],
         None,
         children,

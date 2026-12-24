@@ -50,6 +50,8 @@ use super::transaction::{
     border_staged_entry_bytes, enforce_style_staged_memory, hyperlink_action_retained_bytes,
 };
 
+mod removal;
+
 /// Transaction-scoped state editor for any workbook sheet tab.
 #[derive(Debug)]
 pub struct Tab<'a> {
@@ -1914,110 +1916,59 @@ impl Sheet<'_> {
 
     /// Remove the cell record without shifting surrounding cells.
     pub fn remove<'a>(&mut self, at: impl Into<At<'a>>) -> Result<&mut Self> {
-        let address = at.into().resolve()?;
+        self.remove_at::<true>(at.into().resolve()?)
+    }
+
+    fn remove_at<const MIXED: bool>(&mut self, address: Address) -> Result<&mut Self> {
         let source_exists = if self.edit.capture_budgeted() {
             self.source_cell(address)?.is_some()
         } else {
             true
         };
-        let pending_remove = self
+        if !source_exists && (!MIXED || !self.has_pending_cell_effect(address)) {
+            return Ok(self);
+        }
+        if self
             .edit
             .sheets
             .get(&self.position)
-            .and_then(|actions| actions.cells.get(&address))
-            .is_some_and(|action| matches!(action, Action::Remove));
-        if pending_remove || (!source_exists && !self.has_pending_cell_effect(address)) {
+            .is_some_and(|s| matches!(s.cells.get(&address), Some(Action::Remove)))
+        {
             return Ok(self);
         }
-        if !source_exists {
-            (|| -> Result<()> {
-                self.edit.discard_fill(self.position, address)?;
-                self.edit.discard_border(self.position, address)?;
-                Ok(())
-            })()?;
-            self.edit
-                .sheets
-                .entry(self.position)
-                .or_default()
-                .cells
-                .remove(&address);
-            self.edit
-                .sheets
-                .entry(self.position)
-                .or_default()
-                .fonts
-                .remove(&address);
-            self.edit
-                .sheets
-                .entry(self.position)
-                .or_default()
-                .alignments
-                .remove(&address);
-            self.edit
-                .sheets
-                .entry(self.position)
-                .or_default()
-                .protections
-                .remove(&address);
-            self.edit
-                .sheets
-                .entry(self.position)
-                .or_default()
-                .quote_prefixes
-                .remove(&address);
-            self.edit
-                .sheets
-                .entry(self.position)
-                .or_default()
-                .number_formats
-                .remove(&address);
-            self.edit.release_cell_capture_all(self.position, address);
-            return Ok(self);
+        let capture = if source_exists {
+            Some(self.edit.preflight_cell_capture_with_facet(
+                self.position,
+                address,
+                CaptureFacet::Remove,
+                size_of::<Action>(),
+            )?)
+        } else {
+            None
+        };
+        if MIXED {
+            if let Err(error) = self
+                .edit
+                .discard_fill(self.position, address)
+                .and_then(|()| self.edit.discard_border(self.position, address))
+            {
+                if let Some(capture) = capture {
+                    self.edit.rollback_cell_capture(capture);
+                }
+                return Err(error);
+            }
+            let staged = self.edit.sheets.entry(self.position).or_default();
+            staged.fonts.remove(&address);
+            staged.alignments.remove(&address);
+            staged.protections.remove(&address);
+            staged.quote_prefixes.remove(&address);
+            staged.number_formats.remove(&address);
+            if !source_exists {
+                staged.cells.remove(&address);
+                self.edit.release_cell_capture_all(self.position, address);
+                return Ok(self);
+            }
         }
-        let capture = self.edit.preflight_cell_capture_with_facet(
-            self.position,
-            address,
-            CaptureFacet::Remove,
-            size_of::<Action>(),
-        )?;
-        if let Err(error) = self.edit.discard_fill(self.position, address) {
-            self.edit.rollback_cell_capture(capture);
-            return Err(error);
-        }
-        if let Err(error) = self.edit.discard_border(self.position, address) {
-            self.edit.rollback_cell_capture(capture);
-            return Err(error);
-        }
-        self.edit
-            .sheets
-            .entry(self.position)
-            .or_default()
-            .fonts
-            .remove(&address);
-        self.edit
-            .sheets
-            .entry(self.position)
-            .or_default()
-            .alignments
-            .remove(&address);
-        self.edit
-            .sheets
-            .entry(self.position)
-            .or_default()
-            .protections
-            .remove(&address);
-        self.edit
-            .sheets
-            .entry(self.position)
-            .or_default()
-            .quote_prefixes
-            .remove(&address);
-        self.edit
-            .sheets
-            .entry(self.position)
-            .or_default()
-            .number_formats
-            .remove(&address);
         self.edit
             .actions(self.position)
             .insert(address, Action::Remove);

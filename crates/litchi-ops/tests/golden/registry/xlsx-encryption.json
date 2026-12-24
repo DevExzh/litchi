@@ -852,7 +852,7 @@
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -1678,7 +1678,7 @@
         "set": true,
         "get": true,
         "query": false,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -2428,11 +2428,11 @@
       "element": "row",
       "parent": "sheet",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -2451,14 +2451,14 @@
             "maxEmu": 5194300
           },
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "hidden": {
           "type": "bool",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2500,6 +2500,16 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "cols": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 16384
+          },
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -2519,11 +2529,11 @@
         "col"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -2542,14 +2552,14 @@
             "max": 255.0
           },
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "hidden": {
           "type": "bool",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2596,6 +2606,12 @@
           "type": "bool",
           "add": false,
           "set": true,
+          "get": false
+        },
+        "name": {
+          "type": "string",
+          "add": true,
+          "set": false,
           "get": false
         }
       },
