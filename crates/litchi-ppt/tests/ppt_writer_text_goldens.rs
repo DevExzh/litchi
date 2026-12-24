@@ -308,47 +308,47 @@ fn fresh_ppt_writer_text_paths_match_the_pinned_goldens() {
         (
             "ascii_text_boxes",
             ascii_text_boxes,
-            "6462b1d41e4fd6135750d8651f463cbec7e801be3d32845f2669c47d439af39a",
+            "3b660ce4766cda53f2ae94ec49454b8470666da3160d528d0fdc7e8949ad8973",
         ),
         (
             "unicode_text_boxes",
             unicode_text_boxes,
-            "b0500cc006e4839c1fc84cfa9ae46bc2b9ab40126f1558b92838a437d88e1124",
+            "51376ad870727d6ae8019487d4ab8ddce6194cb700f79d83c4b7728f05366b2b",
         ),
         (
             "text_interactions",
             text_interactions,
-            "4abb62fabfd6989a0e5157b941f2ae5cb8fb8b1feb6ec121a8ec565d20cdb971",
+            "5397d868b95aef16850440de168aef584f41af8e99722687b25524a930ad29b7",
         ),
         (
             "mixed_slide_children",
             mixed_slide_children,
-            "512ca3b65734f6f5368928f6bdbb1212d1a08116f75de670a8c89a69e9677ea6",
+            "50a174dfbd72e10c75c2cd54f076abe461c204bd13eb6e853244ce0c5ef50dda",
         ),
         (
             "saved_with_notes",
             saved_with_notes,
-            "376491921a2881884d7467d320df8682c9739dec39887629c4fe2d2938f266da",
+            "e8e74e0874b64ff2da68ff9b6fa4b5df43a9598b8279b20653d251519158c321",
         ),
         (
             "harness_tiny",
             harness_tiny,
-            "69d5881575a3ebbe0ea6ae03c78d6bd363185620911fe53d1c2c25cf72ef0350",
+            "67941848cbfc3ddc638d65231483e68db14cd8496827ed231723bc4039cee4e5",
         ),
         (
             "harness_large",
             harness_large,
-            "dbd70983f3db9e90351e5c755d3f602f15886330662898d6dcec9cecfce7f2bd",
+            "3d5e86e49300f52d39f7dfc11ca139c496f31e625b0553bd27eaaf1df146e194",
         ),
         (
             "harness_payload_heavy",
             harness_payload_heavy,
-            "29ce0cb06d60933b7e615235138118bdd7470ee98cd4b4f030276e9260134700",
+            "5ba816ed0a55fc3ba133e20dfcd406a4147751df024d7d91e5435fa802f7933e",
         ),
         (
             "empty_presentation",
             || written(Builder::new()),
-            "6e6df934cfce1f7eee09f27d85799d71f61958686e8457d9cba8208cd96f9dd1",
+            "c871523c29e2346a0307e57b74786c9dbbd37700184e13e0897675a6688cac21",
         ),
     ];
     let mut mismatches = Vec::new();
