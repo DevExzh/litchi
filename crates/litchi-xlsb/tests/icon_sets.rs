@@ -76,3 +76,44 @@ fn extension_flags_are_independent() {
         assert_eq!(header.unused_flags, 0x58);
     }
 }
+
+#[test]
+fn excel_data_bar_and_scale_flags_keep_their_wire_values() {
+    use litchi_xlsb::conditional_formatting::write_conditional_formattings;
+    let original = Package::from_bytes(include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-conditional-drawings.xlsb"
+    ))
+    .unwrap();
+    let worksheet = original.workbook().unwrap().worksheet(0).unwrap();
+    let formats = worksheet.conditional_formattings();
+    let rules = || formats.iter().flat_map(|group| &group.rules);
+    let classic = rules().find_map(|r| r.data_bar.as_ref()).unwrap();
+    assert!(classic.show_value);
+    let extension = rules().find_map(|r| r.data_bar14.as_ref()).unwrap();
+    assert!(extension.show_value && extension.custom_negative_fill);
+    assert!(!extension.border && !extension.gradient && !extension.custom_negative_border);
+    assert_eq!(rules().filter(|r| r.color_scale.is_some()).count(), 2);
+    let headers = |bytes: &[u8]| {
+        Records::new(bytes, Limits::DEFAULT)
+            .map(Result::unwrap)
+            .filter(|r| {
+                matches!(
+                    r.kind(),
+                    kind::BEGIN_DATABAR
+                        | kind::BEGIN_DATABAR14
+                        | kind::BEGIN_COLOR_SCALE
+                        | kind::CFVO
+                        | kind::CFVO14
+                )
+            })
+            .map(|r| (r.kind(), r.payload().to_vec()))
+            .collect::<Vec<_>>()
+    };
+    let mut bytes = Vec::new();
+    write_conditional_formattings(
+        &mut litchi_xlsb::raw::Encoder::new(&mut bytes, Limits::DEFAULT),
+        formats,
+    )
+    .unwrap();
+    assert_eq!(headers(&bytes), headers(sheet(&original)));
+}
