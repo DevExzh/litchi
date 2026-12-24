@@ -499,7 +499,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
-- DOCX, PPTX, XLSX and XLSB now share the OPC code for capturing, replaying and undoing package edits.
+- DOCX, PPTX, XLSX and XLSB share OPC patches for replaying and undoing package edits.
 - Shared XML character checks, name validation, entity decoding and attribute escaping across Office and OpenDocument formats.
 - ODT, ODS and ODP streaming writers now share code for tracking output bytes, reporting failures and writing plain text.
 - DOC dumps with many formatted paragraphs and runs replay faster in atomic batches.
