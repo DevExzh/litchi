@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLS users can crop pictures and add, replace or clear external hyperlinks. Dumps store each shared PNG or JPEG once and warn about omitted picture offsets and formatting.
 - RTF users can resize, crop and replace inline pictures, edit their alt text, and set page and line numbering, text direction and paper trays for each section. Cropping keeps the drawn size. If that size is unknown, supply the width and height with the crop. Word compatibility pairs now count as one inline picture, so saved `picture[N]` paths may shift.
 - ODS and FODS users can read, add, and format cell text runs, remove rich-text cells, and edit sheet autofilters. With `--unsupported warn`, run edits skip unsupported properties and apply the rest. XLSX to ODS conversion keeps run fonts and sizes in mixed-script text and phrases containing spaces. Dumps warn when they omit run formatting.
+- DOCX users can set table padding, direction and style flags, format rows, and edit cell widths and merge markers. Dumps warn about omitted pictures.
 - DOCX users can set the final section’s layout from the document root, override note formatting by script, edit control aliases and tags, and batch run additions in a table cell. Warning mode keeps supported edits when layout or control changes are unavailable.
 - DOC users can set paragraph borders, patterned shading, tab stops and grid alignment, adjust right indents automatically, and append paragraphs to files saved by LibreOffice.
 - ODT and FODT users can read and edit the title, subject, description, author, last editor and keywords at `/`, and read the creation date, modification date and revision number.
@@ -58,6 +59,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - `litchi markdown` exports a file or ZIP with deduplicated images, preserves Word picture frames, converts legacy images, skips empty links, and supports dollar or LaTeX math.
 - DOCX users can crop inline and floating pictures, add floating pictures, and change their position, text wrapping and placement behind text.
 - XLSX users can crop worksheet pictures, adjust opacity, mark pictures as decorative, and add, change or remove external links. Dumps warn once per sheet about skipped pictures.
+- XLSX users can add, edit and clear glow, outer shadows, reflections and soft edges on shapes and pictures. Shapes also support linear gradients and external hyperlinks.
 - RTF users can add formatted paragraphs, edit superscript, subscript and character spacing, and read style formatting inherited from parent styles.
 - XLSX users can edit workbook privacy, date compatibility, object visibility and lock flags, and inspect calculation, page setup, page breaks and sheet protection details.
 - XLSX and XLSB users can add and remove sparklines, change individual ranges and destinations, and format whole sparkline groups.

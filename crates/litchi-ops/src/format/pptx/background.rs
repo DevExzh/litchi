@@ -175,14 +175,7 @@ pub(super) fn assign(
     Ok(())
 }
 
-pub(super) fn rgba(text: &str) -> Option<(&str, u32)> {
-    let hex = text.trim().trim_start_matches('#');
-    if hex.len() != 8 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let a = u8::from_str_radix(&hex[6..], 16).ok()?;
-    Some((&hex[..6], u32::from(a) * 100_000 / 255))
-}
+pub(super) use crate::format::paint::rgba;
 
 #[derive(Default)]
 pub(super) struct Background {
