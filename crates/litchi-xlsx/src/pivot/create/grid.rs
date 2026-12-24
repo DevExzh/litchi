@@ -185,7 +185,7 @@ impl Grid {
         let stride = col_ids.len() * measures;
         let mut summaries = vec![Summary::default(); row_ids.len() * stride];
         let (mut r, mut c) = (Vec::new(), Vec::new());
-        for record in records {
+        for (line, record) in records.iter().enumerate() {
             let row = &record.values;
             key(row, &view.rows, &view.ranks, &mut path);
             rows.contributors(&path, &mut r);
@@ -199,8 +199,8 @@ impl Grid {
                     Item::Missing => Datum::Missing,
                     Item::Number(n) => Datum::Number(*n),
                     Item::Boolean(b) => Datum::Number(f64::from(*b)),
-                    Item::DateTime(_) => match source.serials[field].get(index) {
-                        Some(Some((n, _))) => Datum::Number(*n),
+                    Item::DateTime(_) => match source.numbers[field].get(line) {
+                        Some(n) if !n.is_nan() => Datum::Number(*n),
                         _ if matches!(
                             data.subtotal,
                             crate::pivot::fields::Subtotal::Count

@@ -6,6 +6,7 @@ use std::collections::{BinaryHeap, HashMap};
 use super::{bad, unsupported};
 use crate::cell::{Cell, Value};
 use crate::pivot::cache::{CacheRecord, Definition, Field, Item, Records};
+use crate::pivot::fields::Subtotal;
 use crate::sheet::{equivalent, key};
 use crate::{DateSystem, Rect, Result, Style, Workbook, Worksheet};
 use litchi_sheet::names::split_pivot_source_name;
@@ -21,6 +22,11 @@ pub(super) struct Source {
     // and labels, while its cached member uses the ISO representation
     // required by SpreadsheetML.
     pub serials: Vec<Vec<Option<(f64, Style)>>>,
+    // The date-formatted number of each record. Numbers within one second
+    // share a member but not their value. A cell without one holds NaN.
+    pub numbers: Vec<Vec<f64>>,
+    // Columns with date-formatted numbers between two whole seconds.
+    fractional: Vec<bool>,
     // Columns holding a formula without a saved result or an unknown cell.
     pub unusable: Vec<bool>,
     pub date_1904: bool,
@@ -178,7 +184,45 @@ impl Source {
         std::iter::from_fn(|| order.pop().map(|item| item.0.3)).collect()
     }
 
-    pub(super) fn read(book: &Workbook, target: &Worksheet, text: &str) -> Result<Self> {
+    /// The column of a field named by its heading, with or without the blanks
+    /// around it, or by its zero-based number.
+    pub(super) fn locate(&self, name: &str) -> Option<usize> {
+        let columns = &self.cache.cache_fields;
+        let exact = |name| self.headings.get(&key(name)).map(|&i| i as usize);
+        exact(name)
+            .or_else(|| exact(name.trim()))
+            .or_else(|| {
+                let name = key(name.trim());
+                columns.iter().position(|c| key(c.name.trim()) == name)
+            })
+            .or_else(|| name.trim().parse().ok().filter(|&i| i < columns.len()))
+    }
+
+    /// Read the source for a pivot with the given measures.
+    ///
+    /// Excel saves dates to the second, which suits labels but not
+    /// arithmetic. Fractions of a second in a measured column are kept by
+    /// storing its dates as plain numbers.
+    pub(super) fn read(
+        book: &Workbook,
+        target: &Worksheet,
+        text: &str,
+        values: &[(String, Subtotal)],
+    ) -> Result<Self> {
+        let source = Self::scan(book, target, text, &[])?;
+        let plain: Vec<_> = values
+            .iter()
+            .filter_map(|(name, _)| source.locate(name))
+            .filter(|&i| source.fractional[i])
+            .collect();
+        if plain.is_empty() {
+            return Ok(source);
+        }
+        Self::scan(book, target, text, &plain)
+    }
+
+    #[inline(never)]
+    fn scan(book: &Workbook, target: &Worksheet, text: &str, plain: &[usize]) -> Result<Self> {
         let (sheet, area, name) = resolve(book, target, text)?;
         let width = area.columns() as usize;
         if area.rows() < 2 {
@@ -214,6 +258,9 @@ impl Source {
         let mut records = Records::default();
         let mut serials = Vec::new();
         serials.resize_with(width, Vec::new);
+        let mut numbers = Vec::new();
+        numbers.resize_with(width, Vec::new);
+        let mut fractional = vec![false; width];
         let mut unusable = vec![false; width];
         let date_1904 = book.date_system() == DateSystem::Excel1904;
         let mut dictionaries = Vec::new();
@@ -278,6 +325,13 @@ impl Source {
                                     if number.is_date_time() {
                                         date = date_text(n, date_1904);
                                         serial = date.is_some().then_some((n, style));
+                                        // Less is within the precision of a serial.
+                                        let seconds = n * 86_400.0;
+                                        fractional[i] |= date.is_some()
+                                            && (seconds - seconds.round()).abs() > 1e-4;
+                                        if plain.contains(&i) {
+                                            date = None;
+                                        }
                                     }
                                 }
                                 date.map_or(Item::Number(n), Item::DateTime)
@@ -315,6 +369,12 @@ impl Source {
                     Item::Error(_) => 'e',
                     Item::Index(_) => unreachable!(),
                 };
+                if kind == 'd'
+                    && let Some((number, _)) = &serial
+                {
+                    numbers[i].resize(records.records.len(), f64::NAN);
+                    numbers[i].push(*number);
+                }
                 label.push(kind);
                 let id = *dictionaries[i].entry(key(&label)).or_insert_with(|| {
                     let index = field.shared_items.len() as u32;
@@ -345,6 +405,8 @@ impl Source {
             records,
             headings,
             serials,
+            numbers,
+            fractional,
             unusable,
             date_1904,
         })

@@ -100,7 +100,7 @@ impl Package {
                 "cannot create a pivot on a protected worksheet",
             ));
         }
-        let source = Source::read(book, &target, request.source.trim())?;
+        let source = Source::read(book, &target, request.source.trim(), &request.values)?;
         let anchor = match request.position {
             Some(at) => at,
             None if source.sheet.position() == sheet => {

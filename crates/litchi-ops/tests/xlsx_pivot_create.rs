@@ -564,3 +564,79 @@ fn source_references_are_read_as_excel_writes_them() {
         "Sheet1!A1:D4"
     );
 }
+
+#[test]
+fn numbers_within_one_second_keep_their_own_values() {
+    let seconds = [0.6, 1.4];
+    for order in [[0, 1], [1, 0]] {
+        let serials = order.map(|i| (seconds[i] / 86_400.0).to_string());
+        let mut rows = vec![[Some("K"), Some("T"), Some("V")]];
+        rows.extend(
+            serials
+                .iter()
+                .map(|n| [Some("a"), Some(n.as_str()), Some("1")]),
+        );
+        rows.extend([[Some("a"), None, None]; 6]);
+        let file = table(&rows);
+        let add =
+            |rows: &str, values: &str| file.add("/Sheet1", report(rows, values)).unwrap().file;
+        let number = |file: &File, at: &str| {
+            let node = file.get(format!("/Sheet1/{at}").as_str()).unwrap();
+            let text = node.view().text().unwrap().unwrap().into_owned();
+            text.parse::<f64>().unwrap() * 86_400.0
+        };
+        let cache = |file: &File| part(file, "/xl/pivotCache/pivotCacheDefinition1.xml");
+
+        // As a value: the cache holds the numbers themselves.
+        let file = add("K", "T:sum,T:min,T:max,T:average,T:count");
+        for (at, expected) in [("G5", 2.0), ("H5", 0.6), ("I5", 1.4), ("J5", 1.0)] {
+            assert!(
+                (number(&file, at) - expected).abs() < 1e-6,
+                "{at} {order:?}"
+            );
+        }
+        assert_eq!(prop(&file, "/Sheet1/K5", "display"), "2");
+        assert!(!cache(&file).contains("<d "));
+        for serial in &serials {
+            assert!(cache(&file).contains(&format!(r#"<n v="{serial}"/>"#)));
+        }
+
+        // As a row field: one member for the second, as Excel saves it.
+        let file = add("T", "V");
+        assert!(cache(&file).contains(r#"<d v="1899-12-30T00:00:01"/>"#));
+        assert_eq!(prop(&file, "/Sheet1/G4", "display"), "2");
+        assert_eq!(prop(&file, "/Sheet1/G6", "display"), "2");
+
+        // As both: a row for each number, in ascending order.
+        let file = add("T", "T:sum,T:count");
+        for (at, expected) in [
+            ("F5", 0.6),
+            ("F6", 1.4),
+            ("G5", 0.6),
+            ("G6", 1.4),
+            ("G8", 2.0),
+        ] {
+            assert!(
+                (number(&file, at) - expected).abs() < 1e-6,
+                "{at} {order:?}"
+            );
+        }
+        assert_eq!(prop(&file, "/Sheet1/H6", "display"), "1");
+    }
+}
+
+#[test]
+fn exact_headings_win_over_trimmed_ones() {
+    let mut rows = vec![[Some("K "), Some("K"), Some("A:sum")]];
+    rows.extend([[Some("x"), Some("1"), Some("2")]; 8]);
+    let file = table(&rows);
+    for name in ["K ", "K"] {
+        let added = file.add("/Sheet1", report(name, "A:sum:sum")).unwrap().file;
+        assert_eq!(prop(&added, "/Sheet1/pivottable[1]", "rows"), name);
+    }
+    let error = file.add("/Sheet1", report("K", "A:sum")).err().unwrap();
+    assert!(
+        format!("{error:?} {error}").contains("A:sum:sum"),
+        "{error}"
+    );
+}

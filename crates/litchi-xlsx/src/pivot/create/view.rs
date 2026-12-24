@@ -4,7 +4,6 @@ use super::{Create, Source, bad, calculate::Axis, unsupported};
 use crate::Result;
 use crate::pivot::{
     AxisType, ItemType, Layout,
-    cache::Field as CacheField,
     fields::{AxisField, AxisItem, DataField, Field, FieldItem, PageField, Subtotal},
     styles::{Location, TableLayout},
     writer::{TableDefinition, write_pivot_table_with_layout},
@@ -33,27 +32,18 @@ impl View {
         subtotals: bool,
     ) -> Result<Self> {
         let columns = &source.cache.cache_fields;
-        // A field is named by its heading, with or without the blanks around
-        // it, or by its zero-based column number.
-        let locate = |name: &str| {
-            let exact = source.headings.get(&crate::sheet::key(name));
-            exact
-                .map(|&i| i as usize)
-                .or_else(|| {
-                    let name = crate::sheet::key(name.trim());
-                    let same = |c: &CacheField| crate::sheet::key(c.name.trim()) == name;
-                    columns.iter().position(same)
-                })
-                .or_else(|| name.parse().ok().filter(|&i| i < columns.len()))
-        };
         let find = |key, name: &str| {
-            let Some(i) = locate(name) else {
+            let Some(i) = source.locate(name) else {
                 if key == "values" {
-                    return Err(bad(key, "expected a source heading and a known aggregate"));
+                    return Err(bad(
+                        key,
+                        "expected a source heading and a known aggregate; after a heading that ends in \
+                         an aggregate, add another one, as in A:sum:sum",
+                    ));
                 }
                 if name
                     .split_once(':')
-                    .is_some_and(|(n, _)| locate(n).is_some())
+                    .is_some_and(|(n, _)| source.locate(n).is_some())
                 {
                     return Err(unsupported(key, "grouping expressions are unavailable"));
                 }

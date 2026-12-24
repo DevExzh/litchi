@@ -340,7 +340,7 @@ fn measure(tuple: &str) -> Result<(&str, Option<Subtotal>)> {
             name = rest;
         }
     }
-    Ok((name.trim(), subtotal))
+    Ok((name, subtotal))
 }
 
 fn parse(props: &Props<'_>, add: bool) -> Result<Create> {
@@ -396,8 +396,9 @@ fn parse(props: &Props<'_>, add: bool) -> Result<Create> {
                         19 => &mut request.cols,
                         _ => &mut request.filters,
                     };
-                    let names = v.split(',').map(str::trim);
-                    axis.extend(names.filter(|name| !name.is_empty()).map(str::to_owned));
+                    // Blanks matter only where two headings differ in them.
+                    let names = v.split(',').filter(|name| !name.trim().is_empty());
+                    axis.extend(names.map(str::to_owned));
                 },
                 (21, Some(Text(v))) => values = v.to_owned(),
                 (33, Some(Text(v))) => {
