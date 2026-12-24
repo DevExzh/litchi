@@ -15,6 +15,8 @@
 //! every publication boundary.
 
 mod paragraph;
+mod settings;
+pub use settings::{DocumentSettings, SectionLayouts};
 mod table;
 pub use paragraph::ParagraphLayouts;
 

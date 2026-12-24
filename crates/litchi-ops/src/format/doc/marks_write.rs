@@ -7,6 +7,7 @@
 //! commit, as the paragraph and run writes do. A value a target already has
 //! is not staged, so a call that changes nothing returns the source handle.
 
+pub(crate) mod section;
 mod table;
 
 use litchi_core::selector::{Path, Predicate, Step};
@@ -31,7 +32,8 @@ fn unsupported(message: &'static str) -> Error {
 }
 
 #[cold]
-fn invalid(message: &'static str, key: &str) -> Error {
+#[inline(never)]
+pub(super) fn invalid(message: &'static str, key: &str) -> Error {
     Error::new(Code::InvalidValue, message)
         .with_property_wire(key.to_owned())
         .with_format(FileFormat::Doc)
@@ -56,7 +58,7 @@ pub(super) fn int(value: &PropValue<'_>, key: &str) -> Result<i64> {
         })
 }
 
-fn boolean(value: &PropValue<'_>, key: &str) -> Result<bool> {
+pub(super) fn boolean(value: &PropValue<'_>, key: &str) -> Result<bool> {
     value
         .with_coerced(ValueType::Bool, |value| match value {
             Some(Scalar::Bool(value)) => Ok(value),
@@ -101,7 +103,7 @@ fn twips(value: &PropValue<'_>, spec: LengthSpec, key: &str) -> Result<i64> {
         })
 }
 
-fn unsigned_twips(value: &PropValue<'_>, key: &str) -> Result<u16> {
+pub(super) fn unsigned_twips(value: &PropValue<'_>, key: &str) -> Result<u16> {
     u16::try_from(twips(value, super::spec::EXTENT, key)?)
         .ok()
         .filter(|twips| *twips <= 31_680)
@@ -232,88 +234,17 @@ fn tab_props(stop: &mut TabStop, props: &Props<'_>) -> Result<()> {
 }
 
 /// The section values `props` set.
-fn section_values(props: &Props<'_>) -> Result<Vec<SectionValue>> {
-    use litchi_doc::section::{BreakKind, VerticalJustification};
+pub(super) fn section_values(
+    props: &Props<'_>,
+    section: litchi_doc::section::borders::Borders,
+    lines: Option<&[Option<litchi_doc::parts::pap::Border>; 4]>,
+) -> Result<Vec<SectionValue>> {
     let mut values = Vec::with_capacity(props.len());
+    let mut layout = section::Layout::new(section, lines);
     for (key, value) in props.iter() {
-        let key = key.as_str();
-        values.push(match key {
-            "type" => SectionValue::Break(
-                match token(value, ValueType::Token(&super::spec::SECTION_TYPE), key)? {
-                    "continuous" => BreakKind::Continuous,
-                    "nextColumn" => BreakKind::NewColumn,
-                    "evenPage" => BreakKind::EvenPage,
-                    "oddPage" => BreakKind::OddPage,
-                    _ => BreakKind::NewPage,
-                },
-            ),
-            "pageWidth" => SectionValue::PageWidth(page_dimension(value, key)?),
-            "pageHeight" => SectionValue::PageHeight(page_dimension(value, key)?),
-            "orientation" => SectionValue::Landscape(
-                token(value, ValueType::Token(&super::spec::ORIENTATION), key)? == "landscape",
-            ),
-            "marginTop" => SectionValue::MarginTop(signed_twips(value, key)?),
-            "marginBottom" => SectionValue::MarginBottom(signed_twips(value, key)?),
-            "marginLeft" => SectionValue::MarginLeft(unsigned_twips(value, key)?),
-            "marginRight" => SectionValue::MarginRight(unsigned_twips(value, key)?),
-            "marginHeader" => SectionValue::HeaderDistance(unsigned_twips(value, key)?),
-            "marginFooter" => SectionValue::FooterDistance(unsigned_twips(value, key)?),
-            "marginGutter" => SectionValue::Gutter(unsigned_twips(value, key)?),
-            "columns" => SectionValue::Columns(
-                u16::try_from(int(value, key)?)
-                    .ok()
-                    .filter(|count| (1..=45).contains(count))
-                    .ok_or_else(|| invalid("a DOC section has 1 through 45 columns", key))?,
-            ),
-            "columnSpace" => SectionValue::ColumnSpace(unsigned_twips(value, key)?),
-            "columns.separator" => SectionValue::ColumnSeparator(boolean(value, key)?),
-            "direction" => SectionValue::RightToLeft(
-                token(value, ValueType::Token(&super::spec::DIRECTION), key)? == "rtl",
-            ),
-            "rtlGutter" => SectionValue::RightToLeftGutter(boolean(value, key)?),
-            "pageNumFmt" => {
-                let name = text(value, key)?;
-                let format = (0..=u8::MAX)
-                    .filter_map(|code| {
-                        litchi_doc::parts::numbering::NumberFormat::try_from(code).ok()
-                    })
-                    .find(|&format| super::parts::number_format(format).eq_ignore_ascii_case(name))
-                    .ok_or_else(|| invalid("unknown DOC page number format", key))?;
-                SectionValue::PageNumberFormat(format)
-            },
-            "pageStart" => {
-                let clear = value.is_null()
-                    || value.as_text().is_some_and(|v| {
-                        v.eq_ignore_ascii_case("none") || v.eq_ignore_ascii_case("off")
-                    });
-                SectionValue::PageNumberStart(if clear {
-                    None
-                } else {
-                    Some(
-                        u32::try_from(int(value, key)?)
-                            .ok()
-                            .filter(|&n| n <= SectionValue::MAX_PAGE_START)
-                            .ok_or_else(|| {
-                                invalid("DOC page start must be between 0 and 32766", key)
-                            })?,
-                    )
-                })
-            },
-            "titlePage" => SectionValue::TitlePage(boolean(value, key)?),
-            "vAlign" => SectionValue::VerticalAlignment(
-                match token(value, ValueType::Token(&super::spec::SECTION_VALIGN), key)? {
-                    "center" => VerticalJustification::Center,
-                    "both" => VerticalJustification::Justified,
-                    "bottom" => VerticalJustification::Bottom,
-                    _ => VerticalJustification::Top,
-                },
-            ),
-            other => {
-                return Err(unsupported("the DOC section property is not writable")
-                    .with_property_wire(other.to_owned()));
-            },
-        });
+        layout.apply(key.as_str(), value, &mut values)?;
     }
+    layout.finish(&mut values, props)?;
     Ok(values)
 }
 
@@ -399,6 +330,16 @@ impl Doc {
             .with_format(FileFormat::Doc));
         }
         limit(LimitKind::Operations, props.len(), limits.max_operations())?;
+        if kind == Kind::Section {
+            let section = node.own_position().unwrap_or(Position::new(0));
+            let key = props.iter().next().map_or("", |(k, _)| k.as_str());
+            let mut group = super::Settings::new(self, *limits);
+            group.stage(Some(section.get()), props)?;
+            return group
+                .commit()
+                .map(Some)
+                .map_err(|e| section::state_error(e, key));
+        }
         let mut edit = self.native_edit(limits)?;
         let mut operations = 0usize;
         match (kind, node.item()) {
@@ -515,12 +456,6 @@ impl Doc {
                 tab_props(current, props)?;
                 edit.set_paragraph_tabs(paragraph, &stops)?;
                 operations += 1;
-            },
-            (Kind::Section, _) => {
-                let section = node.own_position().unwrap_or(Position::new(0));
-                let values = section_values(props)?;
-                edit.set_section_values(section, &values)?;
-                operations += values.len();
             },
             _ => return Ok(None),
         }
