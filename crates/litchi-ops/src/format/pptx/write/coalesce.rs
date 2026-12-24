@@ -25,6 +25,7 @@ mod structure;
 
 use super::text::{self, TextValues};
 use super::{Commit, Editable, Pptx, Proof, Target, admit_shape_props, allocation, error};
+use crate::format::pptx::node::CellRef;
 use crate::format::pptx::spec::{Kind, PARAGRAPH_WRITE_TABLE, RUN_WRITE_TABLE};
 use crate::format::pptx::steps;
 use crate::registry::Operation;
@@ -777,7 +778,7 @@ fn shape_plan(
             let shape =
                 super::super::node::TreeItem::new(slide as u32, element, handle, ordinal as u32)
                     .with_body(Arc::clone(&body));
-            text_node(file, shape, body, step)
+            text_node(file, shape, body, step, CellRef::NONE)
         } else if let Some(cell) = cached_cell(file, path, scene_cache) {
             // The ordinary plan indexed this table's cells: address the
             // cell in the cached scene rather than navigate to it again.
@@ -820,14 +821,16 @@ fn shape_plan(
 }
 
 /// The paragraph or run node `step` addresses in `body`, the text body of
-/// `shape`; `None` when it has no such paragraph or run.
+/// `shape` or of its table cell `cell`; `None` when it has no such
+/// paragraph or run.
 fn text_node<'f>(
     file: &'f Pptx,
     shape: super::super::node::TreeItem,
     body: Arc<litchi_drawingml::text::body::Body>,
     step: TextStep,
+    cell: CellRef,
 ) -> Option<super::super::Node<'f>> {
-    use super::super::node::{CellRef, Item, TextItem};
+    use super::super::node::{Item, TextItem};
     let to_u32 = |value: usize| u32::try_from(value).ok();
     let item = match step {
         TextStep::Paragraph(paragraph) => {
@@ -839,7 +842,7 @@ fn text_node<'f>(
                 paragraph,
                 run: 0,
                 ordinal: paragraph,
-                cell: CellRef::NONE,
+                cell,
             })
         },
         TextStep::Run(paragraph, ordinal) => {
@@ -858,15 +861,16 @@ fn text_node<'f>(
                 paragraph,
                 run,
                 ordinal,
-                cell: CellRef::NONE,
+                cell,
             })
         },
     };
     Some(super::super::Node::new(file, item))
 }
 
-/// The cell a whole-cell story path names, built from the scene and the
-/// cell index the ordinary plan cached; `None` when either is missing.
+/// The cell, or its paragraph or run, that a story path names, built from
+/// the scene and the cell index the ordinary plan cached; `None` when either
+/// is missing.
 fn cached_cell<'f>(
     file: &'f Pptx,
     path: &crate::path::PathArg<'_>,
@@ -875,9 +879,6 @@ fn cached_cell<'f>(
     use super::super::node::{Item, TableItem, TreeItem};
     let story = story_path(path.path())?;
     let (table, row, column) = story.cell?;
-    if story.paragraph.is_some() {
-        return None;
-    }
     let (slide, cached) = scene_cache.as_mut()?;
     if *slide != story.slide {
         return None;
@@ -900,15 +901,27 @@ fn cached_cell<'f>(
         let _ = tree.table_index();
         *reader = Some(Box::new(tree));
     }
-    let table = reader.as_deref()?.clone();
-    Some(super::super::Node::new(
-        file,
-        Item::Cell(TableItem {
-            table,
-            row: u32::try_from(row).ok()?,
-            column: u32::try_from(column).ok()?,
-        }),
-    ))
+    let item = TableItem {
+        table: reader.as_deref()?.clone(),
+        row: u32::try_from(row).ok()?,
+        column: u32::try_from(column).ok()?,
+    };
+    let Some(paragraph) = story.paragraph else {
+        return Some(super::super::Node::new(file, Item::Cell(item)));
+    };
+    // Navigation reaches a paragraph through the table's direct rows and
+    // cells only, while the cell index also counts nested ones.
+    let grid = item.table.table_grid().ok()??;
+    if *grid.get(row)? <= item.column {
+        return None;
+    }
+    let step = match story.run {
+        Some(run) => TextStep::Run(paragraph, run),
+        None => TextStep::Paragraph(paragraph),
+    };
+    let body = Arc::new(super::super::text::cell_body(&item).ok()??);
+    let cell = CellRef::new(item.row, item.column)?;
+    text_node(file, item.table, body, step, cell)
 }
 
 /// The native plan of an assignment that is not a reported value.

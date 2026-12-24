@@ -475,6 +475,8 @@ impl TreeItem {
 
     pub(super) fn table_index(&self) -> Result<&TableIndex> {
         let part = self.frame.get_or_init(|| {
+            #[cfg(test)]
+            table_scans::note();
             Ok(Some(FramePart::Table(Arc::new(TableIndex::read(
                 &self.handle,
             )?))))
@@ -2964,6 +2966,25 @@ const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<Node<'static>>();
 };
+
+/// Table frames indexed on this thread, for tests that count scans.
+#[cfg(test)]
+pub(super) mod table_scans {
+    use std::cell::Cell;
+
+    thread_local! {
+        static SCANS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn note() {
+        SCANS.with(|scans| scans.set(scans.get() + 1));
+    }
+
+    /// The frames indexed since the previous call.
+    pub(in crate::format::pptx) fn take() -> usize {
+        SCANS.with(|scans| scans.replace(0))
+    }
+}
 
 /// Counts the text bodies items parse on the current thread, a cell's
 /// included, so a test can tell a reused body from a second parse.
