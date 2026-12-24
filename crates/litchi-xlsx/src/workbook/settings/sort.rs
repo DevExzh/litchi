@@ -155,7 +155,7 @@ impl Package {
                 !Rect::from_a1(&s.ref_range).is_ok_and(|r| state::matches(requested, r))
             })
         {
-            return Err(refused("no sort state belongs to this range"));
+            return Ok(crate::opc::Commit::new(staged.commit()?));
         }
         for pivot in sheet.pivot_tables()? {
             if overlaps(Rect::from_a1(&pivot.location_ref)?, area) {

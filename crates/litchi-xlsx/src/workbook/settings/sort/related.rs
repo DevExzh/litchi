@@ -51,12 +51,17 @@ impl Order {
     pub(super) fn references(&self, xml: &[u8]) -> Result<Vec<u8>> {
         let mut reader = quick_xml::NsReader::from_reader(xml);
         let mut edits = Vec::new();
+        let mut anchors: Option<(Address, Address)> = None;
         loop {
             let start = xml.len() - reader.get_ref().len();
             let (ns, event) = reader.read_resolved_event().map_err(malformed)?;
             let empty = matches!(event, Event::Empty(_));
             let tag = match event {
                 Event::Start(tag) | Event::Empty(tag) => tag,
+                Event::End(tag) if tag.local_name().as_ref() == b"dataValidation" => {
+                    anchors = None;
+                    continue;
+                },
                 Event::Eof => break,
                 _ => continue,
             };
@@ -68,6 +73,33 @@ impl Order {
                     && matches!(ns,quick_xml::name::ResolveResult::Bound(uri) if uri.as_ref()==b"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main")
                 {
                     return Err(refused("cannot remap an extended validation range"));
+                }
+                continue;
+            }
+            // Validation expressions are relative to the first sqref cell.
+            if !empty
+                && matches!(local.as_ref(), b"formula1" | b"formula2")
+                && let Some((from, to)) = anchors
+            {
+                let offset = xml.len() - reader.get_ref().len();
+                let bytes = reader.read_text(tag.name()).map_err(malformed)?;
+                let raw = std::str::from_utf8(&bytes).map_err(malformed)?;
+                if raw.contains('<') {
+                    return Err(refused("cannot move complex validation formula markup"));
+                }
+                let formula = quick_xml::escape::unescape(raw).map_err(malformed)?;
+                let shifted = crate::formula::shared::translate_formula(
+                    &formula,
+                    from.row().get(),
+                    from.column().get(),
+                    to.row().get(),
+                    to.column().get(),
+                );
+                if shifted != formula {
+                    edits.push((
+                        offset..offset + bytes.len(),
+                        litchi_core::xml::escape_xml(&shifted),
+                    ));
                 }
                 continue;
             }
@@ -103,6 +135,14 @@ impl Order {
             } else {
                 let text = ranges.join(" ");
                 if text != original {
+                    if key == b"sqref" && !empty {
+                        let first = |s: &str| {
+                            Rect::from_a1(s.split_ascii_whitespace().next().unwrap_or_default())
+                                .map(|r| r.start())
+                        };
+                        let (from, to) = (first(original)?, first(&text)?);
+                        anchors = (from != to).then_some((from, to));
+                    }
                     edits.push((span, text));
                 }
             }
@@ -113,14 +153,13 @@ impl Order {
     pub(super) fn notes(&self, staged: &mut Staged, sheet: &PackURI) -> Result<()> {
         let mut parts = Vec::new();
         for rel in staged.opc().get_part(sheet)?.rels().iter() {
-            match rel.reltype().rsplit('/').next() {
-                Some("comments" | "threadedComment" | "vmlDrawing") => {
-                    parts.push((
-                        rel.target_partname()?,
-                        rel.reltype().ends_with("/vmlDrawing"),
-                    ));
-                },
-                _ => {},
+            if let Some("comments" | "threadedComment" | "vmlDrawing") =
+                rel.reltype().rsplit('/').next()
+            {
+                parts.push((
+                    rel.target_partname()?,
+                    rel.reltype().ends_with("/vmlDrawing"),
+                ));
             }
         }
         for (uri, drawing) in parts {

@@ -294,3 +294,17 @@ fn sorting_with_a_new_filter_uses_its_header_in_either_order() {
         Some("B:desc")
     );
 }
+
+#[test]
+fn validation_formula_moves_relative_to_its_new_anchor() {
+    let f = sheet(
+        DATA,
+        r#"<dataValidations count="1"><dataValidation type="custom" sqref="C2"><formula1>$B2&gt;B$1</formula1></dataValidation></dataValidations>"#,
+    );
+    let sorted = f.apply(set("/Sheet1/A2:C3", "B desc")).unwrap();
+    let bytes = xml(sorted.file());
+    assert!(
+        bytes.contains(r#"sqref="C3"><formula1>$B3&gt;B$1</formula1>"#),
+        "{bytes}"
+    );
+}
