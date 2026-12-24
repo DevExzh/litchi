@@ -17,15 +17,14 @@ use std::thread;
 
 use litchi_iwa_archive::Limits;
 use litchi_iwa_archive::package::{Catalog, EntryEdit};
+use litchi_iwa_codecs::table::hidden_state as hidden_codec;
 use litchi_iwa_common::{
     decode_varint_from_bytes,
     wire::{RawWireField, RawWireFields, WireView},
 };
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
 use litchi_iwa_protos::Message as _;
-use litchi_iwa_protos::{
-    pages_hidden_state_codec as hidden_codec, tp, tsa, tsce, tsd, tsp, tst, tswp,
-};
+use litchi_iwa_protos::{tp, tsa, tsce, tsd, tsp, tst, tswp};
 use litchi_pages::table::hidden_axes::{AxisIndex, HiddenAxes};
 use litchi_pages::{
     BodyTableSelector, Package, PackageError, table::hidden_axes::transaction::Error,

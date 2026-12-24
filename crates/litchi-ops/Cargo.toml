@@ -180,7 +180,7 @@ xlsb    = [
 rtf     = ["dep:litchi-rtf", "dep:base64", "dep:litchi-drawingml"]
 odt     = ["dep:litchi-odf-common", "dep:litchi-odt", "dep:quick-xml", "dep:soapberry-zip"]
 ods     = ["litchi-convert?/ods", "dep:base64", "dep:litchi-odf-common", "dep:litchi-ods", "dep:quick-xml", "dep:soapberry-zip"]
-odp     = ["litchi-convert?/legacy-odp", "dep:litchi-odf-common", "dep:litchi-odp", "dep:quick-xml", "dep:soapberry-zip"]
+odp     = ["litchi-convert?/legacy-odp", "dep:base64", "dep:litchi-imgconv", "dep:litchi-odf-common", "dep:litchi-odp", "dep:quick-xml", "dep:soapberry-zip"]
 # The ODF text-family formats read and write through the ODT body machinery:
 # `File::Oth`/`File::Odm` hold the ODT handle; the leaf crate supplies the
 # minimal package `create` starts from.
@@ -253,7 +253,7 @@ eval = ["dep:litchi-eval"]
 test-support = []
 
 [dependencies]
-base64              = { workspace = true, optional = true } # Markdown, DOCX, PPTX, XLSX, XLSB, XLS, ODS and Keynote picture image data URIs; PPT equation MTEF
+base64              = { workspace = true, optional = true } # Markdown, DOCX, PPTX, XLSX, XLSB, XLS, ODP, ODS and Keynote picture image data URIs; PPT equation MTEF
 caseless = { workspace = true }
 flate2              = { workspace = true, optional = true } # Markdown: deflated DOC metafile pictures
 litchi-biff         = { workspace = true, optional = true } # Typed Graph framing errors

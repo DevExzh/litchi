@@ -16,7 +16,6 @@ encryption = [
     "dep:argon2",
     "dep:blowfish",
     "dep:cbc",
-    "dep:flate2",
     "dep:pbkdf2",
     "dep:rand",
     "dep:sha1",
@@ -38,7 +37,7 @@ base64 = { workspace = true }
 bergshamra-c14n = { workspace = true, optional = true }
 blowfish = { workspace = true, optional = true }
 cbc = { workspace = true, optional = true, features = ["zeroize"] }
-flate2 = { workspace = true, optional = true }
+flate2 = { workspace = true }
 jiff = { workspace = true }
 litchi-core = { workspace = true }
 memchr = { workspace = true }

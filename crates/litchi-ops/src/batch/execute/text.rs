@@ -1,0 +1,92 @@
+//! Admit and normalize line breaks in command text.
+
+use super::{FileFormat, Props, Result, pending};
+
+// The current native run setter maps LF to a soft break, while OfficeCLI v2
+// has operation-specific control semantics. Run addition and paragraph setters
+// use inline normalization; command run setters use the literal first text node.
+pub(super) fn add_text_props<'a>(
+    format: Option<FileFormat>,
+    kind: &str,
+    props: &'a Props<'a>,
+) -> Result<std::borrow::Cow<'a, Props<'a>>> {
+    if format == Some(FileFormat::Pptx)
+        && ["shape", "textbox", "notes", "placeholder", "ph"]
+            .iter()
+            .any(|name| kind.eq_ignore_ascii_case(name))
+    {
+        // Keep the distinction between a paragraph and a soft break for the PPTX writers.
+        return Ok(std::borrow::Cow::Borrowed(props));
+    }
+    // A SmartArt's `text` is an outline: its line breaks separate nodes.
+    if kind.eq_ignore_ascii_case("smartart") {
+        return Ok(std::borrow::Cow::Borrowed(props));
+    }
+    if !kind.eq_ignore_ascii_case("r") && !kind.eq_ignore_ascii_case("run") {
+        if !kind.eq_ignore_ascii_case("p") && !kind.eq_ignore_ascii_case("paragraph") {
+            text_semantics(props)?;
+        }
+        return Ok(std::borrow::Cow::Borrowed(props));
+    }
+    Ok(inline_text_props(props))
+}
+
+pub(crate) fn inline_text_props<'a>(props: &'a Props<'a>) -> std::borrow::Cow<'a, Props<'a>> {
+    if !props.iter().any(|(key, value)| {
+        key.eq_ignore_ascii_case("text")
+            && value
+                .as_text()
+                .is_some_and(|text| text.contains(['\r', '\u{b}']))
+    }) {
+        return std::borrow::Cow::Borrowed(props);
+    }
+    let mut normalized = Props::new();
+    for (key, value) in props.iter() {
+        let value = if key.eq_ignore_ascii_case("text") {
+            match value.as_text() {
+                Some(text) if text.contains(['\r', '\u{b}']) => {
+                    // Only authored command input is normalized. Never infer
+                    // controls by reverse-mapping flattened document text.
+                    let mut output = String::with_capacity(text.len());
+                    let mut chars = text.chars().peekable();
+                    while let Some(character) = chars.next() {
+                        match character {
+                            '\r' => {
+                                if chars.peek() == Some(&'\n') {
+                                    chars.next();
+                                }
+                                output.push('\n');
+                            },
+                            '\u{b}' => output.push('\n'),
+                            other => output.push(other),
+                        }
+                    }
+                    crate::PropValue::from(output)
+                },
+                _ => value.clone(),
+            }
+        } else {
+            value.clone()
+        };
+        normalized.push(key.clone(), value);
+    }
+    std::borrow::Cow::Owned(normalized)
+}
+
+pub(crate) fn has_text_controls(props: &Props<'_>) -> bool {
+    props.iter().any(|(key, value)| {
+        key.eq_ignore_ascii_case("text")
+            && value
+                .as_text()
+                .is_some_and(|text| text.contains(['\n', '\r', '\u{b}']))
+    })
+}
+
+fn text_semantics(props: &Props<'_>) -> Result<()> {
+    if has_text_controls(props) {
+        return Err(pending(
+            "OfficeCLI text controls are not integrated for this command target",
+        ));
+    }
+    Ok(())
+}

@@ -163,6 +163,20 @@ fn text_size(body: Body<'_>, text: &str) -> usize {
     {
         return text.len();
     }
+    if super::literal(text) {
+        // Ordinary interior spaces cost one byte. Charge the fixed span
+        // overhead and the possible final encoded space exactly as the leaf does.
+        let sample = if text.ends_with(' ') { "a " } else { "a" };
+        return text
+            .len()
+            .saturating_sub(sample.len())
+            .saturating_add(authored_size(
+                body,
+                sample,
+                &Default::default(),
+                &Default::default(),
+            ));
+    }
     let breaks = memchr::memchr_iter(11, bytes).count();
     authored_size(body, text, &Default::default(), &Default::default())
         .saturating_add(breaks.saturating_mul(96))

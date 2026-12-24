@@ -6,6 +6,7 @@ use litchi_odf_common::value::{
     BorderSpec, BorderStyle, ColorOrTransparent, Percent, parse_length,
 };
 
+use super::xml::attribute;
 use super::{
     Body, BodyEdits, Claim, Kind, Node, NodeId, Ns, Result, Splice, Style, StyleAllocator,
     direct_children, end_tag, node, open_form, push_attribute, rewrite_tag, start_tag_range, xml,
@@ -65,6 +66,8 @@ pub enum TableProperty {
 
 pub(super) const STYLE_PREFIX: &str = "Tab";
 
+#[cold]
+#[inline(never)]
 pub(super) fn invalid(reason: &'static str) -> litchi_core::Error {
     use litchi_core::edit::{Refusal, RefusalKind};
     litchi_core::Error::Refused(Refusal::new(RefusalKind::InvalidValue, "odt.table", reason))
@@ -81,7 +84,7 @@ pub(super) fn unsupported(reason: &'static str) -> litchi_core::Error {
 type Change = (Ns, &'static str, Option<String>);
 
 impl TableProperty {
-    fn attribute(self) -> (Kind, Ns, &'static str) {
+    pub(in crate::body) fn attribute(self) -> (Kind, Ns, &'static str) {
         use TableProperty::*;
         match self {
             ColumnWidths => (Kind::Table, Ns::Style, "column-width"),
@@ -139,7 +142,7 @@ impl TableProperty {
         }
     }
 
-    fn accepts(self, value: &str) -> bool {
+    pub(super) fn accepts(self, value: &str) -> bool {
         use TableProperty::*;
         match self {
             Header => matches!(value, "true" | "false"),
@@ -181,11 +184,6 @@ fn family(kind: Kind) -> &'static str {
         Kind::Row => "table-row",
         _ => "table-cell",
     }
-}
-
-fn attribute<'a>(tag: &'a str, p: &xml::Prefixes, ns: Ns, local: &str) -> Option<Cow<'a, str>> {
-    xml::attributes(tag)
-        .find_map(|(key, v)| p.is(key.as_bytes(), ns, local).then(|| xml::unescape(v)))
 }
 
 fn property_range(rest: &str, p: &xml::Prefixes, local: &str) -> Option<std::ops::Range<usize>> {
@@ -439,19 +437,19 @@ pub(super) fn row_style(
     styles.table_style(body, "table-row", None, &changes)
 }
 
-static LINE_WIDTHS: [&str; 4] = [
+pub(super) static LINE_WIDTHS: [&str; 4] = [
     "border-line-width-top",
     "border-line-width-bottom",
     "border-line-width-left",
     "border-line-width-right",
 ];
-static SIDES: [TableProperty; 4] = [
+pub(in crate::body) static SIDES: [TableProperty; 4] = [
     TableProperty::BorderTop,
     TableProperty::BorderBottom,
     TableProperty::BorderLeft,
     TableProperty::BorderRight,
 ];
-static PADDING: [TableProperty; 4] = [
+pub(in crate::body) static PADDING: [TableProperty; 4] = [
     TableProperty::PaddingTop,
     TableProperty::PaddingBottom,
     TableProperty::PaddingLeft,

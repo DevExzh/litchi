@@ -1,10 +1,29 @@
 //! XLSB worksheet package/stream assembly.
 
+use crate::conditional_formatting::{self, Formatting, RecordKind as FormatKind};
+use crate::package::data_validation::RecordKind;
 use crate::package::error::{Error, Result};
+use crate::part_edit::Rank;
 use crate::raw::{Encoder, kind};
 use std::io::Write;
 
 use super::model::Worksheet;
+
+// Check the streaming order against the same ranks used for insertions,
+// without buffering or sorting worksheet records at run time.
+macro_rules! worksheet_blocks {
+    ($($rank:ident => $write:expr),+ $(,)?) => {
+        const {
+            let ranks = [$(Rank::$rank as usize),+];
+            let mut i = 1;
+            while i < ranks.len() {
+                assert!(ranks[i - 1] < ranks[i], "worksheet blocks out of order");
+                i += 1;
+            }
+        }
+        $($write;)+
+    };
+}
 
 impl Worksheet {
     /// Validate and fully encode the optional sparkline block without
@@ -79,26 +98,44 @@ impl Worksheet {
         }
         writer.write_record(kind::END_SHEET_DATA, &[])?;
 
-        // Sheet protection (BrtSheetProtection) - minimal skeleton mirroring
-        // SheetJS and [MS-XLSB] examples.
-        self.write_sheet_protection(writer)?;
-
-        // AutoFilter skeleton (BrtBeginAFilter / BrtEndAFilter).
-        self.write_auto_filter(writer)?;
-
-        // Write merged cells if present
-        if !self.merged_cells.is_empty() {
-            self.write_merged_cells(writer)?;
+        worksheet_blocks! {
+            SheetProtection => self.write_sheet_protection(writer)?,
+            AutoFilter => self.write_auto_filter(writer)?,
+            MergeCells => if !self.merged_cells.is_empty() {
+                self.write_merged_cells(writer)?;
+            },
+            ConditionalFormatting => self.write_formats(writer, FormatKind::Classic)?,
+            DataValidations => self.write_classic_validations(writer)?,
+            Hyperlink => if !self.hyperlinks.is_empty() {
+                self.write_hyperlinks(writer)?;
+            },
+            PageSetup => self.write_page_setup(writer)?,
+            HeaderFooter => if let Some(sections) = &self.header_footer {
+                writer.write_encoded_records(&sections.encode(writer.limits())?)?;
+            },
+            Drawing => if self.has_drawing_objects() {
+                let rel_id = self.drawing_rel_id.as_deref().ok_or(Error::InvalidFormula(
+                    "worksheet drawing objects lack a Drawings relationship ID",
+                ))?;
+                let mut payload = Vec::with_capacity(4 + rel_id.len() * 2);
+                Encoder::new(&mut payload, crate::raw::Limits::DEFAULT).write_wide_string(rel_id)?;
+                writer.write_record(kind::DRAWING, &payload)?;
+            },
+            ListParts => if !self.tables.is_empty() {
+                if self.table_rel_ids.len() != self.tables.len() {
+                    return Err(Error::InvalidFormula(
+                        "worksheet tables lack relationship IDs from the workbook writer",
+                    ));
+                }
+                crate::package::table::write::write_list_parts(writer, &self.table_rel_ids)?;
+            },
+            FutureRecords => self.write_extensions(writer, sparkline_block)?,
         }
+        writer.write_record(kind::END_SHEET, &[])?;
+        Ok(())
+    }
 
-        // Write hyperlinks if present
-        if !self.hyperlinks.is_empty() {
-            self.write_hyperlinks(writer)?;
-        }
-
-        self.write_page_setup(writer)?;
-
-        // Write data validations if present
+    fn write_classic_validations<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
         if !self.validation_payloads.is_empty() && writer.limits() == crate::raw::Limits::DEFAULT {
             crate::writer::data_validation::write_prepared(
                 writer,
@@ -109,42 +146,67 @@ impl Worksheet {
             crate::writer::data_validation::write_data_validations(
                 writer,
                 &self.data_validations,
+                RecordKind::Classic,
                 self.data_validation_settings,
-                self.data_validation14_settings,
-                writer.limits(),
             )?;
         }
 
-        // Write conditional formatting if present
-        if !self.conditional_formattings.is_empty() {
-            crate::conditional_formatting::write_conditional_formattings(
-                writer,
-                &self.conditional_formattings,
-            )
-            .map_err(|error| match error {
-                crate::conditional_formatting::Error::UnsupportedFeature(_)
-                | crate::conditional_formatting::Error::Unrecognized { .. } => Error::refused(
-                    litchi_core::edit::RefusalKind::UnsupportedContent,
-                    "build_xlsb",
-                    "the conditional format contains unsupported authored content",
-                ),
-                error @ (crate::conditional_formatting::Error::InvalidLength { .. }
-                | crate::conditional_formatting::Error::InvalidFormula(_)
-                | crate::conditional_formatting::Error::InvalidCellReference(_)
-                | crate::conditional_formatting::Error::Encoding(_)
-                | crate::conditional_formatting::Error::Wire(_)
-                | crate::conditional_formatting::Error::Formula(_)
-                | crate::conditional_formatting::Error::Io(_)) => error.into(),
-            })?;
-        }
+        Ok(())
+    }
 
-        // [MS-XLSB] 2.1.7.62 places HEADERFOOTER after conditional formats,
-        // validations, hyperlinks and page setup, before drawings.
-        if let Some(sections) = &self.header_footer {
-            writer.write_encoded_records(&sections.encode(writer.limits())?)?;
+    fn write_formats<W: Write>(&self, writer: &mut Encoder<W>, group: FormatKind) -> Result<()> {
+        use FormatKind::{Classic, Extension14};
+        let formats = &self.conditional_formattings;
+        if formats.is_empty() {
+            return Ok(());
+        }
+        if group == Classic {
+            Formatting::validate_collection(formats).map_err(format_error)?;
+        }
+        let mut entries = formats
+            .iter()
+            .filter(|format| format.record_kind == group)
+            .peekable();
+        if entries.peek().is_none() {
+            return Ok(());
+        }
+        if group == Extension14 {
+            writer.write_record(kind::FRT_BEGIN, &[2, 14, 0, 0])?;
+            writer.write_record(kind::BEGIN_COND_FORMATTINGS, &[])?;
+        }
+        for format in entries {
+            format.write_records(writer).map_err(format_error)?;
+        }
+        if group == Extension14 {
+            writer.write_record(kind::END_COND_FORMATTINGS, &[])?;
+            writer.write_record(kind::FRT_END, &[])?;
+        }
+        Ok(())
+    }
+
+    // FRTWORKSHEET in [MS-XLSB] 2.1.7.62.
+    fn write_extensions<W: Write>(
+        &self,
+        writer: &mut Encoder<W>,
+        sparkline_block: Option<&[u8]>,
+    ) -> Result<()> {
+        self.write_formats(writer, FormatKind::Extension14)?;
+        if !self.data_validations.is_empty() && self.validation_payloads.is_empty() {
+            crate::writer::data_validation::write_data_validations(
+                writer,
+                &self.data_validations,
+                RecordKind::Extension14,
+                self.data_validation14_settings,
+            )?;
+        }
+        if let Some(block) = sparkline_block {
+            writer.write_record(kind::FRT_BEGIN, &[2, 14, 0, 0])?;
+            writer.get_mut().write_all(block)?;
+            writer.write_record(kind::FRT_END, &[])?;
         }
 
         if !self.web_extension_bindings.is_empty() {
+            writer.write_record(kind::FRT_BEGIN, &[3, 15, 0, 0])?;
             writer.write_record(kind::BEGIN_WEB_EXTENSIONS, &[])?;
             for binding in &self.web_extension_bindings {
                 writer.write_record(
@@ -153,37 +215,27 @@ impl Worksheet {
                 )?;
             }
             writer.write_record(kind::END_WEB_EXTENSIONS, &[])?;
-        }
-
-        if self.has_drawing_objects() {
-            let rel_id = self.drawing_rel_id.as_deref().ok_or(Error::InvalidFormula(
-                "worksheet drawing objects lack a Drawings relationship ID",
-            ))?;
-            let mut payload = Vec::with_capacity(4 + rel_id.len() * 2);
-            Encoder::new(&mut payload, crate::raw::Limits::DEFAULT).write_wide_string(rel_id)?;
-            writer.write_record(kind::DRAWING, &payload)?;
-        }
-
-        // Write table references (BrtBeginListParts / BrtListPart /
-        // BrtEndListParts) after all other sheet features.
-        if !self.tables.is_empty() {
-            if self.table_rel_ids.len() != self.tables.len() {
-                return Err(Error::InvalidFormula(
-                    "worksheet tables lack relationship IDs from the workbook writer",
-                ));
-            }
-            crate::package::table::write::write_list_parts(writer, &self.table_rel_ids)?;
-        }
-
-        if let Some(block) = sparkline_block {
-            writer.write_record(kind::FRT_BEGIN, &[2, 14, 0, 0])?;
-            writer.get_mut().write_all(block)?;
             writer.write_record(kind::FRT_END, &[])?;
         }
 
-        // Write BrtEndSheet
-        writer.write_record(kind::END_SHEET, &[])?;
-
         Ok(())
+    }
+}
+
+fn format_error(error: conditional_formatting::Error) -> Error {
+    match error {
+        conditional_formatting::Error::UnsupportedFeature(_)
+        | conditional_formatting::Error::Unrecognized { .. } => Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            "build_xlsb",
+            "the conditional format contains unsupported authored content",
+        ),
+        error @ (conditional_formatting::Error::InvalidLength { .. }
+        | conditional_formatting::Error::InvalidFormula(_)
+        | conditional_formatting::Error::InvalidCellReference(_)
+        | conditional_formatting::Error::Encoding(_)
+        | conditional_formatting::Error::Wire(_)
+        | conditional_formatting::Error::Formula(_)
+        | conditional_formatting::Error::Io(_)) => error.into(),
     }
 }

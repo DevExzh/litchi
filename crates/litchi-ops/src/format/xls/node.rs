@@ -399,7 +399,7 @@ impl<'f> Node<'f> {
             CellItem::Eager(c) => Ok(CellState::Stored(CellFields {
                 value: c.value(),
                 formula: c.is_formula(),
-                formula_text: c.formula(),
+                formula_text: c.display_formula(),
                 xf: c.xf_index(),
                 sst: c.shared_string_index().unwrap_or(u32::MAX),
             })),
@@ -579,7 +579,7 @@ pub(super) enum CellState<'a> {
 pub(super) struct CellFields<'a> {
     pub(super) value: &'a CellValue,
     pub(super) formula: bool,
-    formula_text: Option<&'a str>,
+    pub(super) formula_text: Option<&'a str>,
     pub(super) xf: u16,
     pub(super) sst: u32,
 }
@@ -953,6 +953,13 @@ impl<'f> Project<'f> for Node<'f> {
                 Item::Cell(_) if self.has_runs() => super::runs::spans(self)?.len(),
                 Item::Cell(_) => 0,
                 Item::Range(_) => Children::count(self, options)?,
+                Item::Sheet(sheet)
+                    if options.depth == 0
+                        && sheet.grid.get().is_none()
+                        && sheet.handle.is_grid() =>
+                {
+                    sheet.handle.stored_row_count()?
+                },
                 Item::Sheet(_) | Item::Row(_) => Children::count(self, options)?,
             };
             Ok(Some(u32::try_from(count).unwrap_or(u32::MAX)))

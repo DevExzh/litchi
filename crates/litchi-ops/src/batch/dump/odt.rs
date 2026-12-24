@@ -3,10 +3,22 @@ mod history;
 mod metadata;
 pub(super) use metadata::document_properties;
 
-use super::{BatchItem, ElementKind, Node, Out};
+use super::{BatchItem, ElementKind, Node, Out, Props, Result};
 use litchi_core::FileFormat;
 
 pub(super) fn group(out: &mut Out, first: usize) {
+    if out.format == FileFormat::Odt
+        && out.items.len() > crate::transaction::SemanticLimits::default().max_operations()
+    {
+        let count = out.items.len();
+        out.items.retain(|item| !layout_only(item));
+        if count != out.items.len() {
+            out.warnings.push(super::Error::new(
+                super::Code::UnsupportedProperty,
+                "dump skipped cell paragraph layout to keep the batch within the operation limit",
+            ));
+        }
+    }
     let paragraph = ElementKind::Paragraph.as_str();
     if out.format != FileFormat::Odt
         || !out.items[first..].iter().any(|item| {
@@ -33,6 +45,124 @@ fn group_inlines(out: &mut Out, first: usize) {
     out.items.extend(children);
 }
 
+/// Check the cached locations only. The format iterator has already attempted
+/// to represent these properties and must not have to parse them again.
+pub(super) fn omitted(
+    node: &Node<'_>,
+    props: &mut Props<'_>,
+    dropped: &mut Vec<&'static str>,
+    warned: &mut u8,
+) {
+    let Some(p) = node.as_odt().and_then(|n| n.leaf()) else {
+        return;
+    };
+    if p.is_numbered() {
+        let kind = props
+            .get(crate::Key::wire("listStyle"))
+            .and_then(super::PropValue::as_text);
+        let start = crate::Key::wire("start");
+        let boundary = if kind == Some("ordered") && props.get(start.clone()).is_none() {
+            p.list_boundary()
+        } else {
+            None
+        };
+        if boundary == Some(true) {
+            props.push(start, 1i64);
+        } else if *warned & 1 == 0 && (kind.is_none() || boundary == Some(false)) {
+            *warned |= 1;
+            dropped.push("listStyle");
+        }
+    }
+    if *warned & 6 != 6
+        && let Some(name) = p.style_name()
+        && let Some(style) = p.formatting_style(&name)
+        && style.formatting_groups().2
+    {
+        if *warned & 2 == 0
+            && style.has_tab_stops()
+            && props.get(crate::Key::wire("tabs")).is_none()
+        {
+            *warned |= 2;
+            dropped.push("tabs");
+        }
+        if *warned & 4 == 0
+            && let Some(key) =
+                crate::format::odt::write::missing_border(style.resolved_properties().0, props)
+        {
+            *warned |= 4;
+            dropped.push(key);
+        }
+    }
+}
+
+/// Native items retain their structural addresses in the source. Replay
+/// builds their labeled paragraphs directly under the new body.
+pub(super) fn list(
+    out: &mut Out,
+    node: &Node<'_>,
+    doc: &super::Doc,
+    paragraphs: &mut usize,
+    depth: u8,
+) -> Result<()> {
+    for child in super::children(node) {
+        let item = child?;
+        for block in super::children(&item) {
+            let block = block?;
+            match block.kind() {
+                ElementKind::Paragraph => {
+                    *paragraphs += 1;
+                    super::paragraph(
+                        out,
+                        &block,
+                        "/body",
+                        &format!("/body/p[{paragraphs}]"),
+                        false,
+                        doc,
+                    )?;
+                },
+                ElementKind::List if depth < 8 => list(out, &block, doc, paragraphs, depth + 1)?,
+                _ => out.skip(&block),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Keep the original paragraph and all rich runs when replay has no
+/// space for an extra layout-only set on the cell's first paragraph.
+fn layout_only(item: &BatchItem<'_>) -> bool {
+    item.path
+        .as_deref()
+        .is_some_and(|p| p.ends_with("/p[1]") && p.contains("/tc["))
+        && item.props.as_ref().is_some_and(|props| {
+            props.iter().all(|(k, _)| {
+                let key = k.as_str();
+                matches!(
+                    key,
+                    "tabs" | "contextualSpacing" | "listStyle" | "numLevel" | "start"
+                ) || key.starts_with("border.")
+                    || key.starts_with("padding.")
+            })
+        })
+}
+
+/// A single plain run can share the paragraph add or the assignment
+/// which already formats a cell's first paragraph.
+pub(super) fn pack_text(out: &mut Out, first: usize, existing: bool) {
+    if let [set, run] = &mut out.items[first..]
+        && (!existing || layout_only(set))
+        && run.kind.as_deref() == Some(ElementKind::Run.as_str())
+        && let Some(props) = &run.props
+        && props.len() == 1
+        && let Some(text) = props.get(crate::Key::wire("text"))
+    {
+        set.props
+            .get_or_insert_default()
+            .push(crate::Key::wire("text"), text.clone());
+        out.items.pop();
+    }
+}
+
 fn body_inline(item: &BatchItem<'_>) -> bool {
     item.parent
         .as_deref()
@@ -40,15 +170,70 @@ fn body_inline(item: &BatchItem<'_>) -> bool {
         .is_some_and(|path| path.starts_with("/body/p["))
 }
 
-/// A bare run spanning the paragraph is already the full text. The leaf
-/// decodes exactly the same source range for both, including references.
-pub(super) fn single_text_run(paragraph: &Node<'_>) -> bool {
+/// One literal space between words needs no expansion. Encoded references,
+/// line breaks, tabs and collapsible space runs need the full ODF codec.
+fn literal(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    !text.starts_with(' ')
+        && memchr::memchr3(b'\t', b'\n', 11, bytes).is_none()
+        && memchr::memchr3(b'&', b'<', b'>', bytes).is_none()
+        && memchr::memchr3(b'"', b'\'', b'\r', bytes).is_none()
+        && memchr::memmem::find(bytes, b"  ").is_none()
+}
+
+/// A bare character run covering the paragraph has no attributes or
+/// style of its own. Emit it once without reconstructing a second copy
+/// for comparison before budgeting the final document edit.
+pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -> Result<bool> {
     let Some(leaf) = paragraph.as_odt().and_then(|node| node.leaf()) else {
-        return false;
+        return Ok(false);
     };
-    leaf.children().next().is_some_and(|child| {
+    let Some(child) = leaf.children().next().filter(|child| {
         child.kind() == litchi_odt::body::Kind::Text
             && child.range() == leaf.content_range()
             && child.next_sibling().is_none()
-    })
+    }) else {
+        return Ok(false);
+    };
+    let mut props = Props::new();
+    let raw = child.xml();
+    if literal(raw) {
+        props.push(crate::Key::wire("text"), raw.to_owned());
+    } else {
+        let text = super::text(paragraph)?;
+        if !text.is_empty() {
+            props.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
+        }
+    }
+    out.add(path, ElementKind::Run, props);
+    Ok(true)
+}
+
+/// A missing or unrepresentable target cannot be replayed as an ODT
+/// hyperlink. Retain its label in place and report the loss once.
+pub(super) fn plain_link(out: &mut Out, path: &str, add: &Props<'_>, text: &str) -> bool {
+    if add
+        .get(crate::keys::URL)
+        .and_then(crate::PropValue::as_text)
+        .is_some_and(|url| litchi_odt::body::check_href(url).is_ok())
+    {
+        return false;
+    }
+    if !out.omitted_odt_urls {
+        out.omitted_odt_urls = true;
+        out.warnings.push(
+            crate::Error::new(
+                crate::Code::UnsupportedProperty,
+                "dump kept link text without a usable ODT hyperlink target",
+            )
+            .with_property_wire("url")
+            .with_format(FileFormat::Odt),
+        );
+    }
+    out.add(
+        path,
+        ElementKind::Run,
+        Props::new().with(crate::Key::wire("text"), text.replace('\n', "\u{b}")),
+    );
+    true
 }

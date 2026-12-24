@@ -423,3 +423,63 @@ fn cell_links_in_a_batch_are_applied_not_skipped() {
         .unwrap();
     assert!(batch.file().get("/Sheet1/hyperlink[1]").is_ok());
 }
+
+#[cfg(any(feature = "xls", feature = "xlsb"))]
+#[test]
+fn formula_warnings_keep_the_format_and_the_callers_key() {
+    for format in [
+        #[cfg(feature = "xls")]
+        FileFormat::Xls,
+        #[cfg(feature = "xlsb")]
+        FileFormat::Xlsb,
+    ] {
+        let path = "/Sheet1/A1";
+        let book = create(format)
+            .unwrap()
+            .set(path, Props::from_wire([("value", "original")]))
+            .unwrap();
+        let styled = book
+            .apply(set(path, Props::from_wire([("font.bold", "true")])))
+            .unwrap();
+        for fields in [
+            [("font.bold", "true"), ("FoRmUlA", "Other!A1+1")],
+            [("FoRmUlA", "Other!A1+1"), ("font.bold", "true")],
+        ] {
+            let item = set(path, Props::from_wire(fields));
+            let result = book.apply_with(&item, &warn()).unwrap();
+            assert_eq!(
+                result.file().to_bytes().unwrap(),
+                styled.file().to_bytes().unwrap()
+            );
+            assert_eq!(result.value().warnings[0].property_wire(), Some("FoRmUlA"));
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let commit = book.batch_with([&item], &warn().mode(mode)).unwrap();
+                let ItemResult::Applied(applied) = &commit.value()[0] else {
+                    panic!("expected the format to be applied");
+                };
+                assert_eq!(applied.warnings[0].code(), Code::UnsupportedProperty);
+                assert_eq!(applied.warnings[0].property_wire(), Some("FoRmUlA"));
+                assert_eq!(
+                    commit.file().to_bytes().unwrap(),
+                    styled.file().to_bytes().unwrap()
+                );
+            }
+        }
+        let conflict = set(
+            path,
+            Props::from_wire([("value", "5"), ("FoRmUlA", "2^3^2")]),
+        );
+        let err = book.batch_with([&conflict], &warn()).unwrap_err();
+        assert_eq!(err.code(), Code::InvalidArgument);
+        assert_eq!(err.property_wire(), Some("FoRmUlA"));
+        for invalid in ["1+", "1E999"] {
+            let item = set(
+                path,
+                Props::from_wire([("FoRmUlA", invalid), ("font.bold", "true")]),
+            );
+            let err = book.apply_with(&item, &warn()).unwrap_err();
+            assert_eq!(err.code(), Code::InvalidValue);
+            assert_eq!(err.property_wire(), Some("FoRmUlA"));
+        }
+    }
+}
