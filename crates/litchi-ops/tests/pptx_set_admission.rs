@@ -146,13 +146,6 @@ fn a_reported_value_still_conflicts_with_an_overlapping_assignment() {
             (RUN, "font.latin", "Previous", "font", "NewFont"),
             (RUN, "font.cs", "Previous", "font", "NewFont"),
             (CELL, "padding.left", "2pt", "padding", "4pt"),
-            (
-                CELL,
-                "border.left",
-                "2pt solid FF0000",
-                "border.all",
-                "3pt solid 0000FF",
-            ),
             (PICTURE, "cropLeft", "10", "crop", "20,0,0,0"),
             (SHAPE, "lineWidth", "2pt", "line", "FF0000:3pt"),
             (SHAPE, "fontScale", "80%", "autoFit", "none"),

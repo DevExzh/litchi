@@ -22,6 +22,8 @@ mod ppt_chart;
 mod xls_cell_runs;
 #[path = "cli/xls_picture.rs"]
 mod xls_picture;
+#[path = "cli/xlsb_conversion.rs"]
+mod xlsb_conversion;
 
 const BIN: &str = env!("CARGO_BIN_EXE_litchi");
 

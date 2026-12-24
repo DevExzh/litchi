@@ -561,13 +561,16 @@ fn table_perimeter_and_merged_seams() {
             ["border.all=1pt solid #AABBCC", "border.left=none"],
             ["border.left=none", "border.all=1pt solid #AABBCC"],
         ] {
-            assert!(changed.set(TABLE, wire_entries(&assignments[..])).is_err());
+            let next = changed.set(TABLE, wire_entries(&assignments[..])).unwrap();
+            assert_eq!(prop(&next, anchor, "border.left").as_deref(), Some("none"));
+            assert_eq!(prop(&next, anchor, "border.right").as_deref(), Some(stroke));
         }
         let added = file
             .add(
                 "/slide[1]",
                 NewNode::wire("table")
                     .prop(Key::wire("data"), "a,b;c,d")
+                    .prop(Key::wire("border.horizontal"), "none")
                     .prop(Key::wire("border.all"), stroke),
             )
             .unwrap();
@@ -578,7 +581,11 @@ fn table_perimeter_and_merged_seams() {
             .unwrap();
         assert_eq!(prop(&result, path, "border.all"), None);
         assert_eq!(prop(&result, path, "border.right").as_deref(), Some("none"));
-        for key in ["border.horizontal", "border.vertical", "border.left"] {
+        assert_eq!(
+            prop(&result, path, "border.horizontal").as_deref(),
+            Some("none")
+        );
+        for key in ["border.vertical", "border.left"] {
             assert_eq!(prop(&result, path, key).as_deref(), Some(stroke));
         }
     }
@@ -626,5 +633,34 @@ fn merged_dividers_follow_the_anchor_and_update_existing_copies() {
             prop(&cleared, path, "border.right").as_deref(),
             Some("none")
         );
+    }
+}
+
+#[test]
+fn slide_cell_coordinates_expand_to_row_and_cell_steps() {
+    let path = "/slide[1]/table[1]/cell[1,2]";
+    let canonical = "/slide[1]/table[1]/tr[1]/tc[2]";
+    assert_eq!(
+        litchi_ops::path::Path::parse(path).unwrap().to_string(),
+        canonical
+    );
+    for invalid in [
+        "0,1",
+        "1,0",
+        "-1,2",
+        "1,2,3",
+        "1,",
+        "1,999999999999999999999",
+    ] {
+        assert!(litchi_ops::path::Path::parse(&format!("{TABLE}/cell[{invalid}]")).is_err());
+    }
+    for eager in [false, true] {
+        let file = open(&fixture(), eager);
+        assert_eq!(text(&file, path), "b1");
+        let edited = file
+            .set(path, props! {litchi_ops::Key::wire("text")=>"new"})
+            .unwrap();
+        assert_eq!(text(&reopen(&edited, eager), canonical), "new");
+        assert_eq!(text(&edited, "/slide[1]/table[1]/cell[2,1]"), "a2");
     }
 }

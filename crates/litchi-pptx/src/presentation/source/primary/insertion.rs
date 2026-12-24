@@ -38,7 +38,7 @@ struct EffectivePartDelta {
 pub(super) fn plan(
     package: &Package,
     position: Position,
-    layout_name: &str,
+    layout_name: crate::master_layout::selection::Selector<'_>,
     max_patch_bytes: Option<usize>,
 ) -> Result<(
     Arc<Vec<u8>>,
@@ -62,10 +62,10 @@ pub(super) fn plan(
         });
     }
     let selector_limit = crate::opened::Limits::default().max_text_bytes();
-    if layout_name.len() > selector_limit {
+    if layout_name.text().len() > selector_limit {
         return Err(Error::Limit {
             kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::NameBytes),
-            observed: layout_name.len(),
+            observed: layout_name.text().len(),
             maximum: selector_limit,
         });
     }
@@ -351,7 +351,7 @@ fn registered_layout(
     source: &litchi_opc::SourceBackedPackage,
     presentation_view: &litchi_opc::PartView<'_>,
     physical_root: &[u8],
-    layout_name: &str,
+    layout_name: crate::master_layout::selection::Selector<'_>,
 ) -> Result<PackURI> {
     crate::presentation::source_cross_copy::registered_source_layout_by_name(
         source,

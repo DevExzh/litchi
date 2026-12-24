@@ -755,7 +755,6 @@ fn slide_addition_refuses_properties_placements_and_limits_atomically() {
     let source = open(&fixture(), true);
     let before = source.to_bytes().unwrap();
     for (node, code) in [
-        (NewNode::wire("slide"), Code::MissingProperty),
         (NewNode::wire("picture"), Code::UnsupportedType),
         (NewNode::wire("chart"), Code::UnsupportedType),
         (NewNode::wire("ole"), Code::UnsupportedElement),

@@ -557,7 +557,16 @@ pub(super) fn parse_path<'a>(cursor: &mut Cursor<'a>, absolute: bool) -> Result<
         if path.steps.len() >= limits::MAX_STEPS {
             return Err(cursor.error(ErrorKind::LimitExceeded(Limit::Steps)));
         }
-        path.steps.push(step(cursor)?);
+        if let Some((row, column)) = slide_cell(&path, cursor)? {
+            if path.steps.len() + 2 > limits::MAX_STEPS {
+                return Err(cursor.error(ErrorKind::LimitExceeded(Limit::Steps)));
+            }
+            path.steps.push(Step::new("tr").with(Predicate::Index(row)));
+            path.steps
+                .push(Step::new("tc").with(Predicate::Index(column)));
+        } else {
+            path.steps.push(step(cursor)?);
+        }
         match cursor.peek() {
             None => return Ok(path),
             Some(b'/') => {
@@ -569,6 +578,43 @@ pub(super) fn parse_path<'a>(cursor: &mut Cursor<'a>, absolute: bool) -> Result<
             Some(_) => return Err(cursor.unexpected(Expected::StepEnd)),
         }
     }
+}
+
+/// Expand the slide table shorthand here so all consumers see the same
+/// row and cell steps, including paths followed by paragraph or run steps.
+fn slide_cell(
+    path: &Path<'_>,
+    cursor: &mut Cursor<'_>,
+) -> Result<Option<(super::Position, super::Position)>> {
+    if !super::text::starts_with_ci(cursor.rest(), b"cell[")
+        || !path
+            .steps()
+            .first()
+            .is_some_and(|s| s.name().eq_ignore_ascii_case("slide"))
+        || !path
+            .last()
+            .is_some_and(|s| s.name().eq_ignore_ascii_case("table"))
+    {
+        return Ok(None);
+    }
+    let start = cursor.pos() + 5;
+    let Some((pair, _)) = cursor.src()[start..cursor.end()].split_once(']') else {
+        return Ok(None);
+    };
+    let Some((row, column)) = pair.split_once(',') else {
+        return Ok(None);
+    };
+    if [row, column]
+        .iter()
+        .any(|s| s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Ok(None);
+    }
+    let end = start + pair.len();
+    let row = cursor.index(start, start + row.len())?;
+    let column = cursor.index(end - column.len(), end)?;
+    cursor.set_pos(end + 1);
+    Ok(Some((row, column)))
 }
 
 fn step<'a>(cursor: &mut Cursor<'a>) -> Result<Step<'a>> {
