@@ -2037,9 +2037,7 @@ fn validate_sheet_name(file: &Xlsb, targets: &[usize], name: &str) -> Result<()>
     if units == 0
         || units > 31
         || name.contains([':', '\\', '*', '?', '/', '[', ']'])
-        || name
-            .chars()
-            .any(|character| !is_xml_10_character(character))
+        || !litchi_core::xml::is_xml_text(name)
         || name.starts_with('\'')
         || name.ends_with('\'')
     {
@@ -2063,13 +2061,6 @@ fn validate_sheet_name(file: &Xlsb, targets: &[usize], name: &str) -> Result<()>
         );
     }
     Ok(())
-}
-
-const fn is_xml_10_character(character: char) -> bool {
-    matches!(character, '\u{9}' | '\u{a}' | '\u{d}')
-        || (character >= '\u{20}' && character <= '\u{d7ff}')
-        || (character >= '\u{e000}' && character <= '\u{fffd}')
-        || (character >= '\u{10000}' && character <= '\u{10ffff}')
 }
 
 fn caseless_key(value: &str) -> String {

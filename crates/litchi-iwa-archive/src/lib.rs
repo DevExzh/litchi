@@ -19,6 +19,8 @@ mod directory;
 mod error;
 mod ingress;
 mod limits;
+#[doc(hidden)]
+pub mod locality;
 mod logical;
 #[doc(hidden)]
 pub mod metadata;

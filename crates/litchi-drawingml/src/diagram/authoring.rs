@@ -395,9 +395,7 @@ impl Spec {
                     max_text,
                 ));
             }
-            if rest.chars().any(|character| {
-                !matches!(character, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
-            }) {
+            if !litchi_core::xml::is_xml_text(rest) {
                 return Err(Error::Invalid(
                     "SmartArt node text holds a character XML cannot carry".to_owned(),
                 ));

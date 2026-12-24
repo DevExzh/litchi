@@ -24,6 +24,7 @@ mod model;
 mod package;
 
 use crate::error::Error as XlsxError;
+pub(crate) use litchi_core::xml::is_xml_char as valid_xml10;
 
 pub use codec::{parse_refresh_intervals, write_refresh_intervals};
 pub use model::{
@@ -36,9 +37,4 @@ pub(crate) const MAX_INTERVALS: usize = super::MAX_ITEMS;
 
 pub(crate) fn limit(kind: LimitKind, observed: usize, maximum: usize) -> XlsxError {
     XlsxError::limit(kind, observed, maximum)
-}
-
-/// XML 1.0 fifth-edition `Char` production.
-pub(crate) const fn valid_xml10(value: char) -> bool {
-    matches!(value as u32, 0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
 }

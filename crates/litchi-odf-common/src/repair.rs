@@ -14,6 +14,7 @@
 //! bounded source-checked reversible patch; ordinary save paths do not invoke
 //! this module.
 
+use litchi_core::xml::is_ncname as is_xml_ncname;
 use std::{
     borrow::Cow,
     collections::HashSet,
@@ -2769,55 +2770,14 @@ fn is_xml_qname(value: &str) -> bool {
     is_xml_ncname(first) && parts.next().is_none_or(is_xml_ncname) && parts.next().is_none()
 }
 
-fn is_xml_ncname(value: &str) -> bool {
-    let mut characters = value.chars();
-    characters.next().is_some_and(xml_ncname_start) && characters.all(xml_ncname_character)
-}
-
-fn xml_ncname_start(value: char) -> bool {
-    matches!(
-        value,
-        'A'..='Z'
-            | '_'
-            | 'a'..='z'
-            | '\u{c0}'..='\u{d6}'
-            | '\u{d8}'..='\u{f6}'
-            | '\u{f8}'..='\u{2ff}'
-            | '\u{370}'..='\u{37d}'
-            | '\u{37f}'..='\u{1fff}'
-            | '\u{200c}'..='\u{200d}'
-            | '\u{2070}'..='\u{218f}'
-            | '\u{2c00}'..='\u{2fef}'
-            | '\u{3001}'..='\u{d7ff}'
-            | '\u{f900}'..='\u{fdcf}'
-            | '\u{fdf0}'..='\u{fffd}'
-            | '\u{10000}'..='\u{effff}'
-    )
-}
-
-fn xml_ncname_character(value: char) -> bool {
-    xml_ncname_start(value)
-        || matches!(
-            value,
-            '-' | '.' | '0'..='9' | '\u{b7}' | '\u{300}'..='\u{36f}' | '\u{203f}'..='\u{2040}'
-        )
-}
-
 fn validate_xml_string(value: &str) -> Result<(), RepairError> {
-    if value.chars().all(xml10_character) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(RepairError::Unsupported {
             reason: "XML member contains a forbidden XML 1.0 character",
         })
     }
-}
-
-fn xml10_character(value: char) -> bool {
-    matches!(value, '\u{9}' | '\u{a}' | '\u{d}')
-        || ('\u{20}'..='\u{d7ff}').contains(&value)
-        || ('\u{e000}'..='\u{fffd}').contains(&value)
-        || ('\u{10000}'..='\u{10ffff}').contains(&value)
 }
 
 fn trim_xml_whitespace(mut value: &[u8]) -> &[u8] {

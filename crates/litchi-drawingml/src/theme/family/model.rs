@@ -1,5 +1,6 @@
 //! Typed values for the DrawingML 2012 `themeFamily` fragment.
 
+use litchi_core::xml::is_xml_char;
 use std::{fmt, sync::Arc};
 
 use thiserror::Error as ThisError;
@@ -302,20 +303,13 @@ pub(crate) fn checked_name(value: &str) -> Result<Arc<str>> {
 }
 
 pub(crate) fn validate_xml_text(value: &str, field: &str) -> Result<()> {
-    if let Some(character) = value.chars().find(|character| !is_xml_1_0(*character)) {
+    if let Some(character) = value.chars().find(|character| !is_xml_char(*character)) {
         return Err(Error::Invalid(format!(
             "{field} contains an XML 1.0 forbidden character U+{:04X}",
             u32::from(character)
         )));
     }
     Ok(())
-}
-
-fn is_xml_1_0(character: char) -> bool {
-    matches!(character, '\u{9}' | '\u{A}' | '\u{D}')
-        || matches!(character, '\u{20}'..='\u{D7FF}')
-        || matches!(character, '\u{E000}'..='\u{FFFD}')
-        || matches!(character, '\u{10000}'..='\u{10FFFF}')
 }
 
 fn is_guid(value: &str) -> bool {

@@ -2286,18 +2286,9 @@ fn escaped_len_upper_bound(length: usize) -> CoreResult<usize> {
 /// normalization to change a checked source or cached scalar.  Literal tabs,
 /// line feeds, and carriage returns therefore use character references.
 fn push_xml_attribute(output: &mut String, value: &str) {
-    for character in value.chars() {
-        match character {
-            '&' => output.push_str("&amp;"),
-            '<' => output.push_str("&lt;"),
-            '>' => output.push_str("&gt;"),
-            '"' => output.push_str("&quot;"),
-            '\t' => output.push_str("&#9;"),
-            '\n' => output.push_str("&#10;"),
-            '\r' => output.push_str("&#13;"),
-            _ => output.push(character),
-        }
-    }
+    litchi_core::xml::AttributeEscapes::WITH_GREATER_THAN
+        .decimal()
+        .write_string(output, value);
 }
 
 fn render_source_declaration(source: &Source) -> CoreResult<String> {

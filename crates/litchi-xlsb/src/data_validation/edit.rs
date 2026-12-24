@@ -32,6 +32,7 @@ use std::ops::Range;
 
 use super::prelude::{Prelude, Step};
 use super::{RecordKind, Validation};
+use crate::formula::{ParsedFormula, Parser};
 use crate::package::Package;
 use crate::package::error::Result;
 use crate::part_edit::{
@@ -339,11 +340,57 @@ impl Edit {
     /// # Errors
     ///
     /// The errors of [`Self::add`], and an error for a missing position.
-    pub fn set(&mut self, sheet: usize, index: usize, validation: Validation) -> Result<bool> {
+    pub fn set(&mut self, sheet: usize, index: usize, mut validation: Validation) -> Result<bool> {
         let existing = self.validations(sheet)?;
         let previous = existing
             .get(index)
             .ok_or_else(|| invalid("the validation is missing"))?;
+        // A displayed expression can include grouping supplied by the reader.
+        // Reuse its tokens only when the origin and interpretation still match.
+        if previous.cell_ranges == validation.cell_ranges
+            && previous.validation_type == validation.validation_type
+            && previous.string_list == validation.string_list
+        {
+            let limits = self.staged.raw_limits();
+            if validation.formula1_binary.is_none()
+                && previous.formula1 == validation.formula1
+                && previous.list_formula == validation.list_formula
+            {
+                validation.formula1_binary = reusable(
+                    &previous.cell_ranges,
+                    previous.formula1_binary.as_ref(),
+                    limits,
+                );
+            }
+            if validation.formula2_binary.is_none() && previous.formula2 == validation.formula2 {
+                validation.formula2_binary = reusable(
+                    &previous.cell_ranges,
+                    previous.formula2_binary.as_ref(),
+                    limits,
+                );
+            }
+        }
+        // Excel stores relative references as offsets from the origin. A rule
+        // that only moves keeps the displayed text, so its offsets change.
+        if let (Some(from), Some(to)) = (
+            origin(&previous.cell_ranges),
+            origin(&validation.cell_ranges),
+        ) && from != to
+        {
+            let limits = self.staged.raw_limits();
+            if validation.formula1 == previous.formula1
+                && validation.formula1_binary == previous.formula1_binary
+                && let Some(formula) = &mut validation.formula1_binary
+            {
+                rebase(formula, from, to, limits);
+            }
+            if validation.formula2 == previous.formula2
+                && validation.formula2_binary == previous.formula2_binary
+                && let Some(formula) = &mut validation.formula2_binary
+            {
+                rebase(formula, from, to, limits);
+            }
+        }
         if previous == &validation {
             return Ok(false);
         }
@@ -387,6 +434,85 @@ pub(crate) fn classic(validations: Vec<Validation>) -> Vec<Validation> {
         .collect()
 }
 
+/// The row and column relative references of a rule count from: the top left
+/// cell of its first range, also when another range starts before it.
+fn origin(ranges: &str) -> Option<(u32, u32)> {
+    let first = crate::formula::Range::parse_a1(ranges.split_whitespace().next()?).ok()?;
+    Some((first.row_first, first.col_first))
+}
+
+fn token_spans(
+    formula: &ParsedFormula,
+    (row, column): (u32, u32),
+    limits: crate::raw::Limits,
+) -> Option<Vec<Range<usize>>> {
+    let tokens =
+        Parser::with_base_cell_and_extra(&formula.rgce, &formula.rgcb, row, column, limits)
+            .parse_spanned()
+            .ok()?;
+    Some(tokens.into_iter().map(|(_, span)| span).collect())
+}
+
+/// Keep the cells the offset tokens refer to when the origin moves. A
+/// formula that cannot be read keeps its tokens.
+fn rebase(
+    formula: &mut ParsedFormula,
+    from: (u32, u32),
+    to: (u32, u32),
+    limits: crate::raw::Limits,
+) {
+    const ROW: u32 = litchi_sheet::formula::MAX_ROW;
+    const COLUMN: u32 = litchi_sheet::formula::MAX_COLUMN;
+    for span in token_spans(formula, from, limits).unwrap_or_default() {
+        let token = &mut formula.rgce[span];
+        // PtgRefN and PtgAreaN: the rows, then the columns whose two high
+        // bits say which axes are relative.
+        let ends = match (token[0] & 0x1f, token.len()) {
+            (0x0c, 7) => 1,
+            (0x0d, 13) => 2,
+            _ => continue,
+        };
+        for end in 0..ends {
+            let row_at = 1 + 4 * end;
+            let column_at = 1 + 4 * ends + 2 * end;
+            let field = u16::from_le_bytes([token[column_at], token[column_at + 1]]);
+            if field & 0x8000 != 0 {
+                let mut row = [0; 4];
+                row.copy_from_slice(&token[row_at..row_at + 4]);
+                let row = u32::from_le_bytes(row)
+                    .wrapping_add(from.0)
+                    .wrapping_sub(to.0)
+                    & ROW;
+                token[row_at..row_at + 4].copy_from_slice(&row.to_le_bytes());
+            }
+            if field & 0x4000 != 0 {
+                let column = u32::from(field).wrapping_add(from.1).wrapping_sub(to.1) & COLUMN;
+                let field = (field & 0xc000) | column as u16;
+                token[column_at..column_at + 2].copy_from_slice(&field.to_le_bytes());
+            }
+        }
+    }
+}
+
+fn reusable(
+    ranges: &str,
+    formula: Option<&ParsedFormula>,
+    limits: crate::raw::Limits,
+) -> Option<ParsedFormula> {
+    let formula = formula?;
+    // Older writers used cell tokens for relative operands. Recompile those
+    // even when the displayed A1 text matches, so Office gets the offsets.
+    for span in token_spans(formula, origin(ranges)?, limits)? {
+        let bytes = &formula.rgce[span];
+        match bytes[0] & 0x1f {
+            4 if bytes.len() == 7 && bytes[6] & 0xc0 != 0 => return None,
+            5 if bytes.len() == 13 && (bytes[10] | bytes[12]) & 0xc0 != 0 => return None,
+            _ => {},
+        }
+    }
+    Some(formula.clone())
+}
+
 fn encode(validation: &Validation, limits: crate::raw::Limits) -> Result<Vec<u8>> {
     if validation.record_kind != RecordKind::Classic {
         return Err(invalid(
@@ -400,6 +526,75 @@ fn encode(validation: &Validation, limits: crate::raw::Limits) -> Result<Vec<u8>
 mod tests {
     use crate::Package;
     use crate::data_validation::Validation;
+
+    #[test]
+    fn validation_references_use_the_first_range_as_origin() {
+        let package = Package::new().unwrap();
+        let mut edit = package.edit_data_validations().unwrap();
+        let mut custom = Validation::new(7, "I2:I4".to_owned());
+        custom.formula1 = Some("MOD(I2,2)=0".to_owned());
+        edit.add(0, custom).unwrap();
+        let mut bounds = Validation::new(1, "D5:D9 A1".to_owned());
+        bounds.formula1 = Some("$A1".to_owned());
+        bounds.formula2 = Some("SUM(B$2:$C3)".to_owned());
+        edit.add(0, bounds).unwrap();
+        let after = edit.commit().unwrap().into_package();
+        let rules = after
+            .edit_data_validations()
+            .unwrap()
+            .validations(0)
+            .unwrap();
+        // Excel's custom rule in excel-interaction-print.xlsb uses PtgRefN.
+        assert_eq!(
+            rules[0].formula1_binary.as_ref().unwrap().rgce,
+            [
+                0x4c, 0, 0, 0, 0, 0, 0xc0, 0x1e, 2, 0, 0x41, 0x27, 0, 0x1e, 0, 0, 0x0b
+            ]
+        );
+        let mut same = rules[0].clone();
+        same.formula1_binary = None;
+        let mut edit = after.edit_data_validations().unwrap();
+        assert!(!edit.set(0, 0, same).unwrap());
+        assert_eq!(rules[1].formula1.as_deref(), Some("$A1"));
+        assert_eq!(rules[1].formula2.as_deref(), Some("SUM(B$2:$C3)"));
+        assert_eq!(
+            rules[1].formula1_binary.as_ref().unwrap().rgce,
+            [0x4c, 0xfc, 0xff, 0x0f, 0, 0, 0x80]
+        );
+        assert_eq!(rules[1].formula2_binary.as_ref().unwrap().rgce[0], 0x2d);
+    }
+
+    #[test]
+    fn a_moved_rule_keeps_the_text_of_its_formulas() {
+        let mut edit = Package::new().unwrap().edit_data_validations().unwrap();
+        let rule = |range: &str| {
+            let mut rule = Validation::new(1, range.to_owned());
+            rule.formula1 = Some("$A1+B$2+XFD1048576".to_owned());
+            rule.formula2 = Some("SUM(C4:$E6)+$F$7".to_owned());
+            rule
+        };
+        edit.add(0, rule("D5:D9")).unwrap();
+        let source = edit.commit().unwrap().into_package();
+        for range in ["J20", "A1:B2 D5", "XFD1048576"] {
+            let mut edit = source.edit_data_validations().unwrap();
+            let before = edit.validations(0).unwrap().remove(0);
+            let mut moved = before.clone();
+            moved.cell_ranges = range.to_owned();
+            assert!(edit.set(0, 0, moved).unwrap());
+            let after = edit.commit().unwrap().into_package();
+            let mut edit = after.edit_data_validations().unwrap();
+            let after = edit.validations(0).unwrap().remove(0);
+            assert_eq!(after.cell_ranges, range);
+            assert_eq!(after.formula1, before.formula1, "{range}");
+            assert_eq!(after.formula2, before.formula2, "{range}");
+            // The tokens are the ones the text compiles to at the new place.
+            edit.remove(0, 0).unwrap();
+            edit.add(0, rule(range)).unwrap();
+            let typed = edit.validations(0).unwrap().remove(0);
+            assert_eq!(after.formula1_binary, typed.formula1_binary, "{range}");
+            assert_eq!(after.formula2_binary, typed.formula2_binary, "{range}");
+        }
+    }
 
     #[test]
     fn add_set_remove_replay() {
