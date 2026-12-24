@@ -150,6 +150,7 @@ pub(super) fn slot(index: u16) -> Option<NonZeroU16> {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RunFormatPatch {
     flags: RunFlags,
+    pub(super) scripts: super::scripts::Scripts,
     pub(super) font: Option<NonZeroU16>,
     pub(super) color: Option<NonZeroU16>,
     pub(super) highlight: Option<NonZeroU16>,
@@ -161,7 +162,7 @@ pub struct RunFormatPatch {
     pub(super) expansion: Option<CharacterExpansion>,
 }
 
-const _: () = assert!(size_of::<RunFormatPatch>() <= 24);
+const _: () = assert!(size_of::<RunFormatPatch>() <= 56);
 
 impl RunFormatPatch {
     /// Resolve this patch's primary font name against its source package.
@@ -236,6 +237,7 @@ impl RunFormatPatch {
     #[must_use]
     pub const fn new() -> Self {
         Self {
+            scripts: super::scripts::Scripts::EMPTY,
             flags: RunFlags {
                 present: 0,
                 values: 0,
@@ -390,6 +392,7 @@ impl RunFormatPatch {
     }
 
     pub(super) fn resolved(mut self, current: &crate::types::Formatting) -> Self {
+        self.resolve_scripts(current);
         if let Some(request) = self.script {
             let baseline = effective_baseline(current);
             let script = Script::from_baseline(baseline);
@@ -425,7 +428,8 @@ impl RunFormatPatch {
     /// Returns whether this patch names no character facet.
     #[must_use]
     pub const fn is_empty(self) -> bool {
-        self.flags.present == 0
+        self.scripts.is_empty()
+            && self.flags.present == 0
             && self.font.is_none()
             && self.color.is_none()
             && self.highlight.is_none()
@@ -500,7 +504,10 @@ impl RunFormatPatch {
     /// Capture the writable local facets of a run for comparison within this package.
     #[must_use]
     pub fn from_run(run: crate::text::Run<'_>) -> Self {
-        Self::capture(run.format().raw())
+        let f = run.format().raw();
+        let mut patch = Self::capture(f);
+        patch.scripts.active = f.character_type;
+        patch
     }
 
     /// Whether this request changes a snapshot obtained with [`Self::from_run`].
@@ -509,11 +516,18 @@ impl RunFormatPatch {
         if let (Some(new), Some(old)) = (self.script, current.script) {
             self.script = Some(new.resolve(old));
         }
+        let mut current = current;
+        current.scripts = current.scripts.only(self.scripts);
         !Self::changed_from(current, self).is_empty()
     }
 
-    // Internal style declarations only. The ordinary run API exposes
-    // primary text formatting and does not set these flags.
+    /// Set bold or italic for complex scripts, preserving unspecified flags.
+    #[must_use]
+    pub fn with_associated(mut self, bold: Option<bool>, italic: Option<bool>) -> Self {
+        self.set_associated(bold, italic);
+        self
+    }
+
     pub(super) fn set_associated(&mut self, bold: Option<bool>, italic: Option<bool>) {
         if let Some(value) = bold {
             self.flags.set(Flag::AssociatedBold, value);
@@ -523,11 +537,40 @@ impl RunFormatPatch {
         }
     }
 
-    pub(super) fn associated_bold(self) -> Option<bool> {
+    /// Requested complex-script bold setting.
+    pub fn associated_bold(self) -> Option<bool> {
         self.flags.get(Flag::AssociatedBold)
     }
-    pub(super) fn associated_italic(self) -> Option<bool> {
+    /// Requested complex-script italic setting.
+    pub fn associated_italic(self) -> Option<bool> {
         self.flags.get(Flag::AssociatedItalic)
+    }
+
+    pub(super) fn style_changes(
+        mut self,
+        source: &Package,
+        position: litchi_core::Position,
+    ) -> Self {
+        use crate::style::Property as P;
+        if self.has_script_controls() {
+            self.scripts.skip_equal(source, position);
+            for (key, flag, value) in [
+                (P::ComplexBold, Flag::AssociatedBold, self.associated_bold()),
+                (
+                    P::ComplexItalic,
+                    Flag::AssociatedItalic,
+                    self.associated_italic(),
+                ),
+            ] {
+                if let Some(value) = value
+                    && let Some(style) = source.style_property_source(position, key)
+                    && source.body().style_format(style).script_value(key) == Some(value.into())
+                {
+                    self.flags = self.flags.only(!(1 << flag as u8));
+                }
+            }
+        }
+        self
     }
 
     pub(super) fn restyle(mut self, old: Self, format: &crate::types::Formatting) -> Self {
@@ -538,19 +581,27 @@ impl RunFormatPatch {
             self.associated_italic()
                 .map(|_| format.associated.italic.unwrap_or(false)),
         );
+        self.scripts.restyle(old.scripts, current.scripts);
+        if format.character_grid.is_some() && format.character_grid != old.scripts.grid {
+            self.scripts.grid = format.character_grid;
+        }
         let own = Self::changed_from(old, current);
         self.flags.values = (self.flags.values & !own.flags.present) | own.flags.values;
         self.font = own.font.or(self.font);
+        if let Some(font) = own.font {
+            self.scripts.keep_primary(format, font);
+        }
         self.color = own.color.or(self.color);
         self.size = own.size.or(self.size);
         self.underline = own.underline.or(self.underline);
         self.script = own.script.or(self.script);
         self.expansion = own.expansion.or(self.expansion);
-        self
+        self.resolved(format)
     }
 
     fn capture(formatting: &crate::types::Formatting) -> Self {
         Self {
+            scripts: super::scripts::Scripts::capture(formatting),
             font: slot(formatting.font_ref),
             color: slot(formatting.color_ref),
             highlight: formatting.highlight_color.and_then(slot),
@@ -564,6 +615,7 @@ impl RunFormatPatch {
             script: Some(Script::from_baseline(effective_baseline(formatting))),
             ..Self::new()
         }
+        .with_associated(formatting.associated.bold, formatting.associated.italic)
         .with_bold(formatting.bold)
         .with_italic(formatting.italic)
         .with_strike(formatting.strike)
@@ -588,9 +640,13 @@ impl RunFormatPatch {
     }
 
     pub(super) fn from_format(formatting: &crate::types::Formatting, requested: Self) -> Self {
-        let current = Self::capture(formatting);
+        let mut current = Self::capture(formatting);
+        current.scripts = current.scripts.only(requested.scripts);
+        current.flags = current.flags.only(requested.flags.present);
+        current.resolve_scripts(formatting);
         Self {
-            flags: current.flags.only(requested.flags.present),
+            scripts: current.scripts,
+            flags: current.flags,
             font: requested.font.and(current.font),
             color: requested.color.and(current.color),
             highlight: requested.highlight.and(current.highlight),
@@ -616,6 +672,7 @@ impl RunFormatPatch {
 
     pub(super) fn changed_from(before: Self, after: Self) -> Self {
         Self {
+            scripts: after.scripts.changed(before.scripts),
             flags: after
                 .flags
                 .only((before.flags.values ^ after.flags.values) | !before.flags.present),
@@ -644,6 +701,13 @@ impl RunFormatPatch {
     pub(super) fn apply_to(self, formatting: &mut crate::types::Formatting) {
         if let Some(value) = self.font {
             formatting.font_ref = value.get() - 1;
+            if self.selected_font().is_none()
+                && let Some(active) = formatting.character_type
+            {
+                if let Some(slot) = formatting.script_fonts.get_mut(active as usize) {
+                    *slot = Some(value);
+                }
+            }
         }
         if let Some(value) = self.color {
             formatting.color_ref = value.get() - 1;
@@ -665,6 +729,9 @@ impl RunFormatPatch {
         }
         if let Some(value) = self.italic() {
             formatting.italic = value;
+        }
+        if self.has_script_controls() {
+            let _ = self.script_controls(formatting, None);
         }
         if let Some(value) = self.associated_bold() {
             formatting.associated.bold = Some(value);

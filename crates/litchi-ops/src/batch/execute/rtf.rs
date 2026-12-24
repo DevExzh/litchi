@@ -1,4 +1,4 @@
-//! RTF paragraph style and fill refusals can surface only when a joined
+//! RTF style, fill and script refusals can surface only when a joined
 //! native edit is published. Keep that publication inside a savepoint so
 //! warning mode can retry the refused assignment on its own.
 
@@ -12,7 +12,7 @@ pub(super) fn candidate(item: &BatchItem<'_>) -> bool {
         && item
             .props
             .as_ref()
-            .is_some_and(crate::format::rtf::write::coalesce::appearance_set)
+            .is_some_and(crate::format::rtf::write::coalesce::deferred_set)
 }
 
 fn single(edit: &mut Edit, item: &BatchItem<'_>, index: usize) -> Result<Applied> {
