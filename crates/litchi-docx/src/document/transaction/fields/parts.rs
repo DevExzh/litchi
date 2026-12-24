@@ -1,7 +1,7 @@
 //! Exact ranges of field contents. Delimiters can share a run with text
 //! outside the field, and a field can have results in several paragraphs.
 
-use crate::document::NoteKind;
+use crate::document::{NoteKind, substitute::OBJECT};
 use std::ops::Range;
 
 use super::{
@@ -296,16 +296,99 @@ impl Fields {
         }
     }
 
+    // Text slots separated by direct child fields. A nested field in a
+    // result is outside this span and never becomes part of the code.
+    fn segments(&self, index: usize) -> Option<Vec<Range<usize>>> {
+        let Markup::Complex { begin, stage } = &self.fields.get(index)?.markup else {
+            return None;
+        };
+        let mut at = begin.character.as_ref()?.end;
+        let end = stage.end()?;
+        let stop = stage.separate().unwrap_or(end).character.as_ref()?.start;
+        let mut spans = Vec::new();
+        for child in &self.fields[index + 1..] {
+            if child.parent.is_none_or(|n| n < index) {
+                break;
+            }
+            if child.parent == Some(index) {
+                let nested = child.extent()?;
+                if nested.start >= stop {
+                    break;
+                }
+                if nested.start < at || nested.end > stop {
+                    return None;
+                }
+                spans.push(at..nested.start);
+                at = nested.end;
+            }
+        }
+        if at > stop {
+            return None;
+        }
+        spans.push(at..stop);
+        Some(spans)
+    }
+
+    /// Outer instruction text with a single object replacement character
+    /// per nested operand. Returns `None` for incomplete or ambiguous fields.
+    /// Keep these placeholders in order when sending [`super::Update::Instruction`].
+    #[must_use]
+    pub fn nested_instruction(&self, index: usize) -> Option<String> {
+        let spans = self.segments(index)?;
+        if spans.len() < 2 {
+            return None;
+        }
+        let mut code = String::new();
+        for (i, span) in spans.into_iter().enumerate() {
+            if i != 0 {
+                code.push(OBJECT);
+            }
+            for part in self.parts(span) {
+                if part.code.is_some() {
+                    let text = super::decode_text_fragment(&self.xml[part.range.clone()]).ok()?;
+                    if text.contains(OBJECT) {
+                        return None;
+                    }
+                    code.push_str(&text);
+                }
+            }
+        }
+        Some(code)
+    }
+
+    /// Whether updated outer text fits the existing instruction runs while
+    /// retaining all nested operands in place.
+    #[must_use]
+    pub fn accepts_nested_instruction(&self, index: usize, code: &str) -> bool {
+        let Some(spans) = self.segments(index) else {
+            return false;
+        };
+        if spans.len() < 2 || spans.len() != code.split(OBJECT).count() {
+            return false;
+        }
+        spans
+            .into_iter()
+            .zip(code.split(OBJECT))
+            .all(|(span, part)| {
+                part.is_empty() || self.parts(span).iter().any(|p| p.code.is_some())
+            })
+    }
+
+    fn rewrite_slots(&self, span: Range<usize>, instruction: &str, splices: &mut Splices) {
+        let mut code = String::new();
+        escape(&mut code, instruction);
+        for slot in self.parts(span).iter().filter_map(|p| p.code.as_ref()) {
+            splices.push((slot.start, slot.end, std::mem::take(&mut code).into_bytes()));
+        }
+    }
+
     pub(super) fn rewrite_instruction(
         &self,
         index: usize,
         instruction: &str,
         splices: &mut Splices,
     ) -> Result<(), Refusal> {
-        if !self.accepts_instruction(index) {
-            return Err(Refusal::FieldInterior);
-        }
-        let field = &self.fields[index];
+        let field = self.fields.get(index).ok_or(Refusal::FieldNotFound)?;
         let (tag, code) = match &field.markup {
             Markup::Simple(simple) => (
                 simple.element.start..simple.start_tag_end,
@@ -318,14 +401,25 @@ impl Fields {
                     .or(stage.end())
                     .and_then(|m| m.character.as_ref())
                     .ok_or(Refusal::FieldInterior)?;
-                let mut code = String::new();
-                escape(&mut code, instruction);
-                for slot in self
-                    .parts(head.end..tail.start)
-                    .iter()
-                    .filter_map(|p| p.code.as_ref())
-                {
-                    splices.push((slot.start, slot.end, std::mem::take(&mut code).into_bytes()));
+                if self.accepts_instruction(index) {
+                    self.rewrite_slots(head.end..tail.start, instruction, splices);
+                } else {
+                    if !self.accepts_nested_instruction(index, instruction) {
+                        return Err(Refusal::FieldInterior);
+                    }
+                    let spans = self.segments(index).ok_or(Refusal::FieldInterior)?;
+                    let old = self
+                        .nested_instruction(index)
+                        .ok_or(Refusal::FieldInterior)?;
+                    for ((span, before), new) in spans
+                        .into_iter()
+                        .zip(old.split(OBJECT))
+                        .zip(instruction.split(OBJECT))
+                    {
+                        if before != new {
+                            self.rewrite_slots(span, new, splices);
+                        }
+                    }
                 }
                 (head.clone(), None)
             },

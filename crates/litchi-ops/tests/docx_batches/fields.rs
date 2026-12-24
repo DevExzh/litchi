@@ -446,3 +446,88 @@ fn removing_a_field_releases_only_its_unshared_resources() {
         );
     }
 }
+
+#[test]
+fn raw_code_wins_on_add_and_warning_mode_keeps_supported_assignments() {
+    use litchi_ops::batch::{Options, Unsupported};
+    use litchi_ops::{BatchItem, ItemResult, Props};
+    let source = litchi_ops::open_bytes(super::bytes()).unwrap();
+    for kind in ["field", "page", "seq", "mergefield"] {
+        let add = NewNode::wire(kind)
+            .prop(Key::wire("name"), "")
+            .prop(Key::wire("fieldType"), "page")
+            .prop(Key::wire("instruction"), "NUMPAGES");
+        let file = source.add("/body", add).unwrap().file;
+        assert_eq!(
+            layout_value(&file, "/field[1]", "instruction").as_deref(),
+            Some("NUMPAGES")
+        );
+    }
+    for (kind, name) in [("mergefield", "A"), ("ref", "A B")] {
+        let file = source
+            .add(
+                "/body",
+                NewNode::wire("field")
+                    .prop(Key::wire("fieldType"), kind)
+                    .prop(Key::wire("name"), format!("\"{name}\"")),
+            )
+            .unwrap()
+            .file;
+        assert_eq!(
+            layout_value(&file, "/field[1]", "name").as_deref(),
+            Some(name)
+        );
+        assert_eq!(
+            file.get("/field[1]")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some(format!("«{name}»").as_str())
+        );
+    }
+    let page = page_with("PAGE");
+    let opts = Options::new().unsupported(Unsupported::Warn);
+    for pair in [
+        [("TyPe", "page"), ("code", "NUMPAGES")],
+        [("code", "NUMPAGES"), ("TyPe", "page")],
+    ] {
+        let mut item = BatchItem::new("set");
+        item.path = Some("/field[1]".into());
+        item.props = Some(Props::from_wire(pair));
+        let edit = page.batch_with([item], &opts).unwrap();
+        let ItemResult::Applied(done) = &edit.value()[0] else {
+            panic!("instruction was dropped")
+        };
+        assert_eq!(done.warnings[0].property_wire(), Some("TyPe"));
+        assert_eq!(
+            layout_value(edit.file(), "/field[1]", "instruction").as_deref(),
+            Some("NUMPAGES")
+        );
+    }
+}
+
+#[test]
+fn changing_an_if_result_keeps_the_nested_comparison_operand() {
+    for operand in [
+        r#"<w:r><w:fldChar w:fldCharType="begin"/><w:instrText>PAGE</w:instrText><w:fldChar w:fldCharType="separate"/><w:t>1</w:t><w:fldChar w:fldCharType="end"/></w:r>"#,
+        r#"<w:fldSimple w:instr=" MERGEFIELD Code "><w:r><w:instrText>Alex</w:instrText></w:r></w:fldSimple>"#,
+    ] {
+        let xml=XML.replace("<w:sectPr/>",&format!(r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText> IF </w:instrText></w:r>{operand}<w:r><w:instrText> = 1 "yes" </w:instrText><w:fldChar w:fldCharType="separate"/><w:t>yes</w:t><w:fldChar w:fldCharType="end"/></w:r></w:p>"#));
+        let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+        let set = file
+            .set("/field[1]", props! {Key::wire("falseText")=>"no"})
+            .unwrap();
+        let xml = main_document_xml(&set);
+        assert!(
+            xml.contains(operand) && xml.contains("&quot;yes&quot; &quot;no&quot;"),
+            "{xml}"
+        );
+        assert_eq!(set.query("field").unwrap().count(), 2);
+        assert!(
+            set.set("/field[1]", props! {Key::wire("expression")=>"2=2"})
+                .is_err()
+        );
+    }
+}

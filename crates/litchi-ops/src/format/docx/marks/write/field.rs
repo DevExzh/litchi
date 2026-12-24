@@ -239,14 +239,22 @@ impl MarkValues {
         let Some(key) = instruction::instruction_key(props) else {
             return Ok(None);
         };
-        let (new, _) = self.code(props, Some(old), None)?;
-        if new.trim() == old.trim() {
+        let nested = if !index.accepts_instruction(position) && self.instruction.is_none() {
+            index.nested_instruction(position)
+        } else {
+            None
+        };
+        let source = nested.as_deref().unwrap_or(old);
+        let (new, _) = self.code(props, Some(source), None)?;
+        if new.trim() == source.trim() {
             return Ok(None);
         }
-        if !index.accepts_instruction(position) {
+        if !index.accepts_instruction(position)
+            && (nested.is_none() || !index.accepts_nested_instruction(position, &new))
+        {
             return Err(error(
                 Code::UnsupportedProperty,
-                "the field instruction contains a nested field or incomplete markers",
+                "the edit would replace a nested field or incomplete instruction",
             )
             .with_property_wire(key));
         }
