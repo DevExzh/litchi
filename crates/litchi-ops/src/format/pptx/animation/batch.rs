@@ -1,32 +1,25 @@
 //! Consecutive animation commands share one native transaction across slides.
-//! Any admission or publication failure goes through the usual item dispatch.
-use super::super::node::TreeItem;
+//! The first command that cannot join ends the group; it and the commands
+//! after it go through the usual item dispatch, as does a refused commit.
 use super::*;
 use crate::batch::{BatchItem, BatchOp};
-use std::collections::HashMap;
 
 type Paths = Vec<Option<Box<Path<'static>>>>;
-#[derive(Default)]
+
+/// The effects a slide has after the commands so far.
 struct Plan {
-    objects: [Vec<TreeItem>; 3],
+    slide: usize,
     effects: Vec<Playback>,
+    /// Effects removed from the start stay until the commit.
     first: usize,
     main_end: usize,
 }
 
-fn slot(k: Kind) -> usize {
-    match k {
-        Kind::Picture => 1,
-        Kind::Chart => 2,
-        _ => 0,
+fn index(step: &Step<'_>, name: fn(&str) -> bool) -> Option<usize> {
+    match step.predicates() {
+        [Predicate::Index(n)] if name(step.name()) => Some(n.get()),
+        _ => None,
     }
-}
-
-fn index(step: &Step<'_>) -> Option<usize> {
-    let [Predicate::Index(n)] = step.predicates() else {
-        return None;
-    };
-    Some(n.get())
 }
 
 pub(in crate::format::pptx) fn candidate(item: &BatchItem<'_>) -> bool {
@@ -44,99 +37,14 @@ impl Pptx {
         items: &[BatchItem<'_>],
         limits: &SemanticLimits,
     ) -> Option<(Commit, Paths)> {
-        let mut plans = Vec::<(usize, Plan)>::new();
-        let mut by_slide = HashMap::new();
+        let mut plans = Vec::new();
         let mut paths = Vec::new();
-        let mut bytes = 0usize;
+        let mut bytes = 0;
         for item in items {
-            let op = BatchOp::try_from(item).ok()?;
-            let (parent, props, add) = match &op {
-                BatchOp::Add { parent, node }
-                    if kind(node.kind_name())
-                        && matches!(node.placement(), None | Some(Placement::End)) =>
-                {
-                    (parent, Some(node.props()), true)
-                },
-                BatchOp::Set { target, props } => (target.path()?, Some(props.as_ref()), false),
-                BatchOp::Remove { target } => (target.path()?, None, false),
-                _ => break,
-            };
-            let [slide, t, rest @ ..] = parent.path().steps() else {
+            let Some(path) = self.stage(&mut plans, &mut bytes, item, limits) else {
                 break;
             };
-            if !parent.path().is_absolute() || !slide.name().eq_ignore_ascii_case("slide") {
-                break;
-            }
-            let n = index(slide)?;
-            let ordinal = index(t)?;
-            let pos = *by_slide.entry(n).or_insert(plans.len());
-            if pos == plans.len() {
-                let mut plan = Plan {
-                    effects: self.animation_effects(n).ok()?.to_vec(),
-                    ..Default::default()
-                };
-                plan.main_end = append_at(&plan.effects);
-                if add {
-                    let scene = self.slide_scene(n).ok()??;
-                    for h in scene.roots() {
-                        if let Some(k @ (Kind::Shape | Kind::Picture | Kind::Chart)) =
-                            super::super::steps::tree_kind(&h)
-                        {
-                            plan.objects[slot(k)].push(TreeItem::new(n as u32, k, h, 0));
-                        }
-                    }
-                }
-                plans.push((n, plan));
-            }
-            let plan = &mut plans[pos].1;
-            if let Some(p) = props {
-                bytes = bytes.checked_add(charge(p, limits).ok()?)?;
-                if bytes > limits.max_staged_bytes() {
-                    return None;
-                }
-            }
-            if add {
-                let k = match t.name() {
-                    "shape" | "textbox" => Kind::Shape,
-                    "picture" => Kind::Picture,
-                    "chart" => Kind::Chart,
-                    _ => break,
-                };
-                let tree = plan.objects[slot(k)].get(ordinal)?;
-                let paragraph = match rest {
-                    [] => None,
-                    [step] if k == Kind::Shape && step.name() == "paragraph" => {
-                        let p = index(step)?;
-                        tree.body().ok()??.paragraphs.get(p)?;
-                        Some(p as u32)
-                    },
-                    _ => break,
-                };
-                let mut effect = target_effect(tree, paragraph).ok()?;
-                props::apply(&mut effect, props?).ok()?;
-                paths.push(Some(Box::new(path(n, plan.main_end))));
-                plan.main_end += 1;
-                plan.effects.push(effect);
-            } else if rest.is_empty() && kind(t.name()) {
-                let at = plan.first.checked_add(ordinal)?;
-                let p = plan.effects.get_mut(at)?;
-                if let Some(props) = props {
-                    let before = p.clone();
-                    props::apply(p, props).ok()?;
-                    if *p == before {
-                        break;
-                    }
-                } else if ordinal == 0 {
-                    plan.first += 1;
-                } else if at + 1 == plan.effects.len() {
-                    plan.effects.pop();
-                } else {
-                    break;
-                }
-                paths.push(None);
-            } else {
-                break;
-            }
+            paths.push(path);
         }
         if paths.is_empty() {
             return None;
@@ -146,11 +54,95 @@ impl Pptx {
         let mut edit = base
             .edit_with_options(opened_edit_options(limits.max_snapshot_bytes()))
             .ok()?;
-        for (n, plan) in plans {
-            edit.set_animations(n, &plan.effects[plan.first..]).ok()?;
+        for plan in plans {
+            edit.set_animations(plan.slide, &plan.effects[plan.first..])
+                .ok()?;
         }
         let mut commit = self.commit_native(source, edit).ok()?;
         commit.operations = paths.len();
         Some((commit, paths))
     }
+
+    /// Add one command to the plans, or leave them as they are.
+    fn stage(
+        &self,
+        plans: &mut Vec<Plan>,
+        bytes: &mut usize,
+        item: &BatchItem<'_>,
+        limits: &SemanticLimits,
+    ) -> Option<Option<Box<Path<'static>>>> {
+        let op = BatchOp::try_from(item).ok()?;
+        let (target, props) = match &op {
+            BatchOp::Add { parent, node }
+                if kind(node.kind_name())
+                    && matches!(node.placement(), None | Some(Placement::End)) =>
+            {
+                let (slide, effect) = self.new_effect_on(parent, node.props(), limits).ok()?;
+                spend(bytes, node.props(), limits)?;
+                let plan = self.plan(plans, slide)?;
+                plan.effects.push(effect);
+                plan.main_end += 1;
+                return Some(Some(Box::new(path(slide, plan.main_end - 1))));
+            },
+            BatchOp::Set { target, props } => (target, Some(props.as_ref())),
+            BatchOp::Remove { target } => (target, None),
+            _ => return None,
+        };
+        let target = target.path()?.path();
+        let [slide, effect] = target.steps() else {
+            return None;
+        };
+        let slide = index(slide, |s| s.eq_ignore_ascii_case("slide"))?;
+        let ordinal = index(effect, kind)?;
+        if !target.is_absolute() {
+            return None;
+        }
+        let plan = self.plan(plans, slide)?;
+        let at = plan.first.checked_add(ordinal)?;
+        let effect = plan.effects.get_mut(at)?;
+        if let Some(props) = props {
+            let mut next = effect.clone();
+            props::apply(&mut next, props).ok()?;
+            if *effect == next {
+                return None;
+            }
+            spend(bytes, props, limits)?;
+            *effect = next;
+        } else if ordinal == 0 {
+            plan.first += 1;
+        } else if at + 1 == plan.effects.len() {
+            plan.effects.pop();
+        } else {
+            return None;
+        }
+        Some(None)
+    }
+
+    fn plan<'p>(&self, plans: &'p mut Vec<Plan>, slide: usize) -> Option<&'p mut Plan> {
+        // Commands mostly stay on the slide of the one before.
+        let at = match plans.iter().rposition(|p| p.slide == slide) {
+            Some(at) => at,
+            None => {
+                let effects = self.animation_effects(slide).ok()?.to_vec();
+                plans.push(Plan {
+                    slide,
+                    first: 0,
+                    main_end: append_at(&effects),
+                    effects,
+                });
+                plans.len() - 1
+            },
+        };
+        plans.get_mut(at)
+    }
+}
+
+/// Charge the assignments of one more command to the budget of the group.
+fn spend(bytes: &mut usize, props: &Props<'_>, limits: &SemanticLimits) -> Option<()> {
+    let total = bytes.checked_add(charge(props, limits).ok()?)?;
+    if total > limits.max_staged_bytes() {
+        return None;
+    }
+    *bytes = total;
+    Some(())
 }

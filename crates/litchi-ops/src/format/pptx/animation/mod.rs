@@ -157,7 +157,22 @@ impl Pptx {
                 "animations can only be appended",
             ));
         }
-        let target = crate::path::resolve::get(&Nav::new(self), &parent)?;
+        let (slide, effect) = self.new_effect_on(&parent, node.props(), limits)?;
+        let mut effects = self.animation_effects(slide)?.to_vec();
+        let index = append_at(&effects);
+        effects.push(effect);
+        let commit = self.publish_effects(slide, &effects, limits, Some(node.props()))?;
+        Ok((commit, path(slide, index)))
+    }
+
+    /// The slide of an animated object and the effect the assignments describe.
+    fn new_effect_on(
+        &self,
+        parent: &PathArg<'_>,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<(usize, Playback)> {
+        let target = crate::path::resolve::get(&Nav::new(self), parent)?;
         let (tree, paragraph) = match target.item() {
             Item::Tree(t)
                 if matches!(
@@ -180,14 +195,10 @@ impl Pptx {
         let slide = target
             .slide()
             .ok_or_else(|| error(Code::UnsupportedType, "an animation needs a slide object"))?;
-        charge(node.props(), limits)?;
-        let mut effects = self.animation_effects(slide)?.to_vec();
-        let index = append_at(&effects);
+        charge(props, limits)?;
         let mut effect = target_effect(tree, paragraph)?;
-        props::apply(&mut effect, node.props())?;
-        effects.push(effect);
-        let commit = self.publish_effects(slide, &effects, limits, Some(node.props()))?;
-        Ok((commit, path(slide, index)))
+        props::apply(&mut effect, props)?;
+        Ok((slide, effect))
     }
 
     pub(super) fn edit_animation(
