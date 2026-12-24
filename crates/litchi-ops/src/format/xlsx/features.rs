@@ -308,6 +308,7 @@ fn sqref(validation: &xlsx::data_validation::Validation) -> String {
 // Listing
 
 pub(crate) struct SheetSettings {
+    sort: Option<Result<(xlsx::Rect, String)>>,
     common: super::spec::print::Settings,
     paper: Option<u32>,
     fit: Option<(u16, u16)>,
@@ -330,6 +331,15 @@ fn break_ids(collection: Option<&xlsx::page_breaks::Collection>) -> Option<Value
 }
 
 impl SheetSettings {
+    pub(crate) fn take_sort(&mut self) -> Option<Result<(xlsx::Rect, String)>> {
+        self.sort.take().map(|value| {
+            if self.protection.protected {
+                Err(Error::new(Code::UnsupportedProperty, "protected sort"))
+            } else {
+                value
+            }
+        })
+    }
     pub(crate) fn active_fit(&self) -> Option<(u16, u16)> {
         self.fit_enabled.then_some(self.fit.unwrap_or((1, 1)))
     }
@@ -352,6 +362,12 @@ impl SheetSettings {
             6 => self.protection.hash.clone().map(owned),
             7 => self.protection.salt.clone().map(owned),
             8 => self.protection.spin_count.map(int),
+            9 => self
+                .sort
+                .as_ref()?
+                .as_ref()
+                .ok()
+                .map(|(_, v)| owned(v.clone())),
             _ => None,
         }
     }
@@ -401,6 +417,11 @@ impl SheetHandle {
             Ok(details.settings)
         })?;
         Ok(SheetSettings {
+            sort: if request.is_none_or(|k| k.eq_ignore_ascii_case("sort")) {
+                self.sort().transpose()
+            } else {
+                None
+            },
             common,
             paper,
             fit,

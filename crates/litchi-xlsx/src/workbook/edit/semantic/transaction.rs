@@ -6986,6 +6986,8 @@ fn join_normalization(error: &Error) -> JoinNormalization {
         Error::Equation(_) => JoinNormalization::Invalid,
         Error::Allocation { .. } => JoinNormalization::Allocation,
         Error::Refused(_)
+        | Error::UncalculatedSortKey(_)
+        | Error::PartialTableSort(_)
         | Error::FormControl(_)
         | Error::SheetNameConflict { .. }
         | Error::Ambiguous { .. }
@@ -7013,7 +7015,9 @@ fn join_normalization(error: &Error) -> JoinNormalization {
         Error::Internal(_) => JoinNormalization::Other,
         #[cfg(feature = "encryption")]
         Error::Encryption(_) | Error::EncryptionPolicy { .. } => JoinNormalization::Other,
-        Error::UnreadableFormulas { .. } => JoinNormalization::Other,
+        Error::TableFormulaReference(_) | Error::UnreadableFormulas { .. } => {
+            JoinNormalization::Other
+        },
     }
 }
 

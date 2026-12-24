@@ -1474,7 +1474,7 @@ impl Edit {
             let parent = self.admit_argument(parent.into_path())?;
             let node = self.admit_argument(node.into_node())?;
             if matches!(self.pending, RunState::Idle)
-                && let Some(run) = Appends::start(&handle, &parent, &node, _item)?
+                && let Some(run) = Appends::start(&handle, &parent, &node, _item, self.rtf_replay)?
             {
                 self.begin(RunState::RtfAppends(Box::new(run)));
             }
@@ -1597,9 +1597,7 @@ impl Edit {
         }
         #[cfg(feature = "rtf")]
         if matches!(self.current, File::Rtf(_)) {
-            // Ordinary RTF appends inherit the preceding run. A dump names each
-            // run's formatting independently, including omitted highlights.
-            return self.rtf_replay;
+            return true;
         }
         #[cfg(feature = "odt")]
         if matches!(self.current, File::Odt(_)) && self.limits == SemanticLimits::default() {
@@ -4161,6 +4159,7 @@ fn wrap_xlsx<T>(
     value: T,
 ) -> Result<(Step, T)> {
     let check_settings_ownership = commit.check_settings_ownership;
+    let skipped_anchors = commit.skipped_anchors;
     let leaf_operations = commit.operations();
     let snapshot_bytes = commit.snapshot_bytes();
     let (after, source, target, _) = commit.into_parts();
@@ -4170,6 +4169,7 @@ fn wrap_xlsx<T>(
             after: File::Xlsx(after),
             leaf: Leaf::Xlsx(Box::new(XlsxLeaf {
                 check_settings_ownership,
+                skipped_anchors,
                 source,
                 target,
             })),
