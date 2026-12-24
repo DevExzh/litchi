@@ -95,12 +95,16 @@ pub(crate) fn nodes_json(
         options,
         failure: &failure,
     };
-    let written = serde_json::to_writer_pretty(&mut *out, &result);
+    // Share the buffered node serializer with single-view output.
+    let mut out = std::io::BufWriter::new(out);
+    let written = serde_json::to_writer_pretty(&mut out, &result);
     if let Some(error) = failure.into_inner() {
         return Err(error);
     }
     written.map_err(|error| json_error(&error))?;
-    writeln!(out).map_err(|error| io(&error))
+    writeln!(out)
+        .and_then(|()| out.flush())
+        .map_err(|error| io(&error))
 }
 
 struct Nodes<'a, 'f> {
