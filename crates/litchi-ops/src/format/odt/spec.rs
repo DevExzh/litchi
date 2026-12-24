@@ -2,9 +2,11 @@
 //! static table path resolution, query compilation, the node view and the
 //! capability report read.
 
+mod character;
 mod paragraph;
 mod styles;
 
+pub(crate) use character::{PARAGRAPH_CHARACTER, RUN_PROPS};
 pub(crate) use paragraph::{HEADING_PROPS, PARAGRAPH_PROPS};
 pub(crate) use styles::STYLE_PROPS;
 
@@ -72,9 +74,9 @@ pub enum Kind {
     Style,
     /// The document properties (`/metadata`).
     Metadata,
-    /// A master-page header region (`/header[N]`).
+    /// A header region (`/header[N]`), shared by the pages that use its master page.
     Header,
-    /// A master-page footer region (`/footer[N]`).
+    /// A footer region (`/footer[N]`), shared by the pages that use its master page.
     Footer,
     /// The list styles (`/numbering`).
     Numbering,
@@ -323,24 +325,6 @@ const fn create(name: &'static str, ty: ValueType) -> PropSpec {
 
 const COLOR: ValueType = ValueType::Color(ColorContext::Word);
 const SIZE: ValueType = ValueType::Length(LengthSpec::FONT_SIZE);
-
-/// Entries after text and style are also the character block of a paragraph.
-pub(crate) static RUN_PROPS: &[PropSpec] = &[
-    create("text", ValueType::Text),
-    create("style", ValueType::Text),
-    create("bold", ValueType::Bool),
-    create("italic", ValueType::Bool),
-    create("underline", ValueType::Bool),
-    create("strike", ValueType::Bool),
-    create("size", SIZE),
-    create("color", COLOR),
-    create("font", ValueType::Text),
-    create("highlight", COLOR),
-    create("superscript", ValueType::Bool),
-    create("subscript", ValueType::Bool),
-    create("caps", ValueType::Bool),
-    create("smallcaps", ValueType::Bool),
-];
 
 pub(crate) const HYPERLINK_PROPS: &[PropSpec] = &[
     create("text", ValueType::Text),
