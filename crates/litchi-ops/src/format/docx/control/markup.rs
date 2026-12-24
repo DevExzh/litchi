@@ -10,14 +10,33 @@ use quick_xml::{
 };
 use std::{fmt::Write as _, ops::Range};
 
-const W14: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
-const STRICT: &str = "http://purl.oclc.org/ooxml/wordprocessingml/main";
-const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+pub(super) const W14: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
+pub(super) const STRICT: &str = "http://purl.oclc.org/ooxml/wordprocessingml/main";
+pub(super) const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+// The same property splices populate a newly created control and an
+// existing one. The checkbox extension must be ignorable for older readers.
+pub(super) fn empty_control(uri: &str, id: i32, kind: Kind) -> Vec<u8> {
+    let mut xml = format!(r#"<w:sdt xmlns:w="{uri}"><w:sdtPr"#);
+    if kind == Kind::Checkbox {
+        write!(xml, r#" xmlns:w14="{W14}" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="w14""#).expect("string write");
+    }
+    write!(xml, r#"><w:id w:val="{id}"/>"#).expect("string write");
+    if kind == Kind::Checkbox {
+        xml.push_str(r#"<w14:checkbox><w14:checked w14:val="0"/></w14:checkbox>"#);
+    } else {
+        write!(xml, "<w:{}/>", kind.as_str()).expect("string write");
+    }
+    xml.push_str("</w:sdtPr><w:sdtContent/></w:sdt>");
+    xml.into_bytes()
+}
 
 #[derive(Default)]
 struct Slot {
     depth: usize,
     name: String,
+    start: usize,
+    end: usize,
     open: usize,
     empty: bool,
     close: usize,
@@ -69,9 +88,7 @@ fn order(local: &[u8]) -> usize {
         .unwrap_or(NAMES.len())
 }
 
-// Follow only direct children along the selected path. The deepest match
-// also supplies the insertion point when one or more children are absent.
-fn locate(xml: &[u8], scope: &InScopeNamespaces, path: &[&str], attr: &str) -> Result<Slot> {
+pub(super) fn reader<'a>(xml: &'a [u8], scope: &InScopeNamespaces) -> Result<NsReader<&'a [u8]>> {
     let mut reader = NsReader::from_reader(xml);
     for (prefix, uri) in scope.iter() {
         let prefix = if prefix.is_empty() {
@@ -84,8 +101,16 @@ fn locate(xml: &[u8], scope: &InScopeNamespaces, path: &[&str], attr: &str) -> R
             .add(prefix, Namespace(uri))
             .map_err(|_| unsupported("invalid content control namespace"))?;
     }
+    Ok(reader)
+}
+
+// Follow only direct children along the selected path. The deepest match
+// also supplies the insertion point when one or more children are absent.
+fn locate(xml: &[u8], scope: &InScopeNamespaces, path: &[&str], attr: &str) -> Result<Slot> {
+    let mut reader = reader(xml, scope)?;
     let display = path.get(1) == Some(&"sdtContent");
     let mut slot = Slot::default();
+    let mut text_start = None;
     let (mut depth, mut matched) = (0, 0);
     loop {
         let begin = reader.buffer_position() as usize;
@@ -111,6 +136,15 @@ fn locate(xml: &[u8], scope: &InScopeNamespaces, path: &[&str], attr: &str) -> R
                     slot.word
                 };
                 let same = matches!(&ns, ResolveResult::Bound(n) if n.as_ref() == uri.as_bytes());
+                if attr == "remove"
+                    && matched == path.len()
+                    && !(depth == matched
+                        && same
+                        && name == b"docPart"
+                        && path.last() == Some(&"placeholder"))
+                {
+                    return Err(unsupported("the prompt contains other markup"));
+                }
                 if depth == matched {
                     if matches!(
                         ns,
@@ -131,6 +165,8 @@ fn locate(xml: &[u8], scope: &InScopeNamespaces, path: &[&str], attr: &str) -> R
                             ));
                         }
                         slot.depth = depth + 1;
+                        slot.start = begin;
+                        slot.end = end;
                         slot.open = end;
                         slot.empty = empty;
                         slot.name = String::from_utf8_lossy(e.name().as_ref()).into_owned();
@@ -172,6 +208,23 @@ fn locate(xml: &[u8], scope: &InScopeNamespaces, path: &[&str], attr: &str) -> R
                         if !empty {
                             matched += 1;
                         }
+                    } else if attr == "runs"
+                        && same
+                        && depth == path.len()
+                        && matches!(name, b"t" | b"br" | b"cr" | b"tab")
+                    {
+                        if e.checked_attributes().any(|a| {
+                            a.map_or(true, |a| {
+                                !matches!(a.key.as_ref(), b"xml:space" | b"xmlns:w")
+                            })
+                        }) {
+                            return Err(unsupported("cannot flatten extended run content"));
+                        }
+                        if empty {
+                            slot.items.push(begin..end);
+                        } else {
+                            text_start = Some(begin);
+                        }
                     } else if display && depth >= 2 {
                         if !same
                             || !matches!(
@@ -203,14 +256,20 @@ fn locate(xml: &[u8], scope: &InScopeNamespaces, path: &[&str], attr: &str) -> R
                     } else if slot.depth == depth && next.is_some_and(|n| order(name) > order(n)) {
                         slot.insert.get_or_insert(begin);
                     }
+                } else if text_start.is_some() {
+                    return Err(unsupported("the control text contains other markup"));
                 }
                 if !empty {
                     depth += 1;
                 }
             },
             Event::End(_) => {
+                if let Some(start) = text_start.take() {
+                    slot.items.push(start..end);
+                }
                 if depth == matched {
                     if slot.depth == depth {
+                        slot.end = end;
                         slot.close = begin;
                     }
                     matched -= 1;
@@ -218,7 +277,12 @@ fn locate(xml: &[u8], scope: &InScopeNamespaces, path: &[&str], attr: &str) -> R
                 depth -= 1;
             },
             Event::Eof => break,
-            Event::Comment(_) | Event::PI(_) if display && matched == path.len() => {
+            Event::Comment(_) | Event::PI(_) if attr == "remove" && matched == path.len() => {
+                return Err(unsupported("the prompt contains other markup"));
+            },
+            Event::Comment(_) | Event::PI(_)
+                if display && (matched == path.len() || text_start.is_some()) =>
+            {
                 return Err(unsupported("the control text contains other markup"));
             },
             _ => {},
@@ -230,23 +294,58 @@ fn locate(xml: &[u8], scope: &InScopeNamespaces, path: &[&str], attr: &str) -> R
     Ok(slot)
 }
 
-pub(super) fn glyph(xml: &[u8], scope: &InScopeNamespaces, checked: bool) -> Result<String> {
-    let state = if checked {
-        "checkedState"
+pub(super) fn word_uri(xml: &[u8], scope: &InScopeNamespaces) -> Result<&'static str> {
+    Ok(locate(xml, scope, &["sdt"], "")?.word)
+}
+
+pub(super) fn remove(xml: &mut Vec<u8>, scope: &InScopeNamespaces, key: &str) -> Result<()> {
+    let slot = locate(xml, scope, &["sdt", "sdtPr", key], "remove")?;
+    if slot.depth == 3 {
+        xml.drain(slot.start..slot.end);
+    }
+    Ok(())
+}
+
+fn replace_items(xml: &mut Vec<u8>, slot: Slot, data: &str) {
+    if let Some(first) = slot.items.first() {
+        let mut cursor = first.start;
+        let mut out = xml[..cursor].to_vec();
+        out.extend_from_slice(data.as_bytes());
+        for r in slot.items {
+            out.extend_from_slice(&xml[cursor..r.start]);
+            cursor = r.end;
+        }
+        out.extend_from_slice(&xml[cursor..]);
+        *xml = out;
     } else {
-        "uncheckedState"
-    };
-    let slot = locate(xml, scope, &["sdt", "sdtPr", "checkbox", state], "val")?;
-    let Some(range) = slot.attr else {
-        return Ok(if checked { "☒" } else { "☐" }.into());
-    };
-    std::str::from_utf8(&xml[range])
-        .ok()
-        .and_then(|v| u32::from_str_radix(v, 16).ok())
-        .and_then(char::from_u32)
-        .filter(|c| !c.is_control() && !matches!(c, '\u{fffe}' | '\u{ffff}'))
-        .map(|c| c.to_string())
-        .ok_or_else(|| unsupported("invalid checkbox symbol"))
+        slot.insert(xml, data);
+    }
+}
+
+fn run_content(text: &str, prefix: &str) -> String {
+    let mut result = String::new();
+    let mut rest = text;
+    while let Some(index) = rest.find(['\t', '\n']) {
+        let tag = if rest.as_bytes()[index] == b'\t' {
+            "tab"
+        } else {
+            "br"
+        };
+        write!(
+            result,
+            r#"<{prefix}t xml:space="preserve">{}</{prefix}t><{prefix}{tag}/>"#,
+            quick_xml::escape::escape(&rest[..index])
+        )
+        .expect("string write");
+        rest = &rest[index + 1..];
+    }
+    write!(
+        result,
+        r#"<{prefix}t xml:space="preserve">{}</{prefix}t>"#,
+        quick_xml::escape::escape(rest)
+    )
+    .expect("string write");
+    result
 }
 
 pub(super) fn text(
@@ -254,13 +353,33 @@ pub(super) fn text(
     scope: &InScopeNamespaces,
     inline: bool,
     text: &str,
+    kind: Kind,
 ) -> Result<()> {
+    if kind == Kind::Text && text.contains('\n') {
+        attribute(xml, scope, &["sdt", "sdtPr", "text"], "multiLine", "1")?;
+    }
     let path: &[&str] = if inline {
         &["sdt", "sdtContent", "r", "t"]
     } else {
         &["sdt", "sdtContent", "p", "r", "t"]
     };
-    let slot = locate(xml, scope, path, "space")?;
+    let structural = text.contains(['\t', '\n'])
+        || [b":br".as_slice(), b":tab", b":cr", b"<br", b"<tab", b"<cr"]
+            .iter()
+            .any(|tag| memchr::memmem::find(xml, tag).is_some());
+    let slot = if structural {
+        let runs = &path[..path.len() - 1];
+        let slot = locate(xml, scope, runs, "runs")?;
+        if slot.depth == runs.len() {
+            let prefix = slot.name.strip_suffix('r').unwrap_or("w:");
+            let data = run_content(text, prefix);
+            replace_items(xml, slot, &data);
+            return Ok(());
+        }
+        slot
+    } else {
+        locate(xml, scope, path, "space")?
+    };
     let token = quick_xml::escape::escape(text);
     if slot.depth == path.len() {
         if slot.empty {
@@ -277,7 +396,7 @@ pub(super) fn text(
             }
         }
     } else {
-        let mut child = format!(r#"<w:t xml:space="preserve">{token}</w:t>"#);
+        let mut child = run_content(text, "w:");
         for name in path[slot.depth..path.len() - 1].iter().rev() {
             child = format!("<w:{name}>{child}</w:{name}>");
         }
@@ -303,7 +422,9 @@ pub(super) fn apply(
     };
     let v = change.token.as_str();
     let (parent, key, attr) = match change.index {
-        TEXT => return text(xml, scope, inline, v),
+        TEXT => return text(xml, scope, inline, v, kind),
+        PLACEHOLDER_TEXT if v.is_empty() => return remove(xml, scope, "placeholder"),
+        PLACEHOLDER if v == "false" => return remove(xml, scope, "showingPlcHdr"),
         CHECKED => ("checkbox", "checked", "val"),
         FORMAT => ("date", "dateFormat", "val"),
         CALENDAR => ("date", "calendar", "val"),
@@ -321,16 +442,16 @@ pub(super) fn apply(
     } else {
         &["sdt", "sdtPr", parent, key]
     };
-    let slot = locate(xml, scope, path, attr)?;
-    if slot.formatting && !matches!(v, "contentLocked" | "sdtContentLocked") {
-        return Err(unsupported(
-            "the formatting permission requires a content lock",
-        ));
-    }
     if change.index == ITEMS {
+        let slot = locate(xml, scope, path, attr)?;
         let mut list = String::new();
         if !v.is_empty() {
-            for (i, pair) in v.split(',').enumerate() {
+            for (i, pair) in v
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .enumerate()
+            {
                 if i >= litchi_docx::content_control::Limits::default().max_list_items_per_control {
                     return Err(Error::new(
                         Code::InvalidValue,
@@ -351,19 +472,7 @@ pub(super) fn apply(
         if slot.depth != path.len() {
             return Err(unsupported("missing list control"));
         }
-        if slot.items.is_empty() {
-            slot.insert(xml, &list);
-        } else {
-            let mut cursor = slot.items[0].start;
-            let mut out = xml[..cursor].to_vec();
-            out.extend_from_slice(list.as_bytes());
-            for r in slot.items {
-                out.extend_from_slice(&xml[cursor..r.start]);
-                cursor = r.end;
-            }
-            out.extend_from_slice(&xml[cursor..]);
-            *xml = out;
-        }
+        replace_items(xml, slot, &list);
         return Ok(());
     }
     let v = if matches!(change.index, CHECKED | PLACEHOLDER) {
@@ -371,6 +480,24 @@ pub(super) fn apply(
     } else {
         v
     };
+    attribute(xml, scope, path, attr, v)
+}
+
+fn attribute(
+    xml: &mut Vec<u8>,
+    scope: &InScopeNamespaces,
+    path: &[&str],
+    attr: &str,
+    v: &str,
+) -> Result<()> {
+    let key = path[path.len() - 1];
+    let checkbox = key == "checked";
+    let slot = locate(xml, scope, path, attr)?;
+    if slot.formatting && !matches!(v, "contentLocked" | "sdtContentLocked") {
+        return Err(unsupported(
+            "the formatting permission requires a content lock",
+        ));
+    }
     let token = quick_xml::escape::escape(v);
     if let Some(range) = slot.attr {
         xml.splice(range, token.bytes());
@@ -381,11 +508,7 @@ pub(super) fn apply(
         } else {
             // A default namespace never qualifies attributes. Declare a fresh
             // prefix without changing the meaning of any existing names.
-            let uri = if change.index == CHECKED {
-                W14
-            } else {
-                slot.word
-            };
+            let uri = if checkbox { W14 } else { slot.word };
             let prefix = ["sdtw", "sdtw1", "sdtw2"]
                 .into_iter()
                 .find(|p| {
@@ -397,7 +520,7 @@ pub(super) fn apply(
         };
         xml.splice(at..at, attribute.bytes());
     } else {
-        let (prefix, uri) = if change.index == CHECKED {
+        let (prefix, uri) = if checkbox {
             ("w14", W14)
         } else {
             ("w", slot.word)
@@ -433,34 +556,4 @@ pub(super) fn append(
         + memchr::memmem::rfind(source, b"</")
             .ok_or_else(|| unsupported("missing content control parent end tag"))?;
     Ok((at..at, fragment))
-}
-
-pub(super) fn next_id(xml: &[u8]) -> Result<i32> {
-    let mut reader = quick_xml::Reader::from_reader(xml);
-    let mut ids = std::collections::HashSet::new();
-    loop {
-        match reader
-            .read_event()
-            .map_err(|e| litchi_docx::Error::Xml(e.to_string()))?
-        {
-            Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == b"id" => {
-                for a in e.checked_attributes().flatten() {
-                    if a.key.local_name().as_ref() == b"val"
-                        && let Ok(s) = a.decoded_and_normalized_value(
-                            quick_xml::XmlVersion::Explicit1_0,
-                            reader.decoder(),
-                        )
-                        && let Ok(id) = s.trim().parse::<i32>()
-                    {
-                        ids.insert(id);
-                    }
-                }
-            },
-            Event::Eof => break,
-            _ => {},
-        }
-    }
-    (1..=i32::MAX)
-        .find(|id| !ids.contains(id))
-        .ok_or_else(|| unsupported("no available content control id"))
 }

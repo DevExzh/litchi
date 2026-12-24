@@ -78,11 +78,24 @@ impl State {
 pub(super) fn element_path(node: &Node<'_>) -> Result<ElementPath> {
     let docx = node.docx;
     docx.owner().check_source()?;
-    let result = element_path_inner(node);
+    let result = element_path_inner(node, None);
     docx.owner().finish(result)
 }
 
-fn element_path_inner(node: &Node<'_>) -> Result<ElementPath> {
+/// Check control ancestry during the same walk that proves raw positions.
+pub(super) fn control_path(node: &Node<'_>, adding: bool) -> Result<(ElementPath, bool)> {
+    let mut ancestors = super::control::Ancestors {
+        adding,
+        bound: false,
+    };
+    let path = element_path_inner(node, Some(&mut ancestors))?;
+    Ok((path, ancestors.bound))
+}
+
+fn element_path_inner(
+    node: &Node<'_>,
+    ancestors: Option<&mut super::control::Ancestors>,
+) -> Result<ElementPath> {
     let steps = node.address.steps();
     let Some((body, rest)) = steps.split_first() else {
         return Err(refusal("the DOCX root has no element path"));
@@ -92,7 +105,13 @@ fn element_path_inner(node: &Node<'_>) -> Result<ElementPath> {
             "only elements below the main-document body have element paths",
         ));
     }
-    walk(node, State::Blocks(nav::load_body(node.docx)?), rest, false)
+    walk(
+        node,
+        State::Blocks(nav::load_body(node.docx)?),
+        rest,
+        false,
+        ancestors,
+    )
 }
 
 /// Where a story element lives: its header or footer part, or its note.
@@ -126,7 +145,7 @@ pub(super) fn story_path(node: &Node<'_>) -> Result<Option<(StoryKey, ElementPat
     let (key, value) = super::parts::story_of(docx, story.kind, story.ordinal as usize)?;
     let blocks = super::parts::story_blocks(docx, value)?
         .ok_or_else(|| refusal("the DOCX story holds no blocks"))?;
-    let path = walk(node, State::Blocks(blocks), rest, true)?;
+    let path = walk(node, State::Blocks(blocks), rest, true, None)?;
     docx.owner().check_source()?;
     Ok(Some((key, path)))
 }
@@ -139,6 +158,7 @@ fn walk(
     mut state: State,
     rest: &[super::node::Step],
     story: bool,
+    mut ancestors: Option<&mut super::control::Ancestors>,
 ) -> Result<ElementPath> {
     let mut path = Vec::with_capacity(rest.len() + 1);
     let last = rest.len() - 1;
@@ -205,6 +225,9 @@ fn walk(
                             let control = indexed.content_control().ok_or_else(|| {
                                 refusal("the DOCX content-control block holds no control")
                             })?;
+                            if let Some(check) = &mut ancestors {
+                                check.visit(&control)?;
+                            }
                             State::Blocks(control.blocks()?)
                         }
                     },
