@@ -19,7 +19,7 @@ use litchi_core::edit::RefusalKind;
 
 const AUX_TREND: u16 = 0x104b;
 const GEL_FRAME: u16 = 0x1066;
-/// Automatic marker symbols in series order: diamond, square, triangle, x,
+/// Automatic marker symbols in plot order: diamond, square, triangle, x,
 /// star, circle, plus, dot and dash.
 const AUTO_MARKERS: [u16; 9] = [2, 1, 3, 4, 5, 8, 9, 6, 7];
 
@@ -59,6 +59,7 @@ pub struct SeriesDetails {
     records: std::ops::Range<usize>,
     format: std::ops::Range<usize>,
     group: Option<u16>,
+    plot_order: Option<u16>,
 }
 
 /// A chart and its series records, without materializing the linked worksheets.
@@ -213,10 +214,11 @@ fn project(input: &[u8], records: &[Range]) -> Vec<SeriesDetails> {
                 if data.starts_with(&[255, 255])
                     && u16_at(data, 2).ok().map(usize::from) == out.len().checked_sub(1) =>
             {
-                if let Some(d) = out.last_mut()
-                    && let Some((start, end)) = format_range(records, i)
-                {
-                    d.format = start..end;
+                if let Some(d) = out.last_mut() {
+                    d.plot_order = u16_at(data, 4).ok();
+                    if let Some((start, end)) = format_range(records, i) {
+                        d.format = start..end;
+                    }
                 }
             },
             _ => (),
@@ -236,11 +238,13 @@ fn project(input: &[u8], records: &[Range]) -> Vec<SeriesDetails> {
             d.read_format(input, &records[start..end]);
             d.inherited = true;
             // The group stores one symbol, but Excel cycles through the
-            // automatic symbols by series.
+            // automatic symbols in plot order. A reordered series records
+            // its order in DataFormat; without one it follows its position.
             if d.marker_auto
                 && let Some((symbol @ 1.., ..)) = &mut d.marker
             {
-                *symbol = AUTO_MARKERS[index % AUTO_MARKERS.len()];
+                let order = d.plot_order.map_or(index, usize::from);
+                *symbol = AUTO_MARKERS[order % AUTO_MARKERS.len()];
             }
         }
         d.read_format(input, own);
