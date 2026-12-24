@@ -1273,6 +1273,10 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
             _ => out.skip(&child),
         }
     }
+    #[cfg(feature = "rtf")]
+    if !out.rtf_tables.pending.is_empty() {
+        rtf::order(out, first_item);
+    }
     if out.format == FileFormat::Doc
         && out.items[first_item..].iter().any(|item| {
             item.props

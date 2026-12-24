@@ -74,12 +74,59 @@ fn missing(key: &'static str) -> Error {
     .with_property_wire(key)
 }
 
+struct Seed<'a> {
+    rows: usize,
+    widths: Vec<u16>,
+    data: Vec<Vec<&'a str>>,
+    borders: [Option<litchi_rtf::Border>; 6],
+}
+
+impl Seed<'_> {
+    fn change(&self) -> TableChange<'_> {
+        TableChange::Append(self.rows, &self.widths, &self.data, &self.borders)
+    }
+}
+
 fn table(
     file: &Rtf,
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<litchi_rtf::edit::Commit> {
     let mut resources = RunTables::new(&file.0.package);
+    let seed = seed(file, props, limits, &mut resources)?;
+    Ok(resources.commit(native_edit(file, limits)?, |edit| {
+        edit.commit_table_change(seed.change())
+    })?)
+}
+
+pub(in crate::format::rtf::write) fn stage(
+    file: &Rtf,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+    resources: &mut RunTables,
+    tables: &mut litchi_rtf::edit::BodyTables,
+    after: usize,
+) -> Result<Option<usize>> {
+    resources.try_stage(|resources| {
+        let seed = match seed(file, props, limits, resources) {
+            Ok(seed) => seed,
+            Err(e) if e.code() == Code::UnsupportedProperty => return Ok(None),
+            Err(e) => return Err(e.with_format(FileFormat::Rtf)),
+        };
+        Ok(Some(tables.push(
+            &native_edit(file, limits)?,
+            after,
+            seed.change(),
+        )?))
+    })
+}
+
+fn seed<'a>(
+    file: &Rtf,
+    props: &'a Props<'_>,
+    limits: &SemanticLimits,
+    resources: &mut RunTables,
+) -> Result<Seed<'a>> {
     let mut rows = None;
     let mut cols = None;
     let mut data = Vec::new();
@@ -128,7 +175,7 @@ fn table(
                     }
                 },
                 8..=14 => {
-                    let b = super::border(file, text()?, Some(&mut resources))?;
+                    let b = super::border(file, text()?, Some(resources))?;
                     if index == 8 {
                         for side in &mut borders {
                             side.get_or_insert(b);
@@ -212,9 +259,12 @@ fn table(
         rows.saturating_mul(cols).saturating_mul(48),
         limits.max_staged_bytes(),
     )?;
-    Ok(resources.commit(native_edit(file, limits)?, |edit| {
-        edit.commit_table_change(TableChange::Append(rows, &widths, &data, &borders))
-    })?)
+    Ok(Seed {
+        rows,
+        widths,
+        data,
+        borders,
+    })
 }
 
 fn cell<'a>(props: &'a Props<'_>, right: i32) -> Result<(&'a str, u16)> {
@@ -355,9 +405,15 @@ pub(in crate::format::rtf::write) fn remove(
 }
 
 impl<'f> Node<'f> {
-    pub(crate) fn replay_table(&self) -> Option<(&'f litchi_rtf::table::Table<'f>, usize)> {
+    pub(crate) fn replay_table(
+        &self,
+    ) -> Option<(&'f litchi_rtf::table::Table<'f>, usize, usize, bool)> {
         match self.item {
-            Item::Table { value, .. } => Some((value, self.doc.0.package.body().len())),
+            Item::Table { value, table } => {
+                let package = &self.doc.0.package;
+                let (position, loss) = package.table_replay_position(table)?;
+                Some((value, package.body().len(), position, loss))
+            },
             _ => None,
         }
     }

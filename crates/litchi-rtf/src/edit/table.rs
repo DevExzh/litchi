@@ -1,6 +1,8 @@
 //! Exact-source formatting of top-level table definitions.
 
+mod replay;
 mod structure;
+pub use replay::BodyTables;
 pub use structure::TableChange;
 
 use super::{Change, Commit, Edit, Error, splice_body_ranges};

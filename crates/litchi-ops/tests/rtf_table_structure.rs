@@ -2,6 +2,8 @@
 
 #[path = "rtf_table_structure/inheritance.rs"]
 mod inheritance;
+#[path = "rtf_table_structure/replay.rs"]
+mod replay;
 use litchi_core::FileFormat;
 use litchi_ops::{
     BatchItem, BatchMode, Code, File, Key, NewNode, Placement, Props, create, open_bytes,
@@ -253,19 +255,16 @@ fn plain_paragraph_batches_end_before_the_table() {
 }
 
 #[test]
-fn dump_counts_body_history_for_each_table() {
+fn dump_shares_the_body_history_for_many_tables() {
     let body = "x".repeat(200_000);
     let tables = r"\trowd\cellx1440\intbl A\cell\row\pard\par ".repeat(80);
     let source = open_bytes(format!(r"{{\rtf1\ansi {body}\par {tables}}}").into_bytes()).unwrap();
     let dump = source.dump().unwrap();
-    assert_eq!(dump.warnings().len(), 1);
-    assert!(
-        dump.items()
-            .iter()
-            .filter(|i| i.kind.as_deref() == Some("table"))
-            .count()
-            < 60
-    );
+    let copy = create(FileFormat::Rtf)
+        .unwrap()
+        .batch(dump.into_items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(copy.file().query("tbl").unwrap().count(), 80);
 }
 
 #[test]

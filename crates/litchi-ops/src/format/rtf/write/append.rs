@@ -13,6 +13,7 @@ pub(crate) struct Appends {
     pub(crate) first: usize,
     base: Rtf,
     tables: RunTables,
+    grids: litchi_rtf::edit::BodyTables,
     paragraphs: Vec<(Option<litchi_rtf::Alignment>, ParagraphLayoutPatch)>,
     overrides: Vec<(usize, litchi_rtf::edit::ParagraphAppearance)>,
     runs: Vec<RunTextInsertion>,
@@ -58,6 +59,14 @@ fn plain<'a>(parent: &PathArg<'_>, node: &'a NewNode<'_>) -> Option<&'a str> {
         .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
 }
 
+fn grid(parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {
+    !parent.raw
+        && parent.is_absolute()
+        && matches!(parent.path().steps(),[s] if coalesce::body_step(s))
+        && node.kind() == Some(ElementKind::Table)
+        && matches!(node.placement(), None | Some(super::Placement::End))
+}
+
 fn paragraph(parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {
     !parent.raw
         && parent.is_absolute()
@@ -90,7 +99,10 @@ impl Appends {
         // Only dumps specify every run independently of preceding formatting.
         if !text
             && rows.is_none()
-            && (!replay || !paragraph(parent, node) || base.0.package.paragraph_count() != 0)
+            && (!replay
+                || !(paragraph(parent, node) || grid(parent, node))
+                || base.0.package.paragraph_count() != 0
+                || !base.0.package.tables().is_empty())
         {
             return Ok(None);
         }
@@ -99,6 +111,7 @@ impl Appends {
             first,
             base: base.clone(),
             tables: RunTables::new(&base.0.package),
+            grids: Default::default(),
             paragraphs: Vec::new(),
             overrides: Vec::new(),
             runs: Vec::new(),
@@ -146,6 +159,21 @@ impl Appends {
             counts.push(n);
             self.bytes = self.bytes.saturating_add(32 + n * 64);
             structure::path(litchi_rtf::edit::TableTarget::Row(*t, at))
+        } else if grid(parent, node) {
+            let index = self.grids.len();
+            let Some(bytes) = structure::stage(
+                &self.base,
+                node.props(),
+                limits,
+                &mut self.tables,
+                &mut self.grids,
+                self.paragraphs.len(),
+            )?
+            else {
+                return Ok(None);
+            };
+            self.bytes = self.bytes.saturating_add(bytes);
+            structure::path(litchi_rtf::edit::TableTarget::Table(index))
         } else if paragraph(parent, node) {
             let fields = super::paragraph_properties(node.props())?;
             let position = self.paragraphs.len();
@@ -209,11 +237,20 @@ impl Appends {
             let commit = super::publish_format(&self.base, native, limits)?;
             return Ok((self.base, commit));
         }
-        let native = self.tables.commit_body_with_appearance(
+        if self.grids.is_empty() && self.paragraphs.is_empty() {
+            let commit = super::publish_format(
+                &self.base,
+                super::native_edit(&self.base, limits)?.commit()?,
+                limits,
+            )?;
+            return Ok((self.base, commit));
+        }
+        let native = self.tables.commit_body_with_tables(
             &self.paragraphs,
             &self.runs,
             &self.overrides,
             options,
+            self.grids,
         )?;
         let commit = super::publish_format(&self.base, native, limits)?;
         Ok((self.base, commit))

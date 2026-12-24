@@ -113,6 +113,28 @@ impl TableChange<'_> {
         matches!(self, Self::Remove(targets) if targets.binary_search(&r.map_or(Target::Table(t), |r| Target::Row(t, r))).is_ok())
     }
 
+    pub(super) fn write_table(&self, edit: &Edit, out: &mut Vec<u8>) -> Result<(), Error> {
+        let Self::Append(count, widths, data, borders) = *self else {
+            return Err(unsafe_row());
+        };
+        if count == 0 || data.len() > count || count > 65_536 {
+            return Err(unsafe_row());
+        }
+        for i in 0..count {
+            write_row(
+                out,
+                widths,
+                data.get(i).map_or(&[], Vec::as_slice),
+                borders,
+                i == 0,
+                i + 1 == count,
+            )?;
+            edit.admit_replacement(out.len())?;
+        }
+
+        Ok(())
+    }
+
     fn plan(&self, edit: &Edit, input: &str) -> Result<Splices, Error> {
         let source = &edit.source;
         let arena = bumpalo::Bump::new();
@@ -121,10 +143,7 @@ impl TableChange<'_> {
         let (tokens, spans) = lexer.tokenize_with_spans()?;
         let mut words = body_words(&tokens, &spans, input);
         let mut out = Vec::new();
-        if let Self::Append(count, widths, data, borders) = *self {
-            if count == 0 || data.len() > count || count > 65_536 {
-                return Err(unsafe_row());
-            }
+        if matches!(self, Self::Append(..)) {
             // Adjacent rows form a single table. Terminate a pending body
             // paragraph, or separate a preceding table with a paragraph mark.
             let last = words
@@ -141,17 +160,7 @@ impl TableChange<'_> {
                 // The preceding producer may have left the root in table mode.
                 out.extend_from_slice(br"{\pard\par }");
             }
-            for i in 0..count {
-                write_row(
-                    &mut out,
-                    widths,
-                    data.get(i).map_or(&[], Vec::as_slice),
-                    borders,
-                    i == 0,
-                    i + 1 == count,
-                )?;
-                edit.admit_replacement(out.len())?;
-            }
+            self.write_table(edit, &mut out)?;
             let pos = tokens
                 .iter()
                 .rposition(|t| matches!(t, Token::CloseBrace))

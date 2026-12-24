@@ -15,7 +15,13 @@ impl<'a> Parser<'a> {
                 self.tables.len(),
                 self.body_text_len.max(self.body_after_last_paragraph_break),
                 self.current_state()
-                    .is_ok_and(|s| s.destination == Destination::DocumentBody),
+                    .is_ok_and(|s| s.destination == Destination::DocumentBody)
+                    .then_some(
+                        self.body_paragraph_breaks
+                            + usize::from(
+                                self.body_text_len > self.body_after_last_paragraph_break,
+                            ),
+                    ),
             );
             self.current_table = Some(super::super::super::table::Table::new());
         }

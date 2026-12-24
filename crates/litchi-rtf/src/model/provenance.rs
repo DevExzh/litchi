@@ -44,7 +44,7 @@ pub(crate) struct InlinePicture {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TableSource {
     pub(crate) offset: usize,
-    pub(crate) body: bool,
+    pub(crate) body: Option<usize>,
     pub(crate) separator: Option<usize>,
 }
 
@@ -131,7 +131,7 @@ impl TextProvenance {
             .map(|v| (v.1, &v.2))
     }
 
-    pub(crate) fn set_table_start(&mut self, index: usize, offset: usize, body: bool) {
+    pub(crate) fn set_table_start(&mut self, index: usize, offset: usize, body: Option<usize>) {
         let table = TableSource {
             offset,
             body,
@@ -244,15 +244,15 @@ fn lookup<'a, K: Ord>(entries: &'a [(K, StorySource)], key: &K) -> Option<&'a St
 }
 
 impl crate::Package {
-    /// Body text offset and possible loss of character formatting, notes or
+    /// Number of preceding paragraphs and possible loss of character formatting, notes or
     /// bookmarks when projecting tables as plain text cells. A table from a
     /// different story or with no source anchor has no replay position.
     #[must_use]
     pub fn table_replay_position(&self, index: usize) -> Option<(usize, bool)> {
         let provenance = self.model().text_provenance();
         let table = provenance.table_starts.get(index)?;
-        table.body.then_some((
-            table.offset,
+        Some((
+            table.body?,
             provenance.formatted_cell_text || provenance.cell_marks,
         ))
     }

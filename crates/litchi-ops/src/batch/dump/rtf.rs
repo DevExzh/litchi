@@ -6,8 +6,7 @@ use crate::{Key, format::rtf::Node, transaction::SemanticLimits};
 
 #[derive(Default)]
 pub(super) struct Tables {
-    count: usize,
-    edits: usize,
+    pub(super) pending: Vec<(usize, super::BatchItem<'static>)>,
     bytes: usize,
     warned: bool,
 }
@@ -18,7 +17,7 @@ pub(super) fn table(out: &mut Out, node: &Node<'_>, parent: &str) {
         out.warnings.push(
             Error::new(
                 Code::UnsupportedProperty,
-                "dump omitted RTF table formatting, nested content or cells outside replay limits",
+                "dump omitted RTF tables outside the body, unsupported cell content or formatting, or tables beyond replay limits",
             )
             .with_format(FileFormat::Rtf),
         );
@@ -26,7 +25,7 @@ pub(super) fn table(out: &mut Out, node: &Node<'_>, parent: &str) {
 }
 
 fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
-    let Some((table, body)) = node.replay_table() else {
+    let Some((table, body, position, loss)) = node.replay_table() else {
         return false;
     };
     let Some(first) = table.rows().first() else {
@@ -43,7 +42,7 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
     if cols == 0 || cells > limits.max_staged_bytes() / 512 {
         return false;
     }
-    let mut exact = true;
+    let mut exact = !loss;
     let mut data = String::new();
     let mut extra = Vec::new();
     let mut props = Props::new();
@@ -91,13 +90,25 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
         exact &= row.cell_count() == cols
             && row.borders() == borders
             && row.table_style().is_none()
+            && *row.padding() == Default::default()
+            && *row.spacing() == Default::default()
+            && row.direction().is_none()
             && *row.layout() == Default::default();
         if r != 0 {
             data.push(';');
         }
         for (i, c) in row.cells().iter().enumerate() {
             exact &= c.merge() == Default::default()
-                && c.nested_tables().is_empty()
+                && c.story_events().is_empty()
+                && c.picture_references().is_empty()
+                && c.paragraphs().iter().all(|p| {
+                    p.alignment() == litchi_rtf::Alignment::Left
+                        && !p.has_additional_formatting()
+                        && p.frame().is_none()
+                })
+                && *c.layout() == Default::default()
+                && *c.padding() == Default::default()
+                && *c.spacing() == Default::default()
                 && c.shading() == Default::default()
                 && first
                     .cells()
@@ -123,30 +134,26 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
         }
     }
     let state = &mut out.rtf_tables;
-    let edits = state.edits + 1 + usize::from(!extra.is_empty());
-    // RTF history retains the two source snapshots and a copy of each
-    // endpoint in a structural patch. Include body text (Unicode escapes)
-    // and paragraph/run controls in every edit, even for tiny tables.
+    // Tables share one body edit. Charge the complete encoded grid and
+    // any later cell text commands against the same replay limits.
     let bytes = state.bytes.saturating_add(size);
-    let overhead = out.items.len().saturating_mul(512);
-    let snapshot = bytes
-        .saturating_add(body.saturating_mul(10))
-        .saturating_add(overhead);
-    let events = bytes / 4 + body + overhead / 4;
-    if out.items.len() + 1 + extra.len() > limits.max_operations()
-        || snapshot.saturating_mul(edits) > limits.max_snapshot_bytes() / 8
-        || events >= litchi_rtf::SourceLimits::default().max_events()
+    let t = state.pending.len() + 1;
+    let operations = out.items.len() + t + extra.len();
+    let overhead = operations.saturating_mul(512);
+    if operations > limits.max_operations()
+        || bytes.saturating_add(body).saturating_add(overhead) > limits.max_staged_bytes()
+        || bytes / 4 + body + overhead / 4 >= litchi_rtf::SourceLimits::default().max_events()
     {
         return false;
     }
-    state.count += 1;
-    state.edits = edits;
     state.bytes = bytes;
-    let t = state.count;
     props.push(Key::wire("rows"), table.row_count());
     props.push(Key::wire("cols"), cols);
     props.push(Key::wire("data"), data);
     out.add(parent, ElementKind::Table, props);
+    if let Some(item) = out.items.pop() {
+        out.rtf_tables.pending.push((position, item));
+    }
     for (r, i, text) in extra {
         out.set(
             &format!("{parent}/tbl[{t}]/tr[{}]/tc[{}]", r + 1, i + 1),
@@ -154,4 +161,24 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
         );
     }
     exact
+}
+
+// Body children expose paragraphs first. Merge the two ordered streams,
+// keeping delimiter-bearing cell assignments after all the adds.
+pub(super) fn order(out: &mut Out, first: usize) {
+    let mut pending = std::mem::take(&mut out.rtf_tables.pending)
+        .into_iter()
+        .peekable();
+    let mut paragraphs = 0;
+    for item in out.items.split_off(first) {
+        let paragraph = item.kind.as_deref() == Some("paragraph");
+        if paragraph || item.command.as_str() == "set" {
+            while let Some((_, table)) = pending.next_if(|(n, _)| *n <= paragraphs) {
+                out.items.push(table);
+            }
+        }
+        paragraphs += usize::from(paragraph);
+        out.items.push(item);
+    }
+    out.items.extend(pending.map(|(_, item)| item));
 }
