@@ -1,6 +1,7 @@
 //! Exact ranges of field contents. Delimiters can share a run with text
 //! outside the field, and a field can have results in several paragraphs.
 
+use crate::document::NoteKind;
 use std::ops::Range;
 
 use super::{
@@ -80,9 +81,67 @@ pub(super) struct Part {
     removal: Range<usize>,
 }
 
+impl Part {
+    pub(super) fn finish(&mut self, end: usize) {
+        self.range.end = end;
+        self.removal.end = end;
+    }
+}
+
 impl Scanner<'_> {
+    pub(super) fn open_result_item(
+        &mut self,
+        reader: &NsReader<&[u8]>,
+        element: &BytesStart<'_>,
+        word: bool,
+        range: Range<usize>,
+    ) -> super::Result<()> {
+        let local = element.local_name();
+        let name = local.as_ref();
+        if word
+            && matches!(name, b"footnoteReference" | b"endnoteReference")
+            && let Some(id) =
+                super::attribute(reader, element, b"id")?.and_then(|s| s.trim().parse().ok())
+        {
+            let kind = if name == b"footnoteReference" {
+                NoteKind::Footnote
+            } else {
+                NoteKind::Endnote
+            };
+            self.out.notes.push((range.start, kind, id));
+        }
+        if self.simple.is_empty() && self.complex.is_empty() {
+            return Ok(());
+        }
+        let object = if word {
+            matches!(
+                name,
+                b"pict"
+                    | b"drawing"
+                    | b"object"
+                    | b"footnoteReference"
+                    | b"endnoteReference"
+                    | b"delText"
+                    | b"delInstrText"
+                    | b"fldData"
+            ) && (self.run_child() || name == b"fldData")
+        } else if matches!(name, b"oMath" | b"oMathPara" | b"AlternateContent") {
+            let (ns, _) = reader.resolver().resolve_element(element.name());
+            matches!(ns,ResolveResult::Bound(ns) if matches!(ns.as_ref(),b"http://schemas.openxmlformats.org/officeDocument/2006/math"|b"http://purl.oclc.org/ooxml/officeDocument/math"|super::MARKUP_COMPATIBILITY))
+        } else {
+            false
+        };
+        if object {
+            self.objects.push((self.depth, self.out.parts.len()));
+            self.out.boundary(range);
+        }
+        Ok(())
+    }
+
     pub(super) fn record_part(&mut self, local: &[u8], start: usize, end: usize) {
-        if (self.complex.is_empty() && local != b"fldChar") || !self.run_child() {
+        if (self.simple.is_empty() && self.complex.is_empty() && local != b"fldChar")
+            || !self.run_child()
+        {
             return;
         }
         let Some(&open) = self.stack.last() else {
@@ -118,6 +177,40 @@ impl Field {
 }
 
 impl Fields {
+    pub(super) fn boundary(&mut self, range: Range<usize>) {
+        self.parts.push(Part {
+            removal: range.clone(),
+            range,
+            marker: true,
+            code: None,
+        });
+    }
+
+    /// Identifiers for which the field owns all remaining references.
+    pub(crate) fn released_notes(&self, index: usize, kind: NoteKind) -> Vec<u32> {
+        let Some(span) = self.fields.get(index).and_then(Field::extent) else {
+            return Vec::new();
+        };
+        let mut keep = Vec::new();
+        let mut ids = Vec::new();
+        for &(at, k, id) in &self.notes {
+            if k == kind {
+                if span.contains(&at) {
+                    ids.push(id)
+                } else {
+                    keep.push(id)
+                }
+            }
+        }
+        if !ids.is_empty() {
+            ids.sort_unstable();
+            ids.dedup();
+            keep.sort_unstable();
+            ids.retain(|id| keep.binary_search(id).is_err());
+        }
+        ids
+    }
+
     // Remove dedicated runs as units. A shared marker run must keep
     // neighbouring text, other fields and any unrecognised children.
     pub(super) fn finish_run(&mut self, run: &super::OpenRun, close: usize, end: usize) {
@@ -162,31 +255,11 @@ impl Fields {
     pub(super) fn remove(&self, index: usize, splices: &mut Splices) -> Result<(), Refusal> {
         let field = self.fields.get(index).ok_or(Refusal::FieldNotFound)?;
         let span = field.extent().ok_or(Refusal::FieldInterior)?;
-        if matches!(field.markup, Markup::Simple(_)) {
-            splices.push((span.start, span.end, Vec::new()));
-            return Ok(());
-        }
-        // Consume complete nested simple fields. Leave range markers,
-        // paragraph properties and content on either side of the field alone.
-        let mut children = self.fields[index + 1..]
-            .iter()
-            .filter_map(|f| match &f.markup {
-                Markup::Simple(simple) => Some(&simple.element),
-                Markup::Complex { .. } => None,
-            })
-            .take_while(|r| r.start < span.end)
-            .peekable();
+        // A simple field contributes its two tags separately. Range
+        // boundaries and comment references in its result survive unwrapped.
+        // A drawing can itself enclose runs, so consume only outermost items.
         let mut cursor = span.start;
         for part in self.parts(span.clone()) {
-            while let Some(range) = children.next_if(|r| r.start <= part.range.start) {
-                if range.end > span.end {
-                    return Err(Refusal::FieldInterior);
-                }
-                if range.start >= cursor {
-                    splices.push((range.start, range.end, Vec::new()));
-                    cursor = range.end;
-                }
-            }
             if part.range.start >= cursor {
                 splices.push((part.removal.start, part.removal.end, Vec::new()));
                 cursor = part.range.end;

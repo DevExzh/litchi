@@ -386,6 +386,7 @@ pub struct Fields {
     paragraphs: Vec<Paragraph>,
     fields: Vec<Field>,
     parts: Vec<parts::Part>,
+    notes: Vec<(usize, crate::document::NoteKind, u32)>,
     forms: Vec<FormField>,
     /// Hyperlinks containing a form field, with the start of each closing tag.
     form_links: Vec<(Range<usize>, usize)>,
@@ -502,10 +503,17 @@ impl Fields {
                     properties: begin.properties.clone(),
                 })
             },
-            None => Ok(TextRegion::Insert {
-                at: end.run.start,
-                properties: begin.properties.clone(),
-            }),
+            None => {
+                if let Some(right) = &end.character
+                    && (begin.run == end.run || self.has_content(end.run.start..right.start))
+                {
+                    return Ok(TextRegion::InlineSeparator(right.start));
+                }
+                Ok(TextRegion::Insert {
+                    at: end.run.start,
+                    properties: begin.properties.clone(),
+                })
+            },
         }
     }
 
@@ -583,6 +591,7 @@ impl std::fmt::Debug for Fields {
 }
 
 enum TextRegion {
+    InlineSeparator(usize),
     Shared(Range<usize>),
     Replace {
         region: Range<usize>,
@@ -836,6 +845,7 @@ struct Scanner<'x> {
     stack: Vec<usize>,
     paragraphs: Vec<OpenParagraph>,
     runs: Vec<OpenRun>,
+    objects: Vec<(usize, usize)>,
     text: Option<usize>,
     instruction: Option<(usize, usize)>,
     complex: Vec<(usize, ScanState)>,
@@ -866,6 +876,7 @@ fn scan_fields(xml: Arc<Vec<u8>>, read_forms: bool) -> Result<Fields> {
         stack: Vec::new(),
         paragraphs: Vec::new(),
         runs: Vec::new(),
+        objects: Vec::new(),
         text: None,
         instruction: None,
         complex: Vec::new(),
@@ -881,6 +892,7 @@ fn scan_fields(xml: Arc<Vec<u8>>, read_forms: bool) -> Result<Fields> {
             paragraphs: Vec::new(),
             fields: Vec::new(),
             parts: Vec::new(),
+            notes: Vec::new(),
             forms: Vec::new(),
             form_links: Vec::new(),
             bookmarks: Vec::new(),
@@ -1104,6 +1116,9 @@ impl Scanner<'_> {
                 self.section = Some(depth);
             }
         }
+        if self.body_depth.is_some() {
+            self.open_result_item(reader, element, word, start..end)?;
+        }
         if self.body_depth.is_none() || !word {
             return Ok(());
         }
@@ -1238,6 +1253,7 @@ impl Scanner<'_> {
                 });
             },
             b"fldSimple" if !self.paragraphs.is_empty() => {
+                self.out.boundary(start..end);
                 let instruction = attribute(reader, element, b"instr")?.unwrap_or_default();
                 let paragraph = self.current_paragraph().unwrap_or_default();
                 let field = Field {
@@ -1353,6 +1369,9 @@ impl Scanner<'_> {
     }
 
     fn close(&mut self, local: &[u8], word: bool, start: usize, end: usize) -> Result<()> {
+        if let Some((_, i)) = self.objects.pop_if(|(depth, _)| *depth == self.depth) {
+            self.out.parts[i].finish(end);
+        }
         if word {
             self.close_word(local, start, end)?;
         }
@@ -1449,6 +1468,7 @@ impl Scanner<'_> {
                 {
                     simple.element.end = end;
                     simple.close_start = Some(start);
+                    self.out.boundary(start..end);
                 }
             },
             b"pPr" => {
@@ -1832,6 +1852,12 @@ impl Edit {
                         range.as_ref().map_or(&[][..], |range| &xml[range.clone()])
                     };
                     match region {
+                        TextRegion::InlineSeparator(at) => {
+                            let mut content =
+                                format!(r#"<{prefix}fldChar {prefix}fldCharType="separate"/>"#);
+                            run_content(&mut content, prefix, text);
+                            splices.push((at, at, content.into_bytes()));
+                        },
                         TextRegion::Shared(region) => {
                             let mut content = String::new();
                             run_content(&mut content, prefix, text);
