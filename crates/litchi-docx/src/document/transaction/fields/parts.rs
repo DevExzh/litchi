@@ -3,7 +3,72 @@
 
 use std::ops::Range;
 
-use super::{Field, Fields, Markup, Refusal, Scanner, escape, with_attribute};
+use super::{
+    BytesStart, Field, Fields, Markup, NsReader, Refusal, ResolveResult, Scanner, escape,
+    escaped_attribute, is_wordprocessing_namespace, with_attribute,
+};
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+
+/// The quoted values on the field's opening tag. The attribute can use
+/// another prefix for the same namespace and whitespace around the equals sign.
+#[derive(Clone, Default)]
+pub(super) struct Slots {
+    instruction: Option<Range<usize>>,
+    dirty: Option<Range<usize>>,
+}
+
+impl Slots {
+    pub(super) fn read(reader: &NsReader<&[u8]>, element: &BytesStart<'_>) -> Self {
+        let mut slots = Self::default();
+        for attr in element.checked_attributes().flatten() {
+            let slot = match attr.key.local_name().as_ref() {
+                b"instr" => &mut slots.instruction,
+                b"dirty" => &mut slots.dirty,
+                _ => continue,
+            };
+            let (ns, _) = reader.resolver().resolve_attribute(attr.key);
+            if is_wordprocessing_namespace(&ns) || matches!(ns, ResolveResult::Unbound) {
+                // BytesStart begins just after '<', and the opening quote
+                // is one byte before the borrowed, undecoded value.
+                if let Some(at) = attr
+                    .value
+                    .as_ptr()
+                    .addr()
+                    .checked_sub(element.as_ref().as_ptr().addr())
+                {
+                    *slot = Some(at..at + attr.value.len() + 2);
+                }
+            }
+        }
+        slots
+    }
+
+    fn patch(&self, tag: &[u8], code: Option<&str>) -> Result<Vec<u8>, Refusal> {
+        let mut values = [
+            (self.instruction.as_ref(), b"instr".as_slice(), code),
+            (self.dirty.as_ref(), b"dirty".as_slice(), Some("true")),
+        ];
+        if values[0].0.map(|r| r.start) < values[1].0.map(|r| r.start) {
+            values.swap(0, 1);
+        }
+        let mut result = tag.to_vec();
+        for (position, name, value) in values {
+            let Some(value) = value else { continue };
+            if let Some(range) = position {
+                if range.end > result.len() {
+                    return Err(Refusal::FieldInterior);
+                }
+                result.splice(
+                    range.clone(),
+                    format!("\"{}\"", escaped_attribute(value)).bytes(),
+                );
+            } else {
+                result = with_attribute(&result, name, value).ok_or(Refusal::FieldInterior)?;
+            }
+        }
+        Ok(result)
+    }
+}
 
 type Splices = Vec<(usize, usize, Vec<u8>)>;
 
@@ -168,11 +233,10 @@ impl Fields {
             return Err(Refusal::FieldInterior);
         }
         let field = &self.fields[index];
-        let (tag, local, value) = match &field.markup {
+        let (tag, code) = match &field.markup {
             Markup::Simple(simple) => (
                 simple.element.start..simple.start_tag_end,
-                b"instr".as_slice(),
-                instruction,
+                Some(instruction),
             ),
             Markup::Complex { begin, stage } => {
                 let head = begin.character.as_ref().ok_or(Refusal::FieldInterior)?;
@@ -190,14 +254,10 @@ impl Fields {
                 {
                     splices.push((slot.start, slot.end, std::mem::take(&mut code).into_bytes()));
                 }
-                (head.clone(), b"dirty".as_slice(), "true")
+                (head.clone(), None)
             },
         };
-        let mut patched =
-            with_attribute(&self.xml[tag.clone()], local, value).ok_or(Refusal::FieldInterior)?;
-        if matches!(field.markup, Markup::Simple(_)) {
-            patched = with_attribute(&patched, b"dirty", "true").ok_or(Refusal::FieldInterior)?;
-        }
+        let patched = field.slots.patch(&self.xml[tag.clone()], code)?;
         splices.push((tag.start, tag.end, patched));
         Ok(())
     }

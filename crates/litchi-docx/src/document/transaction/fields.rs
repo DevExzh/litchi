@@ -252,6 +252,7 @@ pub struct Field {
     result: String,
     locked: bool,
     dirty: bool,
+    slots: parts::Slots,
     nested_paragraph: bool,
     markup: Markup,
 }
@@ -1248,6 +1249,7 @@ impl Scanner<'_> {
                     result: String::new(),
                     locked: on(attribute(reader, element, b"fldLock")?.as_deref()),
                     dirty: on(attribute(reader, element, b"dirty")?.as_deref()),
+                    slots: parts::Slots::read(reader, element),
                     nested_paragraph: self.out.paragraphs[paragraph].nested,
                     markup: Markup::Simple(Simple {
                         element: start..end,
@@ -1309,6 +1311,7 @@ impl Scanner<'_> {
                     result: String::new(),
                     locked: on(attribute(reader, element, b"fldLock")?.as_deref()),
                     dirty: on(attribute(reader, element, b"dirty")?.as_deref()),
+                    slots: parts::Slots::read(reader, element),
                     nested_paragraph: self.out.paragraphs[paragraph].nested,
                     markup: Markup::Complex {
                         begin: Marker::default(),
@@ -1629,8 +1632,6 @@ fn bookmark_markup(prefix: &str, id: i64, name: &str, text: Option<&str>) -> Res
     Ok(out.into_bytes())
 }
 
-/// The markup of a new complex field: its begin, instruction, separate,
-/// result and end runs, each carrying `properties`.
 /// A namespace prefix as the markup builders take it: `w:`, or empty.
 fn qualifier(prefix: &[u8]) -> String {
     if prefix.is_empty() {
@@ -1638,6 +1639,23 @@ fn qualifier(prefix: &[u8]) -> String {
     } else {
         format!("{}:", String::from_utf8_lossy(prefix))
     }
+}
+
+fn escaped_attribute(value: &str) -> String {
+    let mut escaped = String::new();
+    for character in value.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\t' => escaped.push_str("&#9;"),
+            '\n' => escaped.push_str("&#10;"),
+            '\r' => escaped.push_str("&#13;"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
 }
 
 /// A start tag (or empty element) with attribute `local` (in the tag's
@@ -1655,19 +1673,7 @@ fn with_attribute(tag: &[u8], local: &[u8], value: &str) -> Option<Vec<u8>> {
     } else {
         format!("{prefix}:{local}")
     };
-    let mut escaped = String::new();
-    for character in value.chars() {
-        match character {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\t' => escaped.push_str("&#9;"),
-            '\n' => escaped.push_str("&#10;"),
-            '\r' => escaped.push_str("&#13;"),
-            other => escaped.push(other),
-        }
-    }
+    let escaped = escaped_attribute(value);
     for quote in ['"', '\''] {
         let needle = format!(" {qualified}={quote}");
         if let Some(at) = text.find(&needle) {

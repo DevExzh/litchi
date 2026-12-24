@@ -161,7 +161,7 @@ fn field_codes_and_typed_edits_are_atomic() {
 fn empty_simple_field_takes_code_and_cache_together() {
     let xml = XML.replace(
         "<w:sectPr/>",
-        r#"<w:p><w:fldSimple w:instr="PAGE" w:fldLock="true"/></w:p>"#,
+        r#"<w:p><w:fldSimple xmlns:q="http://schemas.openxmlformats.org/wordprocessingml/2006/main" q:instr = "PAGE" w:dirty = "false" w:fldLock="true"/></w:p>"#,
     );
     let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
     for props in [
