@@ -33,6 +33,7 @@ pub struct TextStyle {
     /// Shape style font reference, with the colour of its glyphs.
     pub reference: Option<Box<RunProperties>>,
     levels: Vec<(Option<u8>, ParagraphProperties)>,
+    hover: Vec<(usize, usize)>,
 }
 
 impl TextStyle {
@@ -44,6 +45,11 @@ impl TextStyle {
                 .find(|(at, _)| *at == wanted)
                 .map(|(_, p)| p)
         })
+    }
+
+    /// Whether a run has a mouse-over action that can affect its colour.
+    pub fn has_hover(&self, paragraph: usize, run: usize) -> bool {
+        self.hover.binary_search(&(paragraph, run)).is_ok()
     }
 
     fn family(&self) -> Option<&str> {
@@ -154,6 +160,31 @@ impl TextStyles {
                 styles.local.shape(&owner);
             },
             _ => {},
+        }
+        // Mouse-over links have no local run projection. Keep their positions
+        // only when present, using the same ordinals as the text body reader.
+        if memchr::memmem::find(xml, b"hlinkMouseOver").is_some()
+            && let Some(body) = match owner.node.local(xml) {
+                b"tc" => owner.a(b"txBody"),
+                b"sp" => owner.p(b"txBody"),
+                _ => None,
+            }
+        {
+            for (p, para) in body
+                .kids(Drawing)
+                .filter(|e| e.node.local(xml) == b"p")
+                .enumerate()
+            {
+                for (r, run) in para
+                    .kids(Drawing)
+                    .filter(|e| matches!(e.node.local(xml), b"r" | b"fld" | b"br"))
+                    .enumerate()
+                {
+                    if run.a(b"rPr").and_then(|e| e.a(b"hlinkMouseOver")).is_some() {
+                        styles.local.hover.push((p, r));
+                    }
+                }
+            }
         }
         Ok(styles)
     }

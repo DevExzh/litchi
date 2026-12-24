@@ -670,3 +670,17 @@ fn unresolved_table_styles_do_not_mask_the_cells_own_defaults() {
         );
     }
 }
+
+#[test]
+fn link_colours_are_not_borrowed_from_the_body_style() {
+    let bytes = fixture("microsoft-office/powerpoint/powerpoint-navigation-review.pptx");
+    for file in files(bytes) {
+        let marker = file.get("/slide[6]/shape[2]").unwrap();
+        assert!(property(&marker, "effective.color").is_none());
+        let next = file.get("/slide[6]/shape[2]/run[2]").unwrap();
+        assert_eq!(
+            property(&next, "effective.color").as_deref(),
+            Some("#000000")
+        );
+    }
+}

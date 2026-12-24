@@ -38,7 +38,7 @@ fn font(theme: &FontSet, major: bool, script: &str) -> Option<Value<'static>> {
 #[inline(never)]
 pub(super) fn read(node: &Node<'_>, props: &Props<'_>) -> Values {
     let file = node.file();
-    let (tree, paragraph, run, cell) = match node.item() {
+    let (tree, paragraph, run, cell, position) = match node.item() {
         Item::Presentation => {
             let named = file.named_theme();
             let theme = named.map(|v| &v.0);
@@ -58,26 +58,26 @@ pub(super) fn read(node: &Node<'_>, props: &Props<'_>) -> Values {
             if body.is_none() && tree.handle.view().placeholder().is_none() {
                 return vec![];
             }
-            let paragraph = body.and_then(|body| {
-                body.paragraphs
-                    .iter()
-                    .find(|p| p.runs.iter().any(|r| r.is_text()))
-                    .or_else(|| body.paragraphs.first())
+            let position = body.and_then(|b| {
+                b.paragraphs.iter().enumerate().find_map(|(p, para)| {
+                    para.runs.iter().position(|r| r.is_text()).map(|r| (p, r))
+                })
             });
-            let run = paragraph.and_then(|p| {
-                p.runs
-                    .iter()
-                    .find(|r| r.is_text())
-                    .map(|r| &r.properties)
-                    .or(p.end_properties.as_deref())
+            let (p, r) = position.unwrap_or_default();
+            let paragraph = body.and_then(|body| body.paragraphs.get(p));
+            let run = paragraph.and_then(|para| {
+                position
+                    .map(|_| &para.runs[r].properties)
+                    .or(para.end_properties.as_deref())
             });
-            (tree, paragraph, run, None)
+            (tree, paragraph, run, None, (p, r))
         },
         Item::Run(t) => (
             &t.shape,
             t.paragraph(),
             t.run().map(|r| &r.properties),
             t.cell.get(),
+            (t.paragraph as usize, t.run as usize),
         ),
         _ => return vec![],
     };
@@ -165,7 +165,7 @@ pub(super) fn read(node: &Node<'_>, props: &Props<'_>) -> Values {
                 if i == COLOR
                     && let Some(run) = character
                 {
-                    if run.hyperlink.is_some() {
+                    if run.hyperlink.is_some() || local.has_hover(position.0, position.1) {
                         source = path;
                         break;
                     }
