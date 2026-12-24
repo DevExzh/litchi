@@ -30,16 +30,25 @@ fn refusal(leaf: sf::edit::Error, key: &str) -> crate::error::Error {
     unsupported(key, error.message())
 }
 
+/// An area with room for the header and its arrows.
+fn check(key: &str, area: Option<sf::Area>) -> Result<sf::Area> {
+    area.filter(|a| {
+        a.first_row != u16::MAX
+            && a.first_row <= a.last_row
+            && a.first_column <= a.last_column
+            && a.last_column <= 255
+    })
+    .ok_or_else(|| {
+        error(
+            Code::InvalidValue,
+            "expected an XLS filter range with room for the drop-down arrows",
+        )
+        .with_property_wire(key.to_owned())
+    })
+}
+
 fn range(key: &str, value: &str) -> Result<sf::Area> {
-    parse_area(value)
-        .filter(|a| a.first_row != u16::MAX)
-        .ok_or_else(|| {
-            error(
-                Code::InvalidValue,
-                "expected an XLS filter range with room for the drop-down arrows",
-            )
-            .with_property_wire(key.to_owned())
-        })
+    check(key, parse_area(value))
 }
 
 impl Xls {
@@ -142,17 +151,7 @@ impl Xls {
             }
         }
         let area = area.ok_or_else(|| missing("range", "an auto-filter needs a range"))?;
-        if area.first_row == u16::MAX
-            || area.first_row > area.last_row
-            || area.first_column > area.last_column
-            || area.last_column > 255
-        {
-            return Err(error(
-                Code::InvalidValue,
-                "the filter range is outside the XLS grid",
-            )
-            .with_property_wire("range"));
-        }
+        check("range", Some(area))?;
         let width = area.last_column - area.first_column + 1;
         if let Some((_, k)) = changes.iter().find(|(c, _)| c.index >= width) {
             return Err(error(
@@ -179,12 +178,6 @@ impl Xls {
             .find(|k| unchanged_range || !k.eq_ignore_ascii_case("reapply"))
             .unwrap_or("range");
         let key = changes.first().map_or(range_key, |(_, k)| *k);
-        if !idle && columns.iter().any(|c| c.extension.is_some()) {
-            return Err(unsupported(
-                key,
-                "the worksheet has an extended filter (a list, color, icon or date), which is read-only",
-            ));
-        }
         if idle || changes.is_empty() && columns.is_empty() {
             let (commit, ()) = publish!(self, limits, |edit| edit
                 .set_auto_filter(sheet, Some(area))

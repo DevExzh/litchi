@@ -192,7 +192,9 @@ impl Edit {
         self.ensure_ready()?;
         let (_, layout) = self.sheet(sheet)?;
         let header = &layout.records[..layout.dimensions];
-        if header.iter().any(|r| r.kind == stream::AUTO_FILTER12) {
+        if header.iter().any(|r| r.kind == stream::AUTO_FILTER12)
+            || columns.iter().any(|c| c.extension.is_some())
+        {
             return Err(refused(
                 RefusalKind::UnsupportedOperation,
                 "the worksheet has an extended filter (a list, color, icon or date), which is read-only",
@@ -205,8 +207,7 @@ impl Edit {
             .filter(|r| r.kind == stream::AUTO_FILTER)
             .peekable();
         for c in columns {
-            if c.extension.is_some()
-                || previous.is_some_and(|p| p >= c.index)
+            if previous.is_some_and(|p| p >= c.index)
                 || c.index > area.last_column.saturating_sub(area.first_column)
                 || c.rank
                     .is_some_and(|(_, pct, n)| n == 0 || n > if pct { 100 } else { 500 })
