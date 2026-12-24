@@ -14,7 +14,7 @@ def iwa_codec_source(path: Path) -> str:
     def expand(match: re.Match[str]) -> str:
         if match[1]:
             # Shared leaf modules use the parent codec's local types.
-            leaf = path.with_name(match[1])
+            leaf = path.parent / match[1]
             if not leaf.is_file():
                 return match[0]
             return f"{match[2]} {{\n{leaf.read_text(encoding='utf-8')}\n}}"
@@ -24,7 +24,7 @@ def iwa_codec_source(path: Path) -> str:
         return f"{match[2]} {{\n{iwa_codec_source(child)}\n}}"
 
     return re.sub(
-        r'(?m)^(?:#\[path = "(\w+\.rs)"\]\n)?((?:pub )?mod (\w+));$',
+        r'(?m)^(?:#\[path = "(\w+\.rs|\.\./input\.rs)"\]\n)?((?:pub )?mod (\w+));$',
         expand,
         path.read_text(encoding="utf-8"),
     )
