@@ -1466,9 +1466,11 @@ fn attribute(out: &mut String, name: &str, value: Option<&str>) -> Result<()> {
 }
 
 fn validate_xml_chars(value: &str) -> Result<()> {
-    if value.chars().any(|character| matches!(character as u32, 0..=8 | 11 | 12 | 14..=31 | 0xD800..=0xDFFF | 0xFFFE | 0xFFFF)) {
+    if !litchi_core::xml::is_xml_text(value) {
         invalid("value contains a character forbidden by XML 1.0")
-    } else { Ok(()) }
+    } else {
+        Ok(())
+    }
 }
 
 fn bounds(index: usize, len: usize) -> Error {

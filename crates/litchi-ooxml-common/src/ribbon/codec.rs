@@ -2,6 +2,7 @@
 
 use crate::xml_name;
 use crate::{Error, Result};
+use litchi_core::xml::is_xml_char;
 
 use super::limit::LimitKind;
 use litchi_opc::constants::relationship_type as rt;
@@ -476,20 +477,13 @@ fn validate_qname(value: &[u8], kind: &str) -> Result<()> {
 }
 
 fn validate_xml_chars(value: &str) -> Result<()> {
-    if value.chars().all(is_xml_char) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(Error::Xml(
             "Ribbon XML contains a character forbidden by XML 1.0".into(),
         ))
     }
-}
-
-fn is_xml_char(character: char) -> bool {
-    matches!(
-        character,
-        '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}'
-    )
 }
 
 fn valid_encoding_name(value: &str) -> bool {

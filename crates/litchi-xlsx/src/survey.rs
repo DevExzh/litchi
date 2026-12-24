@@ -3358,22 +3358,7 @@ fn write_attribute_value(output: &mut Vec<u8>, name: &str, value: &str) {
 }
 
 fn escape_attribute(output: &mut Vec<u8>, value: &str) {
-    for character in value.chars() {
-        match character {
-            '&' => output.extend_from_slice(b"&amp;"),
-            '<' => output.extend_from_slice(b"&lt;"),
-            '>' => output.extend_from_slice(b"&gt;"),
-            '"' => output.extend_from_slice(b"&quot;"),
-            '\'' => output.extend_from_slice(b"&apos;"),
-            '\t' => output.extend_from_slice(b"&#x9;"),
-            '\n' => output.extend_from_slice(b"&#xA;"),
-            '\r' => output.extend_from_slice(b"&#xD;"),
-            character => {
-                let mut buffer = [0u8; 4];
-                output.extend_from_slice(character.encode_utf8(&mut buffer).as_bytes());
-            },
-        }
-    }
+    litchi_core::xml::AttributeEscapes::ALL.write_bytes(output, value);
 }
 
 /// Immutable source-bound Survey catalog.
@@ -4304,31 +4289,13 @@ fn remove_entry(package: &mut OpcPackage, entry: &Part) -> Result<()> {
         &table_replacement,
         package.read_limits(),
     )?;
-    if part_is_referenced(package, &entry.part_name) {
+    if package.inbound(&entry.part_name).any() {
         return Err(invalid("Survey part has an unexpected relationship owner"));
     }
     if !package.remove_part(&entry.part_name) {
         return Err(invalid("Survey part is absent"));
     }
     Ok(())
-}
-
-fn part_is_referenced(package: &OpcPackage, part_name: &PackURI) -> bool {
-    package.rels().iter().any(|relationship| {
-        !relationship.is_external()
-            && relationship
-                .target_partname()
-                .ok()
-                .is_some_and(|target| target.is_equivalent_to(part_name))
-    }) || package.iter_parts().any(|part| {
-        part.rels().iter().any(|relationship| {
-            !relationship.is_external()
-                && relationship
-                    .target_partname()
-                    .ok()
-                    .is_some_and(|target| target.is_equivalent_to(part_name))
-        })
-    })
 }
 
 fn restore_relationship_provenance(package: &mut OpcPackage, snapshot: &Snapshot) -> Result<()> {

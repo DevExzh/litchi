@@ -4,6 +4,21 @@ use super::{
     dispatch,
 };
 
+// A transaction keeps its original failure until the isolated attempt
+// rolls back. Restore the wire spelling after that rollback, before retry.
+fn wire_error(item: &BatchItem<'_>, error: Error) -> Error {
+    if error.property_wire() == Some("latex")
+        && let Some(props) = &item.props
+        && props.get(crate::Key::wire("latex")).is_none()
+        && let Some((key, _)) = props
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("formula"))
+    {
+        return error.with_property_wire(key.as_str());
+    }
+    error
+}
+
 pub(super) fn apply_item(
     format: Option<litchi_core::FileFormat>,
     edit: &mut Edit,
@@ -20,7 +35,9 @@ pub(super) fn apply_item(
     let result = if warn {
         apply_skipping(format, edit, verb, item, index)?
     } else {
-        let (path, changed) = edit.isolated(|edit| dispatch(format, edit, verb, item))?;
+        let (path, changed) = edit
+            .isolated(|edit| dispatch(format, edit, verb, item))
+            .map_err(|error| wire_error(item, error))?;
         Applied {
             path: path.map(Box::new),
             changed,
@@ -37,6 +54,21 @@ pub(super) fn apply_item(
         warnings.push(
             Error::new(Code::StalePreview, message)
                 .with_format(litchi_core::FileFormat::Ppt)
+                .with_item(index),
+        );
+        return Ok(Applied {
+            warnings: warnings.into_boxed_slice(),
+            ..result
+        });
+    }
+    #[cfg(feature = "xlsb")]
+    if result.changed
+        && let Some(message) = edit.dropped_warning()
+    {
+        let mut warnings = result.warnings.into_vec();
+        warnings.push(
+            Error::new(Code::UnsupportedProperty, message)
+                .with_format(litchi_core::FileFormat::Xlsb)
                 .with_item(index),
         );
         return Ok(Applied {
@@ -85,7 +117,7 @@ fn apply_skipping(
                 }
                 .with_matched(edit.take_matched()));
             },
-            Err(error) => error,
+            Err(error) => wire_error(attempt, error),
         };
         #[cfg(feature = "docx")]
         if format == Some(litchi_core::FileFormat::Docx)
@@ -124,7 +156,21 @@ fn apply_skipping(
             },
             _ => error,
         };
-        let Some(rest) = props.and_then(|props| without_refused(format, props, &error)) else {
+        // A table cannot be made without its range, so the refusal of the
+        // range is the error of the command.
+        #[cfg(feature = "xlsb")]
+        let vital = format == Some(litchi_core::FileFormat::Xlsb)
+            && verb == Verb::Add
+            && (item.kind.as_deref()).is_some_and(|kind| {
+                kind.eq_ignore_ascii_case("table") || kind.eq_ignore_ascii_case("listobject")
+            })
+            && (error.property_wire()).is_some_and(crate::format::xlsb::is_range);
+        #[cfg(not(feature = "xlsb"))]
+        let vital = false;
+        let rest = props
+            .filter(|_| !vital)
+            .and_then(|props| without_refused(format, props, &error));
+        let Some(rest) = rest else {
             // The command failed for another reason after skipping: the
             // error is that of the reduced command, so it carries what was
             // skipped (`Error::warnings`) rather than hiding the cause.

@@ -27,6 +27,8 @@ mod charts;
 mod data_bars;
 #[cfg(feature = "xlsb")]
 mod xlsb;
+#[cfg(feature = "xlsx")]
+mod xlsx_tables;
 
 use crate::vocab::ElementKind;
 use std::borrow::Cow;
@@ -382,6 +384,8 @@ struct Out {
     limit_rtf_scripts: bool,
     #[cfg(feature = "xls")]
     prefixes: sheet::Prefixes,
+    #[cfg(feature = "xls")]
+    xls_runs: xls::Runs,
     format: FileFormat,
     capabilities: Capabilities,
     /// The registry's writable properties per element kind, looked up once
@@ -442,6 +446,8 @@ impl Out {
             limit_rtf_scripts: false,
             #[cfg(feature = "xls")]
             prefixes: sheet::Prefixes::default(),
+            #[cfg(feature = "xls")]
+            xls_runs: xls::Runs::default(),
             capabilities: Capabilities::of(format),
             writable: Vec::new(),
             #[cfg(feature = "doc")]
@@ -1905,6 +1911,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     let workbook_start = out.items.len();
     #[cfg(feature = "xlsx")]
     let mut bars = data_bars::Bars::default();
+    #[cfg(feature = "xlsx")]
+    let mut tables = xlsx_tables::Tables::default();
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
     let mut sheets = 0_usize;
@@ -1951,7 +1959,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         sheet(out, &child, sheets, separate)?;
         #[cfg(feature = "xlsx")]
-        bars.collect(&child, sheets);
+        {
+            bars.collect(&child, sheets);
+            tables.collect(&child, sheets, out);
+        }
         #[cfg(feature = "xls")]
         if let Some(node) = child.as_xls() {
             layout.after_cells(out, node, sheets);
@@ -2013,17 +2024,13 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         std::mem::take(&mut out.xlsb_styles).emit(out);
     }
     #[cfg(feature = "xls")]
-    if format == FileFormat::Xls {
-        let source = match file {
-            File::Xls(book) if book.owner().is_source_backed() => book.retained_source_len(),
-            File::Xls(book) => book.owner().reader_ref()?.get_ref().get_ref().len(),
-            _ => 0,
+    if let File::Xls(book) = file {
+        let source = if book.owner().is_source_backed() {
+            book.retained_source_len()
+        } else {
+            book.owner().reader_ref()?.get_ref().get_ref().len()
         };
-        let (trailing, metadata) = xls::workbook(out, root, sheet_settings, source)?;
-        layout.finish(out, source);
-        if let File::Xls(book) = file {
-            xls_pictures::emit(out, book, sheets, source, trailing, metadata);
-        }
+        xls::workbook(out, root, sheet_settings, source, layout, book, sheets)?;
     }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.
@@ -2095,6 +2102,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         out.set("/", settings);
         bars.emit(out);
+        tables.emit(out);
     }
     Ok(())
 }
@@ -2180,6 +2188,15 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
     #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
     charts::warn_skipped(out, sheet, index);
     #[cfg(feature = "xlsb")]
+    if let Node::Xlsb(node) = sheet
+        && node.dump_omits_tables()
+    {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            format!("dump skipped XLSB tables on /sheet[{index}]"),
+        ));
+    }
+    #[cfg(feature = "xlsb")]
     let (xlsb_sparklines, xlsb_layout, xlsb_rules) = match sheet {
         Node::Xlsb(node) => node.dump_omissions()?,
         _ => (false, false, false),
@@ -2226,22 +2243,14 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
         ));
     }
     sheet::rows_and_cells(out, sheet, index, separate)?;
-    #[cfg(feature = "xlsx")]
-    if let Some(node) = sheet.as_xlsx() {
-        let (tables, columns) = node.dump_omissions();
-        for (omitted, kind) in [(tables, "tables"), (columns, "column layout")] {
-            if omitted {
-                out.warnings.push(Error::new(
-                    Code::UnsupportedElement,
-                    format!("dump skipped XLSX {kind} on /sheet[{index}]"),
-                ));
-            }
-        }
-    }
     #[cfg(feature = "xlsb")]
     if out.format == FileFormat::Xlsb {
         out.xlsb_styles
             .end_sheet(index, &mut out.items, &mut out.warnings);
+    }
+    #[cfg(feature = "xls")]
+    if std::mem::take(&mut out.xls_runs.skipped) {
+        out.skip_sheet_format(index, "XLS rich text with unavailable fonts or colors");
     }
     // A formatting item per cell would split consecutive values into
     // separate workbook commits and could exhaust the replay budget.
@@ -2274,14 +2283,45 @@ fn cell_properties(out: &mut Out, cell: &Node<'_>, _path: &str) -> Result<CellPr
     #[cfg(feature = "xls")]
     if let Some(node) = cell.as_xls() {
         let source = node.dump_cell()?;
-        let (kind, formula, builtin) = source.dump_content();
-        let format = source.dump_format(&mut out.omitted_cell_styles);
-        let mut props =
-            out.props_from(cell, ElementKind::Cell, Command::Set, EXCLUDE, Some(format))?;
-        if let Some(code) = builtin {
-            props.push(crate::Key::wire("numberformat"), code);
+        let xf = source.dump_run_xf();
+        let (kind, formula, mut props) = if xf.is_some() && xf == out.xls_runs.xf {
+            (None, None, out.xls_runs.props.clone())
+        } else {
+            let warnings = out.warnings.len();
+            let (kind, formula, builtin) = source.dump_content();
+            let format = source.dump_format(&mut out.omitted_cell_styles);
+            let mut props =
+                out.props_from(cell, ElementKind::Cell, Command::Set, EXCLUDE, Some(format))?;
+            if let Some(code) = builtin {
+                props.push(crate::Key::wire("numberformat"), code);
+            }
+            source.dump_font(&mut props, &mut out.warnings, _path);
+            if xf.is_some() {
+                out.xls_runs.fonts.properties.clear();
+                out.xls_runs.xf = xf.filter(|_| warnings == out.warnings.len());
+                out.xls_runs.props = props.clone();
+            }
+            (kind, formula, props)
+        };
+        if xf.is_some() {
+            if let Some(json) = source.dump_runs(&mut out.xls_runs.fonts) {
+                if props.len() == 1
+                    && props.get(crate::Key::wire("quotePrefix")).is_some()
+                    && let Some((col, row)) = node.cell()
+                {
+                    out.prefixes.record(col, row);
+                    props = Props::new();
+                }
+                out.xls_runs.present = true;
+                if props.is_empty() {
+                    // A run array is the entire assignment in this case.
+                    props = Props::with_capacity(1);
+                }
+                props.push(crate::Key::wire("runs"), json);
+            } else {
+                out.xls_runs.skipped = true;
+            }
         }
-        source.dump_font(&mut props, &mut out.warnings, _path);
         return Ok((kind, formula, props));
     }
     let (kind, formula) = cell_content(cell)?;
@@ -2324,6 +2364,11 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
             .filter(|(key, _)| key.as_str() != "numberformat")
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
+    }
+    #[cfg(feature = "xls")]
+    if separate && props.get(crate::Key::wire("runs")).is_some() {
+        out.set(&path, props);
+        return Ok(());
     }
     let text = text(cell)?;
     let mut content = Props::new();

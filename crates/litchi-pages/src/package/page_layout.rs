@@ -1,5 +1,6 @@
 //! Immutable, exact-source transactions for the Pages document page layout.
 
+use litchi_iwa_core::rewrite::validate_canonical_object_length_prefixes;
 use std::fmt;
 use std::sync::Arc;
 
@@ -1198,7 +1199,8 @@ pub(super) fn editable_archive(
     )
     .map_err(map_core_error)?;
     let archive = Archive::parse(stream.as_bytes(), limits).map_err(map_core_error)?;
-    validate_canonical_object_length_prefixes(stream.as_bytes(), &archive)?;
+    validate_canonical_object_length_prefixes(stream.as_bytes(), &archive.objects)
+        .ok_or(Error::InvalidSource)?;
     Ok((archive, limits))
 }
 
@@ -1337,35 +1339,6 @@ fn validate_layout_absent_metadata(
         validate_reference_metadata(object, message_index, identifier, &[VIEW_STATE_UI_FIELD])?;
     } else if !info.object_references.is_empty() {
         return Err(Error::InvalidSource);
-    }
-    Ok(())
-}
-
-fn validate_canonical_object_length_prefixes(
-    source: &[u8],
-    archive: &Archive,
-) -> Result<(), Error> {
-    for object in &archive.objects {
-        let offset =
-            usize::try_from(object.header_offset).map_err(|_error| Error::InvalidSource)?;
-        let remaining = source.get(offset..).ok_or(Error::InvalidSource)?;
-        let (header_bytes, prefix_bytes) =
-            decode_varint_from_bytes(remaining).map_err(|_error| Error::InvalidSource)?;
-        if prefix_bytes != encoded_len(header_bytes) {
-            return Err(Error::InvalidSource);
-        }
-        let framed_header_bytes = header_bytes
-            .checked_add(u64::try_from(prefix_bytes).map_err(|_error| Error::InvalidSource)?)
-            .ok_or(Error::InvalidSource)?;
-        if framed_header_bytes != object.header_length
-            || object
-                .header_offset
-                .checked_add(object.header_length)
-                .ok_or(Error::InvalidSource)?
-                != object.data_offset
-        {
-            return Err(Error::InvalidSource);
-        }
     }
     Ok(())
 }

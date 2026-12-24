@@ -4,7 +4,7 @@ mod find;
 pub(crate) mod merge;
 mod notes;
 pub(super) use notes::notes_error;
-mod paint;
+pub(super) mod paint;
 mod reapply;
 pub(super) mod request;
 use request::{Owner, Request};
@@ -242,7 +242,7 @@ pub(super) fn admit_shape_props(props: &Props<'_>, limits: &SemanticLimits) -> R
             .with_property_wire(entry.spec.name));
         }
         seen_properties |= bit;
-        entry.prepare(Operation::Set, value, |setter, value| {
+        let prepared = entry.prepare(Operation::Set, value, |setter, value| {
             match setter {
                 ShapeSetter::X | ShapeSetter::Y | ShapeSetter::Width | ShapeSetter::Height => {
                     let Some(Scalar::Length(value)) = value else {
@@ -283,7 +283,8 @@ pub(super) fn admit_shape_props(props: &Props<'_>, limits: &SemanticLimits) -> R
                 ShapeSetter::Click(_) => values.click = true,
             }
             Ok(())
-        })?;
+        });
+        prepared.map_err(|e| property_error(e, key.as_str()))?;
     }
     Ok(values)
 }
@@ -971,13 +972,26 @@ pub(super) fn shape_error(source: litchi_pptx::Error) -> Error {
     }
 }
 
+/// Warning retries must remove the key as spelled by the caller.
+pub(super) fn property_error(error: Error, key: &str) -> Error {
+    if error.code() == Code::UnsupportedProperty {
+        error.with_property_wire(key)
+    } else {
+        error
+    }
+}
+
 pub(super) fn native_error(error: litchi_pptx::Error) -> Error {
     Error::from(error).with_format(FileFormat::Pptx)
 }
 
 pub(super) fn validate_text(value: &str) -> Result<()> {
-    if !value.chars().all(|ch| matches!(ch, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')) {
-        return Err(error(Code::InvalidValue, "text contains a character that XML cannot represent").with_property_wire("text"));
+    if !litchi_core::xml::is_xml_text(value) {
+        return Err(error(
+            Code::InvalidValue,
+            "text contains a character that XML cannot represent",
+        )
+        .with_property_wire("text"));
     }
     Ok(())
 }

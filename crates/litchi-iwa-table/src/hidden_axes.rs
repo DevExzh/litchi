@@ -14,6 +14,7 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use litchi_iwa_codecs::table::appearance as style_codec;
+use litchi_iwa_codecs::table::cells::dependency as dependency_codec;
 use litchi_iwa_codecs::table::hidden_state as codec;
 use litchi_iwa_codecs::table::physical_sort as uid_codec;
 use litchi_iwa_common::wire::{RawWireFields, RawWireLimits};
@@ -23,7 +24,6 @@ use litchi_iwa_core::{
     ArchiveObject, CanonicalObjectReferenceField, CanonicalObjectReferenceFields, MessageInfo,
     RawMessage,
 };
-use litchi_iwa_protos::numbers_table_cell_dependency_codec as dependency_codec;
 use thiserror::Error as ThisError;
 
 use litchi_iwa_common::WireLimits;

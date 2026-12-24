@@ -1,6 +1,6 @@
 use super::{
     DecodeError, DecodeLimit, DecodeOptions, DecodeReport, FieldSpan, MAX_FIELD_NUMBER,
-    MAX_RECURSION, RewriteRequirements, encoded_varint_len, take, take_varint,
+    MAX_RECURSION, RewriteRequirements, encoded_varint_len,
 };
 
 pub(super) fn set_once<T>(slot: &mut Option<T>, value: T) -> Result<(), DecodeError> {
@@ -442,7 +442,7 @@ fn parse_field<'source>(
     let start = root_len
         .checked_sub(source.len())
         .ok_or_else(DecodeError::invalid)?;
-    let tag = take_varint(source)?;
+    let tag = crate::input::take_canonical_varint(source).ok_or_else(DecodeError::invalid)?;
     let number = u32::try_from(tag >> 3).map_err(|_| DecodeError::invalid())?;
     let wire_type = u8::try_from(tag & 7).map_err(|_| DecodeError::invalid())?;
     if number == 0 || number > MAX_FIELD_NUMBER {
@@ -454,23 +454,28 @@ fn parse_field<'source>(
             value_start = root_len
                 .checked_sub(source.len())
                 .ok_or_else(DecodeError::invalid)?;
-            let value = take_varint(source)?;
+            let value =
+                crate::input::take_canonical_varint(source).ok_or_else(DecodeError::invalid)?;
             Value::Varint(value)
         },
         1 => {
             value_start = root_len
                 .checked_sub(source.len())
                 .ok_or_else(DecodeError::invalid)?;
-            let _ = take(source, 8)?;
+            let _ = crate::input::take_exact(source, 8).map_err(|_| DecodeError::invalid())?;
             Value::Fixed64
         },
         2 => {
-            let length =
-                usize::try_from(take_varint(source)?).map_err(|_| DecodeError::invalid())?;
+            let length = usize::try_from(
+                crate::input::take_canonical_varint(source).ok_or_else(DecodeError::invalid)?,
+            )
+            .map_err(|_| DecodeError::invalid())?;
             value_start = root_len
                 .checked_sub(source.len())
                 .ok_or_else(DecodeError::invalid)?;
-            Value::Bytes(take(source, length)?)
+            Value::Bytes(
+                crate::input::take_exact(source, length).map_err(|_| DecodeError::invalid())?,
+            )
         },
         3 => {
             value_start = root_len
@@ -486,7 +491,8 @@ fn parse_field<'source>(
                 .checked_sub(source.len())
                 .ok_or_else(DecodeError::invalid)?;
             Value::Fixed32(u32::from_le_bytes(
-                take(source, 4)?
+                crate::input::take_exact(source, 4)
+                    .map_err(|_| DecodeError::invalid())?
                     .try_into()
                     .map_err(|_| DecodeError::invalid())?,
             ))

@@ -8,7 +8,6 @@ mod formula;
 pub(crate) mod ir;
 mod model;
 mod names;
-mod numfmt;
 #[cfg(feature = "ods")]
 mod ods;
 pub(crate) mod upgrade;
@@ -17,6 +16,7 @@ mod xlsb;
 mod xlsx;
 
 use litchi_core::FileFormat;
+use litchi_sheet::number_format::wire as numfmt;
 
 use crate::convert::write_limited;
 use crate::error::{Error, Result, Unsupported};
