@@ -154,6 +154,7 @@ impl Xlsx {
         let grid = book
             .sheet(sheet.position)?
             .ok_or_else(|| invalid(range_key, "missing worksheet"))?;
+        let original = area;
         let (mut end, right) = area.end();
         if flags[11] && end < litchi_sheet::ROWS {
             let below = Rect::at(end, area.start().column().get(), litchi_sheet::ROWS, right)
@@ -211,12 +212,6 @@ impl Xlsx {
             {
                 let function = xlsx::TotalsRowFunction::parse(f)
                     .ok_or_else(|| invalid(func_key, "unknown table totals function"))?;
-                if function == xlsx::TotalsRowFunction::Custom {
-                    return Err(unsupported(
-                        func_key,
-                        "a custom total requires an explicit formula",
-                    ));
-                }
                 column.totals_row_function = Some(function);
             }
             table.columns.push(column);
@@ -235,6 +230,9 @@ impl Xlsx {
         let (index, edit) = base
             .create_table(sheet, table, part_edit_options(&base, max))
             .map_err(|e| match &e {
+                xlsx::Error::Refused(r) if r.operation() == "table_total" => {
+                    unsupported(func_key, r.reason())
+                },
                 xlsx::Error::Refused(r) if r.operation() == "table_style" => {
                     let key = keys[3].unwrap_or("style");
                     if r.kind() == litchi_core::edit::RefusalKind::InvalidValue {
@@ -247,7 +245,12 @@ impl Xlsx {
                     unsupported(name_key, r.reason())
                 },
                 xlsx::Error::Unsupported { .. } | xlsx::Error::Refused(_) => {
-                    unsupported(range_key, e.to_string())
+                    let key = if area != original {
+                        keys[11].unwrap_or(range_key)
+                    } else {
+                        range_key
+                    };
+                    unsupported(key, e.to_string())
                 },
                 xlsx::Error::Invalid(message) => {
                     Error::new(Code::InvalidValue, message.clone()).with_property_wire(range_key)

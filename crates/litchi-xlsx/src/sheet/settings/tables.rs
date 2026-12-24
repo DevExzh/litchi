@@ -8,6 +8,7 @@ use crate::sheet::key;
 use crate::workbook::worksheet::{parse_pivot, related_names};
 use crate::{Address, EditOptions, Error, Formula, Package, Table, TotalsRowFunction as Function};
 use litchi_core::edit::RefusalKind;
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::constants::{content_type::SML_TABLE, relationship_type as rt};
 use litchi_opc::{BlobPart, OpcPackage};
 use std::collections::{HashMap, HashSet};
@@ -204,8 +205,29 @@ impl Package {
             style.name = table_style(&edit, name)?;
         }
         complete_columns(&mut table)?;
+        for (i, column) in table.columns.iter_mut().enumerate() {
+            if column.totals_row_function == Some(Function::Custom) {
+                let grid = self
+                    .workbook_ref()
+                    .sheet(sheet)?
+                    .ok_or_else(|| invalid("missing sheet"))?;
+                let at = Address::at(end - 1, left + i as u32)?;
+                let Some(crate::Cell::Formula(formula)) = grid.cell(at)?.stored() else {
+                    return Err(Error::refused(
+                        RefusalKind::UnsupportedProperty,
+                        "table_total",
+                        "a custom total needs a formula in its totals cell",
+                    ));
+                };
+                column.totals_row_formula = Some(crate::TableFormula {
+                    text: formula.text().into(),
+                    array: None,
+                });
+            }
+        }
         let mut data = crate::write_table_xml(&table)?;
         let mut cells = self.edit_with_options(options)?;
+        let mut headings = Vec::new();
         {
             let mut ws = cells
                 .sheet(sheet)?
@@ -213,7 +235,12 @@ impl Package {
             for (i, column) in table.columns.iter().enumerate() {
                 let col = left + i as u32;
                 if header == 1 {
-                    ws.set(Address::at(first, col)?, column.name.as_str())?;
+                    let at = Address::at(first, col)?;
+                    if ws.set_coalesced(at, column.name.as_str())?
+                        && column.name.trim() == column.name
+                    {
+                        headings.push(at.a1());
+                    }
                 }
                 if total == 1
                     && let Some(function) = column.totals_row_function
@@ -227,7 +254,7 @@ impl Package {
                         Function::StdDev => 107,
                         Function::Sum => 109,
                         Function::Var => 110,
-                        Function::Custom => return Err(invalid("custom totals need a formula")),
+                        Function::Custom => continue,
                     };
                     let range = Rect::at(first + header, col, end - 1, col + 1)?;
                     ws.set(
@@ -270,7 +297,9 @@ impl Package {
                 .iter()
                 .position(|n| n == &target)
                 .ok_or_else(|| invalid("missing table relationship"))?;
-            part.set_blob(table_parts(part.blob(), &layout, &id, names.len(), true)?);
+            let mut output = table_parts(part.blob(), &layout, &id, names.len(), true)?;
+            plain_headings(&mut output, &layout, &headings)?;
+            part.set_blob(output);
             Ok(index)
         })?;
         Ok((index, edit.commit()?))
@@ -357,10 +386,24 @@ fn table_parts(
             Event::End(e) if add && e.local_name().as_ref() == b"tableParts" => {
                 break splice(body, start..start, item.as_bytes());
             },
-            Event::Empty(e) if !add && e.local_name().as_ref() == b"tablePart" => {
-                if e.attributes().flatten().any(|a| {
+            Event::Empty(e) if add && e.local_name().as_ref() == b"tableParts" => {
+                let mut expanded = body[..body.len() - 2].to_vec();
+                expanded.extend_from_slice(b">");
+                expanded.extend_from_slice(item.as_bytes());
+                expanded.extend_from_slice(b"</");
+                expanded.extend_from_slice(e.name().as_ref());
+                expanded.push(b'>');
+                break expanded;
+            },
+            Event::Start(e) | Event::Empty(e)
+                if !add && e.local_name().as_ref() == b"tablePart" =>
+            {
+                if e.checked_attributes().flatten().any(|a| {
                     a.key.local_name().as_ref() == b"id" && a.value.as_ref() == id.as_bytes()
                 }) {
+                    if !body[..reader.buffer_position() as usize].ends_with(b"/>") {
+                        reader.read_to_end(e.name()).map_err(malformed)?;
+                    }
                     if count == 0 {
                         return Ok(splice(xml, child.span.clone(), &[]));
                     }
@@ -373,4 +416,52 @@ fn table_parts(
     };
     let edited = attrs(&edited, &[("count", Some(count.to_string()))])?;
     Ok(splice(xml, child.span.clone(), &edited))
+}
+
+// The general cell writer preserves whitespace on every inline string.
+// CT_Rst.t is simple content in both schemas. Omit the redundant attribute
+// only on the fresh plain headings that have no boundary whitespace.
+fn plain_headings(
+    xml: &mut Vec<u8>,
+    layout: &WorksheetLayout,
+    mut headings: &[String],
+) -> Result<()> {
+    const SPACE: &[u8] = br#" xml:space="preserve""#;
+    if headings.is_empty() {
+        return Ok(());
+    }
+    let span = layout
+        .child("sheetData")
+        .ok_or_else(|| invalid("missing sheetData"))?
+        .span
+        .clone();
+    let mut reader = quick_xml::Reader::from_reader(&xml[span.clone()]);
+    let mut remove = Vec::new();
+    let mut selected = false;
+    while let Some(at) = headings.first() {
+        match reader.read_event().map_err(malformed)? {
+            Event::Start(e) if e.local_name().as_ref() == b"c" => {
+                selected = e
+                    .checked_attributes()
+                    .flatten()
+                    .any(|a| a.key.as_ref() == b"r" && a.value.as_ref() == at.as_bytes());
+            },
+            Event::Start(e) if selected && e.local_name().as_ref() == b"t" => {
+                if e.as_ref().ends_with(SPACE) {
+                    remove.push(span.start + reader.buffer_position() as usize - 1 - SPACE.len());
+                }
+                selected = false;
+                headings = &headings[1..];
+            },
+            Event::End(e) if e.local_name().as_ref() == b"c" => selected = false,
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    for (i, &at) in remove.iter().enumerate() {
+        let end = remove.get(i + 1).copied().unwrap_or(xml.len());
+        xml.copy_within(at + SPACE.len()..end, at - i * SPACE.len());
+    }
+    xml.truncate(xml.len() - remove.len() * SPACE.len());
+    Ok(())
 }
