@@ -28,7 +28,10 @@ mod admission;
 pub(crate) use admission::unsupported_categories;
 #[cfg(all(test, feature = "docx", feature = "pptx", feature = "xlsx"))]
 mod admission_tests;
+#[cfg(all(test, feature = "xlsx"))]
+mod compatibility_tests;
 pub(crate) mod axis;
+pub(crate) mod defaults;
 pub(super) mod formatting;
 mod plot;
 mod series;
@@ -997,7 +1000,7 @@ fn rgb(text: &str, property: &'static str) -> Result<Rgb> {
     }
 }
 
-/// Parse a series color: `RRGGBB` or `AARRGGBB`, `#` allowed.
+/// Parse a series color, including alpha in ARGB or CSS RGBA order.
 #[cfg_attr(
     not(any(feature = "pptx", feature = "xlsx")),
     allow(dead_code, reason = "DOCX charts have no series or axis nodes yet")
@@ -1006,16 +1009,24 @@ pub(crate) fn parse_color(text: &str, property: &'static str) -> Result<Argb> {
     argb(text, property)
 }
 
-/// `RRGGBB`, or `AARRGGBB` with an alpha byte (OfficeCLI's ARGB colors).
+/// Bare eight-digit colors use ARGB. A leading `#` selects CSS RGBA.
 fn argb(text: &str, property: &'static str) -> Result<Argb> {
-    let color = text.trim().trim_start_matches('#');
-    if matches!(color.len(), 6 | 8) && color.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        color
-            .parse()
-            .map_err(|_| invalid("a chart color is not RRGGBB or AARRGGBB", property))
-    } else {
-        Err(invalid("a chart color is not RRGGBB or AARRGGBB", property))
+    use crate::value::{Base, Color, ColorContext};
+    let text = text.trim();
+    let hex = text.trim_start_matches('#');
+    if matches!(hex.len(), 6 | 8)
+        && hex.bytes().all(|b| b.is_ascii_hexdigit())
+        && let Ok(color) = Color::parse(text, ColorContext::Drawing)
+        && let Base::Rgb(rgba) = color.base()
+    {
+        let rgb = Rgb::new(rgba.red(), rgba.green(), rgba.blue());
+        return Ok(if hex.len() == 8 {
+            Argb::with_alpha(rgb, rgba.alpha())
+        } else {
+            Argb::opaque(rgb)
+        });
     }
+    Err(invalid("use RRGGBB, AARRGGBB or #RRGGBBAA", property))
 }
 
 /// `RRGGBB[:width[:dash]]` gridlines, or `true`/`false`/`none`.
@@ -1080,6 +1091,7 @@ fn without_theme(format: &mut SeriesFormat) {
 pub(crate) struct AddProps {
     pub(crate) formatting: Option<Box<formatting::Changes>>,
     pub(crate) requested: Vec<FormatKey>,
+    pub(crate) markers: defaults::Markers,
     pub(crate) axis_changes: axis::Changes,
     pub(crate) variant: Option<Variant>,
     pub(crate) title: Option<String>,
@@ -1195,6 +1207,7 @@ impl AddProps {
         let unsigned = |property: &'static str| {
             u32::try_from(int()).map_err(|_| invalid("the value cannot be negative", property))
         };
+        self.markers.assign(key, value)?;
         self.requested.push(key);
         let appearance = &mut self.appearance;
         match key {
@@ -1546,6 +1559,7 @@ impl AddProps {
             spec = spec.with_series_kinds(kinds);
         }
         admission::validate(&spec, &self.requested)?;
+        defaults::check_add(&spec, &self.requested);
         Ok(spec)
     }
 }
@@ -2134,6 +2148,7 @@ pub(crate) fn join_values(values: &[f64]) -> String {
 #[derive(Debug, Default)]
 pub(crate) struct ChartEdit {
     pub(crate) requested: Vec<FormatKey>,
+    pub(crate) markers: defaults::Markers,
     pub(crate) formatting: Option<Box<formatting::Changes>>,
     /// Already read by the host when resolving chart-level scale and gridline keys.
     pub(crate) axis_source: Option<std::sync::Arc<Chart>>,
@@ -2267,6 +2282,10 @@ impl ChartEdit {
         property: &'static str,
         value: Option<Scalar<'_>>,
     ) -> Result<()> {
+        self.markers.assign(key, value)?;
+        if defaults::skip_set(summary, key, value)? {
+            return Ok(());
+        }
         self.requested.push(key);
         if self.rebuild.is_none() && summary.extended {
             self.rebuild_format = Some(key);
@@ -2332,22 +2351,6 @@ impl ChartEdit {
                 },
                 value,
             );
-        }
-        // Historical chart-wide options are accepted even when this family
-        // has no matching series. An explicit series edit still checks its type.
-        if let Some(v) = summary.variant
-            && v.kind != Kind::Combo
-            && !v.kind.is_extended()
-            && match key {
-                FormatKey::Marker | FormatKey::MarkerSize => {
-                    !matches!(v.kind, Kind::Line | Kind::Scatter | Kind::Radar)
-                },
-                FormatKey::Smooth => !matches!(v.kind, Kind::Line | Kind::Scatter),
-                FormatKey::ScatterStyle => v.kind != Kind::Scatter,
-                _ => false,
-            }
-        {
-            return AddProps::default().format(key, value);
         }
         if matches!(
             key,
@@ -2680,8 +2683,11 @@ impl ChartEdit {
         )
         .map_err(|error| parsed(error, "chart part"))?;
         let authored = parsed.is_authored(xml, &litchi_drawingml::chart::Limits::DEFAULT);
-        let mut spec = self.rebuild.unwrap_or_else(|| parsed.spec.clone());
+        let reason = self.rebuild_format.map(admission::property);
         let original = &parsed.spec;
+        let foreign = !authored && original.variant().kind.is_extended();
+        let refused_key = foreign.then(|| self.extended_key(reason));
+        let mut spec = self.rebuild.unwrap_or_else(|| parsed.spec.clone());
         if let Some(title) = self.title {
             spec = match title {
                 Some(title) => spec.with_title(title),
@@ -2738,6 +2744,17 @@ impl ChartEdit {
             appearance.axis_min = min;
             appearance.axis_max = max;
         }
+        if let Some(key) = refused_key {
+            // Excel can store series that the authoring model cannot reconstruct.
+            // A no-op leaves those bytes alone, including text-form bin values.
+            admission::check(&spec, &self.requested)?;
+            admission::extended(&mut spec, &mut self.axis_changes, &mut self.formatting)?;
+            return if spec == *original {
+                Ok(None)
+            } else {
+                Err(admission::cannot_rebuild(key))
+            };
+        }
         if !self.requested.is_empty() {
             admission::validate(&spec, &self.requested)?;
         }
@@ -2749,13 +2766,8 @@ impl ChartEdit {
         let output = if authored {
             spec.to_xml(parsed.external_data.as_deref())
         } else {
-            let refused = || match self.rebuild_format {
-                Some(key) => admission::unsupported(
-                    admission::property(key),
-                    "the chart contains formatting this edit cannot preserve",
-                ),
-                None => not_authored("chart"),
-            };
+            let refused =
+                || reason.map_or_else(|| not_authored("chart"), admission::cannot_rebuild);
             Ok(parsed
                 .rebuild_with_secondary_axes(xml, &spec)
                 .map_err(|_| refused())?

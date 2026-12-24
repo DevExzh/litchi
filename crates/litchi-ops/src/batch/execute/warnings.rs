@@ -4,6 +4,9 @@ use super::{
     dispatch,
 };
 
+#[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+use crate::format::chart::defaults::Notices;
+
 pub(super) fn apply_item(
     format: Option<litchi_core::FileFormat>,
     edit: &mut Edit,
@@ -20,10 +23,17 @@ pub(super) fn apply_item(
     let result = if warn {
         apply_skipping(format, edit, verb, item, index)?
     } else {
+        #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+        let notices = Notices::begin();
         let (path, changed) = edit.isolated(|edit| dispatch(format, edit, verb, item))?;
+        #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+        let warnings = notices.collect(item.props.as_ref(), index);
         Applied {
             path: path.map(Box::new),
             changed,
+            #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+            warnings,
+            #[cfg(not(any(feature = "docx", feature = "xlsx", feature = "pptx")))]
             warnings: Box::default(),
             found: 0,
         }
@@ -75,8 +85,12 @@ fn apply_skipping(
                 found: 0,
             });
         }
+        #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+        let notices = Notices::begin();
         let error = match edit.isolated(|edit| dispatch(format, edit, verb, attempt)) {
             Ok((path, changed)) => {
+                #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+                notices.append(props, index, &mut warnings);
                 return Ok(Applied {
                     path: path.map(Box::new),
                     changed,

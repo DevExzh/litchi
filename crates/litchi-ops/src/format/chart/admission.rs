@@ -11,6 +11,32 @@ pub(super) fn unsupported(property: &'static str, message: &'static str) -> Erro
     Error::new(Code::UnsupportedProperty, message).with_property_wire(property)
 }
 
+pub(super) fn cannot_rebuild(key: &'static str) -> Error {
+    unsupported(key, "the chart contains content this edit cannot preserve")
+}
+
+impl super::ChartEdit {
+    pub(super) fn extended_key(&self, format: Option<&'static str>) -> &'static str {
+        if let Some(key) = format {
+            key
+        } else if self.title.is_some() {
+            "title"
+        } else if self.legend.is_some() {
+            "legend"
+        } else if let Some((id, _)) = self.axis_titles.first() {
+            if *id == 0 { "catTitle" } else { "axisTitle" }
+        } else if self.categories.is_some() {
+            "categories"
+        } else if self.data_replaced {
+            "data"
+        } else if self.rebuild.is_some() {
+            "chartType"
+        } else {
+            "chart"
+        }
+    }
+}
+
 #[cfg(any(feature = "docx", feature = "pptx"))]
 pub(crate) fn unsupported_categories() -> Error {
     unsupported(
@@ -107,7 +133,8 @@ pub(super) fn check(spec: &Spec, keys: &[FormatKey]) -> Result<()> {
             },
             F::Axis(axis::Key::AxisFont) => axes,
             F::Axis(axis::Key::AxisNumFmt) | F::AxisMin | F::AxisMax | F::MajorUnit => numeric,
-            F::Gridlines | F::MinorGridlines => numeric,
+            F::Gridlines => numeric || spec.appearance().hide_gridlines,
+            F::MinorGridlines => numeric || spec.appearance().minor_gridlines.is_none(),
             F::Axis(_) => axes && !kind.is_extended(),
             F::Series(i) => {
                 let compatible = |k| match i {
@@ -136,7 +163,8 @@ pub(super) fn check(spec: &Spec, keys: &[FormatKey]) -> Result<()> {
             F::AutoTitleDeleted if extended => {
                 spec.appearance().auto_title_deleted == Some(spec.title().is_none())
             },
-            F::LineWidth | F::VaryColors | F::View3d => !extended,
+            F::VaryColors => !extended || spec.appearance().vary_colors == Some(false),
+            F::View3d => !extended,
             F::GapWidth => matches!(kind, K::Column | K::Bar | K::Combo) || extended && axes,
             F::Overlap => !variant.three_d && matches!(kind, K::Column | K::Bar | K::Combo),
             F::HoleSize => kind == K::Doughnut,
@@ -149,9 +177,13 @@ pub(super) fn check(spec: &Spec, keys: &[FormatKey]) -> Result<()> {
             },
             F::QuartileMethod => kind == K::BoxWhisker,
             F::ParentLabelLayout => kind == K::Treemap,
-            F::Smooth => !(extended || kind == K::Line && variant.three_d),
-            F::ShowMarkers => matches!(kind, K::Line | K::Scatter | K::Radar | K::Combo),
-            F::Marker | F::MarkerSize | F::ScatterStyle => !extended,
+            F::Smooth => {
+                kind != K::Line || !variant.three_d || spec.appearance().smooth != Some(true)
+            },
+            F::ShowMarkers => {
+                matches!(kind, K::Line | K::Scatter | K::Radar | K::Combo)
+                    || spec.appearance().marker == Some(super::MarkerStyle::None)
+            },
             F::ComboTypes | F::ComboSplit => kind == K::Combo,
             _ => true,
         };
