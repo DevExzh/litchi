@@ -237,29 +237,32 @@ impl Mark<'_> {
     #[inline(never)]
     fn kept_paragraph(&self, xml: &[u8], at: usize) -> Vec<u8> {
         let tree = self.tree;
-        let content = tree.child(at, b"sdtContent");
-        let paragraph = match content {
-            Some(content) => tree.child(content, b"p"),
-            None => Some(at).filter(|&at| tree.elements[at].is(b"p")),
-        };
-        let (Some(_), Some(paragraph), Some(parent)) =
-            (self.gallery, paragraph, tree.elements[at].parent)
-        else {
+        let (Some(_), Some(parent)) = (self.gallery, tree.elements[at].parent) else {
             return Vec::new();
         };
-        if ends_with_paragraph(tree, parent, at) {
+        // The paragraph around the shape, at any depth inside `at`, and
+        // whether something that goes with the watermark declares namespaces
+        // which the paragraph may use.
+        let (mut paragraph, mut declared) = (None, false);
+        let mut inside = Some(self.index);
+        while let Some(i) = inside {
+            let element = &tree.elements[i];
+            if element.is(b"p") {
+                (paragraph, declared) = (Some(i), false);
+            } else {
+                declared |= !element.declarations.is_empty();
+            }
+            inside = element.parent.filter(|_| i != at);
+        }
+        if paragraph.is_none() && !holds_blocks(tree, parent)
+            || ends_with_paragraph(tree, parent, at)
+        {
             return Vec::new();
         }
-        if content.is_some()
-            && [Some(at), content]
-                .into_iter()
-                .flatten()
-                .any(|i| !tree.elements[i].declarations.is_empty())
-        {
-            // The paragraph may use a prefix that goes with the control.
+        let Some(paragraph) = paragraph.filter(|_| !declared) else {
             let name = qualified(&tree.elements[parent].prefix, "p");
             return format!("<{name}/>").into_bytes();
-        }
+        };
         let element = &tree.elements[paragraph];
         let mut kept = xml[element.start..element.tag_end].to_vec();
         if let Some(properties) = tree.child(paragraph, b"pPr") {
@@ -269,6 +272,21 @@ impl Mark<'_> {
         kept.extend_from_slice(&xml[element.close..element.end]);
         kept
     }
+}
+
+/// Whether `parent` holds paragraphs, directly or as a content control around
+/// them, and not runs.
+fn holds_blocks(tree: &Tree, parent: usize) -> bool {
+    let mut at = parent;
+    while tree.elements[at].is(b"sdtContent")
+        && let Some(control) = tree.elements[at].parent
+        && let Some(outer) = tree.elements[control].parent
+    {
+        at = outer;
+    }
+    [&b"hdr"[..], b"tc", b"txbxContent"]
+        .iter()
+        .any(|name| tree.elements[at].is(name))
 }
 
 /// Whether the last block in `parent`, apart from `without`, is or ends with a

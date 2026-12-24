@@ -349,6 +349,8 @@ fn removal_follows_the_references_and_keeps_a_header_readable() {
     let inline = format!("<w:p>{style}{}</w:p>", gallery(run));
     let ended = block.replace("</w:sdtPr>", "</w:sdtPr><w:sdtEndPr/>");
     let declared = block.replace("<w:sdt>", r#"<w:sdt xmlns:x="urn:x">"#);
+    let control = |content: &str| format!("<w:sdt><w:sdtContent>{content}</w:sdtContent></w:sdt>");
+    let nested = gallery(&control(&format!("<w:p>{style}{run}</w:p>")));
     let other = "<w:sdt><w:sdtContent><w:p/></w:sdtContent></w:sdt>";
     let cell = |content: &str| {
         format!("<w:tbl><w:tr><w:tc><w:tcPr/>{content}</w:tc></w:tr></w:tbl><w:p/>")
@@ -392,31 +394,38 @@ fn removal_follows_the_references_and_keeps_a_header_readable() {
         (text_box(&block), text_box(&format!("<w:p>{style}</w:p>"))),
         (cell(&ended), cell(&format!("<w:p>{style}</w:p>"))),
         (cell(&declared), cell("<w:p/>")),
+        // Another control may lie between the control and its paragraph.
+        (cell(&nested), cell(&format!("<w:p>{style}</w:p>"))),
+        (cell(&gallery(&block)), cell(&format!("<w:p>{style}</w:p>"))),
+        (text_box(&nested), text_box(&format!("<w:p>{style}</w:p>"))),
+        (cell(&gallery(&control(&declared))), cell("<w:p/>")),
+        // No paragraph to keep, and a control among the runs of one.
+        (cell(&gallery(run)), cell("<w:p/>")),
+        (cell(&inline), cell(&format!("<w:p>{style}</w:p>"))),
         (
             cell(&gallery(&format!("<w:p>{style}{run}</w:p>{table}"))),
             cell(&gallery(&format!("<w:p>{style}</w:p>{table}"))),
         ),
     ] {
-        let xml = header_xml(&marked_header(&inner).remove(PATH).unwrap());
+        let file = marked_header(&inner);
+        let xml = header_xml(&file.remove(PATH).unwrap());
         let content = xml.split_once('>').unwrap().1;
         assert_eq!(content, format!("{left}</w:hdr>"));
-    }
-}
 
-#[test]
-fn a_replaced_watermark_leaves_no_empty_cell() {
-    let file = marked_header(
-        r##"<w:tbl><w:tr><w:tc><w:tcPr/><w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Watermarks"/></w:docPartObj></w:sdtPr><w:sdtContent><w:p><w:r><w:pict><v:shape id="PowerPlusWaterMarkObject1"><v:textpath string="X"/></v:shape></w:pict></w:r></w:p></w:sdtContent></w:sdt></w:tc></w:tr></w:tbl><w:p/>"##,
-    );
-    let added = file
-        .add(
-            "/body",
-            NewNode::wire("watermark").prop(Key::wire("text"), "NEW"),
-        )
-        .unwrap()
-        .into_file();
-    assert_eq!(values(&added, PATH)["text"], "NEW");
-    assert!(header_xml(&added.remove(PATH).unwrap()).contains("<w:tcPr/><w:p>"));
+        // A new watermark takes the place of the old one.
+        let added = file
+            .add(
+                "/body",
+                NewNode::wire("watermark").prop(Key::wire("text"), "NEW"),
+            )
+            .unwrap()
+            .into_file();
+        assert_eq!(values(&added, PATH)["text"], "NEW");
+        let xml = header_xml(&added.remove(PATH).unwrap());
+        let content = xml.split_once('>').unwrap().1;
+        let plain = |xml: &str| xml.replace("<w:p></w:p>", "<w:p/>");
+        assert_eq!(plain(content), format!("{}</w:hdr>", plain(&left)));
+    }
 }
 
 #[test]
