@@ -251,7 +251,7 @@ fn ordinary_reports_hide_native_selection_fields() {
             | "endnote" => (true, true, true),
             "tab" | "ptab" | "permStart" => (true, true, true),
             "break" | "bookmarkEnd" | "permEnd" => (false, true, true),
-            "bookmark" | "formfield" | "field" | "toc" => (true, true, true),
+            "bookmark" | "formfield" | "field" | "toc" | "watermark" => (true, true, true),
             _ => (false, false, false),
         };
         assert_eq!(operations.set, set, "{} set", element.name());
