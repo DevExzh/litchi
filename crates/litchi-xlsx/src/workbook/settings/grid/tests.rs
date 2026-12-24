@@ -19,16 +19,19 @@ fn rewrite(body: &str, rows: bool, insert: bool, start: u32) -> String {
         (true, true) => Change::Rows(start, &row),
         (true, false) => Change::Column(start, None, false),
     };
+    apply(body, shift, change).unwrap()
+}
+
+fn apply(body: &str, shift: Shift<'_>, change: Change<'_>) -> crate::Result<String> {
     let ns = std::str::from_utf8(SPREADSHEETML_NAMESPACE).unwrap();
     let source = format!(
         r#"<worksheet xmlns="{ns}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">{body}</worksheet>"#
     );
-    String::from_utf8(
-        xml::rewrite(source.as_bytes(), shift, Some(change), "Sheet1", 0, false)
-            .unwrap()
+    Ok(String::from_utf8(
+        xml::rewrite(source.as_bytes(), shift, Some(change), "Sheet1", 0, false)?
             .unwrap_or_else(|| source.into_bytes()),
     )
-    .unwrap()
+    .unwrap())
 }
 
 #[test]
@@ -198,7 +201,7 @@ fn formula_dependencies_outside_the_selected_sheet_are_checked() {
             ty.to_owned(),
             xml.as_bytes().to_vec(),
         )));
-        assert!(super::markup::check_parts(&pkg).is_err(), "{xml}");
+        assert!(super::markup::check_parts(&pkg, &[], 0).is_err(), "{xml}");
     }
 }
 
@@ -229,5 +232,205 @@ fn unmodeled_worksheet_references_and_extensions_block_edits() {
             xml::rewrite(xml.as_bytes(), shift, None, "Sheet1", 0, false).is_err(),
             "{snippet}"
         );
+    }
+}
+
+#[test]
+fn excel_rule_uses_the_corner_outside_both_areas() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/ooxml/xlsx/conditional_fmt_origin.xlsx");
+    let book = crate::Package::from_bytes(&std::fs::read(path).unwrap()).unwrap();
+    let edit = book
+        .edit_grid(
+            0,
+            Change::Delete {
+                rows: true,
+                start: 2,
+                count: 1,
+            },
+            crate::EditOptions::default(),
+        )
+        .unwrap();
+    let (after, _) = edit.into_parts();
+    let sheet = after
+        .opc()
+        .get_part(&after.workbook_ref().inner.sheets[0].part_uri)
+        .unwrap();
+    let xml = std::str::from_utf8(sheet.blob()).unwrap();
+    assert!(xml.contains(r#"sqref="B3:C5 F1:G2""#));
+    assert!(xml.contains(r#"SEARCH("BAC",B1)"#));
+}
+
+fn delete_group(body: &str, rows: bool, positions: &[u32]) -> crate::Result<String> {
+    let live = super::deletions::plan(positions, 100).unwrap();
+    let shift = Shift {
+        rows,
+        at: *positions.iter().min().unwrap(),
+        count: positions.len() as u32,
+        insert: false,
+        live: &live,
+    };
+    apply(body, shift, Change::DeleteLines { rows, positions })
+}
+
+#[test]
+fn multi_area_rules_follow_an_independent_cell_model() {
+    // Model each covered cell separately. A relative formula that points
+    // at the bounding corner must keep pointing at that corner.
+    let mut seed = 13_u32;
+    let mut draw = |limit| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) % limit
+    };
+    let label = |r, c| litchi_sheet::Cell::at(r, c).unwrap().a1();
+    let corner = |cells: &[(u32, u32)]| {
+        label(
+            cells.iter().map(|p| p.0).min().unwrap(),
+            cells.iter().map(|p| p.1).min().unwrap(),
+        )
+    };
+    for i in 0..300 {
+        let mut cells = Vec::new();
+        let mut areas = Vec::new();
+        for _ in 0..2 + draw(3) {
+            let (r, c) = (draw(8), draw(8));
+            let (last, right) = (r + draw(3), c + draw(3));
+            areas.push(format!("{}:{}", label(r, c), label(last, right)));
+            for row in r..=last {
+                for col in c..=right {
+                    cells.push((row, col));
+                }
+            }
+        }
+        let origin = corner(&cells);
+        let sqref = areas.join(" ");
+        let body = format!(
+            r#"<sheetData/><conditionalFormatting sqref="{sqref}"><cfRule><formula>{origin}</formula></cfRule></conditionalFormatting><extLst><ext uri="{{78C0D931-6437-407d-A8EE-F0AAD7539E65}}"><x14:conditionalFormattings><x14:conditionalFormatting><x14:cfRule><xm:f>{origin}</xm:f></x14:cfRule><xm:sqref>{sqref}</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst>"#
+        );
+        let (rows, insert) = (i % 2 == 0, i % 3 == 0);
+        let positions = [draw(9), draw(8), draw(7)];
+        let ops = if i % 3 == 2 {
+            &positions[..]
+        } else {
+            &positions[..1]
+        };
+        for &at in ops {
+            cells.retain_mut(|(r, c)| {
+                let v = if rows { r } else { c };
+                if insert && *v >= at {
+                    *v += 1;
+                } else if !insert {
+                    if *v == at {
+                        return false;
+                    }
+                    if *v > at {
+                        *v -= 1;
+                    }
+                }
+                true
+            });
+        }
+        let result = if ops.len() > 1 {
+            delete_group(&body, rows, ops).unwrap()
+        } else {
+            rewrite(&body, rows, insert, ops[0])
+        };
+        if cells.is_empty() {
+            assert!(!result.contains("cfRule"));
+        } else {
+            let expected = corner(&cells);
+            for tag in ["formula", "xm:f"] {
+                assert!(
+                    result.contains(&format!("<{tag}>{expected}</{tag}>")),
+                    "{sqref} {ops:?} expected {expected} in {result}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn ambiguous_validation_rejects_only_diverging_references() {
+    let body = r#"<sheetData/><dataValidations><dataValidation sqref="B3:C6 F1:G2"><formula1>$A$2</formula1><formula2>B1</formula2></dataValidation></dataValidations>"#;
+    assert!(
+        delete_group(body, true, &[6, 2])
+            .unwrap_err()
+            .to_string()
+            .contains("validation")
+    );
+    assert!(delete_group(&body.replace("B1", "B$1"), true, &[6, 2]).is_ok());
+    let ext = r#"<sheetData/><extLst><ext uri="{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}"><x14:dataValidations><x14:dataValidation><x14:formula1><xm:f>$B1</xm:f></x14:formula1><xm:sqref>B3:C6 F1:G2</xm:sqref></x14:dataValidation></x14:dataValidations></ext></extLst>"#;
+    assert!(
+        delete_group(ext, true, &[2])
+            .unwrap_err()
+            .to_string()
+            .contains("validation")
+    );
+    assert!(delete_group(&body.replace("B3:C6 F1:G2", "A2 B1"), true, &[1, 0]).is_err());
+}
+
+#[test]
+fn frozen_view_and_filter_keep_their_headers() {
+    for (rows, split, first) in [(true, "ySplit", "A2"), (false, "xSplit", "B1")] {
+        let body = format!(
+            r#"<sheetViews><sheetView topLeftCell="A1"><pane {split}="1" topLeftCell="{first}" state="frozen"/></sheetView></sheetViews><sheetData/>"#
+        );
+        assert!(rewrite(&body, rows, true, 0).contains(r#"<sheetView topLeftCell="A1">"#));
+    }
+    let body = r#"<sheetData/><autoFilter ref="A5:C9"/>"#;
+    assert!(
+        delete_group(body, true, &[1, 3])
+            .unwrap_err()
+            .to_string()
+            .contains("auto filter")
+    );
+    assert!(
+        delete_group(body, true, &[1, 5])
+            .unwrap()
+            .contains(r#"ref="A4:C7""#)
+    );
+}
+
+#[test]
+fn empty_drawings_and_inert_shape_attributes_do_not_block_edits() {
+    use super::markup::drawing;
+    assert!(drawing(br#"<xdr:wsDr xmlns:xdr="urn:drawing"/>"#, true).is_ok());
+    let shape = br#"<xdr:wsDr><xdr:oneCellAnchor><xdr:sp macro='' textlink = ""/></xdr:oneCellAnchor></xdr:wsDr>"#;
+    assert!(drawing(shape, false).is_ok());
+    assert!(drawing(shape, true).is_err());
+    assert!(drawing(br#"<sp macro="Sheet1!A1"/>"#, false).is_err());
+}
+
+#[test]
+fn other_tables_only_block_actual_sheet_references_and_name_the_column() {
+    use litchi_opc::{BlobPart, OpcPackage, PackURI, constants::content_type as ct};
+    let package = crate::Package::new().unwrap();
+    let sheets = &package.workbook_ref().inner.sheets;
+    for tag in ["calculatedColumnFormula", "totalsRowFormula"] {
+        for formula in [
+            "SUM(Sales[Price])",
+            r#"IF(A1,"Sheet1!A1",Other!A1)"#,
+            "'sheet1'!$A$5",
+        ] {
+            let xml = format!(
+                r#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Sales" displayName="Sales" ref="A1:A4"><tableColumns count="1"><tableColumn id="1" name="Price"><{tag}>{formula}</{tag}></tableColumn></tableColumns></table>"#
+            );
+            let mut pkg = OpcPackage::new();
+            pkg.add_part(Box::new(BlobPart::new(
+                PackURI::new("/xl/tables/test.xml").unwrap(),
+                ct::SML_TABLE.to_owned(),
+                xml.into_bytes(),
+            )));
+            let result = super::markup::check_parts(&pkg, sheets, 0);
+            if formula.starts_with('\'') {
+                let message = result.unwrap_err().to_string();
+                assert!(
+                    message.contains("Sales") && message.contains("Price"),
+                    "{message}"
+                );
+            } else {
+                result.unwrap();
+            }
+        }
     }
 }

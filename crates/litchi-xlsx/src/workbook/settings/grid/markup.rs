@@ -1,8 +1,13 @@
 //! Reference-free producer metadata and the two rule extensions that the
 //! grid scanner can process with their base SpreadsheetML counterparts.
 
-use super::GridResult;
 use super::guard::{REVISION, X14, X15};
+use super::{GridResult, unsupported};
+use crate::workbook::model::SheetData;
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use litchi_sheet::formula::{Expr, SheetScope, Target, text};
+use quick_xml::events::Event;
+use std::sync::Arc;
 
 const XM: &[u8] = b"http://schemas.microsoft.com/office/excel/2006/main";
 
@@ -32,13 +37,16 @@ pub(super) fn extension(uri: &[u8], name: &[u8], workbook: bool, empty: bool) ->
     Err("unsupported extension or alternate markup")
 }
 
-pub(super) fn check_parts(opc: &litchi_opc::OpcPackage) -> crate::Result<()> {
+pub(super) fn check_parts(
+    opc: &litchi_opc::OpcPackage,
+    sheets: &[Arc<SheetData>],
+    sheet: usize,
+) -> crate::Result<()> {
     for part in opc.iter_parts() {
         let ty = part.content_type();
-        static BLOCKED: [(&str, &str); 7] = [
+        static BLOCKED: [(&str, &str); 6] = [
             ("pivot", "pivot source"),
             ("chart", "chart reference"),
-            ("table+xml", "table formula"),
             ("queryTable", "query table"),
             ("revision", "revision history"),
             ("volatileDependencies", "volatile cell"),
@@ -46,8 +54,11 @@ pub(super) fn check_parts(opc: &litchi_opc::OpcPackage) -> crate::Result<()> {
         ];
         for (kind, reason) in &BLOCKED {
             if ty.contains(kind) {
-                return Err(super::unsupported(reason));
+                return Err(unsupported(reason));
             }
+        }
+        if ty == litchi_opc::constants::content_type::SML_TABLE {
+            check_table(opc.get_part(part.partname())?.blob(), sheets, sheet)?;
         }
         // Inspect linked drawings on unedited sheets too. A shape or form
         // control can refer to cells on any worksheet.
@@ -56,11 +67,101 @@ pub(super) fn check_parts(opc: &litchi_opc::OpcPackage) -> crate::Result<()> {
             || part.partname().as_str().ends_with(".vml")
             || part.partname().as_str().contains("/drawings/")
         {
-            let xml = std::str::from_utf8(opc.get_part(part.partname())?.blob())
-                .map_err(|_| super::invalid())?;
-            const LINKS: &str = "textlink Fmla fmla linkedCell listFillRange macro";
-            if LINKS.split_ascii_whitespace().any(|s| xml.contains(s)) {
-                return Err(super::unsupported("drawing or control formula"));
+            drawing(opc.get_part(part.partname())?.blob(), false).map_err(unsupported)?;
+        }
+    }
+    Ok(())
+}
+
+// Even an empty worksheet can have a drawing part. Only anchors need
+// moving. Ordinary shapes often carry empty macro and textlink attributes.
+pub(super) fn drawing(bytes: &[u8], local: bool) -> GridResult<()> {
+    let mut reader = quick_xml::Reader::from_reader(bytes);
+    let reason = "drawing or control formula";
+    loop {
+        match reader.read_event().map_err(|_| reason)? {
+            Event::Start(tag) | Event::Empty(tag) => {
+                let name = tag.local_name();
+                if local && name.as_ref().ends_with(b"Anchor") {
+                    return Err("cannot shift drawing anchors");
+                }
+                if name.as_ref().starts_with(b"Fmla") {
+                    return Err(reason);
+                }
+                for attr in tag.checked_attributes() {
+                    let attr = attr.map_err(|_| reason)?;
+                    let key = attr.key.local_name();
+                    if !attr.value.is_empty()
+                        && (key.as_ref().starts_with(b"fmla")
+                            || matches!(
+                                key.as_ref(),
+                                b"textlink" | b"macro" | b"linkedCell" | b"listFillRange"
+                            ))
+                    {
+                        return Err(reason);
+                    }
+                }
+            },
+            Event::Eof => return Ok(()),
+            Event::DocType(_) => return Err(reason),
+            _ => {},
+        }
+    }
+}
+
+// The selected sheet's own table relationships were checked separately.
+// On another sheet only an explicit reference can address the edited grid.
+fn check_table(bytes: &[u8], sheets: &[Arc<SheetData>], sheet: usize) -> crate::Result<()> {
+    if !bytes.contains(&b'!') && !bytes.contains(&b'&') {
+        return Ok(());
+    }
+    let unreadable = || unsupported("cannot check worksheet table formulas");
+    let table = crate::parse_table_xml(bytes)
+        .map_err(|_| unreadable())?
+        .ok_or_else(unreadable)?;
+    for column in table.columns {
+        for formula in [column.calculated_column_formula, column.totals_row_formula]
+            .into_iter()
+            .flatten()
+        {
+            if !formula.text.contains('!') {
+                continue;
+            }
+            let expr = text::parse(&formula.text).map_err(|_| unreadable())?;
+            let mut linked = false;
+            expr.walk(&mut |e| {
+                if let Expr::Reference(r) = e
+                    && r.target != Target::Error
+                {
+                    let index = |name: &str| {
+                        sheets
+                            .iter()
+                            .position(|s| crate::sheet::equivalent(&s.name, name))
+                    };
+                    linked |= match &r.scope {
+                        SheetScope::Sheet(name)
+                        | SheetScope::External {
+                            book: 0,
+                            first: Some(name),
+                            last: None,
+                        } => index(name) == Some(sheet),
+                        SheetScope::Span(a, b)
+                        | SheetScope::External {
+                            book: 0,
+                            first: Some(a),
+                            last: Some(b),
+                        } => index(a)
+                            .zip(index(b))
+                            .is_some_and(|(a, b)| (a.min(b)..=a.max(b)).contains(&sheet)),
+                        _ => false,
+                    };
+                }
+            });
+            if linked {
+                return Err(crate::Error::TableFormulaReference {
+                    table: table.display_name,
+                    column: column.name,
+                });
             }
         }
     }

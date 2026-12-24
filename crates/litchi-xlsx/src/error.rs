@@ -278,6 +278,14 @@ pub enum Error {
     /// behavior such as recalculation, refresh, or rendering.
     #[error("unsupported XLSX operation: {feature}")]
     Unsupported { feature: &'static str },
+    /// A structural edit would leave a formula on another sheet stale.
+    #[error("table {table:?}, column {column:?} has a formula referencing the edited sheet")]
+    TableFormulaReference {
+        /// Display name of the dependent table.
+        table: String,
+        /// Heading of the dependent column.
+        column: String,
+    },
     /// A table heading cannot be renamed because formulas that may use its
     /// column cannot be read.
     #[error("{place} may use this table column but cannot be read: {reason}")]

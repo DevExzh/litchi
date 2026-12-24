@@ -579,7 +579,7 @@ fn scan(
                 "filterColumn" if !shift.rows && band.is_none() => {
                     return Err("cannot shift filter column indexes");
                 },
-                "tableParts" | "drawing" | "legacyDrawing" => {
+                "tableParts" | "legacyDrawing" => {
                     return Err("unsupported drawing or table");
                 },
                 _ => {},

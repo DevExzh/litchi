@@ -121,6 +121,7 @@ debug_variants!(
         PatchConflict { part },
         SourceChanged { expected, observed },
         Unsupported { feature },
+        TableFormulaReference { table, column },
         UnreadableFormulas { place, reason },
         CustomDataReferenced { id, connections }
     ],

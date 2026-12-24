@@ -7013,7 +7013,9 @@ fn join_normalization(error: &Error) -> JoinNormalization {
         Error::Internal(_) => JoinNormalization::Other,
         #[cfg(feature = "encryption")]
         Error::Encryption(_) | Error::EncryptionPolicy { .. } => JoinNormalization::Other,
-        Error::UnreadableFormulas { .. } => JoinNormalization::Other,
+        Error::TableFormulaReference { .. } | Error::UnreadableFormulas { .. } => {
+            JoinNormalization::Other
+        },
     }
 }
 

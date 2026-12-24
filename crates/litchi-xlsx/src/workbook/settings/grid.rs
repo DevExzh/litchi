@@ -150,7 +150,10 @@ impl Package {
                 "comments" | "vmlDrawing" => {
                     return Err(unsupported("cannot shift comments or VML anchors"));
                 },
-                "drawing" => return Err(unsupported("cannot shift drawing anchors")),
+                "drawing" => {
+                    let part = self.opc().get_part(&rel.target_partname()?)?;
+                    markup::drawing(part.blob(), true).map_err(unsupported)?;
+                },
                 _ => {
                     return Err(unsupported(
                         "unsupported worksheet relationship for a grid edit",
@@ -160,7 +163,7 @@ impl Package {
         }
         let whole = !matches!(change, Change::Cells { .. });
         if whole {
-            markup::check_parts(self.opc())?;
+            markup::check_parts(self.opc(), sheets, sheet)?;
         }
         let mut changed = false;
         let mut strings = raw::strings::edit::References::default();
