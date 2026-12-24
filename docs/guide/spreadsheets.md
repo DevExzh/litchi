@@ -138,6 +138,11 @@ all stored cells in those rows. Cell-bound pictures, shapes and charts that
 fit in one row follow it. The command warns once if a drawing spans rows or
 its anchor cannot move safely.
 
+A sort is refused if it would tear apart a validation rule whose formula has
+relative references, because the cell that the formula counts from would
+no longer be certain. Merged cells and shared or array formulas in the
+selection are refused too.
+
 Formulas outside the selection, fixed-position drawings, conditional formats,
 sparklines, protected ranges, ignored errors and cell watches keep their
 addresses.
