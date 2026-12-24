@@ -47,15 +47,17 @@ pub mod ods;
 pub mod odt;
 #[cfg(any(feature = "doc", feature = "xls", feature = "ppt"))]
 pub(crate) mod ole_metadata;
-#[cfg(any(feature = "pptx", feature = "xlsx"))]
-mod paint;
 #[cfg(feature = "ppt")]
 pub mod ppt;
 #[cfg(feature = "pptx")]
 pub mod pptx;
+
+#[cfg(any(feature = "pptx", feature = "xlsx"))]
+mod paint;
 #[cfg(any(feature = "ppt", feature = "pptx", feature = "xlsx"))]
 #[path = "ppt/values.rs"]
 mod presentation_values;
+
 #[cfg(feature = "rtf")]
 pub mod rtf;
 #[cfg(any(
