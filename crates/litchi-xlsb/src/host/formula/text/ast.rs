@@ -1,8 +1,6 @@
 //! Internal expression and reference model for formula-text compilation.
 
-use super::super::{
-    ArrayValue, BinaryOperator, TableNamedColumns, TableReference, TableRowType, UnaryOperator,
-};
+use super::super::{ArrayValue, TableNamedColumns, TableReference, TableRowType};
 use super::builtin::BuiltinFunction;
 
 #[derive(Debug)]
@@ -11,8 +9,6 @@ pub(super) enum CompileExpr {
     String(String),
     Bool(bool),
     Error(u8),
-    MissingArg,
-    Parenthesized(Box<CompileExpr>),
     Array {
         rows: u32,
         cols: u32,
@@ -24,9 +20,7 @@ pub(super) enum CompileExpr {
     Area3d(u16, A1Reference, A1Reference),
     Name(u32),
     TableReference(TableReference),
-    Unary(UnaryOperator, Box<CompileExpr>),
-    Binary(BinaryOperator, Box<CompileExpr>, Box<CompileExpr>),
-    Function(BuiltinFunction, Vec<CompileExpr>),
+    Function(BuiltinFunction),
 }
 
 #[derive(Debug)]

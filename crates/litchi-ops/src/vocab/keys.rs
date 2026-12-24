@@ -81,6 +81,9 @@ pub const ARRAYREF: PropKey<Text> = PropKey::new("arrayref");
 /// `author` (string): comment, database, document, drawing, metadata, modernComment, presentation, reply, revision, workbook in doc, docx, odb, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const AUTHOR: PropKey<Text> = PropKey::new("author");
 
+/// `autoExpand` (bool): table in xlsx.
+pub const AUTO_EXPAND: PropKey<bool> = PropKey::new("autoExpand");
+
 /// `autoFilter` (string): sheet in ods, xlsb, xlsx.
 pub const AUTO_FILTER: PropKey<Text> = PropKey::new("autoFilter");
 
@@ -1976,6 +1979,9 @@ pub const TOTAL_COLOR: PropKey<Text> = PropKey::new("totalColor");
 
 /// `totalRow` (bool): table in xls, xlsb, xlsx.
 pub const TOTAL_ROW: PropKey<bool> = PropKey::new("totalRow");
+
+/// `totalsRowFunction` (string): table in xlsx.
+pub const TOTALS_ROW_FUNCTION: PropKey<Text> = PropKey::new("totalsRowFunction");
 
 /// `trackRevisions` (bool): document in docx.
 pub const TRACK_REVISIONS: PropKey<bool> = PropKey::new("trackRevisions");
@@ -11632,6 +11638,10 @@ pub mod table {
     /// Declared by odp, ppt, pptx.
     pub const ALT: PropKey<Text> = PropKey::new("alt");
 
+    /// `autoExpand` (bool), scoped to the `table` element.
+    /// Declared by xlsx.
+    pub const AUTO_EXPAND: PropKey<bool> = PropKey::new("autoExpand");
+
     /// `bandedCols` (bool), scoped to the `table` element.
     /// Declared by docx, odp, pptx, xls, xlsb, xlsx.
     pub const BANDED_COLS: PropKey<bool> = PropKey::new("bandedCols");
@@ -11775,6 +11785,10 @@ pub mod table {
     /// `totalRow` (bool), scoped to the `table` element.
     /// Declared by xls, xlsb, xlsx.
     pub const TOTAL_ROW: PropKey<bool> = PropKey::new("totalRow");
+
+    /// `totalsRowFunction` (string), scoped to the `table` element.
+    /// Declared by xlsx.
+    pub const TOTALS_ROW_FUNCTION: PropKey<Text> = PropKey::new("totalsRowFunction");
 
     /// `width` (length | string), scoped to the `table` element.
     /// Declared by doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf.

@@ -1,5 +1,7 @@
 //! Typed XLSX failures.
 
+mod debug;
+
 use std::collections::TryReserveError;
 
 use thiserror::Error;
@@ -31,7 +33,7 @@ pub(crate) fn panic_error_invariant(message: &str, error: impl std::fmt::Display
 }
 
 /// Failure to open, inspect, or edit an XLSX document.
-#[derive(Debug, Error)]
+#[derive(Error)]
 #[non_exhaustive]
 pub enum Error {
     /// Runtime-neutral OOXML managed-package encryption failed.
@@ -282,6 +284,15 @@ pub enum Error {
     /// behavior such as recalculation, refresh, or rendering.
     #[error("unsupported XLSX operation: {feature}")]
     Unsupported { feature: &'static str },
+    /// A table heading cannot be renamed because formulas that may use its
+    /// column cannot be read.
+    #[error("{place} may use this table column but cannot be read: {reason}")]
+    UnreadableFormulas {
+        /// The object or part that holds the formulas.
+        place: String,
+        /// Why they cannot be read.
+        reason: String,
+    },
     /// Removing this storage requires an explicit connection disposition.
     #[error("Custom Data storage '{id}' is referenced by {connections} connections")]
     CustomDataReferenced { id: String, connections: usize },
@@ -334,7 +345,7 @@ impl From<litchi_ooxml_common::Error> for Error {
 ///
 /// Each variant wraps the typed `LimitKind` of the family that owns the
 /// bound.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum LimitKind {
     /// The primary workbook transaction ([`crate::workbook::edit::LimitKind`]).
