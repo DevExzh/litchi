@@ -19,7 +19,7 @@ struct Group {
 }
 
 impl Axis {
-    pub fn new(totals: bool, subtotals: bool) -> Self {
+    pub(super) fn new(totals: bool, subtotals: bool) -> Self {
         Self {
             groups: vec![Group::default()],
             totals,
@@ -28,7 +28,7 @@ impl Axis {
         }
     }
 
-    pub fn include(&mut self, key: &[u32]) {
+    pub(super) fn include(&mut self, key: &[u32]) {
         let mut parent = 0;
         for (i, &member) in key.iter().enumerate() {
             parent = *self.edges.entry((parent, member)).or_insert_with(|| {
@@ -43,11 +43,11 @@ impl Axis {
         }
     }
 
-    pub fn path(&self, group: usize) -> &[u32] {
+    pub(super) fn path(&self, group: usize) -> &[u32] {
         &self.groups[group].path
     }
 
-    pub fn contributors(&self, key: &[u32], output: &mut Vec<usize>) {
+    pub(super) fn contributors(&self, key: &[u32], output: &mut Vec<usize>) {
         output.clear();
         if self.totals || key.is_empty() {
             output.push(0);
@@ -63,7 +63,7 @@ impl Axis {
 
     // Outline groups get a heading even without a subtotal. Tabular
     // subtotals follow the last child in the group.
-    pub fn order(&self, outline: bool) -> Vec<usize> {
+    pub(super) fn order(&self, outline: bool) -> Vec<usize> {
         let mut order = Vec::new();
         self.visit(0, outline, &mut order);
         order
@@ -111,7 +111,7 @@ pub(super) struct Summary<'a> {
 }
 
 impl<'a> Summary<'a> {
-    pub fn add(&mut self, value: Datum<'a>) {
+    pub(super) fn add(&mut self, value: Datum<'a>) {
         match value {
             Datum::Missing => return,
             Datum::Other => {},
@@ -138,7 +138,7 @@ impl<'a> Summary<'a> {
         self.count += 1;
     }
 
-    pub fn result(&self, function: &str) -> Datum<'a> {
+    pub(super) fn result(&self, function: &str) -> Datum<'a> {
         let n = f64::from(self.numbers);
         let result = match function {
             "count" => f64::from(self.count),

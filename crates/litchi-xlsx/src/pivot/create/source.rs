@@ -81,7 +81,7 @@ fn resolve(
 }
 
 impl Source {
-    pub fn read(book: &Workbook, target: &Worksheet, text: &str) -> Result<Self> {
+    pub(super) fn read(book: &Workbook, target: &Worksheet, text: &str) -> Result<Self> {
         let (sheet, area, name) = resolve(book, target, text)?;
         let width = area.columns() as usize;
         if area.rows() < 2 {

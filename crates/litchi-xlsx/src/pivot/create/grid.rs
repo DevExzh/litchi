@@ -42,7 +42,7 @@ fn label(item: &Item) -> Result<Value> {
 }
 
 impl Grid {
-    pub fn build(source: &Source, request: &Create, anchor: Address) -> Result<Self> {
+    pub(super) fn build(source: &Source, request: &Create, anchor: Address) -> Result<Self> {
         let s = &request.settings;
         let layout = s.layout.unwrap_or(Layout::Compact);
         if layout == Layout::Classic {

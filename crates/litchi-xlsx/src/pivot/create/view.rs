@@ -22,7 +22,7 @@ pub(super) struct View {
 }
 
 impl View {
-    pub fn bind(
+    pub(super) fn bind(
         source: &Source,
         request: &Create,
         layout: Layout,
@@ -133,7 +133,7 @@ impl View {
         Ok(view)
     }
 
-    pub fn xml(mut self, name: &str, cache_id: u32, request: &Create) -> Result<String> {
+    pub(super) fn xml(mut self, name: &str, cache_id: u32, request: &Create) -> Result<String> {
         if self.data.len() > 1 {
             self.cols.push(AxisField::DATA_LAYOUT);
         }
