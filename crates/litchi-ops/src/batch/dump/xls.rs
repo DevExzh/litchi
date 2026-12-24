@@ -114,12 +114,20 @@ fn plan(
         let start = out.items.len();
         append(out, settings.clone(), metadata.clone(), sheets.clone());
         let trailing = out.items.len() - start;
-        let limit = |out: &Out| super::replay_cost::exceeded(&out.items, source, metadata.len());
+        let limit = |out: &mut Out| {
+            super::replay_cost::exceeded(
+                &out.items,
+                source,
+                metadata.len(),
+                &mut out.xls_runs.estimate,
+            )
+        };
         let mut exceeded = limit(out);
         if out.xls_runs.present {
             // Pictures reserve more headroom than settings. Try them before
             // discarding any layout or settings that the plain dump keeps.
-            let over = exceeded.is_some() && super::replay_cost::over_history(&out.items, source);
+            let over = exceeded.is_some()
+                && super::replay_cost::over_history(&out.items, source, &mut out.xls_runs.estimate);
             if over
                 || pictures.is_some_and(|(book, count)| {
                     super::xls_pictures::emit(out, book, count, source, trailing, metadata.len())
@@ -210,6 +218,7 @@ pub(super) struct Runs {
     pub(super) props: Props<'static>,
     pub(super) fonts: crate::format::xls::ReplayFonts,
     pub(super) skipped: bool,
+    pub(super) estimate: super::replay_cost::Memo,
 }
 
 /// Restore the ordinary XLS dump shape without walking the workbook again.
@@ -243,6 +252,7 @@ fn plain_values(out: &mut Out) -> Vec<usize> {
     }
     slots.push(out.items.len());
     out.xls_runs.present = false;
+    out.xls_runs.estimate = None;
     out.warnings.push(
         Error::new(
             Code::UnsupportedProperty,

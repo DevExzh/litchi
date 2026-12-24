@@ -50,8 +50,9 @@ pub(super) fn emit(
         };
         // Pictures are independent native edits. Budget their before and after
         // snapshots and the larger snapshots of any trailing sheet settings.
-        let (slots, remaining, size) =
-            budget.get_or_insert_with(|| replay_cost::remaining(&out.items, source, metadata));
+        let (slots, remaining, size) = budget.get_or_insert_with(|| {
+            replay_cost::remaining(&out.items, source, metadata, &mut out.xls_runs.estimate)
+        });
         let path = format!("/sheet[{}]", sheet + 1);
         let mut omitted = false;
         // Plain cells can free history and item slots. The per-sheet frame

@@ -2,7 +2,7 @@
 
 use super::super::{ElementKind, Out, Props, replay_cost};
 use crate::format::xls::Xls;
-use crate::{Key, PropValue};
+use crate::{Key, PropValue, transaction::SemanticLimits};
 
 pub(in crate::batch::dump) fn emit(
     out: &mut Out,
@@ -14,8 +14,16 @@ pub(in crate::batch::dump) fn emit(
         return;
     }
     let start = out.items.len();
-    // No filter fits a full dump. Say so without reading or costing it.
-    if start >= crate::transaction::SemanticLimits::default().max_operations() {
+    let mut estimate = out.xls_runs.estimate.take();
+    // Usually no filter or every filter fits. Ask before reading one: a full
+    // dump needs no estimate either.
+    let full = start >= SemanticLimits::default().max_operations();
+    let (mut slots, mut budget, mut size) = if full {
+        (0, 0, 0)
+    } else {
+        replay_cost::remaining(&out.items, source, 0, &mut estimate)
+    };
+    if full || budget < 2 * size + 4 * 1024 {
         for (sheet, _) in filters {
             out.skip_sheet_format(sheet, "XLS filter beyond replay limits");
         }
@@ -24,7 +32,6 @@ pub(in crate::batch::dump) fn emit(
     let reader = book.owner().sheet_feature_reader().ok();
     let mut pictures = vec![0; filters.last().map_or(0, |f| f.0) + 1];
     let mut before = start;
-    let mut metadata = 0;
     for (i, item) in out.items.iter().enumerate() {
         if item.kind.as_deref() == Some("picture") {
             if let Some(n) = item.parent.as_deref().and_then(|p| {
@@ -38,10 +45,9 @@ pub(in crate::batch::dump) fn emit(
             }
         } else if item.path.as_deref() == Some("/") || replay_cost::assigns(item, "protect") {
             before = before.min(i);
-            metadata += item.props.as_ref().map_or(0, Props::len);
+            slots = slots.saturating_sub(item.props.as_ref().map_or(0, Props::len));
         }
     }
-    let (mut slots, mut budget, mut size) = replay_cost::remaining(&out.items, source, metadata);
     for (sheet, value) in filters {
         let Some((area, columns)) = reader
             .as_ref()
