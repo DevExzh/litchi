@@ -156,7 +156,7 @@ fn refuse_inbound(package: &OpcPackage, target_part: &litchi_opc::PackURI) -> Re
     if package
         .inbound(target_part)
         .try_any()
-        .map_err(|_| invalid("an XML maps relationship target is not a valid part name"))?
+        .map_err(|_error| invalid("an XML maps relationship target is not a valid part name"))?
     {
         return Err(invalid(
             "cannot remove XML Maps part while another part references it",

@@ -1411,8 +1411,6 @@ fn inventory_of(xml: &[u8]) -> Result<Vec<Frame>> {
     Ok(inventory(xml)?.frames)
 }
 
-/// Whether any part of the package still relates to `name`.
-
 fn anchor_xml(
     anchor: &Anchor,
     id: u32,
