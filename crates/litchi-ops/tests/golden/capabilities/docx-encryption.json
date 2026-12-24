@@ -2672,19 +2672,19 @@
         },
         "rowBandSize": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "colBandSize": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "width": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2697,19 +2697,19 @@
             "right",
             "start"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "indent": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "cellSpacing": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2719,14 +2719,14 @@
             "fixed",
             "autofit"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "tblLook": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "direction": {
@@ -2735,79 +2735,79 @@
             "ltr",
             "rtl"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "padding.top": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "padding.bottom": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "padding.left": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "padding.right": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "firstRow": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "lastRow": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "firstCol": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "lastCol": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "bandedRows": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "bandedCols": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "caption": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "description": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2864,6 +2864,12 @@
           "add": true,
           "set": true,
           "get": false
+        },
+        "padding": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -2902,7 +2908,7 @@
       "properties": {
         "height": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2919,13 +2925,13 @@
         },
         "header": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "cantSplit": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2950,32 +2956,38 @@
         },
         "gridBefore": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "wBefore": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "gridAfter": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "wAfter": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "cellSpacing": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
+          "get": true
+        },
+        "cnfStyle": {
+          "type": "string",
+          "add": false,
+          "set": true,
           "get": true
         },
         "cols": {
@@ -2986,13 +2998,13 @@
         },
         "height.exact": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "height.atLeast": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         }
@@ -3046,7 +3058,7 @@
         "width": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "valign": {
@@ -3068,7 +3080,7 @@
             "continue"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "hmerge": {
@@ -3078,7 +3090,7 @@
             "continue"
           ],
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "colspan": {
@@ -3202,6 +3214,12 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "cnfStyle": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
         },
         "align": {
           "type": "enum",

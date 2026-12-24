@@ -1398,6 +1398,21 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `fromSide`, `toSide`.
+    ToSide {
+        /// `top`
+        Top => "top",
+        /// `left`
+        Left => "left",
+        /// `bottom`
+        Bottom => "bottom",
+        /// `right`
+        Right => "right",
+        /// `center`
+        Center => "center",
+    }
+}
+token_enum! {
     /// The values of `transitionSpeed`.
     TransitionSpeed {
         /// `slow`
@@ -1831,6 +1846,7 @@ pub mod connector {
     pub use super::LineDash;
     pub use super::LineJoin;
     pub use super::Shape;
+    pub use super::ToSide;
 }
 
 pub mod document {
