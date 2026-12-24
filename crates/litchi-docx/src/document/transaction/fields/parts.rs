@@ -14,36 +14,74 @@ use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 /// another prefix for the same namespace and whitespace around the equals sign.
 #[derive(Clone, Default)]
 pub(super) struct Slots {
-    instruction: Option<Range<usize>>,
-    dirty: Option<Range<usize>>,
+    instruction: Option<Range<u32>>,
+    dirty: Option<Range<u32>>,
 }
 
-impl Slots {
-    pub(super) fn read(reader: &NsReader<&[u8]>, element: &BytesStart<'_>) -> Self {
-        let mut slots = Self::default();
-        for attr in element.checked_attributes().flatten() {
-            let slot = match attr.key.local_name().as_ref() {
-                b"instr" => &mut slots.instruction,
-                b"dirty" => &mut slots.dirty,
-                _ => continue,
-            };
+#[derive(Default)]
+pub(super) struct Attributes {
+    pub(super) marker: Option<super::MarkerKind>,
+    pub(super) instruction: String,
+    pub(super) locked: bool,
+    pub(super) dirty: bool,
+    pub(super) slots: Slots,
+}
+
+impl Attributes {
+    pub(super) fn read(reader: &NsReader<&[u8]>, element: &BytesStart<'_>) -> super::Result<Self> {
+        let mut out = Self::default();
+        for attr in element.checked_attributes() {
+            let attr = attr.map_err(|err| super::xml_error(format!("invalid attribute: {err}")))?;
+            let local = attr.key.local_name();
+            let name = local.as_ref();
+            if !matches!(name, b"instr" | b"dirty" | b"fldLock" | b"fldCharType") {
+                continue;
+            }
             let (ns, _) = reader.resolver().resolve_attribute(attr.key);
-            if is_wordprocessing_namespace(&ns) || matches!(ns, ResolveResult::Unbound) {
-                // BytesStart begins just after '<', and the opening quote
-                // is one byte before the borrowed, undecoded value.
-                if let Some(at) = attr
-                    .value
-                    .as_ptr()
-                    .addr()
-                    .checked_sub(element.as_ref().as_ptr().addr())
-                {
-                    *slot = Some(at..at + attr.value.len() + 2);
+            if !is_wordprocessing_namespace(&ns) && !matches!(ns, ResolveResult::Unbound) {
+                continue;
+            }
+            let value = attr
+                .decoded_and_normalized_value(super::XmlVersion::Explicit1_0, reader.decoder())
+                .map_err(|err| super::xml_error(format!("invalid attribute: {err}")))?;
+            match name {
+                b"fldCharType" => {
+                    out.marker = match value.as_ref() {
+                        "begin" => Some(super::MarkerKind::Begin),
+                        "separate" => Some(super::MarkerKind::Separate),
+                        "end" => Some(super::MarkerKind::End),
+                        _ => None,
+                    };
+                    continue;
+                },
+                b"fldLock" => {
+                    out.locked = super::on(Some(&value));
+                    continue;
+                },
+                b"dirty" => out.dirty = super::on(Some(&value)),
+                _ => out.instruction = value.into_owned(),
+            }
+            // The raw value starts one byte after its opening quote, and
+            // BytesStart starts one byte after the tag's opening bracket.
+            if let Some(at) = attr
+                .value
+                .as_ptr()
+                .addr()
+                .checked_sub(element.as_ref().as_ptr().addr())
+            {
+                let range = Some(at as u32..(at + attr.value.len() + 2) as u32);
+                if name == b"instr" {
+                    out.slots.instruction = range;
+                } else {
+                    out.slots.dirty = range;
                 }
             }
         }
-        slots
+        Ok(out)
     }
+}
 
+impl Slots {
     fn patch(&self, tag: &[u8], code: Option<&str>) -> Result<Vec<u8>, Refusal> {
         let mut values = [
             (self.instruction.as_ref(), b"instr".as_slice(), code),
@@ -56,11 +94,11 @@ impl Slots {
         for (position, name, value) in values {
             let Some(value) = value else { continue };
             if let Some(range) = position {
-                if range.end > result.len() {
+                if range.end as usize > result.len() {
                     return Err(Refusal::FieldInterior);
                 }
                 result.splice(
-                    range.clone(),
+                    range.start as usize..range.end as usize,
                     format!("\"{}\"", escaped_attribute(value)).bytes(),
                 );
             } else {
@@ -73,18 +111,21 @@ impl Slots {
 
 type Splices = Vec<(usize, usize, Vec<u8>)>;
 
+// Like the transaction layout, spans address one bounded main part.
+// Compact offsets keep the index proportional to the small field elements.
+const _: () = assert!(super::super::MAX_DOCUMENT_XML_BYTES <= u32::MAX as usize);
 #[derive(Clone)]
 pub(super) struct Part {
-    range: Range<usize>,
-    code: Option<Range<usize>>,
+    range: Range<u32>,
+    code: Option<Range<u32>>,
     marker: bool,
-    removal: Range<usize>,
+    removal: Range<u32>,
 }
 
 impl Part {
     pub(super) fn finish(&mut self, end: usize) {
-        self.range.end = end;
-        self.removal.end = end;
+        self.range.end = end as u32;
+        self.removal.end = end as u32;
     }
 }
 
@@ -151,14 +192,14 @@ impl Scanner<'_> {
             b"instrText" => self
                 .instruction
                 .as_ref()
-                .map(|(_, content)| *content..start),
+                .map(|(_, content)| *content as u32..start as u32),
             b"fldChar" | b"t" | b"tab" | b"ptab" | b"br" | b"cr" | b"noBreakHyphen"
             | b"softHyphen" | b"sym" => None,
             _ => return,
         };
         self.out.parts.push(Part {
-            range: open..end,
-            removal: open..end,
+            range: open as u32..end as u32,
+            removal: open as u32..end as u32,
             marker: local == b"fldChar",
             code,
         });
@@ -178,6 +219,7 @@ impl Field {
 
 impl Fields {
     pub(super) fn boundary(&mut self, range: Range<usize>) {
+        let range = range.start as u32..range.end as u32;
         self.parts.push(Part {
             removal: range.clone(),
             range,
@@ -215,20 +257,24 @@ impl Fields {
     // neighbouring text, other fields and any unrecognised children.
     pub(super) fn finish_run(&mut self, run: &super::OpenRun, close: usize, end: usize) {
         if let Some(part) = self.parts.last_mut()
-            && part.range.end == close
-            && (run.content == part.range.start
+            && part.range.end as usize == close
+            && (run.content == part.range.start as usize
                 || run
                     .properties
                     .as_ref()
-                    .is_some_and(|r| r.start == run.content && r.end == part.range.start))
+                    .is_some_and(|r| r.start == run.content && r.end == part.range.start as usize))
         {
-            part.removal = run.start..end;
+            part.removal = run.start as u32..end as u32;
         }
     }
 
     fn parts(&self, span: Range<usize>) -> &[Part] {
-        let first = self.parts.partition_point(|p| p.range.start < span.start);
-        let last = self.parts.partition_point(|p| p.range.start < span.end);
+        let first = self
+            .parts
+            .partition_point(|p| (p.range.start as usize) < span.start);
+        let last = self
+            .parts
+            .partition_point(|p| (p.range.start as usize) < span.end);
         self.parts.get(first..last).unwrap_or_default()
     }
 
@@ -241,10 +287,10 @@ impl Fields {
     pub(super) fn check_shared(&self, span: &Range<usize>) -> Result<(), Refusal> {
         let mut at = span.start;
         for part in self.parts(span.clone()) {
-            if part.range.start != at || part.code.is_some() || part.marker {
+            if part.range.start as usize != at || part.code.is_some() || part.marker {
                 return Err(Refusal::FieldInterior);
             }
-            at = part.range.end;
+            at = part.range.end as usize;
         }
         if at != span.end {
             return Err(Refusal::FieldInterior);
@@ -261,9 +307,13 @@ impl Fields {
         let first = splices.len();
         let mut cursor = span.start;
         for part in self.parts(span.clone()) {
-            if part.range.start >= cursor {
-                splices.push((part.removal.start, part.removal.end, Vec::new()));
-                cursor = part.range.end;
+            if part.range.start as usize >= cursor {
+                splices.push((
+                    part.removal.start as usize,
+                    part.removal.end as usize,
+                    Vec::new(),
+                ));
+                cursor = part.range.end as usize;
             }
         }
         if cursor < span.end {
@@ -402,7 +452,10 @@ impl Fields {
             }
             for part in self.parts(span) {
                 if part.code.is_some() {
-                    let text = super::decode_text_fragment(&self.xml[part.range.clone()]).ok()?;
+                    let text = super::decode_text_fragment(
+                        &self.xml[part.range.start as usize..part.range.end as usize],
+                    )
+                    .ok()?;
                     if text.contains(OBJECT) {
                         return None;
                     }
@@ -435,7 +488,11 @@ impl Fields {
         let mut code = String::new();
         escape(&mut code, instruction);
         for slot in self.parts(span).iter().filter_map(|p| p.code.as_ref()) {
-            splices.push((slot.start, slot.end, std::mem::take(&mut code).into_bytes()));
+            splices.push((
+                slot.start as usize,
+                slot.end as usize,
+                std::mem::take(&mut code).into_bytes(),
+            ));
         }
     }
 

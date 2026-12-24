@@ -833,8 +833,7 @@ struct OpenRun {
     parent: usize,
     properties: Option<Range<usize>>,
     properties_start: Option<usize>,
-    /// `(field, marker kind, fldChar element)`.
-    markers: Vec<(usize, MarkerKind, Option<Range<usize>>)>,
+    first_marker: usize,
 }
 
 struct Scanner<'x> {
@@ -845,6 +844,8 @@ struct Scanner<'x> {
     stack: Vec<usize>,
     paragraphs: Vec<OpenParagraph>,
     runs: Vec<OpenRun>,
+    // Reuse one stack for all runs. Closing a nested run drains only its markers.
+    markers: Vec<(usize, MarkerKind, Range<usize>)>,
     objects: Vec<(usize, usize)>,
     text: Option<usize>,
     instruction: Option<(usize, usize)>,
@@ -876,6 +877,7 @@ fn scan_fields(xml: Arc<Vec<u8>>, read_forms: bool) -> Result<Fields> {
         stack: Vec::new(),
         paragraphs: Vec::new(),
         runs: Vec::new(),
+        markers: Vec::new(),
         objects: Vec::new(),
         text: None,
         instruction: None,
@@ -1249,12 +1251,18 @@ impl Scanner<'_> {
                     parent,
                     properties: None,
                     properties_start: None,
-                    markers: Vec::new(),
+                    first_marker: self.markers.len(),
                 });
             },
             b"fldSimple" if !self.paragraphs.is_empty() => {
                 self.out.boundary(start..end);
-                let instruction = attribute(reader, element, b"instr")?.unwrap_or_default();
+                let parts::Attributes {
+                    slots,
+                    locked,
+                    dirty,
+                    instruction,
+                    ..
+                } = parts::Attributes::read(reader, element)?;
                 let paragraph = self.current_paragraph().unwrap_or_default();
                 let field = Field {
                     instruction,
@@ -1263,9 +1271,9 @@ impl Scanner<'_> {
                     begin_paragraph: paragraph,
                     end_paragraph: paragraph,
                     result: String::new(),
-                    locked: on(attribute(reader, element, b"fldLock")?.as_deref()),
-                    dirty: on(attribute(reader, element, b"dirty")?.as_deref()),
-                    slots: parts::Slots::read(reader, element),
+                    locked,
+                    dirty,
+                    slots,
                     nested_paragraph: self.out.paragraphs[paragraph].nested,
                     markup: Markup::Simple(Simple {
                         element: start..end,
@@ -1294,8 +1302,7 @@ impl Scanner<'_> {
                 b"br" | b"cr" => self.push_text(if self.read_forms { "\n" } else { " " }),
                 b"noBreakHyphen" => self.push_text("\u{2011}"),
                 b"fldChar" => {
-                    let kind = attribute(reader, element, b"fldCharType")?;
-                    self.field_char(reader, element, kind.as_deref(), start..end, empty)?;
+                    self.field_char(reader, element, start..end, empty)?;
                 },
                 _ => {},
             },
@@ -1308,16 +1315,21 @@ impl Scanner<'_> {
         &mut self,
         reader: &NsReader<&[u8]>,
         element: &BytesStart<'_>,
-        kind: Option<&str>,
         tag: Range<usize>,
         empty: bool,
     ) -> Result<()> {
-        let character = Some(tag);
         let Some(paragraph) = self.current_paragraph() else {
             return Ok(());
         };
-        match kind {
-            Some("begin") => {
+        let parts::Attributes {
+            slots,
+            locked,
+            dirty,
+            marker,
+            ..
+        } = parts::Attributes::read(reader, element)?;
+        match marker {
+            Some(MarkerKind::Begin) => {
                 let field = Field {
                     instruction: String::new(),
                     kind: FieldKind::Complex,
@@ -1325,9 +1337,9 @@ impl Scanner<'_> {
                     begin_paragraph: paragraph,
                     end_paragraph: paragraph,
                     result: String::new(),
-                    locked: on(attribute(reader, element, b"fldLock")?.as_deref()),
-                    dirty: on(attribute(reader, element, b"dirty")?.as_deref()),
-                    slots: parts::Slots::read(reader, element),
+                    locked,
+                    dirty,
+                    slots,
                     nested_paragraph: self.out.paragraphs[paragraph].nested,
                     markup: Markup::Complex {
                         begin: Marker::default(),
@@ -1342,25 +1354,19 @@ impl Scanner<'_> {
                     self.out.forms.push(form);
                 }
                 self.complex.push((index, ScanState::Instruction));
-                if let Some(run) = self.runs.last_mut() {
-                    run.markers.push((index, MarkerKind::Begin, character));
-                }
+                self.markers.push((index, MarkerKind::Begin, tag));
             },
-            Some("separate") => {
+            Some(MarkerKind::Separate) => {
                 if let Some((index, state)) = self.complex.last_mut() {
                     *state = ScanState::Result;
                     let index = *index;
-                    if let Some(run) = self.runs.last_mut() {
-                        run.markers.push((index, MarkerKind::Separate, character));
-                    }
+                    self.markers.push((index, MarkerKind::Separate, tag));
                 }
             },
-            Some("end") => {
+            Some(MarkerKind::End) => {
                 if let Some((index, _)) = self.complex.pop() {
                     self.out.fields[index].end_paragraph = paragraph;
-                    if let Some(run) = self.runs.last_mut() {
-                        run.markers.push((index, MarkerKind::End, character));
-                    }
+                    self.markers.push((index, MarkerKind::End, tag));
                 }
             },
             _ => {},
@@ -1439,12 +1445,12 @@ impl Scanner<'_> {
                     return Ok(());
                 };
                 self.out.finish_run(&run, start, end);
-                for (field, kind, character) in run.markers {
+                for (field, kind, character) in self.markers.drain(run.first_marker..) {
                     let marker = Marker {
                         run: run.start..end,
                         parent: run.parent,
                         properties: run.properties.clone(),
-                        character,
+                        character: Some(character),
                     };
                     // Marker runs are only recorded for complex fields.
                     if let Markup::Complex { begin, stage } = &mut self.out.fields[field].markup {
