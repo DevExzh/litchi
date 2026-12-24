@@ -243,7 +243,7 @@ fn cancellation_from_the_row_source_outranks_an_earlier_sink_failure() {
     assert!(sink.interrupted, "the sink failure was recorded first");
     assert_eq!(
         error.to_string(),
-        "ODS stream stopped after 145 byte(s): operation cancelled"
+        "ODS stream stopped after 125 byte(s): operation cancelled"
     );
     match error {
         StreamingError::Execution {

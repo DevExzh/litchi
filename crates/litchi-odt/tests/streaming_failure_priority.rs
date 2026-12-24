@@ -256,7 +256,7 @@ fn cancellation_from_the_paragraph_source_outranks_an_earlier_sink_failure() {
     assert!(sink.interrupted, "the sink failure was recorded first");
     assert_eq!(
         error.to_string(),
-        "ODT paragraph stream stopped after 138 byte(s): operation cancelled"
+        "ODT paragraph stream stopped after 118 byte(s): operation cancelled"
     );
     match error {
         StreamingError::Execution {

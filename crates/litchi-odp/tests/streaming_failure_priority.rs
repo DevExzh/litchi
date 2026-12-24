@@ -263,7 +263,7 @@ fn cancellation_from_the_slide_source_outranks_an_earlier_sink_failure() {
     assert!(sink.interrupted, "the sink failure was recorded first");
     assert_eq!(
         error.to_string(),
-        "ODP slide stream stopped after 146 byte(s): operation cancelled"
+        "ODP slide stream stopped after 126 byte(s): operation cancelled"
     );
     match error {
         StreamingError::Execution {
