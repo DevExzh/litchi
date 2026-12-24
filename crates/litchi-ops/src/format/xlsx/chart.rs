@@ -560,7 +560,7 @@ impl Xlsx {
         // and for the final chart edit.
         let mut range_series: Vec<(usize, String, &'static str)> = Vec::new();
         let mut numbers: Vec<usize> = Vec::new();
-        for (key, value) in node.props().iter() {
+        for (key, value) in shared::defaults::type_first(node.props()) {
             let (index, entry) = CHART_WRITE_TABLE
                 .resolve(key.as_str())
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
@@ -1218,7 +1218,7 @@ impl Xlsx {
         let mut placement = None;
         let summary = || item.summary();
         let mut assigned = shared::Assigned::default();
-        for (key, value) in props.iter() {
+        for (key, value) in shared::defaults::type_first(props) {
             match node.item() {
                 Item::Chart(_) => {
                     let (index, entry) = CHART_WRITE_TABLE

@@ -107,7 +107,7 @@ fn absent_features_are_already_off() {
 }
 
 #[test]
-fn ignored_defaults_are_named_and_conflicting_marker_settings_fail_in_either_order() {
+fn ignored_defaults_are_named_without_leaking_to_later_commands() {
     let file = crate::create(FileFormat::Xlsx).unwrap();
     let mut add = BatchItem::new("add");
     add.parent = Some("/Sheet1".into());
@@ -149,31 +149,42 @@ fn ignored_defaults_are_named_and_conflicting_marker_settings_fail_in_either_ord
             .unwrap();
         assert!(next.value().warnings.is_empty());
     }
+}
+
+#[test]
+fn marker_conflicts_refuse_only_the_later_key_when_markers_apply() {
+    let file = crate::create(FileFormat::Xlsx).unwrap();
     let line = file.add("/Sheet1", chart("line")).unwrap().file;
     let waterfall = file.add("/Sheet1", chart("waterfall")).unwrap().file;
+    let warn = Options::new().unsupported(Unsupported::Warn);
     for fields in [
-        [("marker", "none"), ("showMarkers", "true")],
-        [("showMarkers", "true"), ("marker", "none")],
+        [("Marker", "none"), ("SHOWMarkers", "true")],
+        [("ShowMarkers", "true"), ("MARKER", "none")],
+        [("Marker", "circle"), ("ShowMarkers", "false")],
+        [("ShowMarkers", "false"), ("Marker", "circle")],
     ] {
-        let props = Props::from_wire(fields);
-        assert_eq!(
-            file.add("/Sheet1", chart("line").with_props(props.clone()).unwrap())
-                .unwrap_err()
-                .code(),
-            Code::InvalidValue
+        let props = Props::from_wire(fields).with(Key::wire("title"), "Kept");
+        let mut add = BatchItem::new("add");
+        add.kind = Some("chart".into());
+        add.parent = Some("/Sheet1".into());
+        add.props = Some(
+            props
+                .clone()
+                .with(Key::wire("data"), "A:1,2")
+                .with(Key::wire("TYPE"), "line"),
         );
-        let warn = Options::new().unsupported(Unsupported::Warn);
-        assert_eq!(
-            waterfall
-                .apply_with(set(props.clone()), &warn)
-                .unwrap_err()
-                .code(),
-            Code::InvalidValue
-        );
-        assert_eq!(
-            line.apply(set(props)).unwrap_err().code(),
-            Code::InvalidValue
-        );
+        for (source, item) in [(&file, add), (&line, set(props.clone()))] {
+            let err = source.apply(&item).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(err.property_wire(), Some(fields[1].0));
+            let edit = source.apply_with(&item, &warn).unwrap();
+            assert!(edit.value().changed);
+            assert_eq!(edit.value().warnings.len(), 1);
+            assert_eq!(edit.value().warnings[0].property_wire(), Some(fields[1].0));
+        }
+        let ignored = waterfall.apply(set(props)).unwrap();
+        assert!(ignored.value().changed);
+        assert_eq!(ignored.value().warnings.len(), 1);
     }
 }
 

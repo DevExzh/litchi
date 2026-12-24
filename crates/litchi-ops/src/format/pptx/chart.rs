@@ -103,7 +103,7 @@ impl Pptx {
         let mut name = None;
         let mut geometry = [None; 4];
         let mut assigned = shared::Assigned::default();
-        for (key, value) in node.props().iter() {
+        for (key, value) in shared::defaults::type_first(node.props()) {
             let (index, entry) = chart_assignment(key.as_str())
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             assigned.assign(index, entry.spec.name, key.as_str())?;
@@ -435,7 +435,7 @@ fn admit_set(
         Ok(read)
     };
     let mut assigned = shared::Assigned::default();
-    for (key, value) in props.iter() {
+    for (key, value) in shared::defaults::type_first(props) {
         match which {
             SetTarget::Chart => {
                 let (index, entry) = chart_assignment(key.as_str())

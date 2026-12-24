@@ -35,6 +35,8 @@ pub(crate) mod defaults;
 pub(super) mod formatting;
 mod plot;
 mod series;
+#[cfg(all(test, feature = "docx", feature = "pptx", feature = "xlsx"))]
+mod type_changes;
 use litchi_drawingml::chart::authoring::{
     Appearance, Bins, Grouping, Kind, Labels, Line, ParentLabels, QuartileMethod, Series, Spec,
     Variant,
@@ -1207,7 +1209,11 @@ impl AddProps {
         let unsigned = |property: &'static str| {
             u32::try_from(int()).map_err(|_| invalid("the value cannot be negative", property))
         };
-        self.markers.assign(key, value)?;
+        if key == FormatKey::ShowMarkers
+            && defaults::skip_show(self.variant.map_or(Kind::Column, |v| v.kind), value)
+        {
+            return Ok(());
+        }
         self.requested.push(key);
         let appearance = &mut self.appearance;
         match key {
@@ -1441,7 +1447,7 @@ impl AddProps {
                     });
             },
         }
-        Ok(())
+        self.markers.assign(key, value)
     }
 
     /// Build the chart spec; the chart type defaults to `column` (OfficeCLI)
@@ -2282,8 +2288,8 @@ impl ChartEdit {
         property: &'static str,
         value: Option<Scalar<'_>>,
     ) -> Result<()> {
-        self.markers.assign(key, value)?;
-        if defaults::skip_set(summary, key, value)? {
+        let variant = self.rebuild.as_ref().map(Spec::variant).or(summary.variant);
+        if defaults::skip_set(variant, key, value)? {
             return Ok(());
         }
         self.requested.push(key);
@@ -2307,6 +2313,7 @@ impl ChartEdit {
                 .map_err(|err| admission::axis_error(err, property));
         }
         if !summary.extended
+            && variant == summary.variant
             && matches!(key, FormatKey::Gridlines | FormatKey::MinorGridlines)
             && let Some(Scalar::Text(text)) = value
         {
@@ -2361,6 +2368,7 @@ impl ChartEdit {
                 | FormatKey::Smooth
         ) {
             let formats = series::formats(property, value)?;
+            self.markers.assign(key, value)?;
             if summary.extended {
                 return Err(admission::unsupported(
                     property,
@@ -2374,8 +2382,10 @@ impl ChartEdit {
         if self.rebuild.is_none() {
             self.rebuild_format = Some(key);
         }
+        self.markers.assign(key, value)?;
         let spec = self.rebuild(summary, property)?;
         let mut props = AddProps {
+            variant,
             appearance: spec.appearance().clone(),
             ..AddProps::default()
         };

@@ -4,8 +4,23 @@
 use super::{Appearance, FormatKey, Kind, MarkerStyle, RadarStyle, Spec, Variant};
 use std::cell::Cell;
 
-const DEFAULTS: [FormatKey; 5] = [
+/// Admit the requested type before interpreting its defaults. Preserve
+/// the input order of other keys so a conflict names the later key.
+pub(crate) fn type_first<'p, 'a>(
+    props: &'p crate::Props<'a>,
+) -> impl Iterator<Item = (&'p crate::Key<'a>, &'p crate::PropValue<'a>)> {
+    let is_type = |key: &crate::Key<'_>| {
+        key.eq_ignore_ascii_case("chartType") || key.eq_ignore_ascii_case("type")
+    };
+    props
+        .iter()
+        .filter(move |(k, _)| is_type(k))
+        .chain(props.iter().filter(move |(k, _)| !is_type(k)))
+}
+
+const DEFAULTS: [FormatKey; 6] = [
     FormatKey::Marker,
+    FormatKey::ShowMarkers,
     FormatKey::MarkerSize,
     FormatKey::LineWidth,
     FormatKey::Smooth,
@@ -92,6 +107,10 @@ pub(super) fn ignored(key: FormatKey, a: &Appearance) {
     {
         return;
     }
+    notice(key);
+}
+
+fn notice(key: FormatKey) {
     if let Some(mask) = UNUSED.get() {
         UNUSED.set(Some(mask | bit(key)));
     }
@@ -122,13 +141,23 @@ pub(super) fn check_add(spec: &Spec, keys: &[FormatKey]) {
     }
 }
 
+pub(super) fn skip_show(kind: Kind, value: Option<super::Scalar<'_>>) -> bool {
+    if kind == Kind::Combo || applies(FormatKey::ShowMarkers, kind) {
+        return false;
+    }
+    if matches!(value, Some(super::Scalar::Bool(true))) {
+        notice(FormatKey::ShowMarkers);
+    }
+    true
+}
+
 pub(super) fn skip_set(
-    summary: &super::Summary,
+    variant: Option<Variant>,
     key: FormatKey,
     value: Option<super::Scalar<'_>>,
 ) -> super::Result<bool> {
     use FormatKey as F;
-    let Some(v) = summary.variant else {
+    let Some(v) = variant else {
         return Ok(false);
     };
     let kind = v.kind;
@@ -156,9 +185,7 @@ pub(super) fn skip_set(
         return Ok(false);
     }
     if key == F::ShowMarkers {
-        // Leave an enable request for final admission, after checking any
-        // explicit marker in the same command for conflicting visibility.
-        return Ok(matches!(value, Some(super::Scalar::Bool(false))));
+        return Ok(skip_show(kind, value));
     }
     let mut props = super::AddProps::default();
     props.format(key, value)?;
@@ -202,9 +229,9 @@ impl Markers {
             _ => return Ok(()),
         };
         if self.0.replace(visible).is_some_and(|old| old != visible) {
-            return Err(super::invalid(
-                "the marker settings disagree about visibility",
+            return Err(super::admission::unsupported(
                 super::admission::property(key),
+                "the marker settings disagree about visibility",
             ));
         }
         Ok(())

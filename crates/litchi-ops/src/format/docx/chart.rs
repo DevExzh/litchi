@@ -552,7 +552,7 @@ impl Docx {
         let mut alt = None;
         let mut size = (None, None);
         let mut assigned = shared::Assigned::default();
-        for (key, value) in node.props().iter() {
+        for (key, value) in shared::defaults::type_first(node.props()) {
             let (index, entry) = CHART_WRITE_TABLE
                 .resolve(key.as_str())
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
@@ -701,7 +701,7 @@ impl Docx {
         let mut edit = ChartEdit::default();
         let mut size = (None, None);
         let mut assigned = shared::Assigned::default();
-        for (key, value) in props.iter() {
+        for (key, value) in shared::defaults::type_first(props) {
             let (index, entry) = CHART_WRITE_TABLE
                 .resolve(key.as_str())
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
