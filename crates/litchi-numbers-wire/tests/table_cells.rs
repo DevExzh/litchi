@@ -8,7 +8,7 @@
 //! missing slot and a present cell, validates the complete offset table before
 //! exposing a span, and stages callbacks until the enclosing decode succeeds.
 
-use litchi_iwa_protos::numbers_table_cell_storage_codec::{
+use litchi_iwa_codecs::table::cells::storage::{
     CellSpan, DecodeError, DecodeLimit, DecodeOptions, StorageVisitor, TileRowInfoSnapshot,
     decode_tile_row_info, decode_tile_row_info_with_report, decode_tile_with_report,
     decode_tile_with_visitor,
@@ -269,7 +269,7 @@ impl TableCellReadBudget for HarnessBudget {
 
     fn charge_storage_report(
         &mut self,
-        report: litchi_iwa_protos::numbers_table_cell_storage_codec::DecodeReport,
+        report: litchi_iwa_codecs::table::cells::storage::DecodeReport,
     ) -> Result<(), Self::Error> {
         self.events.push("storage");
         let observed = self.storage_work.saturating_add(report.work_bytes());
@@ -1182,7 +1182,7 @@ fn malformed_later_row_invalidates_the_tile_after_a_valid_callback_prefix() {
 fn sparse_offset_validation_rejects_later_bad_slots_before_iteration() {
     let storage = b"payload";
     let valid_prefix = narrow_offsets(&[Some(0), None]);
-    let (spans, _) = litchi_iwa_protos::numbers_table_cell_storage_codec::CellSpans::parse(
+    let (spans, _) = litchi_iwa_codecs::table::cells::storage::CellSpans::parse(
         &valid_prefix,
         storage.len(),
         false,
@@ -1223,7 +1223,7 @@ fn sparse_offset_validation_rejects_later_bad_slots_before_iteration() {
         ("wrong expected count", valid_prefix, storage.len(), 0, 2),
     ];
     for (label, offsets, storage_length, expected, columns) in cases {
-        let result = litchi_iwa_protos::numbers_table_cell_storage_codec::CellSpans::parse(
+        let result = litchi_iwa_codecs::table::cells::storage::CellSpans::parse(
             &offsets,
             storage_length,
             false,
@@ -1236,7 +1236,7 @@ fn sparse_offset_validation_rejects_later_bad_slots_before_iteration() {
 
     let wide_out_of_bounds = narrow_offsets(&[Some(2), None]);
     assert!(
-        litchi_iwa_protos::numbers_table_cell_storage_codec::CellSpans::parse(
+        litchi_iwa_codecs::table::cells::storage::CellSpans::parse(
             &wide_out_of_bounds,
             8,
             true,

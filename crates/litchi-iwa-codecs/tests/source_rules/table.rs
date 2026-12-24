@@ -181,3 +181,48 @@ fn check_sort_sources(codec: &str, forbidden: &[&str]) {
         }
     }
 }
+
+#[test]
+fn formula_routing_and_encoding() {
+    let modules = super::fs::read_to_string("src/table/mod.rs").unwrap();
+    assert_eq!(
+        modules.matches("#[doc(hidden)]\npub mod formula;").count(),
+        1
+    );
+    let source = check_codec(
+        "table/formula",
+        &[],
+        &[
+            "prost::",
+            "to_owned_message",
+            "encode_to_vec",
+            "try_encode",
+            "RepeatedView",
+            "LazyRepeatedView",
+        ],
+    );
+    for marker in [
+        "pub struct DecodeOptions",
+        "pub struct FormulaContext",
+        "pub enum FormulaNode",
+        "pub struct LocalPrecedent",
+        "pub struct UnsupportedLocal",
+        "pub trait FormulaVisitor",
+        "pub trait FormulaDependencyVisitor",
+        "pub struct DecodeReport",
+        "pub fn inspect_formula_archive",
+        "pub fn inspect_formula_dependencies_with_visitor",
+        "pub fn decode_formula_archive_with_visitor",
+        "pub enum FormulaRenderEvent",
+        "pub trait FormulaRenderVisitor",
+        "pub fn decode_formula_archive_for_render",
+        "pub enum FormulaWriteNode",
+        "pub struct FormulaWritePlan",
+        "pub struct FormulaWriteRequirements",
+        "pub fn plan_formula_archive",
+        "pub fn execute_formula_archive_plan",
+        "preflight_callback_pass",
+    ] {
+        assert!(source.contains(marker), "{marker}");
+    }
+}
