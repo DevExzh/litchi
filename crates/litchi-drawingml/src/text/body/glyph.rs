@@ -1,39 +1,11 @@
 //! Gradient fill and outline of the characters of a run.
 use super::GlyphPaint;
-use crate::chart::edit::formatting::Color;
-use crate::color::{Base, Transform, Value};
 use crate::fill;
 use crate::text::body::GlyphOutline;
 use litchi_ooxml_common::xml::unqualified_attribute_value;
 use quick_xml::NsReader;
 use quick_xml::events::Event;
 use quick_xml::name::NamespaceResolver;
-
-/// The opaque base color of a gradient stop. Another color has no
-/// projection, and neither has its gradient.
-fn stop(value: &Value) -> Option<(Color, Option<u32>)> {
-    let color = match value {
-        Value::Rgb(rgb) => Color::Rgb(*rgb),
-        Value::Scheme(scheme) => Color::Scheme(*scheme),
-        Value::System(system) => Color::Rgb(system.last_rgb()?),
-        Value::Transformed(value) => {
-            let [Transform::Alpha(alpha)] = value.transforms() else {
-                return None;
-            };
-            if alpha.value() != 100_000 {
-                return None;
-            }
-            match value.base() {
-                Base::Rgb(rgb) => Color::Rgb(*rgb),
-                Base::Scheme(scheme) => Color::Scheme(*scheme),
-                Base::System(system) => Color::Rgb(system.last_rgb()?),
-                _ => return None,
-            }
-        },
-        _ => return None,
-    };
-    Some((color, None))
-}
 
 impl GlyphPaint {
     /// Record the `a:gradFill` or `a:ln` that starts `xml`. Markup an edit
@@ -52,7 +24,11 @@ impl GlyphPaint {
             return None;
         };
         if tag.local_name().as_ref() == b"gradFill" {
-            let (gradient, _, _) = fill::direct::gradient(&tag, &mut reader, stop)?;
+            let (gradient, alpha, _) =
+                fill::direct::gradient(&tag, &mut reader, fill::direct::plain_color)?;
+            if alpha.is_some_and(|alpha| alpha != 100_000) {
+                return None;
+            }
             self.gradient = Some(gradient);
             return Some(());
         }

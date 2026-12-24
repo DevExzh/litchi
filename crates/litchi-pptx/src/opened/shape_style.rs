@@ -141,6 +141,16 @@ impl ShapeStyle {
         Ok(edits)
     }
 
+    /// Whether only the effects a picture also has are assigned.
+    pub(super) fn is_picture_effect(&self) -> bool {
+        *self
+            == Self {
+                shadow: self.shadow,
+                glow: self.glow,
+                ..Self::default()
+            }
+    }
+
     pub(super) fn apply(
         &self,
         xml: &[u8],
@@ -306,7 +316,7 @@ impl ShapeStyle {
 }
 
 // Follow only the fill grammar. Do not descend into extensions or other colors.
-fn opacity(
+pub(super) fn opacity(
     xml: &[u8],
     parent: &Node,
     inherited: &NamespaceResolver,
@@ -317,7 +327,7 @@ fn opacity(
     let scope = element_scope(xml, parent, inherited)?;
     for kid in drawing_children(xml, parent, Some(inherited))? {
         match (parent.local(xml), kid.local(xml)) {
-            (b"spPr" | b"ln", b"solidFill" | b"pattFill" | b"gradFill")
+            (b"spPr" | b"tcPr" | b"ln", b"solidFill" | b"pattFill" | b"gradFill")
             | (b"pattFill", b"fgClr" | b"bgClr")
             | (b"gradFill", b"gsLst")
             | (b"gsLst", b"gs") => opacity(xml, &kid, &scope, alpha, strict, changes)?,

@@ -9,6 +9,31 @@ use quick_xml::{NsReader, events::BytesStart};
 /// Colors, optional stop positions in thousandths of a percent and angle in degrees.
 pub type LinearGradient = (Vec<Color>, Vec<u32>, u16);
 
+/// The base of a solid color without other transforms than an opacity, and
+/// that opacity in thousandths of a percent.
+pub fn plain_color(value: &crate::color::Value) -> Option<(Color, Option<u32>)> {
+    use crate::color::{Base, Transform, Value};
+    let base = |base: &Base| match base {
+        Base::Rgb(rgb) => Some(Color::Rgb(*rgb)),
+        Base::Scheme(scheme) => Some(Color::Scheme(*scheme)),
+        Base::System(system) => system.last_rgb().map(Color::Rgb),
+        _ => None,
+    };
+    match value {
+        Value::Rgb(rgb) => Some((Color::Rgb(*rgb), None)),
+        Value::Scheme(scheme) => Some((Color::Scheme(*scheme), None)),
+        Value::System(system) => Some((Color::Rgb(system.last_rgb()?), None)),
+        Value::Transformed(value) => {
+            let [Transform::Alpha(alpha)] = value.transforms() else {
+                return None;
+            };
+            let alpha = u32::try_from(alpha.value()).ok()?;
+            Some((base(value.base())?, Some(alpha)))
+        },
+        _ => None,
+    }
+}
+
 /// Read a linear paint, its common opacity and whether its angle scales with the shape.
 /// The reader is positioned immediately after the opening tag and expands empty elements.
 pub fn gradient(

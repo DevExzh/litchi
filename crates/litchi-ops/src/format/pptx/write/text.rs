@@ -21,7 +21,7 @@ use litchi_drawingml::text::{
     Alignment, Anchor, Autofit, Columns, Direction, Strike, TextPoint, Underline, Wrap,
 };
 use litchi_pptx::opened::{
-    CellFill, CellMargin, Rgb, ShapeFill, TextAssignment, TextProperties, TextTarget,
+    CellFill, CellMargin, CellStyle, Rgb, ShapeFill, TextAssignment, TextProperties, TextTarget,
 };
 use litchi_pptx::opened::{CharacterFormat, DrawingFormat, ParagraphFormat, TextFrameFormat};
 pub(super) use paragraph::Tab;
@@ -94,6 +94,7 @@ pub(in crate::format::pptx) struct TextValues {
     style: Option<Box<super::super::style::Assignments>>,
     glyph: Option<Box<glyph::Glyph>>,
     picture: Option<Box<picture_fill::Assignments>>,
+    cell_style: CellStyle,
     align: Option<Option<Alignment>>,
     underline: Option<Option<Underline>>,
     strike: Option<Option<Strike>>,
@@ -237,6 +238,7 @@ impl TextValues {
         self.style.is_some()
             || self.glyph.is_some()
             || self.picture.is_some()
+            || self.cell_style != CellStyle::default()
             || self.adjustments.is_some()
             || self.span != [None; 2]
             || !self.borders.is_empty()
@@ -270,6 +272,10 @@ impl TextValues {
         self.picture.is_some() || (paints && memchr::memmem::find(xml, b"blipFill").is_some())
     }
 
+    pub(super) fn assigns_cell_fill(&self) -> bool {
+        self.fill.is_some()
+    }
+
     pub(super) fn has_shape_fill(&self) -> bool {
         self.shape_fill.is_some()
     }
@@ -287,10 +293,14 @@ impl TextValues {
 
     /// Whether a coalesced run can stage these table-cell assignments:
     /// [`Self::coalescible`]'s and the cell's fill, anchor and
-    /// insets, whose change the leaf reports.
+    /// insets, whose change the leaf reports. An opacity depends on the
+    /// fill the cell already has unless the same edit gives it a color.
     pub(in crate::format::pptx) fn cell_coalescible(&self) -> bool {
+        let colored = !matches!(self.fill, None | Some(None | Some(CellFill::None)));
         !self.is_empty()
             && self.span == [None; 2]
+            && self.picture.is_none()
+            && (colored || !matches!(self.cell_style.opacity, Some(Some(_))))
             && self.shape_fill.is_none()
             && self.geometry.is_none()
     }
@@ -401,7 +411,8 @@ impl TextValues {
             .with_character_format(self.character())
             .with_text_frame(self.frame)
             .with_drawing_format(self.drawing)
-            .with_paragraph_format(self.paragraph);
+            .with_paragraph_format(self.paragraph)
+            .with_cell_style(self.cell_style);
         if self.include_paragraph_mark {
             properties = properties.with_empty_paragraph_mark();
         }
@@ -512,6 +523,8 @@ impl TextValues {
             TextSetter::LineReduction => self.frame.line_reduction.is_some(),
             TextSetter::TextWarp => self.frame.warp.is_some(),
             TextSetter::TextFill => self.glyph.as_ref().is_some_and(|g| g.has_fill()),
+            TextSetter::CellOpacity => self.cell_style.opacity.is_some(),
+            TextSetter::CellBevel => self.cell_style.bevel.is_some(),
             TextSetter::Picture(part) => self.picture.as_ref().is_some_and(|p| p.has(part)),
             TextSetter::TextOutline(part) => self.glyph.as_ref().is_some_and(|g| g.has(part)),
             TextSetter::Script(_) => self.character.baseline.is_some(),
@@ -958,6 +971,40 @@ impl TextValues {
                     _ => unreachable!("text coercion"),
                 };
                 self.stage(TextSetter::Color, color, limits)?;
+            },
+            TextSetter::CellOpacity => {
+                self.cell_style.opacity = Some(match value {
+                    None => None,
+                    Some(Scalar::Number(n)) if (0.0..=1.0).contains(&n) => {
+                        Some((n * 100_000.0).round() as u32)
+                    },
+                    Some(Scalar::Number(n)) if (2.0..=100.0).contains(&n) => {
+                        Some((n * 1000.0).round() as u32)
+                    },
+                    _ => {
+                        return Err(error(
+                            Code::InvalidValue,
+                            "use an opacity from 0 to 1, or a percentage from 2 to 100",
+                        ));
+                    },
+                });
+            },
+            TextSetter::CellBevel => {
+                let text = match value {
+                    Some(Scalar::Text(text)) if !text.trim().eq_ignore_ascii_case("none") => {
+                        Some(text.trim())
+                    },
+                    _ => None,
+                };
+                let bevel = text.map(|text| {
+                    super::super::style::bevel(text).ok_or_else(|| {
+                        error(
+                            Code::InvalidValue,
+                            "use a bevel preset such as circle, or preset-widthPt-heightPt",
+                        )
+                    })
+                });
+                self.cell_style.bevel = Some(bevel.transpose()?);
             },
             TextSetter::Picture(part) => {
                 self.picture
@@ -1521,7 +1568,18 @@ impl Pptx {
                 let axis = match refusal.operation() {
                     "merge_table_rows" => 1,
                     "merge_table_columns" => 0,
-                    _ => return err,
+                    // A refused opacity, bevel or picture names its key.
+                    refused => {
+                        let key = props.iter().map(|(key, _)| key.as_str()).find(|key| {
+                            CELL_WRITE_TABLE
+                                .lookup(key)
+                                .is_some_and(|(_, entry)| entry.spec.name == refused)
+                        });
+                        return match key {
+                            Some(key) => err.with_property_wire(key),
+                            None => err,
+                        };
+                    },
                 };
                 // Report the caller's span key, including the neighbour-count spelling.
                 let axis = if values.span[axis].is_some() {
@@ -1551,6 +1609,42 @@ impl Pptx {
         self.commit_story_text_edits(groups, &[], limits)
     }
 
+    /// Whether one of the edits adds or removes an image part.
+    fn edits_images(&self, groups: &[(usize, Vec<TextAssignment<'_>>)]) -> Result<bool> {
+        for (slide, edits) in groups {
+            if edits.iter().any(TextAssignment::has_picture) {
+                return Ok(true);
+            }
+            if !edits.iter().any(TextAssignment::paints) {
+                continue;
+            }
+            let Some(scene) = self.slide_scene(*slide)? else {
+                continue;
+            };
+            let mut shapes: Vec<usize> = edits
+                .iter()
+                .filter(|edit| edit.paints())
+                .filter_map(|edit| match edit.target() {
+                    TextTarget::Shape { shape }
+                    | TextTarget::Cell { shape, .. }
+                    | TextTarget::CellMerge { shape, .. } => Some(shape.get()),
+                    _ => None,
+                })
+                .collect();
+            shapes.dedup();
+            for shape in shapes {
+                let Ok(Some(shape)) = scene.shape(Position::new(shape)) else {
+                    continue;
+                };
+                let xml = shape.view().xml().map_err(super::native_error)?;
+                if memchr::memmem::find(xml, b"blipFill").is_some() {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     /// Publish slide-grouped text edits and notes-page text edits through
     /// one native edit. Notes pages are edited on the eager package: a
     /// source-backed presentation with notes edits is materialized first,
@@ -1566,7 +1660,7 @@ impl Pptx {
         let native_limit = super::native_snapshot_budget(limits);
         let mut operations = 0;
         let materialized = match (&source, notes.is_empty()) {
-            (Editable::Source(package), false) => {
+            (Editable::Source(package), no_notes) if !no_notes || self.edits_images(groups)? => {
                 let bytes = package.to_bytes()?;
                 Some(super::super::eager_package_from_source(
                     bytes,

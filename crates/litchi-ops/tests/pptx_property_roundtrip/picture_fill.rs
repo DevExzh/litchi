@@ -7,11 +7,11 @@ use litchi_ops::{
     batch::{Options, Unsupported},
 };
 
-const FIRST: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
-const SECOND: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR4nGP4z8DwHxkzoAsAAA8hD/EEN8afAAAAAElFTkSuQmCC";
+pub(super) const FIRST: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+pub(super) const SECOND: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR4nGP4z8DwHxkzoAsAAA8hD/EEN8afAAAAAElFTkSuQmCC";
 const OTHER: &str = "/slide[1]/shape[2]";
 
-fn media(file: &File) -> Vec<String> {
+pub(super) fn media(file: &File) -> Vec<String> {
     let bytes = file.to_bytes().unwrap();
     let archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     archive
@@ -21,7 +21,7 @@ fn media(file: &File) -> Vec<String> {
         .collect()
 }
 
-fn set(file: &File, path: &str, props: &[(&str, &str)]) -> litchi_ops::Result<File> {
+pub(super) fn set(file: &File, path: &str, props: &[(&str, &str)]) -> litchi_ops::Result<File> {
     let mut assigned = Props::new();
     for (key, text) in props {
         assigned.push(Key::wire(*key), *text);

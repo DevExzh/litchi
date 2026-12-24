@@ -969,6 +969,9 @@ props! {
         BorderUp = "border.tr2bl": ValueType::Text,
         TextDirection = "textDirection": ValueType::Token(&TEXT_DIRECTION),
         Baseline = "baseline": ValueType::Text,
+        Opacity = "opacity": ValueType::Number,
+        Bevel = "bevel": ValueType::Text,
+        Image = "image": ValueType::Text,
     }
 }
 
@@ -1958,6 +1961,10 @@ pub(super) enum TextSetter {
     TextFill,
     /// The outline of the glyphs (`a:rPr/a:ln`).
     TextOutline(OutlinePart),
+    /// The opacity of a cell's fill, a fraction or a percentage.
+    CellOpacity,
+    /// The bevel of a cell (`a:cell3D/a:bevel`).
+    CellBevel,
     /// The picture that fills a shape or cell, or its placement.
     Picture(PicturePart),
     /// Raised or lowered text, by this baseline offset.
@@ -2401,6 +2408,14 @@ const fn cell_write_entries() -> [crate::registry::Entry<TextSetter>; CELL_WRITE
     );
     entries[CellKey::Baseline as usize] =
         text_entry(CELL_PROPS[CellKey::Baseline as usize], TextSetter::Baseline);
+    entries[CellKey::Opacity as usize] = text_entry(
+        CELL_PROPS[CellKey::Opacity as usize],
+        TextSetter::CellOpacity,
+    );
+    entries[CellKey::Bevel as usize] =
+        text_entry(CELL_PROPS[CellKey::Bevel as usize], TextSetter::CellBevel);
+    entries[CellKey::Image as usize] =
+        text_entry(CELL_PROPS[CellKey::Image as usize], PICTURE_SETTERS[0]);
     let base = CELL_PROPS.len();
     entries[base] = text_entry(write_only("text", ValueType::Text), TextSetter::Text);
     entries[base + 1] = text_entry(write_only("bold", ValueType::Bool), TextSetter::Bold);
@@ -2452,7 +2467,7 @@ const fn cell_write_entries() -> [crate::registry::Entry<TextSetter>; CELL_WRITE
 }
 /// OfficeCLI's table-cell aliases of writable properties
 /// (`table-cell.json`).
-const CELL_WRITE_ALIASES: [crate::registry::Alias; 18] = {
+const CELL_WRITE_ALIASES: [crate::registry::Alias; 23] = {
     use crate::registry::Alias;
     const BASE: usize = CELL_PROPS.len();
     const fn alias(name: &'static str, entry: usize) -> Alias {
@@ -2477,9 +2492,14 @@ const CELL_WRITE_ALIASES: [crate::registry::Alias; 18] = {
         alias("strikethrough", BASE + 8),
         alias("font.strike", BASE + 8),
         alias("margin", BASE + 9),
+        alias("fill.opacity", CellKey::Opacity as usize),
+        alias("fill.alpha", CellKey::Opacity as usize),
+        alias("alpha", CellKey::Opacity as usize),
+        alias("cell3D", CellKey::Bevel as usize),
+        alias("imageFill", CellKey::Image as usize),
     ]
 };
-pub(super) static CELL_WRITE_TABLE: crate::registry::Table<TextSetter, CELL_WRITE_COUNT, 18> =
+pub(super) static CELL_WRITE_TABLE: crate::registry::Table<TextSetter, CELL_WRITE_COUNT, 23> =
     crate::registry::Table::new(cell_write_entries(), CELL_WRITE_ALIASES);
 pub(crate) static CELL_CAPABILITY_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
 pub(super) static CELL_READ_PROPS: &[PropSpec] = CELL_CAPABILITY_PROPS.split_at(CELL_PROPS.len()).0;
@@ -3084,6 +3104,8 @@ pub(crate) const REPLY_CAPABILITY_PROPS: &[PropSpec] = &REPLY_WRITE_TABLE.readab
 /// Picture insertion assignments (`add` only).
 #[derive(Clone, Copy)]
 pub(super) enum PictureSetter {
+    /// A shadow or glow, as shapes have.
+    Effect(ShapeKey),
     Drawing(DrawingKey),
     Src,
     Name,
@@ -3167,7 +3189,7 @@ static BLIP_COMPRESSION: Tokens = Tokens::new(
     &[],
 );
 pub(super) const PICTURE_PROPS: &[PropSpec] = &{
-    let mut props = [PropSpec::new("crop", ValueType::Text); LINKED_FRAME_PROPS.len() + 9];
+    let mut props = [PropSpec::new("crop", ValueType::Text); LINKED_FRAME_PROPS.len() + 11];
     let mut i = 0;
     while i < LINKED_FRAME_PROPS.len() {
         props[i] = LINKED_FRAME_PROPS[i];
@@ -3181,6 +3203,8 @@ pub(super) const PICTURE_PROPS: &[PropSpec] = &{
     props[i + 6] = PropSpec::new("brightness", ValueType::Number);
     props[i + 7] = PropSpec::new("contrast", ValueType::Number);
     props[i + 8] = PropSpec::new("compressionState", ValueType::Token(&BLIP_COMPRESSION));
+    props[i + 9] = PropSpec::new("shadow", ValueType::Text);
+    props[i + 10] = PropSpec::new("glow", ValueType::Text);
     props
 };
 const PICTURE_WRITE_COUNT: usize = PICTURE_PROPS.len() + 1;
@@ -3210,6 +3234,10 @@ const fn picture_write_entries() -> [crate::registry::Entry<PictureSetter>; PICT
             Some(PictureSetter::Drawing(DrawingKey::FlipV))
         } else if index == LINKED_FRAME_PROPS.len() {
             Some(PictureSetter::Drawing(DrawingKey::Crop))
+        } else if index == LINKED_FRAME_PROPS.len() + 9 {
+            Some(PictureSetter::Effect(ShapeKey::Shadow))
+        } else if index == LINKED_FRAME_PROPS.len() + 10 {
+            Some(PictureSetter::Effect(ShapeKey::Glow))
         } else if index >= LINKED_FRAME_PROPS.len() + 5 {
             Some(PictureSetter::Drawing(
                 match index - LINKED_FRAME_PROPS.len() {
@@ -3245,7 +3273,7 @@ const fn picture_write_entries() -> [crate::registry::Entry<PictureSetter>; PICT
                         PictureSetter::Drawing(key) => drawing_constraint(key),
                         _ => bounds_constraint(spec.name, 1),
                     },
-                    clear: matches!(setter, PictureSetter::Alt),
+                    clear: matches!(setter, PictureSetter::Alt | PictureSetter::Effect(_)),
                 },
                 None => Entry::read(spec),
             }

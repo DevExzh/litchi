@@ -14,7 +14,7 @@ pub(super) mod text;
 pub(in crate::format) mod transition;
 
 use super::node::Item;
-use super::spec::{Kind, SHAPE_WRITE_TABLE, ShapeSetter};
+use super::spec::{CELL_WRITE_TABLE, Kind, SHAPE_WRITE_TABLE, ShapeSetter};
 use super::{Editable, Nav, Pptx};
 use crate::registry::Operation;
 use crate::target::TargetArg;
@@ -944,14 +944,18 @@ fn is_style(key: &str) -> bool {
 /// Whether the caller's spelling `name` is the shape style `key`.
 pub(crate) fn names_style(name: &str, key: &str) -> bool {
     is_style(key)
-        && SHAPE_WRITE_TABLE
-            .lookup(name)
-            .is_some_and(|(_, entry)| entry.spec.name == key)
+        && [
+            SHAPE_WRITE_TABLE.lookup(name).map(|(_, entry)| entry.spec),
+            CELL_WRITE_TABLE.lookup(name).map(|(_, entry)| entry.spec),
+        ]
+        .iter()
+        .any(|spec| spec.is_some_and(|spec| spec.name == key))
 }
 
 /// In warning mode a shape style whose value isn't supported can be
-/// skipped without discarding the other fields of the shape.
-pub(crate) fn style_warning(item: &crate::BatchItem<'_>, key: &str) -> bool {
+/// skipped without discarding the other fields of the shape. A value that
+/// is wrong on its own (`invalid`) stays an error on a table cell.
+pub(crate) fn style_warning(item: &crate::BatchItem<'_>, key: &str, invalid: bool) -> bool {
     if !is_style(key) {
         return false;
     }
@@ -960,14 +964,17 @@ pub(crate) fn style_warning(item: &crate::BatchItem<'_>, key: &str) -> bool {
             .iter()
             .any(|s| kind.eq_ignore_ascii_case(s));
     }
-    matches!(
-        item.path
-            .as_deref()
-            .and_then(|s| TargetArg::parse(s).ok())
-            .as_ref()
-            .and_then(request::target_kind),
-        Some(Kind::Shape | Kind::Placeholder)
-    )
+    match item
+        .path
+        .as_deref()
+        .and_then(|s| TargetArg::parse(s).ok())
+        .as_ref()
+        .and_then(request::target_kind)
+    {
+        Some(Kind::Shape | Kind::Placeholder) => true,
+        Some(Kind::Cell) => !invalid,
+        _ => false,
+    }
 }
 
 // Shape-specific refusals identify the assignment that warning mode can remove.

@@ -392,6 +392,8 @@ impl Visual {
                 .picture
                 .as_ref()
                 .map(|_| Value::Text(Cow::Borrowed("true"))),
+            "shadow" => super::super::style::value(self.style.as_deref()?, ShapeKey::Shadow),
+            "glow" => super::super::style::value(self.style.as_deref()?, ShapeKey::Glow),
             "fillRect" => self.picture.as_ref()?[0].map(rect),
             "srcRect" => self.picture.as_ref()?[1].map(rect),
             "cropBottom" => Value::number(self.crop?[3]?),

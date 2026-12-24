@@ -208,6 +208,10 @@ impl Resolved<'_> {
                     && kids.iter().filter(|kid| is_fill(kid.local(owner))).count() == 1 =>
             {
                 let span = picture.map(|kid| kid.span.clone()).unwrap_or_default();
+                if next.is_none() && span == (node.open_end..node.close_start) {
+                    let start = &owner[..node.open_end - 1];
+                    return Ok([start, b"/>"].concat());
+                }
                 Ok([
                     &owner[..span.start],
                     &next.unwrap_or_default(),

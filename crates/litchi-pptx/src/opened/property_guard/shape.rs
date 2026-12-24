@@ -12,6 +12,8 @@ pub(super) fn edited_slot<'a>(parent: &[u8], name: &'a [u8]) -> Option<&'a [u8]>
         (b"spPr", b"scene3d" | b"sp3d")
         | (b"bodyPr", b"prstTxWarp")
         | (b"rPr" | b"endParaRPr", b"ln")
+        | (b"tcPr", b"cell3D")
+        | (b"cell3D", b"bevel")
         | (b"scene3d", b"camera" | b"lightRig")
         | (b"sp3d", b"bevelT" | b"bevelB") => Some(name),
         (p, b"alpha") if color(p) => Some(name),
@@ -39,7 +41,8 @@ pub(super) fn effect_attribute(name: &[u8], key: &[u8]) -> bool {
                 && matches!(key, b"stA" | b"stPos" | b"endA" | b"endPos" | b"fadeDir"))
         },
         b"prstTxWarp" => key == b"prst",
-        b"bevelT" | b"bevelB" => matches!(key, b"w" | b"h" | b"prst"),
+        b"bevelT" | b"bevelB" | b"bevel" => matches!(key, b"w" | b"h" | b"prst"),
+        b"cell3D" => key == b"prstMaterial",
         b"sp3d" => matches!(key, b"extrusionH" | b"prstMaterial"),
         b"camera" => key == b"prst",
         b"lightRig" => matches!(key, b"rig" | b"dir"),
@@ -52,6 +55,7 @@ pub(super) fn scene_child(parent: &[u8], name: &[u8]) -> bool {
     matches!(
         (parent, name),
         (b"scene3d", b"camera" | b"lightRig")
+            | (b"cell3D", b"bevel" | b"lightRig")
             | (b"lightRig", b"rot")
             | (b"prstTxWarp", b"avLst")
             | (b"sp3d", b"bevelT" | b"bevelB")

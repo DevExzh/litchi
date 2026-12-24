@@ -149,6 +149,11 @@ pub(crate) fn cell_value(
         )
         .map(|s| Value::Text(Cow::Owned(s))),
         CellKey::Baseline => None,
+        CellKey::Opacity => Value::number(f64::from(properties.opacity?) / 100_000.),
+        CellKey::Bevel => Some(Value::Text(Cow::Owned(super::style::bevel_text(
+            properties.bevel?,
+        )))),
+        CellKey::Image => properties.picture.then_some(Value::Token("true")),
         CellKey::Colspan
         | CellKey::Rowspan
         | CellKey::Hmerge

@@ -71,6 +71,13 @@ const REPLACEMENT_RULES: &[Rules] = &[
             Code::UnsupportedProperty,
         )],
     },
+    Rules {
+        kinds: &[Kind::Cell],
+        rules: &[
+            Rule::Paint("image", "fill"),
+            Rule::Retain("fill", "opacity"),
+        ],
+    },
     // A group click is a separate operation. Warning mode must never retry
     // it on its own after dropping a requested group frame assignment.
     Rules {
@@ -566,7 +573,7 @@ impl Request {
             fields.push(Field { key, value });
         }
         if fields.len() > 1 {
-            if matches!(kind, Kind::Shape | Kind::Placeholder) {
+            if matches!(kind, Kind::Shape | Kind::Placeholder | Kind::Cell) {
                 for (key, opacity) in [("fill", "opacity"), ("line", "lineOpacity")] {
                     let assigned = |key| fields.iter().position(|f| f.key == key);
                     if let (Some(paint), Some(i)) = (assigned(key), assigned(opacity))

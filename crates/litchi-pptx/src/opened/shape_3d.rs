@@ -93,6 +93,12 @@ impl Bevel {
         )
     }
 
+    /// Read the start tag of an `a:bevel`, `a:bevelT` or `a:bevelB`.
+    pub(crate) fn from_tag(tag: &quick_xml::events::BytesStart<'_>) -> Option<Self> {
+        let xml = [b"<", tag.as_ref(), b"/>"].concat();
+        Self::read(&xml)
+    }
+
     /// Write the element as Office does, without the default values.
     pub(super) fn xml(&self, prefix: &[u8], name: &str) -> Vec<u8> {
         let mut xml = empty(prefix, name);

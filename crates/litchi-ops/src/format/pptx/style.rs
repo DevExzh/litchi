@@ -17,6 +17,7 @@ pub(super) struct Assignments {
 
 #[path = "style/three_d.rs"]
 mod three_d;
+pub(super) use three_d::{bevel, bevel_text};
 
 /// The preset `text` names in any case, also without its `text` prefix, or
 /// `none`.

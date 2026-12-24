@@ -44,8 +44,11 @@ mod shape_style;
 pub use shape_style::{LinearGradient, ShapeStyle};
 #[path = "body_format.rs"]
 mod body_format;
+#[path = "cell_style.rs"]
+mod cell_style;
 #[path = "glyph_format.rs"]
 mod glyph_format;
+pub use cell_style::CellStyle;
 #[path = "picture_fill.rs"]
 mod picture_fill;
 pub use picture_fill::{FillImage, PictureFill, RelativeRect};
@@ -281,6 +284,7 @@ pub struct TextProperties<'a> {
     geometry: Option<Preset>,
     adjustments: Option<&'a [Guide]>,
     picture: Option<picture_fill::Resolved<'a>>,
+    cell_style: CellStyle,
 }
 
 impl<'a> TextProperties<'a> {
@@ -443,6 +447,12 @@ impl<'a> TextProperties<'a> {
         self.adjustments = Some(guides);
         self
     }
+    /// Change the opacity and bevel of a table cell.
+    #[must_use]
+    pub const fn with_cell_style(mut self, style: CellStyle) -> Self {
+        self.cell_style = style;
+        self
+    }
     /// Change the picture fill of a shape or table cell. Adding or removing
     /// a picture needs an edit of an opened package, which owns the image
     /// parts.
@@ -503,7 +513,11 @@ impl<'a> TextProperties<'a> {
             },
             _ => false,
         };
-        if supported && (self.style.is_none() || matches!(shape, Shape::Auto(_))) {
+        let styled = self.style.is_none_or(|style| {
+            matches!(shape, Shape::Auto(_))
+                || (matches!(shape, Shape::Picture(_)) && style.is_picture_effect())
+        });
+        if supported && styled {
             self.validate_picture_target(shape)
         } else {
             Err(Error::refused(
@@ -543,6 +557,7 @@ impl<'a> TextProperties<'a> {
             || self.anchor.is_some()
             || self.margins.iter().any(Option::is_some)
             || !self.borders.is_empty()
+            || self.cell_style != CellStyle::default()
     }
     fn is_empty(&self) -> bool {
         !self.has_body_properties()
@@ -571,7 +586,8 @@ impl<'a> TextAssignment<'a> {
         }
     }
     /// Whether the edit assigns a picture fill.
-    pub(super) const fn has_picture(&self) -> bool {
+    #[must_use]
+    pub const fn has_picture(&self) -> bool {
         self.properties.picture.is_some()
     }
     /// The image the edit fills its target with.
@@ -582,7 +598,8 @@ impl<'a> TextAssignment<'a> {
         }
     }
     /// Whether the edit assigns a fill that takes the place of a picture.
-    pub(super) fn paints(&self) -> bool {
+    #[must_use]
+    pub fn paints(&self) -> bool {
         let style = self.properties.style;
         self.properties.shape_fill.is_some()
             || self.properties.fill.is_some()
@@ -4110,6 +4127,8 @@ fn rewrite_scoped_cell(
         }
         let creates = changes.iter().any(|change| change.bytes.is_some())
             || attributes.iter().any(|(_, value)| value.is_some())
+            || properties.cell_style.bevel.flatten().is_some()
+            || properties.cell_style.opacity.flatten().is_some()
             || properties
                 .picture
                 .is_some_and(|picture| !matches!(picture.fill.image, Some(FillImage::Remove)));
@@ -4130,6 +4149,13 @@ fn rewrite_scoped_cell(
                     tcpr_rank,
                     cell_scope.as_ref(),
                 )?;
+                let rewritten = match cell_scope.as_ref() {
+                    Some(scope) => {
+                        let style = properties.cell_style;
+                        style.apply(rewritten, prefix, scope, properties.strict)?
+                    },
+                    None => rewritten,
+                };
                 splices.replace(tcpr.span.clone(), rewritten);
             },
             None if creates => {
@@ -4145,7 +4171,11 @@ fn rewrite_scoped_cell(
                         properties.strict,
                     )?;
                 }
-                let created = rewrite_properties(&empty, &attributes, &changes, tcpr_rank)?;
+                let mut created = rewrite_properties(&empty, &attributes, &changes, tcpr_rank)?;
+                if let Some(scope) = cell_scope.as_ref() {
+                    let style = properties.cell_style;
+                    created = style.apply(created, prefix, scope, properties.strict)?;
+                }
                 if node.empty {
                     return expand_and_insert(cell, &node, &splices, created);
                 }

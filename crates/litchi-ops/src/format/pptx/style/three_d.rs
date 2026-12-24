@@ -6,7 +6,7 @@ use litchi_pptx::opened::shape_3d::{Bevel, ThreeD, light_rig, material};
 
 /// `PRESET[-WIDTH[-HEIGHT]]` in points, 6 when left out. The height repeats
 /// a given width. The sizes may follow a semicolon instead.
-pub(super) fn bevel(text: &str) -> Option<Bevel> {
+pub(in crate::format::pptx) fn bevel(text: &str) -> Option<Bevel> {
     let mut parts = text.split(['-', ';']).map(str::trim);
     let name = parts.next()?;
     let width = parts.next().map_or(Some(76_200), points)?;
@@ -17,7 +17,7 @@ pub(super) fn bevel(text: &str) -> Option<Bevel> {
     Bevel::new(name, width, height)
 }
 
-fn bevel_text(bevel: Bevel) -> String {
+pub(in crate::format::pptx) fn bevel_text(bevel: Bevel) -> String {
     let (width, height) = (bevel.width(), bevel.height());
     let mut text = bevel.preset().to_owned();
     if (width, height) != (76_200, 76_200) {

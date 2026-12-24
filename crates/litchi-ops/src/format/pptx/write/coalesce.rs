@@ -24,7 +24,9 @@ mod failure;
 mod structure;
 
 use super::text::{self, TextValues};
-use super::{Commit, Editable, Pptx, Proof, Target, admit_shape_props, allocation, error};
+use super::{
+    Commit, Editable, Pptx, Proof, Target, admit_shape_props, allocation, error, shape_error,
+};
 use crate::format::pptx::node::CellRef;
 use crate::format::pptx::spec::{Kind, PARAGRAPH_WRITE_TABLE, RUN_WRITE_TABLE};
 use crate::format::pptx::steps;
@@ -1580,6 +1582,14 @@ fn story_plan(
             if !index.has_cell(row, column) {
                 return Ok(None);
             }
+            if values.assigns_cell_fill()
+                && !file.edits_eagerly()
+                && let Some(scene) = cached.scene.as_ref()
+                && let Ok(Some(table)) = scene.shape(Position::new(frame))
+                && values.edits_images(table.view().xml().map_err(native_error)?)
+            {
+                return Ok(None);
+            }
             let shape = Position::new(frame);
             let original_text = cells.bodies.as_ref().and_then(|bodies| {
                 let body = bodies.get(row)?.get(column)?.as_ref()?;
@@ -2292,16 +2302,16 @@ fn stage_one(edit: &mut NativeEdit, plan: &Plan) -> Result<()> {
             {
                 edit.set_text_property_chunks(Position::new(plan.target.slide), &[&edits])
                     .map(|_| ())
-                    .map_err(native_error)
+                    .map_err(shape_error)
             },
             NativeEdit::Source(edit) => edit
                 .set_text_properties(Position::new(plan.target.slide), &edits)
                 .map(|_| ())
-                .map_err(native_error),
+                .map_err(shape_error),
             NativeEdit::Eager(edit) => edit
                 .set_text_properties(plan.target.slide, &edits)
                 .map(|_| ())
-                .map_err(native_error),
+                .map_err(shape_error),
         };
     }
     if plan.has_geometry() {

@@ -249,7 +249,11 @@ pub(super) fn style_warning<'a>(
         )
     {
         let key = _error.property_wire()?;
-        if crate::format::pptx::write::style_warning(_item, key) {
+        if crate::format::pptx::write::style_warning(
+            _item,
+            key,
+            _error.code() == Code::InvalidValue,
+        ) {
             return _item
                 .props
                 .as_ref()?
