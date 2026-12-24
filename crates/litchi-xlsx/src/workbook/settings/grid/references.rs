@@ -4,7 +4,7 @@
 use super::{GridResult, Shift};
 use litchi_sheet::formula::{CellRef, ErrorValue, Expr, SheetScope, Target, text};
 
-pub(super) type Step<'a> = (Shift<'a>, (i32, i32));
+pub(super) type Step<'a> = (Shift<'a>, super::rules::Offsets);
 
 impl Shift<'_> {
     #[inline(never)]
@@ -101,6 +101,7 @@ impl Shift<'_> {
         let mut expr = text::parse(input).map_err(|_| invalid)?;
         let mut changed = false;
         let mut blocked = false;
+        let mut ambiguous = false;
         expr.walk_mut(&mut |expr| {
             let Expr::Reference(reference) = expr else {
                 return;
@@ -118,17 +119,28 @@ impl Shift<'_> {
                 _ => false,
             };
             let old = reference.target;
-            for &(shift, delta) in steps {
-                if !translate(&mut reference.target, delta)
-                    || (applies && !shift.adjust(&mut reference.target))
-                {
+            for &(shift, offset) in steps {
+                let apply = |delta| {
+                    let mut t = reference.target;
+                    (translate(&mut t, delta) && (!applies || shift.adjust(&mut t))).then_some(t)
+                };
+                let adjusted = apply(offset.corner);
+                if offset.first != offset.corner && adjusted != apply(offset.first) {
+                    ambiguous = true;
+                    return;
+                }
+                let Some(target) = adjusted else {
                     *expr = Expr::Error(ErrorValue::Ref);
                     changed = true;
                     return;
-                }
+                };
+                reference.target = target;
             }
             changed |= reference.target != old;
         });
+        if ambiguous {
+            return Err("ambiguous relative data validation formula across multiple areas");
+        }
         if blocked {
             return Err(invalid);
         }
@@ -136,9 +148,8 @@ impl Shift<'_> {
     }
 }
 
-// Relative parts of a rule are offsets from the first cell of its first
-// area. Move to the first surviving cell in the original grid before
-// applying structural changes, including to absolute references.
+// Rebase relative axes at the new rule origin in the original grid.
+// Structural adjustment then moves absolute and relative axes together.
 fn translate(target: &mut Target, (dr, dc): (i32, i32)) -> bool {
     if (dr, dc) == (0, 0) {
         return true;

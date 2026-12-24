@@ -4,7 +4,45 @@
 use super::{Change, GridResult, INVALID, Shift, body::Edits};
 use std::ops::Range;
 
+type Cell = (i32, i32);
+
+#[derive(Default)]
+pub(super) struct Origins {
+    first: Option<Cell>,
+    corner: Cell,
+}
+
+impl Origins {
+    pub(super) fn include(&mut self, row: u32, column: u32) {
+        let cell = (row as i32, column as i32);
+        self.corner = if self.first.is_none() {
+            self.first = Some(cell);
+            cell
+        } else {
+            (self.corner.0.min(cell.0), self.corner.1.min(cell.1))
+        };
+    }
+
+    pub(super) fn offsets(self, after: Self) -> Offsets {
+        let difference = |a: Cell, b: Cell| (b.0 - a.0, b.1 - a.1);
+        match (self.first, after.first) {
+            (Some(a), Some(b)) => Offsets {
+                corner: difference(self.corner, after.corner),
+                first: difference(a, b),
+            },
+            _ => Offsets::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Offsets {
+    pub corner: Cell,
+    pub first: Cell,
+}
+
 pub(super) struct Rule {
+    pub validation: bool,
     pub start: usize,
     pub area: Range<usize>,
     pub formulas: Vec<Range<usize>>,
@@ -25,17 +63,14 @@ impl Rule {
             return Err("missing rule range");
         }
         let (new, delta) = shift.ranges(area, false)?;
-        if new.is_empty() {
-            edits.remove(self.start..end);
-            return Ok(false);
-        }
-        edits.replace(xml, self.area, new);
-        // A prior cut can delete the operand *before* a subsequent cut
-        // moves the anchor. Only such rules need the individual steps.
         let mut steps = Vec::new();
+        // A previous cut may remove a reference before the anchor moves.
+        // Check intermediate validation origins even if the last cut drops
+        // the entire rule, so a grouped edit has the same failing item.
         if let Some(Change::DeleteLines { positions, .. }) = change
-            && delta != (0, 0)
             && !self.formulas.is_empty()
+            && (delta.corner != (0, 0)
+                || (self.validation && (delta.first != (0, 0) || new.is_empty())))
         {
             let mut current = area.to_owned();
             for &at in positions {
@@ -46,15 +81,32 @@ impl Rule {
                     ..shift
                 };
                 let (next, offset) = step.ranges(&current, false)?;
+                if next.is_empty() {
+                    break;
+                }
                 current = next;
                 steps.push((step, offset));
             }
-        } else {
+        } else if !new.is_empty() {
             steps.push((shift, delta));
         }
-        for range in self.formulas {
-            edits.formula(xml, range, &steps, sheet, Some(true))?;
+        if !self.validation {
+            for (_, offset) in &mut steps {
+                offset.first = offset.corner;
+            }
         }
+        let checkpoint = edits.0.len();
+        if !steps.is_empty() {
+            for range in self.formulas {
+                edits.formula(xml, range, &steps, sheet, Some(true))?;
+            }
+        }
+        if new.is_empty() {
+            edits.0.truncate(checkpoint);
+            edits.remove(self.start..end);
+            return Ok(false);
+        }
+        edits.replace(xml, self.area, new);
         Ok(true)
     }
 }

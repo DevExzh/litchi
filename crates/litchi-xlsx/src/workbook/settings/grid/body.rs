@@ -1,6 +1,9 @@
 //! Preserve cell payloads and row properties when shifting the sheet data.
 
-use super::{Change, GridResult, INVALID, Shift};
+use super::{
+    Change, GridResult, INVALID, Shift,
+    rules::{Offsets, Origins},
+};
 use litchi_sheet::{Cell, formula::text};
 use std::fmt::Write;
 use std::ops::Range;
@@ -188,13 +191,13 @@ impl Up {
 }
 
 impl Shift<'_> {
-    pub(super) fn ranges(self, value: &str, selection: bool) -> GridResult<(String, (i32, i32))> {
-        let mut first = None;
-        let mut delta = (0, 0);
+    pub(super) fn ranges(self, value: &str, selection: bool) -> GridResult<(String, Offsets)> {
+        let mut before = Origins::default();
+        let mut after = Origins::default();
         let mut out = String::new();
         for range in value.split_ascii_whitespace() {
             let (mut r, mut c, mut bottom, mut right) = text::parse_range(range).ok_or(INVALID)?;
-            let (r0, c0) = *first.get_or_insert((r, c));
+            before.include(r, c);
             let (old_r, old_c) = (r, c);
             let (a, b) = if self.rows {
                 (&mut r, &mut bottom)
@@ -205,14 +208,15 @@ impl Shift<'_> {
                 if lo >= self.limit() {
                     return Err(INVALID);
                 }
-                if out.is_empty() && !self.insert {
-                    let live = self.survivor(*a);
-                    let (dr, dc) = if self.rows {
-                        (live, old_c)
-                    } else {
-                        (old_r, live)
-                    };
-                    delta = (dr as i32 - r0 as i32, dc as i32 - c0 as i32);
+                // The axis map is monotone. Taking the minima of the
+                // surviving original coordinates maps the new corner back
+                // to the old grid even if no area contains that corner.
+                if self.insert {
+                    after.include(old_r, old_c);
+                } else if self.rows {
+                    after.include(self.survivor(old_r), old_c);
+                } else {
+                    after.include(old_r, self.survivor(old_c));
                 }
                 *a = lo;
                 *b = hi.min(self.limit() - 1);
@@ -227,6 +231,6 @@ impl Shift<'_> {
             }
             out.push_str(&text::range_text(r, c, bottom, right));
         }
-        Ok((out, delta))
+        Ok((out, before.offsets(after)))
     }
 }

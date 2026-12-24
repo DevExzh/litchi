@@ -74,7 +74,7 @@ fn scan(
     let xml = std::str::from_utf8(bytes).map_err(|_| INVALID)?;
     let mut reader = NsReader::from_reader(bytes);
     let mut edits = Edits::default();
-    let steps = [(shift, (0, 0))];
+    let steps = [(shift, super::rules::Offsets::default())];
     let mut depth = 0usize;
     let mut prefix = "";
     let mut pending = change.filter(|_| shift.insert);
@@ -290,6 +290,7 @@ fn scan(
                 return Err(INVALID);
             }
             let current = Rule {
+                validation: name == "dataValidation",
                 start,
                 area: attr.span(b"sqref")?,
                 formulas: Vec::new(),
@@ -603,8 +604,28 @@ fn scan(
                         continue;
                     }
                     let input = field(xml, range.clone());
-                    if key == b"topLeftCell" && name == "pane" && frozen_at_insert {
-                        continue;
+                    if key == b"topLeftCell" && shift.insert {
+                        if name == "pane" && frozen_at_insert {
+                            continue;
+                        }
+                        if name == "sheetView" {
+                            let cell = Cell::from_a1(input).map_err(|_| INVALID)?;
+                            let top = if shift.rows {
+                                cell.row().get()
+                            } else {
+                                cell.column().get()
+                            };
+                            if top == shift.at {
+                                continue;
+                            }
+                        }
+                    }
+                    if name == "autoFilter" && shift.rows && !shift.insert && key == b"ref" {
+                        let (header, ..) =
+                            litchi_sheet::formula::text::parse_range(input).ok_or(INVALID)?;
+                        if shift.point(header).is_none() {
+                            return Err("cannot delete the header row of an auto filter");
+                        }
                     }
                     let (out, _) = shift.ranges(input, selection)?;
                     if out.is_empty() {
