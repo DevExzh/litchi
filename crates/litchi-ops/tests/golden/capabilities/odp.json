@@ -1899,7 +1899,12 @@
           "get": true
         },
         "shape": {
-          "type": "string",
+          "type": "enum",
+          "values": [
+            "straightConnector1",
+            "bentConnector3",
+            "curvedConnector3"
+          ],
           "add": true,
           "set": true,
           "get": true

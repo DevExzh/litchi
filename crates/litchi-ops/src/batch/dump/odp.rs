@@ -13,6 +13,13 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     let file = root.file();
     file.check_source()?;
     let scene = root.scene();
+    if scene.pages().is_empty() {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            "replaying an empty ODP deck retains the template slide",
+        ));
+        return file.check_source();
+    }
     let xml = file.content_xml()?;
     let mut names = std::collections::HashSet::new();
     let limits = crate::transaction::SemanticLimits::default();
@@ -37,7 +44,9 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             .name()
             .filter(|s| !s.is_empty() && names.insert((*s).to_owned()))
         {
-            props.push(Key::wire("name"), name.to_owned());
+            if index != 0 || name != "page1" {
+                props.push(Key::wire("name"), name.to_owned());
+            }
         } else {
             let mut name = format!("Slide {}", index + 1);
             while names.contains(name.as_str()) {

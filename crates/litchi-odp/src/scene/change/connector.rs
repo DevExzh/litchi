@@ -42,6 +42,19 @@ impl Scene {
         self.prefixes.draw.is_some() && self.prefixes.svg.is_some()
     }
 
+    /// Whether automatic drawing styles can be written for this connector.
+    /// Flat publication preserves the document's set of top-level elements.
+    #[must_use]
+    pub fn can_style_connector(&self, flat: bool) -> bool {
+        self.prefixes.style.is_some()
+            && self.can_route_connector()
+            && (!flat
+                || !matches!(
+                    self.styles_insertion,
+                    crate::scene::styles::StylesInsertion::Create(_)
+                ))
+    }
+
     /// Whether a plain label can replace the connector's paragraph content.
     #[must_use]
     pub fn can_label_connector(&self, object: Option<&Object>) -> bool {

@@ -280,9 +280,12 @@ impl<'f> Node<'f> {
                 .scene
                 .page(*page)
                 .map(|p| Cow::Owned(super::slide::text(p))),
-            Item::Object(_, Kind::Shape | Kind::Connector) => {
-                self.object().map(|object| Cow::Owned(object.text()))
-            },
+            Item::Object(_, Kind::Shape) => self.object().map(|object| Cow::Owned(object.text())),
+            Item::Object(_, Kind::Connector) => self
+                .object()
+                .map(Object::text)
+                .filter(|s| !s.is_empty())
+                .map(Cow::Owned),
             Item::Object(_, Kind::Table) => self.object().and_then(Object::table).map(|table| {
                 let mut text = String::new();
                 for row in table.rows() {

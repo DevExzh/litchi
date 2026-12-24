@@ -5,6 +5,20 @@ use litchi_odf_common::drawing::GraphicAttribute;
 use litchi_odp::scene::{Object, ObjectKind, Scene, parts::GraphicProperties};
 use std::{borrow::Cow, cell::OnceCell};
 
+pub(super) static PRESETS: crate::value::Tokens = crate::value::Tokens::new(
+    "connector preset",
+    &["straightConnector1", "bentConnector3", "curvedConnector3"],
+    &[
+        ("bentconnector2", 1),
+        ("curve", 2),
+        ("curved", 2),
+        ("curvedconnector2", 2),
+        ("elbow", 1),
+        ("line", 0),
+        ("straight", 0),
+    ],
+);
+
 pub(crate) const IDS: [&str; 2] = ["start-shape", "end-shape"];
 pub(crate) const SITES: [&str; 2] = ["start-glue-point", "end-glue-point"];
 

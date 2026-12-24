@@ -493,7 +493,11 @@ static CONNECTOR: Properties<20, 1> = {
         ("endShape", ValueType::Text, None),
         ("startIdx", ValueType::Int, None),
         ("endIdx", ValueType::Int, None),
-        ("shape", ValueType::Text, Some(Setter::Connector(4))),
+        (
+            "shape",
+            ValueType::Token(&super::connector::PRESETS),
+            Some(Setter::Connector(4)),
+        ),
         ("from", ValueType::Text, Some(Setter::Connector(0))),
         ("to", ValueType::Text, Some(Setter::Connector(1))),
         ("fromIdx", ValueType::Int, Some(Setter::Connector(2))),

@@ -27,11 +27,11 @@ impl Request {
             (2 | 3, Some(Scalar::Int(n))) => {
                 self.sites[i - 2] = Some(reverse(u32::try_from(n).map_err(|_| invalid())?))
             },
-            (4, Some(Scalar::Text(s))) => {
-                self.route = Some(match s.to_ascii_lowercase().as_str() {
-                    "straight" | "straightconnector1" => "line",
-                    "elbow" | "bentconnector2" | "bentconnector3" => "standard",
-                    "curve" | "curvedconnector2" | "curvedconnector3" => "curve",
+            (4, Some(Scalar::Token(s))) => {
+                self.route = Some(match s {
+                    "straightConnector1" => "line",
+                    "bentConnector3" => "standard",
+                    "curvedConnector3" => "curve",
                     _ => return Err(invalid()),
                 })
             },
@@ -51,6 +51,7 @@ fn error(props: &Props<'_>, key: &str, code: Code, reason: &'static str) -> Erro
         .iter()
         .find(|(k, _)| {
             k.eq_ignore_ascii_case(key)
+                || key == "lineWidth" && k.eq_ignore_ascii_case("line.width")
                 || key == SITE[0] && k.eq_ignore_ascii_case("startIdx")
                 || key == SITE[1] && k.eq_ignore_ascii_case("endIdx")
         })
@@ -226,6 +227,19 @@ fn prepare(
     let xml = file.content_xml()?;
     let invalid = |key, msg| error(props, key, Code::InvalidValue, msg);
     let refuse = |key, msg| error(props, key, Code::UnsupportedProperty, msg);
+    if let Some((attr, _)) = values.graphic.first()
+        && !scene.can_style_connector(file.is_flat())
+    {
+        let key = if *attr == litchi_odf_common::drawing::GraphicAttribute::StrokeWidth {
+            "lineWidth"
+        } else {
+            "color"
+        };
+        return Err(refuse(
+            key,
+            "this document cannot store an automatic connector style",
+        ));
+    }
     let empty = Request::default();
     let request = values.connector.as_deref().unwrap_or(&empty);
     let mut edit = Connector::default();

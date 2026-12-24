@@ -238,3 +238,46 @@ fn dump_remaps_targets_and_replays_attachments_in_order() {
         assert_eq!(replay.file().dump().unwrap().items(), dump.items());
     }
 }
+
+#[test]
+fn changing_a_target_reapplies_the_requested_site_in_either_order() {
+    let data=FLAT.replace("<p:notes>",&format!(r#"{SHAPES}
+        <d:rect xml:id="other" d:name="Other" svg:x="4cm" svg:y="1cm" svg:width="1cm" svg:height="1cm"/>
+        <d:connector d:type="line" d:start-shape="other" d:start-glue-point="2" d:end-shape="b" d:end-glue-point="3" svg:x1="4.5cm" svg:y1="2cm" svg:x2="8cm" svg:y2="6cm"/>
+        <p:notes>"#));
+    for file in presentations(&data) {
+        let props = [("fromIdx", "2"), ("from", "/slide[1]/shape[@name=A]")];
+        for values in [
+            Props::from_wire(props),
+            Props::from_wire(props.into_iter().rev()),
+        ] {
+            let edited = file.set(PATH, values).unwrap();
+            check(&edited, PATH, "fromIdx", "2");
+            check(&edited, PATH, "x", "2cm");
+            check(&edited, PATH, "y", "3cm");
+        }
+        for (key, other, original) in [
+            ("from", "3", "other"),
+            ("to", "3", "b"),
+            ("text", "hello", ""),
+        ] {
+            let batch = file
+                .batch([set(key, other), set(key, original)], BatchMode::Atomic)
+                .unwrap();
+            if key == "text" {
+                assert!(
+                    batch
+                        .file()
+                        .get(PATH)
+                        .unwrap()
+                        .view()
+                        .text()
+                        .unwrap()
+                        .is_none()
+                );
+            } else {
+                check(batch.file(), PATH, key, original);
+            }
+        }
+    }
+}

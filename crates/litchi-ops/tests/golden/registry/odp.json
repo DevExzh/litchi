@@ -1951,7 +1951,21 @@
           "get": true
         },
         "shape": {
-          "type": "string",
+          "type": "enum",
+          "values": [
+            "straightConnector1",
+            "bentConnector3",
+            "curvedConnector3"
+          ],
+          "valueAliases": {
+            "bentconnector2": "bentConnector3",
+            "curve": "curvedConnector3",
+            "curved": "curvedConnector3",
+            "curvedconnector2": "curvedConnector3",
+            "elbow": "bentConnector3",
+            "line": "straightConnector1",
+            "straight": "straightConnector1"
+          },
           "add": true,
           "set": true,
           "get": true

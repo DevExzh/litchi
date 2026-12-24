@@ -239,7 +239,8 @@ pub(super) fn admit(
                             value.expect("graphic properties cannot be cleared"),
                         )
                         .map_err(|error| {
-                            if kind == Kind::Connector
+                            if error.code() == Code::InvalidValue
+                                && kind == Kind::Connector
                                 && let Some(Scalar::Text(color)) = value
                                 && crate::value::Color::parse(
                                     color,
@@ -400,7 +401,19 @@ pub(super) fn admit(
                 Ok(())
             })
             .map_err(|error| {
-                let error = if entry.spec.name == "opacity" && percentage(value) {
+                use crate::vocab::{TokenEnum, tokens::connector::Shape};
+                let error = if kind == Kind::Connector
+                    && entry.spec.name == "shape"
+                    && value.as_text().is_some_and(|s| {
+                        Shape::ALL
+                            .iter()
+                            .any(|v| v.as_str().eq_ignore_ascii_case(s))
+                    }) {
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        "ODP cannot fix the number of bends in this connector preset",
+                    )
+                } else if entry.spec.name == "opacity" && percentage(value) {
                     Error::new(
                         Code::UnsupportedProperty,
                         "ODP opacity requires a fraction from zero to one",
