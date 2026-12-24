@@ -8,9 +8,9 @@ pub(crate) mod cell_add;
 pub(crate) mod detected;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
 pub(crate) mod dimensions;
-#[cfg(feature = "xlsx")]
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod drawing;
-#[cfg(feature = "xlsx")]
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod feature;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod fill;

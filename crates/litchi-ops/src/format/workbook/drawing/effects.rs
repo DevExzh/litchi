@@ -4,6 +4,9 @@ use crate::Props;
 use crate::format::paint;
 use crate::{Code, Error, Result, node::Value};
 use litchi_core::FileFormat;
+#[cfg(not(feature = "xlsx"))]
+use litchi_xlsb::drawing::edit::{Effects, PictureFormat};
+#[cfg(feature = "xlsx")]
 use litchi_xlsx::drawing::edit::{Effects, PictureFormat};
 
 pub(crate) fn value(fx: &Effects, key: ShapeKey) -> Option<Value<'static>> {
@@ -126,6 +129,32 @@ pub(crate) fn set(
         _ => return Err(bad()),
     }
     Ok(())
+}
+
+/// Attribute a drawing-level refusal to the effect or link that requested it.
+pub(crate) fn refusal_key(operation: &'static str, format: &PictureFormat) -> Option<&'static str> {
+    match operation {
+        key @ ("shadow" | "softEdge" | "glow" | "reflection" | "gradientFill" | "hyperlink") => {
+            Some(key)
+        },
+        "effects" | "edit_drawing" => format
+            .effects
+            .as_ref()
+            .and_then(|fx| {
+                [
+                    (fx.shadow.is_some(), "shadow"),
+                    (fx.glow.is_some(), "glow"),
+                    (fx.reflection.is_some(), "reflection"),
+                    (fx.soft_edge.is_some(), "softEdge"),
+                    (fx.gradient.is_some(), "gradientFill"),
+                ]
+                .into_iter()
+                .find(|(set, _)| *set)
+                .map(|(_, key)| key)
+            })
+            .or_else(|| format.hyperlink.is_some().then_some("hyperlink")),
+        _ => None,
+    }
 }
 
 // The registry uses canonical names. Warning-mode retries and diagnostics

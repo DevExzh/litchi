@@ -97,7 +97,7 @@ impl Links {
     }
 }
 
-#[cfg(feature = "xlsx")]
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
 /// Unsafe link schemes OfficeCLI refuses.
 fn check_url(key: &'static str, url: &str, format: litchi_core::FileFormat) -> Result<()> {
     let lower = url.trim().to_ascii_lowercase();
@@ -114,7 +114,7 @@ fn check_url(key: &'static str, url: &str, format: litchi_core::FileFormat) -> R
     Ok(())
 }
 
-#[cfg(feature = "xlsx")]
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
 /// A link value as (location, external target): `#Sheet!A1` and `Sheet!A1`
 /// are internal, anything else an external target.
 pub(crate) fn target(

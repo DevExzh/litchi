@@ -184,6 +184,16 @@ pub(crate) static PICTURE_PROPS: &[PropSpec] = &{
 };
 
 impl PictureKey {
+    pub(crate) fn effect(self) -> Option<ShapeKey> {
+        match self {
+            Self::Shadow => Some(ShapeKey::Shadow),
+            Self::Glow => Some(ShapeKey::Glow),
+            Self::Reflection => Some(ShapeKey::Reflection),
+            Self::SoftEdge => Some(ShapeKey::SoftEdge),
+            _ => None,
+        }
+    }
+
     pub(crate) const fn side(self) -> Option<usize> {
         match self {
             Self::CropLeft => Some(0),

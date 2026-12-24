@@ -1,7 +1,7 @@
 //! Worksheet picture properties and readback.
 
 use super::{Element, Placement, Value, flip, geometry, int, owned, rotation, text};
-use crate::format::workbook::drawing::{PICTURE_KEYS, PictureKey, ShapeKey};
+use crate::format::workbook::drawing::{PICTURE_KEYS, PictureKey};
 
 pub(super) fn picture_value(element: &Element, index: usize) -> Option<Value<'_>> {
     let key = *PICTURE_KEYS.get(index)?;
@@ -42,22 +42,12 @@ pub(super) fn picture_value(element: &Element, index: usize) -> Option<Value<'_>
         | PictureKey::FlipH
         | PictureKey::FlipV
         | PictureKey::FlipBoth => None,
-        PictureKey::SoftEdge => super::super::effects::value(
-            element.effects(crate::format::paint::project)?,
-            ShapeKey::SoftEdge,
-        ),
-        PictureKey::Reflection => super::super::effects::value(
-            element.effects(crate::format::paint::project)?,
-            ShapeKey::Reflection,
-        ),
-        PictureKey::Glow => super::super::effects::value(
-            element.effects(crate::format::paint::project)?,
-            ShapeKey::Glow,
-        ),
-        PictureKey::Shadow => super::super::effects::value(
-            element.effects(crate::format::paint::project)?,
-            ShapeKey::Shadow,
-        ),
+        PictureKey::SoftEdge | PictureKey::Reflection | PictureKey::Glow | PictureKey::Shadow => {
+            super::super::effects::value(
+                element.effects(crate::format::paint::project)?,
+                key.effect()?,
+            )
+        },
     }
 }
 
