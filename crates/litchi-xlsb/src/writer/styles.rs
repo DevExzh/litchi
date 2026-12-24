@@ -47,7 +47,7 @@ pub struct StylesWriter {
     cell_xfs: Vec<CellFormat>,
     pub(crate) default_vertical: VerticalAlignment,
     /// Differential formatting styles referenced by conditional formatting rules
-    dxfs: Vec<DxfStyle>,
+    dxfs: Vec<Vec<u8>>,
 }
 
 impl StylesWriter {
@@ -173,10 +173,28 @@ impl StylesWriter {
     /// rule.dxf_id = Some(dxf_idx as u32);
     /// ```
     pub fn add_dxf_fill(&mut self, fill_color: u32) -> usize {
-        self.dxfs.push(DxfStyle {
+        self.dxfs.push(Self::serialize_dxf(&DxfStyle {
             fill_fg_color: Some(fill_color),
-        });
+        }));
         self.dxfs.len() - 1
+    }
+
+    /// Register a differential format and return its zero-based rule ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the format cannot be encoded or the differential
+    /// format table has reached its limit.
+    pub fn add_differential(
+        &mut self,
+        style: &crate::conditional_formatting::edit::DifferentialStyle,
+    ) -> Result<u32> {
+        if self.dxfs.len() >= crate::conditional_formatting::edit::MAX_DIFFERENTIALS {
+            return Err(Error::Encoding("too many differential formats"));
+        }
+        let id = self.dxfs.len() as u32;
+        self.dxfs.push(style.encode(crate::raw::Limits::DEFAULT)?);
+        Ok(id)
     }
 
     /// Write styles to binary format
@@ -186,7 +204,6 @@ impl StylesWriter {
     ///
     /// ```text
     /// BrtBeginStyleSheet
-    ///   BrtBeginFmts / BrtFmt* / BrtEndFmts            (optional, currently empty)
     ///   BrtBeginFonts / BrtFont* / BrtEndFonts         (at least one Calibri font)
     ///   BrtBeginFills / BrtFill* / BrtEndFills         (two fills: none, gray125)
     ///   BrtBeginBorders / BrtBorder* / BrtEndBorders   (one default border)
@@ -200,10 +217,6 @@ impl StylesWriter {
     pub(crate) fn write<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
         // BrtBeginStyleSheet
         writer.write_record(kind::BEGIN_STYLE_SHEET, &[])?;
-
-        // Custom number formats are not currently emitted; we still write an
-        // empty FMTS block to match SheetJS' minimal writer layout.
-        self.write_default_formats(writer)?;
 
         // Fonts, fills, borders
         self.write_default_fonts(writer)?;
@@ -225,14 +238,47 @@ impl StylesWriter {
         Ok(())
     }
 
-    /// Write default number formats
-    fn write_default_formats<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
-        let mut count_data = Vec::new();
-        let mut temp_writer = Encoder::new(&mut count_data, crate::raw::Limits::DEFAULT);
-        temp_writer.write_u32(0)?; // count = 0 (no custom formats)
-        writer.write_record(kind::BEGIN_FMTS, &count_data)?;
-        // Built-in formats don't need to be written
-        writer.write_record(kind::END_FMTS, &[])?;
+    /// Materialize the implicit defaults before allocating an index. A
+    /// newly authored resource must never become the default of other cells.
+    pub(crate) fn supply_defaults(bytes: &mut Vec<u8>, limits: crate::raw::Limits) -> Result<()> {
+        let mut records = crate::raw::Records::new(bytes, limits);
+        let mut after = [0; 5];
+        let mut at = 0;
+        while let Some(record) = records.next() {
+            let index = match record?.kind() {
+                kind::BEGIN_STYLE_SHEET | kind::END_FMTS => {
+                    at = records.offset();
+                    continue;
+                },
+                kind::END_FONTS => 0,
+                kind::END_FILLS => 1,
+                kind::END_BORDERS => 2,
+                kind::END_CELL_STYLE_XFS => 3,
+                kind::END_CELL_XFS => 4,
+                _ => continue,
+            };
+            after[index] = records.offset();
+            if index == 4 {
+                break;
+            }
+        }
+        if !after.contains(&0) || at == 0 {
+            return Ok(());
+        }
+        let defaults = Self::new();
+        for index in (0..5).rev().filter(|&i| after[i] == 0) {
+            let mut block = Vec::new();
+            let mut writer = Encoder::new(&mut block, limits);
+            match index {
+                0 => defaults.write_default_fonts(&mut writer)?,
+                1 => defaults.write_fills(&mut writer)?,
+                2 => defaults.write_borders(&mut writer)?,
+                3 => defaults.write_default_cell_style_xfs(&mut writer)?,
+                _ => defaults.write_default_cell_xfs(&mut writer)?,
+            }
+            let offset = after[..index].iter().copied().max().unwrap_or(0).max(at);
+            bytes.splice(offset..offset, block);
+        }
         Ok(())
     }
 
@@ -361,9 +407,8 @@ impl StylesWriter {
         temp_writer.write_u32(self.dxfs.len() as u32)?;
         writer.write_record(kind::BEGIN_DXFS, &data)?;
 
-        for dxf in &self.dxfs {
-            let payload = Self::serialize_dxf(dxf);
-            writer.write_record(kind::DXF, &payload)?;
+        for payload in &self.dxfs {
+            writer.write_record(kind::DXF, payload)?;
         }
 
         writer.write_record(kind::END_DXFS, &[])?;
@@ -792,8 +837,14 @@ mod tests {
         assert_eq!(idx1, 0);
         assert_eq!(idx2, 1);
         assert_eq!(writer.dxfs.len(), 2);
-        assert_eq!(writer.dxfs[0].fill_fg_color, Some(0xFFFF0000));
-        assert_eq!(writer.dxfs[1].fill_fg_color, Some(0xFF00FF00));
+        for (payload, rgb) in writer.dxfs.iter().zip([0xFF0000, 0x00FF00]) {
+            let style = crate::conditional_formatting::edit::DifferentialStyle::parse(
+                payload,
+                crate::raw::Limits::DEFAULT,
+            )
+            .unwrap();
+            assert_eq!(style.fill, Some(rgb));
+        }
     }
 
     #[test]
