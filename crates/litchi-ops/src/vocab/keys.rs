@@ -12030,7 +12030,7 @@ pub mod style {
     pub const BORDER_TOP: PropKey<Text> = PropKey::new("border.top");
 
     /// `font.ascii` (string), scoped to the `style` element.
-    /// Declared by docx, rtf.
+    /// Declared by doc, docx, rtf.
     pub const ASCII: PropKey<Text> = PropKey::new("font.ascii");
 
     /// `font.asciiTheme` (enum), scoped to the `style` element.
@@ -12050,7 +12050,7 @@ pub mod style {
     pub const EA_THEME: PropKey<tokens::style::ThemeFont> = PropKey::new("font.eaTheme");
 
     /// `font.hAnsi` (string), scoped to the `style` element.
-    /// Declared by docx, rtf.
+    /// Declared by doc, docx, rtf.
     pub const H_ANSI: PropKey<Text> = PropKey::new("font.hAnsi");
 
     /// `font.hAnsiTheme` (enum), scoped to the `style` element.
@@ -12058,7 +12058,7 @@ pub mod style {
     pub const H_ANSI_THEME: PropKey<tokens::style::ThemeFont> = PropKey::new("font.hAnsiTheme");
 
     /// `font.latin` (string), scoped to the `style` element.
-    /// Declared by odm, odt, oth, rtf.
+    /// Declared by doc, odm, odt, oth, rtf.
     pub const FONT_LATIN: PropKey<Text> = PropKey::new("font.latin");
 
     /// `lang.latin` (string), scoped to the `style` element.
