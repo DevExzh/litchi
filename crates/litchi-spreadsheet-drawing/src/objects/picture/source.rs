@@ -58,12 +58,12 @@ impl DrawingSource {
 
 // XML names and namespace values cannot contain NUL. Separate fields and
 // levels explicitly so an inner redeclaration never aliases an outer one.
-fn scope_key(key: &mut String, tags: &[BytesStart<'_>]) -> Option<()> {
+fn scope_key(key: &mut Vec<u8>, tags: &[BytesStart<'_>]) -> Option<()> {
     key.clear();
     let mut declarations = Vec::new();
     for tag in tags {
-        key.push_str(std::str::from_utf8(tag.name().as_ref()).ok()?);
-        key.push('\0');
+        key.extend_from_slice(tag.name().as_ref());
+        key.push(0);
         for attr in tag.unchecked_attributes() {
             let Ok(attr) = attr else { break };
             if attr.key.as_namespace_binding().is_none() {
@@ -80,12 +80,12 @@ fn scope_key(key: &mut String, tags: &[BytesStart<'_>]) -> Option<()> {
             declarations.insert(at, attr);
         }
         for attr in declarations.drain(..) {
-            key.push_str(std::str::from_utf8(attr.key.as_ref()).ok()?);
-            key.push('\0');
-            key.push_str(&decoded_uri(&attr.value, tag.decoder()).ok()?);
-            key.push('\0');
+            key.extend_from_slice(attr.key.as_ref());
+            key.push(0);
+            key.extend_from_slice(decoded_uri(&attr.value, tag.decoder()).ok()?.as_bytes());
+            key.push(0);
         }
-        key.push('\0');
+        key.push(0);
     }
     Some(())
 }
@@ -112,7 +112,7 @@ pub(super) fn resolve_paint_bindings(
 
 struct Root {
     source: DrawingSource,
-    name: String,
+    name: Vec<u8>,
 }
 
 struct Scope {
@@ -155,12 +155,13 @@ impl Reader {
 pub(in crate::objects) struct Cache {
     start: Option<usize>,
     gradient: bool,
-    key: String,
+    key: Vec<u8>,
     scopes: HashMap<String, usize>,
     recent: Vec<Recent>,
-    // The parent tags of the previous paint and the scope they resolved to.
-    tags: [Vec<u8>; 3],
-    last: Option<usize>,
+    // The parent tags of this and the previous paint, and the previous scope.
+    tags: Vec<u8>,
+    previous: Vec<u8>,
+    last: usize,
 }
 
 struct Recent {
@@ -203,40 +204,33 @@ impl Cache {
         source: Option<&DrawingSource>,
     ) -> Option<usize> {
         scope_key(&mut self.key, &stack[1..])?;
-        let index = match self.scopes.get(&self.key) {
-            Some(&index) => index,
-            None => {
-                let root = if let Some(first) = self.recent.first() {
-                    Arc::clone(&first.scope.root)
-                } else {
-                    let mut name = String::new();
-                    scope_key(&mut name, &stack[..1])?;
-                    Arc::new(Root {
-                        // Only the borrowed-slice API lacks an owning handle.
-                        source: source
-                            .cloned()
-                            .unwrap_or_else(|| DrawingSource::Eager(Arc::new(xml.to_vec()))),
-                        name,
-                    })
-                };
-                let index = self.recent.len();
-                self.scopes.insert(self.key.clone(), index);
-                self.recent.push(Recent {
-                    scope: Arc::new(Scope {
-                        root,
-                        parents: self.key.clone(),
-                        reader: Reader::prepare(stack),
-                    }),
-                    paints: [None, None],
-                });
-                index
-            },
-        };
-        for (last, tag) in self.tags.iter_mut().zip(&stack[1..]) {
-            last.clear();
-            last.extend_from_slice(tag);
+        let key = std::str::from_utf8(&self.key).ok()?;
+        if let Some(&index) = self.scopes.get(key) {
+            return Some(index);
         }
-        self.last = Some(index);
+        let root = if let Some(first) = self.recent.first() {
+            Arc::clone(&first.scope.root)
+        } else {
+            let mut name = Vec::new();
+            scope_key(&mut name, &stack[..1])?;
+            Arc::new(Root {
+                // Only the borrowed-slice API lacks an owning handle.
+                source: source
+                    .cloned()
+                    .unwrap_or_else(|| DrawingSource::Eager(Arc::new(xml.to_vec()))),
+                name,
+            })
+        };
+        let index = self.recent.len();
+        self.scopes.insert(key.to_owned(), index);
+        self.recent.push(Recent {
+            scope: Arc::new(Scope {
+                root,
+                parents: key.to_owned(),
+                reader: Reader::prepare(stack),
+            }),
+            paints: [None, None],
+        });
         Some(index)
     }
 
@@ -253,17 +247,16 @@ impl Cache {
         let span = origin.offset(start as u64)?..origin.offset(end as u64)?;
         let fragment = xml.get(span.clone())?;
         // Neighbours mostly repeat their parent tags byte for byte.
-        let repeated = self.last.filter(|_| {
-            self.tags
-                .iter()
-                .zip(&stack[1..])
-                .all(|(a, b)| a[..] == b[..])
-        });
-        let index = match repeated {
-            Some(index) => index,
-            None => self.scope(stack, xml, source)?,
-        };
-        let recent = &mut self.recent[index];
+        self.tags.clear();
+        for tag in &stack[1..] {
+            self.tags.extend_from_slice(tag);
+            self.tags.push(0);
+        }
+        if self.tags != self.previous {
+            self.last = self.scope(stack, xml, source)?;
+            std::mem::swap(&mut self.tags, &mut self.previous);
+        }
+        let recent = &mut self.recent[self.last];
         // Bound the fragment comparisons even for a sheet of unique paints.
         for paint in recent.paints.iter().flatten() {
             if paint.fragment() == fragment {
