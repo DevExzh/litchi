@@ -2,7 +2,7 @@
 //! scalar playback settings of `TSD.MovieArchive`.
 //!
 //! The complete movie graph is deliberately outside this module.  The raw
-//! payload remains the preservation authority; the private Buffa sidecar is
+//! payload remains the preservation authority; the hidden Buffa sidecar is
 //! used only as a bounded lazy ingress cross-check after the strict scanner.
 
 use std::{fmt, mem::size_of};

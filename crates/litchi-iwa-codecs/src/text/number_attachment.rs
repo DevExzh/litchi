@@ -1,7 +1,7 @@
 //! Strict borrowed decoding for the shared `TSWP.NumberAttachmentArchive`.
 //!
 //! The raw payload remains owned by the format package.  This module performs
-//! canonical wire validation, forces only the selected private Buffa lazy view,
+//! canonical wire validation, forces only the selected hidden Buffa lazy view,
 //! and publishes borrowed semantic fields.  It deliberately has no encoder.
 
 use std::{fmt, str};
