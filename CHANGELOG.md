@@ -24,7 +24,6 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLSB users can set sheet gridlines, headings, paper size, page fitting and margins, and read manual page breaks and sheet protection details.
 - DOCX users can set fonts, kerning, shading, borders, emphasis marks, direction and vertical alignment on runs, set the font of a whole paragraph, and add borders, shading and East Asian line breaking to styles. Dumps replay these properties and warn when a shading color loses its theme reference. Long documents with many formatted runs now replay in one batch.
 - ODS and FODS users can format shape text, alignment and margins, adjust picture opacity, and set shadows on shapes and pictures.
-- XLSX users can add, edit and clear glow, outer shadows, reflections and soft edges on shapes and pictures. Shapes also support linear gradients and external hyperlinks.
 - XLSX data bars can now use custom negative and axis colors, axis positions, and display directions.
 - ODS users can edit embedded chart titles across scripts, legends, axes, gridlines and bar spacing. Dumps warn when a sheet contains charts.
 - DOCX users can add and edit shapes and text boxes in body paragraphs, including single shapes Word wraps in alternate content. Text edits keep soft breaks and formatting. Edits update the VML fallback or remove the legacy shape when necessary, including when moving a line. Only shapes with a text box story now count toward `/body/textbox[N]`, so saved paths may shift.
@@ -53,6 +52,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - `litchi markdown` exports a file or ZIP with deduplicated images, preserves Word picture frames, converts legacy images, skips empty links, and supports dollar or LaTeX math.
 - DOCX users can crop inline and floating pictures, add floating pictures, and change their position, text wrapping and placement behind text.
 - XLSX users can crop worksheet pictures, adjust opacity, mark pictures as decorative, and add, change or remove external links. Dumps warn once per sheet about skipped pictures.
+- XLSX users can add, edit and clear glow, outer shadows, reflections and soft edges on shapes and pictures. Shapes also support linear gradients and external hyperlinks.
 - RTF users can add formatted paragraphs, edit superscript, subscript and character spacing, and read style formatting inherited from parent styles.
 - XLSX users can edit workbook privacy, date compatibility, object visibility and lock flags, and inspect calculation, page setup, page breaks and sheet protection details.
 - XLSX and XLSB users can add and remove sparklines, change individual ranges and destinations, and format whole sparkline groups.
