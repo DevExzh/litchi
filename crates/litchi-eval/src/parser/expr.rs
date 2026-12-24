@@ -322,9 +322,7 @@ pub(crate) fn parse_tree(sheet: &str, input: &str) -> Option<Tree> {
                     }
                 },
                 Pending::Minus => {
-                    let Some(inner) = values.pop() else {
-                        return None;
-                    };
+                    let inner = values.pop()?;
                     Expr::UnaryMinus(Box::new(inner.into_expr()))
                 },
             };

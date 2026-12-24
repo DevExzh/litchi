@@ -348,3 +348,68 @@ fn targets_and_formats_are_checked() {
         Code::UnsupportedCapability
     );
 }
+
+#[test]
+fn chains_of_nested_calls_are_calculated_up_to_the_cell_limit() {
+    // Each row reads the next one, so no order of the rows shortens the chain.
+    let chain = |formula: &str, cells: u32| {
+        litchi_ops::create(FileFormat::Xlsx)
+            .expect("create")
+            .edit(|edit| {
+                edit.set("/Sheet1/B1", props! { litchi_ops::Key::wire("value") => 4 })?;
+                for row in 1..=cells {
+                    let next = if row == cells {
+                        "B1".to_owned()
+                    } else {
+                        format!("A{}", row + 1)
+                    };
+                    edit.set(
+                        format!("/Sheet1/A{row}").as_str(),
+                        props! { litchi_ops::Key::wire("formula") => formula.replace('#', &next) },
+                    )?;
+                }
+                Ok(())
+            })
+            .expect("chain")
+            .into_file()
+    };
+    let nested = |levels| format!("{}#{}", "ROUND(".repeat(levels), ",2)".repeat(levels));
+    for (formula, cells) in [
+        ("IFERROR(ROUND(#*1,2),0)".to_owned(), 60),
+        ("IF(TRUE,MAX(0,ROUND(ABS(MIN(#,9)),2)),0)".to_owned(), 60),
+        (nested(20), 16),
+        (nested(64), 2),
+    ] {
+        let file = chain(&formula, cells);
+        let options = Options::new().recalculate(true);
+        assert_eq!(
+            file.evaluate("/Sheet1/A1", &options)
+                .expect("chain")
+                .value(),
+            &Value::Number(4.0),
+            "{formula}"
+        );
+        assert_eq!(
+            file.recalculate(&options).expect("report").formulas().len(),
+            cells as usize
+        );
+    }
+
+    // The limit that stops a longer chain is the one the error names.
+    let file = chain("IFERROR(ROUND(#*1,2),0)", 100);
+    let error = file
+        .evaluate("/Sheet1/A1", &Options::new())
+        .expect_err("a hundred cells");
+    assert_eq!(error.code(), Code::LimitExceeded);
+    assert!(
+        error.to_string().contains("calc::Options::max_depth"),
+        "{error}"
+    );
+    let raised = Options::new().max_depth(101);
+    assert_eq!(
+        file.evaluate("/Sheet1/A1", &raised)
+            .expect("raised")
+            .value(),
+        &Value::Number(4.0)
+    );
+}
