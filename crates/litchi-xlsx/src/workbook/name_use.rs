@@ -67,7 +67,7 @@ impl ColumnUse {
             table: table.to_lowercase(),
             columns: columns
                 .iter()
-                .map(|name| (Self::plain(name), std::cell::Cell::new(false)))
+                .map(|name| (Self::plain(name) + "]", std::cell::Cell::new(false)))
                 .collect(),
         }
     }
@@ -84,10 +84,24 @@ impl ColumnUse {
         }
         let formula = Self::plain(formula);
         if formula.contains(&self.table) {
+            // `Table[Name]`, `Table[[#Data],[Name]]` and `Table[@Name]`.
             for (name, used) in &self.columns {
-                if !used.get() && formula.contains(name.as_str()) {
+                if !used.get()
+                    && formula
+                        .match_indices(name.as_str())
+                        .any(|(at, _)| formula[..at].trim_end().ends_with(['[', '@']))
+                {
                     used.set(true);
                 }
+            }
+        }
+    }
+
+    /// A slicer of a table names the table column in its cache.
+    fn slicer(&self, xml: &[u8]) {
+        if memchr::memmem::find(xml, b"tableSlicerCache").is_some() {
+            for (_, used) in &self.columns {
+                used.set(true);
             }
         }
     }
@@ -370,8 +384,10 @@ impl<'a> CatalogChange<'a> {
                 continue;
             }
             if surface == Surface::Opaque {
-                // Slicers and query tables bind a table column by its number.
-                if self.columns.is_some() {
+                if let Some(columns) = self.columns {
+                    if let Some(payload) = read(&uri, false)? {
+                        columns.slicer(payload.as_bytes());
+                    }
                     continue;
                 }
                 return Err(refused(

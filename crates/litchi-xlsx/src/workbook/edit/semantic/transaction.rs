@@ -1402,7 +1402,7 @@ impl Edit {
         position: usize,
         address: Address,
         content: Option<&Content>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         self.headings
             .entry(position)
             .or_insert_with(|| table_heading::Headings::load(&self.base, position))

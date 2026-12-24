@@ -3085,10 +3085,9 @@ impl Edit {
                 }
                 .into());
             }
-            if matches!(
-                &self.pending,
-                RunState::XlsxCells(run) if run.requires_barrier(&plan, &self.limits)
-            ) {
+            if let RunState::XlsxCells(run) = &mut self.pending
+                && run.requires_barrier(&plan, &self.limits)
+            {
                 self.flush_pending()?;
             }
             let changed = match &mut self.pending {

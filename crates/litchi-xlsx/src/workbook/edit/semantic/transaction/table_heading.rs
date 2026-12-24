@@ -67,13 +67,14 @@ impl Headings {
     }
 
     /// Check one heading before it is staged, given the headings that this
-    /// edit has already changed. Other cells are accepted.
+    /// edit has already changed. Returns whether the cell is a heading;
+    /// other cells are accepted.
     pub(super) fn check(
         &mut self,
         base: &Workbook,
         at: Address,
         content: Option<&Content>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         for heading in &mut self.0 {
             if let Some(i) = heading.column(at) {
                 let before = std::mem::replace(&mut heading.names[i], caption(content)?);
@@ -81,9 +82,10 @@ impl Headings {
                     heading.names[i] = before;
                     return Err(error);
                 }
+                return Ok(true);
             }
         }
-        Ok(())
+        Ok(false)
     }
 }
 
@@ -119,7 +121,7 @@ impl Heading {
         let used = self.used.as_deref().unwrap_or_default();
         if used.iter().enumerate().any(|(i, used)| *used && renamed(i)) {
             return Err(refused(
-                "a formula uses this table column; change the formula before its heading",
+                "a formula or a slicer uses this table column; change it before the heading",
             ));
         }
         Ok(())

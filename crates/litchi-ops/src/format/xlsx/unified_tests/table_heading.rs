@@ -248,6 +248,34 @@ fn a_refused_heading_names_its_key_and_applies_the_rest() {
     assert_eq!(headings(&book, "Sales"), ["Region", "SALES", "Status"]);
 }
 
+#[test]
+fn a_batch_counts_the_formulas_that_it_has_already_changed() {
+    let formula = |text| set("/Notes/H1", props! {Key::wire("formula")=>text});
+    let file = data_with_reference();
+    let items = [
+        formula("SUM(Sales[Region])"),
+        value("/Data/B1", "Turnover"),
+        formula("SUM(Sales[Turnover])"),
+        value("/Data/A1", "Area"),
+    ];
+    let commit = file.batch(&items, BatchMode::Atomic).unwrap();
+    assert_eq!(
+        headings(commit.file(), "Sales"),
+        ["Area", "Turnover", "Status"]
+    );
+    let error = file
+        .batch(
+            &[
+                formula("SUM(Sales[[#Data],[Status]])"),
+                value("/Data/C1", "x"),
+            ],
+            BatchMode::Atomic,
+        )
+        .unwrap_err();
+    assert_eq!(error.item(), Some(1));
+    assert_eq!(error.property_wire(), Some("value"));
+}
+
 /// The kitchen workbook with a formula that uses `Sales[Sales]`.
 fn data_with_reference() -> File {
     crate::open_bytes(kitchen())

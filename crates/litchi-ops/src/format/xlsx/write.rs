@@ -3231,6 +3231,8 @@ pub(crate) mod coalesce {
         max_staged_bytes: usize,
         max_snapshot_bytes: usize,
         allow_repeated: bool,
+        /// Whether a staged formula may name a table column.
+        structured: bool,
     }
 
     impl Xlsx {
@@ -3409,6 +3411,7 @@ pub(crate) mod coalesce {
                 max_staged_bytes: limits.max_staged_bytes(),
                 max_snapshot_bytes: remaining_snapshot,
                 allow_repeated: base.signature() == Signature::Signed,
+                structured: false,
             })
         }
 
@@ -3435,7 +3438,7 @@ pub(crate) mod coalesce {
         /// Whether staging this plan would cross the run's disjoint-target or
         /// cumulative staged-byte boundary.  The plan itself has already
         /// passed the per-cell admission bound.
-        pub(crate) fn requires_barrier(&self, plan: &Plan, limits: &SemanticLimits) -> bool {
+        pub(crate) fn requires_barrier(&mut self, plan: &Plan, limits: &SemanticLimits) -> bool {
             let staged = self.charges.get(&plan.key()).copied();
             let previous = staged.unwrap_or(0);
             staged.is_some() && !self.allow_repeated
@@ -3444,6 +3447,20 @@ pub(crate) mod coalesce {
                     .saturating_sub(previous)
                     .checked_add(plan.charge())
                     .is_none_or(|bytes| bytes > limits.max_staged_bytes())
+                // A renamed heading depends on the formulas that name it, so
+                // the staged ones must be in the workbook first.
+                || self
+                    .check_heading(plan)
+                    .map_or(true, |heading| heading && self.structured)
+        }
+
+        fn check_heading(&mut self, plan: &Plan) -> xlsx::Result<bool> {
+            let content = match &plan.operation {
+                CellOperation::Set(content) => Some(content),
+                _ => None,
+            };
+            self.edit
+                .check_table_heading(plan.target.sheet, plan.target.address, content)
         }
 
         /// Stage a plan if it remains in this run's narrow family.
@@ -3469,13 +3486,11 @@ pub(crate) mod coalesce {
                 .with_format(FileFormat::Xlsx));
             }
             self.base.check_source_for_replay()?;
-            let content = match &plan.operation {
-                CellOperation::Set(content) => Some(content),
-                _ => None,
-            };
-            self.edit
-                .check_table_heading(plan.target.sheet, plan.target.address, content)
-                .map_err(native_error)?;
+            self.check_heading(&plan).map_err(native_error)?;
+            self.structured |= matches!(
+                &plan.operation,
+                CellOperation::Set(xlsx::Content::Formula(formula)) if formula.text().contains('[')
+            );
             self.items
                 .try_reserve(1)
                 .map_err(|source| TransactionError::Allocation { source })?;
