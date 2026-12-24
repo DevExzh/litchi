@@ -4,6 +4,48 @@ use crate::batch::{Options, Unsupported};
 use crate::{BatchItem, Code, Key, NewNode, Props};
 use litchi_core::FileFormat;
 
+pub(super) const FAMILIES: &[&str] = &[
+    "column",
+    "bar",
+    "line",
+    "area",
+    "pie",
+    "doughnut",
+    "scatter",
+    "bubble",
+    "radar",
+    "combo",
+    "stock",
+    "waterfall",
+    "funnel",
+    "sunburst",
+    "treemap",
+    "boxWhisker",
+    "histogram",
+    "pareto",
+    "stackedColumn",
+    "stackedBar",
+    "stackedLine",
+    "stackedArea",
+    "percentStackedColumn",
+    "percentStackedBar",
+    "percentStackedLine",
+    "percentStackedArea",
+    "pie3d",
+    "column3d",
+    "bar3d",
+    "line3d",
+    "area3d",
+    "stackedColumn3d",
+    "stackedBar3d",
+    "stackedLine3d",
+    "stackedArea3d",
+    "percentStackedColumn3d",
+    "percentStackedBar3d",
+    "percentStackedLine3d",
+    "percentStackedArea3d",
+];
+
 fn sample(name: &str, ty: ValueType) -> &'static str {
     match name {
         "axisTitle" | "catTitle" => "Units",
@@ -141,47 +183,7 @@ fn matrix(format: FileFormat, parent: &str, child: Option<(&str, &str)>) {
     assert!(kept.value().changed);
     assert_eq!(kept.value().warnings[0].property_wire(), Some("DaTaLabels"));
 
-    for family in [
-        "column",
-        "bar",
-        "line",
-        "area",
-        "pie",
-        "doughnut",
-        "scatter",
-        "bubble",
-        "radar",
-        "combo",
-        "stock",
-        "waterfall",
-        "funnel",
-        "sunburst",
-        "treemap",
-        "boxWhisker",
-        "histogram",
-        "pareto",
-        "stackedColumn",
-        "stackedBar",
-        "stackedLine",
-        "stackedArea",
-        "percentStackedColumn",
-        "percentStackedBar",
-        "percentStackedLine",
-        "percentStackedArea",
-        "pie3d",
-        "column3d",
-        "bar3d",
-        "line3d",
-        "area3d",
-        "stackedColumn3d",
-        "stackedBar3d",
-        "stackedLine3d",
-        "stackedArea3d",
-        "percentStackedColumn3d",
-        "percentStackedBar3d",
-        "percentStackedLine3d",
-        "percentStackedArea3d",
-    ] {
+    for &family in FAMILIES {
         // Exercise every family on each host. The shared variant checks
         // need the full grouping and dimension cross product only once.
         if format != FileFormat::Xlsx
