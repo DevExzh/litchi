@@ -1941,7 +1941,7 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
                 ShapeSetter::Border(edge) => {
                     values.drawing.push(
                         super::styles::border(edge, value)
-                            .map_err(|e| e.with_property_wire(entry.spec.name))?,
+                            .map_err(|e| e.with_property_wire(key.as_str()))?,
                     );
                     Ok(())
                 },
@@ -1955,7 +1955,7 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
                         value,
                         limits.max_staged_bytes(),
                     )
-                    .map_err(|e| e.with_property_wire(entry.spec.name))
+                    .map_err(|e| e.with_property_wire(key.as_str()))
                 },
                 ShapeSetter::Text => {
                     let text = match value {

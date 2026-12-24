@@ -121,6 +121,10 @@ pub(super) fn paint(text: &str) -> Result<Option<[u8; 3]>> {
     }
     match color.base() {
         crate::value::Base::Rgb(c) if c.alpha() == 255 => Ok(Some([c.red(), c.green(), c.blue()])),
+        crate::value::Base::Rgb(_) => Err(Error::new(
+            Code::UnsupportedProperty,
+            "this PPT paint requires an opaque color",
+        )),
         _ => Err(invalid()),
     }
 }
