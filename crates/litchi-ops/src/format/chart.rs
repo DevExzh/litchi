@@ -55,12 +55,15 @@ use crate::value::{Scalar, ValueType};
 /// The longest `data`, `categories` or `values` text the adapters admit.
 pub(crate) const MAX_DATA_BYTES: usize = 4 * 1024 * 1024;
 
+#[cold]
+#[inline(never)]
 fn invalid(message: &'static str, property: &'static str) -> Error {
     Error::new(Code::InvalidValue, message).with_property_wire(property)
 }
 
 /// A series value given as a cell range: the key is supported, the
 /// reference form is not authored yet.
+#[cold]
 fn range_refused(property: &'static str) -> Error {
     Error::new(
         Code::UnsupportedCapability,

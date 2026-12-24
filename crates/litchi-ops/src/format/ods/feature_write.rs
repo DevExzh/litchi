@@ -47,6 +47,8 @@ fn error(code: Code, message: impl Into<String>) -> Error {
     Error::new(code, message.into()).with_format(FileFormat::Ods)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn invalid(key: &'static str, message: impl Into<String>) -> Error {
     error(Code::InvalidValue, message).with_property_wire(key)
 }
