@@ -259,10 +259,7 @@ pub(super) fn validate_string(label: &str, value: &str, allow_empty: bool) -> Re
     if value.len() > MAX_DATA_PILOT_STRING {
         return Err(Error::InvalidFormat(format!("{label} exceeds size limit")));
     }
-    if value
-        .chars()
-        .any(|ch| matches!(u32::from(ch), 0..=8 | 11 | 12 | 14..=31 | 0xFFFE | 0xFFFF))
-    {
+    if !litchi_core::xml::is_xml_text(value) {
         return Err(Error::InvalidFormat(format!(
             "{label} contains an XML-prohibited character"
         )));

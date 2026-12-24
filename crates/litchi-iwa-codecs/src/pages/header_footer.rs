@@ -26,7 +26,6 @@ pub use rewrite::{
 use wire::{output_allocations, reset_output_allocations};
 
 mod budget;
-use budget::encoded_varint_len as canonical_varint_len;
 use budget::{Budget, encoded_varint_len};
 
 #[path = "reference_wire.rs"]

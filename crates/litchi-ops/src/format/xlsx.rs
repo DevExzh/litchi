@@ -94,6 +94,7 @@ pub(crate) mod sheet;
 mod sheet_write;
 mod spec;
 mod structure;
+pub(crate) mod tables;
 mod views;
 pub(crate) mod write;
 

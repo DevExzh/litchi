@@ -497,12 +497,7 @@ fn validate_attribute_value(value: &str) -> Result<()> {
 }
 
 fn validate_xml_text(value: &str, description: &str) -> Result<()> {
-    if value.chars().any(|character| {
-        !matches!(
-            character,
-            '\u{0009}' | '\u{000A}' | '\u{000D}' | '\u{0020}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}'
-        )
-    }) {
+    if !litchi_core::xml::is_xml_text(value) {
         return Err(Error::InvalidFormat(format!(
             "{description} contains a character forbidden by XML 1.0"
         )));

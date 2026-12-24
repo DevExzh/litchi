@@ -1997,6 +1997,7 @@ impl Classify for litchi_xlsx::Error {
             // limits.
             Self::Refused(refusal) => refusal.classify(),
             Self::InvalidSparklineProperty { .. } => Class::of(Code::InvalidValue),
+            Self::UnreadableFormulas { .. } => Class::of(Code::UnsupportedProperty),
             Self::PatchConflict { .. } => Class::of(Code::InvalidInput),
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
             Self::Signed => Class::suggest(Code::DocumentProtected, SIGNED_SUGGESTION),

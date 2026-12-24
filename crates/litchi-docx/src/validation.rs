@@ -7,6 +7,7 @@
 //! are retained in the report. External targets are inventoried as inert
 //! presence findings and are never fetched.
 
+use litchi_core::xml::is_xml_char;
 use std::{
     collections::HashSet,
     error::Error as StdError,
@@ -1074,7 +1075,7 @@ fn is_xml_whitespace(bytes: &[u8]) -> bool {
 
 fn is_valid_general_reference(reference: &quick_xml::events::BytesRef<'_>) -> bool {
     if let Ok(Some(character)) = reference.resolve_char_ref() {
-        return is_legal_xml_character(character);
+        return is_xml_char(character);
     }
     matches!(
         reference.as_ref(),
@@ -1103,7 +1104,7 @@ fn is_valid_xml_reference_bytes(bytes: &[u8]) -> bool {
 }
 
 fn is_valid_xml_characters(bytes: &[u8]) -> bool {
-    std::str::from_utf8(bytes).is_ok_and(|text| text.chars().all(is_legal_xml_character))
+    std::str::from_utf8(bytes).is_ok_and(litchi_core::xml::is_xml_text)
 }
 
 fn is_valid_element_attributes(element: &quick_xml::events::BytesStart<'_>) -> bool {
@@ -1145,13 +1146,6 @@ fn resolved_namespace_flags(namespace: ResolveResult<'_>) -> (bool, bool) {
         ),
         ResolveResult::Unbound => (false, false),
     }
-}
-
-fn is_legal_xml_character(character: char) -> bool {
-    matches!(
-        character as u32,
-        0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
-    )
 }
 
 /// Where [`inspect_visible_xml`] is relative to the `w:document` root.

@@ -7,6 +7,7 @@
 //! value layer: package scanning and source splicing stay with the ODS
 //! package owner.
 
+use litchi_core::xml::is_ncname;
 use std::{borrow::Cow, collections::BTreeSet, fmt::Write as _, num::IntErrorKind, str::FromStr};
 
 use litchi_core::{Error, Result};
@@ -2647,42 +2648,6 @@ fn validate_name(value: &str, label: &str) -> Result<()> {
     }
 }
 
-fn is_ncname(value: &str) -> bool {
-    let mut characters = value.chars();
-    characters.next().is_some_and(is_ncname_start) && characters.all(is_ncname_char)
-}
-
-// XML 1.0 NameStartChar/NameChar ranges, with ':' removed for NCName.
-fn is_ncname_start(character: char) -> bool {
-    let code = character as u32;
-    matches!(
-        code,
-        0x0041..=0x005A
-            | 0x005F
-            | 0x0061..=0x007A
-            | 0x00C0..=0x00D6
-            | 0x00D8..=0x00F6
-            | 0x00F8..=0x02FF
-            | 0x0370..=0x037D
-            | 0x037F..=0x1FFF
-            | 0x200C..=0x200D
-            | 0x2070..=0x218F
-            | 0x2C00..=0x2FEF
-            | 0x3001..=0xD7FF
-            | 0xF900..=0xFDCF
-            | 0xFDF0..=0xFFFD
-            | 0x10000..=0xEFFFF
-    )
-}
-
-fn is_ncname_char(character: char) -> bool {
-    is_ncname_start(character)
-        || matches!(
-            character as u32,
-            0x002D | 0x002E | 0x0030..=0x0039 | 0x00B7 | 0x0300..=0x036F | 0x203F..=0x2040
-        )
-}
-
 /// Parse a schema `integer` into the bounded public scalar.
 pub fn parse_integer(value: &str, label: &str) -> Result<i64> {
     let normalized = collapse_xml_whitespace(value, label)?;
@@ -2729,22 +2694,13 @@ pub fn parse_boolean(value: &str, label: &str) -> Result<bool> {
 }
 
 fn validate_text(value: &str, label: &str) -> Result<()> {
-    if value.len() > MAX_STYLE_TEXT_BYTES || value.chars().any(|character| !is_xml_char(character))
-    {
+    if value.len() > MAX_STYLE_TEXT_BYTES || !litchi_core::xml::is_xml_text(value) {
         invalid(format!(
             "{label} exceeds its text limit or contains an XML-illegal character"
         ))
     } else {
         Ok(())
     }
-}
-
-/// XML 1.0 fifth-edition character domain used by ODF text content.
-const fn is_xml_char(character: char) -> bool {
-    matches!(
-        character as u32,
-        0x0009 | 0x000A | 0x000D | 0x0020..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
-    )
 }
 
 fn validate_optional_code(
