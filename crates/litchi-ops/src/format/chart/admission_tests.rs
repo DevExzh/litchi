@@ -4,6 +4,8 @@ use crate::batch::{Options, Unsupported};
 use crate::{BatchItem, Code, Key, NewNode, Props};
 use litchi_core::FileFormat;
 
+mod repeated;
+
 pub(super) const FAMILIES: &[&str] = &[
     "column",
     "bar",
