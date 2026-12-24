@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOCX users can add and edit block and inline content controls, including checkboxes, date pickers, lists, placeholders and locks.
 - XLS users can inspect chart series and edit names, equal-length ranges, colors, line styles, markers, smoothing and negative-value fills on existing two-dimensional charts. Supported extended fills and lines retain exact RGB colors.
 - DOC users can format runs with script fonts, languages, coloured underlines, borders and patterned shading, and apply text formatting to paragraphs, cells, footnotes and endnotes.
 - DOC users can edit page borders, line and note numbering, paper trays, form protection and text direction, and set metadata and page settings together, including in files saved by LibreOffice.
@@ -841,6 +842,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- ODS and FODS preserve significant spaces, tabs and line breaks in cells, formatted runs and comments.
 - New XLSB workbooks, including conversions from XLSX and XLS, now store conditional formats, data validations, hyperlinks and page settings in the order Excel expects. XLSX dumps warn when they skip page fitting, even with only one page count.
 - More XLSB edits, such as merges, sparklines, pictures, slicers and timelines, keep worksheet records in Excel order and preserve sheet and hyperlink identifiers. XLSX sheets with page fitting enabled and no page counts now report `fitToPage=1x1`.
 - Large XLSX dumps with row heights and formatted cells replay without extra undo history. Batches stream long runs of cell values and group picture and shape edits. Pictures added to Strict drawings remain editable. Dumps warn about data bars that use the positive color for negative values even when a tab or line break precedes the rule ID.
