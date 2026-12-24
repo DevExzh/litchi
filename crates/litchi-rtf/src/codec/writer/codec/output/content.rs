@@ -391,15 +391,18 @@ impl<W: Write> Writer<W> {
         if let Some(complex_script) = fmt.complex_script {
             self.write_control_word("fcs", Some(i32::from(complex_script)))?;
         }
-        if let Some(character_type) = fmt.character_type {
-            self.write_control_word(
-                match character_type {
-                    CharacterType::LowAnsi => "loch",
-                    CharacterType::HighAnsi => "hich",
-                    CharacterType::DoubleByte => "dbch",
-                },
-                None,
-            )?;
+        let [low, high, east, complex] = fmt.script_fonts;
+        let composite = low.is_some()
+            || high.is_some()
+            || east.is_some()
+            || complex.is_some() && fmt.character_type.is_some();
+        let selector = fmt.character_type.map(|kind| match kind {
+            CharacterType::LowAnsi => "loch",
+            CharacterType::HighAnsi => "hich",
+            CharacterType::DoubleByte => "dbch",
+        });
+        if !composite && let Some(word) = selector {
+            self.write_control_word(word, None)?;
         }
         if let Some(character_grid) = fmt.character_grid {
             self.write_control_word(
@@ -455,7 +458,11 @@ impl<W: Write> Writer<W> {
         if let Some(expansion) = fmt.associated.expansion_quarter_points {
             self.write_control_word("aexpnd", Some(i32::from(expansion)))?;
         }
-        if let Some(font_ref) = fmt.associated.font_ref {
+        if let Some(font_ref) = if composite {
+            complex.map(|id| id.get() - 1)
+        } else {
+            fmt.associated.font_ref
+        } {
             self.write_control_word("af", Some(i32::from(font_ref)))?;
         }
         if let Some(font_size) = fmt.associated.font_size {
@@ -496,9 +503,18 @@ impl<W: Write> Writer<W> {
             self.write_control_word("aup", Some(i32::from(value)))?;
         }
 
-        // Font
         if fmt.font_ref != 0 {
             self.write_control_word("f", Some(i32::from(fmt.font_ref)))?;
+        }
+        for (word, slot) in [("loch", low), ("hich", high), ("dbch", east)] {
+            if let Some(id) = slot.map(|s| s.get() - 1) {
+                self.write_control_word(word, None)?;
+                let primary = id == fmt.font_ref && Some(id) != fmt.associated.font_ref;
+                self.write_control_word(if primary { "f" } else { "af" }, Some(i32::from(id)))?;
+            }
+        }
+        if composite && let Some(word) = selector {
+            self.write_control_word(word, None)?;
         }
 
         // Font size
@@ -696,7 +712,7 @@ impl<W: Write> Writer<W> {
         if scale != 100 {
             self.write_control_word("charscalex", Some(i32::from(scale)))?;
         }
-        if kerning != 0 {
+        if kerning != 0 || fmt.kerning_disabled {
             self.write_control_word("kerning", Some(i32::from(kerning)))?;
         }
 

@@ -8386,12 +8386,12 @@ fn rewrite_movie_title_operation(
             )
             codec.write_text(source, encoding="utf-8")
             lib = root / boundaries.KEYNOTE_SLIDE_TABLE_SORT_CODEC_PUBLIC_SOURCE
-            lib.write_text("pub mod numbers_table_sort_order_codec;\n", encoding="utf-8")
+            lib.write_text("pub mod sort_order;\n", encoding="utf-8")
             violations = boundaries.audit_keynote_slide_table_sort_facade_source_topology(
                 root
             )
             self.assertTrue(any("prepare_table_model_sort_order_rewrite" in item for item in violations), violations)
-            self.assertTrue(any("hidden codec module table_sort_order_codec" in item for item in violations), violations)
+            self.assertTrue(any("hidden codec module sort_order" in item for item in violations), violations)
 
     def test_keynote_slide_table_sort_resource_markers_are_required(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -8797,7 +8797,7 @@ fn rewrite_movie_title_operation(
                 encoding="utf-8",
             )
             codec_lib = root / boundaries.KEYNOTE_SLIDE_TABLE_NAME_CODEC_PUBLIC_SOURCE
-            codec_lib.write_text("pub mod table_model_discovery_codec;\n", encoding="utf-8")
+            codec_lib.write_text("pub mod model_discovery;\n", encoding="utf-8")
             integration = root / boundaries.KEYNOTE_SLIDE_TABLE_NAME_TEST_SOURCES[0]
             integration.write_text(
                 integration.read_text(encoding="utf-8").replace(
@@ -8811,7 +8811,7 @@ fn rewrite_movie_title_operation(
             for fragment in (
                 "owner module must remain private",
                 "prepare_table_model_name_rewrite",
-                "missing hidden codec module table_model_discovery_codec",
+                "missing hidden codec module model_discovery",
                 "exact no-op deleted_previews == 0",
             ):
                 self.assertTrue(
@@ -8958,8 +8958,7 @@ fn rewrite_movie_title_operation(
             )
             codec_lib = root / boundaries.KEYNOTE_SLIDE_TABLE_HEADERS_CODEC_PUBLIC_SOURCE
             codec_lib.write_text(
-                "#[doc(hidden)]\n"
-                "pub mod numbers_table_header_settings_codec;\n",
+                "pub mod header_settings;\n",
                 encoding="utf-8",
             )
             violations = boundaries.audit_keynote_slide_table_headers_facade_source_topology(
@@ -8974,7 +8973,7 @@ fn rewrite_movie_title_operation(
                 violations,
             )
             self.assertTrue(
-                any("hidden codec module table_header_settings_codec" in item for item in violations),
+                any("hidden codec module header_settings" in item for item in violations),
                 violations,
             )
 
@@ -19550,22 +19549,15 @@ fn rewrite_movie_title_operation(
                 "}\n",
                 encoding="utf-8",
             )
+            module = root / boundaries.IWA_TABLE_MERGE_FORMULA_CODEC_MODULE_SOURCE
+            module.write_text("#[doc(hidden)]\npub mod merge_formula;\n", encoding="utf-8")
             facade = root / boundaries.IWA_PROTOS_FACADE_SOURCE
             facade.parent.mkdir(parents=True, exist_ok=True)
-            facade.write_text(
-                "#[doc(hidden)]\npub mod table_merge_formula_codec;\n",
-                encoding="utf-8",
-            )
-            build = root / boundaries.IWA_TABLE_MERGE_FORMULA_CODEC_BUILD_SOURCE
-            build.parent.mkdir(parents=True, exist_ok=True)
-            build.write_text(
-                boundaries.IWA_TABLE_MERGE_FORMULA_CODEC_BUILD_RERUN_MARKER
-                + "\nconst CODECS: &[(&str, &str, &str)] = &[\n"
-                + '    ("src/table_merge_formula_codec.rs",\n'
-                + '     "crate::buffa_formula_generated::",\n'
-                + '     "mod buffa_formula_generated {"),\n'
-                + "];\n",
-                encoding="utf-8",
+            facade.write_text("", encoding="utf-8")
+            inventory = root / boundaries.IWA_CODEC_ROLES.relative_to(boundaries.ROOT)
+            inventory.parent.mkdir(parents=True, exist_ok=True)
+            inventory.write_text(
+                boundaries.IWA_TABLE_MERGE_FORMULA_CODEC_ROLE + "\n", encoding="utf-8"
             )
             self.assertEqual(
                 boundaries.audit_iwa_table_merge_formula_codec_source_topology(root),
@@ -19583,17 +19575,14 @@ fn rewrite_movie_title_operation(
                     violations = boundaries.audit_iwa_table_merge_formula_codec_source_topology(root)
                     self.assertEqual(not violations, permitted, violations)
             facade.write_text(valid_facade, encoding="utf-8")
-            valid_build = build.read_text(encoding="utf-8")
-            build.write_text(
-                boundaries.IWA_TABLE_MERGE_FORMULA_CODEC_BUILD_RERUN_MARKER + "\n",
-                encoding="utf-8",
-            )
+            valid_inventory = inventory.read_text(encoding="utf-8")
+            inventory.write_text("", encoding="utf-8")
             violations = boundaries.audit_iwa_table_merge_formula_codec_source_topology(root)
             self.assertTrue(
                 any("production-ingress inventory" in item for item in violations),
                 violations,
             )
-            build.write_text(valid_build, encoding="utf-8")
+            inventory.write_text(valid_inventory, encoding="utf-8")
             codec.write_text(
                 codec.read_text(encoding="utf-8") + "use prost::Message;\n",
                 encoding="utf-8",

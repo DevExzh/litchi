@@ -16,13 +16,22 @@ pub(super) fn spelling(name: &str) -> &str {
     }
 }
 
-pub(super) fn check(seen: &mut u64, index: usize, v: &PropValue<'_>, supplied: &str) -> Result<()> {
+pub(super) fn check(
+    seen: &mut u128,
+    index: usize,
+    v: &PropValue<'_>,
+    supplied: &str,
+) -> Result<()> {
+    // The character writer compares repeated script and effect values after coercion.
+    if (spec::PARAGRAPH_CHARACTER..spec::PARAGRAPH_PROPS.len()).contains(&index) {
+        return Ok(());
+    }
     let primary = match index {
         36..=39 => index - 8,
         40 | 41 => 11,
         _ => index,
     };
-    let mut mask = 1u64 << primary;
+    let mut mask = 1u128 << primary;
     if (28..32).contains(&primary) && v.as_text().is_some_and(|s| s.matches(';').count() == 3) {
         mask |= 1 << (primary + 4);
     }
@@ -108,7 +117,7 @@ pub(super) fn equal(
 /// assignment means even an equal inherited value needs a direct override.
 pub(super) struct Assignments<'a> {
     current: crate::format::odt::StyledProperties<'a>,
-    seen: u64,
+    seen: u128,
     same_style: bool,
     replacing: bool,
 }
@@ -185,7 +194,14 @@ pub(super) fn prepare(file: &super::Odt, props: &Props<'_>) -> Result<Option<sup
     let Some(flat) = file.flat() else {
         return Ok(None);
     };
-    if file.body()?.has_automatic_styles() || !has_layout(props) {
+    if file.body()?.has_automatic_styles()
+        || !(has_layout(props)
+            || props.iter().any(|(key, _)| {
+                spec::RUN_PROPS[2..]
+                    .iter()
+                    .any(|p| p.name.eq_ignore_ascii_case(key.as_str()))
+            }))
+    {
         return Ok(None);
     }
     flat.with_automatic_style_container()

@@ -20,6 +20,8 @@ mod merge_onto_template;
 mod ppt_chart;
 #[path = "cli/xls_picture.rs"]
 mod xls_picture;
+#[path = "cli/xlsb_conversion.rs"]
+mod xlsb_conversion;
 
 const BIN: &str = env!("CARGO_BIN_EXE_litchi");
 
@@ -605,7 +607,10 @@ fn markdown_keeps_existing_cell_text_for_a_chart_without_pictures() {
     <text:p>x</text:p><draw:frame><draw:object/><svg:title>ctitle</svg:title><svg:desc>cdesc</svg:desc></draw:frame>
     </table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document>"#).unwrap();
     let md = expect(0, ["markdown", arg(&file)]).stdout;
-    assert!(md.contains("xctitlecdesc"), "{md}");
+    // Calc keeps the title and description of an object apart from the cell text.
+    assert!(md.contains("| x |"), "{md}");
+    assert!(md.contains("![Embedded object]"), "{md}");
+    assert!(!md.contains("xctitle"), "{md}");
 }
 
 #[test]

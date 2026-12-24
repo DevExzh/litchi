@@ -62,8 +62,8 @@ pub use links::check_href;
 pub use numbering::Numbering;
 pub use parts::{Parts, PartsView};
 pub use properties::{
-    CellProperties, ParagraphProperties, ParagraphPropertyUpdate, TabStopSpec, TextProperties,
-    TextPropertyUpdate,
+    CellProperties, Emphasis, ParagraphProperties, ParagraphPropertyUpdate, ScriptUpdate,
+    TabStopSpec, TextEffects, TextProperties, TextPropertyUpdate,
 };
 #[doc(hidden)]
 pub use size::authored_size;
@@ -154,6 +154,7 @@ impl NodeId {
 
 #[derive(Clone, Debug)]
 struct NodeData {
+    preceding_space: bool,
     header_row: bool,
     owns_text: bool,
     kind: Kind,
