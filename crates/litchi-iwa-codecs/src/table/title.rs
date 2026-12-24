@@ -10,8 +10,8 @@ use core::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_numbers_sheet_order_generated::LitchiIwaProjection as reference_projection;
-use crate::buffa_numbers_table_title_generated::LitchiIwaProjection as title_projection;
+use litchi_iwa_protos::buffa_numbers_sheet_order_generated::LitchiIwaProjection as reference_projection;
+use litchi_iwa_protos::buffa_numbers_table_title_generated::LitchiIwaProjection as title_projection;
 
 const TABLE_NAME_ENABLED_FIELD: u32 = 22;
 const TABLE_NAME_STYLE_FIELD: u32 = 30;

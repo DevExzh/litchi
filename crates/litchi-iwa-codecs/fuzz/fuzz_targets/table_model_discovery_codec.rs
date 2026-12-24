@@ -12,7 +12,7 @@ use std::hint::black_box;
 use std::sync::OnceLock;
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::table_model_discovery_codec as codec;
+use litchi_iwa_codecs::table::model_discovery as codec;
 
 const MAX_INPUT_BYTES: usize = 64 * 1024;
 const MAX_FIELDS: usize = 8 * 1024;

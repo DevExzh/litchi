@@ -1,4 +1,4 @@
-use litchi_iwa_protos::table_physical_sort_codec::{
+use litchi_iwa_codecs::table::physical_sort::{
     DecodeOptions, RowMove, RowUidPermutation, decode_column_row_uid_map,
     plan_header_storage_bucket_rows, plan_tile_rows_rewrite, rewrite_column_row_uid_map,
     rewrite_header_storage_bucket_rows, rewrite_tile_rows,

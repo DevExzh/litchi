@@ -17,7 +17,7 @@ use std::{error::Error, fmt};
 
 use buffa::LazyMessageView as _;
 
-use crate::buffa_formula_generated::LitchiIwaFormulaProjection as projection;
+use litchi_iwa_protos::buffa_formula_generated::LitchiIwaFormulaProjection as projection;
 
 const DEFAULT_MAX_OUTPUT_BYTES: usize = 16 * 1024;
 const DEFAULT_MAX_WORK_BYTES: usize = 64 * 1024;

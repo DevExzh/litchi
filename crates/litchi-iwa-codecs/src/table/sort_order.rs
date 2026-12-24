@@ -11,7 +11,7 @@ use core::{fmt, mem::size_of};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_numbers_table_sort_order_generated::LitchiIwaNumbersTableSortOrderProjection as projection;
+use litchi_iwa_protos::buffa_numbers_table_sort_order_generated::LitchiIwaNumbersTableSortOrderProjection as projection;
 
 const SORT_ORDER_FIELD: u32 = 44;
 const SORT_TYPE_FIELD: u32 = 1;

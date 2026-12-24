@@ -9,7 +9,7 @@ use std::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_group_node_category_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_group_node_category_generated::LitchiIwaProjection as projection;
 
 const GROUP_UID_FIELD: u32 = 1;
 const GROUP_CHILD_FIELD: u32 = 3;
@@ -432,7 +432,7 @@ mod tests {
     use buffa::Message as _;
 
     use super::*;
-    use crate::tst;
+    use litchi_iwa_protos::tst;
 
     fn options(source: &[u8]) -> DecodeOptions {
         DecodeOptions::new(source.len().max(1), 32)

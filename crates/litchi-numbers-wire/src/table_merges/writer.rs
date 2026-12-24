@@ -13,13 +13,13 @@ use super::{
     ReadReport, TABLE_MODEL_COLUMNS_FIELD, TABLE_MODEL_MERGE_OWNER_FIELD, TABLE_MODEL_ROWS_FIELD,
     TABLE_MODEL_TABLE_ID_FIELD, invalid, length_payload, limit, varint_u32,
 };
+use litchi_iwa_codecs::table::merge_formula::{
+    self as merge_formula_codec, EncodeError, EncodeLimit, EncodeOptions,
+};
 use litchi_iwa_common::table::merge::Region;
 use litchi_iwa_common::varint;
 use litchi_iwa_common::wire::RawWireField;
 use litchi_iwa_common::{Error, LimitKind, WireLimits};
-use litchi_iwa_protos::table_merge_formula_codec::{
-    self as merge_formula_codec, EncodeError, EncodeLimit, EncodeOptions,
-};
 
 // The native formula codec has a fixed schema shape. Every u32 value in that
 // shape is at most five bytes, which bounds one fresh formula at 88 bytes and

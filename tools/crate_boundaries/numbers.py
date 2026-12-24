@@ -427,12 +427,12 @@ NUMBERS_TABLE_APPEARANCE_OWNER_HELPER_ROOT = Path(
     "crates/litchi-numbers/src/package/table_appearance"
 )
 NUMBERS_TABLE_APPEARANCE_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/table_appearance_codec.rs"
+    "crates/litchi-iwa-codecs/src/table/appearance.rs"
 )
 NUMBERS_TABLE_APPEARANCE_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
+    "crates/litchi-iwa-codecs/src/table/mod.rs"
 )
-NUMBERS_TABLE_APPEARANCE_CODEC_MODULE = "table_appearance_codec"
+NUMBERS_TABLE_APPEARANCE_CODEC_MODULE = "appearance"
 NUMBERS_TABLE_APPEARANCE_CODEC_REQUIRED_APIS = (
     "decode_table_model_with_report",
     "prepare_table_model_style_rewrite",
@@ -5072,24 +5072,12 @@ PUBLIC_NUMBERS_TABLE_SORT_TRANSACTION_MODULE = re.compile(
     re.MULTILINE,
 )
 NUMBERS_TABLE_SORT_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/numbers_table_sort_order_codec.rs"
-)
-NUMBERS_TABLE_SORT_CODEC_ALTERNATE_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/table_sort_order_codec.rs"
-)
-NUMBERS_TABLE_SORT_CODEC_SOURCES = (
-    NUMBERS_TABLE_SORT_CODEC_SOURCE,
-    NUMBERS_TABLE_SORT_CODEC_ALTERNATE_SOURCE,
+    "crates/litchi-iwa-codecs/src/table/sort_order.rs"
 )
 NUMBERS_TABLE_SORT_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
+    "crates/litchi-iwa-codecs/src/table/mod.rs"
 )
-NUMBERS_TABLE_SORT_CODEC_MODULE = "numbers_table_sort_order_codec"
-NUMBERS_TABLE_SORT_CODEC_NEUTRAL_MODULE = "table_sort_order_codec"
-NUMBERS_TABLE_SORT_CODEC_MODULES = (
-    NUMBERS_TABLE_SORT_CODEC_MODULE,
-    NUMBERS_TABLE_SORT_CODEC_NEUTRAL_MODULE,
-)
+NUMBERS_TABLE_SORT_CODEC_MODULE = "sort_order"
 NUMBERS_TABLE_SORT_CODEC_REQUIRED_APIS = (
     "SortOrderSnapshot",
     "decode_table_sort_order",
@@ -5102,10 +5090,10 @@ NUMBERS_TABLE_SORT_CODEC_REQUIRED_APIS = (
     "RewriteExecutionLimits",
 )
 NUMBERS_TABLE_SORT_CODEC_FUZZ_SOURCE = Path(
-    "crates/litchi-iwa-protos/fuzz/fuzz_targets/numbers_table_sort_order_codec.rs"
+    "crates/litchi-iwa-codecs/fuzz/fuzz_targets/numbers_table_sort_order_codec.rs"
 )
 NUMBERS_TABLE_SORT_CODEC_FUZZ_CORPUS = Path(
-    "crates/litchi-iwa-protos/fuzz/corpus/numbers_table_sort_order_codec"
+    "crates/litchi-iwa-codecs/fuzz/corpus/numbers_table_sort_order_codec"
 )
 NUMBERS_TABLE_SORT_FUZZ_SOURCE = Path(
     "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_sort_order.rs"
@@ -6234,7 +6222,7 @@ def _numbers_table_sort_owner_present(root: Path) -> bool:
     )
     return (
         owner_path.is_file()
-        and any((root / path).is_file() for path in NUMBERS_TABLE_SORT_CODEC_SOURCES)
+        and (root / NUMBERS_TABLE_SORT_CODEC_SOURCE).is_file()
         and NUMBERS_PACKAGE_TABLE_SORT_MODULE.search(package_source) is not None
     )
 
@@ -6358,21 +6346,14 @@ def audit_numbers_table_sort_facade_source_topology(
                 f"{label} transaction marker: {NUMBERS_TABLE_SORT_OWNER_SOURCE}"
             )
 
-    codec_path = next(
-        (root / path for path in NUMBERS_TABLE_SORT_CODEC_SOURCES if (root / path).is_file()),
-        None,
-    )
-    codec_source = (
-        _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
-        if codec_path is not None
-        else ""
-    )
-    if codec_path is None:
+    codec_path = root / NUMBERS_TABLE_SORT_CODEC_SOURCE
+    if not codec_path.is_file():
         violations.append(
             "focused litchi-numbers table-sort public API is missing strict hidden "
             f"codec source: {NUMBERS_TABLE_SORT_CODEC_SOURCE}"
         )
     else:
+        codec_source = _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
         codec_code = _mask_rust_non_code(codec_source)
         for api in NUMBERS_TABLE_SORT_CODEC_REQUIRED_APIS:
             if re.search(
@@ -6388,27 +6369,22 @@ def audit_numbers_table_sort_facade_source_topology(
                     "focused litchi-numbers table-sort hidden codec is missing "
                     f"strict {marker} marker: {codec_path.relative_to(root)}"
                 )
-        codec_modules = (
-            NUMBERS_TABLE_SORT_CODEC_MODULES
-            if codec_path == root / NUMBERS_TABLE_SORT_CODEC_SOURCE
-            else (NUMBERS_TABLE_SORT_CODEC_NEUTRAL_MODULE,)
-        )
         codec_lib_path = root / NUMBERS_TABLE_SORT_CODEC_PUBLIC_SOURCE
         codec_lib_source = (
             _mask_rust_cfg_test_items(codec_lib_path.read_text(encoding="utf-8"))
             if codec_lib_path.is_file()
             else ""
         )
-        for codec_module in codec_modules:
-            if re.search(
-                rf"#\s*\[\s*doc\s*\(\s*hidden\s*\)\s*\][\s\r\n]*"
-                rf"pub\s+mod\s+{re.escape(codec_module)}\b",
-                codec_lib_source,
-            ) is None:
-                violations.append(
-                    "focused litchi-numbers table-sort public API is missing hidden codec "
-                    f"module {codec_module}: {NUMBERS_TABLE_SORT_CODEC_PUBLIC_SOURCE}"
-                )
+        codec_module = NUMBERS_TABLE_SORT_CODEC_MODULE
+        if re.search(
+            rf"#\s*\[\s*doc\s*\(\s*hidden\s*\)\s*\][\s\r\n]*"
+            rf"pub\s+mod\s+{re.escape(codec_module)}\b",
+            codec_lib_source,
+        ) is None:
+            violations.append(
+                "focused litchi-numbers table-sort public API is missing hidden codec "
+                f"module {codec_module}: {NUMBERS_TABLE_SORT_CODEC_PUBLIC_SOURCE}"
+            )
 
     for target in (
         NUMBERS_TABLE_SORT_CODEC_FUZZ_SOURCE,
@@ -7135,7 +7111,7 @@ def audit_numbers_table_appearance_facade_source_topology(
 
     codec_path = root / NUMBERS_TABLE_APPEARANCE_CODEC_SOURCE
     codec_source = (
-        _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+        _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
         if codec_path.is_file()
         else ""
     )
@@ -18834,13 +18810,13 @@ IWA_NUMBERS_WIRE_TABLE_MERGE_WRITER_EXPORT = re.compile(
     r"(?ms)^[ \t]*pub[ \t]+use[ \t]+writer[ \t]*::[ \t]*\{"
     r"[^{};]*\bMergeWrite\b[^{};]*\brewrite_table_merges\b[^{};]*\}[ \t]*;"
 )
-IWA_NUMBERS_WIRE_TABLE_MERGE_WRITER_PROTO_IMPORT = re.compile(
-    r"(?m)^[ \t]*use[ \t]+litchi_iwa_protos[ \t]*::[ \t]*"
-    r"table_merge_formula_codec[ \t]*"
+IWA_NUMBERS_WIRE_TABLE_MERGE_WRITER_CODEC_IMPORT = re.compile(
+    r"(?m)^[ \t]*use[ \t]+litchi_iwa_codecs[ \t]*::[ \t]*"
+    r"table[ \t]*::[ \t]*merge_formula[ \t]*"
     r"(?:::[ \t]*\{[^{};]*\})?[ \t]*;"
 )
 IWA_NUMBERS_WIRE_TABLE_MERGE_WRITER_CODEC_CALL = re.compile(
-    r"\b(?:merge_formula_codec|table_merge_formula_codec)[ \t\r\n]*::"
+    r"\b(?:merge_formula_codec|merge_formula)[ \t\r\n]*::"
     r"[ \t\r\n]*encode_merge_formula[ \t\r\n]*\("
 )
 IWA_NUMBERS_WIRE_TABLE_MERGE_WRITER_FORBIDDEN_IMPORT = re.compile(
@@ -19490,7 +19466,7 @@ def audit_iwa_numbers_wire_table_merge_writer_source_topology(
                 f"Numbers wire table-merge writer imports a concrete format/protobuf "
                 f"owner: {writer_path}:{line_number}"
             )
-        if WIRE_CRATE.search(text) and not IWA_NUMBERS_WIRE_TABLE_MERGE_WRITER_PROTO_IMPORT.fullmatch(
+        if WIRE_CRATE.search(text) and not IWA_NUMBERS_WIRE_TABLE_MERGE_WRITER_CODEC_IMPORT.fullmatch(
             text.strip()
         ):
             line_number = code.count("\n", 0, statement.start()) + 1
@@ -19834,8 +19810,8 @@ def audit_iwa_numbers_wire_formula_names_source_topology(
                 r"\blitchi_iwa_common[ \t\r\n]*::[ \t\r\n]*wire\b"
             ),
             re.compile(
-                r"\blitchi_iwa_protos[ \t\r\n]*::[ \t\r\n]*"
-                r"group_node_category_codec\b"
+                r"\blitchi_iwa_codecs[ \t\r\n]*::[ \t\r\n]*table[ \t\r\n]*::"
+                r"[ \t\r\n]*group_node_category\b"
             ),
         ),
         required_markers=IWA_NUMBERS_WIRE_FORMULA_NAMES_REQUIRED_MARKERS,

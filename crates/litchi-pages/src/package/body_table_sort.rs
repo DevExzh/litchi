@@ -11,9 +11,9 @@ use std::sync::Arc;
 
 use litchi_iwa_archive::package::{EntryEdit, OwnedExactArtifacts, SharedBytes};
 use litchi_iwa_archive::{Error as ArchiveError, LimitKind as ArchiveLimitKind};
+use litchi_iwa_codecs::table::sort_order as codec;
 use litchi_iwa_common::{decode_varint_from_bytes, varint::encoded_len};
 use litchi_iwa_core::{Error as CoreError, LimitKind as CoreLimitKind, RawMessage};
-use litchi_iwa_protos::table_sort_order_codec as codec;
 use thiserror::Error as ThisError;
 
 use super::{Package, PackageError, page_layout, table_lock};

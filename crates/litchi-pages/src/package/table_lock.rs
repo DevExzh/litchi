@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use litchi_iwa_archive::package::EntryEdit;
 use litchi_iwa_archive::{ComponentCatalog, Limits, SourceCatalog};
+use litchi_iwa_codecs::table::model_discovery as table_model_discovery_codec;
 use litchi_iwa_codecs::text::storage as text_storage_codec;
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes,
@@ -15,7 +16,6 @@ use litchi_iwa_common::{
     wire::{WireFieldView, WireView, patch_varint_field, transform_length_delimited_field},
 };
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
-use litchi_iwa_protos::table_model_discovery_codec;
 use thiserror::Error as ThisError;
 
 use super::body_table_catalog::Object;

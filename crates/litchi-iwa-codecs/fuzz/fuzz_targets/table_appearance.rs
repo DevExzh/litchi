@@ -11,7 +11,7 @@ use std::hint::black_box;
 use std::sync::OnceLock;
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::table_appearance_codec as codec;
+use litchi_iwa_codecs::table::appearance as codec;
 
 const MAX_INPUT_BYTES: usize = 64 * 1024;
 const MAX_OUTPUT_BYTES: usize = 128 * 1024;

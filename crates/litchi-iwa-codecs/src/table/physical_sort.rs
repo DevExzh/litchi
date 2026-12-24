@@ -15,7 +15,7 @@ use core::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_table_physical_sort_generated::LitchiIwaTablePhysicalSortProjection as projection;
+use litchi_iwa_protos::buffa_table_physical_sort_generated::LitchiIwaTablePhysicalSortProjection as projection;
 
 const MAX_RECURSION: u32 = 64;
 const MAX_FIELD_NUMBER: u32 = 0x1fff_ffff;

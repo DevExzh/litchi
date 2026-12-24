@@ -9,6 +9,7 @@ use super::{
     parse_hidden_state_formula_owner, parse_owner, parse_row_state, parse_table_info,
     parse_table_model, validate_input,
 };
+use crate::table::physical_sort;
 use litchi_iwa_protos as proto;
 
 /// Decode a table-info hidden-state projection.
@@ -120,8 +121,8 @@ pub fn qualify_column_row_uid_map(
     source: &[u8],
     column_count: usize,
     row_count: usize,
-    options: proto::numbers_table_physical_sort_codec::DecodeOptions,
-) -> Result<proto::numbers_table_physical_sort_codec::ColumnRowUidMapSnapshot, DecodeError> {
+    options: physical_sort::DecodeOptions,
+) -> Result<physical_sort::ColumnRowUidMapSnapshot, DecodeError> {
     Ok(qualify_column_row_uid_map_with_report(source, column_count, row_count, options)?.0)
 }
 
@@ -130,14 +131,8 @@ pub fn qualify_column_row_uid_map_with_report(
     source: &[u8],
     column_count: usize,
     row_count: usize,
-    options: proto::numbers_table_physical_sort_codec::DecodeOptions,
-) -> Result<
-    (
-        proto::numbers_table_physical_sort_codec::ColumnRowUidMapSnapshot,
-        DecodeReport,
-    ),
-    DecodeError,
-> {
+    options: physical_sort::DecodeOptions,
+) -> Result<(physical_sort::ColumnRowUidMapSnapshot, DecodeReport), DecodeError> {
     let local_options = DecodeOptions::new(
         options.max_message_bytes(),
         options.max_output_bytes().max(1),
@@ -155,13 +150,8 @@ pub fn qualify_column_row_uid_map_with_report(
     let mut budget = Budget::new(local_options);
     validate_input(source, local_options)?;
     let (snapshot, child_report) =
-        proto::numbers_table_physical_sort_codec::decode_column_row_uid_map(
-            source,
-            column_count,
-            row_count,
-            options,
-        )
-        .map_err(map_uid_map_error)?;
+        physical_sort::decode_column_row_uid_map(source, column_count, row_count, options)
+            .map_err(map_uid_map_error)?;
     budget.merge_uid_map_report(child_report)?;
     Ok((snapshot, budget.report(source.len(), source.len())))
 }
@@ -289,39 +279,33 @@ fn map_dependency_error(
     }
 }
 
-fn map_uid_map_error(error: proto::numbers_table_physical_sort_codec::DecodeError) -> DecodeError {
+fn map_uid_map_error(error: physical_sort::DecodeError) -> DecodeError {
     let Some(limit) = error.resource_limit() else {
         return DecodeError::invalid("column/row UID-map strict codec rejected payload");
     };
     match limit {
-        proto::numbers_table_physical_sort_codec::DecodeLimit::Bytes { observed, maximum } => {
+        physical_sort::DecodeLimit::Bytes { observed, maximum } => {
             DecodeError::limit(DecodeLimit::InputBytes { observed, maximum })
         },
-        proto::numbers_table_physical_sort_codec::DecodeLimit::Fields { observed, maximum } => {
+        physical_sort::DecodeLimit::Fields { observed, maximum } => {
             DecodeError::limit(DecodeLimit::Fields { observed, maximum })
         },
-        proto::numbers_table_physical_sort_codec::DecodeLimit::Work { observed, maximum } => {
+        physical_sort::DecodeLimit::Work { observed, maximum } => {
             DecodeError::limit(DecodeLimit::WorkBytes { observed, maximum })
         },
-        proto::numbers_table_physical_sort_codec::DecodeLimit::Nesting { observed, maximum } => {
+        physical_sort::DecodeLimit::Nesting { observed, maximum } => {
             DecodeError::limit(DecodeLimit::Nesting { observed, maximum })
         },
-        proto::numbers_table_physical_sort_codec::DecodeLimit::Records { observed, maximum }
-        | proto::numbers_table_physical_sort_codec::DecodeLimit::Elements { observed, maximum } => {
+        physical_sort::DecodeLimit::Records { observed, maximum }
+        | physical_sort::DecodeLimit::Elements { observed, maximum } => {
             DecodeError::limit(DecodeLimit::States { observed, maximum })
         },
-        proto::numbers_table_physical_sort_codec::DecodeLimit::OutputBytes {
-            observed,
-            maximum,
-        } => DecodeError::limit(DecodeLimit::OutputBytes { observed, maximum }),
-        proto::numbers_table_physical_sort_codec::DecodeLimit::ScratchBytes {
-            observed,
-            maximum,
-        } => DecodeError::limit(DecodeLimit::ScratchBytes { observed, maximum }),
-        proto::numbers_table_physical_sort_codec::DecodeLimit::Allocation { requested } => {
-            DecodeError::allocation(requested)
+        physical_sort::DecodeLimit::OutputBytes { observed, maximum } => {
+            DecodeError::limit(DecodeLimit::OutputBytes { observed, maximum })
         },
-        // A cross-crate match on the non-exhaustive physical sort limit needs a fallback.
-        _ => DecodeError::invalid("column/row UID-map strict codec rejected payload"),
+        physical_sort::DecodeLimit::ScratchBytes { observed, maximum } => {
+            DecodeError::limit(DecodeLimit::ScratchBytes { observed, maximum })
+        },
+        physical_sort::DecodeLimit::Allocation { requested } => DecodeError::allocation(requested),
     }
 }

@@ -10,18 +10,6 @@ mod tests {
     const FOCUSED_CODECS: &[(&str, &str)] = &[
         ("archive", include_str!("archive_codec.rs")),
         (
-            "group_node_category",
-            include_str!("group_node_category_codec.rs"),
-        ),
-        (
-            "numbers_table_header_settings",
-            include_str!("numbers_table_header_settings_codec.rs"),
-        ),
-        (
-            "numbers_table_title",
-            include_str!("numbers_table_title_codec.rs"),
-        ),
-        (
             "numbers_table_cell_storage",
             include_str!("numbers_table_cell_storage_codec.rs"),
         ),
@@ -46,7 +34,6 @@ mod tests {
             include_str!("package_metadata_codec/component_removal.rs"),
         ),
         ("numbers_formula", include_str!("numbers_formula_codec.rs")),
-        ("table_info", include_str!("table_info_codec.rs")),
     ];
 
     #[test]

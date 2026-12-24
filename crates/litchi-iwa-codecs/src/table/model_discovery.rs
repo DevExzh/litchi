@@ -17,8 +17,8 @@ use std::{fmt, str};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_numbers_names_generated::LitchiIwaProjection as names_projection;
-use crate::buffa_numbers_table_header_settings_generated::LitchiIwaProjection as dimensions_projection;
+use litchi_iwa_protos::buffa_numbers_names_generated::LitchiIwaProjection as names_projection;
+use litchi_iwa_protos::buffa_numbers_table_header_settings_generated::LitchiIwaProjection as dimensions_projection;
 
 const TABLE_ID_FIELD: u32 = 1;
 const TABLE_STYLE_FIELD: u32 = 3;

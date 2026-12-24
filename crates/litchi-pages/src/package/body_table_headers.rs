@@ -10,16 +10,16 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use litchi_iwa_archive::{SourceCatalog, package::EntryEdit};
+use litchi_iwa_codecs::table::header_settings::{
+    self as table_header_settings_codec, DecodeError, DecodeOptions, TableHeaderSettingsSnapshot,
+    TableHeaderSettingsWrite, WireResourceLimit,
+};
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes,
     varint::encoded_len,
     wire::{WireDescent, WireView, preflight_wire_tree},
 };
 use litchi_iwa_core::RawMessage;
-use litchi_iwa_protos::table_header_settings_codec::{
-    self, DecodeError, DecodeOptions, TableHeaderSettingsSnapshot, TableHeaderSettingsWrite,
-    WireResourceLimit,
-};
 use thiserror::Error as ThisError;
 
 use super::{Package, PackageError, page_layout, table_lock};

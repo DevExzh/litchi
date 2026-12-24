@@ -9,6 +9,7 @@ use litchi_iwa_archive::{
     package::{Entry, EntryEdit, SharedBytes},
 };
 use litchi_iwa_codecs::numbers::names as numbers_names_codec;
+use litchi_iwa_codecs::table::info as table_info_codec;
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes,
     varint::encoded_len,
@@ -24,7 +25,6 @@ use litchi_iwa_protos::{
         RewriteOptions, SaveTokenBatch, inspect_package_metadata_with_visitor,
         rewrite_package_metadata_save_tokens,
     },
-    table_info_codec,
 };
 use thiserror::Error as ThisError;
 

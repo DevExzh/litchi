@@ -13,7 +13,7 @@
 use std::{hint::black_box, sync::OnceLock};
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::keynote_table_physical_sort_codec as codec;
+use litchi_iwa_codecs::table::physical_sort as codec;
 
 const MAX_INPUT_BYTES: usize = 64 * 1024;
 const MAX_OUTPUT_BYTES: usize = 128 * 1024;
@@ -144,10 +144,7 @@ fn assert_unknown_mutations_reject_atomically(tile: &[u8], header: &[u8], uid_ma
     );
 
     let header_before = header.to_vec();
-    let header_moves = [
-        codec::RowMove::new(0, 2),
-        codec::RowMove::new(2, 0),
-    ];
+    let header_moves = [codec::RowMove::new(0, 2), codec::RowMove::new(2, 0)];
     assert!(
         codec::plan_header_storage_bucket_rows(header, u32::MAX, &header_moves, options(header),)
             .is_err()

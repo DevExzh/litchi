@@ -5,7 +5,7 @@
 //! only provide source bytes and consume borrowed snapshots or rewritten
 //! bytes.
 
-use litchi_iwa_protos::table_physical_sort_codec as codec;
+use litchi_iwa_codecs::table::physical_sort as codec;
 
 const MAX_FIELDS: usize = 1 << 12;
 const MAX_RECORDS: usize = 64;

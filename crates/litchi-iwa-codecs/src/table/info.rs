@@ -11,8 +11,8 @@ use std::{fmt, num::NonZeroU64};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_drawable_parent_generated::LitchiIwaProjection as parent_projection;
-use crate::buffa_table_info_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_drawable_parent_generated::LitchiIwaProjection as parent_projection;
+use litchi_iwa_protos::buffa_table_info_generated::LitchiIwaProjection as projection;
 
 const TABLE_SUPER_FIELD: u32 = 1;
 const TABLE_MODEL_FIELD: u32 = 2;
@@ -2312,7 +2312,7 @@ mod tests {
         prepare_table_info_lock_rewrite_with_fingerprint, rewrite_table_info_lock,
         table_info_source_fingerprint,
     };
-    use crate::{tsd, tsp, tst};
+    use litchi_iwa_protos::{tsd, tsp, tst};
 
     fn options(source: &[u8]) -> DecodeOptions {
         DecodeOptions::new(

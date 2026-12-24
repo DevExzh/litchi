@@ -1,6 +1,6 @@
 //! Strict scalar projection for Numbers table header/footer settings.
-use crate::buffa_numbers_table_header_settings_generated::LitchiIwaProjection as projection;
 use buffa::DecodeOptions as BuffaDecodeOptions;
+use litchi_iwa_protos::buffa_numbers_table_header_settings_generated::LitchiIwaProjection as projection;
 use std::fmt;
 const TABLE_ROWS_FIELD: u32 = 6;
 const TABLE_COLUMNS_FIELD: u32 = 7;

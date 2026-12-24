@@ -7,12 +7,6 @@
 | `numbers_formula_archive` | Decode and rewrite stored Numbers formulas. |
 | `numbers_table_data_list` | Decode and rewrite Numbers table data lists. |
 | `table_dimension` | Decode table row and column header storage. |
-| `table_info_codec` | Read and rewrite table ownership and lock state. |
-| `table_appearance` | Read and rewrite table styles and appearance. |
-| `numbers_table_sort_order_codec` | Read and rewrite a table's persisted sort order. |
-| `numbers_table_header_settings_codec` | Read and rewrite table dimensions and header settings. |
-| `numbers_table_title_codec` | Read and rewrite table-title settings. |
-| `table_model_discovery_codec` | Locate the canonical table model. |
 | `numbers_table_cell_pop_up_menu_codec` | Read and rewrite interactive cell controls and pop-up menus. |
 | `numbers_table_cell_control_codec` | Read and rewrite interactive cell controls and pop-up menus. |
 | `numbers_table_cell_number_format_codec` | Read and write number format in Numbers cells. |
@@ -24,7 +18,6 @@
 | `numbers_table_cell_date_time_format_codec` | Read and write date time format in Numbers cells. |
 | `numbers_table_cell_custom_format_codec` | Read and rewrite the custom cell-format registry. |
 | `numbers_table_cell_duration_format_codec` | Read and write duration format in Numbers cells. |
-| `keynote_table_physical_sort_codec` | Read and rewrite a Keynote table's physical sort. |
 | `package_metadata_media_codec` | Read and rewrite media entries in package metadata. |
 
 ```sh
