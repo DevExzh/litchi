@@ -4154,7 +4154,7 @@ WatermarkProps = TypedDict(
         "image": str,
         "opacity": str,
         "path": str,
-        "rotation": int,
+        "rotation": Union[int, float],
         "size": str,
         "src": str,
         "text": str,
