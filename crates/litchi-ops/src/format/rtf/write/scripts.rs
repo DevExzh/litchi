@@ -199,3 +199,25 @@ pub(super) fn set(
     }
     Ok(patch)
 }
+
+pub(super) fn same_themes(
+    package: &litchi_rtf::Package,
+    position: litchi_core::Position,
+    props: &Props<'_>,
+) -> bool {
+    !props.is_empty()
+        && props.iter().all(|(name, value)| {
+            let Some(i @ 12..=15) = index(name.as_str()) else {
+                return false;
+            };
+            let key = FONTS[i - 12];
+            let current = package
+                .style_property_source(position, key)
+                .and_then(|s| package.body().style_format(s).script_font(key)?.theme());
+            current.is_some_and(|role| {
+                value
+                    .as_text()
+                    .is_some_and(|v| THEMES[role as usize].eq_ignore_ascii_case(v))
+            })
+        })
+}

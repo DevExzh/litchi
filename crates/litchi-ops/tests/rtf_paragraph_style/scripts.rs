@@ -400,3 +400,19 @@ fn complete_definitions_reset_the_parent_and_direct_overrides_survive() {
         .unwrap();
     assert_eq!(value(&changed, P, "spaceAfter"), "3pt");
 }
+
+#[test]
+fn an_equal_theme_is_a_noop_across_named_style_variants() {
+    let raw = include_bytes!("../../../../test-data/microsoft-office/word/word-tables-layout.rtf");
+    let file = open_bytes(raw.as_slice()).unwrap();
+    let path = "/styles/Grid Table 2 Accent 1";
+    let theme = value(&file, path, "font.csTheme");
+    let same = file
+        .set(path, props! {Key::wire("font.csTheme")=>theme})
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), raw);
+    assert!(
+        file.set(path, props! {Key::wire("font.csTheme")=>"majorBidi"})
+            .is_err()
+    );
+}

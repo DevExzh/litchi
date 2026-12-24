@@ -513,12 +513,11 @@ fn set_properties(
             .iter()
             .enumerate()
             .filter(|(_, s)| s.name.eq_ignore_ascii_case(&style.name));
-        let Some((index, _)) = matches.next().filter(|_| matches.next().is_none()) else {
-            return Err(
-                Error::new(Code::UnsupportedCapability, "ambiguous RTF style name")
-                    .with_format(FileFormat::Rtf),
-            );
+        let ambiguous = || {
+            Error::new(Code::UnsupportedCapability, "ambiguous RTF style name")
+                .with_format(FileFormat::Rtf)
         };
+        let (index, _) = matches.next().ok_or_else(ambiguous)?;
         // An inherited match still needs an explicit local declaration.
         let package = &file.0.package;
         let local = |property| {
@@ -563,9 +562,13 @@ fn set_properties(
             }
             patch = run_property(file, patch, current, name, value, &mut tables)?;
         }
-        // A matching font role needs no style change, even for a
-        // read-only definition. Keep all nonempty patches subject to
-        // the native style restrictions.
+        // Conditional definitions can share a name. Never change an
+        // ambiguous style, and check every matching role before a no-op.
+        for (other, _) in matches {
+            if !patch.is_empty() || !scripts::same_themes(package, Position::new(other), &props) {
+                return Err(scripts::refusal(&props, ambiguous()));
+            }
+        }
         if patch.is_empty() && !props.is_empty() {
             return publish_format(file, native_edit(file, limits)?.commit()?, limits);
         }
