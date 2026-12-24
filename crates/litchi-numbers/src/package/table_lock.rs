@@ -3,13 +3,13 @@
 use std::fmt;
 
 use litchi_iwa_archive::package::{EntryEdit, SharedBytes};
+use litchi_iwa_codecs::table::info::{self as table_info_codec, WireResourceLimit};
 use litchi_iwa_common::{
     decode_varint_from_bytes,
     varint::encoded_len,
     wire::{patch_varint_field, transform_length_delimited_field},
 };
 use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
-use litchi_iwa_protos::table_info_codec::{self, WireResourceLimit};
 use thiserror::Error as ThisError;
 
 use super::{

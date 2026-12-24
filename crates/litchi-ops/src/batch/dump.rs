@@ -627,6 +627,14 @@ impl Out {
             {
                 continue;
             }
+            if self.format == FileFormat::Odt
+                && matches!(element, ElementKind::Run | ElementKind::Paragraph)
+                && (matches!(key, "font.latin" | "vertAlign")
+                    || element == ElementKind::Run && matches!(key, "fill" | "shading"))
+            {
+                // Font, baseline flags and highlight already carry these values.
+                continue;
+            }
             // Emit just one spelling for each DOCX run or style property.
             if self.format == FileFormat::Docx
                 && matches!(
@@ -868,10 +876,9 @@ impl Out {
     ) -> Result<(Props<'static>, Props<'static>)> {
         let before = self.warnings.len();
         let add = self.props(node, element, Command::Add, exclude)?;
-        // All writable RTF paragraph and run properties are accepted on
-        // add, including the script fonts. There is no follow-up set.
-        if self.format == FileFormat::Rtf
-            && matches!(element, ElementKind::Paragraph | ElementKind::Run)
+        // These elements accept all writable properties on add.
+        if matches!(self.format, FileFormat::Rtf | FileFormat::Odt)
+            && matches!(element, ElementKind::Run | ElementKind::Paragraph)
         {
             return Ok((add, Props::new()));
         }

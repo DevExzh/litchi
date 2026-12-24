@@ -137,11 +137,12 @@ use std::sync::{Arc, OnceLock};
 
 use litchi_iwa_archive::package::SharedBytes;
 use litchi_iwa_archive::{ComponentCatalog, SourceCatalog};
+use litchi_iwa_codecs::numbers::sheet_order as numbers_sheet_order_codec;
+use litchi_iwa_codecs::table::info as table_info_codec;
 use litchi_iwa_common::WireLimits;
 use litchi_iwa_common::wire::{WireDescent, preflight_wire_tree};
 use litchi_iwa_core::{Archive, RawMessage};
 use litchi_iwa_detect::{Format, PreparedSource};
-use litchi_iwa_protos::{numbers_sheet_order_codec, table_info_codec};
 use litchi_iwa_table::cell_format::control::PackageProofs;
 use plist::stream::{Event as PlistEvent, Reader as PlistReader};
 use thiserror::Error;

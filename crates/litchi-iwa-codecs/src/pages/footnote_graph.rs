@@ -19,7 +19,7 @@ use super::{
     body as pages_body_codec, footnote as pages_footnote_codec,
     footnote_marker as pages_footnote_marker_codec,
 };
-use litchi_iwa_protos::text_storage_codec;
+use crate::text::storage as text_storage_codec;
 
 mod table;
 pub use table::{

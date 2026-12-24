@@ -1,8 +1,9 @@
+use litchi_iwa_codecs::table::header_settings as numbers_table_header_settings_codec;
+use litchi_iwa_codecs::table::info as table_info_codec;
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes, varint::encoded_len, wire::WireView,
 };
 use litchi_iwa_core::RawMessage;
-use litchi_iwa_protos::{numbers_table_header_settings_codec, table_info_codec};
 
 use super::super::{
     FORM_BASED_SHEET_MESSAGE_TYPE, LEGACY_TABLE_INFO_MESSAGE_TYPE, Package, Resolved,
