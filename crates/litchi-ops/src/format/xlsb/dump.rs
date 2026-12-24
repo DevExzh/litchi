@@ -13,16 +13,7 @@ impl Node<'_> {
         let Item::Sheet(sheet) = self.item() else {
             return false;
         };
-        match &sheet.handle {
-            super::node::SheetHandle::Source { sheet, .. } => sheet.has_tables(),
-            handle => handle.worksheet_position().is_some_and(|i| {
-                handle.eager().is_ok_and(|book| {
-                    book.structured_tables()
-                        .binary_search_by_key(&i.get(), |(sheet, _)| *sheet)
-                        .is_ok()
-                })
-            }),
-        }
+        sheet.handle.has_tables()
     }
 
     pub(crate) fn omit_dump_property(

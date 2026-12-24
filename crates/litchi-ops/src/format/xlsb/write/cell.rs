@@ -45,6 +45,15 @@ pub(in crate::format::xlsb) fn run_font(
     Ok(admit_cell_properties(props, limits)?.format)
 }
 
+/// The value, `clear` or formula key of a cell write, as the caller spelled it.
+pub(super) fn value_key<'a>(props: &'a Props<'_>) -> Option<&'a str> {
+    props.iter().map(|(key, _)| key.as_str()).find(|key| {
+        CELL_WRITE_TABLE
+            .lookup(key)
+            .is_some_and(|(_, entry)| matches!(entry.spec.name, "value" | "clear" | "formula"))
+    })
+}
+
 pub(super) fn admit_cell_properties(
     props: &Props<'_>,
     limits: &SemanticLimits,

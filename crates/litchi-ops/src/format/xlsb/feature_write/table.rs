@@ -4,11 +4,14 @@
 use super::{
     Code, Commit, Path, Props, Result, SemanticLimits, Xlsb, authored, error, feature_path, invalid,
 };
+pub(in crate::format::xlsb) mod headers;
+
 use crate::format::xlsb::{node, projection, write};
 use crate::node::spec::PropSpec;
 use crate::registry::{Access, Alias, Constraint, Entry, Table};
 use crate::value::ValueType;
 
+use litchi_core::sheet::{Cell as _, CellValue};
 use litchi_xlsb::{
     self as xlsb,
     package::table::{Column, Range, StyleInfo, Table as List, Type},
@@ -74,12 +77,14 @@ pub(in crate::format::xlsb) static PROPS: &[PropSpec] = &{
     p
 };
 
-pub(in crate::format::xlsb) fn columns(list: &List) -> String {
+fn names(list: &List) -> impl Iterator<Item = &str> {
     list.columns
         .iter()
         .filter_map(|c| c.caption.as_deref().or(c.name.as_deref()))
-        .collect::<Vec<_>>()
-        .join(",")
+}
+
+pub(in crate::format::xlsb) fn columns(list: &List) -> String {
+    names(list).collect::<Vec<_>>().join(",")
 }
 
 pub(in crate::format::xlsb) fn totals(
@@ -325,7 +330,7 @@ impl<'a> Request<'a> {
         Ok(())
     }
 
-    fn captions(&mut self, ws: &xlsb::Worksheet) -> Result<()> {
+    fn captions(&mut self, shown: Vec<String>) -> Result<()> {
         let table = &mut self.table;
         let r = table.range;
         let width = (r.last_column - r.first_column + 1) as usize;
@@ -353,25 +358,35 @@ impl<'a> Request<'a> {
         let mut names = self.columns.as_deref().map(|names| names.split(','));
         let mut seen = HashSet::new();
         let adding = table.columns.is_empty();
+        // A later distinct heading keeps its text: a name made for an empty
+        // or repeated one avoids all of them.
+        let taken: HashSet<_> = shown.iter().map(|s| s.to_lowercase()).collect();
+        let mut shown = shown.into_iter();
         for col in r.first_column..=r.last_column {
             let id = col - r.first_column + 1;
             let explicit = names.as_mut().and_then(Iterator::next);
-            let mut name = match explicit {
+            let name = match explicit {
                 Some(name) => name.to_owned(),
-                None if adding => ws
-                    .get_cell(r.first_row, col)
-                    .filter(|_| table.header_row_count == 1)
-                    .map(node::display_text)
-                    .filter(|s| !s.is_empty())
-                    .map_or_else(|| format!("Column{id}"), |s| s.into_owned()),
+                None if adding => {
+                    let mut name = shown.next().unwrap_or_default();
+                    let blank = name.is_empty();
+                    if blank {
+                        name = format!("Column{id}");
+                    }
+                    let free = |s: &str| {
+                        let s = s.to_lowercase();
+                        !seen.contains(&s) && !taken.contains(&s)
+                    };
+                    if seen.contains(&name.to_lowercase()) || blank && !free(&name) {
+                        name = (2u32..)
+                            .map(|i| format!("{name}{i}"))
+                            .find(|s| free(s))
+                            .unwrap_or_default();
+                    }
+                    name
+                },
                 None => break,
             };
-            if explicit.is_none() && seen.contains(&name.to_lowercase()) {
-                name = format!("Column{id}");
-                while seen.contains(&name.to_lowercase()) {
-                    name.push('_');
-                }
-            }
             if name.is_empty()
                 || name.encode_utf16().count() > 255
                 || name.contains('\0')
@@ -408,29 +423,67 @@ impl<'a> Request<'a> {
     }
 }
 
+/// The text a cell shows, or `None` for a formula without a result.
+fn shown(book: &xlsb::Workbook, cell: &xlsb::Cell) -> Option<String> {
+    if let CellValue::String(text) = cell.value() {
+        return Some(text.clone());
+    }
+    let text = headers::display(book, Some(cell), cell.value());
+    (!text.is_empty() || !cell.is_formula()).then_some(text)
+}
+
+/// What a table range may neither contain nor cut. A conflict that the
+/// previous range already had does not block a change.
 fn overlaps(
     r: Range,
+    old: Option<&List>,
     book: &xlsb::Workbook,
-    ordinal: usize,
-    id: u32,
+    (sheet, ordinal): (usize, usize),
     ws: &xlsb::Worksheet,
+    blocks: &[Range],
 ) -> bool {
-    let intersects = |row, last, col, right| {
-        row <= r.last_row && last >= r.first_row && col <= r.last_column && right >= r.first_column
+    let meets = |a: Range, b: Range| {
+        a.first_row <= b.last_row
+            && a.last_row >= b.first_row
+            && a.first_column <= b.last_column
+            && a.last_column >= b.first_column
+    };
+    let clash = |rows: (u32, u32), columns: (u32, u32)| {
+        let other = Range {
+            first_row: rows.0,
+            last_row: rows.1,
+            first_column: columns.0,
+            last_column: columns.1,
+        };
+        meets(r, other) && !old.is_some_and(|t| meets(t.range, other))
     };
     book.structured_tables().iter().any(|(s, t)| {
         let o = t.range;
         *s == ordinal
-            && t.id != id
-            && intersects(o.first_row, o.last_row, o.first_column, o.last_column)
+            && old.is_none_or(|old| old.id != t.id)
+            && clash((o.first_row, o.last_row), (o.first_column, o.last_column))
     }) || ws
         .auto_filter()
-        .is_some_and(|f| intersects(f.first_row, f.last_row, f.first_column, f.last_column))
+        .is_some_and(|f| clash((f.first_row, f.last_row), (f.first_column, f.last_column)))
         || ws
             .merged_cells()
             .iter()
-            .any(|m| intersects(m.row_first, m.row_last, m.col_first, m.col_last))
+            .any(|m| clash((m.row_first, m.row_last), (m.col_first, m.col_last)))
+        || blocks
+            .iter()
+            .any(|b| clash((b.first_row, b.last_row), (b.first_column, b.last_column)))
+        || book.pivot_views().iter().any(|view| {
+            view.sheet_index() == sheet
+                && view.location().is_some_and(|p| {
+                    let (start, end) = (p.start(), p.end());
+                    clash(
+                        (start.row().get(), end.0 - 1),
+                        (start.column().get(), end.1 - 1),
+                    )
+                })
+        })
 }
+
 impl Xlsb {
     pub(in crate::format::xlsb) fn write_table(
         &self,
@@ -500,7 +553,7 @@ impl Xlsb {
                 && request.table.totals_row_count == 1
                 && (r.first_column..=r.last_column).any(|c| {
                     ws.get_cell(r.last_row, c)
-                        .is_some_and(|cell| !node::display_text(cell).is_empty())
+                        .is_some_and(|cell| shown(book, cell).is_none_or(|s| !s.is_empty()))
                 })
             {
                 return Err(unavailable(
@@ -508,15 +561,51 @@ impl Xlsb {
                     "the row below the table is occupied",
                 ));
             }
-            if moved && overlaps(r, book, ordinal, request.table.id, ws) {
+            let blocks = if moved {
+                base.edit_worksheet_settings_with_options(Default::default())
+                    .and_then(|edit| edit.formula_blocks(sheet))
+                    .map_err(authored)?
+            } else {
+                Vec::new()
+            };
+            if moved && overlaps(r, old, book, (sheet, ordinal), ws, &blocks) {
                 return Err(unavailable(
                     keys[2].or(keys[9]).unwrap_or("ref"),
-                    "table overlaps another table, filter or merge",
+                    "a table range overlapping another table, worksheet filter, merged cells, \
+                     array formula, data table or PivotTable",
                 ));
             }
             let key = keys[10].or(keys[2]).or(keys[8]).unwrap_or("columns");
+            let mut heads = Vec::new();
+            if sync {
+                for c in r.first_column..=r.last_column {
+                    let head = match ws.get_cell(r.first_row, c) {
+                        Some(cell) => shown(book, cell).ok_or_else(|| {
+                            unavailable(
+                                keys[2].unwrap_or(key),
+                                "a header cell holds a formula without a calculated value",
+                            )
+                        })?,
+                        None => String::new(),
+                    };
+                    heads.push(head);
+                }
+            }
             if adding || keys[10].is_some() {
-                request.captions(ws)?;
+                request.captions(heads)?;
+            }
+            if request.table.totals_row_count == 1 && (moved || keys[9].is_some()) {
+                // The text of a visible totals cell is also the column's
+                // total ([MS-XLSB] 2.4.101).
+                for (c, column) in (r.first_column..).zip(&mut request.table.columns) {
+                    if column.totals_row_function as usize == 0
+                        && let Some(CellValue::String(text)) =
+                            ws.get_cell(r.last_row, c).map(|cell| cell.value())
+                        && (1..=8189).contains(&text.encode_utf16().count())
+                    {
+                        column.totals_row_label = Some(text.clone());
+                    }
+                }
             }
             let table = &request.table;
             if ws.sheet_protection().is_some_and(|p| p.locked) {
@@ -543,7 +632,22 @@ impl Xlsb {
                     write::cell_snapshot_budget(limits.max_snapshot_bytes())?,
                     limits,
                 )?;
-                let mut cells = base.edit_cell_values_with_options(
+                let unchained;
+                let source = if (r.first_column..=r.last_column).any(|c| {
+                    ws.get_cell(r.first_row, c)
+                        .is_some_and(|cell| cell.is_formula())
+                }) {
+                    // A cell that stops being a formula must leave the
+                    // calculation order. The part is optional: without it
+                    // the application derives the order again.
+                    let mut chain = base.edit_calculation_chain().map_err(authored)?;
+                    chain.remove().map_err(authored)?;
+                    unchained = chain.commit().map_err(authored)?.into_package();
+                    &unchained
+                } else {
+                    &*base
+                };
+                let mut cells = source.edit_cell_values_with_options(
                     sheet,
                     xlsb::cell_values::EditOptions::new().transfer_limits(native),
                 )?;
@@ -554,10 +658,9 @@ impl Xlsb {
                         .as_ref()
                         .or(c.name.as_ref())
                         .ok_or_else(|| invalid("columns", "missing column caption"))?;
-                    if ws
-                        .get_cell(r.first_row, col)
-                        .is_some_and(|cell| node::display_text(cell) == *name)
-                    {
+                    if ws.get_cell(r.first_row, col).is_some_and(
+                        |cell| matches!(cell.value(), CellValue::String(s) if *s == *name),
+                    ) {
                         continue;
                     }
                     if ws.sheet_protection().is_some_and(|p| p.locked) {

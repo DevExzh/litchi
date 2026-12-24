@@ -338,12 +338,21 @@ impl Xlsb {
         last: Commit,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
+        self.combine_within(prior, last, limits.max_snapshot_bytes())
+    }
+
+    pub(super) fn combine_within(
+        &self,
+        prior: usize,
+        last: Commit,
+        maximum: usize,
+    ) -> Result<Commit> {
         if prior == 0 {
             return Ok(last);
         }
         let retained = prior.saturating_add(last.snapshot_bytes());
-        if retained > limits.max_snapshot_bytes() {
-            return Err(snapshot_limit(retained, limits.max_snapshot_bytes()));
+        if retained > maximum {
+            return Err(snapshot_limit(retained, maximum));
         }
         let after = last.into_file();
         Ok(Commit::from_feature(

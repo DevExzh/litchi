@@ -27,6 +27,7 @@ use litchi_xlsb::cell_values::{
 use litchi_xlsb::sheet::{Rect, Selector as NativeSelector, State as SheetState};
 use unicode_normalization::UnicodeNormalization;
 
+use super::feature_write::table::headers::Headers;
 use super::node::{Item, Node};
 use super::spec::{Kind, SHEET_WRITE_TABLE, SheetSetter};
 use super::{Nav, Xlsb, XlsbEditor, XlsbOwner};
@@ -151,6 +152,10 @@ pub(crate) struct Commit {
 
 impl Commit {
     /// Consume the result for the format-neutral one-shot setter.
+    pub(super) const fn file(&self) -> &Xlsb {
+        &self.after
+    }
+
     pub(crate) fn into_file(self) -> Xlsb {
         self.after
     }
@@ -858,7 +863,17 @@ pub(crate) fn remove_with_limits(
                 )
                 .with_format(FileFormat::Xlsb)
             })?;
+        let mut headers = Headers::read(file, sheet)?;
         for target in targets {
+            if let Some(headers) = &mut headers {
+                headers.take(
+                    file,
+                    target.reference,
+                    Some(&mut NativeScalar::Blank),
+                    None,
+                    None,
+                )?;
+            }
             // The native owner treats an absent or virtual cell as an
             // idempotent no-op.  This is deliberately a cell-value removal;
             // it never shifts neighboring cells or edits row/column layout.
@@ -1353,6 +1368,8 @@ fn set_cells_with_limits(
     let editor = file.editor_for_write()?;
     let mut package = package_from_editor(editor);
     let mut patches = Vec::new();
+    let mut renamed = Vec::new();
+    let key = cell::value_key(props);
     patches
         .try_reserve(grouped.len())
         .map_err(|_| allocation("XLSB cell write patches"))?;
@@ -1377,8 +1394,25 @@ fn set_cells_with_limits(
                 )
                 .with_format(FileFormat::Xlsb)
             })?;
+        let mut headers = match key {
+            Some(_) => Headers::read(file, sheet)?,
+            None => None,
+        };
         for target in targets {
-            apply_cell_assignments(&mut edit, target.reference, &assignments)?;
+            if let Some(headers) = &mut headers
+                && headers.holds(target.reference)
+            {
+                let mut own = assignments.clone();
+                let code = own.format.number_format.as_deref();
+                headers.take(file, target.reference, own.value.as_mut(), code, key)?;
+                apply_cell_assignments(&mut edit, target.reference, &own)?;
+            } else {
+                apply_cell_assignments(&mut edit, target.reference, &assignments)?;
+            }
+        }
+        if let Some(headers) = headers {
+            headers.check(key)?;
+            renamed.push(headers);
         }
         let native = edit.commit().map_err(native_error)?;
         let (next, patch) = native.into_parts();
@@ -1406,7 +1440,7 @@ fn set_cells_with_limits(
         )
         .with_format(FileFormat::Xlsb)
     })?;
-    let commit = Commit::from_cell_parts(
+    let mut commit = Commit::from_cell_parts(
         file,
         package,
         patches,
@@ -1415,6 +1449,10 @@ fn set_cells_with_limits(
         limits.max_snapshot_bytes(),
         authored_operations,
     )?;
+    for headers in renamed {
+        commit = headers.finish(file, commit, limits.max_snapshot_bytes())?;
+    }
+    commit.operations = authored_operations;
     Ok(Some(commit))
 }
 
