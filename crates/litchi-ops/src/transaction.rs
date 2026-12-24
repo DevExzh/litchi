@@ -3897,7 +3897,16 @@ impl Edit {
     }
 
     fn check(&self) -> Result<()> {
-        self.failure.clone().map_or(Ok(()), Err)
+        self.failure.clone().map_or(Ok(()), Err)?;
+        // The current revision can already own a private archive. Keep
+        // checking the transaction's input until the whole edit commits.
+        match self.steps.last.as_ref().map(|step| &step.before) {
+            #[cfg(feature = "docx")]
+            Some(File::Docx(file)) if file.origin().is_some() => file.owner().check_source(),
+            #[cfg(feature = "pptx")]
+            Some(File::Pptx(file)) if file.origin().is_some() => file.check_source_for_replay(),
+            _ => Ok(()),
+        }
     }
     /// Advance the candidate and fold a successful native commit into the comparison.
     fn retain_step(&mut self, step: Step) {

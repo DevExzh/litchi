@@ -41,6 +41,7 @@ mod markdown;
 pub(crate) mod metadata;
 mod nav;
 mod node;
+mod runs;
 mod settings;
 mod spec;
 pub(crate) mod views;
@@ -310,8 +311,7 @@ impl Ods {
         }
     }
 
-    /// The `content.xml` annotations are parsed from. A flat spreadsheet's
-    /// annotations are not projected.
+    /// The package's content part. Flat spreadsheets use their XML projection.
     pub(crate) fn content_xml(&self) -> Result<&str> {
         match self.owner() {
             OdsOwner::Eager { workbook, .. } => Ok(workbook.content_xml()),
@@ -319,7 +319,7 @@ impl Ods {
             OdsOwner::Source { spreadsheet, .. } => spreadsheet.content_xml().map_err(odf_error),
             OdsOwner::Flat(_) => Err(Error::new(
                 Code::UnsupportedCapability,
-                "flat ODS annotations are not projected into unified nodes",
+                "this worksheet feature requires a packaged ODS content part",
             )
             .with_format(FileFormat::Ods)
             .with_suggestion("follow-up: ODS adapter")),

@@ -74,6 +74,7 @@ pub(crate) const FORBIDDEN_BUFFA_OWNERSHIP_MARKERS: &[&str] = &[
 ];
 
 /// Scan every Rust item for the retired runtime, including test oracles.
+#[cfg(test)]
 pub(crate) fn uses_retired_runtime(source: &str) -> bool {
     rust_code_only(source)
         .split(|byte| !byte.is_ascii_alphanumeric() && *byte != b'_')
@@ -91,8 +92,8 @@ pub(crate) fn uses_retired_runtime(source: &str) -> bool {
 /// Search code bytes only.  A marker in a documentation comment or a fixture
 /// string must not turn an otherwise valid production codec into a false
 /// positive, while comments/strings are replaced with spaces so a marker
-/// cannot be assembled across a removed span.  The build script uses this
-/// same predicate for the focused Pages hidden-state boundary.
+/// cannot be assembled across a removed span.
+#[cfg(test)]
 pub(crate) fn has_forbidden_codec_marker(source: &str) -> bool {
     if uses_retired_runtime(source) {
         return true;
@@ -113,6 +114,7 @@ pub(crate) fn has_forbidden_codec_marker(source: &str) -> bool {
 /// or declaration-order heuristic: the ratchet only needs to know whether a
 /// marker occurs in executable/source code, and must remain stable when items
 /// are reordered or reformatted.
+#[cfg(test)]
 fn rust_code_only(source: &str) -> Vec<u8> {
     let bytes = source.as_bytes();
     let mut code = bytes.to_vec();
@@ -143,6 +145,7 @@ fn rust_code_only(source: &str) -> Vec<u8> {
     code
 }
 
+#[cfg(test)]
 fn blank_bytes(bytes: &mut [u8], range: std::ops::Range<usize>) {
     for byte in bytes.get_mut(range).into_iter().flatten() {
         if *byte != b'\n' && *byte != b'\r' {
@@ -151,6 +154,7 @@ fn blank_bytes(bytes: &mut [u8], range: std::ops::Range<usize>) {
     }
 }
 
+#[cfg(test)]
 fn skip_block_comment(bytes: &[u8], mut cursor: usize) -> usize {
     let mut depth = 0usize;
     while cursor < bytes.len() {

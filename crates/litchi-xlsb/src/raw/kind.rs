@@ -48,6 +48,9 @@ pub const FRT_END: Kind = Kind(0x0024);
 pub const AC_BEGIN: Kind = Kind(0x0025);
 pub const AC_END: Kind = Kind(0x0026);
 pub const UID: Kind = Kind(0x028B);
+pub(crate) const RANGE_PROTECTION14: Kind = Kind(1103);
+pub(crate) const RANGE_PROTECTION_ISO14: Kind = Kind(1104);
+pub(crate) const BEGIN_CELL_IGNORE_ECS14: Kind = Kind(1169);
 pub const BEGIN_WEB_EXTENSIONS: Kind = Kind(2068);
 pub const END_WEB_EXTENSIONS: Kind = Kind(2069);
 pub const WEB_EXTENSION: Kind = Kind(2070);
@@ -398,6 +401,7 @@ pub const END_D_VALS14: Kind = Kind(0x0482);
 
 // Conditional formatting
 pub(crate) const BEGIN_COND_FORMATTINGS: Kind = Kind(1135);
+pub(crate) const END_COND_FORMATTINGS: Kind = Kind(1136);
 pub const BEGIN_COND_FORMATTING: Kind = Kind(0x01CD);
 pub const END_COND_FORMATTING: Kind = Kind(0x01CE);
 pub const BEGIN_CF_RULE: Kind = Kind(0x01CF);

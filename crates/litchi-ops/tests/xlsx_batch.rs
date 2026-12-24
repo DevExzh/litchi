@@ -44,6 +44,31 @@ fn compare(source: &File, commands: &[BatchItem<'_>], options: &Options) {
 }
 
 #[test]
+fn protected_column_keeps_width_errors_and_warns_for_autofit() {
+    let book = create(FileFormat::Xlsx)
+        .unwrap()
+        .set("/Sheet1/A1", props! {Key::wire("value") => "heading"})
+        .unwrap()
+        .set("/Sheet1", props! {Key::wire("protect") => true})
+        .unwrap();
+    let request = set(
+        "/Sheet1/col[A]".into(),
+        props! {Key::wire("autoFit") => true},
+    );
+    let options = Options::new().unsupported(Unsupported::Warn);
+    let commit = book.apply_with(&request, &options).unwrap();
+    let warnings = &commit.value().warnings;
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].property_wire(), Some("autoFit"));
+    let width = set("/Sheet1/col[A]".into(), props! {Key::wire("width")=>20.0});
+    assert_eq!(
+        book.apply_with(&width, &options).unwrap_err().code(),
+        litchi_ops::Code::DocumentProtected
+    );
+    assert!(!commit.value().changed);
+}
+
+#[test]
 fn mixed_rows_and_values_share_one_worksheet_history() {
     let file = create(FileFormat::Xlsx).unwrap();
     let commands: Vec<_> = (1..=128)

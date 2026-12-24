@@ -1647,10 +1647,9 @@ mod tests {
                             total += 1;
                             let text = formula.strip_prefix('=').unwrap_or(formula);
                             if let Ok(bytes) = tokenizer.compile_cell(text) {
-                                let rendered =
-                                    crate::formula::render_formula(&bytes, None).unwrap();
+                                let rendered = crate::formula::render_cell(&bytes, None).unwrap();
                                 assert_eq!(
-                                    tokenizer.compile_cell(&rendered[1..]).unwrap(),
+                                    tokenizer.compile_cell(rendered.display()).unwrap(),
                                     bytes,
                                     "{formula}"
                                 );
@@ -1689,6 +1688,11 @@ mod tests {
     #[test]
     fn known_token_streams() {
         let mut book = Book::default();
+        let name = encode(&text::parse("(2+3)*4").unwrap(), Root::Name, &mut book).unwrap();
+        assert_eq!(
+            name.rgce,
+            [0x1e, 2, 0, 0x1e, 3, 0, 0x03, 0x15, 0x1e, 4, 0, 0x05]
+        );
         let encoded = encode(&text::parse("A1+1").unwrap(), Root::Cell, &mut book).unwrap();
         assert_eq!(encoded.rgce, [0x44, 0, 0, 0, 0xC0, 0x1E, 1, 0, 0x03]);
         let encoded = encode(

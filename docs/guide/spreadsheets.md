@@ -63,6 +63,41 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 ```
 
+## ODS and FODS worksheet layout
+
+Set `printTitleRows` to `1:2` and `printTitleCols` to `A:C` on a sheet to
+repeat those rows and columns on each printed page. Set `autoFilter` to
+an A1 range such as `A1:D20` to show filter buttons. Clear the filter
+with `none`, `false` or an empty value.
+
+On a single row or column, set `outline` to a level from 0 through 7 and
+read it back as `outlineLevel`. Adjacent lines at the same level form a
+group. Set `collapsed` on a group member or on the summary row below
+the group or column to its right. A summary controls the innermost
+group that ends immediately before it, even inside a larger group.
+Use `hidden` for the line's own visibility.
+
+To group whole ranges, set `rowGroups` or `colGroups` on the sheet. List
+outer groups before their children and add `!` after a collapsed group.
+For example, `rowGroups=2:10,4:6!` groups rows 2 through 10 and collapses
+the subgroup from 4 through 6. Each list replaces the groups on that axis.
+Use `none` to clear a group list or a print title range.
+
+## XLSX table names
+
+Set `name` or `displayName` on an existing table such as `/Sheet1/table[1]`
+to rename it. If you supply both, use the same name. Litchi checks formulas
+for both the old and new names. A matching sheet name or text inside a
+formula string can also prevent a rename.
+
+## XLSX column widths
+
+Set `autofit=true` on a column such as `/Sheet1/col[B]` to estimate its width
+from the longest line of formatted text or cached formula results. Wide
+characters count twice. The estimate includes two characters of padding
+and stops at 255. Empty columns keep their width. Set `autofit=false` to
+clear the best-fit marker. A fixed `width` can accompany `autofit=false`.
+
 ## XLSB worksheet layout
 
 On a worksheet, read or set `gridlines` and `headings` to control the
@@ -324,7 +359,7 @@ later classic additions and removals on that sheet are refused. A dump replays
 supported linked bars in priority order and warns once per sheet about skipped
 bars.
 
-## XLSX pictures
+## XLS and XLSX pictures
 
 When adding a worksheet picture or editing a path such as `/Sheet1/picture[1]`,
 use `crop` (alias `srcRect`) with one percentage for all edges, two for vertical
@@ -335,15 +370,25 @@ edges, use a named list such as `srcRect=l=10,r=5` or set `crop.l`, `crop.t`,
 aliases for `cropLeft`, `cropTop`, `cropRight` and `cropBottom`. Opposite edges
 must leave some of the picture visible.
 
-Set `opacity` to a fraction from 0 to 1 or a percentage such as `75%`.
-Reads return numeric crop percentages and an opacity fraction.
-Set `decorative` to `true` to mark the image as decorative. Set `hyperlink`
-to an external target or clear it with `none` or null. Litchi stores the
-target without opening it. An existing workbook jump can be left in place,
-replaced with an external link, or cleared.
+Set `hyperlink` to an external target or clear it with `none` or null.
+Litchi stores the target without opening it. An existing workbook jump can be
+left in place, replaced with an external link, or cleared. XLS picture links
+accept up to 2,048 UTF-16 units. Clearing a link also removes its tooltip.
 
-A dump skips pictures and warns once per sheet whose drawing references
-images. This includes images used for fills or fallbacks.
+Reads return numeric crop percentages. Setting `crop=0` removes the crop
+in XLS unless the picture needs to override a workbook default. A picture
+without a crop returns no crop properties in XLS. XLSX reports `0,0,0,0`
+after clearing. Only XLSX supports `opacity` (a fraction from 0 to 1 or a
+percentage such as `75%`) and `decorative` (whether assistive technology
+should skip the image). XLSX reads return opacity as a fraction.
+
+An XLS dump replays embedded PNG and JPEG pictures within the replay limits.
+If several pictures share an image, the first add embeds it. Later adds use a
+`cid:` reference to that image in the workbook. Keep those adds in order.
+The add command uses whole cells for position and size. The dump warns once
+per sheet when it omits pictures, offsets within cells, unsupported links or
+other formatting. An XLSX dump skips pictures and warns once per sheet whose
+drawing references images, including fills and fallbacks.
 
 ## XLSX and XLSB sparklines
 

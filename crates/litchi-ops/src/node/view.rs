@@ -464,6 +464,11 @@ impl<'a> Source<'a> {
     allow(dead_code, reason = "constructed by the format adapters")
 )]
 impl<'a> Format<'a> {
+    #[cfg(feature = "xlsx")]
+    pub(crate) fn active_xlsx_fit(&self) -> bool {
+        matches!(&self.source, Source::Xlsx(crate::format::xlsx::Props::Sheet { settings, .. }) if settings.active_fit().is_some())
+    }
+
     #[cfg(feature = "pptx")]
     pub(crate) fn for_pptx_dump(mut self, element: ElementKind, omitted: &mut bool) -> Self {
         if let Source::Pptx(props) = &mut self.source {
@@ -511,7 +516,14 @@ impl<'a> Format<'a> {
     }
 
     fn next_visible(&mut self, cache: &mut PropertyCache<'a>) -> Option<Prop<'a>> {
-        while let Some(spec) = self.props.get(self.next) {
+        while self.next < self.props.len() {
+            #[cfg(feature = "odt")]
+            if matches!(self.next, 2 | 12 | 26 | 42)
+                && let Source::Odt(source) = &mut self.source
+            {
+                self.next = source.next_paragraph_property(self.next);
+            }
+            let spec = self.props.get(self.next)?;
             let index = self.next;
             self.next += 1;
             if spec.raw || self.hidden.contains(&spec.name) {

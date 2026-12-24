@@ -75,6 +75,7 @@ pub(crate) struct Commit {
 enum Target {
     Workbook,
     Sheet(u32),
+    Run(u32, (u32, u32), usize),
     Cell {
         sheet: u32,
         row: u32,
@@ -131,6 +132,7 @@ impl Target {
                 sheet,
                 rect: merge.rect,
             },
+            Item::Run { at, index, .. } => Self::Run(sheet, *at, *index),
             Item::Feature(_) => Self::Feature(sheet),
         }
     }
@@ -139,6 +141,7 @@ impl Target {
         match self {
             Self::Workbook => Kind::Workbook,
             Self::Sheet(_) => Kind::Sheet,
+            Self::Run(..) => Kind::Run,
             Self::Cell { .. } => Kind::Cell,
             Self::Range { .. } => Kind::Range,
             Self::Row { .. } => Kind::Row,
@@ -455,7 +458,7 @@ pub(super) fn finish(
 }
 
 /// The exact no-op commit of this snapshot.
-fn no_op(file: &Ods, limits: &SemanticLimits) -> Result<Commit> {
+pub(super) fn no_op(file: &Ods, limits: &SemanticLimits) -> Result<Commit> {
     finish(file, file.leaf_edit()?, 0, limits)
 }
 
@@ -471,6 +474,15 @@ fn set_targets(
         return no_op(file, limits);
     };
     match first.element() {
+        Kind::Run => {
+            let [Target::Run(sheet, at, index)] = targets else {
+                return Err(refusal(
+                    Code::UnsupportedCapability,
+                    "set one ODS run at a time",
+                ));
+            };
+            super::runs::set(file, *sheet, *at, *index, props, limits)
+        },
         Kind::Workbook => super::settings::set(file, props, limits),
         Kind::Cell | Kind::Range => set_cells(file, targets, props, limits, Operation::Set),
         Kind::Sheet | Kind::Row | Kind::Column => set_sheet(file, targets, props, limits),
@@ -611,7 +623,7 @@ fn set_sheet(
         },
         "an ODS layout edit requires one sheet, row or column",
     )?;
-    let changes = Changes::parse(file, target, props, Operation::Set)?;
+    let changes = Changes::parse(file, target, props, Operation::Set, position as usize)?;
     if target == LayoutTarget::Sheet {
         changes.check_visibility(file, position as usize)?;
     }
@@ -628,15 +640,14 @@ fn set_sheet(
         // The leaf moves exact table fragments: copy the sheet under its new
         // name in its own slot, then drop the original after it.
         edit.copy_sheet(current, name, SheetPosition::Index(position as usize))
-            .map_err(|error| {
-                odf_leaf(error, Code::UnsupportedCapability).with_property_wire("name")
-            })?;
-        edit.remove_sheet(current).map_err(|error| {
-            odf_leaf(error, Code::UnsupportedCapability).with_property_wire("name")
-        })?;
+            .map_err(|error| file.structural_error(error, changes.name_key()))?;
+        edit.remove_sheet(current)
+            .map_err(|error| file.structural_error(error, changes.name_key()))?;
     }
     changes.apply(&mut edit, name, target)?;
-    finish(file, edit, props.len(), limits)
+    let commit = finish(file, edit, props.len(), limits).map_err(|e| changes.refusal(e))?;
+    changes.check_filter(&commit.after, name)?;
+    Ok(commit)
 }
 
 /// Refuse an invalid sheet name or one another sheet holds (ODF names
@@ -845,6 +856,9 @@ fn apply_comment(
                     CommentSetter::Author => annotation.set_creator(text),
                     CommentSetter::Date => annotation.set_date(text),
                     CommentSetter::Text => {
+                        if text == Some(annotation.text().as_str()) {
+                            return Ok(());
+                        }
                         annotation.clear_body();
                         for line in text.unwrap_or_default().split('\n') {
                             annotation.push_paragraph(line);
@@ -891,7 +905,7 @@ fn remove_targets(file: &Ods, targets: &[Target], limits: &SemanticLimits) -> Re
             refuse_sheet_dependencies(file, name)?;
             let mut edit = file.leaf_edit()?;
             edit.remove_sheet(name)
-                .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
+                .map_err(|error| file.structural_error(error, None))?;
             finish(file, edit, 1, limits)
         },
         Kind::Row => {
@@ -912,7 +926,7 @@ fn remove_targets(file: &Ods, targets: &[Target], limits: &SemanticLimits) -> Re
                     count: 1,
                 }],
             )
-            .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
+            .map_err(|error| file.structural_error(error, None))?;
             finish(file, edit, 1, limits)
         },
         Kind::NamedRange => {
@@ -1003,6 +1017,16 @@ fn remove_cells(file: &Ods, targets: &[Target], limits: &SemanticLimits) -> Resu
             let Some(existing) = data.cell(row as usize, column as usize) else {
                 continue;
             };
+            if matches!(targets, [Target::Cell { .. }])
+                && file
+                    .runs(sheet, (row, column))
+                    .is_ok_and(|runs| !runs.is_empty())
+            {
+                let mut edit = file.leaf_edit()?;
+                edit.remove_rich_cell(&data.name, (row, column))
+                    .map_err(|e| odf_leaf(e, Code::UnsupportedCapability))?;
+                return finish(file, edit, 1, limits);
+            }
             let mut cell = existing.clone();
             cell.repeat = NonZeroUsize::MIN;
             clear_content(&mut cell);
@@ -1054,18 +1078,7 @@ fn occupied(file: &Ods, sheet: u32, row: usize, column: usize) -> Result<bool> {
     if !file.format_xml()?.contains("annotation") {
         return Ok(false);
     }
-    let flat;
-    let notes = if file.flat_bytes().is_some() {
-        flat = file
-            .materialized()?
-            .workbook()
-            .map_err(odf_error)?
-            .annotations()
-            .map_err(odf_error)?;
-        &flat
-    } else {
-        super::node::annotations(file)?
-    };
+    let notes = super::node::annotations(file)?;
     Ok(notes.entries().iter().any(|entry| {
         let at = entry.cell();
         at.sheet() == data.name && at.row() == row && at.column() == column
@@ -1079,6 +1092,12 @@ fn add(
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
     let kind = node.kind_name();
+    if kind.eq_ignore_ascii_case("run") || kind.eq_ignore_ascii_case("r") {
+        let Target::Cell { sheet, row, column } = parent else {
+            return Err(refusal(Code::UnsupportedType, "add a run under one cell"));
+        };
+        return super::runs::add(file, sheet, (row, column), node, limits);
+    }
     if let Some((feature, implied)) = super::feature_write::feature_kind(kind, node.props()) {
         let parent = match parent {
             Target::Sheet(sheet) => super::feature_write::Parent {
@@ -1194,7 +1213,7 @@ fn add_sheet(
             "ODS sheets live directly under the workbook",
         ));
     }
-    let mut changes = Changes::parse(file, LayoutTarget::Sheet, node.props(), Operation::Add)?;
+    let mut changes = Changes::parse(file, LayoutTarget::Sheet, node.props(), Operation::Add, 0)?;
     let name = changes.name.take();
     let count = file.worksheet_count()?;
     let name = match name {
@@ -1242,10 +1261,12 @@ fn add_sheet(
         .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
     if position != count {
         edit.move_sheet(&name, SheetPosition::Index(position))
-            .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
+            .map_err(|error| file.structural_error(error, None))?;
     }
     changes.apply(&mut edit, &name, LayoutTarget::Sheet)?;
-    Ok((finish(file, edit, 1, limits)?, sheet_path(position)))
+    let commit = finish(file, edit, 1, limits).map_err(|e| changes.refusal(e))?;
+    changes.check_filter(&commit.after, &name)?;
+    Ok((commit, sheet_path(position)))
 }
 
 /// The position of the sheet a placement path names.
@@ -1304,7 +1325,13 @@ fn add_row(
             None => row_end(file, sheet)?,
         },
     };
-    let changes = Changes::parse(file, LayoutTarget::Row(at), node.props(), Operation::Add)?;
+    let changes = Changes::parse(
+        file,
+        LayoutTarget::Row(at),
+        node.props(),
+        Operation::Add,
+        sheet as usize,
+    )?;
     let name = sheet_name(file, sheet)?;
     let mut edit = file.leaf_edit()?;
     edit.edit_logical_rows(
@@ -1314,7 +1341,7 @@ fn add_row(
             rows: vec![Row::new()],
         }],
     )
-    .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
+    .map_err(|error| file.structural_error(error, None))?;
     changes.apply(&mut edit, &name, LayoutTarget::Row(at))?;
     let path = Path::from_steps([
         Step::new("sheet").with(Predicate::Index(Position::new(sheet as usize))),
@@ -1482,7 +1509,7 @@ fn move_target(
             let name = sheet_name(file, position)?;
             let mut edit = file.leaf_edit()?;
             edit.move_sheet(&name, SheetPosition::Index(to))
-                .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
+                .map_err(|error| file.structural_error(error, None))?;
             finish(file, edit, 1, limits)
         },
         Target::Row { sheet, index } => {
@@ -1521,7 +1548,7 @@ fn move_target(
                     to: to as usize,
                 }],
             )
-            .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
+            .map_err(|error| file.structural_error(error, None))?;
             finish(file, edit, 1, limits)
         },
         _ => Err(refusal(
@@ -1547,9 +1574,9 @@ fn swap_targets(
             let second_name = sheet_name(file, second as u32)?;
             let mut edit = file.leaf_edit()?;
             edit.move_sheet(&second_name, SheetPosition::Index(first))
-                .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
+                .map_err(|error| file.structural_error(error, None))?;
             edit.move_sheet(&first_name, SheetPosition::Index(second))
-                .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
+                .map_err(|error| file.structural_error(error, None))?;
             finish(file, edit, 1, limits)
         },
         (
@@ -1580,7 +1607,7 @@ fn swap_targets(
                     },
                 ],
             )
-            .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
+            .map_err(|error| file.structural_error(error, None))?;
             finish(file, edit, 1, limits)
         },
         _ => Err(refusal(

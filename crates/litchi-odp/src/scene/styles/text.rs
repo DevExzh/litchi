@@ -39,6 +39,12 @@ litchi_odf_common::odf_keyword_enum! {
         AsianName => "style:font-name-asian",
         Complex => "style:font-family-complex",
         ComplexName => "style:font-name-complex",
+        AsianWeight => "style:font-weight-asian",
+        ComplexWeight => "style:font-weight-complex",
+        AsianStyle => "style:font-style-asian",
+        ComplexStyle => "style:font-style-complex",
+        AsianSize => "style:font-size-asian",
+        ComplexSize => "style:font-size-complex",
     }
 }
 
@@ -126,7 +132,8 @@ impl TextAttribute {
                     || value.len() == 2 && value.bytes().all(|b| b.is_ascii_alphabetic())
             },
             Asian | Complex => valid_font(value),
-            AsianName | ComplexName | LanguageTag => false,
+            AsianName | ComplexName | LanguageTag | AsianWeight | ComplexWeight | AsianStyle
+            | ComplexStyle | AsianSize | ComplexSize => false,
         }
     }
 }
@@ -292,21 +299,89 @@ impl TextProperties {
         }
     }
 
+    /// Whether every script affected by the edit agrees, including any
+    /// font-face reference that would override a family in Impress.
+    #[must_use]
+    pub fn scripts_agree(&self, edit: &TextPropertyUpdate) -> bool {
+        self.check_scripts(edit, false)
+    }
+
+    /// Whether a run sets any conflicting script attribute of its own.
+    #[must_use]
+    pub fn overrides_scripts(&self, edit: &TextPropertyUpdate) -> bool {
+        !self.check_scripts(edit, true)
+    }
+
+    fn check_scripts(&self, edit: &TextPropertyUpdate, inherit_missing: bool) -> bool {
+        use TextAttribute::*;
+        let face = |family: Option<&str>, name: Option<&str>, want: &str| {
+            (inherit_missing || family.is_some() || name.is_some())
+                && family.is_none_or(|s| s.trim_matches(['\'', '"']) == want)
+                && name.is_none_or(|s| s == want)
+        };
+        let pair = |keys: [TextAttribute; 2], want: &str| {
+            keys.into_iter()
+                .all(|k| self.attribute(k).map_or(inherit_missing, |s| s == want))
+        };
+        edit.font
+            .as_deref()
+            .is_none_or(|want| face(self.font_family.as_deref(), self.font_name.as_deref(), want))
+            && edit.attributes.iter().all(|(key, value)| match key {
+                Asian | Complex => face(
+                    self.attribute(*key),
+                    key.overridden_reference().and_then(|k| self.attribute(k)),
+                    value,
+                ),
+                _ => true,
+            })
+            && edit.bold.is_none_or(|b| {
+                pair(
+                    [AsianWeight, ComplexWeight],
+                    if b { "bold" } else { "normal" },
+                )
+            })
+            && edit.italic.is_none_or(|b| {
+                pair(
+                    [AsianStyle, ComplexStyle],
+                    if b { "italic" } else { "normal" },
+                )
+            })
+            && edit.size.is_none_or(|size| {
+                [AsianSize, ComplexSize].into_iter().all(|k| {
+                    // An absent script size has no competing value once
+                    // the parent chain has been resolved.
+                    self.attribute(k).is_none_or(|s| {
+                        s.parse::<LengthOrPercent>().ok() == Some(LengthOrPercent::Length(size))
+                    })
+                })
+            })
+    }
+
     /// Whether every property `edit` sets already has that value here.
     pub(crate) fn satisfies(&self, edit: &TextPropertyUpdate) -> bool {
-        edit.attributes.iter().all(|(key, value)| {
-            self.attribute(*key) == Some(value.as_str())
-                && (*key != TextAttribute::Language
-                    || self.attribute(TextAttribute::Script).is_none()
-                    || edit
-                        .attributes
-                        .iter()
-                        .any(|(k, _)| *k == TextAttribute::Script))
-                && key
-                    .overridden_reference()
-                    .and_then(|k| self.attribute(k))
-                    .is_none()
-        }) && edit.strike.is_none_or(|v| self.strike == Some(v))
+        // An unresolved style can still inherit a different script size.
+        (edit.size.is_none()
+            || [TextAttribute::AsianSize, TextAttribute::ComplexSize]
+                .iter()
+                .all(|k| self.attribute(*k).is_some()))
+            && self.scripts_agree(edit)
+            && edit.attributes.iter().all(|(key, value)| {
+                if matches!(key, TextAttribute::Asian | TextAttribute::Complex) {
+                    return true;
+                }
+                self.attribute(*key) == Some(value.as_str())
+                    && (*key != TextAttribute::Language
+                        || self.attribute(TextAttribute::Script).is_none()
+                        || edit
+                            .attributes
+                            .iter()
+                            .any(|(k, _)| *k == TextAttribute::Script))
+                    && key
+                        .overridden_reference()
+                        .and_then(|k| self.attribute(k))
+                        .is_none()
+            })
+            && edit.strike.is_none_or(|v| self.strike == Some(v))
             && edit.bold.is_none_or(|bold| self.bold() == Some(bold))
             && edit
                 .italic
@@ -318,10 +393,6 @@ impl TextProperties {
                 .size
                 .is_none_or(|size| self.size() == Some(LengthOrPercent::Length(size)))
             && edit.color.is_none_or(|color| self.color() == Some(color))
-            && edit
-                .font
-                .as_deref()
-                .is_none_or(|font| self.font_name.is_none() && self.font() == Some(font))
     }
 }
 
@@ -435,33 +506,26 @@ impl TextPropertyUpdate {
             let value = if italic { "italic" } else { "normal" };
             set_script_property(&mut out, style, fo, "font-style", value);
         }
-        let mut set = |prefix: &str, local: &str, value: Option<String>| {
-            out.push((format!("{prefix}:{local}"), value));
-        };
+        let mut set = |key: &str, value| super::push_property(&mut out, style, key, Some(value));
         if let Some(strike) = self.strike {
-            let line = if strike == Strike::None {
-                "none"
-            } else {
-                "solid"
-            };
-            set(style, "text-line-through-style", Some(line.to_owned()));
             set(
-                style,
-                "text-line-through-type",
-                Some(strike.as_str().to_owned()),
+                "text-line-through-style",
+                if strike == Strike::None {
+                    "none"
+                } else {
+                    "solid"
+                },
             );
+            set("text-line-through-type", strike.as_str());
         }
         if let Some(underline) = self.underline {
+            set(
+                "text-underline-style",
+                if underline { "solid" } else { "none" },
+            );
             if underline {
-                set(style, "text-underline-style", Some("solid".to_string()));
-                set(style, "text-underline-width", Some("auto".to_string()));
-                set(
-                    style,
-                    "text-underline-color",
-                    Some("font-color".to_string()),
-                );
-            } else {
-                set(style, "text-underline-style", Some("none".to_string()));
+                set("text-underline-width", "auto");
+                set("text-underline-color", "font-color");
             }
         }
         if let Some(size) = self.size {
@@ -478,11 +542,11 @@ impl TextPropertyUpdate {
             };
             out.push((format!("{fo}:font-family"), Some(quoted)));
             // A font-face reference would win over the family.
-            out.push((format!("{style}:font-name"), None));
+            super::push_property(&mut out, style, "font-name", None);
         }
         let mut paragraph = Vec::new();
         if let Some(align) = self.align {
-            paragraph.push((format!("{fo}:text-align"), Some(align.as_str().to_owned())));
+            super::push_property(&mut paragraph, fo, "text-align", Some(align.as_str()));
         }
         for (key, value) in &self.attributes {
             let changes = if key.paragraph() {
@@ -499,14 +563,13 @@ impl TextPropertyUpdate {
                 Language if !self.attributes.iter().any(|(k, _)| *k == Script) => {
                     changes.push((Script.qualified(style, fo), None));
                 },
-                Indent => changes.push((format!("{style}:auto-text-indent"), Some("false".into()))),
-                WritingMode => changes.push((
-                    format!("{style}:writing-mode-automatic"),
-                    Some("false".into()),
-                )),
+                Indent => super::push_property(changes, style, "auto-text-indent", Some("false")),
+                WritingMode => {
+                    super::push_property(changes, style, "writing-mode-automatic", Some("false"))
+                },
                 LineHeight => {
-                    changes.push((format!("{style}:line-height-at-least"), None));
-                    changes.push((format!("{style}:line-spacing"), None));
+                    super::push_property(changes, style, "line-height-at-least", None);
+                    super::push_property(changes, style, "line-spacing", None);
                 },
                 _ => {},
             }

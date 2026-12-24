@@ -272,6 +272,12 @@ impl Presentation {
         &self.tolerance
     }
 
+    /// Borrow the original, validated UTF-8 document.
+    #[must_use]
+    pub fn content_xml(&self) -> &str {
+        &self.xml
+    }
+
     /// Borrow the exact source bytes.
     #[must_use]
     pub fn as_bytes(&self) -> &[u8] {
@@ -561,22 +567,30 @@ fn scan_flat(xml: &str, bounds: Bounds) -> Result<Vec<Range<usize>>> {
     let mut presentation_count = 0usize;
     let mut root_seen = false;
     loop {
-        let (namespace, event) = {
-            let (resolved, event) = reader.read_resolved_event().map_err(|error| {
-                CoreError::InvalidFormat(format!("invalid flat ODP XML: {error}"))
-            })?;
-            let namespace = match resolved {
-                ResolveResult::Bound(Namespace(OFFICE)) => Some(OFFICE),
-                ResolveResult::Bound(Namespace(DRAW)) => Some(DRAW),
-                _ => None,
-            };
-            (namespace, event)
+        let event = reader
+            .read_event()
+            .map_err(|error| CoreError::InvalidFormat(format!("invalid flat ODP XML: {error}")))?;
+        // Only these opening tags affect the flat page index. The reader
+        // still tracks namespace scopes and checks every closing tag.
+        let namespace = match &event {
+            Event::Start(element) | Event::Empty(element)
+                if matches!(
+                    element.local_name().as_ref(),
+                    b"page" | b"body" | b"presentation" | b"document"
+                ) =>
+            {
+                match reader.resolver().resolve_element(element.name()).0 {
+                    ResolveResult::Bound(Namespace(OFFICE)) => Some(OFFICE),
+                    ResolveResult::Bound(Namespace(DRAW)) => Some(DRAW),
+                    _ => None,
+                }
+            },
+            _ => None,
         };
         let end = usize::try_from(reader.buffer_position())
             .map_err(|_error| invalid_error("flat ODP XML position exceeds platform limits"))?;
         match event {
             Event::Start(element) => {
-                let start = event_start(xml, end)?;
                 let local = element.local_name();
                 validate_open(
                     &reader,
@@ -591,7 +605,7 @@ fn scan_flat(xml: &str, bounds: Bounds) -> Result<Vec<Range<usize>>> {
                 )?;
                 let kind = if is(namespace, local.as_ref(), DRAW, b"page") {
                     validate_page_parent_and_limit(&stack, pages.len(), bounds)?;
-                    FlatElement::Page(start)
+                    FlatElement::Page(event_start(xml, end)?)
                 } else if is(namespace, local.as_ref(), OFFICE, b"presentation") {
                     FlatElement::Presentation
                 } else {
@@ -603,7 +617,6 @@ fn scan_flat(xml: &str, bounds: Bounds) -> Result<Vec<Range<usize>>> {
                 stack.push(kind);
             },
             Event::Empty(element) => {
-                let start = event_start(xml, end)?;
                 let local = element.local_name();
                 validate_open(
                     &reader,
@@ -618,7 +631,7 @@ fn scan_flat(xml: &str, bounds: Bounds) -> Result<Vec<Range<usize>>> {
                 )?;
                 if is(namespace, local.as_ref(), DRAW, b"page") {
                     validate_page_parent_and_limit(&stack, pages.len(), bounds)?;
-                    pages.push(start..end);
+                    pages.push(event_start(xml, end)?..end);
                 }
             },
             Event::End(_) => {

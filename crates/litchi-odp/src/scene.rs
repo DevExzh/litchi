@@ -51,7 +51,11 @@ use std::ops::Range;
 use litchi_core::Result;
 
 use change::Fragment;
-pub use change::{Attribute, Change, NewPage, NewTextBox, ObjectRef, Scope, ShapeAction, StoryRef};
+pub(crate) use change::frame::audited_parts;
+pub use change::{
+    Attribute, Change, NewPage, NewTextBox, ObjectRef, PageSettings, PictureSource, Scope,
+    ShapeAction, StoryRef,
+};
 pub use styles::{
     AutomaticStyle, AutomaticStyles, CommonStyles, Strike, TextAttribute, TextProperties,
     TextPropertyUpdate,
@@ -76,6 +80,20 @@ pub(crate) fn apply_changes(
         return Ok(None);
     }
     let updated = plan.assemble(content);
+    let limit = litchi_odf_common::package::MAX_CONTENT_REPLACEMENT_BYTES;
+    if updated.len() > limit
+        && changes.iter().any(|c| {
+            matches!(
+                c,
+                Change::InsertPicture {
+                    source: PictureSource::Inline(_),
+                    ..
+                }
+            )
+        })
+    {
+        change::frame::check_inline_size(updated.len(), limit)?;
+    }
     let mut publication = XmlSplicePublication::new(part.clone());
     for (range, fragment) in &plan.edits {
         let expected = content.as_bytes().get(range.clone()).ok_or_else(|| {
@@ -91,7 +109,9 @@ pub(crate) fn apply_changes(
         };
         publication.replace(proof, fragment)?;
     }
-    litchi_odf_common::package::replace_content_xml_spliced(source, &updated, publication).map(Some)
+    let bytes =
+        litchi_odf_common::package::replace_content_xml_spliced(source, &updated, publication)?;
+    change::frame::embed(bytes, changes).map(Some)
 }
 
 litchi_odf_common::odf_keyword_enum! {
@@ -162,6 +182,7 @@ pub(crate) struct Prefixes {
     pub(crate) text: Option<String>,
     pub(crate) svg: Option<String>,
     pub(crate) presentation: Option<String>,
+    pub(crate) smil: Option<String>,
     pub(crate) style: Option<String>,
     pub(crate) fo: Option<String>,
     pub(crate) table: Option<String>,

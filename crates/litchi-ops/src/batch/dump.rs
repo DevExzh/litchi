@@ -11,6 +11,8 @@
 //! charts, SmartArt, comments, fields, resources such as styles and
 //! masters) is skipped and reported in [`Dump::warnings`].
 
+#[cfg(feature = "ods")]
+mod ods;
 #[cfg(feature = "odt")]
 mod odt;
 mod presentation;
@@ -39,6 +41,8 @@ mod replay_cost;
 mod sheet;
 #[cfg(feature = "xls")]
 mod xls;
+#[cfg(feature = "xls")]
+mod xls_pictures;
 
 /// A document as OfficeCLI v2 batch items.
 ///
@@ -180,6 +184,15 @@ impl File {
         };
         let mut out = Out::new(format);
         out.items.push(meta());
+        #[cfg(feature = "rtf")]
+        if let File::Rtf(rtf) = self
+            && rtf.has_section_settings()
+        {
+            out.warnings.push(Error::new(
+                Code::UnsupportedElement,
+                "dump skipped RTF section settings because replay cannot create sections",
+            ));
+        }
         let root = self.root()?;
         match (plan, self) {
             // A dump is one synchronous read. As in a query step, check
@@ -327,10 +340,17 @@ fn meta() -> BatchItem<'static> {
 }
 
 struct Out {
+    #[cfg(feature = "odt")]
+    omitted_odt_urls: bool,
+    omitted_rtf_pictures: bool,
+    #[cfg(feature = "odt")]
+    omitted_odt: u8,
     #[cfg(feature = "xlsb")]
     xlsb_styles: xlsb::Styles,
     #[cfg(any(feature = "ods", feature = "xls"))]
     omitted_cell_styles: bool,
+    #[cfg(feature = "rtf")]
+    omitted_paragraph_properties: bool,
     #[cfg(feature = "xls")]
     prefixes: sheet::Prefixes,
     format: FileFormat,
@@ -372,10 +392,17 @@ impl Out {
     fn new(format: FileFormat) -> Self {
         Self {
             format,
+            #[cfg(feature = "odt")]
+            omitted_odt_urls: false,
+            omitted_rtf_pictures: false,
+            #[cfg(feature = "odt")]
+            omitted_odt: 0,
             #[cfg(feature = "xlsb")]
             xlsb_styles: xlsb::Styles::default(),
             #[cfg(any(feature = "ods", feature = "xls"))]
             omitted_cell_styles: false,
+            #[cfg(feature = "rtf")]
+            omitted_paragraph_properties: false,
             #[cfg(feature = "xls")]
             prefixes: sheet::Prefixes::default(),
             capabilities: Capabilities::of(format),
@@ -392,6 +419,16 @@ impl Out {
     }
 
     fn skip(&mut self, node: &Node<'_>) {
+        if self.format == FileFormat::Rtf && node.kind() == ElementKind::Picture {
+            if !self.omitted_rtf_pictures {
+                self.omitted_rtf_pictures = true;
+                self.warnings.push(Error::new(
+                    Code::UnsupportedElement,
+                    "dump skipped inline pictures because RTF replay cannot insert them",
+                ));
+            }
+            return;
+        }
         self.warnings.push(Error::new(
             Code::UnsupportedElement,
             format!(
@@ -466,7 +503,7 @@ impl Out {
         let mut dropped: Vec<&'static str> = Vec::new();
         #[cfg(feature = "ods")]
         let format = if let Some(ods) = node.as_ods()
-            && element == ElementKind::Cell
+            && matches!(element, ElementKind::Cell | ElementKind::Sheet)
         {
             Some(ods.dump_props(&mut self.omitted_cell_styles)?)
         } else {
@@ -503,8 +540,29 @@ impl Out {
             Some(format) => format,
             None => node.view().format()?,
         };
+        #[cfg(feature = "rtf")]
+        let format = if self.format == FileFormat::Rtf && element == ElementKind::Paragraph {
+            format.without(&["text", "style"])
+        } else {
+            format
+        };
+        #[cfg(feature = "xlsx")]
+        if element == ElementKind::Sheet && format.active_xlsx_fit() {
+            let message = format!("dump skipped XLSX fitToPage on {}", node.positional_path());
+            self.warnings.push(
+                Error::new(Code::UnsupportedProperty, message).with_property_wire("fitToPage"),
+            );
+        }
         for prop in format {
             let key = prop.key();
+            // The compound shading value already includes the background.
+            if self.format == FileFormat::Rtf
+                && element == ElementKind::Paragraph
+                && key == "fill"
+                && props.get(crate::Key::wire("shd")).is_some()
+            {
+                continue;
+            }
             #[cfg(feature = "xlsb")]
             if element == ElementKind::Cell
                 && let Node::Xlsb(cell) = node
@@ -595,8 +653,15 @@ impl Out {
                 Value::Number(value) => PropValue::Number(*value),
                 Value::List(items) => PropValue::List(Cow::Owned(items.to_vec())),
                 _ => {
-                    #[allow(unused_mut, reason = "only DOCX rewrites a value")]
                     let mut text = prop.to_string();
+                    // ODT replays padding separately, including fractional points.
+                    if self.format == FileFormat::Odt
+                        && element == ElementKind::Paragraph
+                        && key.starts_with("border.")
+                        && let Some((at, _)) = text.match_indices(';').nth(2)
+                    {
+                        text.truncate(at);
+                    }
                     #[cfg(feature = "docx")]
                     if self.format == FileFormat::Docx
                         && key == "shading"
@@ -669,7 +734,16 @@ impl Out {
             }
             props.push(crate::Key::wire(key), value);
         }
+        #[cfg(feature = "odt")]
+        if self.format == FileFormat::Odt && element == ElementKind::Paragraph {
+            odt::omitted(node, &mut props, &mut dropped, &mut self.omitted_odt);
+        }
         for key in dropped {
+            #[cfg(feature = "odt")]
+            if self.format == FileFormat::Odt && key == "listStyle" {
+                self.warnings.push(Error::new(Code::UnsupportedProperty, "dump cannot preserve the original list numbering. Replay may restart or omit the list.").with_property_wire(key));
+                continue;
+            }
             self.warnings.push(
                 Error::new(
                     Code::UnsupportedProperty,
@@ -737,6 +811,10 @@ impl Out {
     ) -> Result<(Props<'static>, Props<'static>)> {
         let before = self.warnings.len();
         let add = self.props(node, element, Command::Add, exclude)?;
+        // Every writable RTF paragraph property is accepted on add.
+        if self.format == FileFormat::Rtf && element == ElementKind::Paragraph {
+            return Ok((add, Props::new()));
+        }
         let middle = self.warnings.len();
         let set = self.props(node, element, Command::Set, exclude)?;
         // A read form dropped by both filters is reported once.
@@ -891,7 +969,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     for child in children(root) {
         let child = child?;
         if child.kind() == ElementKind::Body {
-            body(out, &child, "/body", &doc)?;
+            body(out, &child, "/body", &doc, format == FileFormat::Odt)?;
         } else if format == FileFormat::Docx
             && matches!(child.kind(), ElementKind::Footnotes | ElementKind::Endnotes)
         {
@@ -969,6 +1047,17 @@ fn style_id(style: &Node<'_>) -> Result<String> {
 /// the two other spellings of the style reference (`styleId` carries it,
 /// or `style` where the format has no `styleId`).
 fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
+    if out.format == FileFormat::Odt {
+        return &[
+            "text",
+            "pbdr.top",
+            "pbdr.bottom",
+            "pbdr.left",
+            "pbdr.right",
+            "fill",
+            "shading.fill",
+        ];
+    }
     let has_id = out
         .capabilities
         .element(ElementKind::Paragraph)
@@ -1054,7 +1143,11 @@ fn doc_layout(key: &str) -> bool {
     )
 }
 
-fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
+fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> Result<()> {
+    #[cfg(feature = "odt")]
+    let warnings = out.warnings.len();
+    #[cfg(feature = "odt")]
+    let mut native = false;
     let first_item = out.items.len();
     let mut single_runs = std::collections::BTreeSet::new();
     let mut paragraphs = 0_usize;
@@ -1081,6 +1174,15 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
             ElementKind::Table => {
                 tables += 1;
                 table(out, &child, path, tables, doc)?;
+            },
+            #[cfg(feature = "odt")]
+            ElementKind::List if out.format == FileFormat::Odt => {
+                if _lists {
+                    odt::list(out, &child, doc, &mut paragraphs, 0)?;
+                } else if !native {
+                    out.skip(&child);
+                }
+                native = true;
             },
             // Avoid loading the section inventory or adding a replay
             // operation when the template already supplies this layout.
@@ -1121,6 +1223,16 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
     }
     #[cfg(feature = "odt")]
     odt::group(out, first_item);
+    #[cfg(feature = "odt")]
+    if _lists
+        && native
+        && out.items.len() > crate::transaction::SemanticLimits::default().max_operations()
+    {
+        out.items.truncate(first_item);
+        out.warnings.truncate(warnings);
+        out.omitted_odt = 0;
+        return self::body(out, body, path, doc, false);
+    }
     Ok(())
 }
 
@@ -1298,11 +1410,24 @@ fn paragraph(
     existing: bool,
     doc: &Doc,
 ) -> Result<bool> {
+    #[cfg(feature = "odt")]
+    let first = out.items.len();
     let excluded = paragraph_excluded(out);
     // A plain DOCX paragraph has no formatting to split between add
     // and set. The numbering check already visits every property in it.
     let mut plain_docx = out.format == FileFormat::Docx;
     let numbered = match node {
+        #[cfg(feature = "rtf")]
+        Node::Rtf(native) => {
+            if !out.omitted_paragraph_properties && native.dump_loses_paragraph_properties() {
+                out.omitted_paragraph_properties = true;
+                out.warnings.push(Error::new(Code::UnsupportedProperty,"dump omits RTF paragraph style references or formatting outside the replayable values").with_format(FileFormat::Rtf));
+            }
+            native
+                .body_paragraph()
+                .is_some_and(|p| p.format().list_override().is_some())
+        },
+        _ if out.format == FileFormat::Odt => false,
         #[cfg(feature = "doc")]
         Node::Doc(p) => p.has_list_binding()?,
         _ => node.view().format()?.any(|prop| {
@@ -1389,6 +1514,16 @@ fn paragraph(
     }
     if doc.runs {
         inlines(out, node, path, doc)?;
+        #[cfg(feature = "odt")]
+        if out.format == FileFormat::Odt
+            && (existing
+                || node
+                    .as_odt()
+                    .and_then(|n| n.leaf())
+                    .is_some_and(|n| n.is_numbered()))
+        {
+            odt::pack_text(out, first, existing);
+        }
         Ok(false)
     } else {
         first_run(out, node, path, &doc.styles)
@@ -1397,6 +1532,10 @@ fn paragraph(
 
 /// The runs, hyperlinks, breaks and tabs of the paragraph at `path`.
 fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
+    #[cfg(feature = "odt")]
+    if out.format == FileFormat::Odt && odt::single_text_run(out, paragraph, path)? {
+        return Ok(());
+    }
     let mut any = false;
     let mut runs = 0_usize;
     let mut rebuilt = String::new();
@@ -1410,6 +1549,14 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                 let rest = out.known_styles(&child, rest, &doc.styles);
                 let text = text(&child)?;
                 rebuilt.push_str(&text);
+                #[cfg(feature = "odt")]
+                if kind == ElementKind::Hyperlink
+                    && out.format == FileFormat::Odt
+                    && odt::plain_link(out, path, &add, &text)
+                {
+                    runs += 1;
+                    continue;
+                }
                 if !text.is_empty() {
                     // v2: a soft line break inside a run is `\v`.
                     add.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
@@ -1420,6 +1567,8 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                     out.set(&format!("{path}/r[{runs}]"), rest);
                 }
             },
+            // RTF tab children are stops already carried by the paragraph's tabs.
+            ElementKind::Tab if out.format == FileFormat::Rtf => {},
             kind @ (ElementKind::Break | ElementKind::Tab) => {
                 rebuilt.push_str(&text(&child)?);
                 let props = out.props(&child, kind, Command::Add, &[])?;
@@ -1427,10 +1576,6 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
             },
             _ => out.skip(&child),
         }
-    }
-    #[cfg(feature = "odt")]
-    if runs == 1 && odt::single_text_run(paragraph) {
-        return Ok(());
     }
     if any && rebuilt != text(paragraph)? {
         // Text without a child node of its own (a field result, a content
@@ -1683,6 +1828,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     let mut sheet_settings = Vec::new();
     #[cfg(feature = "xls")]
     let mut layout = sheet::XlsLayout::default();
+    #[cfg(feature = "ods")]
+    let mut bands = ods::Layout::default();
     let mut hidden = Vec::new();
     for child in children(root) {
         let child = child?;
@@ -1711,6 +1858,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         #[cfg(feature = "xls")]
         if let Some(node) = child.as_xls() {
             layout.emit(out, node, sheets)?;
+        }
+        #[cfg(feature = "ods")]
+        if let Some(node) = child.as_ods() {
+            bands.collect(out, node, sheets);
         }
         sheet(out, &child, sheets, separate)?;
         #[cfg(feature = "xlsx")]
@@ -1768,6 +1919,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     for (index, props) in hidden {
         out.set(&format!("/sheet[{index}]"), props);
     }
+    #[cfg(feature = "ods")]
+    bands.finish(out, sheets);
     #[cfg(feature = "xlsb")]
     if format == FileFormat::Xlsb {
         xlsb_settings(out, root, workbook_start)?;
@@ -1780,18 +1933,25 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             File::Xls(book) => book.owner().reader_ref()?.get_ref().get_ref().len(),
             _ => 0,
         };
-        xls::workbook(out, root, sheet_settings, source)?;
+        let (trailing, metadata) = xls::workbook(out, root, sheet_settings, source)?;
         layout.finish(out, source);
+        if let File::Xls(book) = file {
+            xls_pictures::emit(out, book, sheets, source, trailing, metadata);
+        }
     }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.
     #[cfg(feature = "xlsx")]
     if format == FileFormat::Xlsx {
         let mut settings = Props::new();
-        let (properties, palette) = root
-            .as_xlsx()
-            .ok_or_else(|| refused(file))?
-            .workbook_dump_props()?;
+        let workbook = root.as_xlsx().ok_or_else(|| refused(file))?;
+        let (properties, palette) = workbook.workbook_dump_props()?;
+        if workbook.dump_omits_print_titles() {
+            out.warnings.push(Error::new(
+                Code::UnsupportedProperty,
+                "dump skipped XLSX print titles",
+            ));
+        }
         let mut calculation = Props::new();
         let defaults = litchi_xlsx::calculation_properties::Properties::new();
         for prop in properties {
@@ -1910,6 +2070,10 @@ fn xlsb_settings(out: &mut Out, root: &Node<'_>, start: usize) -> Result<()> {
 }
 
 fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
+    #[cfg(feature = "ods")]
+    if let Some(node) = child.as_ods() {
+        return node.dump_hidden();
+    }
     #[cfg(feature = "xlsb")]
     if let Node::Xlsb(sheet) = child {
         return Ok(sheet
@@ -1955,6 +2119,12 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
     {
         out.skip_sheet_format(index, skipped);
     }
+    #[cfg(feature = "ods")]
+    if let Some(node) = sheet.as_ods()
+        && node.dump_omits_runs()
+    {
+        out.skip_sheet_format(index, "ODS rich text formatting");
+    }
     #[cfg(feature = "xlsb")]
     if xlsb_layout {
         out.warnings.push(Error::new(
@@ -1963,6 +2133,18 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
         ));
     }
     sheet::rows_and_cells(out, sheet, index, separate)?;
+    #[cfg(feature = "xlsx")]
+    if let Some(node) = sheet.as_xlsx() {
+        let (tables, columns) = node.dump_omissions();
+        for (omitted, kind) in [(tables, "tables"), (columns, "column layout")] {
+            if omitted {
+                out.warnings.push(Error::new(
+                    Code::UnsupportedElement,
+                    format!("dump skipped XLSX {kind} on /sheet[{index}]"),
+                ));
+            }
+        }
+    }
     #[cfg(feature = "xlsb")]
     if out.format == FileFormat::Xlsb {
         out.xlsb_styles

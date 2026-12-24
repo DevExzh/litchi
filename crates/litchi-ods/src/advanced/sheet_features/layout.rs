@@ -1,10 +1,16 @@
 //! Automatic table styles and direct row, column and table attributes.
 
+pub(crate) mod bands;
+mod markup;
+use markup::compact;
+pub(in crate::advanced) mod shift;
+pub use bands::Bands;
+
 use super::{
     Group, MAX_COLUMNS, MAX_ROWS, OFFICE, Rect, Result, STYLE, Span, address,
     append_automatic_styles, attribute, automatic_styles, bind, children, column_runs, content,
     invalid, invalid_error, is_element, length_cm, row_runs, run_markup, select_sheet, set_attr,
-    splice_part,
+    splice_sheet,
 };
 
 /// A worksheet or one logical, zero-based line in it.
@@ -243,11 +249,13 @@ fn derive(
         .checked_add(1)
         .ok_or_else(|| invalid_error("ODS layout style names exhausted"))?;
     let name = format!("LitchiLayout{next}");
-    let splice = append_automatic_styles(
+    let mut splice = append_automatic_styles(
         xml,
         spans,
         set_attr(&head, "style:name", Some(&name))? + &body,
     )?;
+    splice.1 =
+        compact(String::from_utf8(splice.1).map_err(|_| invalid_error("invalid layout style"))?)?;
     Ok((name, Some(splice)))
 }
 
@@ -342,7 +350,7 @@ pub(crate) fn set(
             let span = &spans[table];
             let tag = retag(xml[span.start..span.tag_end].to_owned())?;
             edits.push((span.start..span.tag_end, tag.into_bytes()));
-            return splice_part(source, "content.xml", edits, max);
+            return splice_sheet(source, edits, max);
         },
         Target::Row(i) if i < MAX_ROWS => (
             i,
@@ -361,6 +369,16 @@ pub(crate) fn set(
         .find(|r| at >= r.first && at - r.first < r.repeat)
     {
         let span = &spans[run.span];
+        // Filtered lines also read as hidden, but explicitly hiding one
+        // must keep it hidden when the filter is removed.
+        if changes.hidden == Some(true)
+            && changes.size_cm.is_none()
+            && changes.optimal.is_none()
+            && changes.default_style.is_none()
+            && attribute(&xml, span, b"table:visibility")?.as_deref() == Some("collapse")
+        {
+            return Ok(source.to_vec());
+        }
         let tag = retag(xml[span.start..span.tag_end].to_owned())?;
         if run.repeat == 1 {
             (span.start..span.tag_end, tag.into_bytes())
@@ -372,7 +390,7 @@ pub(crate) fn set(
                 body: xml[span.tag_end..span.end].to_owned(),
             };
             let markup = run_markup(&xml, span, run.first, run.repeat, repeat, &[group])?;
-            (span.start..span.end, markup.into_bytes())
+            (span.start..span.end, compact(markup)?)
         }
     } else {
         let table_span = &spans[table];
@@ -413,7 +431,7 @@ pub(crate) fn set(
         }
     };
     edits.push(item);
-    splice_part(source, "content.xml", edits, max)
+    splice_sheet(source, edits, max)
 }
 
 /// Decode sheet print ranges, including quoted table names.

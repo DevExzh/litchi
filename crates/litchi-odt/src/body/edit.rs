@@ -12,10 +12,15 @@
 //! changed ranges keeps its source spelling.
 
 mod cell;
+pub(super) mod edges;
+mod layout;
 pub(super) mod named;
+mod numbering;
+mod page;
 mod paragraph;
 pub(super) mod ruby;
 pub(super) mod table;
+mod tabs;
 
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
@@ -242,6 +247,7 @@ struct NodeEdit {
     kept: Vec<Kept>,
     text_properties: Option<TextPropertyUpdate>,
     paragraph_properties: Option<ParagraphPropertyUpdate>,
+    numbering: Option<Box<numbering::Label>>,
     table: Vec<(table::TableProperty, String)>,
     cell_paragraph: Option<String>,
     update_headers: bool,
@@ -300,6 +306,7 @@ pub(crate) struct BodyEdits {
     /// Header and footer text and shared flat styles in `styles.xml`.
     regions: Vec<(Range<usize>, String)>,
     named_splices: Vec<Splice>,
+    flat_page: Vec<Splice>,
     named_inserts: String,
     pub(crate) named_style: bool,
     /// The part index, built on the first region edit.
@@ -368,6 +375,8 @@ impl Claims {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn invalid(message: impl Into<String>) -> Error {
     Error::InvalidFormat(message.into())
 }
@@ -590,7 +599,24 @@ impl BodyEdits {
                 "ODT {kind:?} nodes have no {attribute:?} attribute"
             ))
         })?;
+        if kind == Kind::Hyperlink
+            && attribute == Attribute::Href
+            && value.is_some()
+            && target.attribute(attribute).as_deref() == value.as_deref()
+        {
+            // A later assignment can undo an earlier one in this edit.
+            if let Some(edit) = self.nodes.get_mut(&id.0) {
+                edit.attributes.retain(|(n, k, _)| *n != ns || *k != local);
+            }
+            return Ok(());
+        }
         validate_attribute(body, attribute, value.as_deref())?;
+        if kind == Kind::Hyperlink && attribute == Attribute::Href && target.href_prefix().is_none()
+        {
+            return Err(Error::Unsupported(
+                "the hyperlink has no XLink namespace binding".into(),
+            ));
+        }
         if kind == Kind::Table
             && attribute == Attribute::StyleName
             && target.style_name().as_deref() == value.as_deref()
@@ -659,11 +685,9 @@ impl BodyEdits {
                 target.kind()
             )));
         }
+        let label = self.stage_numbering(target, properties.numbering)?;
         self.claim(body, id, start_tag_range(target), Claim::StartTag)?;
-        self.edit_mut(id)
-            .paragraph_properties
-            .get_or_insert_with(ParagraphPropertyUpdate::default)
-            .merge(properties);
+        self.edit_mut(id).merge_paragraph(properties, label);
         Ok(())
     }
 
@@ -765,7 +789,7 @@ impl BodyEdits {
                 target.kind()
             )));
         }
-        let range = target.range();
+        let range = target.block_range();
         if overlaps(&parent.range(), &range) && parent.range().start >= range.start {
             return Err(invalid("an ODT body node cannot move into itself"));
         }
@@ -786,6 +810,7 @@ impl BodyEdits {
             self.claims.pop(start);
             return Err(error);
         }
+        self.move_anchor(target)?;
         self.edit_mut(id).replacement = Some(Replacement::Remove);
         Ok(())
     }
@@ -799,7 +824,7 @@ impl BodyEdits {
         let b = node(body, right)?;
         check_detachable(a)?;
         check_detachable(b)?;
-        let (ra, rb) = (a.range(), b.range());
+        let (ra, rb) = (a.block_range(), b.block_range());
         if overlaps(&ra, &rb) {
             return Err(invalid(
                 "one ODT body node cannot swap with a node it contains",
@@ -827,6 +852,8 @@ impl BodyEdits {
         self.check_claim(body, right, &rb, Claim::Whole)?;
         self.claims.push(left.0, ra.clone(), Claim::Whole);
         self.claims.push(right.0, rb.clone(), Claim::Whole);
+        self.move_anchor(a)?;
+        self.move_anchor(b)?;
         self.edit_mut(left).replacement = Some(Replacement::Bytes(rb));
         self.edit_mut(right).replacement = Some(Replacement::Bytes(ra));
         Ok(())
@@ -869,10 +896,14 @@ impl BodyEdits {
         let (offset, prepend) = match placement {
             Placement::Start => (first_offset(parent), true),
             Placement::End => (last_offset(parent), false),
-            Placement::Before(anchor) => {
-                (Some(child_of(body, parent, anchor)?.range().start), false)
-            },
-            Placement::After(anchor) => (Some(child_of(body, parent, anchor)?.range().end), true),
+            Placement::Before(anchor) => (
+                Some(child_of(body, parent, anchor)?.block_range().start),
+                false,
+            ),
+            Placement::After(anchor) => (
+                Some(child_of(body, parent, anchor)?.block_range().end),
+                true,
+            ),
         };
         if self
             .nodes
@@ -924,6 +955,10 @@ impl BodyEdits {
         let prefixes = body.prefixes();
         let t = prefixes.prefix(Ns::Text);
         let mut out = String::new();
+        if !matches!(new, NewNode::FormattedParagraph { properties, .. } if properties.1.numbering.is_some())
+        {
+            self.styles.lists.break_sequence();
+        }
         match new {
             NewNode::FormattedParagraph {
                 text,
@@ -1264,16 +1299,7 @@ fn validate_attribute(body: Body<'_>, attribute: Attribute, value: Option<&str>)
         },
         Attribute::Href => {
             let value = value.ok_or_else(required)?;
-            if value.is_empty() || value.len() > 8192 {
-                return Err(invalid("ODT hyperlink targets hold 1 to 8192 bytes"));
-            }
-            xml::check_text(value, "hyperlink target")?;
-            let scheme = value.split(':').next().unwrap_or_default();
-            if value.contains(':') && scheme.eq_ignore_ascii_case("javascript") {
-                return Err(invalid(
-                    "ODT hyperlinks stay inert: script targets are refused",
-                ));
-            }
+            super::check_href(value)?;
         },
         Attribute::Title | Attribute::TargetFrame => {
             if let Some(value) = value {
@@ -1413,7 +1439,7 @@ fn first_offset(parent: Node<'_>) -> Option<usize> {
         return Some(parent.content_range().start);
     }
     match parent.children().next() {
-        Some(child) => Some(child.range().start),
+        Some(child) => Some(child.block_range().start),
         None => last_offset(parent),
     }
 }
@@ -1427,7 +1453,7 @@ fn last_offset(parent: Node<'_>) -> Option<usize> {
         return Some(parent.content_range().end);
     }
     if let Some(last) = parent.children().last() {
-        return Some(last.range().end);
+        return Some(last.block_range().end);
     }
     if matches!(parent.kind(), Kind::Footnote | Kind::Endnote) {
         let prefixes = parent.body().prefixes();
@@ -1457,6 +1483,7 @@ fn table_columns(table: Node<'_>) -> usize {
         .fold(0usize, usize::saturating_add)
 }
 
+#[inline(never)]
 fn push_attribute(out: &mut String, prefixes: &Prefixes, ns: Ns, local: &str, value: &str) {
     out.push(' ');
     prefixes.push_name(out, ns, local);
@@ -1681,6 +1708,7 @@ enum StyleFamily {
 #[derive(Debug, Default)]
 struct StyleAllocator {
     keys: std::collections::HashMap<String, String>,
+    lists: numbering::Lists,
     table_bytes: usize,
     shared: bool,
     definitions: Vec<String>,
@@ -1793,6 +1821,10 @@ impl StyleAllocator {
                 out
             },
         };
+        let mut definition = definition;
+        if paragraph.is_some() {
+            layout::declare(&mut definition, prefixes);
+        }
         if self.shared && family == StyleFamily::AppendedParagraph {
             return self.register_flat_paragraph(body, definition);
         }
@@ -1850,6 +1882,14 @@ fn clone_style(
     paragraph: &[(Ns, &'static str, String)],
     tabs: Option<&str>,
 ) -> Result<String> {
+    style
+        .source()
+        .1
+        .tags
+        .check(style.data().start as usize, style.data().end as usize)?;
+    if tabs.is_some() {
+        style.tab_range()?;
+    }
     let source = style.xml();
     let offsets = crate::core::private::XmlOffsets::new(source);
     let mut reader = Reader::from_str(source);
@@ -1893,6 +1933,10 @@ fn clone_style(
         match event {
             Event::Start(_) | Event::Empty(_) => {
                 let empty = matches!(event, Event::Empty(_));
+                let raw = prefixes
+                    .tags
+                    .get(style.data().start as usize + start)
+                    .unwrap_or(raw);
                 let tag_name = xml::tag_name(raw);
                 if paragraph_children == Some(depth)
                     && tabs_pending.is_some()
@@ -1928,7 +1972,7 @@ fn clone_style(
                 } else if depth == 1
                     && prefixes.is(tag_name.as_bytes(), Ns::Style, "paragraph-properties")
                 {
-                    let rewritten = rewrite_tag(raw, prefixes, &changes(paragraph));
+                    let rewritten = edges::rewrite(raw, prefixes, changes(paragraph));
                     if empty && tabs_pending.is_some() {
                         // Grow the empty properties to hold the tab stops.
                         out.push_str(&open_form(&rewritten));
@@ -2002,6 +2046,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     let mut edits = edits;
     let mut splices = std::mem::take(&mut edits.ruby_edits);
     let ruby_changed = !splices.is_empty();
+    splices.append(&mut edits.flat_page);
     edits.expand_cells(body)?;
     let node_edits = std::mem::take(&mut edits.nodes);
     for (id, edit) in &node_edits {
@@ -2010,6 +2055,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             table::headers(target, &node_edits, &mut splices)?;
         }
         let expansion = edits.expansions.remove(id);
+        let first = splices.len();
         node_splices(
             body,
             target,
@@ -2018,6 +2064,9 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             &mut edits.styles,
             &mut splices,
         )?;
+        if let Some(label) = &edit.numbering {
+            numbering::wrap(target, &label.open, &mut splices, first);
+        }
     }
     for (id, fragments) in std::mem::take(&mut edits.expansions) {
         let target = node(body, NodeId(id))?;
@@ -2123,10 +2172,31 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             ));
         }
         let mut publication = XmlSplicePublication::new(part.clone());
+        let candidate = if edits.named_inserts.is_empty()
+            && edits.named_splices.is_empty()
+            && edits.regions.is_empty()
+            && edits.metadata.is_empty()
+            && node_edits.values().any(layout::changes_layout)
+        {
+            layout::candidate(content, &splices)
+        } else {
+            None
+        };
         for splice in splices {
             let source = &content.as_bytes()[splice.range.clone()];
             let proof = part.checked_range(splice.range.clone(), source)?;
             publication.replace(proof, classify(splice.bytes, splice.start_tag)?)?;
+        }
+        if let Some(candidate) = candidate {
+            let bytes = litchi_odf_common::package::edit::replace_content_xml_spliced(
+                package,
+                &candidate,
+                publication,
+            )?;
+            if bytes.len() > MAX_PACKAGE_BYTES {
+                return Err(invalid("paragraph layout exceeds the package limit"));
+            }
+            return Ok(Some(bytes));
         }
         publications.push(publication);
     }
@@ -2196,6 +2266,13 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
 fn classify(bytes: String, start_tag: bool) -> Result<AuthoredXmlFragment> {
     if bytes.is_empty() {
         Ok(AuthoredXmlFragment::deletion())
+    } else if (start_tag || bytes.starts_with("</")) && bytes.contains("><") {
+        let mut boundary = AuthoredXmlFragment::deletion();
+        for tag in bytes.split_inclusive('>') {
+            let start = !tag.starts_with("</") && !tag.ends_with("/>");
+            boundary.append(classify(tag.to_owned(), start)?);
+        }
+        Ok(boundary)
     } else if start_tag {
         AuthoredXmlFragment::start_tag(bytes.into_bytes())
     } else if bytes.starts_with("</") {
@@ -2228,7 +2305,7 @@ fn node_splices(
     match &edit.replacement {
         Some(Replacement::Remove) => {
             out.push(Splice {
-                range: target.range(),
+                range: target.block_range(),
                 bytes: String::new(),
                 start_tag: false,
             });
@@ -2236,7 +2313,7 @@ fn node_splices(
         },
         Some(Replacement::Bytes(range)) => {
             out.push(Splice {
-                range: target.range(),
+                range: target.block_range(),
                 bytes: content[range.clone()].to_owned(),
                 start_tag: false,
             });
@@ -2355,6 +2432,11 @@ fn node_splices(
     let original = target.start_tag();
     let tag = if changes.is_empty() {
         normalize_tag(original)
+    } else if kind == Kind::Hyperlink
+        && let Some(prefix) = target.href_prefix()
+        && prefix != prefixes.prefix(Ns::Xlink)
+    {
+        rewrite_tag(original, &prefixes.with_xlink(prefix), &changes)
     } else {
         rewrite_tag(original, prefixes, &changes)
     };

@@ -2,6 +2,9 @@
 
 #[cfg(feature = "pptx")]
 mod pptx;
+#[cfg(feature = "rtf")]
+mod rtf;
+mod text;
 mod warnings;
 #[cfg(feature = "xlsb")]
 mod xlsb;
@@ -18,8 +21,11 @@ use crate::transaction::{
     Commit, Diagnostics, Edit, EditOptions, Error as TransactionError, LimitKind, Patch,
 };
 use crate::{Code, Error, File, NewNode, Placement, Props, Result};
-use litchi_core::Position;
+use litchi_core::{FileFormat, Position};
 use std::fmt;
+
+#[cfg(feature = "docx")]
+pub(crate) use text::{has_text_controls, inline_text_props};
 
 /// The result of one successful command.
 #[derive(Clone)]
@@ -430,6 +436,22 @@ impl File {
                     return Err(invalid("DOC font records must be in the first batch item")
                         .with_item(index));
                 }
+                #[cfg(feature = "rtf")]
+                if coalesce
+                    && unsupported == Unsupported::Warn
+                    && matches!(self, File::Rtf(_))
+                    && rtf::candidate(&item)
+                {
+                    edit.flush_pending()?;
+                    let mut group = vec![item];
+                    while let Some((_, next)) = items
+                        .next_if(|(n, next)| *n < limits.max_operations() && rtf::candidate(next))
+                    {
+                        group.push(next);
+                    }
+                    rtf::apply(edit, &group, &mut results)?;
+                    continue;
+                }
                 #[cfg(feature = "pptx")]
                 if coalesce
                     && matches!(self, File::Pptx(_))
@@ -449,7 +471,7 @@ impl File {
                     continue;
                 }
                 if coalesce && verb == Verb::Add && edit.supports_coalesced_add() {
-                    let command = match admit(verb, &item) {
+                    let command = match admit(verb, &item, self.format()) {
                         Ok(command) => command,
                         Err(error) => {
                             edit.flush_pending()?;
@@ -481,7 +503,7 @@ impl File {
                 let joined = match verb {
                     #[cfg(feature = "docx")]
                     Verb::Move if coalesce && matches!(self, File::Docx(_)) => {
-                        let command = match admit(verb, &item) {
+                        let command = match admit(verb, &item, self.format()) {
                             Ok(command) => command,
                             Err(error) => {
                                 edit.flush_pending()?;
@@ -521,6 +543,7 @@ impl File {
                             Err(error)
                                 if unsupported == Unsupported::Warn
                                     && (error.code() == Code::UnsupportedProperty
+                                        || warnings::formula_refusal(self.format(), &error)
                                         || style_warning(&item, self.format(), &error)
                                             .is_some()) =>
                             {
@@ -641,9 +664,7 @@ enum Verb {
 impl Verb {
     fn for_file(file: &File, item: &BatchItem<'_>) -> Self {
         match Self::of(item) {
-            Self::Import if file.format() != Some(litchi_core::FileFormat::Numbers) => {
-                Self::ReadOnly
-            },
+            Self::Import if file.format() != Some(FileFormat::Numbers) => Self::ReadOnly,
             verb => verb,
         }
     }
@@ -759,7 +780,7 @@ impl<'a> TryFrom<&'a BatchItem<'_>> for BatchOp<'a> {
     type Error = Error;
 
     fn try_from(item: &'a BatchItem<'_>) -> Result<Self> {
-        admit(Verb::of(item), item)
+        admit(Verb::of(item), item, None)
     }
 }
 
@@ -787,14 +808,23 @@ impl Edit {
     }
 }
 
-fn dispatch(edit: &mut Edit, verb: Verb, item: &BatchItem<'_>) -> Result<Option<Path<'static>>> {
-    let op = admit(verb, item)?;
+fn dispatch(
+    format: Option<FileFormat>,
+    edit: &mut Edit,
+    verb: Verb,
+    item: &BatchItem<'_>,
+) -> Result<Option<Path<'static>>> {
+    let op = admit(verb, item, format)?;
     edit.apply(op)
 }
 
 /// Check the envelope of `item` against its verb, in wire-compatible order:
 /// the first requirement an item breaks is the one reported.
-fn admit<'a>(verb: Verb, item: &'a BatchItem<'_>) -> Result<BatchOp<'a>> {
+fn admit<'a>(
+    verb: Verb,
+    item: &'a BatchItem<'_>,
+    format: Option<FileFormat>,
+) -> Result<BatchOp<'a>> {
     item.validate()?;
     match verb {
         Verb::Meta => {
@@ -841,7 +871,7 @@ fn admit<'a>(verb: Verb, item: &'a BatchItem<'_>) -> Result<BatchOp<'a>> {
             let parent = required(parent, "add requires parent or path")?;
             let kind = required(item.kind.as_deref(), "add requires type")?;
             let props = match item.props.as_ref() {
-                Some(props) => Some(add_text_props(kind, props)?),
+                Some(props) => Some(text::add_text_props(format, kind, props)?),
                 None => None,
             };
             let at = placement(item, false)?;
@@ -1023,83 +1053,6 @@ fn fatal(error: &Error) -> bool {
             | Code::InternalError
             | Code::DocumentProtected
     )
-}
-
-// The current native run setter maps LF to a soft break, while OfficeCLI v2
-// has operation-specific control semantics. Run addition and paragraph setters
-// use inline normalization; command run setters use the literal first text node.
-fn add_text_props<'a>(kind: &str, props: &'a Props<'a>) -> Result<std::borrow::Cow<'a, Props<'a>>> {
-    // A SmartArt's `text` is an outline: its line breaks separate nodes.
-    if kind.eq_ignore_ascii_case("smartart") {
-        return Ok(std::borrow::Cow::Borrowed(props));
-    }
-    if !kind.eq_ignore_ascii_case("r") && !kind.eq_ignore_ascii_case("run") {
-        if !kind.eq_ignore_ascii_case("p") && !kind.eq_ignore_ascii_case("paragraph") {
-            text_semantics(props)?;
-        }
-        return Ok(std::borrow::Cow::Borrowed(props));
-    }
-    Ok(inline_text_props(props))
-}
-
-pub(crate) fn inline_text_props<'a>(props: &'a Props<'a>) -> std::borrow::Cow<'a, Props<'a>> {
-    if !props.iter().any(|(key, value)| {
-        key.eq_ignore_ascii_case("text")
-            && value
-                .as_text()
-                .is_some_and(|text| text.contains(['\r', '\u{b}']))
-    }) {
-        return std::borrow::Cow::Borrowed(props);
-    }
-    let mut normalized = Props::new();
-    for (key, value) in props.iter() {
-        let value = if key.eq_ignore_ascii_case("text") {
-            match value.as_text() {
-                Some(text) if text.contains(['\r', '\u{b}']) => {
-                    // Only authored command input is normalized. Never infer
-                    // controls by reverse-mapping flattened document text.
-                    let mut output = String::with_capacity(text.len());
-                    let mut chars = text.chars().peekable();
-                    while let Some(character) = chars.next() {
-                        match character {
-                            '\r' => {
-                                if chars.peek() == Some(&'\n') {
-                                    chars.next();
-                                }
-                                output.push('\n');
-                            },
-                            '\u{b}' => output.push('\n'),
-                            other => output.push(other),
-                        }
-                    }
-                    crate::PropValue::from(output)
-                },
-                _ => value.clone(),
-            }
-        } else {
-            value.clone()
-        };
-        normalized.push(key.clone(), value);
-    }
-    std::borrow::Cow::Owned(normalized)
-}
-
-pub(crate) fn has_text_controls(props: &Props<'_>) -> bool {
-    props.iter().any(|(key, value)| {
-        key.eq_ignore_ascii_case("text")
-            && value
-                .as_text()
-                .is_some_and(|text| text.contains(['\n', '\r', '\u{b}']))
-    })
-}
-
-fn text_semantics(props: &Props<'_>) -> Result<()> {
-    if has_text_controls(props) {
-        return Err(pending(
-            "OfficeCLI text controls are not integrated for this command target",
-        ));
-    }
-    Ok(())
 }
 
 fn set_fields<'a>(item: &'a BatchItem<'_>) -> Result<(&'a str, &'a Props<'a>)> {

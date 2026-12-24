@@ -177,14 +177,15 @@ impl Cells<'_> {
                     if !rich.text.chars().all(crate::shared::odf::xml::is_xml_char) {
                         rec.degraded(Category::Text, loc, Reason::NotRepresentable)?;
                     }
-                    // Paragraph text is already the string value. Supply an
-                    // explicit attribute when ODF whitespace folding or a
-                    // rich-text run boundary could change that value.
-                    if rich.text.starts_with(' ')
-                        || rich.text.ends_with(' ')
-                        || rich.text.contains("  ")
-                        || rich.text.contains(['\t', '\r', '\n'])
-                        || (!rich.runs.is_empty() && rich.text.contains(' '))
+                    // Calc uses an explicit string value instead of the spans.
+                    // Keep it for plain whitespace-sensitive strings and for
+                    // carriage returns, which paragraph boundaries cannot retain.
+                    if rich.text.contains('\r')
+                        || (rich.runs.is_empty()
+                            && (rich.text.starts_with(' ')
+                                || rich.text.ends_with(' ')
+                                || rich.text.contains("  ")
+                                || rich.text.contains(['\t', '\n'])))
                     {
                         out.push_str(r#" o:string-value=""#);
                         push_attribute(out, &rich.text);
@@ -238,16 +239,37 @@ impl Cells<'_> {
     }
 
     fn span(&self, out: &mut String, text: &str, font: Option<&str>) {
-        if text.is_empty() {
-            return;
+        // Calc drops inline tab and line-break elements inside cell spans.
+        // Character references keep tabs and significant spaces, and opening a
+        // new paragraph carries the run's formatting onto the following line.
+        for (i, line) in text.split('\n').enumerate() {
+            if i != 0 {
+                out.push_str("</text:p><text:p>");
+            }
+            if line.is_empty() {
+                continue;
+            }
+            if let Some(style) = font {
+                let _ = write!(out, r#"<text:span text:style-name="{style}">"#);
+            }
+            push_run_text(out, line);
+            if font.is_some() {
+                out.push_str("</text:span>");
+            }
         }
-        if let Some(style) = font {
-            let _ = write!(out, r#"<text:span text:style-name="{style}">"#);
-            push_text(out, text);
-            out.push_str("</text:span>");
-        } else {
-            push_text(out, text);
+    }
+}
+
+fn push_run_text(out: &mut String, text: &str) {
+    if text.starts_with(' ') || text.ends_with(' ') || text.contains("  ") {
+        for (i, part) in text.split(' ').enumerate() {
+            if i != 0 {
+                out.push_str("&#32;");
+            }
+            push_text(out, part);
         }
+    } else {
+        push_text(out, text);
     }
 }
 
@@ -358,5 +380,49 @@ fn final_calendar_day_in_both_workbook_epochs() {
             Some("9999-12-31")
         );
         assert!(iso_value(serial + 1., Kind::Date, mac).is_none());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn rich_whitespace_does_not_override_calc_spans() {
+    use super::super::write;
+    let mut book = Workbook::default();
+    let mut sheet = Sheet::new("Words");
+    for (id, suffix) in ["two words", " leading", "trailing ", "a  b", "a\tb", "a\nb"]
+        .into_iter()
+        .enumerate()
+    {
+        let id = u32::try_from(id).unwrap();
+        book.strings.push(RichText {
+            text: format!("one{suffix}"),
+            runs: vec![Run { start: 3, font: 0 }],
+            phonetic: None,
+        });
+        sheet.cells.push(Cell {
+            row: id,
+            column: 0,
+            xf: 0,
+            value: Value::Text(id),
+            formula: None,
+        });
+    }
+    book.sheets.push(sheet);
+    let options = crate::Options::new();
+    let bytes = write::write(&book, &Default::default(), &mut Recorder::new(&options)).unwrap();
+    let package = litchi_ods::Package::from_bytes(&bytes).unwrap();
+    let archive = litchi_odf_common::core::package::Package::new(&bytes).unwrap();
+    let source = String::from_utf8(archive.get_file("content.xml").unwrap()).unwrap();
+    assert!(!source.contains(":string-value="));
+    assert!(source.contains("two words</text:span>"));
+    assert!(source.contains("a&#32;&#32;b"));
+    assert!(source.contains("a&#9;b"));
+    assert!(source.contains("a</text:span></text:p><text:p><text:span"));
+    for (cell, original) in package.workbook().unwrap().sheets()[0]
+        .rows
+        .iter()
+        .zip(&book.strings)
+    {
+        assert_eq!(cell.cells[0].text, original.text);
     }
 }

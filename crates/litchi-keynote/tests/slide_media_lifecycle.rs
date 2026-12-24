@@ -12,12 +12,11 @@ use std::{
 };
 
 use litchi_iwa_archive::{Limits, package::Catalog};
+use litchi_iwa_codecs::keynote::media_lifecycle as lifecycle_codec;
 use litchi_iwa_common::wire::append_length_delimited_field;
 use litchi_iwa_core::{Archive, FieldInfo, FieldType, SnappyStream};
 use litchi_iwa_protos::Message as _;
-use litchi_iwa_protos::{
-    keynote_media_lifecycle_codec as lifecycle_codec, kn, tsa, tsd, tsp, tswp,
-};
+use litchi_iwa_protos::{kn, tsa, tsd, tsp, tswp};
 use litchi_keynote::{
     MovieSelector, OpenOptions, Package, SlideSelector, SourceLimits,
     slide::media::data::MediaPart, slide::media::lifecycle::Error as SlideMediaLifecycleError,

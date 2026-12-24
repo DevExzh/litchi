@@ -25,6 +25,7 @@ pub use rewrite::{
     rewrite_chart_title, rewrite_chart_title_extension, rewrite_chart_title_with_report,
 };
 
+#[path = "title_wire.rs"]
 mod wire;
 use wire::{ParseItem, next_strict_field, parse_strict_field, require_canonical_bool};
 
@@ -338,7 +339,7 @@ pub enum WireResourceLimit {
     Nesting { observed: u32, maximum: u32 },
 }
 
-/// Failure from strict chart-title preflight or the private Buffa view.
+/// Failure from strict chart-title preflight or the hidden Buffa view.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeError {
     kind: DecodeErrorKind,

@@ -12,11 +12,14 @@
 //! unified writes stage checked scene splices on one `Package::edit()`.
 
 pub(crate) mod children;
+mod crop;
 mod graphic;
 mod nav;
 mod node;
 mod parts;
+mod picture;
 mod registry;
+mod slide;
 mod spec;
 mod table;
 mod text;
@@ -54,6 +57,8 @@ struct OdpState {
     odf_options: litchi_odf_common::OpenOptions,
     /// The scene index of the owner's `content.xml`, built on first use.
     scene: OnceLock<Scene>,
+    /// Only internal drawing links need a name-to-page index.
+    page_names: OnceLock<std::collections::HashMap<String, usize>>,
     #[cfg(feature = "markdown")]
     markdown_slides: OnceLock<(Vec<(usize, String)>, bool)>,
     /// The automatic styles of `content.xml`, indexed on first use.
@@ -184,6 +189,7 @@ impl Odp {
             origin,
             odf_options,
             scene: OnceLock::new(),
+            page_names: OnceLock::new(),
             #[cfg(feature = "markdown")]
             markdown_slides: OnceLock::new(),
             styles: OnceLock::new(),
@@ -223,6 +229,7 @@ impl Odp {
                 origin,
                 odf_options: shared.odf_options,
                 scene: OnceLock::new(),
+                page_names: OnceLock::new(),
                 #[cfg(feature = "markdown")]
                 markdown_slides: OnceLock::new(),
                 styles: OnceLock::new(),
@@ -373,10 +380,7 @@ impl Odp {
             OdpOwner::Eager { presentation, .. } => Ok(presentation.content_xml()),
             #[cfg(any(unix, windows))]
             OdpOwner::Source { presentation, .. } => presentation.content_xml().map_err(core_error),
-            OdpOwner::Flat(flat) => std::str::from_utf8(flat.as_bytes()).map_err(|_| {
-                Error::new(Code::CorruptFile, "the flat ODP document is not UTF-8")
-                    .with_format(FileFormat::Odp)
-            }),
+            OdpOwner::Flat(flat) => Ok(flat.content_xml()),
         }
     }
 
@@ -456,11 +460,15 @@ impl Odp {
         if let Some(annotations) = self.0.annotations.get() {
             return Ok(annotations);
         }
-        let annotations = litchi_odp::annotation::inventory(
-            self.content_xml()?,
-            &self.odf_options().xml_limits_value(),
-        )
-        .map_err(core_error)?;
+        // Slide queries need a child count. Avoid a second XML walk just
+        // to count comments when no annotation element can be present.
+        let xml = self.content_xml()?;
+        let annotations = if xml.contains("annotation") {
+            litchi_odp::annotation::inventory(xml, &self.odf_options().xml_limits_value())
+                .map_err(core_error)?
+        } else {
+            Vec::new()
+        };
         Ok(self.0.annotations.get_or_init(|| annotations))
     }
 
@@ -602,7 +610,7 @@ impl Odp {
         write::set_with_limits(self, target, props, limits)
     }
 
-    /// Add a slide, a text box or a paragraph.
+    /// Add a slide, text box, picture or paragraph.
     pub(crate) fn add<'p, 'n>(
         &self,
         parent: crate::path::PathArg<'p>,

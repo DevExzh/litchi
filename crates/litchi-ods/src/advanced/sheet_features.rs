@@ -17,7 +17,8 @@
 mod content;
 pub mod drawing;
 pub mod layout;
-pub(super) use content::splice_sheet;
+pub(crate) use content::splice_sheet;
+pub mod runs;
 pub(crate) mod view;
 pub use view::ViewChange;
 
@@ -549,8 +550,8 @@ fn odff_reference(inner: &str) -> String {
 
 /// One row run: its span, first logical row and repeat count.
 #[derive(Debug, Clone, Copy)]
-struct RowRun {
-    span: usize,
+pub(super) struct RowRun {
+    pub(super) span: usize,
     first: u32,
     repeat: u32,
 }
@@ -576,44 +577,76 @@ fn repeat_of(xml: &str, span: &Span, name: &[u8]) -> Result<u32> {
 }
 
 /// The row runs of a table, through row groups and header rows.
-fn row_runs(xml: &str, spans: &[Span], table: usize) -> Result<Vec<RowRun>> {
+pub(super) fn row_runs(xml: &str, spans: &[Span], table: usize) -> Result<Vec<RowRun>> {
+    line_runs(xml, spans, table, true)
+}
+
+fn column_runs(xml: &str, spans: &[Span], table: usize) -> Result<Vec<RowRun>> {
+    line_runs(xml, spans, table, false)
+}
+
+fn line_runs(xml: &str, spans: &[Span], table: usize, rows: bool) -> Result<Vec<RowRun>> {
     let mut out = Vec::new();
-    let mut next = 0u32;
-    collect_rows(xml, spans, table, &mut next, &mut out)?;
+    let mut first = 0u32;
+    let mut walk = crate::worksheet::lines::Lines::new(table, rows);
+    let key: &[u8] = if rows {
+        b"table:number-rows-repeated"
+    } else {
+        b"table:number-columns-repeated"
+    };
+    for (index, span) in spans.iter().enumerate().skip(table + 1) {
+        if span.start >= spans[table].end {
+            break;
+        }
+        if span.namespace.as_deref() == Some(TABLE)
+            && walk.visit(span.parent, index, span.local.as_bytes())
+        {
+            let repeat = repeat_of(xml, span, key)?;
+            out.push(RowRun {
+                span: index,
+                first,
+                repeat,
+            });
+            first = first.saturating_add(repeat);
+        }
+    }
     Ok(out)
 }
 
-fn collect_rows(
+/// Remove empty containers along with their last line, keeping sibling
+/// markup and enclosing groups that still have other children.
+pub(super) fn physical_line(
     xml: &str,
     spans: &[Span],
-    parent: usize,
-    next: &mut u32,
-    out: &mut Vec<RowRun>,
-) -> Result<()> {
-    for (index, span) in spans.iter().enumerate().skip(parent + 1) {
-        if span.start >= spans[parent].end {
+    table: usize,
+    position: usize,
+    rows: bool,
+) -> Result<Range<usize>> {
+    let (axis, count) = if rows {
+        ("row", "number-rows-repeated")
+    } else {
+        ("column", "number-columns-repeated")
+    };
+    let runs = line_runs(xml, spans, table, rows)?;
+    let index = runs
+        .get(position)
+        .ok_or_else(|| invalid_error(format!("ODS physical {axis} position is out of bounds")))?
+        .span;
+    if super::resolved_attribute(xml, spans, index, TABLE, count)?.is_some_and(|value| value != "1")
+    {
+        return invalid(format!("ODS {axis} removal refuses repeated physical runs"));
+    }
+    let mut outer = &spans[index];
+    while let Some(p) = outer.parent.filter(|p| *p != table) {
+        let wrap = &spans[p];
+        if !xml[wrap.tag_end..outer.start].trim().is_empty()
+            || !xml[outer.end..wrap.close_start].trim().is_empty()
+        {
             break;
         }
-        if span.parent != Some(parent) || span.namespace.as_deref() != Some(TABLE) {
-            continue;
-        }
-        match span.local.as_str() {
-            "table-row" => {
-                let repeat = repeat_of(xml, span, b"table:number-rows-repeated")?;
-                out.push(RowRun {
-                    span: index,
-                    first: *next,
-                    repeat,
-                });
-                *next = next.saturating_add(repeat);
-            },
-            "table-row-group" | "table-header-rows" | "table-rows" => {
-                collect_rows(xml, spans, index, next, out)?;
-            },
-            _ => {},
-        }
+        outer = wrap;
     }
-    Ok(())
+    Ok(outer.start..outer.end)
 }
 
 /// The cell runs of a row (covered cells included).
@@ -639,47 +672,6 @@ fn cell_runs(xml: &str, spans: &[Span], row: usize) -> Result<Vec<CellRun>> {
         next = next.saturating_add(repeat);
     }
     Ok(out)
-}
-
-/// The column runs of a table, through column groups and header columns.
-fn column_runs(xml: &str, spans: &[Span], table: usize) -> Result<Vec<RowRun>> {
-    let mut out = Vec::new();
-    let mut next = 0u32;
-    collect_columns(xml, spans, table, &mut next, &mut out)?;
-    Ok(out)
-}
-
-fn collect_columns(
-    xml: &str,
-    spans: &[Span],
-    parent: usize,
-    next: &mut u32,
-    out: &mut Vec<RowRun>,
-) -> Result<()> {
-    for (index, span) in spans.iter().enumerate().skip(parent + 1) {
-        if span.start >= spans[parent].end {
-            break;
-        }
-        if span.parent != Some(parent) || span.namespace.as_deref() != Some(TABLE) {
-            continue;
-        }
-        match span.local.as_str() {
-            "table-column" => {
-                let repeat = repeat_of(xml, span, b"table:number-columns-repeated")?;
-                out.push(RowRun {
-                    span: index,
-                    first: *next,
-                    repeat,
-                });
-                *next = next.saturating_add(repeat);
-            },
-            "table-column-group" | "table-header-columns" | "table-columns" => {
-                collect_columns(xml, spans, index, next, out)?;
-            },
-            _ => {},
-        }
-    }
-    Ok(())
 }
 
 /// The logical cell of every table-cell span of a table.
@@ -897,7 +889,10 @@ fn read_spans(
     for container in descendants_of(spans, OFFICE, "spreadsheet", TABLE, "database-ranges") {
         for range in children(spans, container, TABLE, "database-range") {
             let span = &spans[range];
-            if attribute(xml, span, b"table:display-filter-buttons")?.as_deref() != Some("true") {
+            if !matches!(
+                attribute(xml, span, b"table:display-filter-buttons")?.as_deref(),
+                Some("true" | "1")
+            ) {
                 continue;
             }
             let Some(target) = attribute(xml, span, b"table:target-range-address")? else {
@@ -1603,7 +1598,7 @@ pub(crate) fn add_format(
 
 /// Where a sheet extension element goes: after the last column, row or
 /// shapes child (LibreOffice writes `calcext` elements after the rows).
-fn after_rows(spans: &[Span], table: usize) -> usize {
+pub(super) fn after_rows(spans: &[Span], table: usize) -> usize {
     spans
         .iter()
         .filter(|span| span.parent == Some(table))
@@ -1903,7 +1898,7 @@ pub(crate) fn style_cells(
         "table:style-name",
         Some(style),
     )?;
-    splice_part(source, "content.xml", edits, max).map(Some)
+    splice_sheet(source, edits, max).map(Some)
 }
 
 /// Set (or clear) attribute `name` on every cell of `rects`, splitting the
@@ -2418,27 +2413,39 @@ fn auto_filter_span(
     xml: &str,
     spans: &[Span],
     sheet: &str,
-    anonymous: &str,
+    anonymous: &mut String,
 ) -> Result<(Option<usize>, Option<usize>, usize)> {
     let container = descendants_of(spans, OFFICE, "spreadsheet", TABLE, "database-ranges")
         .first()
         .copied();
     let mut found = None;
     let mut count = 0;
+    let mut collision = false;
+    let mut largest = 0_u64;
     if let Some(container) = container {
         for index in children(spans, container, TABLE, "database-range") {
             count += 1;
             let span = &spans[index];
+            let name = attribute(xml, span, b"table:name")?;
+            if let Some(n) = name
+                .as_deref()
+                .and_then(|s| s.strip_prefix("__Anonymous_Sheet_DB__"))
+                .and_then(|s| s.parse::<u64>().ok())
+            {
+                largest = largest.max(n);
+                collision |= name.as_deref() == Some(anonymous.as_str());
+            }
             let owner = attribute(xml, span, b"table:target-range-address")?
                 .and_then(|address| parse_address(&address))
                 .and_then(|(owner, _)| owner);
             if owner.as_deref() != Some(sheet) {
                 continue;
             }
-            let buttons =
-                attribute(xml, span, b"table:display-filter-buttons")?.as_deref() == Some("true");
-            let name = attribute(xml, span, b"table:name")?;
-            if buttons || name.as_deref() == Some(anonymous) {
+            let buttons = matches!(
+                attribute(xml, span, b"table:display-filter-buttons")?.as_deref(),
+                Some("true" | "1")
+            );
+            if buttons || name.as_deref() == Some(anonymous.as_str()) {
                 if found.is_some() {
                     return Err(Error::Refused(litchi_core::edit::Refusal::new(
                         litchi_core::edit::RefusalKind::UnsupportedOperation,
@@ -2449,6 +2456,12 @@ fn auto_filter_span(
                 found = Some(index);
             }
         }
+    }
+    if collision && found.is_none() {
+        let next = largest
+            .checked_add(1)
+            .ok_or_else(|| invalid_error("ODS database range names exhausted"))?;
+        *anonymous = format!("__Anonymous_Sheet_DB__{next}");
     }
     Ok((container, found, count))
 }
@@ -2467,8 +2480,8 @@ pub(crate) fn set_auto_filter(
         .iter()
         .position(|index| *index == table)
         .unwrap_or(0);
-    let anonymous = format!("__Anonymous_Sheet_DB__{sheet_index}");
-    let (container, existing, count) = auto_filter_span(&xml, &spans, sheet, &anonymous)?;
+    let mut anonymous = format!("__Anonymous_Sheet_DB__{sheet_index}");
+    let (container, existing, count) = auto_filter_span(&xml, &spans, sheet, &mut anonymous)?;
     let edit = match (range, existing) {
         (None, None) => return Ok(source.to_vec()),
         (None, Some(index)) => {
@@ -2539,7 +2552,7 @@ pub(crate) fn set_auto_filter(
             }
         },
     };
-    splice_part(source, "content.xml", vec![edit], max_output)
+    splice_sheet(source, vec![edit], max_output)
 }
 
 // ---------------------------------------------------------------------------

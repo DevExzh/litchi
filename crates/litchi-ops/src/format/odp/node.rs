@@ -276,6 +276,10 @@ impl<'f> Node<'f> {
     /// The node's text member.
     pub(crate) fn text_member(&self) -> Result<Option<Cow<'f, str>>> {
         Ok(match &self.item {
+            Item::Slide(page) => self
+                .scene
+                .page(*page)
+                .map(|p| Cow::Owned(super::slide::text(p))),
             Item::Object(_, Kind::Shape) => self.object().map(|object| Cow::Owned(object.text())),
             Item::Object(_, Kind::Table) => self.object().and_then(Object::table).map(|table| {
                 let mut text = String::new();
@@ -556,7 +560,9 @@ enum PropValues<'a> {
     },
     Slide {
         page: &'a litchi_odp::scene::Page,
+        file: &'a Odp,
         number: usize,
+        settings: std::cell::OnceCell<Option<litchi_odp::scene::PageSettings>>,
     },
     /// An object, with its text story for the shared character
     /// formatting read on demand.
@@ -566,6 +572,7 @@ enum PropValues<'a> {
         &'a Odp,
         std::cell::OnceCell<Option<litchi_odp::scene::parts::GraphicProperties<'a>>>,
     ),
+    Picture(&'a Object, &'a Odp, super::picture::Properties<'a>),
     /// A paragraph or run with the character properties its style chain
     /// resolves to.
     Paragraph(
@@ -616,7 +623,9 @@ impl<'a> Props<'a> {
             Item::Slide(page) => match scene.page(*page) {
                 Some(slide) => PropValues::Slide {
                     page: slide,
+                    file: node.file,
                     number: page + 1,
+                    settings: std::cell::OnceCell::new(),
                 },
                 None => PropValues::None,
             },
@@ -628,6 +637,9 @@ impl<'a> Props<'a> {
                     kind: *kind,
                     file: node.file,
                 }),
+            Item::Object(_, Kind::Picture) => node.object().map_or(PropValues::None, |object| {
+                PropValues::Picture(object, node.file, Default::default())
+            }),
             Item::Object(..) => node.object().map_or(PropValues::None, |object| {
                 let story = node.own_story().and_then(|story| scene.story(&story));
                 PropValues::Object(object, story, node.file, std::cell::OnceCell::new())
@@ -783,13 +795,30 @@ impl<'a> Props<'a> {
                     }
                 },
             },
-            PropValues::Slide { page, number } => match key {
+            PropValues::Slide {
+                page,
+                number,
+                file,
+                settings,
+            } => match key {
                 "name" => text(page.name()),
                 "slideNumber" => Some(count(*number)),
                 "title" => owned(page.title()),
                 "layout" => text(page.layout()),
                 "master" => text(page.master_page()),
-                _ => None,
+                "text" => owned(Some(super::slide::text(page))),
+                "notes" => owned(page.notes()?.text()),
+                _ => super::slide::read(file, page, settings, index),
+            },
+            PropValues::Picture(object, file, props) => {
+                if index >= super::spec::FRAME_PROPS.len() {
+                    props.get(file, object, key, index)
+                } else {
+                    object_value(object, key)
+                }
+            },
+            PropValues::Object(object, _, file, _) if key == "link" => {
+                owned(super::picture::link(file, object))
             },
             PropValues::Object(object, _, file, graphic)
                 if matches!(self.kind, Kind::Shape | Kind::Placeholder)
@@ -806,7 +835,7 @@ impl<'a> Props<'a> {
                     return Some(Value::Token(if vertical { "eaVert" } else { "horizontal" }));
                 }
                 let style = graphic.get_or_init(|| {
-                    object.style_name()?;
+                    object.style_name().or(object.text_style_name())?;
                     file.scene().ok()?.graphic_properties(
                         file.content_xml().ok()?,
                         file.automatic_styles().ok()?,
@@ -1048,7 +1077,7 @@ fn link_values(node: &Node<'_>) -> Result<(Option<String>, Option<String>)> {
                 return Ok((None, None));
             };
             if let Some(click) = litchi_odp::scene::parts::shape_click(xml, shape) {
-                (super::parts::click_link(scene, &click), None)
+                (super::parts::click_link(node.file, &click), None)
             } else {
                 shape
                     .story()

@@ -4,7 +4,7 @@ use litchi_core::{Error, Result};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
-use super::xml::{Ns, Prefixes};
+use super::xml::{Ns, Prefixes, attribute};
 use super::{AutomaticInsert, Kind, NONE, NodeData, StyleData, StylePart, Tree};
 
 /// The most nodes one body index holds.
@@ -18,6 +18,7 @@ enum Open {
     /// Outside `office:text`, or an element without index meaning.
     Plain,
     HeaderRows,
+    Numbered(u32),
     /// An indexed element.
     Node(u32),
     /// A subtree the index skips (tracked changes, forms, declarations).
@@ -36,6 +37,9 @@ struct Builder<'x> {
     xml: &'x str,
     prefixes: Prefixes,
     nodes: Vec<NodeData>,
+    numbered: Vec<super::numbering::Wrapper>,
+    native_ids: Vec<(Box<str>, u32)>,
+    list_ids: Vec<(Box<str>, u32)>,
     styles: Vec<StyleData>,
     stack: Vec<Open>,
     /// The open character-data run and its container.
@@ -52,8 +56,11 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
     }
     let mut builder = Builder {
         xml: content,
-        prefixes: Prefixes::of_root(content),
+        prefixes: Prefixes::styles(content),
         nodes: Vec::new(),
+        numbered: Vec::new(),
+        list_ids: Vec::new(),
+        native_ids: Vec::new(),
         styles: Vec::new(),
         stack: Vec::new(),
         segment: None,
@@ -75,7 +82,7 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
     let automatic_names = super::names::index(&mut builder.styles, 0, content, &builder.prefixes);
     let mut has_common_formatting = false;
     let mut styles_out = builder.styles;
-    let style_prefixes = styles.map(Prefixes::of_root).unwrap_or_default();
+    let style_prefixes = styles.map(Prefixes::styles).unwrap_or_default();
     let mut common_names = Vec::new();
     let mut common_insert = None;
     let mut shared_automatic = None;
@@ -92,10 +99,17 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
             .any(|s| s.text.is_some() || s.paragraph.is_some());
         common_names = super::names::index(&mut styles_out, first, styles_xml, &style_prefixes);
     }
+    super::names::sort_names(&mut builder.list_ids);
+    super::names::sort_names(&mut builder.native_ids);
     Ok(Tree {
         prefixes: builder.prefixes,
         style_prefixes,
         nodes: builder.nodes,
+        numbered: builder.numbered,
+        list_ids: builder.list_ids,
+        native_ids: builder.native_ids,
+        lists: Default::default(),
+        links: Default::default(),
         styles: styles_out,
         automatic_names,
         common_names,
@@ -105,19 +119,6 @@ pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
         column_defaults: Default::default(),
         automatic_insert,
         shared_automatic,
-    })
-}
-
-fn attribute<'t>(
-    tag: &'t str,
-    prefixes: &Prefixes,
-    ns: Ns,
-    local: &str,
-) -> Option<std::borrow::Cow<'t, str>> {
-    super::xml::attributes(tag).find_map(|(name, value)| {
-        prefixes
-            .is(name.as_bytes(), ns, local)
-            .then(|| super::xml::unescape(value))
     })
 }
 
@@ -174,7 +175,7 @@ impl Builder<'_> {
                 Open::Node(id) => return Some((*id, direct)),
                 Open::Excluded => return None,
                 Open::Body => return Some((0, direct)),
-                Open::Plain | Open::HeaderRows | Open::Space => direct = false,
+                Open::Plain | Open::HeaderRows | Open::Space | Open::Numbered(_) => direct = false,
                 Open::AutomaticStyles | Open::Style(_) => return None,
             }
         }
@@ -220,11 +221,11 @@ impl Builder<'_> {
     fn open(&mut self, tag: &BytesStart<'_>, start: u32, end: u32, empty: bool) -> Result<Open> {
         let name = tag.name();
         let name = name.as_ref();
-        let resolved = self.prefixes.resolve(name);
-        // Root bookkeeping outside the body.
         if !self.in_body() {
+            let resolved = self.prefixes.style_name(start, name);
             return Ok(self.open_outside(resolved, start, end, empty));
         }
+        let resolved = self.prefixes.resolve(name);
         let Some((ns, local)) = resolved else {
             self.segment = None;
             return Ok(Open::Plain);
@@ -240,6 +241,64 @@ impl Builder<'_> {
         }
         if (ns, local) == (Ns::Table, b"table-header-rows".as_slice()) {
             return Ok(Open::HeaderRows);
+        }
+        if ns == Ns::Text && matches!(local, b"numbered-paragraph" | b"list" | b"list-item") {
+            // Keep an authored paragraph at its original address. A nested
+            // list below the paragraph itself is still indexed normally.
+            if self.numbered.last().is_some_and(|w| {
+                w.group != 0 && w.node as usize == self.nodes.len() && w.end == w.open_end
+            }) {
+                return Ok(Open::Plain);
+            }
+            let tag = &self.xml[start as usize..end as usize];
+            if local == b"list"
+                && tag.contains("xml:id")
+                && let Some(id) = attribute(tag, &self.prefixes, Ns::Xml, "id")
+            {
+                let anchor = empty && id.starts_with("litchiList") && tag.matches('=').count() == 1;
+                self.native_ids
+                    .push((id.into_owned().into_boxed_str(), start));
+                if anchor {
+                    return Ok(Open::Plain);
+                }
+            }
+            let legacy = local == b"numbered-paragraph";
+            let id = if legacy {
+                attribute(tag, &self.prefixes, Ns::Text, "list-id")
+            } else if local == b"list" && tag.contains("litchi_") {
+                attribute(tag, &self.prefixes, Ns::Text, "continue-list")
+            } else {
+                None
+            };
+            let group = if legacy {
+                0
+            } else {
+                id.as_deref()
+                    .and_then(super::numbering::group_id)
+                    .unwrap_or_default()
+            };
+            if !empty && (legacy || group != 0) {
+                if let Some(id) = id
+                    && self
+                        .list_ids
+                        .last()
+                        .is_none_or(|(prev, _)| prev.as_ref() != id)
+                {
+                    self.list_ids
+                        .push((id.into_owned().into_boxed_str(), self.nodes.len() as u32));
+                }
+                let i = self.numbered.len();
+                self.numbered.push(super::numbering::Wrapper {
+                    node: self.nodes.len() as u32,
+                    group,
+                    bullet: tag.contains("litchi_Bullet"),
+                    start,
+                    open_end: end,
+                    close: end,
+                    end,
+                });
+                return Ok(Open::Numbered(i as u32));
+            }
         }
         let Some(kind) = self.kind(ns, local, start, end) else {
             return Ok(Open::Plain);
@@ -410,6 +469,11 @@ impl Builder<'_> {
 
     fn close(&mut self, open: Open, start: u32, end: u32) {
         match open {
+            Open::Numbered(i) => {
+                let wrapper = &mut self.numbered[i as usize];
+                wrapper.close = start;
+                wrapper.end = end;
+            },
             Open::Node(id) => {
                 let data = &mut self.nodes[id as usize];
                 data.close_start = start;
@@ -492,7 +556,7 @@ fn common_styles(
             Event::Start(tag) | Event::Empty(tag) => {
                 let empty = matches!(xml.as_bytes().get(end as usize - 2), Some(b'/'));
                 let name = tag.name();
-                let resolved = prefixes.resolve(name.as_ref());
+                let resolved = prefixes.style_name(start, name.as_ref());
                 match resolved {
                     Some((Ns::Office, b"automatic-styles")) if depth == 1 && empty => {
                         automatic = Some(start..end);

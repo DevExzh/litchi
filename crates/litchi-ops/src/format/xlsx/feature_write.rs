@@ -389,13 +389,22 @@ impl Xlsx {
         let Item::Table(table) = node.item() else {
             return Ok(None);
         };
-        let change = crate::format::workbook::table::Change::read(props)?;
-        let mut style = table.part.table().style_info.clone().unwrap_or_default();
-        let styling = change.name.is_some()
-            || change.rows.is_some()
-            || change.columns.is_some()
-            || change.first.is_some()
-            || change.last.is_some();
+        let before = table.part.table();
+        let (rename, change) = super::names::table_changes(props, before)?;
+        let mut style = before.style_info.clone().unwrap_or_default();
+        let styling = change.name.as_ref().is_some_and(|v| *v != style.name)
+            || change
+                .rows
+                .is_some_and(|v| Some(v) != style.show_row_stripes)
+            || change
+                .columns
+                .is_some_and(|v| Some(v) != style.show_column_stripes)
+            || change
+                .first
+                .is_some_and(|v| Some(v) != style.show_first_column)
+            || change
+                .last
+                .is_some_and(|v| Some(v) != style.show_last_column);
         if let Some(name) = change.name {
             style.name = name;
         }
@@ -414,10 +423,32 @@ impl Xlsx {
         let base = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut edit =
             base.edit_worksheet_settings(part_edit_options(&base, limits.max_snapshot_bytes()))?;
+        if let Some((key, name)) = rename {
+            edit.rename_table(node.sheet_position(), table.index, name)
+                .map_err(|err| {
+                    match err {
+                        xlsx::Error::Refused(_) | xlsx::Error::Unsupported { .. } => {
+                            error(Code::UnsupportedProperty, err.to_string())
+                        },
+                        _ => authored(err),
+                    }
+                    .with_property_wire(key)
+                })?;
+        }
         if styling {
             edit.set_table_style(node.sheet_position(), table.index, &style)?;
         }
-        if change.reference.is_some() || change.header.is_some() || change.total.is_some() {
+        if change
+            .reference
+            .is_some_and(|r| before.range().ok() != Some(r))
+            || change
+                .header
+                .is_some_and(|v| u32::from(v) != before.header_row_count.unwrap_or(1))
+            || change.total.is_some_and(|v| {
+                u32::from(v) != before.totals_row_count.unwrap_or(0)
+                    || before.totals_row_shown.is_some_and(|shown| shown != v)
+            })
+        {
             edit.set_table_layout(
                 node.sheet_position(),
                 table.index,
@@ -425,7 +456,21 @@ impl Xlsx {
                 change.header,
                 change.total,
             )
-            .map_err(authored)?;
+            .map_err(|err| {
+                if matches!(err, xlsx::Error::Unsupported { .. }) {
+                    let field = if change.reference.is_some() {
+                        "ref"
+                    } else {
+                        "totalRow"
+                    };
+                    let key = props
+                        .iter()
+                        .find(|(k, _)| k.as_str().eq_ignore_ascii_case(field));
+                    return error(Code::UnsupportedProperty, err.to_string())
+                        .with_property_wire(key.map_or(field, |(k, _)| k.as_str()));
+                }
+                authored(err)
+            })?;
         }
         let commit = edit.commit()?;
         let changed = commit.diagnostics().changed();
@@ -2497,6 +2542,25 @@ fn validation_formula(
     )?))
 }
 
+fn check_dropdown(source: &xlsx::Package, sheet: usize, props: &Props<'_>) -> Result<()> {
+    if let Some((key, _)) = props
+        .iter()
+        .find(|(k, _)| k.as_str().eq_ignore_ascii_case("showDropDown"))
+        && let Some(tab) = source.workbook_ref().sheet(sheet)?
+        && tab
+            .protection()?
+            .sheet_protection()
+            .is_some_and(|p| p.sheet_locked())
+    {
+        return Err(error(
+            Code::UnsupportedProperty,
+            "the worksheet protects the validation dropdown",
+        )
+        .with_property_wire(key.as_str()));
+    }
+    Ok(())
+}
+
 fn apply_validation(
     validation: &mut xlsx::data_validation::Validation,
     props: &Props<'_>,
@@ -2505,7 +2569,33 @@ fn apply_validation(
     use xlsx::data_validation::{
         ListSource, Sqref, ValidationErrorStyle, ValidationOperator, ValidationType,
     };
-    let admitted = admit(&features::VALIDATION_TABLE, operation, props)?;
+    let dropdown = props
+        .iter()
+        .find(|(key, _)| key.as_str().eq_ignore_ascii_case("showDropDown"));
+    let admitted = admit(&features::VALIDATION_TABLE, operation, props).map_err(|err| {
+        if let Some((key, _)) = dropdown
+            && err.property_wire() == Some("showDropDown")
+        {
+            return err.with_property_wire(key.as_str());
+        }
+        err
+    })?;
+    let flag = |key| {
+        admitted
+            .iter()
+            .find(|entry| entry.0 == key)
+            .map(|entry| entry.2.flag())
+    };
+    if let Some((key, _)) = dropdown
+        && let Some(visible) = flag(ValidationKey::InCellDropdown)
+        && flag(ValidationKey::ShowDropDown) == Some(visible)
+    {
+        return Err(error(
+            Code::UnsupportedProperty,
+            "showDropDown must be the inverse of inCellDropdown",
+        )
+        .with_property_wire(key.as_str()));
+    }
     // The type first: a list's formula is quoted by type.
     for (key, name, arg) in &admitted {
         if *key == ValidationKey::Type {
@@ -2591,6 +2681,7 @@ fn apply_validation(
                 );
             },
             ValidationKey::InCellDropdown => validation.set_show_drop_down(!arg.flag()),
+            ValidationKey::ShowDropDown => validation.set_show_drop_down(arg.flag()),
         }
     }
     validation.validate().map_err(authored)
@@ -2629,6 +2720,7 @@ impl Xlsx {
         validation.set_show_input_message(true);
         apply_validation(&mut validation, props, Operation::Add)?;
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+        check_dropdown(&source, parent.sheet, props)?;
         let mut edit = source.edit_data_validations_with_options(part_edit_options(
             &source,
             limits.max_snapshot_bytes(),
@@ -2698,6 +2790,11 @@ impl Xlsx {
         let (collection, item) = locate(&collections, feature.index)?;
         let mut validations = collections[collection].validations().to_vec();
         apply_validation(&mut validations[item], props, Operation::Set)?;
+        if validations[item].show_drop_down()
+            != collections[collection].validations()[item].show_drop_down()
+        {
+            check_dropdown(&source, sheet, props)?;
+        }
         let changed_rects = rects(validations[item].sqref());
         let clash = collections.iter().enumerate().any(|(position, held)| {
             held.validations().iter().enumerate().any(|(index, other)| {
@@ -2712,10 +2809,12 @@ impl Xlsx {
             )
             .with_property_wire("ref"));
         }
-        collections[collection]
-            .set_validations(validations)
-            .map_err(authored)?;
-        edit.set_validations(sheet, collections).map_err(authored)?;
+        if validations[item] != collections[collection].validations()[item] {
+            collections[collection]
+                .set_validations(validations)
+                .map_err(authored)?;
+            edit.set_validations(sheet, collections).map_err(authored)?;
+        }
         let commit = edit.commit()?;
         let changed = commit.diagnostics().changed();
         let native_patch_bytes = commit.patch().retained_bytes();

@@ -311,6 +311,7 @@ pub(crate) struct SheetSettings {
     common: super::spec::print::Settings,
     paper: Option<u32>,
     fit: Option<(u16, u16)>,
+    fit_enabled: bool,
     breaks: xlsx::page_breaks::PageBreaks,
     protection: xlsx::sheet_protection::ProtectionDetails,
 }
@@ -329,6 +330,10 @@ fn break_ids(collection: Option<&xlsx::page_breaks::Collection>) -> Option<Value
 }
 
 impl SheetSettings {
+    pub(crate) fn active_fit(&self) -> Option<(u16, u16)> {
+        self.fit_enabled.then_some(self.fit.unwrap_or((1, 1)))
+    }
+
     pub(super) fn value(&self, index: usize) -> Option<Value<'static>> {
         // The XLSX-only keys follow the common sheet print table.
         let Some(slot) = index.checked_sub(super::spec::print::SHEET.len()) else {
@@ -336,7 +341,10 @@ impl SheetSettings {
         };
         match slot {
             0 => self.paper.map(int),
-            1 => self.fit.map(|(w, h)| owned(format!("{w}x{h}"))),
+            1 => self
+                .fit
+                .or_else(|| self.active_fit())
+                .map(|(w, h)| owned(format!("{w}x{h}"))),
             2 => break_ids(self.breaks.horizontal()),
             3 => break_ids(self.breaks.vertical()),
             4 => self.protection.password_hash.clone().map(owned),
@@ -357,7 +365,7 @@ impl SheetHandle {
         request: Option<&str>,
     ) -> Result<SheetSettings> {
         let mut protection = xlsx::sheet_protection::ProtectionDetails::default();
-        let sheet = self.sheet_settings(file, pos, request, &mut protection)?;
+        let (sheet, fit_enabled) = self.sheet_settings(file, pos, request, &mut protection)?;
         let mut paper = None;
         let mut fit = None;
         let mut breaks = Default::default();
@@ -396,6 +404,7 @@ impl SheetHandle {
             common,
             paper,
             fit,
+            fit_enabled,
             breaks,
             protection,
         })
@@ -407,11 +416,12 @@ impl SheetHandle {
         pos: usize,
         request: Option<&str>,
         protection: &mut xlsx::sheet_protection::ProtectionDetails,
-    ) -> Result<crate::format::workbook::settings::Settings> {
+    ) -> Result<(crate::format::workbook::settings::Settings, bool)> {
         use crate::format::workbook::settings::{Settings, wants};
         let mut out = Settings::default();
+        let mut fit_enabled = false;
         if !self.is_grid() {
-            return Ok(out);
+            return Ok((out, false));
         }
         if wants(request, "freeze") || wants(request, "zoom") {
             let views = match self {
@@ -422,11 +432,15 @@ impl SheetHandle {
                 out.view(view.view());
             }
         }
-        if wants(request, "tabColor") {
+        if wants(request, "tabColor") || request == Some("fitToPage") {
             let props = match self {
                 Self::Eager { sheet, .. } => sheet.sheet_properties()?,
                 Self::Source { sheet } => sheet.sheet_properties()?,
             };
+            fit_enabled = props
+                .as_ref()
+                .and_then(|p| p.page_setup_properties())
+                .is_some_and(|p| p.fit_to_page());
             out.color = props.as_ref().and_then(|p| p.tab_color()).and_then(|c| {
                 if let Some([a, r, g, b]) = c.argb() {
                     return Some(Color::rgba(r, g, b, a));
@@ -458,7 +472,7 @@ impl SheetHandle {
                 })
                 .map(|n| crate::format::workbook::settings::area(&n.reference));
         }
-        Ok(out)
+        Ok((out, fit_enabled))
     }
 
     fn comments(&self) -> Result<Option<xlsx::workbook::comments::Comments>> {
@@ -1591,9 +1605,10 @@ pub(crate) enum ValidationKey {
     Prompt,
     ErrorStyle,
     InCellDropdown,
+    ShowDropDown,
 }
 
-keyed!(ValidationKey, ValidationKey, VALIDATION_TABLE, VALIDATION_PROPS, VALIDATION_KEYS, [
+keyed!(static ValidationKey, ValidationKey, VALIDATION_TABLE, VALIDATION_PROPS, VALIDATION_KEYS, [
     entry(read("ref", TEXT), Access::SetAndAdd(ValidationKey::Ref)) => Ref,
     entry(read("type", TEXT), Access::SetAndAdd(ValidationKey::Type)) => Type,
     entry(read("operator", TEXT), Access::SetAndAdd(ValidationKey::Operator)) => Operator,
@@ -1608,6 +1623,7 @@ keyed!(ValidationKey, ValidationKey, VALIDATION_TABLE, VALIDATION_PROPS, VALIDAT
     clearable(read("prompt", TEXT), Access::SetAndAdd(ValidationKey::Prompt)) => Prompt,
     entry(read("errorStyle", TEXT), Access::SetAndAdd(ValidationKey::ErrorStyle)) => ErrorStyle,
     entry(read("inCellDropdown", BOOL), Access::SetAndAdd(ValidationKey::InCellDropdown)) => InCellDropdown,
+    entry(write_only("showDropDown", BOOL), Access::SetAndAdd(ValidationKey::ShowDropDown)) => ShowDropDown,
 ], [alias("range", 0), alias("sqref", 0)]);
 
 fn validation_value(
@@ -1639,6 +1655,7 @@ fn validation_value(
         ValidationKey::Prompt => validation.prompt().map(text),
         ValidationKey::ErrorStyle => Some(Value::Token(validation.error_style().as_str())),
         // `showDropDown` is inverted: true hides the in-cell arrow.
+        ValidationKey::ShowDropDown => None,
         ValidationKey::InCellDropdown => Some(Value::Bool(!validation.show_drop_down())),
     }
 }

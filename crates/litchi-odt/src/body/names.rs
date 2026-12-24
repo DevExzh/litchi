@@ -13,7 +13,7 @@ pub(super) enum Family {
 
 // The ordinal breaks ties in document order for duplicate names.
 #[inline(never)]
-fn sort_names(names: &mut [(Box<str>, u32)]) {
+pub(super) fn sort_names(names: &mut [(Box<str>, u32)]) {
     names.sort_unstable();
 }
 
@@ -25,7 +25,10 @@ pub(super) fn index(
 ) -> Vec<(Box<str>, u32)> {
     let mut names = Vec::with_capacity(styles.len() - first);
     for (index, style) in styles.iter_mut().enumerate().skip(first) {
-        let tag = &source[style.start as usize..style.open_end as usize];
+        let tag = prefixes
+            .tags
+            .get(style.start as usize)
+            .unwrap_or(&source[style.start as usize..style.open_end as usize]);
         let mut id = None;
         let mut family = None;
         for (name, value) in xml::attributes(tag) {

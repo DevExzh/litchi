@@ -93,12 +93,16 @@ class DispositionValidationTests(unittest.TestCase):
 
     def test_accepts_only_the_reviewed_semantic_rows(self) -> None:
         request_rows = [
+            ("litchi-iwa-codecs", "edit_type", path)
+            for path in (
+                "litchi_iwa_codecs::keynote::media_lifecycle::SlideLifecycleEdit",
+                "litchi_iwa_codecs::keynote::media_lifecycle::BuildLifecycleEdit",
+                "litchi_iwa_codecs::keynote::media_lifecycle::BuildChunkLifecycleEdit",
+                "litchi_iwa_codecs::keynote::media_lifecycle::node_cache::SlideNodeBuildCacheEdit",
+            )
+        ] + [
             ("litchi-iwa-protos", "edit_type", path)
             for path in (
-                "litchi_iwa_protos::keynote_media_lifecycle_codec::SlideLifecycleEdit",
-                "litchi_iwa_protos::keynote_media_lifecycle_codec::BuildLifecycleEdit",
-                "litchi_iwa_protos::keynote_media_lifecycle_codec::BuildChunkLifecycleEdit",
-                "litchi_iwa_protos::keynote_media_lifecycle_codec::node_cache::SlideNodeBuildCacheEdit",
                 "litchi_iwa_protos::numbers_table_cell_storage_codec::TableDataListEntryRefCountEdit",
                 "litchi_iwa_protos::numbers_table_cell_storage_codec::HeaderSizeEdit",
                 "litchi_iwa_protos::numbers_table_cell_storage_codec::ControlCellSpecTableReferenceEdit",
@@ -150,12 +154,12 @@ class DispositionValidationTests(unittest.TestCase):
                 "litchi_iwa_codecs::text::number_attachment::UndoTransaction",
             ),
             (
-                "WIRE_REQUEST", "litchi-iwa-protos", "transaction_type",
-                "litchi_iwa_protos::keynote_media_lifecycle_codec::SlideLifecycleEdit",
+                "WIRE_REQUEST", "litchi-iwa-codecs", "transaction_type",
+                "litchi_iwa_codecs::keynote::media_lifecycle::SlideLifecycleEdit",
             ),
             (
-                "WIRE_REQUEST", "litchi-iwa-protos", "edit_type",
-                "litchi_iwa_protos::keynote_media_lifecycle_codec::LifecycleEdit",
+                "WIRE_REQUEST", "litchi-iwa-codecs", "edit_type",
+                "litchi_iwa_codecs::keynote::media_lifecycle::LifecycleEdit",
             ),
             (
                 "WIRE_SCHEMA", "litchi-iwa-protos", "mut_owner",

@@ -48,6 +48,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 mod artifact_restore;
+mod edit_source;
 mod materialize;
 mod revision;
 mod view;
@@ -58,6 +59,7 @@ pub use artifact_restore::{
 };
 pub use view::{PreparedMetadataData, PreparedPartData, PreparedPartView};
 mod read_ahead;
+use edit_source::SourceReads;
 use read_ahead::{ArchiveReadAhead, StructuralPrefetch};
 pub use read_ahead::{SourceReadDiagnostics, SourceReadPolicy, SourceReadPolicyError};
 mod splice;
@@ -4288,9 +4290,6 @@ impl std::fmt::Display for SourceChangedIoError {
 
 impl std::error::Error for SourceChangedIoError {}
 
-/// Shared depth of the monitored-read scopes open on one source snapshot.
-type MonitoredReadDepth = AtomicUsize;
-
 /// A bounded monitored-read scope on one source snapshot.
 ///
 /// While at least one scope is alive, every positional source read and every
@@ -4306,21 +4305,21 @@ type MonitoredReadDepth = AtomicUsize;
 /// cannot end one another's monitoring.
 #[must_use = "monitoring ends when the returned scope is dropped"]
 struct MonitoredReads {
-    depth: Arc<MonitoredReadDepth>,
+    reads: Arc<SourceReads>,
 }
 
 impl MonitoredReads {
-    fn enter(depth: &Arc<MonitoredReadDepth>) -> Self {
-        depth.fetch_add(1, Ordering::AcqRel);
+    fn enter(reads: &Arc<SourceReads>) -> Self {
+        reads.depth.fetch_add(1, Ordering::AcqRel);
         Self {
-            depth: Arc::clone(depth),
+            reads: Arc::clone(reads),
         }
     }
 }
 
 impl Drop for MonitoredReads {
     fn drop(&mut self) {
-        self.depth.fetch_sub(1, Ordering::AcqRel);
+        self.reads.depth.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -4331,6 +4330,11 @@ impl ZipReaderAt for SourceReader {
 
     fn read_at(&self, output: &mut [u8], offset: u64) -> std::io::Result<usize> {
         if let Some(source) = &self.owned {
+            return source.read_at(offset, output);
+        }
+        // All owners share this ZIP index. A retained copy contains exactly
+        // the same revision, even after the original descriptor is truncated.
+        if let Some(source) = self.snapshot.monitor_reads.retained.get() {
             return source.read_at(offset, output);
         }
         // A read the structural prefetch holds in full is answered from bytes
@@ -4369,7 +4373,7 @@ pub(crate) struct SourceSnapshot {
     source: Arc<dyn ReadAt>,
     version: SourceVersion,
     length: u64,
-    monitor_reads: Arc<MonitoredReadDepth>,
+    monitor_reads: Arc<SourceReads>,
     lineage: SourceLineage,
     context: Option<ExecutionContext>,
     input_reservation_failures: Option<Arc<DiagnosticCounter>>,
@@ -4689,7 +4693,7 @@ impl SourceSnapshot {
     }
 
     fn ensure_current_io_if_monitored(&self) -> std::io::Result<()> {
-        if self.monitor_reads.load(Ordering::Acquire) == 0 {
+        if self.monitor_reads.depth.load(Ordering::Acquire) == 0 {
             return Ok(());
         }
         let actual = self.source.version()?;
@@ -7477,7 +7481,7 @@ impl SourceBackedPackage {
             source: Arc::clone(&source),
             version,
             length,
-            monitor_reads: Arc::new(MonitoredReadDepth::new(0)),
+            monitor_reads: Arc::new(SourceReads::default()),
             lineage: SourceLineage(Arc::new(())),
             context: None,
             input_reservation_failures: None,
@@ -7779,7 +7783,7 @@ impl SourceBackedPackage {
             source: Arc::clone(&source),
             version,
             length,
-            monitor_reads: Arc::new(MonitoredReadDepth::new(0)),
+            monitor_reads: Arc::new(SourceReads::default()),
             lineage: SourceLineage(Arc::new(())),
             context: context.clone(),
             input_reservation_failures: input_reservation_failures.clone(),
@@ -7818,7 +7822,11 @@ impl SourceBackedPackage {
         let archive = match indexed_archive_with_limits(
             SourceReader {
                 owned: direct,
-                snapshot: snapshot.clone(),
+                snapshot: if owned_source.is_none() && context.is_none() {
+                    snapshot.for_archive()
+                } else {
+                    snapshot.clone()
+                },
                 read_ahead: read_ahead.as_ref().map(Arc::downgrade),
                 prefetch: prefetch.clone(),
             },

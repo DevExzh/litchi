@@ -519,7 +519,7 @@ pub enum DecodeLimit {
     Text { observed: usize, maximum: usize },
 }
 
-/// Failure from strict metadata preflight or its private Buffa view.
+/// Failure from strict metadata preflight or its hidden Buffa view.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeError {
     kind: DecodeErrorKind,

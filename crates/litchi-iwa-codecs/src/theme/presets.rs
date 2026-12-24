@@ -28,10 +28,8 @@ use wire::{
     list_from_slot, overflow, read_varint, resource, rgb_space_value, varint_field_len, varint_len,
 };
 
+pub use crate::fill::{ColorWrite, GradientKind, GradientStopWrite, GradientWrite, RgbSpace};
 use crate::theme::archive::ThemeReferenceSnapshot;
-pub use litchi_iwa_protos::keynote_slide_background_codec::{
-    ColorWrite, GradientKind, GradientStopWrite, GradientWrite, RgbSpace,
-};
 
 const DRAWING_FIELD: u32 = 100;
 const TEXT_FIELD: u32 = 110;

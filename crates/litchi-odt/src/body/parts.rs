@@ -23,6 +23,7 @@
 //! # }
 //! ```
 
+use super::xml::attribute;
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -153,6 +154,7 @@ struct ColumnData {
 pub struct Parts {
     style_prefixes: Prefixes,
     lists: Vec<ListData>,
+    list_names: std::sync::OnceLock<Vec<(Box<str>, u32)>>,
     masters: Vec<MasterData>,
     regions: Vec<RegionData>,
     tocs: Vec<TocData>,
@@ -750,15 +752,6 @@ fn close_content(
     Ok(())
 }
 
-/// The decoded value of `ns:local` in `tag`.
-fn attribute<'a>(tag: &'a str, prefixes: &Prefixes, ns: Ns, local: &str) -> Option<Cow<'a, str>> {
-    xml::attributes(tag).find_map(|(name, value)| {
-        prefixes
-            .is(name.as_bytes(), ns, local)
-            .then(|| xml::unescape(value))
-    })
-}
-
 impl<'a> PartsView<'a> {
     fn styles_xml(self) -> &'a str {
         self.body.styles
@@ -778,14 +771,29 @@ impl<'a> PartsView<'a> {
     /// order of a list in `content.xml`).
     #[must_use]
     pub fn list_style(self, name: &str) -> Option<ListStyle<'a>> {
-        let mut found = None;
-        for style in self.list_styles() {
-            if style.name().as_deref() == Some(name) {
-                if style.part() == StylePart::Automatic {
-                    return Some(style);
+        let names = self.parts.list_names.get_or_init(|| {
+            let mut names = Vec::with_capacity(self.parts.lists.len());
+            for style in self.list_styles() {
+                if let Some(key) = style.name() {
+                    names.push((key.into_owned().into_boxed_str(), style.index as u32));
                 }
-                found.get_or_insert(style);
             }
+            super::names::sort_names(&mut names);
+            names
+        });
+        let mut found = None;
+        for (key, index) in super::named(names, name) {
+            if key.as_ref() != name {
+                break;
+            }
+            let style = ListStyle {
+                view: self,
+                index: *index as usize,
+            };
+            if style.part() == StylePart::Automatic {
+                return Some(style);
+            }
+            found.get_or_insert(style);
         }
         found
     }
@@ -887,6 +895,10 @@ impl<'a> ListStyle<'a> {
     fn attribute(self, ns: Ns, local: &str) -> Option<Cow<'a, str>> {
         let (xml, prefixes) = self.source();
         attribute(&xml[self.data().span.tag()], prefixes, ns, local)
+    }
+
+    pub(super) fn declaration(self) -> &'a str {
+        &self.source().0[self.data().span.range()]
     }
 
     /// The position among [`PartsView::list_styles`].
@@ -1803,8 +1815,10 @@ pub fn tab_stops(node: Node<'_>) -> Vec<TabStop<'_>> {
     let Some(style) = node.automatic_style() else {
         return Vec::new();
     };
-    let source = style.xml();
-    let prefixes = node.body().prefixes();
+    read_tabs(style.xml(), node.body().prefixes())
+}
+
+pub(super) fn read_tabs<'a>(source: &'a str, prefixes: &Prefixes) -> Vec<TabStop<'a>> {
     let mut stops = Vec::new();
     let mut cursor = 0;
     while let Some(found) = source[cursor..].find('<') {

@@ -91,6 +91,69 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "keynote_movie_caption"
+path = "fuzz_targets/keynote_movie_caption.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keynote_movie_geometry_codec"
+path = "fuzz_targets/keynote_movie_geometry_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pages_section_codec"
+path = "fuzz_targets/pages_section_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pages_drawable_order_codec"
+path = "fuzz_targets/pages_drawable_order_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pages_header_footer_codec"
+path = "fuzz_targets/pages_header_footer_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pages_body_footnote_codec"
+path = "fuzz_targets/pages_body_footnote_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pages_footnote_codec"
+path = "fuzz_targets/pages_footnote_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pages_footnote_graph_codec"
+path = "fuzz_targets/pages_footnote_graph_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pages_movie_caption_codec"
+path = "fuzz_targets/pages_movie_caption_codec.rs"
+test = false
+doc = false
+bench = false
+
 [profile.release]
 debug = 1
 codegen-units = 1

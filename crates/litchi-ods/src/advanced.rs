@@ -639,11 +639,7 @@ pub(crate) fn append_row(
 ) -> Result<Vec<u8>> {
     let (xml, spans) = content_spans(source)?;
     let table = select_sheet(&xml, &spans, sheet)?;
-    let rows = children(&spans, table, TABLE, "table-row");
-    let insertion = rows.last().map_or_else(
-        || first_sheet_extension(&spans, table).unwrap_or(spans[table].close_start),
-        |index| spans[*index].end,
-    );
+    let insertion = sheet_features::after_rows(&spans, table);
     let markup =
         crate::worksheet::codec::write_rows_bounded(std::slice::from_ref(row), max_output)?;
     splice_content(
@@ -662,21 +658,8 @@ pub(crate) fn remove_row(
 ) -> Result<Vec<u8>> {
     let (xml, spans) = content_spans(source)?;
     let table = select_sheet(&xml, &spans, sheet)?;
-    let rows = children(&spans, table, TABLE, "table-row");
-    let index = *rows
-        .get(physical_position)
-        .ok_or_else(|| invalid_error("ODS physical row position is out of bounds"))?;
-    if resolved_attribute(&xml, &spans, index, TABLE, "number-rows-repeated")?
-        .is_some_and(|value| value != "1")
-    {
-        return invalid("ODS row removal refuses repeated physical runs");
-    }
-    splice_content(
-        source,
-        spans[index].start..spans[index].end,
-        Vec::new(),
-        max_output,
-    )
+    let range = sheet_features::physical_line(&xml, &spans, table, physical_position, true)?;
+    splice_content(source, range, Vec::new(), max_output)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -730,10 +713,28 @@ pub(crate) fn edit_logical_rows(
     }
 
     let package = Archive::from_bytes(source.to_vec())?;
-    audit_logical_row_package(&package)?;
     let xml = package.content_xml().to_string();
     let spans = scan(&xml)?;
     let table = select_sheet(&xml, &spans, sheet)?;
+    // The ordinary shift audit covers every table in the spreadsheet.
+    let wrapped = spans.iter().any(|s| {
+        s.namespace.as_deref() == Some(TABLE)
+            && matches!(
+                s.local.as_str(),
+                "table-row-group"
+                    | "table-header-rows"
+                    | "table-rows"
+                    | "table-column-group"
+                    | "table-header-columns"
+                    | "table-columns"
+            )
+    });
+    audit_logical_row_package(&package, wrapped)?;
+    if wrapped {
+        return sheet_features::layout::shift::shift(
+            source, &xml, &spans, table, edits, max_output,
+        );
+    }
     audit_ordinary_row_content(&xml, sheet)?;
     audit_table_row_layout(&spans, table)?;
     let row_spans = children(&spans, table, TABLE, "table-row");
@@ -1074,7 +1075,7 @@ enum OrdinaryElement {
     Paragraph,
 }
 
-fn audit_logical_row_package(package: &Archive) -> Result<()> {
+fn audit_logical_row_package(package: &Archive, wrapped: bool) -> Result<()> {
     for path in package.package().files()? {
         let lower = path.to_ascii_lowercase();
         if matches!(
@@ -1088,6 +1089,9 @@ fn audit_logical_row_package(package: &Archive) -> Result<()> {
                 | "META-INF/macrosignatures.xml"
         ) || path.ends_with('/')
         {
+            continue;
+        }
+        if wrapped && matches!(path.as_str(), "styles.xml" | "settings.xml") {
             continue;
         }
         if lower == "styles.xml"
@@ -1855,10 +1859,22 @@ pub(crate) fn append_column(
 ) -> Result<Vec<u8>> {
     let (xml, spans) = content_spans(source)?;
     let table = select_sheet(&xml, &spans, sheet)?;
-    let columns = children(&spans, table, TABLE, "table-column");
-    let insertion = columns
-        .last()
-        .map_or(spans[table].tag_end, |index| spans[*index].end);
+    let insertion = spans
+        .iter()
+        .filter(|s| {
+            s.parent == Some(table)
+                && s.namespace.as_deref() == Some(TABLE)
+                && matches!(
+                    s.local.as_str(),
+                    "table-column"
+                        | "table-column-group"
+                        | "table-columns"
+                        | "table-header-columns"
+                )
+        })
+        .map(|s| s.end)
+        .next_back()
+        .unwrap_or(spans[table].tag_end);
     let mut markup = String::new();
     crate::model::structure::write_columns(&mut markup, std::slice::from_ref(column));
     markup = markup.replacen(
@@ -1882,21 +1898,8 @@ pub(crate) fn remove_column(
 ) -> Result<Vec<u8>> {
     let (xml, spans) = content_spans(source)?;
     let table = select_sheet(&xml, &spans, sheet)?;
-    let columns = children(&spans, table, TABLE, "table-column");
-    let index = *columns
-        .get(physical_position)
-        .ok_or_else(|| invalid_error("ODS physical column position is out of bounds"))?;
-    if attribute(&xml, &spans[index], b"table:number-columns-repeated")?
-        .is_some_and(|value| value != "1")
-    {
-        return invalid("ODS column removal refuses repeated physical runs");
-    }
-    splice_content(
-        source,
-        spans[index].start..spans[index].end,
-        Vec::new(),
-        max_output,
-    )
+    let range = sheet_features::physical_line(&xml, &spans, table, physical_position, false)?;
+    splice_content(source, range, Vec::new(), max_output)
 }
 
 pub(crate) fn append_sheet(source: &[u8], sheet: &Sheet, max_output: usize) -> Result<Vec<u8>> {
@@ -5133,6 +5136,8 @@ pub(crate) fn insert_automatic_styles(
     names: &[String],
     max_output: usize,
 ) -> Result<Vec<u8>> {
+    let splice =
+        |range, bytes| sheet_features::splice_sheet(source, vec![(range, bytes)], max_output);
     let (xml, spans) = content_spans(source)?;
     let automatic = spans
         .iter()
@@ -5144,12 +5149,7 @@ pub(crate) fn insert_automatic_styles(
         let container = format!(
             "<office:automatic-styles xmlns:office=\"{OFFICE}\">{markup}</office:automatic-styles>"
         );
-        return splice_content(
-            source,
-            spans[body].start..spans[body].start,
-            container.into_bytes(),
-            max_output,
-        );
+        return splice(spans[body].start..spans[body].start, container.into_bytes());
     };
     for name in names {
         for span in &spans {
@@ -5164,18 +5164,14 @@ pub(crate) fn insert_automatic_styles(
         let container = format!(
             "<office:automatic-styles xmlns:office=\"{OFFICE}\">{markup}</office:automatic-styles>"
         );
-        splice_content(
-            source,
+        splice(
             spans[automatic].start..spans[automatic].end,
             container.into_bytes(),
-            max_output,
         )
     } else {
-        splice_content(
-            source,
+        splice(
             spans[automatic].close_start..spans[automatic].close_start,
             markup.as_bytes().to_vec(),
-            max_output,
         )
     }
 }
@@ -6623,9 +6619,10 @@ fn selected_cell<'a>(
     }
     let (xml, spans) = content_spans(source)?;
     let table = select_sheet(&xml, &spans, &sheet.name)?;
-    let rows = children(&spans, table, TABLE, "table-row");
-    let row_span = *rows
+    let rows = sheet_features::row_runs(&xml, &spans, table)?;
+    let row_span = rows
         .get(physical_row)
+        .map(|run| run.span)
         .ok_or_else(|| invalid_error("ODS row span inventory differs from the typed graph"))?;
     let cells = children_any_local(
         &spans,
@@ -6662,8 +6659,7 @@ fn set_sheet_container(
     }
     let range = existing.first().copied().map_or_else(
         || {
-            let insertion =
-                first_sheet_extension(&spans, table).unwrap_or(spans[table].close_start);
+            let insertion = sheet_features::after_rows(&spans, table);
             insertion..insertion
         },
         |index| spans[index].start..spans[index].end,
@@ -6918,6 +6914,20 @@ fn resolved_attribute(
     namespace: &str,
     local: &str,
 ) -> Result<Option<String>> {
+    attribute_field(xml, spans, index, namespace, local, false)
+}
+
+// A source edit needs the actual qualified name, including any local
+// rebinding. Use the same namespace resolution as the value read.
+#[inline(never)]
+fn attribute_field(
+    xml: &str,
+    spans: &[Span],
+    index: usize,
+    namespace: &str,
+    local: &str,
+    name_only: bool,
+) -> Result<Option<String>> {
     let span = spans
         .get(index)
         .ok_or_else(|| invalid_error("ODS resolved attribute element is missing"))?;
@@ -7022,6 +7032,9 @@ fn resolved_attribute(
                         ResolveResult::Bound(Namespace(uri)) if uri == namespace.as_bytes()
                     ) && attribute_local.as_ref() == local.as_bytes()
                     {
+                        if name_only {
+                            return decode(raw.key.as_ref(), "attribute name").map(Some);
+                        }
                         return raw
                             .decoded_and_normalized_value(
                                 quick_xml::XmlVersion::Explicit1_0,
@@ -7298,19 +7311,6 @@ fn is_descendant(spans: &[Span], mut index: usize, parent: usize) -> bool {
         index = candidate;
     }
     false
-}
-
-fn first_sheet_extension(spans: &[Span], table: usize) -> Option<usize> {
-    spans
-        .iter()
-        .enumerate()
-        .filter(|(_, span)| span.parent == Some(table))
-        .filter(|(_, span)| {
-            !(span.namespace.as_deref() == Some(TABLE)
-                && matches!(span.local.as_str(), "table-column" | "table-row"))
-        })
-        .map(|(_, span)| span.start)
-        .min()
 }
 
 fn is_element(span: &Span, namespace: &str, local: &str) -> bool {

@@ -15,67 +15,8 @@ use litchi_pptx::transition::{
 };
 
 use super::error;
+use crate::format::slide_transition::{DIRECTIONS, PRESETS};
 use crate::{Code, Error, Result};
-
-/// The direction words OfficeCLI accepts after the type token.
-const DIRECTIONS: &[&str] = &[
-    "l",
-    "left",
-    "r",
-    "right",
-    "u",
-    "up",
-    "d",
-    "down",
-    "lu",
-    "leftup",
-    "upleft",
-    "ru",
-    "rightup",
-    "upright",
-    "ld",
-    "leftdown",
-    "downleft",
-    "rd",
-    "rightdown",
-    "downright",
-    "in",
-    "out",
-    "h",
-    "horiz",
-    "horz",
-    "horizontal",
-    "v",
-    "vert",
-    "vertical",
-    "byobject",
-    "object",
-    "bypage",
-    "byword",
-    "word",
-    "bychar",
-    "char",
-    "character",
-    "byletter",
-];
-
-/// PowerPoint 2013 "Exciting" presets (`p15:prstTrans`), OfficeCLI token to
-/// native preset name.
-const PRESETS: &[&str] = &[
-    "box",
-    "fallOver",
-    "drape",
-    "curtains",
-    "wind",
-    "prestige",
-    "fracture",
-    "crush",
-    "peelOff",
-    "pageCurlDouble",
-    "pageCurlSingle",
-    "airplane",
-    "origami",
-];
 
 fn invalid(message: &'static str) -> Error {
     error(Code::InvalidValue, message)
@@ -84,7 +25,7 @@ fn invalid(message: &'static str) -> Error {
 }
 
 /// Parse `text`; `Ok(None)` removes the transition.
-pub(super) fn parse(text: &str) -> Result<Option<Transition>> {
+pub(in crate::format) fn parse(text: &str) -> Result<Option<Transition>> {
     let text = text.trim();
     if text.eq_ignore_ascii_case("none") || text.eq_ignore_ascii_case("false") {
         return Ok(None);
@@ -475,6 +416,30 @@ mod tests {
             "origami",
         ] {
             assert!(parse(token).is_ok(), "{token}");
+            #[cfg(feature = "odp")]
+            for modifier in DIRECTIONS.iter().copied().chain([
+                "slow",
+                "medium",
+                "med",
+                "fast",
+                "5",
+                "500",
+                "thru-black",
+                "through-black",
+                "thruBlack",
+                "throughBlack",
+                "thrublk",
+                "left-med",
+                "v-out",
+                "bad",
+            ]) {
+                let value = format!("{token}-{modifier}");
+                assert_eq!(
+                    crate::format::slide_transition::recognised(&value),
+                    parse(&value).is_ok(),
+                    "{value}"
+                );
+            }
         }
     }
 
