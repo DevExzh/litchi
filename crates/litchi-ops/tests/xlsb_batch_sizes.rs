@@ -174,3 +174,97 @@ fn restoring_a_size_does_not_hide_a_broken_index_on_the_first_change() {
     ] if !first.changed && !last.changed && error.item() == Some(1)));
     assert_eq!(commit.file().to_bytes().unwrap(), broken);
 }
+
+#[test]
+fn late_and_distributed_refusals_leave_one_valid_prefix_on_a_large_sheet() {
+    use litchi_core::FileFormat;
+    use litchi_opc::{OpcPackage, PackURI, SourceLimits};
+    use litchi_ops::{Code, create};
+
+    // Inline strings put the bytes in the worksheet rather than in the SST.
+    let file = create(FileFormat::Xlsb)
+        .unwrap()
+        .set(
+            "/Sheet1/A1:A86",
+            Props::from_wire([("value", "a".repeat(31_000))]),
+        )
+        .unwrap();
+    let bytes = file.to_bytes().unwrap();
+    let opc = OpcPackage::from_bytes(&bytes, SourceLimits::default()).unwrap();
+    let part = opc
+        .get_part(&PackURI::new("/xl/worksheets/sheet1.bin").unwrap())
+        .unwrap();
+    assert!(part.blob().len() >= 5 * 1024 * 1024);
+    let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    let mut items = (1..=3333)
+        .flat_map(|i| {
+            [
+                size(format!("/Sheet1/row[{i}]"), "height", 23),
+                size(format!("/Sheet1/col[{i}]"), "width", 16),
+                size(format!("/Sheet1/B{i}"), "value", i),
+            ]
+        })
+        .collect::<Vec<_>>();
+    let invalid = || size("/Sheet1/row[5]".into(), "height", 9999);
+    items.push(invalid());
+    let error = file.batch(&items, BatchMode::Atomic).unwrap_err();
+    assert_eq!(error.item(), Some(9999));
+    assert_eq!(error.code(), Code::InvalidValue);
+    for stride in [10_000, 100] {
+        for i in (stride - 1..items.len()).step_by(stride) {
+            items[i] = invalid();
+        }
+        let commit = file.batch(&items, BatchMode::BestEffort).unwrap();
+        assert_eq!(commit.diagnostics().operations(), 10_000 - 10_000 / stride);
+        assert_eq!(commit.diagnostics().commits(), 2);
+        assert_eq!(commit.value().len(), 10_000);
+        for (i, result) in commit.value().iter().enumerate() {
+            if (i + 1) % stride == 0 {
+                assert!(
+                    matches!(result,ItemResult::Failed(e) if e.code()==Code::InvalidValue && e.item()==Some(i))
+                );
+            } else {
+                assert!(matches!(result,ItemResult::Applied(a) if a.changed));
+            }
+        }
+        let undo = commit.patch().inverse().apply(commit.file()).unwrap();
+        assert_eq!(undo.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
+fn invalid_values_and_repeated_addresses_keep_their_wire_positions() {
+    let file = litchi_ops::create(litchi_core::FileFormat::Xlsb).unwrap();
+    let mut bad = size("/Sheet1/B1".into(), "value", 1);
+    bad.props = Some(Props::from_wire([("value", "a".repeat(40_000))]));
+    let items = [
+        size("/Sheet1/row[1]".into(), "height", 21),
+        size("/Sheet1/A1".into(), "value", 1),
+        bad,
+        size("/Sheet1/a1".into(), "value", 2),
+        size("/Sheet1/A1".into(), "value", 1),
+        size("/Sheet1/A1".into(), "value", 1),
+        size("/Sheet1/row[2]".into(), "height", 25),
+    ];
+    let commit = file.batch(&items, BatchMode::BestEffort).unwrap();
+    assert_eq!(commit.diagnostics().operations(), 6);
+    let mut single = file;
+    for (i, (item, result)) in items.iter().zip(commit.value()).enumerate() {
+        match (single.apply(item), result) {
+            (Ok(step), ItemResult::Applied(applied)) => {
+                assert_eq!(step.value().changed, applied.changed);
+                single = step.into_file();
+            },
+            (Err(e), ItemResult::Failed(failed)) => {
+                assert_eq!(i, 2);
+                assert_eq!(failed.item(), Some(i));
+                assert_eq!(failed.code(), e.code());
+            },
+            _ => panic!("unexpected outcome at {i}"),
+        }
+    }
+    assert_eq!(
+        commit.file().to_bytes().unwrap(),
+        single.to_bytes().unwrap()
+    );
+}

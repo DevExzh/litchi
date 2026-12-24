@@ -6,6 +6,7 @@ use super::{
     SemanticLimits, TargetArg, Xlsb, authored, xlsb,
 };
 
+use crate::BatchMode;
 use crate::path::{Path, PathArg, resolve};
 use litchi_sheet::{Column, Row};
 use xlsb::sheet::settings::{EditOptions, Layout, Resize};
@@ -166,15 +167,18 @@ impl Xlsb {
 
     pub(crate) fn resize(
         &self,
-        sizes: &[(&str, &Props<'_>)],
+        sizes: &[(usize, &str, &Props<'_>)],
         limits: &SemanticLimits,
-        budget: usize,
         mixed: bool,
-    ) -> Result<(Commit, Vec<bool>)> {
+        mode: BatchMode,
+        first: usize,
+        results: &mut [Result<bool>],
+    ) -> Result<Option<Commit>> {
+        let budget = limits.max_snapshot_bytes();
         self.admit_edit_for_write()?;
         let invalid = || super::invalid("size", "expected a direct row height or column width");
         let nav = Nav::new(self);
-        let (name, _) = sizes[0].0.rsplit_once('/').ok_or_else(invalid)?;
+        let (name, _) = sizes[0].1.rsplit_once('/').ok_or_else(invalid)?;
         let parent = resolve::get(&nav, &PathArg::parse(name)?)?;
         let Item::Sheet(sheet) = parent.item() else {
             return Err(invalid());
@@ -182,37 +186,51 @@ impl Xlsb {
         // A large grid can exceed the workbook cache. Pin it on the common
         // parent before resolving the individual row and column steps.
         let grid = sheet.grid()?;
-        let mut rows = None;
+        // Row headers have already passed the reader's strict order check.
+        // Borrow them while the grid is pinned, without collecting its cells.
+        let rows = grid.full()?.worksheet().row_infos();
         let mut requests = Vec::with_capacity(sizes.len());
-        for &(path, props) in sizes {
-            let target = TargetArg::parse(path)?;
+        let mut positions = Vec::with_capacity(sizes.len());
+        for (pos, &(i, path, props)) in sizes.iter().enumerate() {
+            let index = first + i;
+            let target = TargetArg::parse(path).map_err(|e| e.with_item(index))?;
             let path = target.path().ok_or_else(invalid)?;
             let [_, step] = path.path().steps() else {
-                return Err(invalid());
+                return Err(invalid().with_item(index));
             };
             let child = PathArg::from(Path::relative([step.clone()]));
-            let node = resolve::get_from(&nav, parent.clone(), Kind::Sheet, &child)?;
-            let plan = Self::dimension(&node, props, limits)?.ok_or_else(invalid)?;
+            let node = resolve::get_from(&nav, parent.clone(), Kind::Sheet, &child)
+                .map_err(|e| e.with_item(index))?;
+            let plan = match Self::dimension(&node, props, limits) {
+                Ok(Some(plan)) => plan,
+                Ok(None) => return Err(invalid().with_item(index)),
+                Err(e) if mode == BatchMode::BestEffort && e.code() == Code::InvalidValue => {
+                    results[i] = Err(e.with_item(index));
+                    continue;
+                },
+                Err(e) => return Err(e.with_item(index)),
+            };
             let size = plan.change.size.flatten().ok_or_else(invalid)?;
+            positions.push(pos);
             requests.push(if matches!(node.item(), Item::Column(_)) {
                 Resize::Column(Column::new(plan.index).map_err(children::coordinate)?, size)
             } else {
                 // A cell insertion and a height insertion can attach the
                 // following row's compatibility prefix to different records.
                 // Preserve command order for gaps inside the existing rows.
-                if mixed {
-                    if rows.is_none() {
-                        rows = Some(grid.row_indices()?);
-                    }
-                    if let Some(rows) = &rows
-                        && rows.last().is_some_and(|last| plan.index < *last)
-                        && rows.binary_search(&plan.index).is_err()
-                    {
-                        return Err(invalid());
-                    }
+                if mixed
+                    && rows.last().is_some_and(|last| plan.index < last.row)
+                    && rows
+                        .binary_search_by_key(&plan.index, |row| row.row)
+                        .is_err()
+                {
+                    return Err(invalid().with_item(index));
                 }
                 Resize::Row(Row::new(plan.index).map_err(children::coordinate)?, size)
             });
+        }
+        if requests.is_empty() {
+            return Ok(None);
         }
         let position = sheet.position;
         drop(parent);
@@ -228,14 +246,13 @@ impl Xlsb {
         if commit.is_noop()
             && let Some(first) = changed.iter().position(|&change| change)
         {
-            let (path, props) = sizes[first];
-            self.try_set_dimension(
-                &TargetArg::parse(path)?,
-                props,
-                &limits.with_snapshot_budget(budget),
-            )?
-            .ok_or_else(invalid)?;
+            let (_, path, props) = sizes[positions[first]];
+            self.try_set_dimension(&TargetArg::parse(path)?, props, limits)?
+                .ok_or_else(invalid)?;
         }
-        Ok((commit, changed))
+        for (pos, change) in positions.into_iter().zip(changed) {
+            results[sizes[pos].0] = Ok(change);
+        }
+        Ok(Some(commit))
     }
 }
