@@ -55,14 +55,25 @@ impl Xlsb {
                 && let Some((i, entry)) = spec::COLUMN_EXTRA.lookup(key.as_str())
             {
                 once(i + 4)?;
-                entry.prepare(Operation::Set, value, |_, scalar| {
-                    match scalar {
-                        Some(Scalar::Bool(value)) => fit = Some(value),
-                        Some(Scalar::Text(value)) => format = Some(value.to_owned()),
-                        _ => return Err(Error::new(Code::InvalidValue, "invalid column property")),
-                    }
-                    Ok(())
-                })?;
+                entry
+                    .prepare(Operation::Set, value, |_, scalar| {
+                        match scalar {
+                            Some(Scalar::Bool(value)) => fit = Some(value),
+                            Some(Scalar::Text(value)) => {
+                                xlsb::cell_values::validate_number_format(value)
+                                    .map_err(authored)?;
+                                format = Some(value.to_owned());
+                            },
+                            _ => {
+                                return Err(Error::new(
+                                    Code::InvalidValue,
+                                    "invalid column property",
+                                ));
+                            },
+                        }
+                        Ok(())
+                    })
+                    .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
                 continue;
             }
             let (i, entry) = table.resolve(key.as_str()).map_err(|error| {

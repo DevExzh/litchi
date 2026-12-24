@@ -325,7 +325,13 @@ pub(in crate::sheet) fn read_with_drawings(
             });
         }
         read_features(
-            features, formats, target, index, sheet, &mut parts, recorder,
+            features,
+            formats,
+            target,
+            index,
+            (sheet, &mut storage[index]),
+            &mut parts,
+            recorder,
         )?;
         if has_chart {
             if target == FileFormat::Xlsx || binary_drawings {
@@ -1903,7 +1909,7 @@ fn read_features(
     )>,
     target: FileFormat,
     index: usize,
-    sheet: &mut Sheet,
+    (sheet, storage): (&mut Sheet, &mut SheetStorage),
     parts: &mut litchi_xlsx::authoring::ObjectParts,
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
@@ -2009,7 +2015,10 @@ fn read_features(
                     .unwrap_or(crate::sheet::formula::Expr::Missing),
             ),
             RuleType::ColorScale | RuleType::DataBar | RuleType::IconSet
-                if target == FileFormat::Xlsx && formulas.is_empty() =>
+                if (target == FileFormat::Xlsx
+                    || (target == FileFormat::Xlsb
+                        && matches!(rule.rule_type, RuleType::IconSet)))
+                    && formulas.is_empty() =>
             {
                 let visual = match super::visual::rule(&rule, &details) {
                     Ok(visual) => visual,
@@ -2018,6 +2027,26 @@ fn read_features(
                         continue;
                     },
                 };
+                if target == FileFormat::Xlsb {
+                    if let litchi_xlsx::authoring::VisualRule::IconSet(set) = visual
+                        && let Some(mut group) = crate::sheet::xlsb::rules::icons(
+                            &set,
+                            &format.ranges.iter().map(area).collect::<Vec<_>>(),
+                            rule.stop_if_true,
+                        )
+                    {
+                        group.rules[0].priority =
+                            (sheet.conditional_formats.len() + storage.icons.len() + 1) as u32;
+                        storage.icons.push(group);
+                    } else {
+                        recorder.dropped(
+                            Category::ConditionalFormatting,
+                            location,
+                            Reason::NotRepresentable,
+                        )?;
+                    }
+                    continue;
+                }
                 parts.add_visual_rule(
                     index,
                     sheet.conditional_formats.len(),
@@ -2064,6 +2093,11 @@ fn read_features(
             border: None,
             number_format: None,
         };
+        if target == FileFormat::Xlsb {
+            storage
+                .priorities
+                .push((sheet.conditional_formats.len() + storage.icons.len() + 1) as u32);
+        }
         sheet.conditional_formats.push(ConditionalFormat {
             ranges: format.ranges.iter().map(area).collect(),
             rule: model,
@@ -2073,6 +2107,9 @@ fn read_features(
     }
     if let Some(filter) = features.auto_filter {
         sheet.autofilter = filter.area.as_ref().map(area);
+        if target == FileFormat::Xlsb && filter.area.is_none() {
+            recorder.dropped(Category::AutoFilters, location, Reason::UnreadableSource)?;
+        }
     }
     sheet.page_setup.row_breaks = features
         .row_breaks
