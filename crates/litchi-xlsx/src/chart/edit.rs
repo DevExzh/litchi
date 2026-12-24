@@ -360,7 +360,9 @@ impl Patch {
                     .set_blob_shared(Arc::clone(&after.blob));
                 continue;
             }
-            target.remove_part(&delta.name);
+            if delta.before.is_some() {
+                target.remove_part(&delta.name);
+            }
             if let Some(after) = &delta.after {
                 target.add_part(Box::new(after.to_part(delta.name.clone())?));
             }
@@ -1305,7 +1307,11 @@ impl Edit {
         let mut position = 0;
         while let Some(name) = removed.get(position).cloned() {
             position += 1;
-            if is_referenced(&staged, &name) {
+            if staged
+                .inbound(&name)
+                .excluding(litchi_opc::Exclude::Owners(&[&name]))
+                .any()
+            {
                 continue;
             }
             let part = staged.get_part(&name)?;
@@ -1405,24 +1411,6 @@ impl Edit {
 
 fn inventory_of(xml: &[u8]) -> Result<Vec<Frame>> {
     Ok(inventory(xml)?.frames)
-}
-
-/// Whether any part of the package still relates to `name`.
-fn is_referenced(package: &OpcPackage, name: &PackURI) -> bool {
-    package.iter_parts().any(|part| {
-        !part.partname().is_equivalent_to(name)
-            && part.rels().iter().any(|relationship| {
-                !relationship.is_external()
-                    && relationship
-                        .target_partname()
-                        .is_ok_and(|target| target.is_equivalent_to(name))
-            })
-    }) || package.rels().iter().any(|relationship| {
-        !relationship.is_external()
-            && relationship
-                .target_partname()
-                .is_ok_and(|target| target.is_equivalent_to(name))
-    })
 }
 
 fn anchor_xml(

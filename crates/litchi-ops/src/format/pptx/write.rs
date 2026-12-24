@@ -996,8 +996,12 @@ pub(super) fn native_error(error: litchi_pptx::Error) -> Error {
 }
 
 pub(super) fn validate_text(value: &str) -> Result<()> {
-    if !value.chars().all(|ch| matches!(ch, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')) {
-        return Err(error(Code::InvalidValue, "text contains a character that XML cannot represent").with_property_wire("text"));
+    if !litchi_core::xml::is_xml_text(value) {
+        return Err(error(
+            Code::InvalidValue,
+            "text contains a character that XML cannot represent",
+        )
+        .with_property_wire("text"));
     }
     Ok(())
 }

@@ -534,7 +534,7 @@ impl Styles {
             .iter()
             .find(|(held, _)| *held == id)
             .map(|(_, code)| code.clone())
-            .or_else(|| super::numfmt::builtin(id).map(str::to_owned))
+            .or_else(|| super::numfmt::builtin_code(id).map(str::to_owned))
     }
 }
 

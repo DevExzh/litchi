@@ -254,7 +254,7 @@ pub(crate) fn cell_text(
     mode: CellText<'_>,
 ) -> Result<Option<Vec<u8>>, SpliceError> {
     let tree = scan(xml, b"tc", b"p", WRAPPERS, inherited)?.tree;
-    paragraphs(xml, inherited, mode, &tree.children, "cell format")
+    paragraphs(xml, inherited, mode, &tree.children, "cell format", false)
 }
 
 /// Visit a single paragraph with the same wrapper and namespace rules as a cell.
@@ -270,6 +270,7 @@ pub(crate) fn paragraph_runs(
         mode,
         std::slice::from_ref(&tree),
         "paragraph text format",
+        true,
     )
 }
 
@@ -279,6 +280,7 @@ fn paragraphs(
     mut mode: CellText<'_>,
     children: &[Node],
     operation: &'static str,
+    mirror_existing_mark: bool,
 ) -> Result<Option<Vec<u8>>, SpliceError> {
     let covered = match coverage(children) {
         Ok(covered) => covered,
@@ -357,14 +359,14 @@ fn paragraphs(
                 ..
             } => {
                 let mut target = current.clone();
-                paragraph(&mut target);
-                if use_mark {
+                if use_mark || (mirror_existing_mark && current.mark.is_some()) {
                     let mut mark = target.mark.take().unwrap_or_default();
                     run(&mut mark);
                     if current.mark.is_some() || *mark != Run::default() {
                         target.mark = Some(mark);
                     }
                 }
+                paragraph(&mut target);
                 if let Some(bytes) =
                     splice_paragraph(bytes, &current, &target, *strict, &scope)?.or(edited)
                 {

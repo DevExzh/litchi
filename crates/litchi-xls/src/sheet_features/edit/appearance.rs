@@ -15,7 +15,7 @@ use stream::{EXT_SST, INDEX, Raw, SST};
 mod column;
 pub use column::ColumnFormat;
 mod runs;
-pub use runs::RunEdit;
+pub use runs::{RichCell, RunEdit};
 
 /// Font attributes to change on an individual cell. Omitted fields retain
 /// the source font's other properties, including its script and character set.
@@ -136,6 +136,15 @@ impl Edit {
         targets: &[(usize, Reference)],
         change: &CellAppearance,
     ) -> Result<()> {
+        self.apply_appearance(targets, change, false)
+    }
+
+    fn apply_appearance(
+        &mut self,
+        targets: &[(usize, Reference)],
+        change: &CellAppearance,
+        replacing_runs: bool,
+    ) -> Result<()> {
         change.validate()?;
         if targets.is_empty() {
             return Err(invalid("a cell appearance change needs a target"));
@@ -187,10 +196,13 @@ impl Edit {
         }
         if let Some(references) = references {
             let strings = shared_strings(&self.stream, &globals, references)?;
-            if locations
-                .strings
-                .iter()
-                .any(|&n| !matches!(strings.properties.get(n as usize), Some(None)))
+            // The whole-string setter replaces every run below. Only a
+            // standalone XF edit would leave old font overrides in effect.
+            if !replacing_runs
+                && locations
+                    .strings
+                    .iter()
+                    .any(|&n| !matches!(strings.properties.get(n as usize), Some(None)))
             {
                 return Err(unsupported("font assignments require plain shared strings"));
             }
@@ -202,7 +214,7 @@ impl Edit {
             .as_deref()
             .map(|code| styles.number_format(code))
             .transpose()?;
-        for (offset, old) in locations.fields {
+        for (offset, old, _) in locations.fields {
             let new = match remap.get(&old) {
                 Some(index) => *index,
                 None => {
@@ -221,8 +233,9 @@ impl Edit {
 }
 
 struct Locations {
-    fields: Vec<(usize, u16)>,
+    fields: Vec<(usize, u16, usize)>,
     strings: HashSet<u32>,
+    text_cells: usize,
 }
 
 /// Resolve the full target set before authoring a resource. Validate all
@@ -237,9 +250,9 @@ fn resolve(
     inline_error: &'static str,
 ) -> Result<Locations> {
     let mut wanted = BTreeMap::new();
-    for &(sheet, cell) in targets {
+    for (i, &(sheet, cell)) in targets.iter().enumerate() {
         if wanted
-            .insert((sheet, cell.row(), u16::from(cell.column())), false)
+            .insert((sheet, cell.row(), u16::from(cell.column())), (i, false))
             .is_some()
         {
             return Err(invalid("duplicate cell target"));
@@ -248,6 +261,7 @@ fn resolve(
     let mut out = Locations {
         fields: Vec::new(),
         strings: HashSet::new(),
+        text_cells: 0,
     };
     let mut names = HashSet::new();
     let mut bounds: Vec<_> = globals.bounds.iter().enumerate().collect();
@@ -311,7 +325,7 @@ fn resolve(
                 if usize::from(cell.xf_index) >= xf_count {
                     return Err(unsupported("a cell references a missing XF"));
                 }
-                let Some(seen) = wanted.get_mut(&(sheet, cell.row, cell.col)) else {
+                let Some((target, seen)) = wanted.get_mut(&(sheet, cell.row, cell.col)) else {
                     return Ok(());
                 };
                 if std::mem::replace(seen, true)
@@ -336,9 +350,10 @@ fn resolve(
                 }
                 if r.kind == 0x00fd {
                     out.strings.insert(u32_at(p, 6));
+                    out.text_cells += 1;
                 }
                 let offset = r.start + 8 + usize::from(cell.col - u16_at(p, 2)) * stride;
-                out.fields.push((offset, cell.xf_index));
+                out.fields.push((offset, cell.xf_index, *target));
                 Ok(())
             };
             match r.kind {
@@ -398,7 +413,7 @@ fn check_merges(
     bytes: &[u8],
     records: &[Raw],
     sheet: usize,
-    wanted: &BTreeMap<(usize, u16, u16), bool>,
+    wanted: &BTreeMap<(usize, u16, u16), (usize, bool)>,
 ) -> Result<()> {
     use crate::merged_cells::{RECORD_TYPE, parse_mergecells_record};
     let mut ranges = Vec::new();
@@ -705,7 +720,10 @@ impl Styles {
                 .ok_or_else(|| invalid("the font color is outside the workbook palette"))?;
             p[4..6].copy_from_slice(&id.to_le_bytes());
         }
-        if let Some(on) = change.bold {
+        if let Some(on) = change.bold
+            && (u16_at(&p, 6) >= 700) != on
+        {
+            p[2] = (p[2] & !1) | u8::from(on);
             p[6..8].copy_from_slice(&if on { 700_u16 } else { 400 }.to_le_bytes());
         }
         if let Some(script) = change.escapement {
@@ -718,15 +736,21 @@ impl Styles {
             p[8..10].copy_from_slice(&value.to_le_bytes());
         }
         if let Some(underline) = change.underline {
-            p[10] = match underline {
+            let code = match underline {
                 FontUnderline::None => 0,
                 FontUnderline::Single => 1,
                 FontUnderline::Double => 2,
                 FontUnderline::SingleAccounting => 0x21,
                 FontUnderline::DoubleAccounting => 0x22,
             };
+            if code != p[10] {
+                p[2] = (p[2] & !4) | (u8::from(code != 0) << 2);
+                p[10] = code;
+            }
         }
-        if let Some(name) = &change.name {
+        if let Some(name) = &change.name
+            && !font_name_matches(&p, name)
+        {
             p.truncate(14);
             p.extend([name.encode_utf16().count() as u8, 1]);
             p.extend(name.encode_utf16().flat_map(u16::to_le_bytes));
@@ -734,7 +758,18 @@ impl Styles {
         if &p == original {
             return Ok(index);
         }
-        if let Some(i) = self.fonts.iter().position(|other| *other == p) {
+        if let Some(i) = self.fonts.iter().position(|other| {
+            // Excel mirrors bold and underline in grbit, while some
+            // producers write only the authoritative weight and uls.
+            other[..2] == p[..2]
+                && (other[2] ^ p[2]) & !5 == 0
+                && other[3..14] == p[3..14]
+                && (other[14..] == p[14..]
+                    || change
+                        .name
+                        .as_deref()
+                        .is_some_and(|name| font_name_matches(other, name)))
+        }) {
             return Ok(logical_font_index(i)?);
         }
         if self.fonts.len() >= 510 {
@@ -896,3 +931,15 @@ impl Styles {
 
 #[cfg(test)]
 mod tests;
+
+// A FONT name may be stored compressed even when this edit would encode it wide.
+fn font_name_matches(bytes: &[u8], name: &str) -> bool {
+    let data = &bytes[16..];
+    if bytes[15] & 1 == 0 {
+        data.iter().copied().map(u16::from).eq(name.encode_utf16())
+    } else {
+        data.chunks_exact(2)
+            .map(|c| u16_at(c, 0))
+            .eq(name.encode_utf16())
+    }
+}

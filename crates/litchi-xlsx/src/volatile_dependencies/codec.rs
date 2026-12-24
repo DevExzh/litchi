@@ -762,18 +762,9 @@ fn valid_cell_reference(v: &str) -> bool {
 }
 
 fn escape_attr(o: &mut BoundedXml, v: &str) -> Result<()> {
-    for c in v.chars() {
-        match c {
-            '&' => o.push_str("&amp;")?,
-            '<' => o.push_str("&lt;")?,
-            '"' => o.push_str("&quot;")?,
-            '\r' => o.push_str("&#xD;")?,
-            '\n' => o.push_str("&#xA;")?,
-            '\t' => o.push_str("&#x9;")?,
-            _ => o.push_char(c)?,
-        }
-    }
-    Ok(())
+    litchi_core::xml::AttributeEscapes::MINIMAL
+        .pieces(v)
+        .try_for_each(|piece| o.push_str(piece))
 }
 
 fn escape_text(o: &mut BoundedXml, v: &str) -> Result<()> {

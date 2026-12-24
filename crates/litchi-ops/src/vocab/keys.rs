@@ -84,6 +84,9 @@ pub const ARRAYREF: PropKey<Text> = PropKey::new("arrayref");
 /// `author` (string): comment, database, document, drawing, metadata, modernComment, presentation, reply, revision, workbook in doc, docx, odb, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const AUTHOR: PropKey<Text> = PropKey::new("author");
 
+/// `autoExpand` (bool): table in xlsx.
+pub const AUTO_EXPAND: PropKey<bool> = PropKey::new("autoExpand");
+
 /// `autoFilter` (string): sheet in ods, xlsb, xlsx.
 pub const AUTO_FILTER: PropKey<Text> = PropKey::new("autoFilter");
 
@@ -1626,7 +1629,7 @@ pub const RTL_GUTTER: PropKey<bool> = PropKey::new("rtlGutter");
 /// `runStart` (int): comment in docx.
 pub const RUN_START: PropKey<i64> = PropKey::new("runStart");
 
-/// `runs` (string): cell, comment, range in xlsx.
+/// `runs` (string): cell, comment, range in xls, xlsx.
 pub const RUNS: PropKey<Text> = PropKey::new("runs");
 
 /// `saveSubsetFonts` (bool): document in docx.
@@ -1997,6 +2000,9 @@ pub const TOTAL_COLOR: PropKey<Text> = PropKey::new("totalColor");
 
 /// `totalRow` (bool): table in xls, xlsb, xlsx.
 pub const TOTAL_ROW: PropKey<bool> = PropKey::new("totalRow");
+
+/// `totalsRowFunction` (string): table in xlsx.
+pub const TOTALS_ROW_FUNCTION: PropKey<Text> = PropKey::new("totalsRowFunction");
 
 /// `trackRevisions` (bool): document in docx.
 pub const TRACK_REVISIONS: PropKey<bool> = PropKey::new("trackRevisions");
@@ -2837,7 +2843,7 @@ pub mod cell {
     pub const ROWSPAN: PropKey<i64> = PropKey::new("rowspan");
 
     /// `runs` (string), scoped to the `cell` element.
-    /// Declared by xlsx.
+    /// Declared by xls, xlsx.
     pub const RUNS: PropKey<Text> = PropKey::new("runs");
 
     /// `shading` (color), scoped to the `cell` element.
@@ -9301,7 +9307,7 @@ pub mod run {
     pub const SPEC_VANISH: PropKey<bool> = PropKey::new("specVanish");
 
     /// `strike` (bool | enum), scoped to the `run` element.
-    /// Declared by doc, docx, odm, odp, ods, odt, oth, pptx, rtf, xlsb, xlsx.
+    /// Declared by doc, docx, odm, odp, ods, odt, oth, pptx, rtf, xls, xlsb, xlsx.
     pub const STRIKE: PropKey<tokens::run::Strike> = PropKey::new("strike");
 
     /// `style` (string), scoped to the `run` element.
@@ -9325,7 +9331,7 @@ pub mod run {
     pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
 
     /// `underline` (bool | enum), scoped to the `run` element.
-    /// Declared by doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xlsb, xlsx.
+    /// Declared by doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const UNDERLINE: PropKey<tokens::run::Underline> = PropKey::new("underline");
 
     /// `vanish` (bool), scoped to the `run` element.
@@ -11677,6 +11683,10 @@ pub mod table {
     /// Declared by odp, ppt, pptx.
     pub const ALT: PropKey<Text> = PropKey::new("alt");
 
+    /// `autoExpand` (bool), scoped to the `table` element.
+    /// Declared by xlsx.
+    pub const AUTO_EXPAND: PropKey<bool> = PropKey::new("autoExpand");
+
     /// `bandedCols` (bool), scoped to the `table` element.
     /// Declared by docx, odp, pptx, xls, xlsb, xlsx.
     pub const BANDED_COLS: PropKey<bool> = PropKey::new("bandedCols");
@@ -11820,6 +11830,10 @@ pub mod table {
     /// `totalRow` (bool), scoped to the `table` element.
     /// Declared by xls, xlsb, xlsx.
     pub const TOTAL_ROW: PropKey<bool> = PropKey::new("totalRow");
+
+    /// `totalsRowFunction` (string), scoped to the `table` element.
+    /// Declared by xlsx.
+    pub const TOTALS_ROW_FUNCTION: PropKey<Text> = PropKey::new("totalsRowFunction");
 
     /// `width` (length | string), scoped to the `table` element.
     /// Declared by doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf.
@@ -13798,6 +13812,12 @@ pub mod xls {
         /// `width` in `xls`'s `column` element.
         /// Declared by the format-qualified schema domain.
         pub const WIDTH: PropKey<f64> = PropKey::new("width");
+    }
+    pub mod run {
+        use super::super::*;
+        /// `strike` in `xls`'s `run` element.
+        /// Declared by the format-qualified schema domain.
+        pub const STRIKE: PropKey<bool> = PropKey::new("strike");
     }
     pub mod shape {
         use super::super::*;

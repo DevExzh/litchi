@@ -963,20 +963,13 @@ fn validate_qname(raw: &[u8], kind: &str) -> Result<()> {
 }
 
 fn validate_xml_chars(value: &str) -> Result<()> {
-    if value.chars().all(is_xml_character) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(invalid(
             "worksheet XML contains a forbidden XML 1.0 character",
         ))
     }
-}
-
-fn is_xml_character(value: char) -> bool {
-    matches!(value, '\u{9}' | '\u{a}' | '\u{d}')
-        || ('\u{20}'..='\u{d7ff}').contains(&value)
-        || ('\u{e000}'..='\u{fffd}').contains(&value)
-        || ('\u{10000}'..='\u{10ffff}').contains(&value)
 }
 
 fn is_xml_whitespace(value: &str) -> bool {

@@ -235,9 +235,48 @@ pub fn new_drawing(sheet: usize, row: u32, column: u32) -> String {
     )
 }
 
+/// Check the VML note splicer's expected names and namespace bindings,
+/// including declarations inside a shape.
+#[doc(hidden)]
+pub fn unambiguous_note_names(drawing: &[u8]) -> bool {
+    use quick_xml::{NsReader, events::Event, name::ResolveResult};
+    let mut reader = NsReader::from_reader(drawing);
+    loop {
+        match reader.read_resolved_event() {
+            Ok((ns, Event::Start(e) | Event::Empty(e))) => {
+                let expected: &[u8] = match e.local_name().as_ref() {
+                    b"AlternateContent" => return false,
+                    b"shape" => b"urn:schemas-microsoft-com:vml",
+                    b"ClientData" | b"Row" | b"Column" => {
+                        if !e.name().as_ref().starts_with(b"x:") {
+                            return false;
+                        }
+                        b"urn:schemas-microsoft-com:office:excel"
+                    },
+                    _ => continue,
+                };
+                if !matches!(ns, ResolveResult::Bound(uri) if uri.as_ref() == expected) {
+                    return false;
+                }
+            },
+            Ok((_, Event::Eof)) => return true,
+            Err(_) | Ok((_, Event::DocType(_))) => return false,
+            Ok(_) => {},
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn note_names_honor_bindings_inside_the_shape() {
+        let drawing = new_drawing(0, 1, 2);
+        assert!(unambiguous_note_names(drawing.as_bytes()));
+        let rebound = drawing.replace("<x:Row>", r#"<x:Row xmlns:x="urn:other">"#);
+        assert!(!unambiguous_note_names(rebound.as_bytes()));
+    }
 
     #[test]
     fn shape_scan_admits_the_selected_shape_count_before_retaining() {

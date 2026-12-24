@@ -586,20 +586,13 @@ fn validate_xml_id(value: &str) -> Result<()> {
 }
 
 fn validate_xml_chars(value: &str, context: &str) -> Result<()> {
-    if value.chars().all(is_xml_1_0_char) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(Error::InvalidFormat(format!(
             "{context} contains forbidden XML characters"
         )))
     }
-}
-
-fn is_xml_1_0_char(ch: char) -> bool {
-    matches!(ch, '\u{9}' | '\u{A}' | '\u{D}')
-        || ('\u{20}'..='\u{D7FF}').contains(&ch)
-        || ('\u{E000}'..='\u{FFFD}').contains(&ch)
-        || ('\u{10000}'..='\u{10FFFF}').contains(&ch)
 }
 
 fn append_aggregate(aggregate: &mut usize, size: usize) -> Result<()> {
@@ -624,17 +617,9 @@ fn utf8<'a>(value: &'a [u8], context: &str) -> Result<&'a str> {
 }
 
 fn push_xml_attribute(xml: &mut String, value: &str) {
-    for ch in value.chars() {
-        match ch {
-            '&' => xml.push_str("&amp;"),
-            '<' => xml.push_str("&lt;"),
-            '"' => xml.push_str("&quot;"),
-            '\r' => xml.push_str("&#13;"),
-            '\n' => xml.push_str("&#10;"),
-            '\t' => xml.push_str("&#9;"),
-            _ => xml.push(ch),
-        }
-    }
+    litchi_core::xml::AttributeEscapes::MINIMAL
+        .decimal()
+        .write_string(xml, value);
 }
 
 fn resource_mutation_fragment(resource: &FormConnectionResource) -> Result<String> {

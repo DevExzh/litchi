@@ -9,7 +9,9 @@ use std::ops::Range;
 
 pub(crate) mod print;
 mod table_name;
+mod tables;
 pub use print::{PrintAlternatives, PrintDetails};
+pub use tables::{NewTable, holds_total};
 
 family!("worksheet settings");
 
@@ -151,28 +153,29 @@ impl Edit {
         &self,
         sheet: usize,
         table: &litchi_opc::PackURI,
-        before: Rect,
+        before: Option<Rect>,
         area: Rect,
     ) -> Result<()> {
         use litchi_opc::constants::relationship_type as rt;
 
         // Shrinking within the old rectangle cannot introduce an overlap.
-        if before.contains(area.start())
+        if let Some(before) = before
+            && before.contains(area.start())
             && area.end().0 <= before.end().0
             && area.end().1 <= before.end().1
         {
             return Ok(());
         }
-        let conflicts =
-            |other| crate::merge::overlaps(area, other) && !crate::merge::overlaps(before, other);
+        let conflicts = |other| {
+            crate::merge::overlaps(area, other)
+                && before.is_none_or(|old| !crate::merge::overlaps(old, other))
+        };
         let uri = self.staged.worksheet(sheet)?;
         let xml = self.staged.blob(&uri)?;
         let conflict = || Error::Unsupported {
-            feature: "a table range overlapping another table, worksheet filter or merged cells",
+            feature: "a table range overlapping another table, a worksheet filter, merged cells, an array formula, a data table or a pivot table",
         };
-        if memchr::memmem::find(xml, b"mergeCell").is_some()
-            && crate::workbook::cell_search::new_merge_overlap(xml, area, before)?
-        {
+        if crate::workbook::cell_search::new_overlap(xml, area, before)? {
             return Err(conflict());
         }
         if memchr::memmem::find(xml, b"autoFilter").is_some()
@@ -182,17 +185,26 @@ impl Edit {
         {
             return Err(conflict());
         }
-        for other in crate::workbook::worksheet::related_names(
-            self.staged.opc().get_part(&uri)?.rels(),
-            &[rt::TABLE, rt::STRICT_TABLE],
+        let rels = self.staged.opc().get_part(&uri)?.rels();
+        let mut others = Vec::new();
+        for pivot in crate::workbook::worksheet::related_names(
+            rels,
+            &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE],
         )? {
+            let pivot = crate::workbook::worksheet::parse_pivot(self.staged.blob(&pivot)?)?;
+            others.push(Rect::from_a1(&pivot.location_ref.replace('$', ""))?);
+        }
+        for other in
+            crate::workbook::worksheet::related_names(rels, &[rt::TABLE, rt::STRICT_TABLE])?
+        {
             if &other != table {
                 let other = crate::table::parse_table_xml(self.staged.blob(&other)?)?
                     .ok_or_else(|| invalid("missing adjacent table"))?;
-                if conflicts(other.range()?) {
-                    return Err(conflict());
-                }
+                others.push(other.range()?);
             }
+        }
+        if others.into_iter().any(conflicts) {
+            return Err(conflict());
         }
         Ok(())
     }
@@ -220,15 +232,8 @@ impl Edit {
             .map(u32::from)
             .unwrap_or(before.totals_row_count.unwrap_or(0));
         let old_totals = before.totals_row_count.unwrap_or(0);
-        if old_totals == 0 && totals > 0 {
-            let (end_row, end_col) = range.end();
-            let extra = Rect::at(end_row, range.start().column().get(), end_row + 1, end_col)?;
-            let worksheet = self.staged.worksheet(sheet)?;
-            if crate::workbook::cell_search::occupied(self.staged.blob(&worksheet)?, extra)? {
-                return Err(invalid("the row below the table is occupied"));
-            }
-            range = Rect::new(range.start(), end_row + 1, end_col)?;
-        } else if reference.is_none() && old_totals > 0 && totals == 0 {
+        let grows = old_totals == 0 && totals > 0;
+        if reference.is_none() && old_totals > 0 && totals == 0 {
             let (end_row, end_col) = range.end();
             range = Rect::new(
                 range.start(),
@@ -238,26 +243,26 @@ impl Edit {
                 end_col,
             )?;
         }
-        if range.columns() as usize != before.columns.len()
-            || range.rows() < headers + totals
-            || range.rows() <= totals
-        {
-            return Err(invalid(
-                "the table range does not fit its columns, header and totals",
-            ));
+        if range.columns() as usize != before.columns.len() {
+            return Err(invalid("the table range must keep its columns"));
         }
-        let mut reader = quick_xml::Reader::from_reader(xml);
-        let start = loop {
-            let pos = reader.buffer_position() as usize;
-            match reader.read_event().map_err(malformed)? {
-                Event::Start(e) if e.local_name().as_ref() == b"table" => break pos,
-                Event::Decl(_) | Event::Text(_) | Event::PI(_) | Event::Comment(_) => {},
-                _ => return Err(invalid("missing table root")),
-            }
-        };
+        // A table that a file stores without data rows can still be changed.
+        let empty = before_range.rows() <= before.header_row_count.unwrap_or(1) + old_totals;
+        let inside = if grows { 0 } else { totals };
+        if range.rows() < headers + inside + u32::from(!empty) || range.rows() <= inside {
+            return Err(Error::Unsupported {
+                feature: "a table without a data row besides its header and totals",
+            });
+        }
+        if range != before_range {
+            self.check_table_area(sheet, &uri, Some(before_range), range)?;
+        }
+        if grows {
+            range = self.add_total_row(sheet, &uri, range, false)?.0;
+        }
+        let start = table_root(xml)?.0;
         let mut changes = Vec::new();
         if range != before_range {
-            self.check_table_area(sheet, &uri, before_range, range)?;
             changes.push(("ref", Some(range.a1())));
         }
         if let Some(header) = header {
@@ -277,6 +282,13 @@ impl Edit {
                 attrs(&body[filter.whole.clone()], &[("ref", Some(area.a1()))])?
             };
             body = splice(&body, filter.whole, &updated);
+        } else if headers == 1 && before.header_row_count == Some(0) {
+            // Hiding the header row removed the filter buttons with it.
+            let (_, at, prefix) = table_root(&body)?;
+            let end = range.end();
+            let area = Rect::new(range.start(), end.0 - totals, end.1)?.a1();
+            let filter = format!(r#"<{prefix}autoFilter ref="{area}"/>"#);
+            body = splice(&body, at..at, filter.as_bytes());
         }
         let output = splice(xml, start..xml.len(), &body);
         crate::table::parse_table_xml(&output)?.ok_or_else(|| invalid("invalid edited table"))?;
@@ -292,15 +304,7 @@ impl Edit {
     ) -> Result<bool> {
         let uri = self.table_uri(sheet, table)?;
         let xml = self.staged.blob(&uri)?;
-        let mut reader = quick_xml::Reader::from_reader(xml);
-        let start = loop {
-            let pos = reader.buffer_position() as usize;
-            match reader.read_event().map_err(malformed)? {
-                Event::Start(e) if e.local_name().as_ref() == b"table" => break pos,
-                Event::Decl(_) | Event::Comment(_) | Event::PI(_) | Event::Text(_) => {},
-                _ => return Err(invalid("missing table root")),
-            }
-        };
+        let start = table_root(xml)?.0;
         let body = &xml[start..];
         let flags = [
             ("name", style.name.clone()),
@@ -411,6 +415,24 @@ fn splice(bytes: &[u8], span: Range<usize>, replacement: &[u8]) -> Vec<u8> {
     out.extend_from_slice(replacement);
     out.extend_from_slice(&bytes[span.end..]);
     out
+}
+
+/// Where the root tag of a table part starts and ends, and its prefix.
+#[inline(never)]
+fn table_root(xml: &[u8]) -> Result<(usize, usize, String)> {
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    loop {
+        let start = reader.buffer_position() as usize;
+        match reader.read_event().map_err(malformed)? {
+            Event::Start(e) if e.local_name().as_ref() == b"table" => {
+                let name = String::from_utf8_lossy(e.name().into_inner()).into_owned();
+                let prefix = name.strip_suffix("table").unwrap_or_default().to_owned();
+                return Ok((start, reader.buffer_position() as usize, prefix));
+            },
+            Event::Decl(_) | Event::Text(_) | Event::PI(_) | Event::Comment(_) => {},
+            _ => return Err(invalid("missing table root")),
+        }
+    }
 }
 
 // Rewrite only an opening tag. Each untouched attribute retains its escaped value.
