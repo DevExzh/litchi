@@ -1,6 +1,10 @@
 //! Embedded chart properties, style sharing, undo and replay.
 #[path = "charts/create.rs"]
 mod create;
+#[path = "charts/inputs.rs"]
+mod inputs;
+#[path = "charts/owners.rs"]
+mod owners;
 
 use super::{Code, File, FileFormat, Must, part, prop, props, reopen};
 use litchi_ops::Key;

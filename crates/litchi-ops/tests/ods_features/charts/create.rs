@@ -206,7 +206,7 @@ fn warning_mode_retries_with_the_supported_keys() {
     item.kind = Some("chart".into());
     for (key, value) in [
         ("CHartType", "column3d"),
-        ("series1.CoLor", "#11223344"),
+        ("DataLabels", "true"),
         ("NotAKey", "1"),
         ("loGBaSe", "2"),
     ] {
