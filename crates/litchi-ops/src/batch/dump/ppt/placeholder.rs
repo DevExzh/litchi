@@ -7,13 +7,14 @@ use crate::{Key, value::Color};
 use litchi_ppt::odraw::{self, prop::Id};
 use litchi_ppt::shapes::shape::Shape as _;
 use litchi_ppt::{Presentation, Slide, text_edit::TextRuns};
+use std::borrow::Cow;
 
 /// A `set` of these properties at a path on the slide of this number.
 pub(super) type Command = (usize, String, Props<'static>, Kept);
 
 /// One shared copy of the conversion to a property value.
 #[inline(never)]
-pub(super) fn push(props: &mut Props<'static>, key: &'static str, value: String) {
+pub(super) fn push(props: &mut Props<'static>, key: &'static str, value: Cow<'static, str>) {
     props.push(Key::wire(key), value);
 }
 
@@ -31,27 +32,11 @@ pub(super) struct Placed {
     pub(super) format: Option<Format>,
     /// The item that adds the slide.
     pub(super) item: usize,
+    /// The path in the replayed deck, which adds the title first.
     pub(super) path: String,
     pub(super) hidden: bool,
     pub(super) look: Props<'static>,
     pub(super) link: Option<Props<'static>>,
-}
-
-impl Placed {
-    /// The path in the replayed deck, which adds the title first.
-    /// Takes the text from the item that adds the slide. The placeholder
-    /// stays.
-    pub(super) fn empty(&mut self, item: &mut BatchItem<'static>) {
-        let mut kept = Props::new();
-        for (key, value) in item.props.take().unwrap_or_default() {
-            let text = value.as_text().unwrap_or_default();
-            let lost = key.as_str() == ["title", "text"][self.slot];
-            let text = if lost { "" } else { text }.to_owned();
-            kept.push(key, text);
-        }
-        item.props = Some(kept);
-        self.format = None;
-    }
 }
 
 /// Whether a replay adds a body placeholder without text to fill it.
@@ -149,7 +134,7 @@ impl Probe {
             let mut props = Props::new();
             let (x, y, width, height) = place.bounds;
             for (key, value) in [("x", x), ("y", y), ("width", width), ("height", height)] {
-                push(&mut props, key, length(value).to_string());
+                push(&mut props, key, length(value).to_string().into());
             }
             commands.push((place.slide, place.path.clone(), props, Kept::Position));
         }
@@ -189,7 +174,7 @@ impl Probe {
                 {
                     complete = false;
                 } else {
-                    push(&mut props, key, value.clone());
+                    push(&mut props, key, value.clone().into());
                 }
             }
             if !props.is_empty() {
@@ -239,19 +224,22 @@ pub(super) fn look(
     if hidden {
         push(&mut props, "hidden", "true".into());
     }
-    for (key, label) in [("name", shape.name()), ("alt", shape.description())] {
-        if let Some(label) = label.filter(|label| !label.is_empty()) {
-            if label.chars().any(char::is_control) || label.len() > 4096 {
-                losses.add(Loss::Name);
-            } else {
-                push(&mut props, key, label.into());
-            }
-        }
-    }
+    label(&mut props, "name", shape.name(), losses);
+    label(&mut props, "alt", shape.description(), losses);
     if native.props().get_int(Id::WrapText) == Some(2) {
         push(&mut props, "wrap", "false".into());
     }
     (hidden, props)
+}
+
+#[inline(never)]
+fn label(props: &mut Props<'static>, key: &'static str, label: Option<&str>, losses: &mut Losses) {
+    let label = label.unwrap_or_default();
+    if label.len() > 4096 || label.chars().any(char::is_control) {
+        losses.add(Loss::Name);
+    } else if !label.is_empty() {
+        push(props, key, label.to_owned().into());
+    }
 }
 
 /// Whether a placeholder has a look that no command here restores. A

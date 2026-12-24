@@ -51,7 +51,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         push(&mut props, "layout", name.into());
         if let Some(name) = page.name().filter(|s| !s.is_empty()) {
             if name.encode_utf16().count() <= 8192 && !name.contains('\0') {
-                push(&mut props, "name", name);
+                push(&mut props, "name", name.into());
             } else {
                 losses.add(Loss::Name);
             }
@@ -66,7 +66,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         ];
         for (key, body) in ["title", "text"].into_iter().zip(&mut bodies) {
             if let Some(text) = body.as_mut().and_then(|body| body.text.take()) {
-                push(&mut props, key, text);
+                push(&mut props, key, text.into());
             }
         }
         if !history.admits(&props) || out.items.len() >= SemanticLimits::default().max_operations()
@@ -121,7 +121,10 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             losses.exceed(Kept::Look, 1);
             if hidden {
                 losses.add(Loss::Hidden);
-                place.empty(&mut out.items[place.item]);
+                if let Some(props) = &mut out.items[place.item].props {
+                    props.empty(["title", "text"][place.slot]);
+                }
+                place.format = None;
             }
         }
     }
@@ -221,9 +224,9 @@ fn bodies(
                 && let Some(text) = replayed_link(&click.target, reader.slide_count())
             {
                 let mut props = Props::new();
-                push(&mut props, "link", text);
+                push(&mut props, "link", text.into());
                 if let Some(tooltip) = &click.tooltip {
-                    push(&mut props, "tooltip", tooltip.clone());
+                    push(&mut props, "tooltip", tooltip.clone().into());
                 }
                 link = Some(props);
             }
@@ -287,10 +290,10 @@ fn background(source: &File, number: usize) -> Result<Option<Props<'static>>> {
             if value == "image" {
                 return Ok(None);
             }
-            push(&mut props, "background", value);
+            push(&mut props, "background", value.into());
             found = true;
         } else if value != "100" {
-            push(&mut props, "background.alpha", value);
+            push(&mut props, "background.alpha", value.into());
         }
     }
     Ok(found.then_some(props))

@@ -983,6 +983,16 @@ impl<'a> Props<'a> {
         &self.pairs
     }
 
+    /// Makes the assigned values of `key` empty texts.
+    #[cfg(feature = "ppt")]
+    pub(crate) fn empty(&mut self, key: &str) {
+        for (assigned, value) in &mut self.pairs {
+            if assigned.as_str() == key {
+                *value = PropValue::Text(Cow::Borrowed(""));
+            }
+        }
+    }
+
     /// The value the last assignment of `key` gives, matching keys ASCII
     /// case-insensitively. `key` is a typed key or a wire name.
     #[must_use]
