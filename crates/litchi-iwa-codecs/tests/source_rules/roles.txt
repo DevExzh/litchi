@@ -217,7 +217,7 @@ src/pages/footnote_graph/rewrite.rs raw
 src/pages/footnote_graph/storage.rs raw
 src/pages/footnote_graph/table.rs raw
 src/pages/footnote_graph/tests.rs test
-src/pages/footnote_graph/wire.rs raw
+src/pages/footnote_graph/wire.rs wire
 src/pages/footnote_marker.rs lazy buffa_pages_footnote_marker_generated
 src/pages/footnote_wire.rs wire
 src/pages/header_footer.rs wire
@@ -316,7 +316,7 @@ src/text/comment_storage/rewrite.rs raw
 src/text/comment_storage/scan.rs wire
 src/text/comment_storage/tests.rs test
 src/text/comment_storage/tests/leaf_tests.rs test
-src/text/hyperlink.rs raw
+src/text/hyperlink.rs wire
 src/text/mod.rs structural
 src/text/number_attachment.rs lazy buffa_number_attachment_generated
 src/text/storage.rs lazy buffa_text_storage_generated
