@@ -63,7 +63,23 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 ```
 
-## XLSX table names
+## XLSX tables
+
+Add a `table` under a worksheet. Give `ref` (also accepted as `range`) the
+full rectangle, including any header and totals rows. For example, use
+`ref=A1:B6`, `columns=Item,Price`, `totalRow=true` and
+`totalsRowFunction=none,sum` to total the prices in B2 through B5.
+`autoExpand=true` extends the rectangle through consecutive populated rows.
+
+Without `columns`, the first row supplies the headings. Litchi converts
+the headings to text, fills blanks and numbers duplicates. Set
+`headerRow=false` to keep the first row as data. The default style is
+`TableStyleMedium2` with banded rows. Use `style=none` to omit the style
+name. Set `showRowStripes`, `showColumnStripes`, `showFirstColumn` and
+`showLastColumn` to choose which parts of the style apply.
+
+Remove an independent table at `/Sheet1/table[1]` to keep its cells.
+References to the table in formulas can prevent removal.
 
 Set `name` or `displayName` on an existing table such as `/Sheet1/table[1]`
 to rename it. If you supply both, use the same name. Litchi checks formulas
