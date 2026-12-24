@@ -4205,6 +4205,16 @@ pub(crate) fn check_slide_text_bytes(bytes: usize) -> PackageResult<()> {
     Ok(())
 }
 
+/// The smallest text atom that holds a new text.
+pub(crate) fn encode_slide_text(value: &str) -> Result<(RecordType, Vec<u8>)> {
+    let kind = replacement_kind(value, TextKind::Bytes);
+    let record = match kind {
+        TextKind::Bytes => RecordType::TextBytesAtom,
+        TextKind::Chars => RecordType::TextCharsAtom,
+    };
+    Ok((record, encode_replacement(value, kind)?))
+}
+
 /// Preflight the encoding the outline writer will select. In particular a
 /// TextCharsAtom stays UTF-16 even if its new text fits in one byte per unit.
 pub(crate) fn check_title_size(body: &crate::OutlineTextBody, value: &str) -> Result<()> {

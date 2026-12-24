@@ -1,11 +1,20 @@
 //! Compare the placeholders of a deck with those that a replay adds.
-use super::{File, FileFormat, Kind, Layout, Props, Result, ShapeEnum};
+use super::{ElementKind, File, FileFormat, Kind, Layout, Loss, Out, Props, Result, ShapeEnum};
 use crate::batch::{BatchItem, BatchMode};
 use crate::format::ppt::{layout::names, node::length};
 use crate::{Key, value::Color};
 use litchi_ppt::odraw::{self, prop::Id};
 use litchi_ppt::shapes::shape::Shape as _;
 use litchi_ppt::{Presentation, Slide, text_edit::TextRuns};
+
+/// A `set` of these properties at a path, and what is lost without it.
+pub(super) type Command = (String, Props<'static>, Loss);
+
+/// One shared copy of the conversion to a property value.
+#[inline(never)]
+pub(super) fn push(props: &mut Props<'static>, key: &'static str, value: String) {
+    props.push(Key::wire(key), value);
+}
 
 /// Left, top, width and height.
 pub(super) type Bounds = (i32, i32, i32, i32);
@@ -47,7 +56,15 @@ pub(super) struct Probe {
 }
 
 impl Probe {
-    pub(super) fn new(size: Option<BatchItem<'static>>, placed: &[Placed]) -> Result<Self> {
+    /// Replays the slide size and one slide of each layout. `out` is as
+    /// before when this returns.
+    pub(super) fn new(
+        out: &mut Out,
+        size: Option<BatchItem<'static>>,
+        placed: &[Placed],
+    ) -> Result<Self> {
+        let replayed = out.items.len();
+        out.items.extend(size);
         let mut slots: Vec<Slots> = Vec::new();
         for place in placed {
             if !slots.iter().any(|slots| slots.layout == place.layout) {
@@ -55,23 +72,16 @@ impl Probe {
                     layout: place.layout,
                     found: [None, None],
                 });
+                let mut props = Props::new();
+                push(&mut props, "layout", names(place.layout).0.into());
+                push(&mut props, "title", "x".into());
+                push(&mut props, "text", "x".into());
+                out.add("/", ElementKind::Slide, props);
             }
         }
         let mut file = crate::create(FileFormat::Ppt)?;
+        let items = out.items.split_off(replayed);
         if !slots.is_empty() {
-            let mut items = Vec::from_iter(size);
-            items.extend(slots.iter().map(|slots| {
-                let mut item = BatchItem::new("add");
-                item.parent = Some("/".into());
-                item.kind = Some("slide".into());
-                item.props = Some(
-                    Props::new()
-                        .with(Key::wire("layout"), names(slots.layout).0)
-                        .with(Key::wire("title"), "x")
-                        .with(Key::wire("text"), "x"),
-                );
-                item
-            }));
             file = file.batch(&items, BatchMode::Atomic)?.into_file();
         }
         if let File::Ppt(deck) = &file {
@@ -108,66 +118,66 @@ impl Probe {
     }
 
     /// The commands that move placeholders to where the deck has them.
-    pub(super) fn moved(&self, placed: &[Placed]) -> Vec<(String, Props<'static>)> {
-        let moved = placed.iter().filter(|place| {
-            self.slot(place)
-                .is_some_and(|(bounds, _)| *bounds != place.bounds)
-        });
-        moved
-            .map(|place| {
-                let mut props = Props::new();
-                let (x, y, width, height) = place.bounds;
-                for (key, value) in [("x", x), ("y", y), ("width", width), ("height", height)] {
-                    props.push(Key::wire(key), length(value).to_string());
-                }
-                (place.path(), props)
-            })
-            .collect()
+    pub(super) fn moved(&self, placed: &[Placed]) -> Vec<Command> {
+        let mut commands = Vec::new();
+        for place in placed {
+            if self
+                .slot(place)
+                .is_none_or(|(bounds, _)| *bounds == place.bounds)
+            {
+                continue;
+            }
+            let mut props = Props::new();
+            let (x, y, width, height) = place.bounds;
+            for (key, value) in [("x", x), ("y", y), ("width", width), ("height", height)] {
+                push(&mut props, key, length(value).to_string());
+            }
+            commands.push((place.path(), props, Loss::Placement));
+        }
+        commands
     }
 
-    /// The commands that format the text of placeholders, and whether they
-    /// restore every format.
-    pub(super) fn formatted(
-        &self,
-        placed: &[Placed],
-    ) -> Result<(Vec<(String, Props<'static>)>, bool)> {
+    /// Adds the commands that format the text of placeholders. Returns
+    /// whether they restore every format.
+    pub(super) fn formatted(&self, placed: &[Placed], commands: &mut Vec<Command>) -> Result<bool> {
         let fonts = match &self.file {
             File::Ppt(deck) => deck.reader()?.base_fonts()?,
             _ => None,
         };
         let mut complete = true;
-        let mut commands = Vec::new();
         for place in placed {
             let (Some(format), Some((_, usual))) = (&place.format, self.slot(place)) else {
                 continue;
             };
             complete &= format.complete;
             let mut props = Props::new();
-            for (i, (key, mask)) in KEYS.into_iter().enumerate() {
-                if format.own & mask == 0
-                    || format.values[i].is_some() && format.values[i] == usual[i]
-                {
+            for (i, (key, mask)) in KEYS.iter().enumerate() {
+                if format.own & mask == 0 {
                     continue;
                 }
-                match &format.values[i] {
-                    // A replay cannot add fonts to the deck.
-                    Some(name)
-                        if key == "font"
-                            && !fonts.as_ref().is_some_and(|base| {
-                                base.fonts.iter().filter(|font| font.name == *name).count() == 1
-                            }) =>
-                    {
-                        complete = false;
-                    },
-                    Some(value) => props.push(Key::wire(key), value.clone()),
-                    None => complete = false,
+                let Some(value) = &format.values[i] else {
+                    complete = false;
+                    continue;
+                };
+                if usual[i].as_ref() == Some(value) {
+                    continue;
+                }
+                // A replay cannot add fonts to the deck.
+                if *key == "font"
+                    && fonts.as_ref().is_none_or(|base| {
+                        base.fonts.iter().filter(|font| font.name == *value).count() != 1
+                    })
+                {
+                    complete = false;
+                } else {
+                    push(&mut props, key, value.clone());
                 }
             }
             if !props.is_empty() {
-                commands.push((place.path(), props));
+                commands.push((place.path(), props, Loss::Formatting));
             }
         }
-        Ok((commands, complete))
+        Ok(complete)
     }
 
     /// Whether the deck has only the master of a new presentation.

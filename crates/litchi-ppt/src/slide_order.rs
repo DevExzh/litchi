@@ -2832,22 +2832,19 @@ impl Transaction {
         anchors: &[(crate::text_edit::Target, crate::Anchor)],
     ) -> Result<()> {
         let projected = self.document.slides()?;
-        let positions = self
-            .source
-            .document
-            .slides()
-            .iter()
-            .enumerate()
-            .map(|(position, slide)| (slide.persist_id(), Position::new(position)))
-            .collect::<BTreeMap<_, _>>();
         let mut mapped = Vec::with_capacity(anchors.len());
         for &(target, anchor) in anchors {
             self.require_position(target.slide())?;
-            let position = positions
-                .get(&projected[target.slide().get()].persist_id())
+            let persist_id = projected[target.slide().get()].persist_id();
+            let position = self
+                .source
+                .document
+                .slides()
+                .iter()
+                .position(|slide| slide.persist_id() == persist_id)
                 .ok_or(Error::Refused(Refusal::UncommittedSlideDependency))?;
             mapped.push((
-                crate::text_edit::Target::new(*position, target.shape()),
+                crate::text_edit::Target::new(Position::new(position), target.shape()),
                 anchor,
             ));
         }

@@ -10,6 +10,8 @@ use crate::{
     AtomPlaceholderSize, PlaceholderAtom, Record, RecordType as T, text_interaction::TextType,
 };
 
+#[cold]
+#[inline(never)]
 fn unsupported(element: &'static str) -> Error {
     Error::Refused(Refusal::UnsupportedElement {
         element,
@@ -17,6 +19,7 @@ fn unsupported(element: &'static str) -> Error {
     })
 }
 
+#[inline(never)]
 fn atom(kind: T, instance: u16, data: Vec<u8>) -> Record {
     Record {
         record_type: kind,
@@ -40,12 +43,18 @@ fn text_atom(value: &str, key: &'static str) -> Result<Record> {
         // Even a compressed Latin-1 unit consumes at most two UTF-8 bytes.
         crate::text_edit::check_slide_text_bytes(value.len() / 2)?;
     }
-    let value = value.replace("\r\n", "\r").replace('\n', "\r");
-    let (kind, data) = if value.chars().all(|c| c <= '\u{ff}') {
-        (T::TextBytesAtom, value.chars().map(|c| c as u8).collect())
-    } else {
-        (T::TextCharsAtom, wire::utf16(&value))
-    };
+    // Paragraphs end with CR. CR LF is one end.
+    let mut paragraphs = String::with_capacity(value.len());
+    let mut last = '\0';
+    for c in value.chars() {
+        if c != '\n' {
+            paragraphs.push(c);
+        } else if last != '\r' {
+            paragraphs.push('\r');
+        }
+        last = c;
+    }
+    let (kind, data) = crate::text_edit::encode_slide_text(&paragraphs)?;
     crate::text_edit::check_slide_text_bytes(data.len())?;
     Ok(atom(kind, 0, data))
 }
@@ -190,7 +199,7 @@ impl Template {
             [P::MasterTitle, P::MasterBody]
         };
         let mut slots = [None, None];
-        drawing(&master, context, snapshot.limits, |shape| {
+        drawing(&master, context, snapshot.limits, &mut |shape| {
             if let Some(ph) = shape.placeholder
                 && let Some(i) = roles.iter().position(|&kind| kind == ph.kind)
                 && ph.position == i as i32

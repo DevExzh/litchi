@@ -5,7 +5,6 @@ use super::{
     rewrite_anchor,
 };
 use crate::Anchor;
-use std::collections::BTreeMap;
 
 #[derive(Debug, Clone)]
 pub(crate) struct AnchorRewrite {
@@ -25,7 +24,7 @@ pub(crate) fn replace_shape_anchors(
     let mut editor =
         crate::embedded::object::Editor::open_records(bytes.to_vec(), source.source_limits())?;
     let mut before = Vec::with_capacity(replacements.len());
-    let mut published = BTreeMap::new();
+    let mut published: Vec<(u32, u32, Anchor)> = Vec::new();
     for &(target, after) in replacements {
         let slide =
             slides
@@ -51,7 +50,11 @@ pub(crate) fn replace_shape_anchors(
         }
         let record = rewrite_anchor(&record, shape_id, &old.to_bytes(), &after.to_bytes())?;
         editor.replace_persisted_record(slide.persist_id(), record)?;
-        published.insert((slide.persist_id(), shape_id), after);
+        let key = (slide.persist_id(), shape_id);
+        match published.iter_mut().find(|p| (p.0, p.1) == key) {
+            Some(earlier) => earlier.2 = after,
+            None => published.push((key.0, key.1, after)),
+        }
     }
     if published.is_empty() {
         return Ok(AnchorRewrite {
@@ -64,7 +67,7 @@ pub(crate) fn replace_shape_anchors(
     let reopened = presentation(&candidate)?;
     let records =
         crate::embedded::object::Editor::open_records(candidate.clone(), reopened.source_limits())?;
-    for ((persist_id, shape_id), after) in published {
+    for (persist_id, shape_id, after) in published {
         if inspect_anchor(&records.persisted_record(persist_id)?, shape_id)? != after {
             return Err(PackageError::Corrupted(
                 "published PPT shape anchor did not round-trip".into(),

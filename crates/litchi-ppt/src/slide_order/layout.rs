@@ -291,7 +291,7 @@ fn drawing(
     record: &[u8],
     context: PlaceholderContext,
     limits: SourceLimits,
-    mut visit: impl FnMut(DrawingShape<'_>) -> Result<()>,
+    visit: &mut dyn FnMut(DrawingShape<'_>) -> Result<()>,
 ) -> Result<Placeholders> {
     let mut result = Placeholders::default();
     let mut stack = Vec::new();
@@ -418,7 +418,7 @@ pub(super) fn master_record(
 
 fn master(snapshot: &super::Snapshot, id: u32, title: bool) -> Result<Placeholders> {
     let (bytes, context) = master_record(snapshot, id, title)?;
-    drawing(&bytes, context, snapshot.limits, |shape| {
+    drawing(&bytes, context, snapshot.limits, &mut |shape| {
         if shape.placeholder.is_some() {
             super::order::placeholder(shape.bytes)?;
         }
@@ -483,7 +483,7 @@ impl Transaction {
                 source,
                 PlaceholderContext::PresentationSlide,
                 view.snapshot.limits,
-                |shape| {
+                &mut |shape| {
                     let binding = match &remap {
                         Some(masters) => master_field(shape.bytes)?
                             .filter(|&(_, id)| id != 0)

@@ -5,13 +5,14 @@ mod losses;
 mod placeholder;
 
 use super::{Code, ElementKind, Error, File, FileFormat, Out, Props, Result};
-use crate::{Key, transaction::SemanticLimits};
+use crate::transaction::SemanticLimits;
 use history::History;
 use litchi_ppt::shapes::shape::Shape as _;
 use litchi_ppt::shapes::{PlaceholderType as Kind, ShapeEnum};
 use litchi_ppt::writer::spec::SlideLayoutType as Layout;
 use litchi_ppt::{Presentation, Slide, text_edit::TextRuns};
 use losses::{Loss, Losses};
+use placeholder::push;
 use std::sync::Arc;
 
 pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
@@ -35,20 +36,19 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     let sized = out.items.get(first).cloned();
     let mut replayed = 0;
     let mut placed = Vec::new();
-    let mut backgrounds = Vec::new();
+    let mut commands = Vec::new();
     for index in 0..reader.slide_count() {
         let Some(page) = reader.slide_at(index)? else {
             continue;
         };
         let native = page.layout();
         let layout = native.map_or(Layout::Blank, |l| l.geometry);
-        let mut props = Props::new().with(
-            Key::wire("layout"),
-            crate::format::ppt::layout::names(layout).0,
-        );
+        let mut props = Props::new();
+        let name = crate::format::ppt::layout::names(layout).0;
+        push(&mut props, "layout", name.into());
         if let Some(name) = page.name().filter(|s| !s.is_empty()) {
             if name.encode_utf16().count() <= 8192 && !name.contains('\0') {
-                props.push(Key::wire("name"), name);
+                push(&mut props, "name", name);
             } else {
                 losses.add(Loss::Name);
             }
@@ -57,7 +57,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         let bodies = bodies(reader, &page, index, layout, &mut losses)?;
         for (key, body) in ["title", "text"].into_iter().zip(&bodies) {
             if let Some(text) = body.as_ref().and_then(|body| body.text.as_deref()) {
-                props.push(Key::wire(key), text.replace('\r', "\n"));
+                push(&mut props, key, text.replace('\r', "\n"));
             }
         }
         let [has_title, has_body] =
@@ -78,7 +78,9 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         replayed += 1;
         if native.is_some_and(|l| !l.master_background) {
             match background(source, index + 1)? {
-                Some(value) => backgrounds.push((format!("/slide[{replayed}]"), value)),
+                Some(value) => {
+                    commands.push((format!("/slide[{replayed}]"), value, Loss::Background))
+                },
                 None => losses.add(Loss::Background),
             }
         }
@@ -116,7 +118,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             });
         }
     }
-    let probe = placeholder::Probe::new(sized, &placed)?;
+    let probe = placeholder::Probe::new(out, sized, &placed)?;
     if !probe.same_design(reader)? {
         losses.add(Loss::Design);
     }
@@ -126,27 +128,22 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     let moved = probe.moved(&placed);
     if !moved.is_empty() {
         if out.items.len() + moved.len() <= room && history.revision(moved.len(), false) {
-            for (path, props) in moved {
+            for (path, props, _) in moved {
                 out.set(&path, props);
             }
         } else {
             losses.add(Loss::Placement);
         }
     }
-    let (formats, complete) = probe.formatted(&placed)?;
-    if !complete {
+    if !probe.formatted(&placed, &mut commands)? {
         losses.add(Loss::Formatting);
     }
-    for (commands, loss, text) in [
-        (backgrounds, Loss::Background, false),
-        (formats, Loss::Formatting, true),
-    ] {
-        for (path, props) in commands {
-            if out.items.len() < room && history.revision(1, text) {
-                out.set(&path, props);
-            } else {
-                losses.add(loss);
-            }
+    for (path, props, loss) in commands {
+        let text = matches!(loss, Loss::Formatting);
+        if out.items.len() < room && history.revision(1, text) {
+            out.set(&path, props);
+        } else {
+            losses.add(loss);
         }
     }
     losses.warn(out);
@@ -224,10 +221,10 @@ fn background(source: &File, number: usize) -> Result<Option<Props<'static>>> {
             if value == "image" {
                 return Ok(None);
             }
-            props.push(Key::wire("background"), value);
+            push(&mut props, "background", value);
             found = true;
         } else if prop.key() == "background.alpha" && prop.to_string() != "100" {
-            props.push(Key::wire("background.alpha"), prop.to_string());
+            push(&mut props, "background.alpha", prop.to_string());
         }
     }
     Ok(found.then_some(props))

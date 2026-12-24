@@ -3,6 +3,7 @@
 //! their SL_ prefix.
 use litchi_ppt::writer::spec::SlideLayoutType as Layout;
 
+#[inline(never)]
 pub(crate) const fn names(layout: Layout) -> (&'static str, &'static str) {
     match layout {
         Layout::TitleSlide => ("Title Slide", "titleSlide"),

@@ -89,6 +89,7 @@ impl Losses {
     }
 }
 
+#[inline(never)]
 fn contains(data: &[u8], header: [u8; 4]) -> bool {
     data.windows(4).any(|window| window == header)
 }

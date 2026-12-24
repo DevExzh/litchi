@@ -89,7 +89,7 @@ fn check_master(snapshot: &Snapshot, layout: super::SlideLayout, reference: u32)
     if atom[12] != role as u8 {
         return Err(ambiguous());
     }
-    let master = drawing(&bytes, context, snapshot.limits, |shape| {
+    let master = drawing(&bytes, context, snapshot.limits, &mut |shape| {
         if shape.id == reference {
             title_flags(&shape)?;
             let ph = shape.placeholder.ok_or_else(ambiguous)?;
@@ -283,7 +283,7 @@ fn check_owner(
         &bytes,
         PlaceholderContext::PresentationSlide,
         snapshot.limits,
-        |shape| {
+        &mut |shape| {
             text.inspect(&shape, shape.id == id, &layout)?;
             let Some(placeholder) = shape.placeholder else {
                 return Ok(());
