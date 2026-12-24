@@ -230,9 +230,25 @@ src/numbers/sheet_order.rs lazy buffa_numbers_sheet_order_generated
 src/numbers/sheet_order/tests.rs test
 src/package/media.rs lazy buffa_package_metadata_media_generated
 src/package/media/content_replacement_tests.rs test
-src/package/metadata.rs lazy buffa_package_metadata_generated
+src/package/metadata.rs raw
+src/package/metadata/addition_tokens.rs lazy buffa_package_metadata_generated
+src/package/metadata/additions.rs lazy buffa_package_metadata_generated
+src/package/metadata/batches.rs raw
+src/package/metadata/combined_additions.rs lazy buffa_package_metadata_generated
+src/package/metadata/combined_validation.rs raw
 src/package/metadata/component_removal.rs lazy buffa_package_metadata_generated
 src/package/metadata/component_removal/tests.rs test
+src/package/metadata/execution.rs raw
+src/package/metadata/inspection.rs lazy buffa_package_metadata_generated
+src/package/metadata/limits.rs wire
+src/package/metadata/prepare_tokens.rs raw
+src/package/metadata/prepared.rs raw
+src/package/metadata/references.rs lazy buffa_package_metadata_generated
+src/package/metadata/removal_rewrite.rs raw
+src/package/metadata/removal_scan.rs lazy buffa_package_metadata_generated
+src/package/metadata/removal_tokens.rs raw
+src/package/metadata/removals.rs raw
+src/package/metadata/save_tokens.rs lazy buffa_package_metadata_generated
 src/package/metadata/tests.rs test
 src/package/metadata/tests/addition_tokens_tests.rs test
 src/package/metadata/tests/additions_tests.rs test
@@ -243,6 +259,7 @@ src/package/metadata/tests/removal_tokens_tests.rs test
 src/package/metadata/tests/removals_tests.rs test
 src/package/metadata/tests/save_tokens_tests.rs test
 src/package/metadata/tests/watermark_tests.rs test
+src/package/metadata/wire.rs raw
 src/package/mod.rs structural
 src/pages/body.rs wire
 src/pages/body/read.rs lazy buffa_pages_body_generated
