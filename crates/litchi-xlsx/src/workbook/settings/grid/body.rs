@@ -52,10 +52,7 @@ pub(super) fn inserted(change: Change<'_>, p: &str) -> String {
                 if let Some(h) = row.height {
                     write!(out, r#" ht="{}" customHeight="1""#, h.get()).unwrap();
                 }
-                if row.hidden {
-                    out.push_str(r#" hidden="1""#);
-                }
-                out.push('>');
+                out.push_str(if row.hidden { r#" hidden="1">"# } else { ">" });
                 for c in 0..row.cells {
                     write!(out, r#"<{p}c r="{}{r}"/>"#, text::column_letters(c)).unwrap();
                 }
@@ -68,10 +65,7 @@ pub(super) fn inserted(change: Change<'_>, p: &str) -> String {
             if let Some(w) = width {
                 write!(out, r#" width="{}" customWidth="1""#, w.get()).unwrap();
             }
-            if hidden {
-                out.push_str(r#" hidden="1""#);
-            }
-            out.push_str("/>");
+            out.push_str(if hidden { r#" hidden="1"/>"# } else { "/>" });
         },
         _ => {},
     }
@@ -147,9 +141,14 @@ impl Up {
             self.last = Some(row);
         }
         let out = &mut self.edits.0.last_mut().ok_or(INVALID)?.1;
-        out.push_str(&xml[span.start..address.start]);
-        out.push_str(&dest.a1());
-        out.push_str(&xml[address.end..span.end]);
+        write!(
+            out,
+            "{}{}{}",
+            &xml[span.start..address.start],
+            dest,
+            &xml[address.end..span.end]
+        )
+        .unwrap();
         Ok(())
     }
 

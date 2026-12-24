@@ -494,6 +494,32 @@ fn admit_columns(props: &Props<'_>) -> Result<ColumnAssignments> {
     Ok(assignments)
 }
 
+/// Insertions use the same units, constraints and coercions as later sets.
+pub(super) fn insert_layout(
+    props: &Props<'_>,
+    rows: bool,
+) -> Result<(Option<xlsx::Height>, Option<xlsx::Width>, bool)> {
+    if rows {
+        let r = admit_rows(props)?;
+        let height = r
+            .height
+            .flatten()
+            .map(xlsx::Height::new)
+            .transpose()
+            .map_err(|_| invalid_property("height"))?;
+        Ok((height, None, r.hidden.flatten().unwrap_or_default()))
+    } else {
+        let c = admit_columns(props)?;
+        let width = c
+            .width
+            .flatten()
+            .map(xlsx::Width::new)
+            .transpose()
+            .map_err(|_| invalid_property("width"))?;
+        Ok((None, width, c.hidden.flatten().unwrap_or_default()))
+    }
+}
+
 fn assign_once<T>(slot: &mut Option<T>, key: &'static str) -> Result<()> {
     if slot.is_some() {
         Err(Error::new(

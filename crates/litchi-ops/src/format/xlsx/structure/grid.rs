@@ -1,8 +1,7 @@
 //! Resolve worksheet positions before opening a native grid edit.
 
 use super::*;
-use crate::format::workbook::dimensions::Setter;
-use crate::format::xlsx::spec::{COLUMN_WRITE_TABLE, ROW_WRITE_TABLE, write_only};
+use crate::format::xlsx::spec::write_only;
 use crate::registry::{Access, Constraint, Entry};
 use crate::value::{Scalar, ValueType};
 use xlsx::workbook::settings::{
@@ -26,11 +25,7 @@ struct Line {
 
 #[inline(never)]
 fn line(node: &NewNode<'_>, rows: bool) -> Result<Line> {
-    let table = if rows {
-        &ROW_WRITE_TABLE
-    } else {
-        &COLUMN_WRITE_TABLE
-    };
+    let mut dimensions = crate::Props::new();
     let mut result = Line::default();
     let mut seen = [false; 3];
     for (key, value) in node.props().iter() {
@@ -73,26 +68,12 @@ fn line(node: &NewNode<'_>, rows: bool) -> Result<Line> {
                     .get(),
             );
         } else {
-            table
-                .resolve(k)?
-                .1
-                .prepare(Operation::Set, value, |setter, v| {
-                    match (setter, v) {
-                        (Setter::Size, Some(Scalar::Length(h))) => {
-                            result.row.height =
-                                Some(xlsx::Height::new(h.points()).map_err(|_| bad())?)
-                        },
-                        (Setter::Size, Some(Scalar::Number(w))) => {
-                            result.width = Some(xlsx::Width::new(w).map_err(|_| bad())?)
-                        },
-                        (Setter::Hidden, Some(Scalar::Bool(b))) => result.row.hidden = b,
-                        (_, None) => {},
-                        _ => return Err(bad()),
-                    }
-                    Ok(())
-                })
-                .map_err(|e| e.with_property_wire(k))?;
+            dimensions.push(key.reborrow(), value.reborrow());
         }
+    }
+    if !dimensions.is_empty() {
+        (result.row.height, result.width, result.row.hidden) =
+            super::super::dimension_write::insert_layout(&dimensions, rows)?;
     }
     Ok(result)
 }

@@ -56,7 +56,7 @@ fn scan(
     let mut reader = NsReader::from_reader(bytes);
     let mut edits = Edits::default();
     let mut depth = 0usize;
-    let mut prefix = String::new();
+    let mut prefix = "";
     let mut pending = change.filter(|_| shift.insert);
     let mut extent: Option<Rect> = None;
     #[inline(never)]
@@ -118,17 +118,17 @@ fn scan(
                     },
                     b"sheetData" if shift.rows => {
                         if let Some(lines) = pending.take() {
-                            edits.push((start..start, body::inserted(lines, &prefix)));
+                            edits.push((start..start, body::inserted(lines, prefix)));
                         }
                     },
                     b"cols" if !shift.rows => {
                         if let Some(lines) = pending.take() {
-                            edits.push((start..start, body::inserted(lines, &prefix)));
+                            edits.push((start..start, body::inserted(lines, prefix)));
                         }
                     },
                     b"c" => {
                         if let Some((begin, address, dest)) = moving.take() {
-                            up.take(xml, begin..end, address, dest, &prefix)?;
+                            up.take(xml, begin..end, address, dest, prefix)?;
                         }
                         if band.is_some()
                             && shift.rows
@@ -170,9 +170,13 @@ fn scan(
             {
                 return Err(INVALID);
             }
-            prefix = tag.name().prefix().map_or_else(String::new, |p| {
-                format!("{}:", String::from_utf8_lossy(p.as_ref()))
-            });
+            if let Some(p) = tag.name().prefix() {
+                // The source slice also accounts for a possible byte order mark.
+                let from = end
+                    .checked_sub(tag.as_ref().len() + 1 + usize::from(empty))
+                    .ok_or(INVALID)?;
+                prefix = xml.get(from..from + p.as_ref().len() + 1).ok_or(INVALID)?;
+            }
         }
         if name == b"calcPr" && value(b"refMode")? == "R1C1" {
             return Err("cannot shift R1C1 formulas");
@@ -230,7 +234,7 @@ fn scan(
                     if let Some(change) = pending
                         && (!shift.rows || empty)
                     {
-                        let body = body::inserted(change, &prefix);
+                        let body = body::inserted(change, prefix);
                         if shift.rows {
                             edits.push((end - 2..end, format!(">{body}</{prefix}sheetData>")));
                         } else {
@@ -260,7 +264,7 @@ fn scan(
                         if n >= shift.at
                             && let Some(lines) = pending.take()
                         {
-                            edits.push((start..start, body::inserted(lines, &prefix)));
+                            edits.push((start..start, body::inserted(lines, prefix)));
                         }
                         match shift.point(n) {
                             None => remove = true,
@@ -297,7 +301,7 @@ fn scan(
                             .map_err(|_| INVALID)?;
                             if band.is_some() && shift.rows {
                                 if empty {
-                                    up.take(xml, start..end, r, cell, &prefix)?;
+                                    up.take(xml, start..end, r, cell, prefix)?;
                                 } else {
                                     moving = Some((start, r, cell));
                                 }
@@ -328,7 +332,7 @@ fn scan(
                     if a >= shift.at
                         && let Some(line) = pending.take()
                     {
-                        edits.push((start..start, body::inserted(line, &prefix)));
+                        edits.push((start..start, body::inserted(line, prefix)));
                     }
                     if let Some((first, last)) = shift.interval(a, b) {
                         if last >= shift.limit() {
@@ -467,7 +471,7 @@ fn scan(
     }
     // At equal offsets a moved cell must precede removal of the old
     // occupant. splice sorts by start, retaining this order for ties.
-    up.place(&prefix, &mut edits);
+    up.place(prefix, &mut edits);
     if edits.0.is_empty() {
         return Ok(edits);
     }

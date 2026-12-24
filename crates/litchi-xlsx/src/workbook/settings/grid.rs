@@ -115,18 +115,15 @@ impl Package {
         }
         let mut staged = Staged::new_with_options(self, "edit_grid", options)?;
         let main = guard::owner(self.opc())?;
-        let owner = staged.worksheet(sheet)?;
         let book = self.workbook_ref();
-        let tab = book.sheet(sheet)?.ok_or_else(invalid)?;
-        let name = tab.name();
-        if !exclusively_owned(self.opc(), [&owner])?
-            || book
-                .sheets()
-                .any(|s| s.position() != sheet && s.part_uri().is_equivalent_to(&owner))
-        {
+        let sheets = &book.inner.sheets;
+        let tab = sheets.get(sheet).ok_or_else(invalid)?;
+        let name = &tab.name;
+        let owner = &tab.part_uri;
+        if !exclusively_owned(self.opc(), [owner])? {
             return Err(unsupported("shared worksheet ownership"));
         }
-        for rel in self.opc().get_part(&owner)?.rels().iter() {
+        for rel in self.opc().get_part(owner)?.rels().iter() {
             match rel.reltype().rsplit('/').next().unwrap_or_default() {
                 "hyperlink" | "printerSettings" => {},
                 "table" => return Err(unsupported("cannot shift a worksheet table")),
@@ -159,12 +156,15 @@ impl Package {
         let mut changed = false;
         let mut strings = raw::strings::edit::References::default();
         let sst = book.inner.shared_strings_uri.as_ref().filter(|_| !insert);
-        for ws in book.sheets() {
-            if ws.kind() != crate::workbook::WorksheetKind::Worksheet {
+        for ws in sheets {
+            if ws.kind != crate::workbook::WorksheetKind::Worksheet {
                 return Err(unsupported("cannot shift a non-worksheet tab"));
             }
-            let selected = ws.position() == sheet;
-            let uri = ws.part_uri();
+            let selected = ws.position == sheet;
+            let uri = &ws.part_uri;
+            if !selected && uri.is_equivalent_to(owner) {
+                return Err(unsupported("shared worksheet ownership"));
+            }
             if (selected || whole)
                 && let Some(bytes) = xml::rewrite(
                     staged.blob(uri)?,
