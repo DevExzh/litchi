@@ -1,0 +1,214 @@
+//! Check aliases and compound assignments before comparing individual values.
+use super::{Code, Kind, PropValue, Props, Result, refusal, spec};
+
+#[inline(never)]
+pub(super) fn matches_any(name: &str, names: &str) -> bool {
+    names
+        .split_ascii_whitespace()
+        .any(|s| s.eq_ignore_ascii_case(name))
+}
+
+pub(super) fn spelling(name: &str) -> &str {
+    if name.eq_ignore_ascii_case("tabstops") {
+        "tabs"
+    } else {
+        name
+    }
+}
+
+pub(super) fn check(seen: &mut u64, index: usize, v: &PropValue<'_>, supplied: &str) -> Result<()> {
+    let primary = match index {
+        36..=39 => index - 8,
+        40 | 41 => 11,
+        _ => index,
+    };
+    let mut mask = 1u64 << primary;
+    if (28..32).contains(&primary) && v.as_text().is_some_and(|s| s.matches(';').count() == 3) {
+        mask |= 1 << (primary + 4);
+    }
+    if *seen & mask != 0 {
+        return Err(refusal(
+            Code::UnsupportedProperty,
+            "duplicate or conflicting ODT paragraph properties",
+        )
+        .with_property_wire(supplied));
+    }
+    *seen |= mask;
+    Ok(())
+}
+
+#[cold]
+pub(super) fn unsupported(name: &str) -> crate::Error {
+    if matches_any(name, "spaceBeforeAuto spaceAfterAuto") {
+        refusal(
+            Code::UnsupportedProperty,
+            "automatic before and after spacing have no ODF paragraph equivalent",
+        )
+    } else if name.eq_ignore_ascii_case("numFmt") {
+        refusal(
+            Code::UnsupportedProperty,
+            "numFmt is read-only, use listStyle to choose the list kind",
+        )
+    } else {
+        refusal(Code::UnsupportedProperty, "unknown ODT paragraph property")
+    }
+    .with_property_wire(name.to_owned())
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn unavailable(name: &str) -> crate::Error {
+    refusal(
+        Code::UnsupportedProperty,
+        "this ODT paragraph cannot use the requested formatting or list setting",
+    )
+    .with_property_wire(name)
+}
+
+pub(super) fn check_add(kind: Kind, props: &Props<'_>) -> Result<()> {
+    let mut seen = 0;
+    for (key, v) in props {
+        let name = spelling(key.as_str());
+        let index = spec::SPEC.elements[kind as usize]
+            .props
+            .iter()
+            .position(|s| s.access.add && s.name.eq_ignore_ascii_case(name))
+            .ok_or_else(|| unsupported(name))?;
+        check(&mut seen, index, v, key.as_str())?;
+    }
+    Ok(())
+}
+
+/// Compare typed input as well as the printed length and tab-list forms.
+#[inline(never)]
+pub(super) fn equal(
+    v: &PropValue<'_>,
+    ty: super::ValueType,
+    held: &crate::node::Value<'_>,
+) -> Result<bool> {
+    use super::Scalar;
+    let current = held.as_scalar();
+    v.with_coerced(ty, |value| {
+        Ok(match (value, current) {
+            (Some(Scalar::Length(new)), Scalar::Length(old)) if new.emu() % 127 == 0 => {
+                use crate::value::LengthStyle;
+                new.display(LengthStyle::Points) == old.display(LengthStyle::Points)
+            },
+            (Some(Scalar::Text("")), Scalar::List(items)) => items.is_empty(),
+            (Some(Scalar::Text(text)), Scalar::List(items)) => text
+                .split(',')
+                .map(str::trim)
+                .eq(items.iter().map(String::as_str)),
+            _ => value == Some(current),
+        })
+    })
+}
+
+/// All comparisons use the original target. Changing the style in this
+/// assignment means even an equal inherited value needs a direct override.
+pub(super) struct Assignments<'a> {
+    current: crate::format::odt::StyledProperties<'a>,
+    seen: u64,
+    same_style: bool,
+    replacing: bool,
+}
+
+impl<'a> Assignments<'a> {
+    pub(super) fn new(props: &Props<'_>, node: Option<&super::Node<'a>>) -> Self {
+        let mut current = crate::format::odt::StyledProperties::default();
+        let style = super::find_prop(props, "style");
+        let same_style = style.and_then(PropValue::as_text).is_some_and(|name| {
+            node.and_then(|n| current.get(n, 1))
+                .is_some_and(|v| v.as_scalar() == super::Scalar::Text(name))
+        });
+        Self {
+            current,
+            seen: 0,
+            same_style,
+            replacing: style.is_some() && !same_style,
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn stage(
+        &mut self,
+        staged: &mut super::Staged,
+        node: Option<&super::Node<'a>>,
+        index: usize,
+        value: &PropValue<'_>,
+        props: &Props<'_>,
+        supplied: &str,
+    ) -> Result<bool> {
+        let before = self.seen;
+        check(&mut self.seen, index, value, supplied)?;
+        if (42..=44).contains(&index) {
+            staged.reads_paragraph = true;
+            if before & (7 << 42) == 0 {
+                staged.paragraph_properties.numbering =
+                    super::lists::request(props, node, supplied)?;
+            }
+            return Ok(true);
+        }
+        if !matches!(index, 1 | 11 | 26..=41) {
+            return Ok(false);
+        }
+        staged.reads_paragraph = true;
+        if index == 1 {
+            return Ok(self.same_style);
+        }
+        let spec = &spec::HEADING_PROPS[index];
+        if !self.replacing
+            && let Some(held) = node.and_then(|n| self.current.get(n, index))
+            && equal(value, spec.ty, &held)?
+            && !self.current.conflicting(index)
+        {
+            return Ok(true);
+        }
+        if index == 27 {
+            if !self.replacing
+                && node
+                    .and_then(|n| n.leaf()?.automatic_style())
+                    .is_some_and(litchi_odt::body::Style::has_foreign_tab_stops)
+            {
+                return Err(foreign_tabs(supplied));
+            }
+            staged.paragraph_properties.tab_stops = Some(super::tabs::parse(value, supplied)?);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+}
+
+/// A flat edit can only replace existing top-level sections. Give the
+/// automatic styles a slot once, retaining the original handle for undo.
+pub(super) fn prepare(file: &super::Odt, props: &Props<'_>) -> Result<Option<super::Odt>> {
+    let Some(flat) = file.flat() else {
+        return Ok(None);
+    };
+    if file.body()?.has_automatic_styles() || !has_layout(props) {
+        return Ok(None);
+    }
+    flat.with_automatic_style_container()
+        .map_err(super::core_error)?
+        .map(|doc| super::Odt::from_flat_document(doc, file.origin().cloned()))
+        .transpose()
+}
+
+pub(super) fn has_layout(props: &Props<'_>) -> bool {
+    props.iter().any(|(k, _)| {
+        let key = spelling(k.as_str());
+        key.eq_ignore_ascii_case("shading")
+            || spec::PARAGRAPH_PROPS[26..]
+                .iter()
+                .any(|p| p.name.eq_ignore_ascii_case(key))
+    })
+}
+
+#[cold]
+pub(super) fn foreign_tabs(supplied: &str) -> super::Error {
+    refusal(
+        Code::UnsupportedProperty,
+        "the style's tab stops use an alternate namespace prefix",
+    )
+    .with_property_wire(supplied)
+}

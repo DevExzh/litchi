@@ -13,13 +13,23 @@ impl Document {
         self.with_container("styles", &[b"automatic-styles", b"master-styles", b"body"])
     }
 
+    /// Provide a slot for the first derived paragraph style in the flat projection.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for malformed XML or a document over its input limit.
+    #[cold]
+    pub fn with_automatic_style_container(&self) -> Result<Option<Self>> {
+        self.with_container("automatic-styles", &[b"master-styles", b"body"])
+    }
+
     /// Ensure the two style containers needed to create the first page
     /// layout exist. Return `None` if neither needs inserting.
     ///
     /// # Errors
     /// Returns an error for invalid XML or a document over its input limit.
     pub fn with_page_containers(&self) -> Result<Option<Self>> {
-        let automatic = self.with_container("automatic-styles", &[b"master-styles", b"body"])?;
+        let automatic = self.with_automatic_style_container()?;
         let masters = automatic
             .as_ref()
             .unwrap_or(self)

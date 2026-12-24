@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODT and FODT users can read and edit the title, subject, description, author, last editor and keywords at `/`, and read the creation date, modification date and revision number.
 - PPTX users can set slide, layout and master backgrounds, advance slides by time or click, and apply table borders around merged cells.
 - XLS users can edit workbook calculation settings, the active tab, object visibility, passwordless structure and window locks, and company and manager metadata.
+- XLSX users can rename unreferenced tables, fit columns to formatted values and set the validation dropdown flag. XLSX dumps warn about omitted tables, column layout and print titles. XLSX and XLSB column edits keep column ranges ordered and disjoint.
 - XLSB users can replace embedded pictures in place, move pictures while keeping their sub-cell offsets, and set rows and columns to repeat on every printed page.
 - XLSB users can set sheet gridlines, headings, paper size, page fitting and margins, and read manual page breaks and sheet protection details.
 - DOCX users can set fonts, kerning, shading, borders, emphasis marks, direction and vertical alignment on runs, set the font of a whole paragraph, and add borders, shading and East Asian line breaking to styles. Dumps replay these properties and warn when a shading color loses its theme reference. Long documents with many formatted runs now replay in one batch.
@@ -45,6 +46,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Binary PowerPoint now reports row heights and column widths in slide units for offset and scaled tables. Users can resize rows and columns, edit existing borders and set table alt text. Slides with unique drawing IDs and unshared shape IDs support adding, positioning and styling shapes and text boxes even when a new ID cluster is needed.
 - ODP and FODP users can read slide text and notes, hide slides, set solid backgrounds, directional transitions and advance timing, edit picture alt text and opacity, and add or remove shape and picture links.
 - ODP users can set fonts, highlights, capitalization, strikeout and letter spacing on shapes, text boxes and runs, adjust paragraph alignment, margins, indentation and line spacing, and raise or lower individual runs.
+- ODT and flat ODT users can set paragraph borders, padding, shading, tab stops and contextual spacing, and mix bullets and decimal numbering without counting bullets as numbers.
 - ODT and flat ODT users can edit named paragraph and character styles, inspect inherited formatting and replay large batches of formatted paragraphs. Style queries use `name` for the display name and `id` for the stored identifier.
 - ODT users can apply named character styles to runs, format paragraphs and headings, keep lines together and control widows and orphans.
 - ODT, ODM and OTH users can format tables and cell text, set column widths and row heights, and repeat header rows across pages.
@@ -828,6 +830,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- New XLSB workbooks, including conversions from XLSX and XLS, now store conditional formats, data validations, hyperlinks and page settings in the order Excel expects. XLSX dumps warn when they skip page fitting, even with only one page count.
 - More XLSB edits, such as merges, sparklines, pictures, slicers and timelines, keep worksheet records in Excel order and preserve sheet and hyperlink identifiers. XLSX sheets with page fitting enabled and no page counts now report `fitToPage=1x1`.
 - Large XLSX dumps with row heights and formatted cells replay without extra undo history. Batches stream long runs of cell values and group picture and shape edits. Pictures added to Strict drawings remain editable. Dumps warn about data bars that use the positive color for negative values even when a tab or line break precedes the rule ID.
 - Hiding, outlining or best-fitting an XLS column that has no stored width no longer makes it narrower.
