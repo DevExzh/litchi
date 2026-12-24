@@ -1035,7 +1035,10 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                         | "printTitleCols"
                 );
             let autofit = element.name() == "column" && property.name() == "autofit";
-            let write_only = layout_write
+            let sort = matches!(element.name(), "sheet" | "range")
+                && matches!(property.name(), "sort" | "sortHeader");
+            let write_only = (sort && property.name() == "sortHeader")
+                || layout_write
                 || autofit
                 || (cell_write
                     && ((element.name() == "range" && property.name() != "merge")
@@ -1062,7 +1065,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                 );
             assert_eq!(
                 property.set(),
-                (cell_write && property.name() != "ref")
+                sort || (cell_write && property.name() != "ref")
                     || sheet_write
                     || dimension_write
                     || autofit

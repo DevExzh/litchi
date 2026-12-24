@@ -1803,8 +1803,14 @@ pub const SNAP_TO_GRID: PropKey<bool> = PropKey::new("snapToGrid");
 /// `softEdge` (string): picture, placeholder, shape in ods, pptx, xls, xlsb, xlsx.
 pub const SOFT_EDGE: PropKey<Text> = PropKey::new("softEdge");
 
+/// `sort` (string): range, sheet in xlsx.
+pub const SORT: PropKey<Text> = PropKey::new("sort");
+
 /// `sortByField` (string, read only): pivottable in xlsx.
 pub const SORT_BY_FIELD: PropKey<Text> = PropKey::new("sortByField");
+
+/// `sortHeader` (bool): range, sheet in xlsx.
+pub const SORT_HEADER: PropKey<bool> = PropKey::new("sortHeader");
 
 /// `source` (string, read only): audio, chart, detectedtable, frame, media, ole, picture, pivottable, video in odi, odp, xls, xlsb, xlsx.
 pub const SOURCE: PropKey<Text> = PropKey::new("source");
@@ -8683,6 +8689,14 @@ pub mod range {
     /// Declared by xlsx.
     pub const RUNS: PropKey<Text> = PropKey::new("runs");
 
+    /// `sort` (string), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const SORT: PropKey<Text> = PropKey::new("sort");
+
+    /// `sortHeader` (bool), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const SORT_HEADER: PropKey<bool> = PropKey::new("sortHeader");
+
     /// `strike` (bool), scoped to the `range` element.
     /// Declared by ods, xlsb, xlsx.
     pub const STRIKE: PropKey<bool> = PropKey::new("strike");
@@ -10617,6 +10631,14 @@ pub mod sheet {
     /// `rowGroups` (string), scoped to the `sheet` element.
     /// Declared by ods.
     pub const ROW_GROUPS: PropKey<Text> = PropKey::new("rowGroups");
+
+    /// `sort` (string), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const ROW_SORT: PropKey<Text> = PropKey::new("sort");
+
+    /// `sortHeader` (bool), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const SORT_HEADER: PropKey<bool> = PropKey::new("sortHeader");
 
     /// `tabColor` (color), scoped to the `sheet` element.
     /// Declared by ods, xls, xlsb, xlsx.

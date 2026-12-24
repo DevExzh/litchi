@@ -688,6 +688,10 @@ impl Namespace {
 
 fn scoped_ident(element: &str, name: &str) -> String {
     let last = name.rsplit('.').next().unwrap();
+    // sheet::SORT already controls protection.sort.
+    if (element, name) == ("sheet", "sort") {
+        return "ROW_SORT".to_owned();
+    }
     // paragraph::RTL already selects the paragraph mark's character direction.
     if element == "paragraph" && name == "rtl" {
         return "LAYOUT_RTL".to_owned();

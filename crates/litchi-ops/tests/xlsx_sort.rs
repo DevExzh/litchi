@@ -33,6 +33,15 @@ fn xml(file: &File) -> String {
 }
 
 fn read(file: &File, path: &str, key: &str) -> Option<String> {
+    if key == "value" {
+        return file
+            .get(path)
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .map(|s| s.into_owned());
+    }
     file.get(path)
         .unwrap()
         .view()
@@ -143,9 +152,15 @@ fn stable_types_sparse_rows_and_neighbours() {
             .map(|i| read(f, &format!("/Sheet1/A{i}"), "value").unwrap_or_default())
             .collect::<Vec<_>>()
     };
-    assert_eq!(values(&sorted), ["3", "20", "X", "x", "true", "#N/A", ""]);
+    assert_eq!(
+        values(&sorted),
+        ["3", "20", "X", "x", "TRUE", "#N/A", "(empty)"]
+    );
     let reverse = sorted.apply(set(path, "A desc")).unwrap().into_file();
-    assert_eq!(values(&reverse), ["#N/A", "true", "X", "x", "20", "3", ""]);
+    assert_eq!(
+        values(&reverse),
+        ["#N/A", "TRUE", "X", "x", "20", "3", "(empty)"]
+    );
 }
 
 #[test]
@@ -220,5 +235,39 @@ fn refusal_names_the_callers_key() {
             .apply_with(set("/Sheet1", value), &opts)
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue, "{error}");
+    }
+}
+
+#[test]
+fn table_data_and_pivot_results_are_distinct_targets() {
+    for suffix in ["", "-strict"] {
+        let path = format!(
+            "{}/../../test-data/microsoft-office/excel/excel-visual-analytics{suffix}.xlsx",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let bytes = std::fs::read(path).unwrap();
+        let f = open_bytes(bytes.clone()).unwrap();
+        assert_eq!(read(&f, "/Sheet1/A2:F8", "sort").as_deref(), Some("D:desc"));
+        for target in ["/Sheet1/A2:B6", "/Sheet2/A3:D7"] {
+            let err = f.apply(set(target, "A")).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty, "{err}");
+            assert_eq!(err.property_wire(), Some("SoRt"));
+        }
+        let c = f.apply(set("/Sheet1/A2:F9", "D")).unwrap();
+        let sorted = open_bytes(c.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            read(&sorted, "/Sheet1/A2:F9", "sort").as_deref(),
+            Some("D:asc")
+        );
+        assert!(!xml(&sorted).contains("sortState"));
+        assert_eq!(
+            c.patch()
+                .inverse()
+                .apply(c.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
     }
 }
