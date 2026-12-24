@@ -32,11 +32,6 @@ pub(super) fn apply_item(
         && matches!(verb, Verb::Set | Verb::Add);
     // A failed earlier find must not lend its count to this command.
     let _ = edit.take_matched();
-    #[cfg(feature = "xlsb")]
-    let filtered = format == Some(litchi_core::FileFormat::Xlsb)
-        && verb == Verb::Set
-        && (item.props.as_ref()).is_some_and(crate::format::xlsb::sets_header)
-        && edit.filters_table(item.path.as_deref());
     let result = if warn {
         apply_skipping(format, edit, verb, item, index)?
     } else {
@@ -67,15 +62,14 @@ pub(super) fn apply_item(
         });
     }
     #[cfg(feature = "xlsb")]
-    if filtered && result.changed && !edit.filters_table(item.path.as_deref()) {
+    if result.changed
+        && let Some(message) = edit.dropped_warning()
+    {
         let mut warnings = result.warnings.into_vec();
         warnings.push(
-            Error::new(
-                Code::UnsupportedProperty,
-                "a table without a header row has no filter; its filter criteria were removed",
-            )
-            .with_format(litchi_core::FileFormat::Xlsb)
-            .with_item(index),
+            Error::new(Code::UnsupportedProperty, message)
+                .with_format(litchi_core::FileFormat::Xlsb)
+                .with_item(index),
         );
         return Ok(Applied {
             warnings: warnings.into_boxed_slice(),

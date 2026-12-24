@@ -241,3 +241,140 @@ fn a_new_table_reports_why_its_range_is_refused() {
         table(&file, "B2:D4").unwrap_err().message()
     );
 }
+
+/// Change the parts whose name ends in `suffix`.
+fn rewrite(file: &File, suffix: &str, change: &dyn Fn(Vec<u8>) -> Vec<u8>) -> File {
+    let bytes = file.to_bytes().unwrap();
+    let mut package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let names: Vec<_> = package
+        .iter_parts()
+        .map(|part| part.partname().clone())
+        .filter(|name| name.as_str().ends_with(suffix))
+        .collect();
+    assert!(!names.is_empty());
+    for name in names {
+        let blob = package.get_part(&name).unwrap().blob().to_vec();
+        package.get_part_mut(&name).unwrap().set_blob(change(blob));
+    }
+    let mut output = Vec::new();
+    package.write_to(&mut output).unwrap();
+    litchi_ops::open_bytes(output).unwrap()
+}
+
+/// The string 6424 left of a number of the second column has the bytes of a
+/// reference to the first column of the first table.
+#[test]
+fn a_move_leaves_cells_that_look_like_a_reference_alone() {
+    use litchi_xlsb::raw::{Encoder, Limits, Records, kind};
+    let source = rewrite(
+        &office("excel-values-formulas-chart"),
+        "/sharedStrings.bin",
+        &|blob| {
+            let mut out = Vec::new();
+            let mut writer = Encoder::new(&mut out, Limits::DEFAULT);
+            for record in Records::new(&blob, Limits::DEFAULT) {
+                let record = record.unwrap();
+                let mut payload = record.payload().to_vec();
+                if record.kind() == kind::BEGIN_SST {
+                    let count = u32::from_le_bytes(payload[4..].try_into().unwrap());
+                    payload = [count + 6_500, count + 6_500]
+                        .map(u32::to_le_bytes)
+                        .concat();
+                }
+                if record.kind() == kind::END_SST {
+                    for _ in 0..6_500 {
+                        writer
+                            .write_record(kind::SST_ITEM, &[0, 1, 0, 0, 0, b'x', 0])
+                            .unwrap();
+                    }
+                }
+                writer.write_record(record.kind(), &payload).unwrap();
+            }
+            out
+        },
+    );
+    let with_string = |file: &File, index: u32| {
+        rewrite(file, "/worksheets/sheet1.bin", &|blob| {
+            let mut out = Vec::new();
+            let mut writer = Encoder::new(&mut out, Limits::DEFAULT);
+            let mut row = 0;
+            for record in Records::new(&blob, Limits::DEFAULT) {
+                let record = record.unwrap();
+                let mut payload = record.payload().to_vec();
+                if record.kind() == kind::ROW_HDR {
+                    row = payload[0];
+                }
+                if record.kind() == kind::CELL_ISST && row == 1 && payload[0] == 0 {
+                    payload[8..].copy_from_slice(&index.to_le_bytes());
+                }
+                writer.write_record(record.kind(), &payload).unwrap();
+            }
+            out
+        })
+    };
+    let right = source
+        .set(PLACED, props! {Key::wire("ref") => "B1:F5"})
+        .unwrap();
+    for index in [6_423, 6_424] {
+        for (start, target) in [(&source, "B1:F5"), (&right, "A1:E5")] {
+            let start = with_string(start, index);
+            assert_eq!(text(&start, "/sheet[2]/A2"), "x");
+            let moved = start
+                .set(PLACED, props! {Key::wire("ref") => target})
+                .unwrap();
+            for eager in [true, false] {
+                let moved = reopen(&moved, eager);
+                assert_eq!(text(&moved, "/sheet[2]/A2"), "x");
+                assert_eq!(text(&moved, "/sheet[2]/B2"), "3");
+                assert_eq!(
+                    prop(&moved, "/sheet[3]/B4", "formula").unwrap(),
+                    "SUM(Table1[Quantity])"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_chart_that_names_a_column_keeps_the_table_in_place() {
+    let file = rewrite(
+        &office("excel-values-formulas-chart"),
+        "/chart1.xml",
+        &|blob| {
+            let xml = String::from_utf8(blob).unwrap();
+            let at = xml.find("<c:f>").unwrap() + 5;
+            let end = at + xml[at..].find('<').unwrap();
+            format!("{}Table1[Quantity]{}", &xml[..at], &xml[end..]).into_bytes()
+        },
+    );
+    let error = file
+        .set(PLACED, props! {Key::wire("ref") => "B1:F5"})
+        .unwrap_err();
+    assert_eq!(error.property_wire(), Some("ref"));
+    assert!(error.message().contains("chart"), "{error}");
+    file.set(PLACED, props! {Key::wire("ref") => "A2:E6"})
+        .unwrap();
+}
+
+#[test]
+fn a_replaced_header_formula_gives_one_warning() {
+    let file = office("excel-values-formulas-chart");
+    let warned = |file: &File, item: &BatchItem<'_>| {
+        let applied = file.apply_with(item, &Options::new()).unwrap();
+        let count = applied.value().warnings.len();
+        assert!((applied.value().warnings.iter()).all(|w| w.message().contains("formula")));
+        count
+    };
+    let mut item = BatchItem::new("set");
+    item.path = Some(PLACED.into());
+    for (range, count) in [("A2:E6", 1), ("B1:F5", 0)] {
+        item.props = Some(Props::new().with(Key::wire("ref"), range));
+        assert_eq!(warned(&file, &item), count);
+    }
+    let file = office("excel-conditional-drawings");
+    let mut item = BatchItem::new("add");
+    item.parent = Some("/sheet[1]".into());
+    item.kind = Some("table".into());
+    item.props = Some(Props::new().with(Key::wire("ref"), "B9:B12"));
+    assert_eq!(warned(&file, &item), 1);
+}

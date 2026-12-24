@@ -121,9 +121,20 @@ impl super::Edit {
 
 #[cfg(feature = "xlsb")]
 impl super::Edit {
-    /// Whether an XLSB table at `path` has filter criteria now.
-    pub(crate) fn filters_table(&self, path: Option<&str>) -> bool {
-        matches!((&self.current, path), (File::Xlsb(file), Some(path)) if file.filters_table(path))
+    /// What the latest XLSB command had to drop.
+    pub(crate) fn dropped_warning(&self) -> Option<&'static str> {
+        use crate::format::xlsb::write::Patch;
+        let leaf = match &self.steps.last.as_ref()?.leaf {
+            Leaf::Ends(ends) => &ends.1,
+            single => single,
+        };
+        match leaf {
+            Leaf::Xlsb(patch) => match patch.as_ref() {
+                Patch::Feature(images) => images.warning(),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 }
 

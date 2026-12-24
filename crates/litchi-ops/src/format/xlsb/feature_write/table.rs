@@ -555,26 +555,7 @@ pub(crate) fn is_range(key: &str) -> bool {
     FIELDS.lookup(key).is_some_and(|(i, _)| i == 2)
 }
 
-/// Whether one of the properties shows or hides the header row.
-pub(crate) fn sets_header(props: &Props<'_>) -> bool {
-    props
-        .iter()
-        .any(|(key, _)| FIELDS.lookup(key.as_str()).is_some_and(|(i, _)| i == 8))
-}
-
 impl Xlsb {
-    /// Whether the table at a path has filter criteria.
-    pub(crate) fn filters_table(&self, path: &str) -> bool {
-        crate::path::IntoPath::into_path(path)
-            .and_then(|path| crate::path::resolve::get(&super::Nav::new(self), &path))
-            .is_ok_and(|node| match node.item() {
-                super::Item::Table(table) => table.part.auto_filter.as_ref().is_some_and(|f| {
-                    f.has_unmodeled_records() || f.columns().iter().any(|c| c.values().is_some())
-                }),
-                _ => false,
-            })
-    }
-
     pub(in crate::format::xlsb) fn write_table(
         &self,
         sheet: usize,
@@ -646,6 +627,7 @@ impl Xlsb {
         let shifted = shifted.is_some();
         let maximum = limits.max_snapshot_bytes();
         let mut cells = None;
+        let mut warning = None;
         if moved || sync || keys[10].is_some() || renamed {
             let grid = book
                 .grid(sheet)?
@@ -745,10 +727,32 @@ impl Xlsb {
                 }
             }
             if sync {
+                if !given
+                    && (r.first_column..=r.last_column).any(|c| {
+                        ws.get_cell(r.first_row, c)
+                            .is_some_and(|cell| cell.is_formula())
+                    })
+                {
+                    warning = Some(
+                        "a table header cell holds text; a formula there was replaced by its value",
+                    );
+                }
                 cells = self.write_headers(&base, sheet, ws, table, key, limits)?;
             }
         }
         let Request { table, change, .. } = request;
+        if table.header_row_count == 0
+            && old
+                .filter(|t| t.header_row_count != 0)
+                .and_then(|t| t.auto_filter.as_ref())
+                .is_some_and(|f| {
+                    f.has_unmodeled_records() || f.columns().iter().any(|c| c.values().is_some())
+                })
+        {
+            warning = Some(
+                "a table without a header row has no filter; its filter criteria were removed",
+            );
+        }
         let commit = headers::publish(self, cells.ok_or(&*base), maximum, &mut |edit| {
             let Some(before) = old else {
                 return edit.add_table(sheet, &table);
@@ -767,7 +771,10 @@ impl Xlsb {
             }
             Ok(())
         })?;
-        Ok((commit, feature_path(sheet, "table", Some(index))))
+        Ok((
+            commit.with_warning(warning),
+            feature_path(sheet, "table", Some(index)),
+        ))
     }
 
     /// Store the captions as text in the header cells of a planned table.
@@ -787,7 +794,9 @@ impl Xlsb {
             let name = name.ok_or_else(|| invalid("columns", "missing column caption"))?;
             let cell = ws.get_cell(row, col);
             formula |= cell.is_some_and(|cell| cell.is_formula());
-            if !cell.is_some_and(|c| matches!(c.value(), CellValue::String(s) if s == name)) {
+            if !cell.is_some_and(|c| {
+                !c.is_formula() && matches!(c.value(), CellValue::String(s) if s == name)
+            }) {
                 names.push((col, name));
             }
         }

@@ -184,6 +184,14 @@ impl Commit {
         }
     }
 
+    /// Report what the command had to drop.
+    pub(super) fn with_warning(mut self, warning: Option<&'static str>) -> Self {
+        if let Patch::Feature(images) = &mut self.patch {
+            images.set_warning(warning);
+        }
+        self
+    }
+
     /// The retained native proof.
     #[allow(dead_code, reason = "reserved for format-local patch inspection")]
     pub(super) const fn patch(&self) -> &Patch {

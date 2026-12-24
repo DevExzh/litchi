@@ -2,14 +2,16 @@
 //! that names a column by its position.
 
 use super::super::{Edit, Records, Result, kind};
+use super::references::{follow, is_named};
 use crate::package::error::Error;
 use crate::package::table::{self, Column};
 use crate::part_edit::{invalid, splice};
-use crate::raw::{Cursor, Encoder};
+use crate::raw::Encoder;
 use litchi_core::edit::RefusalKind;
 use std::collections::HashMap;
 
-fn refused(reason: &'static str) -> Error {
+#[cold]
+pub(super) fn refused(reason: &'static str) -> Error {
     Error::refused(
         RefusalKind::UnsupportedContent,
         "move table columns",
@@ -24,8 +26,9 @@ impl Edit {
     /// follow it.
     ///
     /// # Errors
-    /// Refuses to drop a column that a formula names or a slicer may use, and
-    /// to move the columns below saved filter or sort settings.
+    /// Refuses to drop a column that a formula names or a slicer may use, to
+    /// move the columns below saved filter or sort settings, and any change
+    /// while a formula of the workbook cannot be read or a chart names a column.
     pub fn set_table_columns(
         &mut self,
         sheet: usize,
@@ -99,61 +102,51 @@ impl Edit {
         let bytes = splice(data, whole, &out);
 
         let mut parts = Vec::new();
+        let workbook = self.staged.opc().main_document_part()?.partname().clone();
+        let title = before.display_name.as_deref().unwrap_or_default();
         for part in self.staged.opc().iter_parts() {
             let name = part.partname();
+            let content = part.content_type();
             if name.as_str().contains("/slicerCaches/") && places.contains(&None) {
                 return Err(refused("a slicer may use a column that leaves the table"));
             }
-            if part.content_type().starts_with("application/vnd.ms-excel.") {
+            if content.ends_with("revisionLog") {
+                return Err(refused("the workbook keeps a list of changes"));
+            }
+            // Charts, drawings and controls hold formulas as text.
+            if ["chart", "rawing", "controlproperties"]
+                .iter()
+                .any(|kind| content.contains(kind))
+                && !content.starts_with("application/vnd.ms-excel.chartsheet")
+            {
+                if !title.is_empty() && is_named(self.staged.blob(name)?, title) {
+                    return Err(refused("a chart or drawing names a column of the table"));
+                }
+            } else if *name == workbook
+                || content
+                    .strip_prefix("application/vnd.ms-excel.")
+                    .is_some_and(|kind| {
+                        matches!(
+                            kind,
+                            "worksheet"
+                                | "macrosheet"
+                                | "intlmacrosheet"
+                                | "dialogsheet"
+                                | "chartsheet"
+                                | "table"
+                                | "tableSingleCells"
+                        )
+                    })
+            {
                 parts.push(name.clone());
             }
         }
         self.staged.replace_blob(&uri, bytes)?;
         for name in parts {
-            if let Some(bytes) = follow(self.staged.blob(&name)?, before.id, &places)? {
+            if let Some(bytes) = follow(self.staged.blob(&name)?, before.id, &places, limits)? {
                 self.staged.replace_blob(&name, bytes)?;
             }
         }
         Ok(true)
     }
-}
-
-/// Renumber the columns in the `PtgList` tokens ([MS-XLSB] 2.5.98.52) that name a
-/// table. `None` when nothing changes.
-///
-/// The search covers all records, as names, conditional formats and shared
-/// formulas hold such tokens too. The token mark together with the table
-/// identifier, whose upper bytes are zero, cannot be part of a text.
-fn follow(data: &[u8], id: u32, places: &[Option<u16>]) -> Result<Option<Vec<u8>>> {
-    let mut out: Option<Vec<u8>> = None;
-    for (at, token) in data.windows(14).enumerate() {
-        if token[1] != 0x19 || !matches!(token[0], 0x18 | 0x38 | 0x58 | 0x78) {
-            continue;
-        }
-        let mut fields = Cursor::new(&token[4..], "PtgList", crate::raw::Limits::DEFAULT);
-        let flags = fields.read_u16()?;
-        // Invalid and external references carry no column positions.
-        let used = usize::from(flags & 3);
-        if flags & 0xF000 != 0 || !(1..=2).contains(&used) || fields.read_u32()? != id {
-            continue;
-        }
-        let first = fields.read_u16()?;
-        let last = fields.read_u16()?;
-        for (i, old) in [first, if used == 2 { last } else { first }]
-            .into_iter()
-            .enumerate()
-        {
-            let Some(place) = places.get(usize::from(old)) else {
-                continue;
-            };
-            let new =
-                place.ok_or_else(|| refused("a formula names a column that leaves the table"))?;
-            if new != old && (i == 0 || used == 2 || last == first) {
-                let at = at + 10 + 2 * i;
-                out.get_or_insert_with(|| data.to_vec())[at..at + 2]
-                    .copy_from_slice(&new.to_le_bytes());
-            }
-        }
-    }
-    Ok(out)
 }

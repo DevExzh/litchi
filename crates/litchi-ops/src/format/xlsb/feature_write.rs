@@ -131,9 +131,19 @@ pub(crate) struct Images {
     /// probe is discarded.  Unsigned feature commits intentionally keep this
     /// absent so publishing a normal no-op does not walk retained payloads.
     native: Option<NativeFeatureProof>,
+    /// What the command had to drop.
+    warning: Option<&'static str>,
 }
 
 impl Images {
+    pub(crate) const fn warning(&self) -> Option<&'static str> {
+        self.warning
+    }
+
+    pub(super) const fn set_warning(&mut self, warning: Option<&'static str>) {
+        self.warning = warning;
+    }
+
     fn image(file: &Xlsb) -> Vec<u8> {
         let mut bytes = Vec::new();
         match file.write_to(&mut bytes) {
@@ -372,6 +382,7 @@ impl Xlsb {
                 parts: 1,
                 authored_operations: 1,
                 native: None,
+                warning: None,
             },
         ))
     }
@@ -756,6 +767,7 @@ impl Xlsb {
                 parts,
                 authored_operations,
                 native,
+                warning: None,
             },
         ))
     }
