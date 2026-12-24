@@ -143,6 +143,11 @@ impl<'a> TextProperties<'a> {
         }
         // Alternate declarations mask inherited values. Explicit values
         // on the same tag take precedence independent of attribute order.
+        for (slot, explicit) in [(13, size), (14, color)] {
+            if explicit.is_some() && seen & (1 << slot) == 0 {
+                self.extra.to_mut().retain(|(i, _)| *i != slot);
+            }
+        }
         if let Some(raw) = size {
             fields[4] = Some(store(raw));
         }
@@ -535,6 +540,9 @@ impl TextPropertyUpdate {
                 }
             )*};
         }
+        if later.effects.double_strike == Some(true) {
+            self.strike = None;
+        }
         self.effects.merge(later.effects);
         if self.scripts.is_some() || later.scripts.is_some() {
             self.scripts.get_or_insert_with(Box::default).merge(later);
@@ -603,7 +611,10 @@ impl TextPropertyUpdate {
                 if italic { "italic" } else { "normal" },
             );
         }
-        if let Some(underline) = self.underline {
+        if let Some(underline) = self
+            .underline
+            .or(self.effects.underline_color.map(|_| true))
+        {
             if underline {
                 push_token(&mut out, Ns::Style, "text-underline-style", "solid");
                 push_token(&mut out, Ns::Style, "text-underline-width", "auto");

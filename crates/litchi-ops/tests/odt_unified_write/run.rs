@@ -236,3 +236,38 @@ fn a_style_switch_must_keep_explicit_script_values_in_either_order() {
         Some("New")
     );
 }
+
+#[test]
+fn changes_keep_unrelated_relief_strike_and_underline_settings() {
+    let file = document(
+        r##"<style:style style:name="T" style:family="text"><style:text-properties style:font-relief="embossed" style:text-line-through-type="single" style:text-line-through-style="solid" style:text-underline-style="none" style:text-underline-color="#445566" style:rfc-language-tag="en-US" fo:language="en" fo:country="GB" fo:color="#112233" style:use-window-font-color="false"/></style:style>"##,
+        BODY,
+    );
+    let same = file
+        .set(RUN, Props::from_wire([("color", "#112233")]))
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+    let edited = file
+        .set(RUN, Props::from_wire([("lang.latin", "en-US")]))
+        .unwrap();
+    let xml = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
+    assert!(xml.contains(r#"fo:country="US""#));
+    let changed = edited
+        .set(
+            RUN,
+            Props::from_wire([
+                ("font.cs", "Amiri"),
+                ("imprint", "false"),
+                ("dstrike", "false"),
+                ("underline.color", "#445566"),
+            ]),
+        )
+        .unwrap();
+    for (key, value) in [
+        ("emboss", "true"),
+        ("strike", "true"),
+        ("underline", "false"),
+    ] {
+        assert_eq!(prop(&changed, RUN, key).as_deref(), Some(value));
+    }
+}

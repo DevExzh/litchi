@@ -1750,7 +1750,6 @@ impl StyleAllocator {
         paragraph: Option<&ParagraphPropertyUpdate>,
     ) -> Result<String> {
         let prefixes = body.prefixes();
-        let text_changes = text.map(TextPropertyUpdate::attributes).unwrap_or_default();
         let paragraph_changes = paragraph
             .map(ParagraphPropertyUpdate::attributes)
             .unwrap_or_default();
@@ -1759,6 +1758,9 @@ impl StyleAllocator {
             StyleFamily::Text => ("text", "T"),
             StyleFamily::Paragraph | StyleFamily::AppendedParagraph => ("paragraph", "P"),
         };
+        let text_changes = text
+            .map(|value| value.derived_attributes(body, family_name, base))
+            .unwrap_or_default();
         // Key the edit by the exact property markup, also used verbatim
         // below when the base is a common style or absent.
         let mut key = format!("{family_name}|{base:?}|");

@@ -100,9 +100,12 @@ impl TextEffects {
         self.shadow = later.shadow.or(self.shadow);
         self.underline_color = later.underline_color.or(self.underline_color);
         self.emphasis = later.emphasis.or(self.emphasis);
-        if later.emboss.is_some() || later.imprint.is_some() {
-            self.emboss = later.emboss;
-            self.imprint = later.imprint;
+        self.emboss = later.emboss.or(self.emboss);
+        self.imprint = later.imprint.or(self.imprint);
+        if later.emboss == Some(true) {
+            self.imprint = Some(false);
+        } else if later.imprint == Some(true) {
+            self.emboss = Some(false);
         }
     }
 
@@ -146,5 +149,49 @@ impl TextEffects {
             };
             push_token(out, Ns::Style, "text-emphasize", value);
         }
+    }
+}
+
+impl super::TextPropertyUpdate {
+    /// Keep the other half of a shared ODF attribute when a request only
+    /// turns off one decoration. Resolve against the selected base style,
+    /// including a style changed by this same operation.
+    pub(in crate::body) fn derived_attributes(
+        &self,
+        body: crate::body::Body<'_>,
+        family: &str,
+        base: Option<&str>,
+    ) -> Vec<(Ns, &'static str, String)> {
+        let mut out = self.attributes();
+        let effects = self.effects;
+        let color_only = effects.underline_color.is_some() && self.underline.is_none();
+        let keep_single = effects.double_strike == Some(false) && self.strike.is_none();
+        let keep_relief = matches!(
+            (effects.emboss, effects.imprint),
+            (Some(false), None) | (None, Some(false))
+        );
+        if (color_only || keep_single || keep_relief)
+            && let Some(style) = base.and_then(|name| body.style_in_family(name, family))
+        {
+            let current = style.inherited_text_properties();
+            let held = current.effects();
+            out.retain(|(_, key, _)| match *key {
+                "text-underline-style" | "text-underline-width" => {
+                    !color_only || current.underline().is_none()
+                },
+                "text-line-through-style" => {
+                    !keep_single
+                        || current.strike() != Some(true)
+                        || held.double_strike == Some(true)
+                },
+                "font-relief" => {
+                    !keep_relief
+                        || !(effects.emboss == Some(false) && held.imprint == Some(true)
+                            || effects.imprint == Some(false) && held.emboss == Some(true))
+                },
+                _ => true,
+            });
+        }
+        out
     }
 }

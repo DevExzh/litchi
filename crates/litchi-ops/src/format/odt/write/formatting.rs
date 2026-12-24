@@ -190,7 +190,6 @@ fn character(
                 let color = color_of(value, key).map_err(|_| unsupported())?;
                 if offset == 17 {
                     effects.underline_color = Some(color);
-                    text.underline.get_or_insert(true);
                 } else if text.highlight.replace(color.into()).is_some() {
                     return Err(conflict(supplied));
                 }

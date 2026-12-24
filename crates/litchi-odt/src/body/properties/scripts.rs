@@ -160,6 +160,15 @@ fn unquote(name: &str) -> &str {
     name.trim_matches(['\'', '"'])
 }
 
+fn language_parts(tag: &str) -> [Option<&str>; 4] {
+    let mut parts = tag.split('-').peekable();
+    let language = parts.next();
+    let script = parts.next_if(|s| s.len() == 4 && s.bytes().all(|b| b.is_ascii_alphabetic()));
+    let country =
+        parts.next_if(|s| s.len() == 2 || (s.len() == 3 && s.bytes().all(|b| b.is_ascii_digit())));
+    [language, script, country, Some(tag)]
+}
+
 impl ScriptUpdate {
     /// Whether the string can be represented as an ODF language tag.
     #[must_use]
@@ -237,17 +246,7 @@ impl ScriptUpdate {
         }
         for (keys, tag) in LANGUAGE.iter().zip(&self.languages) {
             let Some(tag) = tag else { continue };
-            let mut parts = tag.split('-').peekable();
-            let language = parts.next();
-            let script =
-                parts.next_if(|s| s.len() == 4 && s.bytes().all(|b| b.is_ascii_alphabetic()));
-            let country = parts.next_if(|s| {
-                s.len() == 2 || (s.len() == 3 && s.bytes().all(|b| b.is_ascii_digit()))
-            });
-            for (&(ns, local), value) in
-                keys.iter()
-                    .zip([language, script, country, Some(tag.as_str())])
-            {
+            for (&(ns, local), value) in keys.iter().zip(language_parts(tag)) {
                 if let Some(value) = value {
                     out.push((ns, local, value.into()));
                 }
@@ -265,7 +264,7 @@ impl TextProperties<'_> {
             name.zip(family).is_some_and(|(a, b)| a != unquote(b))
         };
         if change.font.is_some() && conflict(self.fields[6].as_deref(), self.fields[7].as_deref())
-            || change.color.is_some() && self.raw(14).is_some()
+            || change.color.is_some() && matches!(self.raw(14), Some("true" | "1"))
             || change.size.is_some()
                 && (self.raw(13).is_some()
                     || self.raw(12).is_some()
@@ -278,6 +277,21 @@ impl TextProperties<'_> {
             return true;
         }
         if let Some(s) = script {
+            for (i, tag) in s.languages.iter().enumerate() {
+                let Some(tag) = tag else { continue };
+                let start = 16 + i * 4;
+                if self.raw(start + 3).is_some()
+                    && language_parts(tag)[..3]
+                        .iter()
+                        .enumerate()
+                        .any(|(j, expected)| {
+                            self.raw(start + j)
+                                .is_some_and(|held| held != "none" && Some(held) != *expected)
+                        })
+                {
+                    return true;
+                }
+            }
             for (i, name) in s.fonts.iter().enumerate() {
                 if name.is_some() && conflict(self.raw(2 * i), self.raw(2 * i + 1)) {
                     return true;
