@@ -115,7 +115,7 @@ A DOCX path can also name an element by the identifier stored in the file:
 `/body/p[N]/permStart[@id=X]`, `/numbering/num[@id=N]` and
 `/numbering/abstractNum[@id=N]`. Below such an `abstractNum`, `level[L]` is
 the level index in the file, which starts at 0. Everywhere else `level[N]`
-counts from 1, and so does every `level[N]` of a raw path. `/revision` takes
+counts from 1, also in a path made with `path::raw::path`. `/revision` takes
 `@id`, `@author` and `@type`, alone or together. An `@author` or an identifier
 that several elements share is refused.
 
