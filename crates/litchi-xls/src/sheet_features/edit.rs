@@ -443,6 +443,20 @@ impl Edit {
         self.apply_chart_change(location, replacement)
     }
 
+    /// Change one plot option of an existing embedded chart or chart sheet.
+    ///
+    /// # Errors
+    /// Refuses incompatible charts, protected objects and unsupported extended styles.
+    pub fn set_chart_plot(
+        &mut self,
+        location: &crate::chart::Location,
+        change: crate::chart::PlotChange,
+    ) -> Result<()> {
+        self.ensure_ready()?;
+        let patch = crate::chart::plot_replacement(&self.base, &self.stream, location, change)?;
+        self.apply_chart_change(location, patch)
+    }
+
     /// Change one zero-based series in an existing embedded chart or chart sheet.
     /// Returns whether any records changed.
     ///

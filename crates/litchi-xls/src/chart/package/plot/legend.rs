@@ -1,0 +1,132 @@
+//! Classic Excel placement and the layout and overlay used by newer readers.
+use super::{ChartDetails, Patch, PlotChange, Range, Result, unique, unsupported};
+use crate::chart::model::Chart;
+use crate::chart::wire::{BEGIN, END, LEGEND, u32_at};
+
+const POS: u16 = 0x104f;
+const LAYOUT: u16 = 0x089d;
+const CRT_ML_FRT: u16 = 0x089e;
+
+/// The single XmlTkBool in Excel's legend XmlTkChain. The following byte
+/// and the bytes between the chain and the end of the record are unused.
+pub(in crate::chart) fn overlay(data: &[u8]) -> Option<bool> {
+    match data {
+        [0x9e, 8, ..]
+            if data.get(12..24) == Some(&[10, 0, 0, 0, 0, 0, 15, 0, 2, 0, 47, 0])
+                && data.len() >= 26 =>
+        {
+            Some(data[24] != 0)
+        },
+        _ => None,
+    }
+}
+
+pub(super) fn patch(
+    input: &[u8],
+    records: &[Range],
+    chart: &Chart,
+    details: &ChartDetails,
+    change: PlotChange,
+) -> Result<Patch> {
+    if change == PlotChange::Legend(5) && chart.legend.is_none() {
+        return Ok((0..0, Vec::new()));
+    }
+    let legend = chart.legend.as_ref().ok_or_else(unsupported)?;
+    let side = details.legend_position(legend);
+    if change == PlotChange::Legend(side) && (legend.position == 7 || legend.position == side) {
+        return Ok((0..0, Vec::new()));
+    }
+    let r = unique(records, LEGEND)?;
+    let i = records
+        .iter()
+        .position(|v| v.start == r.start)
+        .ok_or_else(unsupported)?;
+    let [_, begin, pos, rest @ ..] = &records[i..] else {
+        return Err(unsupported());
+    };
+    if begin.kind != BEGIN
+        || pos.kind != POS
+        || pos.end - pos.body_start != 20
+        || legend.flags & 32 != 0
+    {
+        return Err(unsupported());
+    }
+    let mut depth = 0;
+    let mut layout = None;
+    let mut token = None;
+    for item in rest {
+        match item.kind {
+            BEGIN => depth += 1,
+            END if depth == 0 => break,
+            END => depth -= 1,
+            LAYOUT if depth == 0 && layout.replace(item).is_some() => return Err(unsupported()),
+            CRT_ML_FRT if depth == 0 && token.replace(item).is_some() => return Err(unsupported()),
+            _ => (),
+        }
+    }
+    if let PlotChange::LegendOverlay(on) = change {
+        let t = token.ok_or_else(unsupported)?;
+        overlay(&input[t.body_start..t.end]).ok_or_else(unsupported)?;
+        let at = t.body_start + 24;
+        return Ok((at..at + 1, vec![u8::from(on)]));
+    }
+    let PlotChange::Legend(side @ 0..=4) = change else {
+        return Err(unsupported());
+    };
+    let vertical = matches!(side, 1 | 3 | 4);
+    let transpose = (legend.flags & 16 != 0) != vertical;
+    let start = r.body_start;
+    let end = layout.map_or(pos.end, |l| l.end);
+    let mut bytes = input[start..end].to_vec();
+    // The two automatic coordinate flags change together and cancel in
+    // SimpleCheckSum. The attached frame and its size remain untouched.
+    if (bytes[18] & 12 != 0 && bytes[18] & 12 != 12) || !matches!(legend.position, 0..=4 | 7) {
+        return Err(unsupported());
+    }
+    bytes[16] = side;
+    bytes[18] = (bytes[18] & !31) | 15 | (u8::from(vertical) << 4);
+    let at = pos.body_start - start;
+    if !matches!(&bytes[at..at + 4], [5, 0, 1 | 2, 0]) {
+        return Err(unsupported());
+    }
+    // Calc uses Pos even for a docked legend when the plot has a manual
+    // rectangle. On an orientation change let the application reflow the
+    // entries and reserve a quarter of the chart for a side legend.
+    let (mut w, mut h) = (legend.width.clamp(0, 4000), legend.height.clamp(0, 4000));
+    if transpose || bytes[at + 2] == 2 {
+        bytes[at + 2] = 2;
+        bytes[at + 12..at + 20].fill(0);
+        if vertical {
+            (w, h) = (1000, w.max(h));
+        } else {
+            (w, h) = (w.max(h), w.min(h));
+        }
+    }
+    let x = match side {
+        1 | 3 => 4000 - w,
+        4 => 0,
+        _ => (4000 - w) / 2,
+    };
+    let y = match side {
+        1 | 2 => 0,
+        0 => 4000 - h,
+        _ => (4000 - h) / 2,
+    };
+    let delta = u32_at(&bytes, at + 4)? ^ u32_at(&bytes, at + 8)? ^ x as u32 ^ y as u32;
+    bytes[..4].copy_from_slice(&x.to_le_bytes());
+    bytes[4..8].copy_from_slice(&y.to_le_bytes());
+    bytes.copy_within(..8, at + 4);
+    if let Some(l) = layout {
+        let at = l.body_start - start;
+        if details.legend_layout.is_none()
+            || l.end - l.body_start != 60
+            || bytes[at + 18..at + 26] != [0; 8]
+        {
+            return Err(unsupported());
+        }
+        let checksum = u32_at(&bytes, at + 12)? ^ delta;
+        bytes[at + 12..at + 16].copy_from_slice(&checksum.to_le_bytes());
+        bytes[at + 16] = (bytes[at + 16] & !30) | side << 1;
+    }
+    Ok((start..end, bytes))
+}
