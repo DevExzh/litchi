@@ -99,6 +99,8 @@ impl Ods {
 pub(crate) struct Run {
     base: Ods,
     charts: Option<Box<Appends>>,
+    /// The wire index of each staged chart.
+    chart_items: Vec<usize>,
     drawings: Vec<Assignment>,
     drawing_sheet: Option<u32>,
     cells: BTreeMap<u32, BTreeMap<(u32, u32), Cell>>,
@@ -117,6 +119,7 @@ impl Run {
         Ok(Self {
             base: base.clone(),
             charts: None,
+            chart_items: Vec::new(),
             drawings: Vec::new(),
             drawing_sheet: None,
             cells: BTreeMap::new(),
@@ -152,7 +155,8 @@ impl Run {
     ) -> Result<Option<litchi_core::selector::Path<'static>>> {
         let path = Appends::append(&self.base, &mut self.charts, parent, node, &self.limits)?;
         if path.is_some() {
-            self.first = Some(item);
+            self.first.get_or_insert(item);
+            self.chart_items.push(item);
         }
         Ok(path)
     }
@@ -204,10 +208,16 @@ impl Run {
         Ok(changed)
     }
 
-    /// Commit the run as one leaf edit.
+    /// Commit the run as one leaf edit. A failure among charts names its item.
     pub(crate) fn commit(self) -> Result<(Ods, Commit)> {
         if let Some(run) = self.charts {
-            return Ok((self.base, run.commit(&self.limits)?));
+            let commit = run.commit(&self.limits).map_err(|(error, index)| {
+                match self.chart_items.get(index) {
+                    Some(&item) => error.with_item(item),
+                    None => error,
+                }
+            })?;
+            return Ok((self.base, commit));
         }
         let mut edit = self.base.leaf_edit()?;
         if let Some(sheet) = self.drawing_sheet

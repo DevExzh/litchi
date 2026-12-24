@@ -76,17 +76,38 @@ impl Appends {
         Ok(feature_path(self.sheet, "chart", Some(index)))
     }
 
+    /// Publish every chart, or tell which one is the first that cannot be.
     #[cold]
-    pub(in crate::format::ods) fn commit(self, limits: &SemanticLimits) -> Result<Commit> {
+    pub(in crate::format::ods) fn commit(
+        self,
+        limits: &SemanticLimits,
+    ) -> std::result::Result<Commit, (Error, usize)> {
+        let (mut good, mut bad) = (0, self.frames.len());
+        let mut error = match self.publish(bad, limits) {
+            Ok(commit) => return Ok(commit),
+            Err(error) => error,
+        };
+        // Size and count limits can stop a later chart than the first.
+        while bad - good > 1 {
+            let count = good + (bad - good) / 2;
+            match self.publish(count, limits) {
+                Ok(_) => good = count,
+                Err(e) => (bad, error) = (count, e),
+            }
+        }
+        Err((error, bad.saturating_sub(1)))
+    }
+
+    fn publish(&self, count: usize, limits: &SemanticLimits) -> Result<Commit> {
         let name = sheet_name(&self.base, self.sheet)?;
+        let frames = &self.frames[..count];
         if let OdsOwner::Flat(flat) = self.base.owner() {
-            let bytes = flat.append_charts(&name, &self.frames).map_err(native)?;
-            return flat_commit(&self.base, Some(bytes), self.frames.len(), limits);
+            let bytes = flat.append_charts(&name, frames).map_err(native)?;
+            return flat_commit(&self.base, Some(bytes), count, limits);
         }
         let mut edit = self.base.leaf_edit()?;
-        edit.append_sheet_charts(&name, &self.frames)
-            .map_err(native)?;
-        write::finish(&self.base, edit, self.frames.len(), limits)
+        edit.append_sheet_charts(&name, frames).map_err(native)?;
+        write::finish(&self.base, edit, count, limits)
     }
 }
 
@@ -104,7 +125,8 @@ pub(in crate::format::ods) fn add(
     }
     let mut run = Appends::new(file, parent.sheet)?;
     let path = run.push(node, limits)?;
-    Ok((run.commit(limits)?, path))
+    let commit = run.commit(limits).map_err(|(error, _)| error)?;
+    Ok((commit, path))
 }
 
 #[cold]
