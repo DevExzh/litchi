@@ -141,6 +141,7 @@ use std::borrow::Cow;
 
 /// Borrow the values cached at open. An unreadable optional property
 /// stream must not prevent inspecting the document body.
+#[inline(never)]
 pub(super) fn value(doc: &Doc, index: usize) -> Option<Value<'_>> {
     if index >= 22 {
         let grid = &doc.parsed().sections().last()?.page_grid;
@@ -238,6 +239,7 @@ impl Doc {
         combine(layout, result).map(Some)
     }
 
+    #[inline(never)]
     fn root_metadata(
         &self,
         props: &Props<'_>,
@@ -313,20 +315,10 @@ impl<'a> Root<'a> {
                 .enumerate()
                 .find(|(_, p)| p.access.set && p.name.eq_ignore_ascii_case(name))
             else {
-                return Err(Error::new(
-                    Code::UnsupportedProperty,
-                    "unknown or read-only DOC document property",
-                )
-                .with_property_wire(name.to_owned())
-                .with_format(FileFormat::Doc));
+                return Err(refused(name, "unknown or read-only DOC document property"));
             };
             if seen & (1 << index) != 0 {
-                return Err(Error::new(
-                    Code::UnsupportedProperty,
-                    "duplicate DOC document property",
-                )
-                .with_property_wire(name.to_owned())
-                .with_format(FileFormat::Doc));
+                return Err(refused(name, "duplicate DOC document property"));
             }
             seen |= 1 << index;
             if index >= 18 {

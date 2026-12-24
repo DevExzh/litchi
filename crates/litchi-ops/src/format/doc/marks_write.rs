@@ -32,6 +32,7 @@ fn unsupported(message: &'static str) -> Error {
 }
 
 #[cold]
+#[inline(never)]
 fn invalid(message: &'static str, key: &str) -> Error {
     Error::new(Code::InvalidValue, message)
         .with_property_wire(key.to_owned())
@@ -238,87 +239,10 @@ pub(super) fn section_values(
     section: litchi_doc::section::borders::Borders,
     lines: Option<&[Option<litchi_doc::parts::pap::Border>; 4]>,
 ) -> Result<Vec<SectionValue>> {
-    use litchi_doc::section::{BreakKind, VerticalJustification};
     let mut values = Vec::with_capacity(props.len());
     let mut layout = section::Layout::new(section, lines);
     for (key, value) in props.iter() {
-        let key = key.as_str();
-        if layout.apply(key, value, &mut values)? {
-            continue;
-        }
-        values.push(match key {
-            "type" => SectionValue::Break(
-                match token(value, ValueType::Token(&super::spec::SECTION_TYPE), key)? {
-                    "continuous" => BreakKind::Continuous,
-                    "nextColumn" => BreakKind::NewColumn,
-                    "evenPage" => BreakKind::EvenPage,
-                    "oddPage" => BreakKind::OddPage,
-                    _ => BreakKind::NewPage,
-                },
-            ),
-            "pageWidth" => SectionValue::PageWidth(page_dimension(value, key)?),
-            "pageHeight" => SectionValue::PageHeight(page_dimension(value, key)?),
-            "orientation" => SectionValue::Landscape(
-                token(value, ValueType::Token(&super::spec::ORIENTATION), key)? == "landscape",
-            ),
-            "marginTop" => SectionValue::MarginTop(signed_twips(value, key)?),
-            "marginBottom" => SectionValue::MarginBottom(signed_twips(value, key)?),
-            "marginLeft" => SectionValue::MarginLeft(unsigned_twips(value, key)?),
-            "marginRight" => SectionValue::MarginRight(unsigned_twips(value, key)?),
-            "marginHeader" => SectionValue::HeaderDistance(unsigned_twips(value, key)?),
-            "marginFooter" => SectionValue::FooterDistance(unsigned_twips(value, key)?),
-            "marginGutter" => SectionValue::Gutter(unsigned_twips(value, key)?),
-            "columns" => SectionValue::Columns(
-                u16::try_from(int(value, key)?)
-                    .ok()
-                    .filter(|count| (1..=45).contains(count))
-                    .ok_or_else(|| invalid("a DOC section has 1 through 45 columns", key))?,
-            ),
-            "columnSpace" => SectionValue::ColumnSpace(unsigned_twips(value, key)?),
-            "columns.separator" => SectionValue::ColumnSeparator(boolean(value, key)?),
-            "direction" => SectionValue::RightToLeft(
-                token(value, ValueType::Token(&super::spec::DIRECTION), key)? == "rtl",
-            ),
-            "rtlGutter" => SectionValue::RightToLeftGutter(boolean(value, key)?),
-            "pageNumFmt" => {
-                SectionValue::PageNumberFormat(section::number_format(text(value, key)?, key)?)
-            },
-            "pageStart" => {
-                let clear = value.is_null()
-                    || value.as_text().is_some_and(|v| {
-                        v.eq_ignore_ascii_case("none") || v.eq_ignore_ascii_case("off")
-                    });
-                SectionValue::PageNumberStart(if clear {
-                    None
-                } else {
-                    Some(
-                        u32::try_from(int(value, key)?)
-                            .ok()
-                            .filter(|&n| n <= SectionValue::MAX_PAGE_START)
-                            .ok_or_else(|| {
-                                invalid("DOC page start must be between 0 and 32766", key)
-                            })?,
-                    )
-                })
-            },
-            "titlePage" => SectionValue::TitlePage(boolean(value, key)?),
-            "vAlign" => SectionValue::VerticalAlignment(
-                match token(value, ValueType::Token(&super::spec::SECTION_VALIGN), key)? {
-                    "center" => VerticalJustification::Center,
-                    "both" => VerticalJustification::Justified,
-                    "bottom" => VerticalJustification::Bottom,
-                    _ => VerticalJustification::Top,
-                },
-            ),
-            other => {
-                return Err(Error::new(
-                    Code::UnsupportedProperty,
-                    "the DOC section property is not writable",
-                )
-                .with_format(FileFormat::Doc)
-                .with_property_wire(other.to_owned()));
-            },
-        });
+        layout.apply(key.as_str(), value, &mut values)?;
     }
     layout.finish(&mut values, props)?;
     Ok(values)

@@ -8,44 +8,39 @@ pub(super) fn settings(out: &mut Out, root: &Node<'_>, source: &doc::Doc) -> Res
     let mut target = litchi_ole_common::property_set::SummaryProperties::new();
     let mut skipped = false;
     for (key, value) in out.props(root, ElementKind::Document, Command::Set, &[])? {
-        match key.as_str() {
-            // A fresh OLE container has the producer already.
-            "extended.application" if value.as_text() == Some(litchi_core::producer::NAME) => {
-                continue;
-            },
+        let include = match key.as_str() {
+            "extended.application" if value.as_text() == Some(litchi_core::producer::NAME) => false,
             "mirrorMargins" | "autoHyphenation" | "evenAndOddHeaders" => {
-                if matches!(value, crate::PropValue::Bool(true)) {
-                    document.push(key, value);
-                }
-                continue;
+                matches!(value, crate::PropValue::Bool(true))
             },
-            "defaultTabStop" => {
-                match value.to_string().parse::<u16>() {
-                    Ok(0) => {},
-                    Ok(1..=32767) => document.push(key, value),
-                    _ => skipped = true,
-                }
-                continue;
+            "defaultTabStop" => match source
+                .parsed()
+                .layout_value(litchi_doc::section::LayoutField::TabStop)
+            {
+                Some(1..=32767) => true,
+                Some(0) | None => false,
+                _ => {
+                    skipped = true;
+                    false
+                },
             },
             "docGrid.type" | "docGrid.charSpace" | "docGrid.linePitch" => {
-                if !matches!(value, crate::PropValue::Int(0)) && value.as_text() != Some("default")
-                {
-                    document.push(key, value);
-                }
-                continue;
+                !matches!(value, crate::PropValue::Int(0)) && value.as_text() != Some("default")
             },
-            _ => {},
-        }
-        let name = if key.as_str() == "extended.application" {
-            "application"
-        } else {
-            key.as_str()
+            name => {
+                let name = if name == "extended.application" {
+                    "application"
+                } else {
+                    name
+                };
+                let assignment = Props::new().with(crate::Key::wire(name), value.reborrow());
+                let valid = ole_metadata::apply(&mut target, &assignment, FileFormat::Doc).is_ok();
+                skipped |= !valid;
+                valid
+            },
         };
-        let assignment = Props::new().with(crate::Key::wire(name), value.reborrow());
-        if ole_metadata::apply(&mut target, &assignment, FileFormat::Doc).is_ok() {
+        if include {
             document.push(key, value);
-        } else {
-            skipped = true;
         }
     }
     if skipped {
@@ -138,6 +133,8 @@ fn estimated_history(out: &Out, document: &Props<'_>, limits: &SemanticLimits) -
     settings.saturating_add(image.saturating_mul(groups.saturating_mul(2).saturating_add(2)))
 }
 
+#[cold]
+#[inline(never)]
 fn warn(out: &mut Out, message: &'static str) {
     out.warnings
         .push(Error::new(Code::UnsupportedProperty, message).with_format(FileFormat::Doc));
