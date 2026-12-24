@@ -30,6 +30,8 @@ pub use effects::CharacterEffect;
 pub(crate) use effects::{PendingEffects, insert_character_fragment};
 mod properties;
 mod segments;
+mod styles;
+pub use styles::StyleUpdate;
 
 use properties::MarkChange;
 pub use properties::{FieldPart, HyperlinkInsert, ParagraphValue, SectionValue, TableValue};

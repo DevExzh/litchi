@@ -331,7 +331,7 @@ fn flags_word(flags: &StyleFlags) -> u16 {
         | (u16::from(flags.quick_format) << 12)
 }
 
-fn serialize_style(
+pub(crate) fn serialize_style(
     style: &StyleDefinition,
     index: u16,
     stdf_size: usize,
@@ -413,7 +413,10 @@ fn serialize_style(
     Ok(bytes)
 }
 
-fn append_inner_upx(output: &mut Vec<u8>, property_set: &[u8]) -> Result<(), StyleWriteError> {
+pub(crate) fn append_inner_upx(
+    output: &mut Vec<u8>,
+    property_set: &[u8],
+) -> Result<(), StyleWriteError> {
     let size = u16::try_from(property_set.len())
         .map_err(|_| invalid("DOC revision-marked style UPX exceeds 65535 bytes"))?;
     output.extend_from_slice(&size.to_le_bytes());

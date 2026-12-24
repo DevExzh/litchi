@@ -49,6 +49,7 @@ mod equation;
 mod layout;
 mod pictures;
 mod properties;
+mod styles;
 
 pub(crate) use equation::ObjectFieldInsert;
 pub(crate) use properties::BookmarkRange;
