@@ -844,7 +844,7 @@ impl Edit {
         indent: Option<i16>,
     ) -> Result<()> {
         self.stage(1, |inner| {
-            inner.set_text_indentation(target, paragraph, margin, indent)
+            inner.set_text_indentation(target, paragraph, margin, indent, None)
         })
     }
 
@@ -947,7 +947,7 @@ impl Edit {
     ///
     /// # Errors
     ///
-    /// Refuses missing, patterned, translucent or ambiguous backgrounds.
+    /// Refuses missing or ambiguous background rectangles and unresolved master dependencies.
     pub fn set_slide_background(&mut self, position: Position, rgb: [u8; 3]) -> Result<()> {
         self.stage(1, |inner| inner.set_slide_background(position, rgb))
     }

@@ -14,12 +14,19 @@ pub(crate) fn splice_cell(
     current: &Cell,
     target: &Cell,
     width: Option<String>,
+    strict: bool,
     inherited: &[(Option<Vec<u8>>, Vec<u8>)],
 ) -> Result<Option<Vec<u8>>, SpliceError> {
     if current == target {
         return Ok(None);
     }
     let mut changes = Vec::new();
+    super::conditional(
+        &mut changes,
+        current.conditional_style,
+        target.conditional_style,
+        strict,
+    )?;
     if let Some(width) = width {
         changes.push(Change {
             local: "tcW",
@@ -34,6 +41,14 @@ pub(crate) fn splice_cell(
         &target.grid_span,
         |span| Ok(single_value(Kind::Exact, span.to_string())),
     )?;
+    for (name, old, new) in [
+        ("hMerge", current.horizontal_merge, target.horizontal_merge),
+        ("vMerge", current.vertical_merge, target.vertical_merge),
+    ] {
+        field(&mut changes, name, &old, &new, |m| {
+            Ok(single_value(Kind::Exact, m.as_str().into()))
+        })?;
+    }
     if current.borders != target.borders {
         let old = current.borders.unwrap_or_default();
         let new = target.borders.unwrap_or_default();
