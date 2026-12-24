@@ -853,7 +853,8 @@
       "parent": [
         "body",
         "cell",
-        "sdt"
+        "sdt",
+        "textbox"
       ],
       "elementAliases": [
         "p"
@@ -870,6 +871,7 @@
           "/body/p[N]",
           "/body/tbl[N]/tr[M]/tc[K]/p[J]",
           "/body/sdt[N]/p[M]",
+          "/body/textbox[N]/p[M]",
           "/header[N]/p[M]",
           "/footnote[N]/p[M]"
         ]
@@ -1613,6 +1615,27 @@
             "wavyHeavy",
             "wavyDouble"
           ],
+          "valueAliases": {
+            "0": "none",
+            "1": "single",
+            "dashdot": "dotDash",
+            "dashdotdot": "dotDotDash",
+            "dashed": "dash",
+            "dashheavy": "dashedHeavy",
+            "dotdashheavy": "dashDotHeavy",
+            "dotdotdashheavy": "dashDotDotHeavy",
+            "dotted-heavy": "dottedHeavy",
+            "dotted_heavy": "dottedHeavy",
+            "doublewave": "wavyDouble",
+            "false": "none",
+            "longdash": "dashLong",
+            "longdashheavy": "dashLongHeavy",
+            "true": "single",
+            "wavedouble": "wavyDouble",
+            "waveheavy": "wavyHeavy",
+            "wavy": "wave",
+            "word": "words"
+          },
           "clearable": true,
           "add": true,
           "set": true,
@@ -2045,21 +2068,21 @@
           "unit": "pt",
           "clearable": true,
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "bold": {
           "type": "bool",
           "clearable": true,
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "italic": {
           "type": "bool",
           "clearable": true,
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "font.cs": {
@@ -2099,7 +2122,7 @@
           "colorContext": "word",
           "clearable": true,
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "underline": {
@@ -2124,9 +2147,30 @@
             "wavyHeavy",
             "wavyDouble"
           ],
+          "valueAliases": {
+            "0": "none",
+            "1": "single",
+            "dashdot": "dotDash",
+            "dashdotdot": "dotDotDash",
+            "dashed": "dash",
+            "dashheavy": "dashedHeavy",
+            "dotdashheavy": "dashDotHeavy",
+            "dotdotdashheavy": "dashDotDotHeavy",
+            "dotted-heavy": "dottedHeavy",
+            "dotted_heavy": "dottedHeavy",
+            "doublewave": "wavyDouble",
+            "false": "none",
+            "longdash": "dashLong",
+            "longdashheavy": "dashLongHeavy",
+            "true": "single",
+            "wavedouble": "wavyDouble",
+            "waveheavy": "wavyHeavy",
+            "wavy": "wave",
+            "word": "words"
+          },
           "clearable": true,
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "underline.color": {
@@ -2141,7 +2185,7 @@
           "type": "bool",
           "clearable": true,
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "highlight": {
@@ -2167,7 +2211,7 @@
           ],
           "clearable": true,
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "caps": {
@@ -2536,6 +2580,27 @@
             "wavyHeavy",
             "wavyDouble"
           ],
+          "valueAliases": {
+            "0": "none",
+            "1": "single",
+            "dashdot": "dotDash",
+            "dashdotdot": "dotDotDash",
+            "dashed": "dash",
+            "dashheavy": "dashedHeavy",
+            "dotdashheavy": "dashDotHeavy",
+            "dotdotdashheavy": "dashDotDotHeavy",
+            "dotted-heavy": "dottedHeavy",
+            "dotted_heavy": "dottedHeavy",
+            "doublewave": "wavyDouble",
+            "false": "none",
+            "longdash": "dashLong",
+            "longdashheavy": "dashLongHeavy",
+            "true": "single",
+            "wavedouble": "wavyDouble",
+            "waveheavy": "wavyHeavy",
+            "wavy": "wave",
+            "word": "words"
+          },
           "clearable": true,
           "add": true,
           "set": true,
@@ -2929,6 +2994,27 @@
             "wavyHeavy",
             "wavyDouble"
           ],
+          "valueAliases": {
+            "0": "none",
+            "1": "single",
+            "dashdot": "dotDash",
+            "dashdotdot": "dotDotDash",
+            "dashed": "dash",
+            "dashheavy": "dashedHeavy",
+            "dotdashheavy": "dashDotHeavy",
+            "dotdotdashheavy": "dashDotDotHeavy",
+            "dotted-heavy": "dottedHeavy",
+            "dotted_heavy": "dottedHeavy",
+            "doublewave": "wavyDouble",
+            "false": "none",
+            "longdash": "dashLong",
+            "longdashheavy": "dashLongHeavy",
+            "true": "single",
+            "wavedouble": "wavyDouble",
+            "waveheavy": "wavyHeavy",
+            "wavy": "wave",
+            "word": "words"
+          },
           "add": true,
           "set": false,
           "get": true
@@ -3853,6 +3939,27 @@
             "wavyHeavy",
             "wavyDouble"
           ],
+          "valueAliases": {
+            "0": "none",
+            "1": "single",
+            "dashdot": "dotDash",
+            "dashdotdot": "dotDotDash",
+            "dashed": "dash",
+            "dashheavy": "dashedHeavy",
+            "dotdashheavy": "dashDotHeavy",
+            "dotdotdashheavy": "dashDotDotHeavy",
+            "dotted-heavy": "dottedHeavy",
+            "dotted_heavy": "dottedHeavy",
+            "doublewave": "wavyDouble",
+            "false": "none",
+            "longdash": "dashLong",
+            "longdashheavy": "dashLongHeavy",
+            "true": "single",
+            "wavedouble": "wavyDouble",
+            "waveheavy": "wavyHeavy",
+            "wavy": "wave",
+            "word": "words"
+          },
           "clearable": true,
           "add": false,
           "set": true,
@@ -5085,6 +5192,27 @@
             "wavyHeavy",
             "wavyDouble"
           ],
+          "valueAliases": {
+            "0": "none",
+            "1": "single",
+            "dashdot": "dotDash",
+            "dashdotdot": "dotDotDash",
+            "dashed": "dash",
+            "dashheavy": "dashedHeavy",
+            "dotdashheavy": "dashDotHeavy",
+            "dotdotdashheavy": "dashDotDotHeavy",
+            "dotted-heavy": "dottedHeavy",
+            "dotted_heavy": "dottedHeavy",
+            "doublewave": "wavyDouble",
+            "false": "none",
+            "longdash": "dashLong",
+            "longdashheavy": "dashLongHeavy",
+            "true": "single",
+            "wavedouble": "wavyDouble",
+            "waveheavy": "wavyHeavy",
+            "wavy": "wave",
+            "word": "words"
+          },
           "clearable": true,
           "add": true,
           "set": true,
@@ -5253,6 +5381,27 @@
             "wavyHeavy",
             "wavyDouble"
           ],
+          "valueAliases": {
+            "0": "none",
+            "1": "single",
+            "dashdot": "dotDash",
+            "dashdotdot": "dotDotDash",
+            "dashed": "dash",
+            "dashheavy": "dashedHeavy",
+            "dotdashheavy": "dashDotHeavy",
+            "dotdotdashheavy": "dashDotDotHeavy",
+            "dotted-heavy": "dottedHeavy",
+            "dotted_heavy": "dottedHeavy",
+            "doublewave": "wavyDouble",
+            "false": "none",
+            "longdash": "dashLong",
+            "longdashheavy": "dashLongHeavy",
+            "true": "single",
+            "wavedouble": "wavyDouble",
+            "waveheavy": "wavyHeavy",
+            "wavy": "wave",
+            "word": "words"
+          },
           "clearable": true,
           "add": true,
           "set": true,
@@ -5442,6 +5591,27 @@
             "wavyHeavy",
             "wavyDouble"
           ],
+          "valueAliases": {
+            "0": "none",
+            "1": "single",
+            "dashdot": "dotDash",
+            "dashdotdot": "dotDotDash",
+            "dashed": "dash",
+            "dashheavy": "dashedHeavy",
+            "dotdashheavy": "dashDotHeavy",
+            "dotdotdashheavy": "dashDotDotHeavy",
+            "dotted-heavy": "dottedHeavy",
+            "dotted_heavy": "dottedHeavy",
+            "doublewave": "wavyDouble",
+            "false": "none",
+            "longdash": "dashLong",
+            "longdashheavy": "dashLongHeavy",
+            "true": "single",
+            "wavedouble": "wavyDouble",
+            "waveheavy": "wavyHeavy",
+            "wavy": "wave",
+            "word": "words"
+          },
           "add": false,
           "set": true,
           "get": false
@@ -5656,6 +5826,27 @@
             "wavyHeavy",
             "wavyDouble"
           ],
+          "valueAliases": {
+            "0": "none",
+            "1": "single",
+            "dashdot": "dotDash",
+            "dashdotdot": "dotDotDash",
+            "dashed": "dash",
+            "dashheavy": "dashedHeavy",
+            "dotdashheavy": "dashDotHeavy",
+            "dotdotdashheavy": "dashDotDotHeavy",
+            "dotted-heavy": "dottedHeavy",
+            "dotted_heavy": "dottedHeavy",
+            "doublewave": "wavyDouble",
+            "false": "none",
+            "longdash": "dashLong",
+            "longdashheavy": "dashLongHeavy",
+            "true": "single",
+            "wavedouble": "wavyDouble",
+            "waveheavy": "wavyHeavy",
+            "wavy": "wave",
+            "word": "words"
+          },
           "add": false,
           "set": true,
           "get": false
@@ -6262,6 +6453,27 @@
             "wavyHeavy",
             "wavyDouble"
           ],
+          "valueAliases": {
+            "0": "none",
+            "1": "single",
+            "dashdot": "dotDash",
+            "dashdotdot": "dotDotDash",
+            "dashed": "dash",
+            "dashheavy": "dashedHeavy",
+            "dotdashheavy": "dashDotHeavy",
+            "dotdotdashheavy": "dashDotDotHeavy",
+            "dotted-heavy": "dottedHeavy",
+            "dotted_heavy": "dottedHeavy",
+            "doublewave": "wavyDouble",
+            "false": "none",
+            "longdash": "dashLong",
+            "longdashheavy": "dashLongHeavy",
+            "true": "single",
+            "wavedouble": "wavyDouble",
+            "waveheavy": "wavyHeavy",
+            "wavy": "wave",
+            "word": "words"
+          },
           "clearable": true,
           "add": true,
           "set": true,
@@ -13021,13 +13233,6 @@
       "code": "unsupported_capability",
       "followUp": "batch command and transfer families",
       "reason": "move to a parent combined with before or after is not represented by the current placement model"
-    },
-    {
-      "subject": "view",
-      "mode": "forms",
-      "code": "unsupported_capability",
-      "followUp": "form-fields",
-      "reason": "the forms view needs a form-field projection no adapter provides"
     },
     {
       "subject": "view",
