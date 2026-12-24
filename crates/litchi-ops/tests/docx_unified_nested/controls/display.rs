@@ -312,7 +312,7 @@ fn batch_adds_reserve_word_story_ids_after_an_unrelated_edit() {
     ];
     for i in 0..original.len() {
         let mut member = original.by_index(i).unwrap();
-        let name = member.name().unwrap().to_owned();
+        let name = member.name().unwrap().into_owned();
         out.start_file(&name, zip::write::SimpleFileOptions::default())
             .unwrap();
         if let Some(n) = stories.iter().position(|&s| s == name) {
