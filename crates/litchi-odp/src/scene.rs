@@ -104,6 +104,7 @@ pub(crate) fn apply_changes(
             Fragment::Text(text) => AuthoredXmlFragment::text(text.as_bytes().to_vec())?,
             Fragment::Markup(markup) => AuthoredXmlFragment::markup(markup.as_bytes().to_vec())?,
             Fragment::StartTag(tag) => AuthoredXmlFragment::start_tag(tag.as_bytes().to_vec())?,
+            Fragment::EndTag(tag) => AuthoredXmlFragment::end_tag(tag.as_bytes().to_vec())?,
             Fragment::Relocated(source) => AuthoredXmlFragment::relocated(&part, source.clone())?,
             Fragment::Delete => AuthoredXmlFragment::deletion(),
         };

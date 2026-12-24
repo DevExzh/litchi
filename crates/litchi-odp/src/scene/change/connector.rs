@@ -87,6 +87,18 @@ fn attribute(
 }
 
 impl Planner<'_> {
+    // Decoding the actual endpoint also covers single quotes and numeric
+    // character references that a literal search for an ID cannot see.
+    pub(super) fn connected(&self, objects: &[Object], id: &str) -> bool {
+        objects.iter().any(|o| match o.kind() {
+            ObjectKind::Group => self.connected(o.children(), id),
+            ObjectKind::Connector => ["start-shape", "end-shape"]
+                .iter()
+                .any(|key| self.scene.connector_attribute(self.xml, o, key).as_deref() == Some(id)),
+            _ => false,
+        })
+    }
+
     fn endpoint_id(&mut self, page: usize, index: usize, draw: &str) -> Result<String> {
         let target = self
             .page(page)?
@@ -207,13 +219,12 @@ impl Planner<'_> {
             .map(|o| &self.xml[o.start_tag.clone()])
             .unwrap_or("<line/>");
         let mut tag = StartTag::parse(old)?;
-        tag.name = &name;
+        let rename = object.is_some_and(|o| o.kind() == ObjectKind::Line) && !is_line;
+        if object.is_none() || rename {
+            tag.name = &name;
+        }
         let mut markup = tag.write(&attrs, false, false);
-        let body = object
-            .filter(|o| !o.empty)
-            .map_or("", |o| &self.xml[o.start_tag.end..o.range.end]);
-        let inner = body.rsplit_once("</").map_or("", |(s, _)| s);
-        if let Some(text) = &edit.text {
+        let label = if let Some(text) = &edit.text {
             let blank = Story {
                 range: 0..0,
                 paragraphs: Vec::new(),
@@ -221,35 +232,37 @@ impl Planner<'_> {
                 insertion: 0,
                 empty: None,
             };
-            let (before, story, after) = if let Some(o) = object
-                && let Some(story) = o.story()
-            {
-                if !self.scene.can_label_connector(Some(o)) {
-                    return Err(unsupported("cannot replace mixed connector text"));
-                }
-                let start = o.start_tag.end;
-                let range = story.range();
-                let end = start + inner.len();
-                if range.start < start || range.end > end {
-                    return Err(unsupported("the label extends beyond the connector"));
-                }
-                (
-                    &self.xml[start..range.start],
-                    story,
-                    &self.xml[range.end..end],
-                )
-            } else {
-                (inner, &blank, "")
-            };
-            markup.push_str(before);
-            markup.push_str(&self.story_markup(story, text, None)?);
-            markup.push_str(after);
+            let story = object.and_then(Object::story).unwrap_or(&blank);
+            if !self.scene.can_label_connector(object) {
+                return Err(unsupported("cannot replace mixed connector text"));
+            }
+            self.story_markup(story, text, None)?
         } else {
-            markup.push_str(inner);
+            String::new()
+        };
+        let close = format!("</{}>", tag.name);
+        // Existing children are producer XML. Audit only the markup we author.
+        if let Some(o) = object.filter(|o| !o.empty) {
+            let end = self.xml[o.range.clone()]
+                .rfind("</")
+                .ok_or_else(|| invalid("missing connector end tag"))?
+                + o.range.start;
+            if !attrs.is_empty() {
+                self.push(o.start_tag.clone(), Fragment::StartTag(markup));
+            }
+            if !label.is_empty() {
+                self.push(
+                    o.story().map_or(end..end, Story::range),
+                    Fragment::Markup(label),
+                );
+            }
+            if rename {
+                self.push(end..o.range.end, Fragment::EndTag(close));
+            }
+            return Ok(());
         }
-        markup.push_str("</");
-        markup.push_str(&name);
-        markup.push('>');
+        markup.push_str(&label);
+        markup.push_str(&close);
         if let Some(o) = object {
             self.push(o.range.clone(), Fragment::Markup(markup));
         } else {

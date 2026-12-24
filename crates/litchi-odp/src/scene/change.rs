@@ -451,6 +451,8 @@ pub(crate) enum Fragment {
     Markup(String),
     /// One rewritten start tag.
     StartTag(String),
+    /// The closing tag when a line becomes a connector.
+    EndTag(String),
     /// Source markup relocated from another range of the same part.
     Relocated(Range<usize>),
     /// Removal.
@@ -460,7 +462,9 @@ pub(crate) enum Fragment {
 impl Fragment {
     pub(crate) fn bytes<'a>(&'a self, xml: &'a str) -> &'a str {
         match self {
-            Self::Text(text) | Self::Markup(text) | Self::StartTag(text) => text,
+            Self::Text(text) | Self::Markup(text) | Self::StartTag(text) | Self::EndTag(text) => {
+                text
+            },
             Self::Relocated(range) => &xml[range.clone()],
             Self::Delete => "",
         }
@@ -1429,7 +1433,8 @@ impl<'a> Planner<'a> {
         }
         let object = self.object(reference)?;
         if let Some(id) = &object.id
-            && referenced(self.xml, id, &object.start_tag)
+            && (referenced(self.xml, id, &object.start_tag)
+                || self.connected(&self.page(reference.page)?.objects, id))
         {
             return Err(unsupported(
                 "the ODP object is referenced by an animation or another object",

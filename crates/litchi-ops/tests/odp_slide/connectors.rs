@@ -309,3 +309,26 @@ fn ambiguous_target_does_not_hide_valid_properties() {
         }
     }
 }
+
+#[test]
+fn line_promotion_splices_around_opaque_children_and_respects_decoded_references() {
+    let extra = r#"<svg:desc xml:lang="en" />"#;
+    let source=FLAT.replace("<p:notes>",&format!(r#"{SHAPES}
+        <d:line svg:x1="1cm" svg:y1="2cm" svg:x2="3cm" svg:y2="4cm">{extra}<text:p>Original</text:p></d:line>
+        <d:connector d:end-shape='&#98;' svg:x1="1cm" svg:y1="1cm" svg:x2="2cm" svg:y2="2cm"/><p:notes>"#));
+    for file in presentations(&source) {
+        assert!(file.remove("/slide[1]/shape[3]").is_err());
+        let result = file
+            .set(
+                PATH,
+                Props::from_wire([("shape", "elbow"), ("text", "Label")]),
+            )
+            .unwrap();
+        assert!(xml(&result).contains(extra));
+        check(&result, PATH, "shape", "elbow");
+        assert_eq!(
+            result.get(PATH).unwrap().view().text().unwrap().as_deref(),
+            Some("Label")
+        );
+    }
+}
