@@ -803,12 +803,12 @@ impl<'f> Node<'f> {
         Ok(info)
     }
 
-    pub(crate) fn dump_omissions(&self) -> Result<(bool, bool)> {
+    pub(crate) fn dump_omissions(&self) -> Result<(bool, bool, bool)> {
         let Item::Sheet(sheet) = &self.item else {
-            return Ok((false, false));
+            return Ok((false, false, false));
         };
         if !sheet.handle.is_grid() {
-            return Ok((false, false));
+            return Ok((false, false, false));
         }
         let grid = sheet.grid()?;
         let worksheet = grid.leaf.worksheet();
@@ -832,7 +832,11 @@ impl<'f> Node<'f> {
                     || row.extra_ascender
                     || row.extra_descender
             });
-        Ok((sparklines, layout))
+        Ok((
+            sparklines,
+            layout,
+            !worksheet.conditional_formattings().is_empty(),
+        ))
     }
 
     pub(super) fn props(&self) -> Result<Format<'_>> {
