@@ -556,15 +556,9 @@ impl Docx {
             let (index, entry) = CHART_WRITE_TABLE
                 .resolve(key.as_str())
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
-            if !assigned.insert(index) {
-                return Err(error(
-                    Code::InvalidArgument,
-                    "a chart property was assigned more than once",
-                )
-                .with_property_wire(entry.spec.name));
-            }
+            assigned.assign(index, entry.spec.name, key.as_str())?;
             let entry = shared::axis::input(&entry);
-            entry.prepare(Operation::Add, value, |setter, scalar| {
+            let result = entry.prepare(Operation::Add, value, |setter, scalar| {
                 match setter {
                     ChartSetter::ChartType => {
                         props.variant =
@@ -602,7 +596,8 @@ impl Docx {
                     )?,
                 }
                 Ok(())
-            })?;
+            });
+            result.map_err(|e| e.with_property_wire(key.as_str()))?;
         }
         for value in [&name, &alt].into_iter().flatten() {
             if value.contains('\0') {
@@ -610,7 +605,9 @@ impl Docx {
             }
         }
         props.resolve_theme(|| self.chart_has_theme())?;
-        let (spec, axes, formatting) = props.into_chart()?;
+        let (spec, axes, formatting) = props
+            .into_chart()
+            .map_err(|e| CHART_WRITE_TABLE.named(e, node.props()))?;
         // OfficeCLI names an unnamed chart after its title.
         let name = name.or_else(|| spec.title().map(str::to_owned));
         let mut chart = NewChart::new(spec)
@@ -703,13 +700,15 @@ impl Docx {
         };
         let mut edit = ChartEdit::default();
         let mut size = (None, None);
+        let mut assigned = shared::Assigned::default();
         for (key, value) in props.iter() {
-            let (_, entry) = CHART_WRITE_TABLE
+            let (index, entry) = CHART_WRITE_TABLE
                 .resolve(key.as_str())
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
+            assigned.assign(index, entry.spec.name, key.as_str())?;
             let name = entry.spec.name;
             let entry = shared::axis::input(&entry);
-            entry.prepare(Operation::Set, value, |setter, scalar| {
+            let result = entry.prepare(Operation::Set, value, |setter, scalar| {
                 match setter {
                     ChartSetter::Title => edit.title = Some(text(scalar)),
                     ChartSetter::Legend => {
@@ -730,7 +729,7 @@ impl Docx {
                         };
                         let summary = summary()?;
                         let axis = summary.axis(role).ok_or_else(|| {
-                            error(Code::UnsupportedCapability, "the chart has no such axis")
+                            error(Code::UnsupportedProperty, "the chart has no such axis")
                                 .with_property_wire(name)
                         })?;
                         edit.axis_titles.push((axis.id, text(scalar)));
@@ -758,9 +757,12 @@ impl Docx {
                     },
                 }
                 Ok(())
-            })?;
+            });
+            result.map_err(|e| e.with_property_wire(key.as_str()))?;
         }
-        self.commit_chart_edit(editor, chart, edit, size).map(Ok)
+        self.commit_chart_edit(editor, chart, edit, size)
+            .map_err(|e| CHART_WRITE_TABLE.named(e, props))
+            .map(Ok)
     }
 
     /// The edit of a `set` on a chart's series or axis.

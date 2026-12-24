@@ -778,7 +778,11 @@ fn chart_axis_tokens_and_limits_are_property_specific() {
             f.set(chart, props! {Key::wire("axisPosition")=>value})
                 .unwrap_err()
                 .code(),
-            Code::InvalidValue
+            if value == "nextTo" {
+                Code::UnsupportedProperty
+            } else {
+                Code::InvalidValue
+            }
         );
         let edited = ok(f.set(chart, props! {Key::wire("tickLabelPos")=>value}));
         assert_eq!(prop(&edited, chart, "tickLabelPos").as_deref(), Some(value));

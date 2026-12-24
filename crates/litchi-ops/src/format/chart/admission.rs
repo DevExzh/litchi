@@ -1,0 +1,240 @@
+//! Family-specific format admission shared by chart creation and edits.
+use super::{
+    ChartTable, Code, Error, FORMAT_PROPS, FormatKey, Kind, Result, ScatterStyle, Spec, axis,
+    formatting, invalid,
+};
+use crate::Props;
+use litchi_drawingml::chart::edit::{AxisChange, formatting::Color};
+use litchi_drawingml::text::TextSize;
+
+pub(super) fn unsupported(property: &'static str, message: &'static str) -> Error {
+    Error::new(Code::UnsupportedProperty, message).with_property_wire(property)
+}
+
+impl<S: Copy, const N: usize, const A: usize> ChartTable<S, N, A> {
+    /// Delayed validation works with canonical names. Warning retries must see
+    /// the original key, including aliases such as series.shadow.
+    #[cold]
+    pub(crate) fn named(&self, error: Error, props: &Props<'_>) -> Error {
+        let Some(name) = error.property_wire() else {
+            return error;
+        };
+        for (key, _) in props.iter() {
+            if self
+                .lookup(key.as_str())
+                .is_some_and(|(_, entry)| entry.spec.name == name)
+            {
+                return error.with_property_wire(key.as_str());
+            }
+        }
+        error
+    }
+}
+
+impl super::Assigned {
+    pub(crate) fn assign(&mut self, index: usize, name: &'static str, wire: &str) -> Result<()> {
+        if self.insert(index) {
+            return Ok(());
+        }
+        let code = if super::format_index(name).is_some() {
+            Code::UnsupportedProperty
+        } else {
+            Code::InvalidArgument
+        };
+        Err(
+            Error::new(code, "a chart property was assigned more than once")
+                .with_property_wire(wire),
+        )
+    }
+}
+
+pub(super) fn property(key: FormatKey) -> &'static str {
+    FORMAT_PROPS
+        .iter()
+        .find(|(k, _)| *k == key)
+        .expect("registered format key")
+        .1
+        .name
+}
+
+/// Check the final combination, independent of the order of chartType,
+/// scatterStyle, series and the keys they affect.
+pub(super) fn check(spec: &Spec, keys: &[FormatKey]) -> Result<()> {
+    use FormatKey as F;
+    use Kind as K;
+    use formatting::Field;
+    let variant = spec.variant();
+    let kind = variant.kind;
+    let axes = !matches!(kind, K::Pie | K::Doughnut | K::Treemap | K::Sunburst);
+    let numeric = axes && kind != K::Funnel;
+    for &key in keys {
+        let extended = kind.is_extended();
+        let applies = match key {
+            F::Formatting(field) if extended => {
+                spec.title().is_some()
+                    && matches!(
+                        field,
+                        Field::TitleBold | Field::TitleColor | Field::TitleSize | Field::TitleFont
+                    )
+            },
+            F::Axis(axis::Key::AxisFont) => axes,
+            F::Axis(axis::Key::AxisNumFmt) | F::AxisMin | F::AxisMax | F::MajorUnit => numeric,
+            F::Gridlines | F::MinorGridlines => numeric,
+            F::Axis(_) => axes && !kind.is_extended(),
+            F::Series(i) => {
+                let compatible = |k| match i {
+                    0 | 1 => matches!(k, K::Line | K::Radar | K::Scatter),
+                    3 => matches!(k, K::Column | K::Bar | K::Bubble),
+                    4 | 5 => {
+                        !variant.three_d
+                            && matches!(
+                                k,
+                                K::Line | K::Scatter | K::Area | K::Column | K::Bar | K::Bubble
+                            )
+                    },
+                    8 => {
+                        k != K::Scatter
+                            || spec.appearance().scatter_style != Some(ScatterStyle::Marker)
+                    },
+                    _ => true,
+                };
+                !kind.is_extended()
+                    && if kind == K::Combo {
+                        (0..spec.series().len()).any(|i| compatible(spec.series_kind(i)))
+                    } else {
+                        compatible(kind)
+                    }
+            },
+            F::LineWidth | F::VaryColors | F::View3d => !extended,
+            F::GapWidth => matches!(kind, K::Column | K::Bar | K::Combo) || extended && axes,
+            F::Overlap => !variant.three_d && matches!(kind, K::Column | K::Bar | K::Combo),
+            F::HoleSize => kind == K::Doughnut,
+            F::FirstSliceAngle => !variant.three_d && matches!(kind, K::Pie | K::Doughnut),
+            F::Explosion => matches!(kind, K::Pie | K::Doughnut),
+            F::RadarStyle => kind == K::Radar,
+            F::IncreaseColor | F::DecreaseColor | F::TotalColor => kind == K::Waterfall,
+            F::BinSize | F::BinCount | F::OverflowBin | F::UnderflowBin | F::IntervalClosed => {
+                kind == K::Histogram || (kind == K::Pareto && spec.categories().is_empty())
+            },
+            F::QuartileMethod => kind == K::BoxWhisker,
+            F::ParentLabelLayout => kind == K::Treemap,
+            F::Smooth => !extended && !(kind == K::Line && variant.three_d),
+            F::Marker | F::MarkerSize | F::ScatterStyle | F::ShowMarkers => !extended,
+            F::ComboTypes | F::ComboSplit => kind == K::Combo,
+            _ => true,
+        };
+        if !applies {
+            return Err(unsupported(
+                property(key),
+                "this chart cannot store that property",
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn validate(spec: &Spec, keys: &[FormatKey]) -> Result<()> {
+    check(spec, keys)?;
+    spec.validate().map_err(|error| {
+        let message = error.to_string();
+        let refused =
+            |name| Error::new(Code::UnsupportedProperty, message.clone()).with_property_wire(name);
+        if message.contains("data-label position") {
+            return refused(if keys.contains(&FormatKey::LabelPos) {
+                "labelPos"
+            } else {
+                "dataLabels"
+            });
+        }
+        if message.contains("secondary axis") {
+            return refused("secondaryAxis");
+        }
+        let name = [
+            ("color", "colors"),
+            ("gridline", "gridlines"),
+            ("axis", "axisMin"),
+            ("marker, line width or 3D view", "marker"),
+            ("format value", "holeSize"),
+            ("combo", "comboTypes"),
+            ("series famil", "comboTypes"),
+            ("grouping or 3D form", "chartType"),
+            ("bin", "binCount"),
+        ]
+        .iter()
+        .find(|(needle, _)| message.contains(needle))
+        .map_or("data", |(_, name)| *name);
+        Error::new(Code::InvalidValue, message).with_property_wire(name)
+    })
+}
+
+/// Consume the ChartEx options here so no classic editor sees a cx part.
+pub(super) fn extended(
+    spec: &mut Spec,
+    axes: &mut axis::Changes,
+    formatting: &mut Option<Box<formatting::Changes>>,
+) -> Result<()> {
+    if !spec.variant().kind.is_extended() {
+        return Ok(());
+    }
+    if let Some(change) = formatting.take() {
+        let title = &mut spec.extended_text_mut().title;
+        let font = change.format.title;
+        if font.name.is_some() {
+            title.name = font.name;
+        }
+        title.size = font.size.or(title.size);
+        title.bold = font.bold.or(title.bold);
+        title.color = font.color.or(title.color);
+    }
+    for (_, change) in axes.drain(..) {
+        apply_axis(spec, change)?;
+    }
+    Ok(())
+}
+
+pub(super) fn apply_axis(spec: &mut Spec, change: AxisChange) -> Result<()> {
+    match change {
+        AxisChange::Font(size, color, name) => {
+            let font = &mut spec.extended_text_mut().axis;
+            if let Some(size) = size {
+                font.size = Some(
+                    TextSize::new(size)
+                        .map_err(|_| invalid("invalid axis font size", "axisFont"))?,
+                );
+            }
+            if let Some(c) = color {
+                font.color = Some(Color::Rgb(c));
+            }
+            if name.is_some() {
+                font.name = name;
+            }
+        },
+        AxisChange::Format(code) => spec.extended_text_mut().number_format = Some(code),
+        _ => {
+            return Err(unsupported(
+                "chartType",
+                "the new chart cannot store these axis changes",
+            ));
+        },
+    }
+    Ok(())
+}
+
+pub(super) fn axis_error(error: Error, property: &'static str) -> Error {
+    if error.code() == Code::UnsupportedCapability {
+        error
+            .caused_by_argument(Code::UnsupportedProperty)
+            .with_property_wire(property)
+    } else {
+        error
+    }
+}
+
+pub(super) fn series_error(error: litchi_drawingml::Error, key: &'static str) -> Error {
+    let error = super::native(error, key);
+    if error.code() == Code::InvalidValue && super::format_index(key).is_some() {
+        error.caused_by_argument(Code::UnsupportedProperty)
+    } else {
+        error
+    }
+}

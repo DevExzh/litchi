@@ -23,6 +23,9 @@
     )
 )]
 
+mod admission;
+#[cfg(all(test, feature = "docx", feature = "pptx", feature = "xlsx"))]
+mod admission_tests;
 pub(crate) mod axis;
 pub(super) mod formatting;
 mod plot;
@@ -1074,7 +1077,7 @@ fn without_theme(format: &mut SeriesFormat) {
 #[derive(Debug, Default)]
 pub(crate) struct AddProps {
     pub(crate) formatting: Option<Box<formatting::Changes>>,
-    pub(crate) gridlines_requested: bool,
+    pub(crate) requested: Vec<FormatKey>,
     pub(crate) axis_changes: axis::Changes,
     pub(crate) variant: Option<Variant>,
     pub(crate) title: Option<String>,
@@ -1190,6 +1193,7 @@ impl AddProps {
         let unsigned = |property: &'static str| {
             u32::try_from(int()).map_err(|_| invalid("the value cannot be negative", property))
         };
+        self.requested.push(key);
         let appearance = &mut self.appearance;
         match key {
             FormatKey::Formatting(field) => {
@@ -1281,18 +1285,14 @@ impl AddProps {
             FormatKey::AxisMin => appearance.axis_min = Some(number()),
             FormatKey::AxisMax => appearance.axis_max = Some(number()),
             FormatKey::MajorUnit => appearance.major_unit = Some(number()),
-            FormatKey::Gridlines => {
-                self.gridlines_requested = true;
-                match gridline(&text(), "gridlines")? {
-                    Some(line) => {
-                        appearance.hide_gridlines = false;
-                        appearance.gridlines = Some(line);
-                    },
-                    None => appearance.hide_gridlines = true,
-                }
+            FormatKey::Gridlines => match gridline(&text(), "gridlines")? {
+                Some(line) => {
+                    appearance.hide_gridlines = false;
+                    appearance.gridlines = Some(line);
+                },
+                None => appearance.hide_gridlines = true,
             },
             FormatKey::MinorGridlines => {
-                self.gridlines_requested = true;
                 appearance.minor_gridlines = gridline(&text(), "minorGridlines")?;
             },
             FormatKey::ComboTypes => {
@@ -1434,7 +1434,8 @@ impl AddProps {
     ) -> Result<(Spec, axis::Changes, Option<Box<formatting::Changes>>)> {
         let mut formatting = self.formatting.take();
         let mut changes = std::mem::take(&mut self.axis_changes);
-        let spec = self.into_spec()?;
+        let mut spec = self.into_spec()?;
+        admission::extended(&mut spec, &mut changes, &mut formatting)?;
         axis::validate_spec(&spec, &mut changes)?;
         if let Some(change) = &mut formatting {
             change.check_spec(&spec)?;
@@ -1497,17 +1498,24 @@ impl AddProps {
             let values = data.iter().map(|series| series.values[0]).collect();
             data = vec![Series::new("Series 1", values)];
         }
-        if matches!(variant.kind, Kind::Pie | Kind::Doughnut)
-            && (self.category_axis_title.is_some()
-                || self.value_axis_title.is_some()
-                || self.appearance.axis_min.is_some()
-                || self.appearance.axis_max.is_some()
-                || self.appearance.major_unit.is_some()
-                || self.gridlines_requested)
+        if matches!(
+            variant.kind,
+            Kind::Pie | Kind::Doughnut | Kind::Treemap | Kind::Sunburst
+        ) && self.category_axis_title.is_some()
         {
-            return Err(Error::new(
-                Code::UnsupportedCapability,
-                "the chart has no axes",
+            return Err(admission::unsupported(
+                "catTitle",
+                "the chart has no category axis",
+            ));
+        }
+        if matches!(
+            variant.kind,
+            Kind::Pie | Kind::Doughnut | Kind::Treemap | Kind::Sunburst | Kind::Funnel
+        ) && self.value_axis_title.is_some()
+        {
+            return Err(admission::unsupported(
+                "axisTitle",
+                "the chart has no value axis",
             ));
         }
         let mut spec = Spec::new(variant);
@@ -1552,36 +1560,8 @@ impl AddProps {
                 (None, None) => Vec::new(),
             };
             spec = spec.with_series_kinds(kinds);
-        } else if self.combo_types.is_some() || self.combo_split.is_some() {
-            return Err(invalid(
-                "only a combo chart takes comboTypes or comboSplit",
-                "comboTypes",
-            ));
         }
-        spec.validate().map_err(|error| {
-            let message = error.to_string();
-            // Attribute the leaf's refusal to the key that carries it.
-            let property = [
-                ("data-label position", "labelPos"),
-                ("color", "colors"),
-                ("gridline", "gridlines"),
-                ("secondary axis", "secondaryAxis"),
-                ("axis", "axisMin"),
-                ("marker, line width or 3D view", "marker"),
-                ("format value", "holeSize"),
-                ("combo", "comboTypes"),
-                ("series famil", "comboTypes"),
-                ("grouping or 3D form", "chartType"),
-                ("stock chart", "data"),
-                ("takes one series", "data"),
-                ("bin", "binCount"),
-                ("waterfall total", "data"),
-            ]
-            .iter()
-            .find(|(needle, _)| message.contains(needle))
-            .map_or("data", |(_, property)| property);
-            Error::new(Code::InvalidValue, message).with_property_wire(property)
-        })?;
+        admission::validate(&spec, &self.requested)?;
         Ok(spec)
     }
 }
@@ -1741,7 +1721,7 @@ impl Summary {
             Kind::Funnel => vec![AxisSummary {
                 id: 0,
                 role: Role::Category,
-                title: None,
+                title: spec.category_axis_title().map(str::to_owned),
                 min: None,
                 max: None,
                 kind: None,
@@ -1886,6 +1866,9 @@ impl Summary {
         if let FormatKey::Formatting(index) = key {
             use crate::node::Value;
             use formatting::Field;
+            if self.extended {
+                return formatting::title(&self.spec()?.extended_text()?.title, index);
+            }
             let chart = self.chart.as_ref()?;
             if index.is_plot() {
                 return plot::value(chart, index);
@@ -2166,6 +2149,7 @@ pub(crate) fn join_values(values: &[f64]) -> String {
 /// extended chart.
 #[derive(Debug, Default)]
 pub(crate) struct ChartEdit {
+    pub(crate) requested: Vec<FormatKey>,
     pub(crate) formatting: Option<Box<formatting::Changes>>,
     /// Already read by the host when resolving chart-level scale and gridline keys.
     pub(crate) axis_source: Option<std::sync::Arc<Chart>>,
@@ -2296,25 +2280,22 @@ impl ChartEdit {
         property: &'static str,
         value: Option<Scalar<'_>>,
     ) -> Result<()> {
+        self.requested.push(key);
         if let FormatKey::Formatting(index) = key {
-            let name = index.name();
-            if summary.extended && index.is_plot() {
-                return Err(plot::unsupported(
-                    index,
-                    &summary.chart_type().unwrap_or_default(),
-                ));
-            }
             if summary.extended {
-                return Err(Error::new(
-                    Code::UnsupportedCapability,
-                    "chart-space formatting requires a classic chart",
-                )
-                .with_property_wire(name));
+                self.rebuild(summary, property)?;
             }
             return formatting::assign(self.formatting.get_or_insert_default(), index, value);
         }
         if let FormatKey::Axis(i) = key {
-            return axis::chart_changes(&mut self.axis_changes, Some(summary), i, value);
+            if summary.extended {
+                let spec = self.rebuild(summary, property)?;
+                let change = axis::parse(i, value)?;
+                admission::check(spec, &[key])?;
+                return admission::apply_axis(spec, change);
+            }
+            return axis::chart_changes(&mut self.axis_changes, Some(summary), i, value)
+                .map_err(|err| admission::axis_error(err, property));
         }
         if !summary.extended
             && matches!(key, FormatKey::Gridlines | FormatKey::MinorGridlines)
@@ -2322,10 +2303,10 @@ impl ChartEdit {
         {
             let toggle = gridline(text, property)?;
             if summary.axis(Role::Value).is_none() {
-                return Err(
-                    Error::new(Code::UnsupportedCapability, "the chart has no value axis")
-                        .with_property_wire(property),
-                );
+                return Err(admission::unsupported(
+                    property,
+                    "the chart has no value axis",
+                ));
             }
             if matches!(toggle, None | Some(None)) {
                 self.axis_source.clone_from(&summary.chart);
@@ -2348,9 +2329,9 @@ impl ChartEdit {
                 FormatKey::AxisMin | FormatKey::AxisMax | FormatKey::MajorUnit
             )
         {
-            let current = summary.axis(Role::Value).ok_or_else(|| {
-                Error::new(Code::UnsupportedCapability, "the chart has no value axis")
-            })?;
+            let current = summary
+                .axis(Role::Value)
+                .ok_or_else(|| admission::unsupported(property, "the chart has no value axis"))?;
             self.axis_source.clone_from(&summary.chart);
             return self.set_axis(
                 current,
@@ -2366,6 +2347,7 @@ impl ChartEdit {
         // has no matching series. An explicit series edit still checks its type.
         if let Some(v) = summary.variant
             && v.kind != Kind::Combo
+            && !v.kind.is_extended()
             && match key {
                 FormatKey::Marker | FormatKey::MarkerSize => {
                     !matches!(v.kind, Kind::Line | Kind::Scatter | Kind::Radar)
@@ -2385,11 +2367,15 @@ impl ChartEdit {
                 | FormatKey::LineWidth
                 | FormatKey::Smooth
         ) {
-            self.formats.extend(
-                series::formats(property, value)?
-                    .into_iter()
-                    .map(|f| (None, property, f)),
-            );
+            let formats = series::formats(property, value)?;
+            if summary.extended {
+                return Err(admission::unsupported(
+                    property,
+                    "series styling requires a classic chart",
+                ));
+            }
+            self.formats
+                .extend(formats.into_iter().map(|f| (None, property, f)));
             return Ok(());
         }
         let spec = self.rebuild(summary, property)?;
@@ -2400,6 +2386,20 @@ impl ChartEdit {
         props.format(key, value)?;
         if let Some(kinds) = props.combo_types {
             *spec = spec.clone().with_series_kinds(kinds);
+        } else if let Some(split) = props.combo_split {
+            let kinds = (0..spec.series().len())
+                .map(|i| if i < split { Kind::Column } else { Kind::Line })
+                .collect();
+            *spec = spec.clone().with_series_kinds(kinds);
+        }
+        if key == FormatKey::Colors && summary.extended {
+            for series in spec
+                .series_mut()
+                .iter_mut()
+                .take(props.appearance.colors.len())
+            {
+                series.color = None;
+            }
         }
         if key == FormatKey::SecondaryAxis {
             let indices = series::axis_indices(
@@ -2495,7 +2495,11 @@ impl ChartEdit {
                 return Err(not_authored("series"));
             }
             let rest = Self {
-                formatting: self.formatting.take(),
+                formatting: if extended {
+                    None
+                } else {
+                    self.formatting.take()
+                },
                 formats: std::mem::take(&mut self.formats),
                 sources: std::mem::take(&mut self.sources),
                 ..Self::default()
@@ -2552,7 +2556,7 @@ impl ChartEdit {
                 .map_err(|error| native(error, "categories"))?;
         }
         self.apply_series(&mut edit)
-            .map_err(|(key, e)| native(e, key))?;
+            .map_err(|(key, e)| admission::series_error(e, key))?;
         for (id, title) in self.axis_titles {
             edit.set_axis_title(id, title.map(TitleText::from_string))
                 .map_err(|error| native(error, "title"))?;
@@ -2744,6 +2748,10 @@ impl ChartEdit {
             appearance.axis_min = min;
             appearance.axis_max = max;
         }
+        if !self.requested.is_empty() {
+            admission::validate(&spec, &self.requested)?;
+        }
+        admission::extended(&mut spec, &mut self.axis_changes, &mut self.formatting)?;
         axis::validate_spec(&spec, &mut self.axis_changes)?;
         if self.data_replaced && !embedded {
             spec = spec.with_binding(litchi_drawingml::chart::authoring::Binding::Literal);
@@ -2751,10 +2759,17 @@ impl ChartEdit {
         let output = if authored {
             spec.to_xml(parsed.external_data.as_deref())
         } else {
+            let refused = || match self.requested.first() {
+                Some(key) => admission::unsupported(
+                    admission::property(*key),
+                    "the chart contains formatting this edit cannot preserve",
+                ),
+                None => not_authored("chart"),
+            };
             Ok(parsed
                 .rebuild_with_secondary_axes(xml, &spec)
-                .map_err(|_| not_authored("chart"))?
-                .ok_or_else(|| not_authored("chart"))?)
+                .map_err(|_| refused())?
+                .ok_or_else(refused)?)
         };
         let rebuilt = output
             .and_then(|xml| {
