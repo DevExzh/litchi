@@ -10,6 +10,7 @@ use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_xls::cell_values::Selector;
 
+use super::feature_write::filter::SheetFilter;
 use super::spec::{Kind, SHEET_WRITE_TABLE, SheetSetter};
 use super::write::{WriteCommit, finish_commit, native_edit_error};
 use super::{Nav, Xls};
@@ -122,10 +123,8 @@ pub(crate) fn add_sheet(
                             "duplicate XLS worksheet filter",
                         ));
                     }
-                    filter = Some((
-                        key.as_str(),
-                        value.map_or_else(String::new, |v| v.to_string()),
-                    ));
+                    let raw = value.map_or_else(String::new, |v| v.to_string());
+                    filter = Some((key.as_str(), SheetFilter::parse(key.as_str(), &raw)?));
                     Ok(())
                 },
                 SheetSetter::Page(super::spec::TAB_COLOR) => {
@@ -202,7 +201,7 @@ pub(crate) fn add_sheet(
             .after
             .feature_edit(max.saturating_sub(commit.snapshot_bytes))?;
         if let Some((key, value)) = filter {
-            super::feature_write::filter::stage(&mut edit, position, key, &value)?;
+            value.stage(&mut edit, position, key)?;
         }
         if color.is_some() {
             edit.set_sheet_page(position, &page).map_err(native)?;

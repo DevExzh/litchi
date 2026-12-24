@@ -51,7 +51,8 @@ fn label(op: &Operand) -> Option<String> {
         Operand::String { operator, value } => (*operator, value.clone()),
         Operand::MatchAll { operator } => (if *operator == 5 { 18 } else { 17 }, "true".into()),
     };
-    Some(format!("{}={value}", OPERATORS.get(usize::from(code))?))
+    let name = OPERATORS.get(usize::from(code))?;
+    (!name.is_empty()).then(|| format!("{name}={value}"))
 }
 
 pub(crate) fn render(c: &Column) -> Option<String> {
@@ -68,6 +69,9 @@ pub(crate) fn render(c: &Column) -> Option<String> {
         );
     }
     if let Some((top, pct, n)) = c.rank {
+        if n == 0 || n > if pct { 100 } else { 500 } {
+            return None;
+        }
         return Some(format!(
             "{}={n}",
             OPERATORS[13 + usize::from(!top) + 2 * usize::from(pct)]

@@ -58,10 +58,13 @@ pub(in crate::batch::dump) fn emit(
             growth += usize::from(area.last_row.saturating_sub(area.first_row)) * 32;
         }
         let mut skipped = false;
+        let mut seen = [false; 256];
         for column in columns {
             if let Some(text) = crate::format::xls::filter_value(&column)
                 && usize::from(column.index) < width
                 && column.extension.is_none()
+                && usize::from(column.index) < seen.len()
+                && !std::mem::replace(&mut seen[usize::from(column.index)], true)
             {
                 growth += 64 + text.len() * 2;
                 props.push(Key::wire(format!("criteria{}", column.index)), text);
@@ -74,6 +77,9 @@ pub(in crate::batch::dump) fn emit(
             || budget < cost
             || pictures[sheet] + width > 1023
             || area.first_row == u16::MAX
+            || area.first_row > area.last_row
+            || area.first_column > area.last_column
+            || area.last_column > 255
         {
             out.skip_sheet_format(sheet, "XLS filter beyond replay limits");
             continue;

@@ -200,7 +200,8 @@ Existing cells keep their individual formats.
 
 Set `autoFilter` on a worksheet to an A1 range such as `B2:D50`. Use
 `true` for the used range and `false` or `none` to remove the filter.
-The first row contains the headings.
+The first row contains the headings. Resize a range with active criteria
+on its `autofilter` node to keep the conditions on their column offsets.
 
 To filter the data, add an `autofilter` with `range=B2:D50`, or set
 criteria on `/Sheet1/autofilter`. Column offsets start at zero, so

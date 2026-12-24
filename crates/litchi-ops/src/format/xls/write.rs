@@ -13,6 +13,7 @@ use litchi_xls::cell_values::{Reference, Selector, Value as NativeValue};
 use litchi_xls::sheet_features::edit::{CellAppearance, Edit as SheetEdit, PageChange};
 use litchi_xls::writer::FrozenPanes;
 
+use super::feature_write::filter::SheetFilter;
 use super::node::{CellState, Item, Node};
 use super::spec::{CELL_WRITE_TABLE, CellSetter, Kind, SHEET_WRITE_TABLE, SheetSetter};
 use super::{Nav, Xls};
@@ -139,7 +140,7 @@ struct SheetSettings {
     rtl: Option<bool>,
     freeze: Option<FrozenPanes>,
     page: Option<PageChange>,
-    filter: Option<(String, String)>,
+    filter: Option<(String, SheetFilter)>,
 }
 
 impl SheetSettings {
@@ -153,7 +154,7 @@ impl SheetSettings {
             edit.set_frozen_panes(sheet, panes).map_err(native)?;
         }
         if let Some((key, value)) = &self.filter {
-            super::feature_write::filter::stage(edit, sheet, key, value)?;
+            value.stage(edit, sheet, key)?;
         }
         if let Some(page) = &self.page {
             edit.set_sheet_page(sheet, page).map_err(native)?;
@@ -348,6 +349,23 @@ fn set_sheet_with_limits(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
+    if let Some((key, value)) = props
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("autoFilter"))
+        && props.iter().any(|(k, _)| {
+            ["name", "hidden", "visibility"]
+                .iter()
+                .any(|n| k.eq_ignore_ascii_case(n))
+        })
+    {
+        admit_sheet_property(&[(key.reborrow(), value.reborrow())], limits)?;
+        return Err(Error::new(
+            Code::UnsupportedProperty,
+            "set the XLS filter separately from a tab rename or visibility change",
+        )
+        .with_property_wire(key.as_str())
+        .with_format(FileFormat::Xls));
+    }
     let (assignment, staged_bytes) = admit_sheet_property(props.as_slice(), limits)?;
     let positions = resolve_sheet_targets(file, &target, limits)?;
     let staged = positions
@@ -512,7 +530,10 @@ fn admit_sheet_property(
                     }
                     if i == super::spec::AUTO_FILTER {
                         let raw = value.map_or_else(String::new, |v| v.to_string());
-                        settings(&mut assignment)?.filter = Some((key.as_str().to_owned(), raw));
+                        settings(&mut assignment)?.filter = Some((
+                            key.as_str().to_owned(),
+                            SheetFilter::parse(key.as_str(), &raw)?,
+                        ));
                         return Ok(());
                     }
                     let page = settings(&mut assignment)?.page.get_or_insert_default();

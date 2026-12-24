@@ -12,7 +12,7 @@ use litchi_xls::{
 pub(in crate::format::xls) mod criteria;
 mod evaluate;
 
-pub(in crate::format::xls) fn range(key: &str, value: &str) -> Result<sf::Area> {
+fn range(key: &str, value: &str) -> Result<sf::Area> {
     parse_area(value)
         .filter(|a| a.first_row != u16::MAX)
         .ok_or_else(|| {
@@ -90,7 +90,8 @@ impl Xls {
                     );
                 }
                 prev.or = true;
-                prev.conditions[1] = c.conditions.into_iter().next().unwrap_or(Operand::None);
+                let [second, _] = c.conditions;
+                prev.conditions[1] = second;
             } else {
                 changes.push((c, k));
             }
@@ -104,20 +105,29 @@ impl Xls {
             area = Some(range(name, &arg.text().unwrap_or_default())?);
         }
         let area = area.ok_or_else(|| missing("range", "an auto-filter needs a range"))?;
+        if area.first_row == u16::MAX
+            || area.first_row > area.last_row
+            || area.first_column > area.last_column
+            || area.last_column > 255
+        {
+            return Err(error(
+                Code::InvalidValue,
+                "the filter range is outside the XLS grid",
+            )
+            .with_property_wire("range"));
+        }
         let key = changes.first().map_or_else(
             || rest.iter().next().map_or("range", |(k, _)| k.as_str()),
             |(_, k)| *k,
         );
+        let unchanged_range =
+            matches!(current, Some(Data::Autofilter(f, _)) if f.area == Some(area));
         if columns.iter().any(|c| c.extension.is_some())
-            && (!changes.is_empty()
-                || !matches!(current,Some(Data::Autofilter(f,_)) if f.area==Some(area)))
+            && (!changes.is_empty() || !unchanged_range)
         {
             return Err(criteria::unsupported(key));
         }
-        if changes.is_empty()
-            && (columns.is_empty()
-                || matches!(current,Some(Data::Autofilter(f,_)) if f.area==Some(area)))
-        {
+        if changes.is_empty() && (columns.is_empty() || unchanged_range) {
             let (commit, ()) = publish!(self, limits, |edit| edit
                 .set_auto_filter(sheet, Some(area))
                 .map_err(native)?);
@@ -151,24 +161,37 @@ impl Xls {
     }
 }
 
-pub(in crate::format::xls) fn stage(
-    edit: &mut sf::edit::Edit,
-    sheet: usize,
-    key: &str,
-    text: &str,
-) -> Result<()> {
-    let area = match text.trim().to_ascii_lowercase().as_str() {
-        "false" | "none" | "" | "0" => None,
-        "true" | "1" => Some(
-            edit.used_area(sheet)
-                .map_err(native)?
-                .unwrap_or(sf::Area::cell(0, 0)),
-        ),
-        _ => Some(range(key, text)?),
-    };
-    if area.is_some_and(|a| a.first_row == u16::MAX) {
-        return Err(criteria::unsupported(key));
+/// A sheet filter can use the current extent, an explicit rectangle, or no range.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::format::xls) enum SheetFilter {
+    Used,
+    Explicit(Option<sf::Area>),
+}
+
+impl SheetFilter {
+    pub(in crate::format::xls) fn parse(key: &str, text: &str) -> Result<Self> {
+        Ok(match text.trim().to_ascii_lowercase().as_str() {
+            "false" | "none" | "" | "0" => Self::Explicit(None),
+            "true" | "1" => Self::Used,
+            _ => Self::Explicit(Some(range(key, text)?)),
+        })
     }
-    edit.set_auto_filter(sheet, area)
-        .map_err(|_| criteria::unsupported(key))
+
+    pub(in crate::format::xls) fn stage(
+        self,
+        edit: &mut sf::edit::Edit,
+        sheet: usize,
+        key: &str,
+    ) -> Result<()> {
+        let area = match self {
+            Self::Explicit(a) => a,
+            Self::Used => Some(
+                edit.used_area(sheet)
+                    .map_err(native)?
+                    .unwrap_or(sf::Area::cell(0, 0)),
+            ),
+        };
+        edit.set_filter_range(sheet,area)
+            .map_err(|_| error(Code::UnsupportedProperty,"the sheet filter cannot be changed here. Use the autofilter node to resize a range with criteria").with_property_wire(key))
+    }
 }

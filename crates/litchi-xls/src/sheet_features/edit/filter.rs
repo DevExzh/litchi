@@ -17,7 +17,7 @@ pub struct FilterColumn {
     pub or: bool,
     /// The second operand is absent for a single comparison.
     pub conditions: [Operand; 2],
-    /// Top rather than bottom, percent rather than count, and the requested amount.
+    /// The top flag, percentage flag and requested amount, in that order.
     pub rank: Option<(bool, bool, u16)>,
     /// Read-only extended filter type, when the classic operands cannot represent it.
     pub extension: Option<u32>,
@@ -36,7 +36,12 @@ fn operand(c: FilterCondition, kind: u8) -> Option<Operand> {
     Some(match c.value {
         FilterValue::None if kind == 0 => Operand::None,
         FilterValue::Rk(value) | FilterValue::Number(value) => Operand::Number { operator, value },
-        FilterValue::String(value) => Operand::String { operator, value },
+        FilterValue::String(value) => match value.parse::<f64>() {
+            Ok(n) if n.is_finite() && n.to_string() == value => {
+                Operand::Number { operator, value: n }
+            },
+            _ => Operand::String { operator, value },
+        },
         FilterValue::Bool(value) => Operand::Bool { operator, value },
         FilterValue::MatchAll => Operand::MatchAll {
             operator: if kind == 0x0e { 5 } else { 2 },
@@ -62,25 +67,7 @@ impl WorksheetRecords<'_> {
                     extension: Some(u32_at(data, 18)),
                 });
             } else if record.kind == stream::AUTO_FILTER {
-                let flags = u16_at(data, 2);
-                let mut column = FilterColumn {
-                    index: u16_at(data, 0),
-                    conditions: [Operand::None, Operand::None],
-                    or: false,
-                    rank: None,
-                    extension: Some(u32::MAX),
-                };
-                if let Ok(c) = parse_autofilter(data)
-                    && let Some(first) = operand(c.condition1, data[4])
-                    && let Some(second) = operand(c.condition2, data[14])
-                {
-                    column.conditions = [first, second];
-                    column.or = c.join == FilterJoin::Or;
-                    column.rank =
-                        c.is_top10
-                            .then_some((flags & 32 != 0, flags & 64 != 0, flags >> 7));
-                    column.extension = None;
-                }
+                let column = FilterColumn::classic(data);
                 columns.push(column);
             }
         }
@@ -89,6 +76,29 @@ impl WorksheetRecords<'_> {
 }
 
 impl FilterColumn {
+    fn classic(data: &[u8]) -> Self {
+        let flags = u16_at(data, 2);
+        let mut column = FilterColumn {
+            index: u16_at(data, 0),
+            conditions: [Operand::None, Operand::None],
+            or: false,
+            rank: None,
+            extension: Some(u32::MAX),
+        };
+        if let Ok(c) = parse_autofilter(data)
+            && let Some(first) = operand(c.condition1, data[4])
+            && let Some(second) = operand(c.condition2, data[14])
+        {
+            column.conditions = [first, second];
+            column.or = c.join == FilterJoin::Or;
+            column.rank = c
+                .is_top10
+                .then_some((flags & 32 != 0, flags & 64 != 0, flags >> 7));
+            column.extension = None;
+        }
+        column
+    }
+
     fn encode(&self, out: &mut Vec<u8>) -> Result<()> {
         let start = out.len();
         let [a, b] = &self.conditions;
@@ -131,6 +141,10 @@ impl Edit {
         }
         let mut bytes = Vec::new();
         let mut previous = None;
+        let mut original = header
+            .iter()
+            .filter(|r| r.kind == stream::AUTO_FILTER)
+            .peekable();
         for c in columns {
             if c.extension.is_some()
                 || previous.is_some_and(|p| p >= c.index)
@@ -144,7 +158,25 @@ impl Edit {
                 ));
             }
             previous = Some(c.index);
+            let start = bytes.len();
             c.encode(&mut bytes)?;
+            // Preserve the producer's exact representation of every unchanged
+            // condition, including RK operands, comparison flags and string width.
+            while original
+                .next_if(|r| u16_at(r.payload(&self.stream), 0) < c.index)
+                .is_some()
+            {}
+            if let Some(r) = original.next_if(|r| u16_at(r.payload(&self.stream), 0) == c.index) {
+                let old = FilterColumn::classic(r.payload(&self.stream));
+                let mut canonical = Vec::new();
+                if old.extension.is_none()
+                    && old.encode(&mut canonical).is_ok()
+                    && canonical == bytes[start..]
+                {
+                    bytes.truncate(start);
+                    bytes.extend_from_slice(r.bytes(&self.stream));
+                }
+            }
         }
         if area.last_column > 255
             || area.first_column > area.last_column
@@ -208,6 +240,54 @@ impl Edit {
         let (_, layout) = self.sheet(sheet)?;
         self.filter_arrows(&layout, area, columns)?;
         self.filter_rows(&layout, area.first_row + 1, hidden)
+    }
+
+    /// Apply the sheet's range shortcut without dropping active criteria.
+    ///
+    /// # Errors
+    /// Refuses a protected sheet or a resize that needs new column conditions.
+    pub fn set_filter_range(&mut self, sheet: usize, area: Option<Area>) -> Result<()> {
+        self.ensure_ready()?;
+        let (globals, layout) = self.sheet(sheet)?;
+        let header = &layout.records[..layout.dimensions];
+        let old = header.iter().any(|r| r.kind == stream::AUTO_FILTER_INFO);
+        if area.is_some_and(|a| {
+            a.first_row == u16::MAX || a.first_column > a.last_column || a.first_row > a.last_row
+        }) {
+            return Err(refused(
+                RefusalKind::InvalidValue,
+                "invalid XLS filter range",
+            ));
+        }
+        if (!old && area.is_none())
+            || (old
+                && area.is_some()
+                && super::read::filter_database(&self.stream, &globals, sheet).map(|(_, a)| a)
+                    == area)
+        {
+            return Ok(());
+        }
+        if header
+            .iter()
+            .any(|r| r.kind == 0x12 && u16_at(r.payload(&self.stream), 0) != 0)
+        {
+            return Err(refused(
+                RefusalKind::Protected,
+                "the worksheet is protected",
+            ));
+        }
+        if old
+            && area.is_some()
+            && header
+                .iter()
+                .any(|r| matches!(r.kind, stream::AUTO_FILTER | stream::AUTO_FILTER12))
+        {
+            return Err(refused(
+                RefusalKind::UnsupportedProperty,
+                "resize a filtered worksheet on its auto-filter node",
+            ));
+        }
+        self.set_auto_filter(sheet, area)
     }
 
     /// Return the used worksheet rectangle recorded in Dimensions.
@@ -280,8 +360,15 @@ impl Edit {
                 && u16_at(p, 50) == 0
             {
                 let active = columns.iter().any(|c| c.index == col - area.first_column);
+                // Calc marks an active arrow with 0x08 in the short FtLbsData
+                // form. Keep that convention on those objects.
+                let mask = if u16_at(&self.stream, obj.start + 4 + 48) == 16 {
+                    8
+                } else {
+                    4
+                };
                 let flags = &mut self.stream[obj.start + 4 + 60];
-                *flags = (*flags & !4) | (u8::from(active) << 2);
+                *flags = (*flags & !mask) | if active { mask } else { 0 };
             }
         }
         Ok(())

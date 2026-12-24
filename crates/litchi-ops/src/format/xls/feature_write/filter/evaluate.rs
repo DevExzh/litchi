@@ -103,10 +103,10 @@ pub(super) fn hidden(grid: &Grid, area: Area, columns: &mut [FilterColumn]) -> V
             );
             match grid.record(at).map(|cell| &cell.value) {
                 Some(Value::Formula { cached_value, .. }) => {
-                    cached_value.as_deref().unwrap_or(&Value::EMPTY)
+                    cached_value.as_deref().unwrap_or(Value::EMPTY)
                 },
                 Some(value) => value,
-                None => &Value::EMPTY,
+                None => Value::EMPTY,
             }
         };
         if let Some((top, percent, n)) = c.rank {
