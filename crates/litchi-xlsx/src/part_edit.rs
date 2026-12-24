@@ -827,7 +827,9 @@ impl PartPatch {
                     .set_blob_shared(Arc::clone(&after.blob));
                 continue;
             }
-            target.remove_part(&delta.name);
+            if delta.before.is_some() {
+                target.remove_part(&delta.name);
+            }
             if let Some(after) = &delta.after {
                 target.add_part(Box::new(after.to_part(delta.name.clone())?));
                 let limits = target.read_limits();
