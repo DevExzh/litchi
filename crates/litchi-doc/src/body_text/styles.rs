@@ -6,7 +6,7 @@ use crate::parts::styles::{StyleDefinition, StyleKind, StyleSheet};
 use crate::sprm::Grpprl;
 use crate::tracked_revision::StyleUsers;
 use crate::writer::stylesheet;
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 const INVALID: Error = Error::Refused(Refusal::InvalidProperty);
 
@@ -51,7 +51,7 @@ impl StyleUpdate<'_> {
         &self,
         sheet: &StyleSheet,
         index: u16,
-        names: &HashSet<String>,
+        names: &HashMap<String, usize>,
     ) -> std::result::Result<StyleKind, &'static str> {
         let existing = sheet.get(index);
         let kind = match (self.create, existing) {
@@ -83,7 +83,10 @@ impl StyleUpdate<'_> {
         {
             return Err("linked");
         }
-        let mut parent = self.based_on;
+        // A stored reference stays valid even where Word made an odd one.
+        let mut parent = self
+            .based_on
+            .filter(|&i| existing.and_then(|s| s.base_style) != Some(i));
         while let Some(i) = parent {
             let base = sheet.get(i).ok_or("basedOn")?;
             if i == index || base.kind != kind {
@@ -106,7 +109,7 @@ impl StyleUpdate<'_> {
             if name.trim().is_empty()
                 || name.contains([',', '\0'])
                 || units > 253
-                || names.contains(&name.to_lowercase())
+                || names.contains_key(&name.to_lowercase())
                     && existing.is_none_or(|s| s.name.to_lowercase() != name.to_lowercase())
             {
                 return Err(key);
@@ -127,27 +130,10 @@ fn replace(
 ) -> Result<()> {
     let incoming = Grpprl::parse(fragment).map_err(|_error| INVALID)?;
     let existing = Grpprl::parse(group).map_err(|_error| INVALID)?;
-    let exact_color = existing
-        .iter()
-        .filter(|s| {
-            matches!(
-                s.opcode,
-                crate::sprm_operations::SPRM_C_ICO | crate::sprm_operations::SPRM_C_CV
-            )
-        })
-        .last()
-        .is_some_and(|s| s.opcode == crate::sprm_operations::SPRM_C_CV);
     let mut found = false;
     let mut same = true;
     for s in existing.iter().filter(|s| ops.contains(&s.opcode)) {
         let value = s.operand_bytes();
-        // Word pairs a palette approximation with the exact RGB. The
-        // later one owns the displayed color, including for non-palette RGB.
-        if s.opcode == crate::sprm_operations::SPRM_C_ICO
-            && (exact_color || (fragment.len() > 3 && fragment.get(2) == Some(&0)))
-        {
-            continue;
-        }
         found = true;
         same &= incoming.iter().any(|n| {
             n.opcode == s.opcode
@@ -197,7 +183,9 @@ fn replace(
 pub struct StyleEdits<'a> {
     edit: &'a mut Edit,
     sheet: StyleSheet,
-    names: HashSet<String>,
+    // Names and aliases without case, with the number of their holders:
+    // Word files can hold several styles of one name.
+    names: HashMap<String, usize>,
     changes: usize,
     property: Option<&'static str>,
     users: Option<StyleUsers>,
@@ -206,11 +194,10 @@ pub struct StyleEdits<'a> {
 impl Edit {
     pub(crate) fn styles(&mut self) -> Result<StyleEdits<'_>> {
         let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
-        let mut names = HashSet::new();
+        let mut names = HashMap::new();
         for s in sheet.styles().iter().flatten() {
-            names.insert(s.name.to_lowercase());
-            for a in &s.aliases {
-                names.insert(a.to_lowercase());
+            for name in std::iter::once(&s.name).chain(&s.aliases) {
+                *names.entry(name.to_lowercase()).or_default() += 1;
             }
         }
         Ok(StyleEdits {
@@ -360,6 +347,14 @@ impl StyleEdits<'_> {
                 .ok_or(INVALID)?;
             let mut chp = record.get(start..start + length).ok_or(INVALID)?.to_vec();
             for &v in change.character {
+                // Word pairs the RGB value with its nearest palette entry, and
+                // older files hold only the entry. Keep either form.
+                if let CharacterValue::Color(Some(rgb)) = v
+                    && crate::parts::chp::CharacterProperties::from_sprm(&chp)
+                        .is_ok_and(|current| current.color == Some(rgb.into()))
+                {
+                    continue;
+                }
                 let prop = v.property();
                 self.property = Some(prop.wire_name());
                 let parent = change
@@ -465,7 +460,7 @@ impl StyleEdits<'_> {
             self.release(&name);
         }
         for name in [change.name, change.alias].into_iter().flatten() {
-            self.names.insert(name.to_lowercase());
+            *self.names.entry(name.to_lowercase()).or_default() += 1;
         }
         self.changes += 1;
         Ok(true)
@@ -521,15 +516,12 @@ impl StyleEdits<'_> {
         Ok(())
     }
 
-    // Word files can hold several styles of one name.
     fn release(&mut self, name: &str) {
-        let shared = self.sheet.styles().iter().flatten().any(|s| {
-            std::iter::once(&s.name)
-                .chain(&s.aliases)
-                .any(|other| other.to_lowercase() == name)
-        });
-        if !shared {
-            self.names.remove(name);
+        if let Some(holders) = self.names.get_mut(name) {
+            *holders -= 1;
+            if *holders == 0 {
+                self.names.remove(name);
+            }
         }
     }
 

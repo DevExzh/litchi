@@ -285,6 +285,8 @@ fn assign(
 // wins over a display name or alias. Index each new style as it is added.
 struct Names {
     ids: HashMap<String, u16>,
+    // How many styles derive the same id before it is made unique.
+    bases: HashMap<String, usize>,
     labels: HashMap<String, u16>,
 }
 
@@ -292,15 +294,46 @@ impl Names {
     fn new(sheet: &litchi_doc::StyleSheet) -> Self {
         let mut names = Self {
             ids: HashMap::new(),
+            bases: HashMap::new(),
             labels: HashMap::new(),
         };
         let ids = parts::style_ids(Some(sheet));
         for (style, id) in sheet.styles().iter().zip(ids) {
             let Some(style) = style else { continue };
             names.ids.insert(id.into(), style.index);
+            *names.bases.entry(parts::base_id(style)).or_default() += 1;
             names.labels(style);
         }
         names
+    }
+    // Follow a rename or removal. Only a style whose id no other style
+    // competes for can be replaced alone.
+    fn replace(&mut self, old: &litchi_doc::StyleDefinition, sheet: &litchi_doc::StyleSheet) {
+        let new = sheet.get(old.index);
+        let before = parts::base_id(old);
+        let after = new.map(parts::base_id);
+        if self.ids.get(&before) != Some(&old.index)
+            || self.bases.get(&before) != Some(&1)
+            || self.ids.contains_key(&format!("{before}_"))
+            || after
+                .as_ref()
+                .is_some_and(|id| id.is_empty() || self.ids.contains_key(id))
+        {
+            *self = Self::new(sheet);
+            return;
+        }
+        self.ids.remove(&before);
+        self.bases.remove(&before);
+        for label in std::iter::once(&old.name).chain(&old.aliases) {
+            if self.labels.get(label) == Some(&old.index) {
+                self.labels.remove(label);
+            }
+        }
+        if let (Some(style), Some(id)) = (new, after) {
+            self.ids.insert(id.clone(), style.index);
+            self.bases.insert(id, 1);
+            self.labels(style);
+        }
     }
     fn labels(&mut self, s: &litchi_doc::StyleDefinition) {
         for label in std::iter::once(&s.name).chain(&s.aliases) {
@@ -378,15 +411,19 @@ impl Doc {
                         let Some(index) = names.lookup(id) else {
                             break;
                         };
+                        let old = group.sheet().get(index).cloned()?;
                         if group.remove(index).is_err() {
                             break;
                         }
-                        names = Names::new(group.sheet());
+                        names.replace(&old, group.sheet());
                         done.push((true, None, Vec::new()));
                         continue;
                     },
                 };
                 let adding = matches!(change, StyleChange::Add(_));
+                let old = props
+                    .get(Key::wire("name"))
+                    .and_then(|_| group.sheet().get(index).cloned());
                 let Ok((changed, warnings)) =
                     assign_skipping(&mut group, &names, index, props, limits, skip)
                 else {
@@ -402,6 +439,7 @@ impl Doc {
                 let path = if adding {
                     let style = group.sheet().get(index)?;
                     let mut id = parts::base_id(style);
+                    *names.bases.entry(id.clone()).or_default() += 1;
                     if id.is_empty() || names.ids.contains_key(&id) {
                         id.push_str(&index.to_string());
                         while names.ids.contains_key(&id) {
@@ -413,8 +451,8 @@ impl Doc {
                     Some(Path::from_steps([Step::new("styles"), Step::new(id)]))
                 } else {
                     // A rename can change ids disambiguated by slot.
-                    if changed && props.get(Key::wire("name")).is_some() {
-                        names = Names::new(group.sheet());
+                    if let Some(old) = old.filter(|_| changed) {
+                        names.replace(&old, group.sheet());
                     }
                     None
                 };

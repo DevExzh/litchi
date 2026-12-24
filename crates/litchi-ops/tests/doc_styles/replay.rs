@@ -297,6 +297,18 @@ fn equal_display_values_keep_word_palette_and_font_indices() {
             "name",
             "Absatz-Standardschriftart",
         ),
+        (
+            include_bytes!("../../../../test-data/govdocs1/doc/102760.doc").as_slice(),
+            "/styles/Noindent",
+            "color",
+            "#000000",
+        ),
+        (
+            include_bytes!("../../../../test-data/poi/test-data/document/test.doc").as_slice(),
+            "/styles/DefaultPara",
+            "basedOn",
+            "Normal",
+        ),
     ] {
         let file = open_bytes(bytes.to_vec()).unwrap();
         check(&file, path, key, value);
@@ -504,4 +516,32 @@ fn a_refused_style_leaves_no_font_and_later_items_still_share_a_publication() {
         .flat_map(u16::to_le_bytes)
         .collect::<Vec<_>>();
     assert!(!bytes.windows(face.len()).any(|w| w == face));
+}
+
+#[test]
+fn ids_follow_renames_and_removals_inside_a_batch_as_outside() {
+    // Each step changes which style keeps the plain id "FooBar".
+    let steps = [
+        add(&[("name", "Foo Bar")]),
+        add(&[("name", "Foo-Bar")]),
+        add(&[("name", "Foo  Bar"), ("bold", "true")]),
+        set("/styles/FooBar", &[("name", "Other")]),
+        set("/styles/FooBar", &[("italic", "true")]),
+        remove("/styles/FooBar".into()),
+        set("/styles/FooBar", &[("strike", "true")]),
+        set("/styles/Other", &[("name", "Foo Bar")]),
+        set("/styles/FooBar", &[("caps", "true")]),
+    ];
+    let together = blank()
+        .batch(&steps, BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    let mut apart = blank();
+    for step in &steps {
+        apart = apart
+            .batch(std::slice::from_ref(step), BatchMode::Atomic)
+            .unwrap()
+            .into_file();
+    }
+    assert_eq!(sheet(&together).styles(), sheet(&apart).styles());
 }
