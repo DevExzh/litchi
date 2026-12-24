@@ -2428,8 +2428,10 @@ ColbreakProps = TypedDict(
 ColumnProps = TypedDict(
     "ColumnProps",
     {
+        "hidden": bool,
+        "name": str,
         "text": str,
-        "width": str,
+        "width": Union[int, float, str],
     },
     total=False,
 )

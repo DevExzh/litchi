@@ -1297,6 +1297,22 @@ const RECIPES: &[Recipe] = &[
         start: false,
     },
     Recipe {
+        format: "xlsx",
+        element: "row",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("height", "24pt")],
+        start: true,
+    },
+    Recipe {
+        format: "xlsx",
+        element: "column",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("width", "14")],
+        start: true,
+    },
+    Recipe {
         format: "xls",
         element: "row",
         fixture: "create()",
