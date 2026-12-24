@@ -9,6 +9,7 @@ use super::{
 
 /// One explicit row height or column width.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub enum Resize {
     /// Height in twips.
     Row(Row, u16),
@@ -41,10 +42,28 @@ impl Edit {
         cols.sort_unstable();
         let mut changed = vec![false; sizes.len()];
         let mut output = Vec::with_capacity(data.len());
-        let mut cursor = if cols.is_empty() {
-            0
+        let normalized;
+        let (data, mut cursor) = if cols.is_empty() {
+            (data, 0)
         } else {
-            columns(data, limits, &cols, &mut output, &mut changed)?
+            let (source, tail) = match column_slot(data, limits, u32::MAX)? {
+                Some(tail) => (data, tail),
+                None => {
+                    normalized = super::order::normalize(data, limits)?;
+                    let tail = column_slot(&normalized, limits, u32::MAX)?
+                        .ok_or(Error::InvalidFormat("overlapping normalized columns"))?;
+                    (normalized.as_slice(), tail)
+                },
+            };
+            let cursor = columns(source, limits, tail, &cols, &mut output, &mut changed)?;
+            // An unchanged width must leave even an unordered column block
+            // alone when a row height in the same group changes.
+            if changed.contains(&true) {
+                (source, cursor)
+            } else {
+                output.clear();
+                (data, 0)
+            }
         };
         for group in rows.chunk_by(|a, b| a.0 == b.0) {
             let row = group[0].0;
@@ -82,16 +101,15 @@ impl Edit {
 fn columns(
     data: &[u8],
     limits: Limits,
+    tail: super::Slot<'_>,
     cols: &[Request],
     output: &mut Vec<u8>,
     changed: &mut [bool],
 ) -> Result<usize> {
     // Use the normal insertion point after the final column block. A gap
     // between blocks belongs to the block of the next higher column.
-    let tail = column_slot(data, limits, u32::MAX)?;
     let mut cursor = 0;
     let mut groups = cols.chunk_by(|a, b| a.0 == b.0).peekable();
-    let mut previous = None;
     let mut records = Records::new(data, limits);
     while let Some(record) = records.next() {
         let record = record?;
@@ -103,7 +121,6 @@ fn columns(
             let last = read_u32_le_at(record.payload(), 4)?;
             if first > last
                 || last > Column::LAST.get()
-                || previous.is_some_and(|p| p >= first)
                 || record.offset() >= tail.span.start
                 || tail.wrap
             {
@@ -111,7 +128,6 @@ fn columns(
                     "cannot resize overlapping or unbounded columns together",
                 ));
             }
-            previous = Some(last);
             (record.offset(), first, last)
         } else {
             continue;
