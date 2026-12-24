@@ -225,10 +225,8 @@ pub fn replace_chart_content(
         .strip_suffix("content.xml")
         .filter(|root| root.ends_with('/'))
         .and_then(|root| package.manifest().get_media_type(root));
-    if !matches!(
-        media,
-        Some(ODF_CHART | ODF_CHART_TEMPLATE)
-    ) || xml.len() > MAX_CONTENT_REPLACEMENT_BYTES
+    if !matches!(media, Some(ODF_CHART | ODF_CHART_TEMPLATE))
+        || xml.len() > MAX_CONTENT_REPLACEMENT_BYTES
     {
         return Err(Error::Unsupported(
             "expected an embedded chart content part within the size limit".into(),

@@ -100,6 +100,8 @@ fn sheet_binding_keeps_the_other_chart_and_removes_only_its_own_parts() {
     let after = file.add("/Sheet1", node).must().file;
     let xml = part(&after, "Object 1/content.xml");
     for needle in [
+        "draw:fill-color=\"#004586\"",
+        "draw:fill-color=\"#ff420e\"",
         "chart:stacked=\"true\"",
         "chart:vertical=\"true\"",
         "Sheet1.B2:Sheet1.B4",

@@ -196,7 +196,18 @@ pub(super) fn build(
         y.style_name = Some("axis".into());
         plot.axes.push(y);
     }
+    // Without graphic properties Calc uses the same color for every
+    // series. Pie slices and stock markers have their own drawing rules.
+    static COLORS: [&str; 8] = [
+        "004586", "ff420e", "ffd320", "579d1c", "7e0021", "83caff", "314004", "aecf00",
+    ];
+    let colored = !circular && kind != Kind::Stock;
     for i in 0..count {
+        let color = i as usize % COLORS.len();
+        if colored && (i as usize) < COLORS.len() {
+            let rgb = COLORS[color];
+            styles.push_str(&format!(r##"<style:style style:name="s{color}" style:family="chart"><style:graphic-properties draw:fill-color="#{rgb}" svg:stroke-color="#{rgb}"/></style:style>"##));
+        }
         let c = if kind == Kind::Stock && range.is_some() && i == count - 3 {
             last - 1
         } else if kind == Kind::Stock && range.is_some() && i == count - 2 {
@@ -205,6 +216,7 @@ pub(super) fn build(
             col + 1 + i
         };
         let mut series = SeriesSpec {
+            style_name: colored.then(|| format!("s{color}")),
             class: Some(if kind == Kind::Combo && i > 0 {
                 ChartClass::line()
             } else if kind == Kind::Doughnut {
@@ -240,7 +252,10 @@ pub(super) fn build(
             .ok_or_else(|| invalid("data", "missing ODF chart body"))?;
         xml.insert_str(
             at,
-            &format!("<office:automatic-styles>{styles}</office:automatic-styles>"),
+            &format!(
+                r#"<office:automatic-styles xmlns:draw="{}">{styles}</office:automatic-styles>"#,
+                namespace::DRAWNS
+            ),
         );
     }
     Ok(Frame { range, bounds, xml })
