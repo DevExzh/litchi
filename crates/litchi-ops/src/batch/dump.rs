@@ -271,9 +271,9 @@ impl File {
             File::Signed(signed) => signed.file(),
             file => file,
         } {
+            doc::lists::emit(&mut out, doc)?;
             doc_fonts(&mut out, doc)?;
             doc::settings(&mut out, doc);
-            doc::lists::emit(&mut out, doc);
             if let Some(key) = out.doc_border_effect {
                 out.warnings.push(
                     Error::new(

@@ -484,6 +484,14 @@ const MP3: &str = "data:audio/mpeg;base64,SUQzAwAAAAAAAA==";
 const RECIPES: &[Recipe] = &[
     Recipe {
         format: "doc",
+        element: "level",
+        fixture: "ole/doc/Lists.doc",
+        parent: "/numbering/abstractNum[1]",
+        props: &[("ilvl", "2"), ("format", "upperRoman")],
+        start: false,
+    },
+    Recipe {
+        format: "doc",
         element: "num",
         fixture: "ole/doc/Lists.doc",
         parent: "/numbering",

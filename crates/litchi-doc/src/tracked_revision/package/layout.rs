@@ -383,7 +383,7 @@ impl RevisionEditor {
         }
         let mut candidate = self.clone();
         if let Some(lists) = lists.filter(|l| !l.added.is_empty()) {
-            candidate.append_lists(lists)?;
+            candidate.put_list_records(&lists.extended()?)?;
         }
         let base = align512(candidate.word.len())?;
         candidate.word.resize(base, 0);

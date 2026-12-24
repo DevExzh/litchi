@@ -661,33 +661,3 @@ impl<'a> ParagraphListBinding<'a> {
             .is_some_and(|level| level.start_at.is_some())
     }
 }
-
-/// A new nine-level list. A restart belongs to one level only.
-#[derive(Clone, Copy)]
-pub(crate) struct NewList {
-    pub(crate) bullet: bool,
-    pub(crate) level: u8,
-    pub(crate) start: u16,
-}
-
-pub(crate) struct ListChanges {
-    pub(crate) stored: ListTables,
-    pub(crate) added: Vec<NewList>,
-    pub(crate) names: Option<Vec<String>>,
-}
-
-impl ListTables {
-    /// The FIB excludes the LVLs from lcbPlfLst. Use their original UTF-16
-    /// lengths (including control characters) to check the append position.
-    pub(crate) fn level_bytes(&self) -> usize {
-        let m = self.metadata();
-        m.levels
-            .iter()
-            .flatten()
-            .zip(m.level_texts.iter().flatten())
-            .map(|(lvl, units)| {
-                30 + lvl.paragraph_properties.len() + lvl.number_properties.len() + units.len() * 2
-            })
-            .sum()
-    }
-}

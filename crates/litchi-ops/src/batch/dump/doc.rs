@@ -65,7 +65,9 @@ fn estimated_history(out: &Out, document: &Props<'_>, limits: &SemanticLimits) -
     let mut layout = false;
     let mut following_add = false;
     for item in &out.items[1..] {
-        if item.parent.as_deref() == Some("/styles")
+        let parent = item.parent.as_deref().unwrap_or_default();
+        if parent == "/styles"
+            || parent.starts_with("/numbering")
             || item
                 .path
                 .as_deref()

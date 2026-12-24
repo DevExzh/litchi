@@ -224,12 +224,8 @@ impl Layouts {
             })?;
             if new_list.is_some() {
                 let lists = self.lists.as_mut().ok_or(DEPENDENCY)?;
-                if lists.names.is_none() {
-                    lists.names = Some(
-                        edit.editor
-                            .check_list_growth(&lists.stored)
-                            .map_err(|_error| DEPENDENCY)?,
-                    );
+                if lists.records.is_none() {
+                    lists.records = Some(edit.editor.list_records().map_err(|_error| DEPENDENCY)?);
                 }
                 if lists.stored.structures().len() + lists.added.len() >= 0x7ff0 {
                     return Err(DEPENDENCY);

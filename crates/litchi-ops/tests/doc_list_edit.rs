@@ -95,7 +95,7 @@ fn adding_levels_and_equal_assignments() {
         )
         .unwrap();
     let reopened = open_bytes(added.to_bytes().unwrap()).unwrap();
-    assert_eq!(labels(&reopened), ["", "7."]);
+    assert_eq!(labels(&reopened), ["", "vii."]);
     for (key, value) in [
         ("listStyle", "ordered"),
         ("start", "7"),
@@ -116,7 +116,7 @@ fn adding_levels_and_equal_assignments() {
         [("numId", "1"), ("ilvl", "2")],
     ] {
         let nested = reopened.set(SECOND, Props::from_wire(keys)).unwrap();
-        assert_eq!(labels(&nested), ["", "1."]);
+        assert_eq!(labels(&nested), ["", "i."]);
         assert_eq!(prop(&nested, SECOND, "numLevel").as_deref(), Some("2"));
     }
 }
@@ -313,4 +313,45 @@ fn list_instance_uses_its_own_start_and_retargets_only_its_users() {
         .batch(dump.items(), BatchMode::Atomic)
         .unwrap();
     assert_eq!(labels(replay.file()), labels(&linked));
+}
+
+#[test]
+fn an_inherited_list_on_insertion_still_ends_the_preceding_mark() {
+    let first = create(FileFormat::Doc)
+        .unwrap()
+        .set(
+            FIRST,
+            Props::from_wire([("listStyle", "ordered"), ("text", "First")]),
+        )
+        .unwrap();
+    let added = first
+        .add(
+            "/body",
+            NewNode::wire("paragraph")
+                .prop(Key::wire("text"), "Second")
+                .prop(Key::wire("listStyle"), "ordered"),
+        )
+        .unwrap();
+    assert_eq!(labels(&added), ["1.", "2."]);
+    // The original blank paragraph's mark is the first UTF-16 unit in
+    // physical order. Text replacement places its text in another piece.
+    let bytes = added.to_bytes().unwrap();
+    let doc = Package::from_bytes(&bytes).unwrap().document();
+    let table = if doc.fib().which_table_stream() {
+        "1Table"
+    } else {
+        "0Table"
+    };
+    let table = litchi_cfb::OleFile::open(std::io::Cursor::new(bytes), Default::default())
+        .unwrap()
+        .open_stream(&[table])
+        .unwrap();
+    let (offset, len) = doc.fib().get_table_pointer(13).unwrap();
+    let u32_at =
+        |bytes: &[u8], i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
+    let page = u32_at(&table, (offset + (len + 4) / 2) as usize) * 512;
+    assert_eq!(
+        u32_at(doc.word_document(), page + 4),
+        u32_at(doc.word_document(), page) + 2
+    );
 }

@@ -21,7 +21,7 @@ pub use dump::Dump;
 pub(crate) use dump::support as dump_support;
 pub use execute::{Applied, BatchCommit, BatchOp, ItemResult};
 #[cfg(feature = "doc")]
-pub(crate) use execute::{DocSkip, DocStyleChange};
+pub(crate) use execute::{DocListChange, DocSkip, DocStyleChange};
 
 use crate::transaction::EditOptions;
 #[cfg(feature = "docx")]

@@ -26,7 +26,7 @@ impl ListChanges {
     pub(super) fn new(edit: &Edit) -> Result<Self> {
         Ok(Self {
             stored: edit.editor.list_tables().map_err(|_error| UNAVAILABLE)?,
-            names: None,
+            records: None,
             added: Vec::new(),
         })
     }
@@ -147,25 +147,5 @@ impl ListChanges {
             adding: false,
         };
         Ok(new_list)
-    }
-}
-
-impl Edit {
-    pub(crate) fn write_list_override(
-        &mut self,
-        index: usize,
-        definition: usize,
-        starts: &[(u8, u32)],
-    ) -> Result<()> {
-        self.ensure_operation_capacity()?;
-        if self
-            .editor
-            .write_list_override(index, definition, starts)
-            .map_err(|_error| UNAVAILABLE)?
-        {
-            self.auxiliary_changed = true;
-            self.auxiliary_operations += 1;
-        }
-        Ok(())
     }
 }

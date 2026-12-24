@@ -404,8 +404,11 @@ pub(crate) static MULTI_LEVEL_TYPE: Tokens = Tokens::new(
 );
 
 /// A level's number alignment (`LVLF.jc`).
-pub(crate) static LEVEL_JUSTIFICATION: Tokens =
-    Tokens::new("level justification", &["left", "center", "right"], &[]);
+pub(crate) static LEVEL_JUSTIFICATION: Tokens = Tokens::new(
+    "level justification",
+    &["left", "center", "right"],
+    &[("end", 2), ("start", 0)],
+);
 
 /// The character after a level's number (`LVLF.ixchFollow`).
 pub(crate) static LEVEL_SUFFIX: Tokens =
@@ -493,58 +496,10 @@ pub(crate) const STYLES_PROPS: &[PropSpec] = &[read("count", ValueType::Int)];
 mod style;
 pub(crate) use style::{STYLE_PARAGRAPH, STYLE_PROPS};
 
-/// `/numbering`: the numbers of list definitions and instances.
-pub(crate) const NUMBERING_PROPS: &[PropSpec] = &[
-    read("abstractNumCount", ValueType::Int),
-    read("numCount", ValueType::Int),
-];
-
-/// A list definition (`LSTF`). Its `id` is the native index, a raw
-/// identity.
-pub(crate) const ABSTRACT_NUM_PROPS: &[PropSpec] = &[
-    raw("id", ValueType::Int),
-    read("type", ValueType::Token(&MULTI_LEVEL_TYPE)),
-    read("name", ValueType::Text),
-];
-
-/// A list instance (`LFO`): the definition it uses and its start overrides.
-pub(crate) static NUM_PROPS: &[PropSpec] = &[
-    PropSpec {
-        access: READ_ADD,
-        ..raw("id", ValueType::Int)
-    },
-    prop("abstractNumId", ValueType::Int, READ_SET_ADD),
-    prop("startOverride.0", ValueType::Int, READ_ADD),
-    prop("startOverride.1", ValueType::Int, READ_ADD),
-    prop("startOverride.2", ValueType::Int, READ_ADD),
-    prop("startOverride.3", ValueType::Int, READ_ADD),
-    prop("startOverride.4", ValueType::Int, READ_ADD),
-    prop("startOverride.5", ValueType::Int, READ_ADD),
-    prop("startOverride.6", ValueType::Int, READ_ADD),
-    prop("startOverride.7", ValueType::Int, READ_ADD),
-    prop("startOverride.8", ValueType::Int, READ_ADD),
-    prop("start", ValueType::Int, ADD_ONLY),
-    prop("continue", ValueType::Bool, ADD_ONLY),
-];
-
-/// A list level (`LVL`), in the DOCX level order.
-pub(crate) const LEVEL_PROPS: &[PropSpec] = &[
-    raw("ilvl", ValueType::Int),
-    read("start", ValueType::Int),
-    read("format", ValueType::Text),
-    read("lvlText", ValueType::Text),
-    read("justification", ValueType::Token(&LEVEL_JUSTIFICATION)),
-    read("suff", ValueType::Token(&LEVEL_SUFFIX)),
-    read("lvlRestart", ValueType::Int),
-    read("isLgl", ValueType::Bool),
-    read("indent", ValueType::Int),
-    read("hanging", ValueType::Int),
-    read("font", ValueType::Text),
-    read("size", ValueType::Length(LengthSpec::FONT_SIZE)),
-    read("color", ValueType::Color(ColorContext::Word)),
-    read("bold", ValueType::Bool),
-    read("italic", ValueType::Bool),
-];
+mod numbering;
+pub(crate) use numbering::{
+    ABSTRACT_NUM_PROPS, ABSTRACT_NUM_READ, LEVEL_PROPS, NUM_PROPS, NUM_READ, NUMBERING_PROPS,
+};
 
 /// A `HYPERLINK` field: its instruction switches, then the formatting of
 /// its first result run, as DOCX reads a hyperlink's first run.
@@ -1202,6 +1157,8 @@ const _: () = assert!(
 /// Elements the unified DOC writer sets (including hyperlinks,
 /// bookmarks, tab stops and sections).
 pub(crate) const SETTABLE: &[&str] = &[
+    "abstractNum",
+    "level",
     "num",
     "style",
     "footnote",
@@ -1222,6 +1179,8 @@ pub(crate) const SETTABLE: &[&str] = &[
 ];
 /// Elements the unified DOC writer creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "abstractNum",
+    "level",
     "num",
     "style",
     "p",
