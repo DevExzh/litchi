@@ -420,6 +420,10 @@ pub(super) fn set(
         } else {
             plan.cell_text.push(change);
         }
+    } else if values.graphic.is_empty() {
+        // A joined item reports a mutation. Let a no-op report its actual
+        // result after any earlier writes to the same connector are published.
+        plan.separate = true;
     }
     Ok(())
 }

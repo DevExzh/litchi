@@ -379,6 +379,13 @@ fn independent_labels_and_strokes_share_a_commit_but_a_repeated_target_reads_the
                 .unwrap(),
             file.to_bytes().unwrap()
         );
+        let repeat = written
+            .file()
+            .batch([set("text", "new"), set("text", "new")], BatchMode::Atomic)
+            .unwrap();
+        assert!(
+            matches!(&repeat.value()[1],litchi_ops::ItemResult::Applied(item) if !item.changed)
+        );
         let back = written
             .file()
             .batch([set("text", "new"), set("text", "one")], BatchMode::Atomic)
