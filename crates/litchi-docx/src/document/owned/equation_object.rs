@@ -428,6 +428,7 @@ impl Edit<Package> {
 
     /// Stage a new part related from the owner part and return its
     /// relationship identifier.
+    #[inline(never)]
     pub(super) fn add_owner_part(
         &mut self,
         owner: &Owner<'_>,
@@ -462,6 +463,26 @@ impl Edit<Package> {
             index += 1;
         };
         PackURI::new(name.clone()).map_err(crate::Error::Uri)?;
+        let blob = TransferPart {
+            name,
+            content_type: content_type.to_owned(),
+            blob: Arc::new(payload),
+            relationships: Arc::new([]),
+        };
+        self.relate_from_part(owner, part, relationship_type, target, Some(blob))
+    }
+
+    /// Stage a relationship from `part`, the part of `owner`, to `target`,
+    /// with the new part it reaches, and return its identifier.
+    #[inline(never)]
+    pub(super) fn relate_from_part(
+        &mut self,
+        owner: &Owner<'_>,
+        part: String,
+        relationship_type: &str,
+        target: String,
+        added: Option<TransferPart>,
+    ) -> Result<String> {
         let ids: BTreeSet<String> = self
             .owner_relationships(owner)?
             .into_iter()
@@ -478,12 +499,7 @@ impl Edit<Package> {
         self.inner_mut()?.stage_graph_change(
             Arc::new(GraphChange {
                 relationships: Arc::new([]),
-                parts: Arc::new([TransferPart {
-                    name,
-                    content_type: content_type.to_owned(),
-                    blob: Arc::new(payload),
-                    relationships: Arc::new([]),
-                }]),
+                parts: added.into_iter().collect(),
                 replaced: Arc::new([]),
                 part_relationships: Arc::new([PartRelationship {
                     part,

@@ -5,6 +5,7 @@ use super::alternate;
 use crate::document::{Error, Refusal, Result};
 use crate::part_scan::{self, Element, Tree};
 use crate::picture_spans::with_attribute;
+use std::collections::BTreeSet;
 
 pub(super) const VML: &str = "urn:schemas-microsoft-com:vml";
 pub(super) const PICTURE: &str = "WordPictureWatermark";
@@ -131,7 +132,8 @@ pub(super) struct Mark<'a> {
     pub(super) values: WatermarkShape,
 }
 
-pub(super) fn find(tree: &Tree) -> impl Iterator<Item = Mark<'_>> {
+#[inline(never)]
+pub(super) fn find(tree: &Tree) -> std::vec::IntoIter<Mark<'_>> {
     let vml = move |i: usize| namespace(tree, i, &tree.elements[i].prefix) == Some(VML.as_bytes());
     tree.elements
         .iter()
@@ -235,6 +237,8 @@ pub(super) fn find(tree: &Tree) -> impl Iterator<Item = Mark<'_>> {
                 values,
             })
         })
+        .collect::<Vec<_>>()
+        .into_iter()
 }
 
 fn set_style(style: &mut String, key: &str, value: &str) {
@@ -291,7 +295,26 @@ pub(super) fn tag(
     Ok(())
 }
 
+/// `xml` with `edits` applied, whatever their order.
+pub(super) fn apply(xml: &[u8], mut edits: Edits) -> Vec<u8> {
+    let mut out = xml.to_vec();
+    while let Some(last) = (0..edits.len()).max_by_key(|&i| (edits[i].0, edits[i].1)) {
+        let (start, end, bytes) = edits.swap_remove(last);
+        out = part_scan::splice(&out, start, end, &bytes);
+    }
+    out
+}
+
 impl Mark<'_> {
+    /// Add the picture relationships of both forms to `ids`.
+    pub(super) fn pictures(&self, ids: &mut BTreeSet<String>) {
+        for id in [self.values.image_id.as_deref(), self.alternate_image()] {
+            if let Some(id) = id {
+                ids.insert(id.to_owned());
+            }
+        }
+    }
+
     /// Refuse the properties the other kind of watermark has.
     pub(super) fn accepts(&self, p: &WatermarkShape, image: bool) -> Result<()> {
         let picture = self.values.image_id.is_some();
@@ -330,7 +353,6 @@ impl Mark<'_> {
             .attribute(b"style")
             .unwrap_or_default()
             .to_owned();
-        let mut out = xml.to_vec();
         if let Some(n) = p.rotation
             && Some(n) != old.rotation
         {
@@ -404,10 +426,6 @@ impl Mark<'_> {
             );
             edits.push((self.shape.tag_end, self.shape.tag_end, fill.into_bytes()));
         }
-        edits.sort_unstable_by_key(|edit| edit.0);
-        for (start, end, bytes) in edits.into_iter().rev() {
-            out.splice(start..end, bytes);
-        }
-        Ok(out)
+        Ok(apply(xml, edits))
     }
 }

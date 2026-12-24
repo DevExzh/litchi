@@ -34,7 +34,7 @@ impl Edit<Package> {
     pub(super) fn add_watermark_headers(&mut self, strict: bool) -> Result<()> {
         let inventory = self.section_inventory()?;
         let first = inventory.sections().first().ok_or_else(invalid)?;
-        let w = self.projected()?.word_namespace();
+        let w = stories::word_namespace(strict);
         let r = stories::relationships_namespace(strict);
         let mut refs = String::new();
         for kind in [Kind::Primary, Kind::FirstPage, Kind::EvenPage] {
@@ -46,7 +46,7 @@ impl Edit<Package> {
                 ("", "header", ".xml"),
                 false,
                 litchi_opc::constants::content_type::WML_HEADER,
-                placement::empty_header(w).into_bytes(),
+                placement::empty_header(strict).into_bytes(),
             )?;
             write!(
                 refs,
@@ -77,7 +77,11 @@ impl Edit<Package> {
     }
 
     /// Remove every reference to the headers `ids`, then the headers.
-    pub(super) fn drop_watermark_headers(&mut self, ids: &BTreeSet<String>) -> Result<()> {
+    pub(super) fn drop_watermark_headers(
+        &mut self,
+        ids: &BTreeSet<String>,
+        strict: bool,
+    ) -> Result<()> {
         loop {
             let inventory = self.section_inventory()?;
             let Some(index) = inventory.sections().iter().position(|section| {
@@ -94,7 +98,7 @@ impl Edit<Package> {
                 Ok(next)
             })?;
         }
-        let empty = implicit_section(self.projected()?.word_namespace());
+        let empty = implicit_section(stories::word_namespace(strict));
         let edit = self.inner_mut()?;
         if let Some((section, _)) = edit.body_section()?
             && section.as_slice() == empty.as_bytes()

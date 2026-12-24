@@ -4,27 +4,25 @@ use super::shape::{self, Mark, PICTURE, TEXT, VML, namespace};
 use super::{WatermarkShape, stories};
 use crate::ImageWatermark;
 use crate::document::Result;
-use crate::part_scan::{self, Tree, escape, qualified};
+use crate::part_scan::{self, escape, qualified};
 use crate::writer::watermark::shape_types;
+use std::collections::BTreeSet;
 
-pub(super) fn empty_header(word: &str) -> String {
+pub(super) fn empty_header(strict: bool) -> String {
+    let word = stories::word_namespace(strict);
     // Distinguish a header we supplied from an existing empty or linked story.
     format!(r#"<w:hdr xmlns:w="{word}" xmlns:watermark="{VML}"></w:hdr>"#)
 }
 
 pub(super) fn insert(
     xml: &[u8],
-    tree: &Tree,
     number: u32,
     strict: bool,
     p: &WatermarkShape,
     picture: Option<(&ImageWatermark, &str)>,
-) -> Vec<u8> {
-    let w = if strict {
-        stories::STRICT_WORD_NAMESPACE
-    } else {
-        stories::WORD_NAMESPACE
-    };
+) -> Result<Vec<u8>> {
+    let tree = &shape::scan(xml)?;
+    let w = stories::word_namespace(strict);
     let r = stories::relationships_namespace(strict);
     let (prefix, kind, definition, content, width, height, angle) = if let Some((image, id)) =
         picture
@@ -127,45 +125,39 @@ pub(super) fn insert(
             r#"<w:p xmlns:watermark="{VML}" xmlns:w="{w}"><w:pPr><w:pStyle w:val="Header"/></w:pPr>{run}</w:p>"#
         )
     };
-    if container.empty {
+    let (start, end, text) = if container.empty {
         let name = qualified(&container.prefix, if para.is_some() { "p" } else { "hdr" });
-        part_scan::splice(
-            xml,
-            container.tag_end - 2,
-            container.tag_end,
-            format!(">{body}</{name}>").as_bytes(),
-        )
+        let text = format!(">{body}</{name}>");
+        (container.tag_end - 2, container.tag_end, text)
     } else {
-        part_scan::splice(xml, container.close, container.close, body.as_bytes())
-    }
+        (container.close, container.close, body)
+    };
+    Ok(part_scan::splice(xml, start, end, text.as_bytes()))
 }
 
 /// The header without its watermarks. A header that would be left without
 /// content gets an empty paragraph, except one litchi added for the watermark.
-pub(super) fn strip(xml: &[u8], tree: &Tree) -> Result<Vec<u8>> {
-    let Some(mut out) = shape::find(tree).next().map(|mark| mark.remove(xml)) else {
-        return Ok(xml.to_vec());
-    };
+/// Their picture relationships go to `pictures`.
+pub(super) fn strip(xml: &[u8], pictures: &mut BTreeSet<String>) -> Result<Vec<u8>> {
+    let mut out = xml.to_vec();
     loop {
         let tree = shape::scan(&out)?;
-        let next = shape::find(&tree).next().map(|mark| mark.remove(&out));
-        let Some(next) = next else {
-            let root = tree.root()?;
-            let made = [stories::WORD_NAMESPACE, stories::STRICT_WORD_NAMESPACE]
+        if let Some(mark) = shape::find(&tree).next() {
+            mark.pictures(pictures);
+            out = mark.remove(&out);
+            continue;
+        }
+        let root = tree.root()?;
+        if out.len() < xml.len()
+            && tree.children(0).next().is_none()
+            && ![false, true]
                 .iter()
-                .any(|w| out == empty_header(w).as_bytes());
-            if made || root.empty || tree.children(0).next().is_some() {
-                return Ok(out);
-            }
+                .any(|&strict| out == empty_header(strict).as_bytes())
+        {
             let paragraph = format!("<{}/>", qualified(&root.prefix, "p"));
-            return Ok(part_scan::splice(
-                &out,
-                root.close,
-                root.close,
-                paragraph.as_bytes(),
-            ));
-        };
-        out = next;
+            out = part_scan::splice(&out, root.close, root.close, paragraph.as_bytes());
+        }
+        return Ok(out);
     }
 }
 
@@ -205,8 +197,8 @@ impl Mark<'_> {
                 && paragraph == parent
             {
                 let (outer, inner) = (&tree.elements[gallery], &tree.elements[paragraph]);
-                cuts.push((outer.start, inner.start));
-                cuts.push((inner.end, outer.end));
+                cuts.push((outer.start, inner.start, Vec::new()));
+                cuts.push((inner.end, outer.end, Vec::new()));
                 break;
             }
             let outer = &tree.elements[parent];
@@ -235,7 +227,7 @@ impl Mark<'_> {
                     && e.attribute(b"id") == kind
                     && namespace(tree, sibling, &e.prefix) == Some(VML.as_bytes())
                 {
-                    cuts.push((e.start, e.end));
+                    cuts.push((e.start, e.end, Vec::new()));
                 } else if !(outer.is(b"r") && e.is(b"rPr")
                     || outer.is(b"p") && e.is(b"pPr")
                     || outer.is(b"sdt") && e.is(b"sdtPr"))
@@ -250,13 +242,8 @@ impl Mark<'_> {
         }
         let removed = &tree.elements[at];
         // The shape type may lie inside the run that goes.
-        cuts.retain(|&(start, end)| end <= removed.start || removed.end <= start);
-        cuts.push((removed.start, removed.end));
-        cuts.sort_unstable();
-        let mut out = xml.to_vec();
-        for (start, end) in cuts.into_iter().rev() {
-            out.drain(start..end);
-        }
-        out
+        cuts.retain(|cut| cut.1 <= removed.start || removed.end <= cut.0);
+        cuts.push((removed.start, removed.end, Vec::new()));
+        shape::apply(xml, cuts)
     }
 }

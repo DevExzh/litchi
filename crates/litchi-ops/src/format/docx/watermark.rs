@@ -74,11 +74,12 @@ fn first(docx: &Docx) -> Result<Option<(WatermarkShape, &str)>> {
             continue;
         }
         let xml = parts::story_xml(docx, index)?;
-        // The names of watermark shapes and of the gallery all end in
-        // "atermark". Ordinary pictures and WordArt need no XML scan.
-        if !memchr::memmem::find_iter(xml.as_slice(), b"ater").any(|at| {
-            xml.get(at + 4..at + 8)
-                .is_some_and(|s| s.eq_ignore_ascii_case(b"mark"))
+        // The names of watermark shapes and of the gallery all contain
+        // "termark" in some case. The search goes by its last letters, since
+        // "water" is common in text. Ordinary pictures need no XML scan.
+        if !memchr::memchr2_iter(b'k', b'K', &xml).any(|at| {
+            at.checked_sub(6)
+                .is_some_and(|start| xml[start..at].eq_ignore_ascii_case(b"termar"))
         }) {
             continue;
         }

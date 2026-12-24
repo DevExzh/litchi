@@ -603,6 +603,14 @@ const fn local_of(role: Role) -> &'static str {
     }
 }
 
+pub(super) const fn word_namespace(strict: bool) -> &'static str {
+    if strict {
+        STRICT_WORD_NAMESPACE
+    } else {
+        WORD_NAMESPACE
+    }
+}
+
 pub(super) const fn relationships_namespace(strict: bool) -> &'static str {
     if strict {
         STRICT_RELATIONSHIPS_NAMESPACE

@@ -4,16 +4,15 @@ mod headers;
 mod placement;
 mod shape;
 
+use super::equation_object::Owner;
 use super::{Edit, StoryTarget, stories};
 use crate::ImageWatermark;
 use crate::Package;
-use crate::document::transaction::{GraphChange, PartRelationship};
-use crate::document::{Error, Result, TransferRelationship};
+use crate::document::{Error, Result};
 use crate::header_footer::Role;
 use litchi_opc::PackURI;
 use shape::invalid;
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
 pub(in crate::document) use headers::implicit_section;
 pub use shape::WatermarkShape;
@@ -69,69 +68,51 @@ impl Edit<Package> {
             if !tree.root()?.is(b"hdr") {
                 return Err(invalid());
             }
-            let marks: Vec<_> = shape::find(&tree).collect();
-            if !adding && marks.is_empty() {
+            let marked = shape::find(&tree).next().is_some();
+            if !adding && !marked {
                 continue;
             }
             seen = true;
             let owner = self.owner(Some(StoryTarget::Part(name)))?;
-            // Both forms of a picture watermark name it by a relationship.
-            let pictures: BTreeSet<String> = marks
-                .iter()
-                .flat_map(|m| [m.values.image_id.as_deref(), m.alternate_image()])
-                .flatten()
-                .map(str::to_owned)
-                .collect();
-            let after = match operation {
-                WatermarkEdit::Remove => placement::strip(&xml, &tree)?,
-                WatermarkEdit::Add(p, _) => {
+            let mut pictures = BTreeSet::new();
+            let after = if let WatermarkEdit::Set(p, _) = operation {
+                let mut marks = shape::find(&tree);
+                let (Some(mark), None) = (marks.next(), marks.next()) else {
+                    return Err(Error::Watermark(""));
+                };
+                mark.accepts(p, image.is_some())?;
+                mark.pictures(&mut pictures);
+                let id = match image {
+                    Some(picture) if !self.shows(&owner, &pictures, picture)? => {
+                        Some(self.watermark_image(&owner, name, picture, &mut shared)?)
+                    },
+                    _ => None,
+                };
+                mark.rewrite(&xml, p, id.as_deref(), resolve)?
+            } else {
+                let bare = placement::strip(&xml, &mut pictures)?;
+                if let Some(p) = change {
                     let number = u32::try_from(index + 1).map_err(|_| invalid())?;
-                    let id = image
-                        .map(|picture| self.watermark_image(name, picture, strict, &mut shared))
-                        .transpose()?;
-                    let picture = image.zip(id.as_deref());
-                    if marks.is_empty() {
-                        placement::insert(&xml, &tree, number, strict, p, picture)
-                    } else {
-                        let bare = placement::strip(&xml, &tree)?;
-                        placement::insert(&bare, &shape::scan(&bare)?, number, strict, p, picture)
-                    }
-                },
-                WatermarkEdit::Set(p, _) => {
-                    let [mark] = marks.as_slice() else {
-                        return Err(Error::Watermark(""));
-                    };
-                    mark.accepts(p, image.is_some())?;
-                    let mut same = true;
-                    if let Some(picture) = image {
-                        for id in &pictures {
-                            let target = self.owner_target(&owner, id)?;
-                            let stored = target.map(|t| self.part_payload(&t)).transpose()?;
-                            same &= stored
-                                .flatten()
-                                .is_some_and(|b| b.as_slice() == picture.data());
-                        }
-                    }
                     let id = match image {
-                        Some(picture) if !same => {
-                            Some(self.watermark_image(name, picture, strict, &mut shared)?)
+                        Some(picture) => {
+                            Some(self.watermark_image(&owner, name, picture, &mut shared)?)
                         },
-                        _ => None,
+                        None => None,
                     };
-                    mark.rewrite(&xml, p, id.as_deref(), resolve)?
-                },
+                    placement::insert(&bare, number, strict, p, image.zip(id.as_deref()))?
+                } else if bare == placement::empty_header(strict).as_bytes()
+                    && self
+                        .owner_relationships(&owner)?
+                        .iter()
+                        .all(|r| pictures.contains(&r.0))
+                {
+                    dropped.insert(entry.relationship_id().to_owned());
+                    continue;
+                } else {
+                    bare
+                }
             };
             if after == *xml {
-                continue;
-            }
-            if matches!(operation, WatermarkEdit::Remove)
-                && after == placement::empty_header(self.projected()?.word_namespace()).as_bytes()
-                && self
-                    .owner_relationships(&owner)?
-                    .iter()
-                    .all(|r| pictures.contains(&r.0))
-            {
-                dropped.insert(entry.relationship_id().to_owned());
                 continue;
             }
             self.replace_part(name, after)?;
@@ -140,7 +121,7 @@ impl Edit<Package> {
             }
         }
         if !dropped.is_empty() {
-            self.drop_watermark_headers(&dropped)?;
+            self.drop_watermark_headers(&dropped, strict)?;
         }
         if !seen {
             return Err(invalid());
@@ -148,61 +129,57 @@ impl Edit<Package> {
         Ok(())
     }
 
+    /// Whether every picture relationship in `ids` leads to `image`.
+    fn shows(
+        &self,
+        owner: &Owner<'_>,
+        ids: &BTreeSet<String>,
+        image: &ImageWatermark,
+    ) -> Result<bool> {
+        for id in ids {
+            let same = match self.owner_target(owner, id)? {
+                Some(target) => self
+                    .part_payload(&target)?
+                    .is_some_and(|stored| stored.as_slice() == image.data()),
+                None => false,
+            };
+            if !same {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     fn watermark_image(
         &mut self,
+        owner: &Owner<'_>,
         name: &str,
         image: &ImageWatermark,
-        strict: bool,
         shared: &mut Option<PackURI>,
     ) -> Result<String> {
-        let owner = self.owner(Some(StoryTarget::Part(name)))?;
-        let kind = format!("{}/image", stories::relationships_namespace(strict));
-        let Some(media) = shared else {
-            let format = image.format();
-            let id = self.add_owner_part(
-                &owner,
-                (
-                    &kind,
-                    "media/",
-                    "image",
-                    &format!(".{}", format.extension()),
-                ),
-                format.mime_type(),
-                image.data().to_vec(),
-            )?;
-            *shared = Some(
-                PackURI::new(self.owner_target(&owner, &id)?.ok_or_else(invalid)?)
-                    .map_err(crate::Error::Uri)?,
-            );
-            return Ok(id);
-        };
-        let rels = self.owner_relationships(&owner)?;
-        let mut n = rels.len() + 1;
-        let id = loop {
-            let id = format!("rId{n}");
-            if !rels.iter().any(|r| r.0 == id) {
-                break id;
-            }
-            n += 1;
-        };
-        let uri = PackURI::new(name.to_owned()).map_err(crate::Error::Uri)?;
-        self.inner_mut()?.stage_graph_change(
-            Arc::new(GraphChange {
-                parts: Arc::new([]),
-                relationships: Arc::new([]),
-                replaced: Arc::new([]),
-                part_relationships: Arc::new([PartRelationship {
-                    part: name.to_owned(),
-                    relationship: TransferRelationship {
-                        id: id.clone(),
-                        relationship_type: kind,
-                        target: media.relative_ref(uri.base_uri()),
-                        external: false,
-                    },
-                }]),
-            }),
-            true,
+        let kind = format!(
+            "{}/image",
+            stories::relationships_namespace(self.is_strict()?)
+        );
+        if let Some(media) = shared {
+            let uri = PackURI::new(name.to_owned()).map_err(crate::Error::Uri)?;
+            let target = media.relative_ref(uri.base_uri());
+            return self.relate_from_part(owner, name.to_owned(), &kind, target, None);
+        }
+        let format = image.format();
+        let id = self.add_owner_part(
+            owner,
+            (
+                &kind,
+                "media/",
+                "image",
+                &format!(".{}", format.extension()),
+            ),
+            format.mime_type(),
+            image.data().to_vec(),
         )?;
+        let target = self.owner_target(owner, &id)?.ok_or_else(invalid)?;
+        *shared = Some(PackURI::new(target).map_err(crate::Error::Uri)?);
         Ok(id)
     }
 }
