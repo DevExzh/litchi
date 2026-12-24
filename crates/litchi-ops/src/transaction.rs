@@ -3092,7 +3092,7 @@ impl Edit {
                 self.flush_pending()?;
             }
             let changed = match &mut self.pending {
-                RunState::XlsxCells(run) => run.stage(plan, _index)?,
+                RunState::XlsxCells(run) => run.stage(plan, _index),
                 _ => {
                     let File::Xlsx(handle) = &self.current else {
                         return Err(pending());
@@ -3108,9 +3108,10 @@ impl Edit {
                     )?;
                     let staged = run.stage(plan, _index);
                     self.begin(RunState::XlsxCells(run));
-                    staged?
+                    staged
                 },
-            };
+            }
+            .map_err(|error| crate::format::xlsx::write::payload_error(error, _props))?;
             self.operations += 1;
             return Ok(Some(changed));
         }

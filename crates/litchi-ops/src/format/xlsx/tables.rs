@@ -1,4 +1,4 @@
-//! Worksheet ListObject creation.
+//! Worksheet ListObject creation and removal.
 
 use super::feature_write::part_edit_options;
 use super::node::{Item, Node, has_content};
@@ -260,7 +260,9 @@ impl Xlsx {
                 xlsx::Error::Refused(r) if r.operation() == "table_name" => {
                     unsupported(name_key, r.reason())
                 },
-                xlsx::Error::Unsupported { .. } | xlsx::Error::Refused(_) => {
+                xlsx::Error::Unsupported { .. }
+                | xlsx::Error::Refused(_)
+                | xlsx::Error::EditBlocked { .. } => {
                     let key = if area != original {
                         keys[11].unwrap_or(range_key)
                     } else {
@@ -282,5 +284,19 @@ impl Xlsx {
                 Step::new("table").with(Predicate::Index(Position::new(index))),
             ]),
         ))
+    }
+
+    #[cold]
+    pub(super) fn remove_table(&self, node: &Node<'_>, limits: &SemanticLimits) -> Result<Commit> {
+        let Item::Table(table) = node.item() else {
+            return Err(Error::new(Code::UnsupportedType, "expected a table"));
+        };
+        let max = limits.max_snapshot_bytes();
+        let base = self.editor_for_write_with_snapshot_limit(max)?;
+        let mut edit = base.edit_worksheet_settings(part_edit_options(&base, max))?;
+        edit.remove_table(node.sheet_position(), table.index)?;
+        let commit = edit.commit()?;
+        let charge = commit.patch().retained_bytes();
+        self.publish_with_limit(base, commit.into_package(), true, charge, max)
     }
 }

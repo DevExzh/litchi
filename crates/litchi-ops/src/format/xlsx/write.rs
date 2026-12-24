@@ -452,7 +452,9 @@ impl Xlsx {
         let cells = PreparedCells::new(self, &target, &props, limits, Some(&source))?;
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
         cells.apply(&mut edit)?;
-        let native = edit.commit().map_err(native_error)?;
+        let native = edit
+            .commit()
+            .map_err(|error| payload_error(native_error(error), &props))?;
         Commit::from_native_with_limit(self, source, native, limits.max_snapshot_bytes())
     }
 }
@@ -512,7 +514,9 @@ impl Xlsx {
             cells.apply(&mut edit)?;
         }
         self.stage_cell_link(&mut edit, sheet, at, link)?;
-        let native = edit.commit().map_err(native_error)?;
+        let native = edit
+            .commit()
+            .map_err(|error| payload_error(native_error(error), props))?;
         Commit::from_native_with_limit(self, source, native, limits.max_snapshot_bytes())
     }
 }
@@ -3016,6 +3020,30 @@ pub(super) fn native_error(error: xlsx::Error) -> Error {
     Error::from(error).with_format(FileFormat::Xlsx)
 }
 
+/// Name the key that supplies the content of a cell whose content is refused.
+#[cold]
+pub(crate) fn payload_error(error: Error, props: &Props<'_>) -> Error {
+    if error.code() != Code::UnsupportedProperty || error.property_wire().is_some() {
+        return error;
+    }
+    let rank = |key: &str| match CELL_WRITE_TABLE
+        .lookup(key)
+        .map_or("", |(_, entry)| entry.spec.name)
+    {
+        "value" | "formula" | "clear" | "runs" => 2,
+        "type" => 1,
+        _ => 0,
+    };
+    match props
+        .iter()
+        .map(|(key, _)| key.as_str())
+        .max_by_key(|key| rank(key))
+    {
+        Some(key) if rank(key) > 0 => error.with_property_wire(key.to_owned()),
+        _ => error,
+    }
+}
+
 pub(super) fn native_property_error(error: xlsx::Error, key: &str) -> Error {
     native_error(error)
         .caused_by_argument(Code::InvalidValue)
@@ -3441,6 +3469,13 @@ pub(crate) mod coalesce {
                 .with_format(FileFormat::Xlsx));
             }
             self.base.check_source_for_replay()?;
+            let content = match &plan.operation {
+                CellOperation::Set(content) => Some(content),
+                _ => None,
+            };
+            self.edit
+                .check_table_heading(plan.target.sheet, plan.target.address, content)
+                .map_err(native_error)?;
             self.items
                 .try_reserve(1)
                 .map_err(|source| TransactionError::Allocation { source })?;

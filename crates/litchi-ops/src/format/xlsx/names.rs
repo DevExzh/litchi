@@ -276,6 +276,12 @@ pub(super) fn table_changes<'a>(
         names[index] = Some((spelling, name));
     }
     let [name, display] = names;
+    let current = |(_, value): (&str, &str), stored: &str| value == stored;
+    if name.is_some_and(|v| current(v, &before.name))
+        && display.is_some_and(|v| current(v, &before.display_name))
+    {
+        return Ok((None, crate::format::workbook::table::Change::read(&rest)?));
+    }
     if let (Some((_, a)), Some((key, b))) = (name, display)
         && a != b
     {

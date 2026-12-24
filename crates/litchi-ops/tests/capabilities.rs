@@ -1083,7 +1083,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
     }
     // Worksheet tables support both structural and property edits.
     let table = caps.element(litchi_ops::ElementKind::Table).unwrap();
-    assert!(table.operations().set && table.operations().add && !table.operations().remove);
+    assert!(table.operations().set && table.operations().add && table.operations().remove);
     for key in [
         "name",
         "displayName",

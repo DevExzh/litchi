@@ -20,6 +20,7 @@ mod policy;
 mod queries;
 mod round_trip;
 mod table_create;
+mod table_heading;
 mod tables;
 mod views;
 

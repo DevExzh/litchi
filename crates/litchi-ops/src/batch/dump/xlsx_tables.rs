@@ -129,7 +129,7 @@ fn properties(
         || table
             .columns
             .iter()
-            .any(|c| c.name.contains(['\t', '\r', '\n']) || c.name.encode_utf16().count() > 255)
+            .any(|c| c.heading().encode_utf16().count() > 255)
     {
         return None;
     }

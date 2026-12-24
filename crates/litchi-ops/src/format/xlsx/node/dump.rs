@@ -32,8 +32,8 @@ impl super::Node<'_> {
         }
     }
 
-    // A heading containing a comma cannot be sent in a comma-separated
-    // list. Reuse the cell values that replay installs before the table.
+    // A heading with a comma or a line break cannot be sent in a
+    // comma-separated list. Reuse the cell values that replay installs before the table.
     pub(crate) fn dump_table_columns(
         &self,
         table: &litchi_xlsx::Table,
@@ -43,13 +43,16 @@ impl super::Node<'_> {
         let super::Item::Sheet(sheet) = self.item() else {
             return None;
         };
-        let explicit = !table.columns.iter().any(|c| c.name.contains(','));
+        let explicit = !table
+            .columns
+            .iter()
+            .any(|c| c.name.contains(',') || c.heading() != c.name);
         for (i, c) in table.columns.iter().enumerate() {
             let col = area.start().column().get() + i as u32;
             if !explicit {
                 let at = Address::at(area.start().row().get(), col).ok()?;
                 if table.header_row_count == Some(0)
-                    || !matches!(sheet.grid.get()?.view(at).ok()?.stored(),Some(Cell::Value(Value::Text(t))) if t.as_str()==c.name)
+                    || !matches!(sheet.grid.get()?.view(at).ok()?.stored(),Some(Cell::Value(Value::Text(t))) if t.as_str()==c.heading())
                 {
                     return None;
                 }

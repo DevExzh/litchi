@@ -98,6 +98,13 @@ the headings to text, fills blanks and numbers duplicates. Set
 name. Set `showRowStripes`, `showColumnStripes`, `showFirstColumn` and
 `showLastColumn` to choose which parts of the style apply.
 
+A value set in a heading cell of a table also renames its column. Headings
+are text, must differ from each other and cannot be cleared. A heading
+that a formula uses cannot be changed before that formula.
+
+Remove a table such as `/Sheet1/table[1]` to turn it back into ordinary
+cells. References to the table in formulas prevent its removal.
+
 Set `name` or `displayName` on an existing table such as `/Sheet1/table[1]`
 to rename it. If you supply both, use the same name. Litchi checks formulas
 for both the old and new names. A matching sheet name or text inside a
