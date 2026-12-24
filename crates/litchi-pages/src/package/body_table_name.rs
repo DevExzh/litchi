@@ -14,6 +14,9 @@ use std::fmt;
 use std::sync::Arc;
 
 use litchi_iwa_archive::package::EntryEdit;
+use litchi_iwa_codecs::table::model_discovery::{
+    self as table_model_discovery_codec, DecodeLimit, TableModelSnapshot,
+};
 use litchi_iwa_core::RawMessage;
 use litchi_iwa_core::archive::{
     ArchiveReferenceOccurrence, ArchiveReferencePolicy, ArchiveReferenceVisitor,
@@ -23,7 +26,6 @@ use litchi_iwa_protos::package_metadata_codec::{
     ExternalReferenceDescriptor, ObjectUuidDescriptor, PackageMetadataVisitor,
     RewriteError as MetadataError, RewriteOptions, inspect_package_metadata_with_visitor,
 };
-use litchi_iwa_protos::table_model_discovery_codec::{self, DecodeLimit, TableModelSnapshot};
 use thiserror::Error as ThisError;
 
 use super::{Package, PackageError, page_layout, table_lock};
