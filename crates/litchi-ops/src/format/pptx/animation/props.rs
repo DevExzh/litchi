@@ -184,6 +184,15 @@ pub(super) fn apply(p: &mut Playback, props: &Props<'_>) -> Result<()> {
     for (k, v) in props.iter() {
         let name = k.as_str();
         let i = match name.to_ascii_lowercase().as_str() {
+            "easing" => {
+                for i in [10, 11] {
+                    if keys[i].replace(name).is_some() {
+                        return Err(invalid(name));
+                    }
+                    values[i] = Some(v.to_string());
+                }
+                continue;
+            },
             "dur" => 4,
             "d" => 13,
             _ => KEYS
@@ -200,6 +209,19 @@ pub(super) fn apply(p: &mut Playback, props: &Props<'_>) -> Result<()> {
         }
         values[i] = Some(value);
     }
+    if let Some(effect) = values[0].as_deref()
+        && let Some((name, suffix)) = effect.rsplit_once('-')
+        && let Some(class) = class_name(suffix)
+    {
+        if values[1]
+            .as_deref()
+            .is_some_and(|v| class_name(v) != Some(class))
+        {
+            return Err(invalid(keys[0].unwrap_or("effect")));
+        }
+        values[0] = Some(name.to_owned());
+        values[1] = Some(class.to_owned());
+    }
     assign(p, &values).map_err(|(i, known)| {
         // An uneditable source preset may be the problem even when the
         // user only assigned timing. Name an actual assignment for retry.
@@ -214,6 +236,16 @@ pub(super) fn apply(p: &mut Playback, props: &Props<'_>) -> Result<()> {
             ),
         }
     })
+}
+
+pub(super) fn class_name(s: &str) -> Option<&'static str> {
+    match s {
+        "entrance" | "in" | "entr" => Some("entrance"),
+        "exit" | "out" => Some("exit"),
+        "emphasis" | "emph" => Some("emphasis"),
+        "motion" => Some("motion"),
+        _ => None,
+    }
 }
 
 type Issue = (usize, bool);
@@ -235,7 +267,7 @@ fn assign(p: &mut Playback, fields: &[Option<String>; 15]) -> std::result::Resul
     };
     let e = &mut p.timing;
     if [0, 1, 2, 6, 12, 13].iter().any(|&i| fields[i].is_some()) {
-        let class = match get(1) {
+        let class = match get(1).map(|s| class_name(s).unwrap_or(s)) {
             Some("entrance") => "entr",
             Some("exit") => "exit",
             Some("emphasis") => "emph",
@@ -329,16 +361,13 @@ fn assign(p: &mut Playback, fields: &[Option<String>; 15]) -> std::result::Resul
     let e = &mut p.timing;
     if let Some(v) = get(3) {
         e.trigger = match v {
-            "onclick" => Trigger::OnClick,
-            "withprevious" => Trigger::WithPrevious,
-            "afterprevious" => Trigger::AfterPrevious,
+            "click" | "onclick" => Trigger::OnClick,
+            "with" | "withprev" | "withprevious" => Trigger::WithPrevious,
+            "after" | "afterprev" | "afterprevious" => Trigger::AfterPrevious,
             _ => return Err(bad(3)),
         };
     }
     if let Some(n) = num(4, a::MAX_TIMING_MILLISECONDS)? {
-        if n == 0 {
-            return Err(bad(4));
-        }
         e.duration = n.into();
     }
     if let Some(n) = num(5, a::MAX_TIMING_MILLISECONDS)? {
@@ -365,8 +394,8 @@ fn assign(p: &mut Playback, fields: &[Option<String>; 15]) -> std::result::Resul
     }
     if let Some(v) = get(9) {
         e.auto_reverse = match v {
-            "true" | "1" => true,
-            "false" | "0" => false,
+            "true" | "1" | "yes" | "on" => true,
+            "false" | "0" | "no" | "off" => false,
             _ => return Err(bad(9)),
         };
     }
@@ -386,13 +415,14 @@ fn assign(p: &mut Playback, fields: &[Option<String>; 15]) -> std::result::Resul
             return Err(unsupported(14));
         }
 
-        p.chart_build = Some(
-            CHARTS
-                .iter()
-                .find(|x| x.1.eq_ignore_ascii_case(v.strip_prefix("by").unwrap_or(v)))
-                .ok_or_else(|| bad(14))?
-                .0,
-        );
+        let mode = CHARTS
+            .iter()
+            .find(|x| x.1.eq_ignore_ascii_case(v.strip_prefix("by").unwrap_or(v)))
+            .ok_or_else(|| bad(14))?
+            .0;
+        if Some(mode) != p.chart_build {
+            return Err(unsupported(14));
+        }
     }
     Ok(())
 }

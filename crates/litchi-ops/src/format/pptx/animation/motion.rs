@@ -48,7 +48,9 @@ pub(super) fn preset(id: u32) -> Option<&'static Motion> {
 }
 
 fn custom(s: &str) -> Option<String> {
-    let mut parts = s.split_ascii_whitespace();
+    let mut parts = s
+        .split(|c: char| c.is_ascii_whitespace() || c == ',')
+        .filter(|s| !s.is_empty());
     let mut moved = false;
     let mut first = true;
     while let Some(op) = parts.next() {
@@ -61,7 +63,7 @@ fn custom(s: &str) -> Option<String> {
             "L" | "l" => 2,
             "C" | "c" => 6,
             "Z" | "z" => 0,
-            "E" if parts.next().is_none() => break,
+            "E" | "e" if parts.next().is_none() => break,
             _ => return None,
         };
         for _ in 0..n {
@@ -72,8 +74,11 @@ fn custom(s: &str) -> Option<String> {
         moved |= matches!(op, "L" | "l" | "C" | "c");
     }
     moved.then(|| {
-        if s.trim_end().ends_with('E') {
-            s.trim().to_owned()
+        if s.trim_end().ends_with(['E', 'e']) {
+            let mut path = s.trim().to_owned();
+            path.pop();
+            path.push('E');
+            path
         } else {
             format!("{} E", s.trim())
         }

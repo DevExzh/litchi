@@ -1,9 +1,9 @@
-//! A shape's short form edits its first whole-shape effect, creating it if absent.
+//! The short form replaces a shape's main effects, including their timing defaults.
 use super::super::write::Proof;
 use super::*;
 use crate::Key;
 
-fn parse(s: &str) -> Props<'_> {
+fn parse(s: &str) -> Result<Props<'_>> {
     let mut tokens = s.split('-');
     let effect = tokens.next().unwrap_or_default();
     let mut props = Props::new().with(
@@ -16,17 +16,20 @@ fn parse(s: &str) -> Props<'_> {
     );
     for token in tokens {
         let (k, v) = match token {
-            "with" => ("trigger", "withPrevious"),
-            "after" => ("trigger", "afterPrevious"),
-            "click" => ("trigger", "onClick"),
-            "entrance" | "exit" | "emphasis" => ("class", token),
-            _ if token.starts_with("delay=") => ("delay", &token[6..]),
+            "with" | "after" | "click" | "onclick" | "withprevious" | "afterprevious"
+            | "afterprev" | "withprev" => ("trigger", token),
+            _ if props::class_name(token).is_some() => ("class", token),
+            "left" | "right" | "up" | "down" | "l" | "r" | "u" | "d" | "top" | "bottom" => {
+                ("direction", token)
+            },
             _ if token.parse::<u32>().is_ok() => ("duration", token),
-            _ => ("direction", token),
+            _ => token
+                .split_once('=')
+                .ok_or_else(|| unsupported("animation"))?,
         };
         props.push(Key::wire(k), v);
     }
-    props
+    Ok(props)
 }
 
 impl Pptx {
@@ -58,22 +61,41 @@ impl Pptx {
             .shape()
             .and_then(|t| t.view().id())
             .ok_or_else(|| unsupported(key))?;
-        let mut effects = self.animation_effects(slide)?.to_vec();
-        let index = effects
-            .iter()
-            .position(|p| p.timing.shape_id == id && p.paragraph.is_none())
-            .unwrap_or(effects.len());
-        if index == effects.len() {
+        let original = self.animation_effects(slide)?;
+        let mut effects = original.as_ref().clone();
+        effects.retain(|p| {
+            p.timing.shape_id != id
+                || p.timing.sequence_context != litchi_pptx::animations::SequenceContext::Main
+        });
+        let s = v
+            .as_text()
+            .ok_or_else(|| unsupported(key))?
+            .to_ascii_lowercase();
+        if !matches!(s.as_str(), "none" | "false") {
             let mut p = new_effect(id, None, None);
             p.timing.order = 0;
             p.timing.duration = 400u32.into();
+            if !effects.is_empty() {
+                p.timing.trigger = litchi_pptx::animations::Trigger::AfterPrevious;
+            }
+            let parsed = parse(&s).and_then(|values| props::apply(&mut p, &values));
+            parsed.map_err(|e| e.with_property_wire(key))?;
+            if original.len() == effects.len() + 1
+                && let Some(last) = original.last()
+                && last.timing.shape_id == id
+            {
+                p.timing.order = last.timing.order;
+                p.timing.group_id = last.timing.group_id;
+                if p != *last {
+                    p.timing.order = 0;
+                    p.timing.group_id = Some(0u32.into());
+                }
+            }
             effects.push(p);
         }
-        let values = parse(v.as_text().ok_or_else(|| unsupported(key))?);
-        update(&mut effects, index, &values).map_err(|e| e.with_property_wire(key))?;
         let first = self
-            .publish_effects(slide, &effects, limits, Some(&values))
-            .map_err(|e| e.with_property_wire(key))?;
+            .publish_effects(slide, &effects, limits, None)
+            .map_err(|_| unsupported(key))?;
         if rest.is_empty() {
             return Ok(first);
         }
