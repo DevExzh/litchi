@@ -813,7 +813,7 @@ fn validate_flat_xml(xml: &str, charts: &mut charts::Index) -> Result<bool> {
                     return Err(invalid("flat ODS XML exceeds a structural limit"));
                 }
                 bindings_unchanged &= validate_attributes(&reader, element)?;
-                charts.empty(namespace, element, depth);
+                charts.empty(&reader, namespace, element, depth)?;
                 if office(namespace, element, b"body") || office(namespace, element, b"spreadsheet")
                 {
                     return Err(invalid("flat ODS body must contain a spreadsheet"));

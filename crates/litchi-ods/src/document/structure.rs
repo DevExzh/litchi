@@ -31,8 +31,10 @@ impl Edit {
             && let Some(step) = self.steps.last()
         {
             for effect in &step.effects {
-                if let Some(path @ ("content.xml" | "styles.xml" | "settings.xml")) =
-                    effect.strip_prefix("part:")
+                if let Some(
+                    path
+                    @ ("content.xml" | "styles.xml" | "settings.xml" | "META-INF/manifest.xml"),
+                ) = effect.strip_prefix("part:")
                 {
                     self.spliced_parts.insert(path.to_owned());
                 }

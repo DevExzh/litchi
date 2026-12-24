@@ -877,8 +877,13 @@ fn remove_targets(file: &Ods, targets: &[Target], limits: &SemanticLimits) -> Re
                 .get(position as usize)
                 .ok_or_else(super::node::missing_sheet)?
                 .name;
+            // The projection of a flat document leaves the charts out.
+            let charts = match file.owner() {
+                OdsOwner::Flat(flat) => flat.charts_beside(name).map_err(odf_error)?,
+                _ => Vec::new(),
+            };
             let mut edit = file.leaf_edit()?;
-            edit.remove_sheet(name)
+            edit.remove_sheet_beside(name, &charts)
                 .map_err(|error| file.structural_error(error, None))?;
             finish(file, edit, 1, limits)
         },

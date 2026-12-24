@@ -51,8 +51,10 @@ impl Edit {
             vec![splice],
             self.before.limits.package_bytes,
         )?;
-        let bytes =
-            edit::remove_chart_parts(&OwnedPackage::from_bytes(bytes)?, path, preview.as_deref())?;
+        let bytes = edit::remove_chart_parts(
+            &OwnedPackage::from_bytes(bytes)?,
+            &[(path.to_owned(), preview)],
+        )?;
         self.stage_frames(sheet, bytes)
     }
 

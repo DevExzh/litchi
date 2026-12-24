@@ -1,7 +1,7 @@
 //! Bounded package reconstruction primitives shared by ODF family editors.
 
 mod charts;
-pub use charts::{append_charts, remove_chart_parts, replace_chart_content};
+pub use charts::{append_charts, is_chart, remove_chart_parts, replace_chart_content};
 mod pictures;
 pub use pictures::append_pictures;
 

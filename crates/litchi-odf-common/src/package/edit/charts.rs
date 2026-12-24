@@ -63,7 +63,36 @@ pub fn append_charts(
         ));
         paths.push(path);
     }
-    Ok((append_manifest(source, entries, additions)?, paths))
+    let bytes = append_manifest(source, entries, additions).map_err(|error| match error {
+        Error::Unsupported(reason) => unpreserved(source, &reason),
+        other => other,
+    })?;
+    Ok((bytes, paths))
+}
+
+/// Whether the manifest lists a chart under this object directory.
+#[must_use]
+pub fn is_chart(manifest: &crate::core::Manifest, object: &str) -> bool {
+    matches!(
+        manifest
+            .get_media_type(&format!("{object}/"))
+            .or_else(|| manifest.get_media_type(object)),
+        Some(ODF_CHART | ODF_CHART_TEMPLATE)
+    )
+}
+
+/// Why a package edit cannot keep the other members.
+fn unpreserved(source: &OwnedPackage, other: &str) -> Error {
+    let signed = source
+        .package()
+        .and_then(|package| package.files())
+        .is_ok_and(|files| files.iter().any(|p| is_signature_owner_path(p)));
+    let reason = if signed {
+        "editing the chart would invalidate the package signature"
+    } else {
+        other
+    };
+    Error::Unsupported(reason.into())
 }
 
 fn malformed() -> Error {
@@ -92,48 +121,56 @@ fn attribute(
     Ok(None)
 }
 
-/// Drop an unreferenced chart directory and preview after removing the host frame.
+/// Drop chart directories and previews that nothing refers to any more, after
+/// their host frames are gone. Each chart is its content path and its preview.
 ///
 /// # Errors
 /// Returns an error for an invalid object path or an unsafe package edit.
 #[cold]
 pub fn remove_chart_parts(
     source: &OwnedPackage,
-    path: &str,
-    preview: Option<&str>,
+    charts: &[(String, Option<String>)],
 ) -> Result<Vec<u8>> {
     let package = source.package()?;
     let manifest = package.manifest();
-    let dir = path
-        .strip_suffix("content.xml")
-        .filter(|d| d.ends_with('/'))
-        .ok_or_else(malformed)?;
-    let root = dir.trim_end_matches('/');
-    if resolve_package_path(root)? != root
-        || !matches!(
-            manifest
-                .get_media_type(dir)
-                .or_else(|| manifest.get_media_type(root)),
-            Some(ODF_CHART | ODF_CHART_TEMPLATE)
-        )
-    {
-        return Err(malformed());
+    // The object directories without their slash, and the preview images.
+    let mut objects = HashSet::new();
+    let mut images = HashSet::new();
+    for (path, preview) in charts {
+        let root = path
+            .strip_suffix("/content.xml")
+            .filter(|root| !root.is_empty() && is_chart(manifest, root))
+            .ok_or_else(malformed)?;
+        if resolve_package_path(root)? != root {
+            return Err(malformed());
+        }
+        objects.insert(root.to_owned());
+        images.extend(
+            preview
+                .as_deref()
+                .and_then(|p| resolve_package_path(p).ok())
+                .filter(|p| {
+                    p.starts_with("ObjectReplacements/")
+                        || (p.starts_with("Pictures/")
+                            && manifest
+                                .get_media_type(p)
+                                .is_some_and(|s| s.starts_with("image/")))
+                }),
+        );
     }
-    let mut remove_object = true;
-    let mut image = preview
-        .and_then(|p| resolve_package_path(p).ok())
-        .filter(|p| {
-            p.starts_with("ObjectReplacements/")
-                || (p.starts_with("Pictures/")
-                    && manifest
-                        .get_media_type(p)
-                        .is_some_and(|s| s.starts_with("image/")))
-        });
+    let owner = |objects: &HashSet<String>, path: &str| {
+        path.match_indices('/')
+            .map(|(at, _)| &path[..at])
+            .chain([path])
+            .find(|dir| objects.contains(*dir))
+            .map(str::to_owned)
+    };
     let files = package.files()?;
+    let all = objects.clone();
     // A preview and its object can be shared independently, even across sheets.
     for part in files
         .iter()
-        .filter(|p| p.ends_with(".xml") && !p.starts_with(dir) && !p.starts_with("META-INF/"))
+        .filter(|p| p.ends_with(".xml") && !p.starts_with("META-INF/") && owner(&all, p).is_none())
     {
         let xml = package.get_file(part)?;
         let mut reader = NsReader::from_reader(xml.as_slice());
@@ -149,12 +186,10 @@ pub fn remove_chart_parts(
                         None => href.to_owned(),
                     };
                     if let Ok(target) = resolve_package_path(&relative) {
-                        if target == root || target.starts_with(dir) {
-                            remove_object = false;
+                        if let Some(used) = owner(&objects, &target) {
+                            objects.remove(&used);
                         }
-                        if image.as_ref() == Some(&target) {
-                            image = None;
-                        }
+                        images.remove(&target);
                     }
                 },
                 Event::Eof => break,
@@ -162,17 +197,15 @@ pub fn remove_chart_parts(
             }
         }
     }
-    let remove = |p: &str| {
-        (remove_object && (p == root || p.starts_with(dir))) || image.as_deref() == Some(p)
-    };
+    if objects.is_empty() && images.is_empty() {
+        return Ok(source.as_bytes().to_vec());
+    }
+    let remove = |p: &str| images.contains(p) || owner(&objects, p).is_some();
     let omitted: HashSet<_> = files
         .iter()
         .map(String::as_str)
         .filter(|p| remove(p))
         .collect();
-    if !remove_object && image.is_none() {
-        return Ok(source.as_bytes().to_vec());
-    }
     let raw = package.get_file(ODF_MANIFEST)?;
     let mut reader = NsReader::from_reader(raw.as_slice());
     let mut out = Vec::new();
@@ -203,7 +236,10 @@ pub fn remove_chart_parts(
     }
     out.extend_from_slice(&raw[from..]);
     preserve(source, ODF_MANIFEST, out, false, Vec::new(), Some(&omitted)).ok_or_else(|| {
-        Error::Unsupported("cannot preserve package members while removing a chart".into())
+        unpreserved(
+            source,
+            "cannot preserve package members while removing a chart",
+        )
     })
 }
 
@@ -246,14 +282,10 @@ pub fn replace_chart_content(
         None,
     )
     .ok_or_else(|| {
-        let reason = if package
-            .files()
-            .is_ok_and(|files| files.iter().any(|p| is_signature_owner_path(p)))
-        {
-            "editing the chart would invalidate the package signature"
-        } else {
-            "cannot preserve the other members of this chart package"
-        };
-        Error::Unsupported(reason.into()).into()
+        unpreserved(
+            source,
+            "cannot preserve the other members of this chart package",
+        )
+        .into()
     })
 }

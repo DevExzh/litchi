@@ -1,7 +1,7 @@
 //! Placement and removal of embedded charts in worksheet drawing frames.
-use super::{DRAW, OFFICE, SVG, Splice, XLINK, drawing::insert_drawing, scan, select_sheet};
+use super::{DRAW, OFFICE, SVG, Splice, TABLE, XLINK, drawing::insert_drawing, scan, select_sheet};
 use crate::{
-    advanced::{descendants, invalid_error, is_element, resolved_attribute},
+    advanced::{Span, descendants, invalid_error, is_element, resolved_attribute},
     charts::codec::content_inline,
 };
 use litchi_core::{Error, Result, xml::escape_xml};
@@ -115,16 +115,41 @@ pub(crate) fn remove(
         }
         // Drop a plain container created for this frame when removing it.
         // Keep producer attributes, siblings and whitespace byte-for-byte.
+        let bound = format!(r#"<table:shapes xmlns:table="{TABLE}">"#);
         let owner = frame
             .parent
             .map(|i| &spans[i])
             .filter(|s| {
+                let tag = &xml[s.start..s.tag_end];
                 s.tag_end == frame.start
                     && s.close_start == frame.end
-                    && &xml[s.start..s.tag_end] == "<table:shapes>"
+                    && (tag == "<table:shapes>" || tag == bound)
             })
             .unwrap_or(frame);
         return Ok(((owner.start..owner.end, Vec::new()), image));
     }
     Err(invalid_error("missing worksheet chart"))
+}
+
+/// The package objects of the frames on one sheet, each with its preview.
+pub(in crate::advanced) fn objects(
+    xml: &str,
+    spans: &[Span],
+    table: usize,
+) -> Result<Vec<(String, Option<String>)>> {
+    let link = |index| -> Result<Option<String>> {
+        Ok(resolved_attribute(xml, spans, index, XLINK, "href")?
+            .and_then(|href| resolve_package_path(&href).ok()))
+    };
+    let mut found = Vec::new();
+    for object in descendants(spans, table, DRAW, "object") {
+        let Some(path) = link(object)? else { continue };
+        let image = spans[object].parent.and_then(|frame| {
+            super::children(spans, frame, DRAW, "image")
+                .first()
+                .copied()
+        });
+        found.push((path, image.map(link).transpose()?.flatten()));
+    }
+    Ok(found)
 }
