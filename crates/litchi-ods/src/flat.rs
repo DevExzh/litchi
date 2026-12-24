@@ -1,5 +1,6 @@
 //! Source-bound flat `OpenDocument` Spreadsheet (`.fods`) support.
 
+mod charts;
 use crate::worksheet::codec::WorksheetHandler;
 use crate::{Cell, CellValue, CellView, Row, Sheet};
 use litchi_core::{Error as CoreError, Metadata, Result};
@@ -123,6 +124,7 @@ impl From<usize> for SheetSelector<'_> {
 
 #[derive(Debug)]
 struct State {
+    charts: Vec<charts::Inline>,
     limits: Limits,
     source: Arc<str>,
     sheets: Arc<[Sheet]>,
@@ -271,9 +273,12 @@ impl Workbook {
             return Err(limits.input_exceeded(source.len()));
         }
         // Refuse a malformed envelope before allocating physical cell runs.
-        let bindings_unchanged = validate_flat_xml(&source)?;
+        let mut index = charts::Index::default();
+        let bindings_unchanged = validate_flat_xml(&source, &mut index)?;
+        let charts = index.charts;
+        let view = charts::project(&source, &charts);
         let (sheets, tolerance, has_meta, columns) =
-            WorksheetHandler::parse_flat(&source, bindings_unchanged)?;
+            WorksheetHandler::parse_flat(&view, bindings_unchanged)?;
         crate::dde::Snapshot::parse_shared_with_context(
             Arc::clone(&source),
             crate::dde::Limits::default(),
@@ -293,13 +298,14 @@ impl Workbook {
         let policy = limits.options.xml_limits_value();
         let odf_metadata =
             if has_meta || policy != litchi_odf_common::XmlStreamLimits::owner_default_value() {
-                OdfMetadata::from_xml(&source, policy)?
+                OdfMetadata::from_xml(&view, policy)?
             } else {
                 OdfMetadata::default()
             };
         let metadata = odf_metadata.clone().into();
         Ok(Self {
             state: Arc::new(State {
+                charts,
                 limits,
                 source,
                 sheets: Arc::from(sheets),
@@ -693,6 +699,8 @@ fn clone_sheet_fallible(sheet: &Sheet) -> Result<Sheet> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FlatNamespace {
+    Table,
+    Draw,
     Office,
     Calcext,
     Other,
@@ -723,7 +731,7 @@ enum RootPhase {
 
 /// Return whether XML attribute normalization leaves every namespace
 /// declaration unchanged. The worksheet reader uses lexical bindings.
-fn validate_flat_xml(xml: &str) -> Result<bool> {
+fn validate_flat_xml(xml: &str, charts: &mut charts::Index) -> Result<bool> {
     if xml.is_empty() || xml.as_bytes().starts_with(b"PK\x03\x04") {
         return Err(invalid("flat ODS input is not XML"));
     }
@@ -741,6 +749,7 @@ fn validate_flat_xml(xml: &str) -> Result<bool> {
     let mut conditional_rules = 0usize;
 
     loop {
+        let start = reader.buffer_position() as usize;
         let (namespace, event) = reader
             .read_resolved_event()
             .map_err(|error| invalid(format!("invalid flat ODS XML: {error}")))?;
@@ -763,6 +772,8 @@ fn validate_flat_xml(xml: &str) -> Result<bool> {
                     {
                         return Err(invalid("flat ODS has the wrong document family"));
                     }
+                } else if charts.start(&reader, namespace, element, depth, start)? {
+                    // Only the outer document owns the spreadsheet body.
                 } else if office(namespace, element, b"body") {
                     if depth != 1 || body_seen {
                         return Err(invalid("office:body is misplaced or duplicated"));
@@ -800,6 +811,7 @@ fn validate_flat_xml(xml: &str) -> Result<bool> {
                     return Err(invalid("flat ODS XML exceeds a structural limit"));
                 }
                 bindings_unchanged &= validate_attributes(&reader, element)?;
+                charts.empty(namespace, element, depth);
                 if office(namespace, element, b"body") || office(namespace, element, b"spreadsheet")
                 {
                     return Err(invalid("flat ODS body must contain a spreadsheet"));
@@ -824,6 +836,7 @@ fn validate_flat_xml(xml: &str) -> Result<bool> {
                 ) {
                     conditional_depth = None;
                 }
+                charts.end(depth, start, reader.buffer_position() as usize);
                 if depth == 0 {
                     phase = RootPhase::Closed;
                 }
@@ -926,6 +939,16 @@ fn calcext(namespace: FlatNamespace, element_local: &[u8], local: &[u8]) -> bool
 fn flat_namespace(namespace: &ResolveResult<'_>) -> FlatNamespace {
     match namespace {
         ResolveResult::Bound(Namespace(uri)) if *uri == OFFICE_NAMESPACE => FlatNamespace::Office,
+        ResolveResult::Bound(Namespace(uri))
+            if *uri == litchi_odf_common::namespace::TABLENS.as_bytes() =>
+        {
+            FlatNamespace::Table
+        },
+        ResolveResult::Bound(Namespace(uri))
+            if *uri == litchi_odf_common::namespace::DRAWNS.as_bytes() =>
+        {
+            FlatNamespace::Draw
+        },
         ResolveResult::Bound(Namespace(uri)) if *uri == CALCEXT_NAMESPACE => FlatNamespace::Calcext,
         ResolveResult::Unbound | ResolveResult::Bound(_) | ResolveResult::Unknown(_) => {
             FlatNamespace::Other
@@ -1033,7 +1056,7 @@ mod envelope_matrix_tests {
             let xml = format!(
                 r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:a="urn:oasis:names:tc:opendocument:xmlns:{table}:1.0" office:mimetype="{MIMETYPE}"><office:meta/><office:body><office:spreadsheet><t:table t:name="Data"><a:title>Budget</a:title><a:table-row/></t:table></office:spreadsheet></office:body></office:document>"#
             );
-            let shared = validate_flat_xml(&xml).unwrap();
+            let shared = validate_flat_xml(&xml, &mut charts::Index::default()).unwrap();
             assert_eq!(shared, unchanged);
             let (sheets, _, _, _) = WorksheetHandler::parse_flat(&xml, shared).unwrap();
             assert_eq!(sheets[0].rows.len(), rows);
@@ -1046,7 +1069,7 @@ mod envelope_matrix_tests {
         let xml = format!(
             r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0" office:mimetype="{MIMETYPE}"><office:body><office:spreadsheet><item xmlns:x=""/><t:table-row/></office:spreadsheet></office:body></office:document>"#
         );
-        let shared = validate_flat_xml(&xml).unwrap();
+        let shared = validate_flat_xml(&xml, &mut charts::Index::default()).unwrap();
         assert!(shared);
         let error = WorksheetHandler::parse_flat(&xml, shared).unwrap_err();
         assert!(error.to_string().contains("outside a worksheet"), "{error}");
@@ -1098,7 +1121,7 @@ mod envelope_matrix_tests {
                 "entity reference before root => InvalidFormat(\"flat ODS XML contains an unsupported entity\")",
                 "entity reference after root => InvalidFormat(\"flat ODS XML contains an unsupported entity\")",
             ],
-            |xml| match validate_flat_xml(xml) {
+            |xml| match validate_flat_xml(xml, &mut charts::Index::default()) {
                 Ok(_) => "Ok".to_owned(),
                 Err(error) => format!("{error:?}"),
             },

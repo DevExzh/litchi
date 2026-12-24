@@ -518,7 +518,6 @@ fn rename_document_root(
     Ok(output)
 }
 
-#[cfg(test)]
 pub(crate) fn inline_content(xml: &str) -> Result<String> {
     rename_document_root(xml, "document", "document-content", None)
 }

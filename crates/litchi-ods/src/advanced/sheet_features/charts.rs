@@ -1,0 +1,112 @@
+//! Placement and removal of embedded charts in worksheet drawing frames.
+use super::{DRAW, OFFICE, SVG, Splice, XLINK, drawing::insert_drawing, scan, select_sheet};
+use crate::{
+    advanced::{descendants, invalid_error, is_element, resolved_attribute},
+    charts::codec::content_inline,
+};
+use litchi_core::{Error, Result, xml::escape_xml};
+use litchi_odf_common::package::resolve_package_path;
+
+/// A serialized chart with a page-relative rectangle in centimetres.
+#[derive(Debug)]
+pub struct Frame {
+    /// Standalone chart content.
+    pub xml: String,
+    /// The sheet range which triggers chart refresh, if any.
+    pub range: Option<String>,
+    /// Horizontal position, vertical position, width and height.
+    pub bounds: [f64; 4],
+}
+
+pub(crate) fn append(xml: &str, sheet: &str, frames: &[Frame], paths: &[String]) -> Result<Splice> {
+    let spans = scan(xml)?;
+    let table = select_sheet(xml, &spans, sheet)?;
+    let mut markup = String::new();
+    for (i, frame) in frames.iter().enumerate() {
+        let [x, y, w, h] = frame.bounds;
+        if !frame.bounds.iter().all(|n| n.is_finite() && *n >= 0.) || w == 0. || h == 0. {
+            return Err(invalid_error("invalid chart bounds"));
+        }
+        markup.push_str(&format!(r#"<draw:frame xmlns:draw="{DRAW}" xmlns:svg="{SVG}" xmlns:xlink="{XLINK}" svg:x="{x}cm" svg:y="{y}cm" svg:width="{w}cm" svg:height="{h}cm"><draw:object"#));
+        if let Some(range) = &frame.range {
+            markup.push_str(&format!(
+                r#" draw:notify-on-update-of-ranges="{}""#,
+                escape_xml(range)
+            ));
+        }
+        if let Some(path) = paths.get(i) {
+            markup.push_str(&format!(r#" xlink:href="./{path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>"#));
+        } else {
+            markup.push('>');
+            markup.push_str(&content_inline(
+                frame
+                    .xml
+                    .split_once("?>")
+                    .map_or(frame.xml.as_str(), |(_, doc)| doc),
+            )?);
+            markup.push_str("</draw:object>");
+        }
+        markup.push_str("</draw:frame>");
+    }
+    insert_drawing(xml, &spans, table, markup)
+}
+
+// A frame is removable only if it represents just the selected object.
+pub(crate) fn remove(
+    xml: &str,
+    sheet: &str,
+    path: Option<&str>,
+    mut occurrence: usize,
+) -> Result<(Splice, Option<String>)> {
+    let spans = scan(xml)?;
+    let table = select_sheet(xml, &spans, sheet)?;
+    for obj in descendants(&spans, table, DRAW, "object") {
+        if let Some(path) = path {
+            let link = resolved_attribute(xml, &spans, obj, XLINK, "href")?
+                .and_then(|href| resolve_package_path(&href).ok());
+            if link.as_deref() != path.strip_suffix("/content.xml") {
+                continue;
+            }
+        } else if !super::children(&spans, obj, OFFICE, "document")
+            .iter()
+            .any(|&doc| {
+                resolved_attribute(xml, &spans, doc, OFFICE, "mimetype")
+                    .ok()
+                    .flatten()
+                    .is_some_and(|m| crate::worksheet::codec::objects::is_chart(&m))
+            })
+        {
+            continue;
+        }
+        if occurrence > 0 {
+            occurrence -= 1;
+            continue;
+        }
+        let frame = spans[obj]
+            .parent
+            .ok_or_else(|| invalid_error("chart has no frame"))?;
+        let mut image = None;
+        for (i, child) in spans
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.parent == Some(frame))
+        {
+            if i == obj || is_element(child, SVG, "title") || is_element(child, SVG, "desc") {
+                continue;
+            }
+            if is_element(child, DRAW, "image") && image.is_none() {
+                image = resolved_attribute(xml, &spans, i, XLINK, "href")?;
+            } else {
+                return Err(Error::Unsupported(
+                    "chart frame contains other objects".into(),
+                ));
+            }
+        }
+        let frame = &spans[frame];
+        if !is_element(frame, DRAW, "frame") {
+            return Err(Error::Unsupported("chart is not in a frame".into()));
+        }
+        return Ok(((frame.start..frame.end, Vec::new()), image));
+    }
+    Err(invalid_error("missing worksheet chart"))
+}

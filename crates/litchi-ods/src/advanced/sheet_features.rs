@@ -14,6 +14,7 @@
 //! (`[.A1]`); [`to_odff`] and [`from_odff`] convert the A1 syntax of the
 //! unified vocabulary.
 
+pub mod charts;
 mod content;
 pub mod drawing;
 pub mod layout;
