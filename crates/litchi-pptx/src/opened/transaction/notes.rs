@@ -41,11 +41,10 @@ impl Edit {
             master
         };
         let owner = self.working.get_part(slide)?;
-        if crate::media_parts::document_conformance_with_limits(
+        if crate::media_parts::edit_conformance(
             owner.blob(),
-            self.semantic_limits()
-                .media_parts()
-                .constrained_by_source(self.working.read_limits()),
+            self.semantic_limits().media_parts(),
+            self.working.read_limits(),
         )? != crate::media_parts::Conformance::Transitional
         {
             return Err(refuse(

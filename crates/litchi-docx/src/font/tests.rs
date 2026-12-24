@@ -130,7 +130,9 @@ fn obfuscation_and_compact_license_are_checked() {
     let original = (0u8..64).collect::<Vec<_>>();
     let mut data = original.clone();
     obfuscate(&mut data, KEY).expect("obfuscate");
-    assert_ne!(data, original);
+    for (i, byte) in data[..32].iter().enumerate() {
+        assert_eq!(*byte, original[i] ^ KEY.bytes()[15 - i % 16]);
+    }
     assert_eq!(&data[32..], &original[32..]);
     deobfuscate(&mut data, KEY).expect("deobfuscate");
     assert_eq!(data, original);

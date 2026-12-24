@@ -12,6 +12,8 @@ use crate::binding_tracker::{BindingTracker, BindingTrackerError};
 use crate::xml::attributes::BytesStartExt as _;
 
 pub mod attributes;
+#[doc(hidden)]
+pub mod prefix;
 /// Namespace-aware readers sharing the OPC declaration decoder.
 pub use litchi_opc::xml_namespace as namespace;
 /// Namespace-aware, bounded surgery for local sheet-name dependencies.

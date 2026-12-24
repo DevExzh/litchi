@@ -532,3 +532,19 @@ fn many_distinct_attributes_parse_and_expanded_duplicates_stay_refused() {
         Err(Error::Xml(_))
     ));
 }
+
+#[test]
+fn slide_attribute_ceiling_is_independent_of_total_decoded_names() {
+    let source = litchi_opc::SourceLimits::default();
+    let xml = slide_xml(Conformance::Transitional, &b"<p:sp/>".repeat(1600));
+    let mut limits = Limits::DEFAULT;
+    assert!(edit_conformance(&xml, limits, source).is_ok());
+    limits.max_string_bytes = 1024;
+    assert!(edit_conformance(&xml, limits, source).is_err());
+    let large = format!(
+        r#"<p:sp name="{}"/>"#,
+        "a".repeat(source.max_xml_attribute_bytes() + 1)
+    );
+    let xml = slide_xml(Conformance::Transitional, large.as_bytes());
+    assert!(edit_conformance(&xml, Limits::DEFAULT, source).is_err());
+}
