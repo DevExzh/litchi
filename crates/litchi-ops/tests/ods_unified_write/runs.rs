@@ -183,3 +183,103 @@ fn formatting_keeps_other_package_members_verbatim() {
         }
     }
 }
+
+#[test]
+fn display_and_value_round_trip_through_cells_comments_and_replay() {
+    let blank = create(FileFormat::Ods).must();
+    let value = "  a   b\tc\n\n尾 ";
+    let file = blank
+        .set("/Sheet1/A1", props! {Key::wire("value")=>value})
+        .must();
+    let file = reopen(&file);
+    let source = content_xml(&file);
+    for tag in [
+        r#"<text:s text:c="3"/>"#,
+        "<text:tab/>",
+        "</text:p><text:p>",
+    ] {
+        assert!(source.contains(tag), "{tag}");
+    }
+    assert_eq!(text(&file, "/Sheet1/A1"), value);
+    let bytes = file.to_bytes().must();
+    assert_eq!(
+        file.set("/Sheet1/A1", props! {Key::wire("text")=>value})
+            .must()
+            .to_bytes()
+            .must(),
+        bytes
+    );
+    let change = file
+        .edit(|tx| {
+            tx.set("/Sheet1/A1", props! {Key::wire("text")=>"a b"})?;
+            tx.set("/Sheet1/A1", props! {Key::wire("value")=>value})
+        })
+        .must();
+    assert_eq!(text(change.file(), "/Sheet1/A1"), value);
+    assert_eq!(
+        change
+            .patch()
+            .inverse()
+            .apply(change.file())
+            .must()
+            .to_bytes()
+            .must(),
+        bytes
+    );
+    let note = file
+        .add(
+            "/Sheet1/A1",
+            NewNode::wire("comment").prop(Key::wire("text"), value),
+        )
+        .must()
+        .file;
+    assert_eq!(text(&note, "/Sheet1/comment[1]"), value);
+    assert_eq!(
+        note.set("/Sheet1/comment[1]", props! {Key::wire("text")=>value})
+            .must()
+            .to_bytes()
+            .must(),
+        note.to_bytes().must()
+    );
+    let replay = blank
+        .batch(note.dump().must().items(), BatchMode::Atomic)
+        .must();
+    assert_eq!(text(replay.file(), "/Sheet1/A1"), value);
+}
+
+#[test]
+fn cell_text_preserves_untouched_markup_and_repairs_a_stale_value() {
+    let neighbor = r#"<table:table-cell office:value-type='string'><text:p>l&#101;ft <text:s text:c='2'/>right</text:p></table:table-cell>"#;
+    let rows = format!(
+        r#"<table:table-row>{neighbor}<table:table-cell office:value-type="string" office:string-value="stale"><text:p>a<text:tab/>b</text:p></table:table-cell></table:table-row>"#
+    );
+    for bytes in styled_inputs("", &rows) {
+        let file = open_bytes(bytes.clone()).must();
+        assert_eq!(text(&file, "/S/A1"), "left   right");
+        assert_eq!(file.query("cell[text='left   right']").must().count(), 1);
+        let fixed = file.set("/S/B1", props! {Key::wire("text")=>"a\tb"}).must();
+        let xml = content_xml(&fixed);
+        assert!(!xml.contains("stale"));
+        assert!(xml.contains(neighbor), "{xml}");
+        let same = fixed
+            .set("/S/B1", props! {Key::wire("value")=>"a\tb"})
+            .must();
+        assert_eq!(same.to_bytes().must(), fixed.to_bytes().must());
+    }
+}
+
+#[test]
+fn appending_and_broadcasting_preserve_calc_cells_in_the_same_row() {
+    let keep = r#"<table:table-cell xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" calcext:value-type="string" office:value-type='string'><text:p>A&#33;<text:s text:c='2'/>B</text:p></table:table-cell>"#;
+    for rest in ["", "<table:table-cell/><table:table-cell/>"] {
+        let rows = format!("<table:table-row>{keep}{rest}</table:table-row>");
+        for bytes in styled_inputs("", &rows) {
+            let file = open_bytes(bytes).must();
+            let set = file
+                .set("/S/B1:C1", props! {Key::wire("value")=>" b\tc "})
+                .must();
+            assert!(content_xml(&set).contains(keep));
+            assert_eq!(text(&set, "/S/C1"), " b\tc ");
+        }
+    }
+}
