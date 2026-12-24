@@ -323,3 +323,5 @@ fn bitmap_paint_can_be_cleared_or_replaced_without_touching_other_fills() {
 mod bitmap;
 #[path = "ppt_fills/patterns.rs"]
 mod patterns;
+#[path = "ppt_fills/store.rs"]
+mod store;
