@@ -99,10 +99,25 @@ stored cells' extent and assumes a header when the sheet has an auto-filter.
 A range includes its first row by default. For a table, select its entire
 data range, excluding the header and totals.
 
-Ties retain their original order. Text comparisons ignore case, blanks
-come last in both directions, and formula keys use their cached values.
-The saved `sort` value reads back as `B:desc,C:asc`. Set `sort=none`
-to clear that setting while keeping the current row order.
+Hidden rows, including rows excluded by a filter, keep their positions.
+Visible rows with equal keys retain their original order. Numbers and dates
+sort together. Text comparisons ignore case and compare base letters before
+accents. Punctuation and locale-specific ordering can differ from Excel.
+Blanks come last in either direction. If a formula used as a key has no
+cached result, recalculate and save the workbook before sorting.
+
+Values, styles, cached results, notes, comment threads, hyperlinks and
+validation rules follow their cells. Relative references in moved formulas
+adjust to the new location. Row heights move only when the selection covers
+all stored cells in those rows. Cell-bound pictures, shapes and charts that
+fit in one row follow it. The command warns once if a drawing spans rows or
+its anchor cannot move safely.
+
+Formulas outside the selection, fixed-position drawings, conditional formats,
+protected ranges, ignored errors and cell watches keep their addresses.
+The saved `sort` value reads back as `B:desc,C:asc`. Reapply it to sort
+again after editing the data. Set `sort=none` or pass an empty `sort`
+value to clear the saved setting without rearranging the rows.
 
 ## XLSX column widths
 
