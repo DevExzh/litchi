@@ -16,6 +16,7 @@ use super::element::{
 };
 use super::nav::{Nav, container_of};
 use super::node::{Node, Value};
+use super::setters::LayoutKey;
 use super::spec::{Kind, ROW_REGISTRY, TABLE_REGISTRY};
 use super::structure::{NewKind, new_paragraph_with_list, new_run, resolve_path};
 use super::write::{Commit, WorkEdit};
@@ -65,15 +66,27 @@ impl Docx {
             (NewKind::Table, Kind::Body | Kind::Cell | Kind::Sdt) => {
                 let container = container_path(parent)?;
                 let anchor = block_anchor(self, parent, &container, placement, None)?;
-                let (table, borders) = new_table(node.props())?;
+                let mut layout = litchi_docx::properties::TablePropertyUpdate::default();
+                let (table, borders) = new_table(node.props(), &mut layout)?;
                 self.owner().check_source()?;
                 let mut edit = WorkEdit::from(editor)?;
                 let raw = edit.insert_table_at(&container, anchor, &table)?;
+                if layout != Default::default() {
+                    let path = container.child(ElementStep::Table(raw));
+                    super::write::apply_layout(
+                        &layout,
+                        node.props(),
+                        false,
+                        Operation::Add,
+                        &mut |u| edit.seed_table(&path, u),
+                    )?;
+                }
                 // `border.*`: the new table's borders.
                 if let Some(borders) = borders {
-                    edit.format_table_at(&container.child(ElementStep::Table(raw)), |table| {
-                        table.borders = Some(borders)
-                    })?;
+                    edit.format_table_at(
+                        &container.child(ElementStep::Table(raw)),
+                        &mut |table| table.borders = Some(borders),
+                    )?;
                 }
                 let commit = edit.commit(self)?;
                 let ordinal = visible_child(self, commit.file(), parent, Kind::Table, raw)?;
@@ -83,10 +96,24 @@ impl Docx {
                 let table = element_path(parent)?;
                 let rows = Nav::rows(parent)?.len();
                 let at = sibling_position(self, parent, Kind::Row, rows, placement)?;
-                let cells = row_cells(node.props())?;
+                let mut props = litchi_docx::properties::Row::default();
+                let mut cells = row_cells(node.props(), &mut props)?;
+                if props.grid_before.is_some() || props.grid_after.is_some() {
+                    let Value::Table(block) = &parent.value else {
+                        return Err(refusal("expected a table"));
+                    };
+                    let columns = super::column::grid(block)?.len();
+                    let count = columns
+                        .checked_sub(props.grid_before.unwrap_or(0) as usize)
+                        .and_then(|n| n.checked_sub(props.grid_after.unwrap_or(0) as usize));
+                    if count.is_none_or(|n| n == 0 || cells.is_some_and(|c| c != n)) {
+                        return Err(super::write::grid_error(node.props()));
+                    }
+                    cells = count;
+                }
                 self.owner().check_source()?;
                 let mut edit = WorkEdit::from(editor)?;
-                let raw = edit.insert_row_at(&table, at.map(Position::new), cells)?;
+                let raw = edit.insert_row_at(&table, at.map(Position::new), cells, props)?;
                 let commit = edit.commit(self)?;
                 Ok((commit, path_with(parent, Some((Kind::Row, raw)))))
             },
@@ -711,9 +738,11 @@ pub(super) fn order_key(path: &ElementPath) -> Vec<(u8, usize)> {
 /// A new table from the add properties: `rows`, `cols`, `data`, `style` and
 /// `colWidths`, and the borders `border.*` ask for, which are
 /// written once the table is inserted.
-fn new_table(
+pub(super) fn new_table(
     props: &Props<'_>,
+    layout: &mut litchi_docx::properties::TablePropertyUpdate,
 ) -> Result<(NewTable, Option<litchi_docx::properties::TableBorders>)> {
+    super::write::check_structure(Kind::Table, props)?;
     let mut borders = litchi_docx::properties::Table::default();
     let mut rows = None::<usize>;
     let mut columns = None::<usize>;
@@ -724,8 +753,10 @@ fn new_table(
         let (_, entry) = TABLE_REGISTRY
             .resolve(key.as_str())
             .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
+        let mut entry = *entry;
+        let normalized = super::setters::table::input(&mut entry, value);
         entry
-            .prepare(Operation::Add, value, |setter, value| {
+            .prepare(Operation::Add, &normalized, |setter, value| {
                 let text = match value {
                     Some(crate::value::Scalar::Text(text) | crate::value::Scalar::Token(text)) => {
                         text.to_owned()
@@ -742,6 +773,7 @@ fn new_table(
                     | Setter::TableBorderRight
                     | Setter::TableBorderHorizontal
                     | Setter::TableBorderVertical => setter.apply_table(&mut borders, value)?,
+                    Setter::TableLayout(key) => key.apply(layout, value)?,
                     Setter::TableRows => rows = Some(count(&text)?),
                     Setter::TableColumns => columns = Some(count(&text)?),
                     Setter::TableStyle => style = Some(text),
@@ -1109,9 +1141,14 @@ fn new_cell<'a>(
         let (_, entry) = super::spec::CELL_REGISTRY
             .resolve(key.as_str())
             .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
+        let mut entry = *entry;
+        let normalized = super::setters::table::input(&mut entry, input);
         entry
-            .prepare(Operation::Add, input, |setter, value| {
-                if !matches!(setter, Setter::CellText | Setter::CellWidth) {
+            .prepare(Operation::Add, &normalized, |setter, value| {
+                if !matches!(
+                    setter,
+                    Setter::CellText | Setter::TableLayout(LayoutKey::CellWidth)
+                ) {
                     format.push(key.reborrow(), input.reborrow());
                     return Ok(());
                 }
@@ -1125,7 +1162,10 @@ fn new_cell<'a>(
                 let current = std::mem::take(&mut cell);
                 cell = match setter {
                     Setter::CellText => current.with_text(text),
-                    Setter::CellWidth => current.with_width(cell_width(&text)?),
+                    Setter::TableLayout(LayoutKey::CellWidth) if value.is_none() => current,
+                    Setter::TableLayout(LayoutKey::CellWidth) => {
+                        current.with_width(cell_width(&text)?)
+                    },
                     _ => {
                         return Err(Error::new(
                             Code::UnsupportedProperty,
@@ -1191,14 +1231,20 @@ pub(super) fn twips_length(text: &str) -> Option<u32> {
 }
 
 /// A new row's cell count from its add properties.
-fn row_cells(props: &Props<'_>) -> Result<Option<usize>> {
+fn row_cells(props: &Props<'_>, row: &mut litchi_docx::properties::Row) -> Result<Option<usize>> {
+    super::write::check_structure(Kind::Row, props)?;
     let mut cells = None;
     for (key, value) in props.iter() {
         let (_, entry) = ROW_REGISTRY
             .resolve(key.as_str())
             .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
+        let mut entry = *entry;
+        let normalized = super::setters::table::input(&mut entry, value);
         entry
-            .prepare(Operation::Add, value, |_, value| {
+            .prepare(Operation::Add, &normalized, |setter, value| {
+                if setter != super::setters::Setter::RowColumns {
+                    return setter.apply_row(row, value);
+                }
                 if let Some(crate::value::Scalar::Int(count)) = value {
                     cells = usize::try_from(count).ok();
                 }

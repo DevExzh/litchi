@@ -373,7 +373,7 @@ fn refusals_are_typed() {
     let cases = [
         file.set(
             "/body/p[2]/r[2]",
-            props! { litchi_ops::Key::wire("underline") => "wave" },
+            props! { litchi_ops::Key::wire("underline") => "invalid" },
         )
         .unwrap_err(),
         file.set(
@@ -411,7 +411,7 @@ fn refusals_are_typed() {
     assert_eq!(
         codes,
         [
-            Code::UnsupportedCapability,
+            Code::InvalidValue,
             Code::NotFound,
             Code::UnsupportedCapability,
             Code::UnsupportedCapability,
@@ -1077,6 +1077,8 @@ fn doc_layout_requires_exact_twips_before_unit_rounding() {
 mod decoration;
 #[path = "doc_unified_p0/layout.rs"]
 mod layout;
+#[path = "doc_unified_p0/section.rs"]
+mod section;
 
 #[test]
 fn body_run_effects_round_trip_without_moving_text_or_changing_neighbours() {
@@ -1446,7 +1448,25 @@ fn script_and_underline_use_the_run_span() {
     let mut file = open_bytes(rich_doc()).unwrap();
     let original = body_texts(&file);
     let r = "/body/p[2]/r[2]";
-    for style in ["words", "dotted", "double", "single"] {
+    for style in [
+        "words",
+        "dotted",
+        "double",
+        "single",
+        "thick",
+        "dash",
+        "wave",
+        "dotDash",
+        "dotDotDash",
+        "dottedHeavy",
+        "dashedHeavy",
+        "dashLong",
+        "dashLongHeavy",
+        "dashDotHeavy",
+        "dashDotDotHeavy",
+        "wavyHeavy",
+        "wavyDouble",
+    ] {
         file = reopen(&file.set(r, props! {Key::wire("underline")=>style}).unwrap());
         assert_eq!(prop(&file, r, "underline").as_deref(), Some(style));
     }
@@ -1483,5 +1503,7 @@ fn underline_readback_tracks_replaced_utf16_ranges() {
     }
 }
 
+#[path = "doc_unified_p0/run_format.rs"]
+mod run_format;
 #[path = "doc_unified_p0/text_format.rs"]
 mod text_format;

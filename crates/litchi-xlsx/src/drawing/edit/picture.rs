@@ -144,15 +144,41 @@ impl Edit {
         index: usize,
         format: &PictureFormat,
     ) -> Result<bool> {
+        self.format_object(sheet, ElementKind::Picture, index, format)
+    }
+
+    /// Change the linear fill, effects or external click link of a shape.
+    ///
+    /// # Errors
+    /// Refuses a shared drawing, ambiguous markup or invalid formatting.
+    pub fn format_shape(
+        &mut self,
+        sheet: usize,
+        index: usize,
+        format: &PictureFormat,
+    ) -> Result<bool> {
+        self.format_object(sheet, ElementKind::Shape, index, format)
+    }
+
+    fn format_object(
+        &mut self,
+        sheet: usize,
+        kind: ElementKind,
+        index: usize,
+        format: &PictureFormat,
+    ) -> Result<bool> {
         if let Some(Some(url)) = &format.hyperlink {
-            crate::hyperlinks::model::validate_text(url, "picture hyperlink")?;
+            crate::hyperlinks::model::validate_text(url, "drawing hyperlink")?;
         }
         let drawing = self.checked_drawing(sheet)?;
         let limits = Limits::from_source_limits(self.staged.opc().read_limits());
         let part = self.staged.opc().get_part(&drawing)?;
-        let Some((xml, rels)) =
-            objects::format_picture(part.blob(), part.rels(), index, format, &limits)?
-        else {
+        let apply = if kind == ElementKind::Shape {
+            objects::format_shape
+        } else {
+            objects::format_picture
+        };
+        let Some((xml, rels)) = apply(part.blob(), part.rels(), index, format, &limits)? else {
             return Ok(false);
         };
         let part = self.staged.opc_mut()?.get_part_mut(&drawing)?;

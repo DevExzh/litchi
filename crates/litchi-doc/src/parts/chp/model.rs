@@ -354,6 +354,22 @@ pub enum UnderlineStyle {
     DashDot,
     /// Dash-dot-dot underline
     DashDotDot,
+    /// Word DottedHeavy underline.
+    DottedHeavy,
+    /// Word DashedHeavy underline.
+    DashedHeavy,
+    /// Word DashDotHeavy underline.
+    DashDotHeavy,
+    /// Word DashDotDotHeavy underline.
+    DashDotDotHeavy,
+    /// Word WavyHeavy underline.
+    WavyHeavy,
+    /// Word DashLong underline.
+    DashLong,
+    /// Word WavyDouble underline.
+    WavyDouble,
+    /// Word DashLongHeavy underline.
+    DashLongHeavy,
 }
 
 /// Highlight colors available in DOC format.
@@ -406,7 +422,7 @@ impl HighlightColor {
 
 impl UnderlineStyle {
     /// KUL values for underline patterns represented by the public model.
-    pub(crate) const KUL: [(Self, u8); 10] = [
+    pub(crate) const KUL: [(Self, u8); 18] = [
         (Self::None, 0),
         (Self::Single, 1),
         (Self::WordsOnly, 2),
@@ -417,6 +433,14 @@ impl UnderlineStyle {
         (Self::DashDot, 9),
         (Self::DashDotDot, 10),
         (Self::Wavy, 11),
+        (Self::DottedHeavy, 20),
+        (Self::DashedHeavy, 23),
+        (Self::DashDotHeavy, 25),
+        (Self::DashDotDotHeavy, 26),
+        (Self::WavyHeavy, 27),
+        (Self::DashLong, 39),
+        (Self::WavyDouble, 43),
+        (Self::DashLongHeavy, 55),
     ];
 
     pub(crate) fn from_wire(code: u8) -> Option<Self> {
@@ -722,4 +746,16 @@ impl CharacterProperties {
             || self.properties_preserved_for_revision
             || !self.conditional_formats.is_empty()
     }
+}
+
+// Additional run state, kept separate so callers can still exhaustively
+// destructure CharacterProperties.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct RunModifiers {
+    /// Whether a Kul operand explicitly selects the underline, including none.
+    pub underline_specified: bool,
+    /// East Asian emphasis mark (sprmCKcd).
+    pub emphasis: Option<u8>,
+    /// Whether the characters follow the document grid.
+    pub snap_to_grid: Option<bool>,
 }

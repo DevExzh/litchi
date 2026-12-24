@@ -2,7 +2,7 @@
 
 use super::super::{marks, marks_write, spec::PARAGRAPH_PROPS};
 use super::{Code, Error, ParagraphValue as V, PropValue, Props, Result, boolean, color, invalid};
-use crate::format::word_shading::SHADING_PATTERNS;
+use crate::format::word::SHADING_PATTERNS;
 use crate::node::Value;
 use litchi_doc::parts::pap::{
     Border, BorderStyle as B, ParagraphProperties, Shading, ShadingPattern, TabLeader as L, TabStop,
@@ -55,7 +55,7 @@ fn width(token: &str) -> Option<u8> {
     None
 }
 
-fn border(wire: &str, key: &'static str) -> Result<Border> {
+pub(in crate::format::doc) fn border(wire: &str, key: &'static str) -> Result<Border> {
     let bad = || invalid("expected STYLE;SIZE;COLOR;SPACE or SIZE STYLE COLOR", key);
     let mut fields = [""; 4];
     if wire.contains(';') {
@@ -78,6 +78,7 @@ fn border(wire: &str, key: &'static str) -> Result<Border> {
         }
     }
     let [name, size, rgb, space] = fields;
+    let mut art = false;
     let style = match name.to_ascii_lowercase().as_str() {
         "none" => B::None,
         "thin" => B::Single,
@@ -86,13 +87,18 @@ fn border(wire: &str, key: &'static str) -> Result<Border> {
         "wavydouble" | "wavyheavy" => B::DoubleWave,
         "3demboss" => B::ThreeDEmboss,
         "3dengrave" => B::ThreeDEngrave,
-        _ => {
-            STYLES
-                .iter()
-                .find(|(s, _)| s.eq_ignore_ascii_case(name))
-                .ok_or_else(bad)?
-                .1
-        },
+        _ => STYLES
+            .iter()
+            .find(|(s, _)| s.eq_ignore_ascii_case(name))
+            .map(|s| s.1)
+            .or_else(|| {
+                art = key.starts_with("pgBorders.")
+                    && litchi_core::style::border::BORDER_STYLES
+                        .binary_search(&name)
+                        .is_ok();
+                art.then_some(B::Single)
+            })
+            .ok_or_else(bad)?,
     };
     let width = if size.is_empty() {
         if style == B::Thick { 12 } else { 4 }
@@ -107,11 +113,18 @@ fn border(wire: &str, key: &'static str) -> Result<Border> {
     if spacing > 31 {
         return Err(bad());
     }
+    let color = channel(rgb, key)?;
+    if art {
+        if !(2..=96).contains(&width) {
+            return Err(bad());
+        }
+        return Err(unsupported(key, "DOC page border art is not writable"));
+    }
     Ok(Border {
         style,
         width,
         spacing,
-        color: channel(rgb, key)?,
+        color,
         shadow: false,
         frame: false,
     })
@@ -160,7 +173,7 @@ fn pattern(token: &str, key: &'static str) -> Result<ShadingPattern> {
         .ok_or_else(|| invalid("unknown shading pattern", key))
 }
 
-fn shade(wire: &str) -> Result<Shading> {
+pub(super) fn shade(wire: &str) -> Result<Shading> {
     let mut fields = wire.split(';');
     let first = fields.next().unwrap_or_default();
     let (pattern, fill) = if let Some(fill) = fields.next() {

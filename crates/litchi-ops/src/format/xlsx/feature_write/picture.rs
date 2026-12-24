@@ -4,8 +4,8 @@ use litchi_xlsx::drawing::edit::PictureSpec;
 
 use super::{
     Arg, Code, Commit, Geometry, Kind, Operation, Parent, Path, PictureFormat, PictureKey, Props,
-    Result, SemanticLimits, Xlsx, authored, classify, error, feature_path, features, flip_value,
-    invalid, link_target, measure, part_edit_options, read_source,
+    Result, SemanticLimits, Xlsx, classify, error, feature_path, features, flip_value, invalid,
+    link_target, measure, part_edit_options, read_source,
 };
 
 // Existing click targets are inert, including workbook jumps and schemes
@@ -30,7 +30,12 @@ pub(super) fn admit(
     operation: Operation,
     props: &Props<'_>,
 ) -> Result<Vec<(PictureKey, &'static str, Arg)>> {
-    let values = super::admit(&features::PICTURE_TABLE, operation, props)?;
+    let unique = super::drawing::coalesce(props, true)?;
+    let values = super::admit(
+        &features::PICTURE_TABLE,
+        operation,
+        unique.as_ref().unwrap_or(props),
+    )?;
     if values.iter().any(|(k, ..)| *k == PictureKey::Crop)
         && values.iter().any(|(k, ..)| k.side().is_some())
     {
@@ -60,15 +65,28 @@ pub(super) fn picture_property(
         .map_err(|_| bad())
     };
     match key {
+        PictureKey::Shadow | PictureKey::Glow | PictureKey::Reflection | PictureKey::SoftEdge => {
+            super::super::effects::set(format, name, arg.text().as_deref())?;
+        },
         PictureKey::Decorative => format.decorative = Some(arg.flag()),
         PictureKey::Hyperlink => {
             format.hyperlink = Some(if value.is_empty() || value.eq_ignore_ascii_case("none") {
                 None
             } else {
                 if link_target(name, value)?.0.is_some() {
+                    return Err(error(
+                        Code::UnsupportedProperty,
+                        "a drawing hyperlink needs an external target",
+                    )
+                    .with_property_wire(name));
+                }
+                if raw
+                    .chars()
+                    .any(|c| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}'))
+                {
                     return Err(invalid(
                         name,
-                        "a picture hyperlink needs an external target",
+                        "a drawing hyperlink cannot contain control characters",
                     ));
                 }
                 Some(raw)
@@ -223,7 +241,7 @@ impl Xlsx {
             .edit_drawings_with_options(part_edit_options(&source, limits.max_snapshot_bytes()))?;
         let index = edit
             .add_formatted_picture(parent.sheet, &spec, &format)
-            .map_err(authored)?;
+            .map_err(|e| super::drawing::format_error(e, &format))?;
         let commit = edit.commit()?;
         let changed = commit.diagnostics().changed();
         let native_patch_bytes = commit.patch().retained_bytes();
