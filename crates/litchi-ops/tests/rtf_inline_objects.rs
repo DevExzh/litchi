@@ -27,7 +27,7 @@ fn property(file: &File, path: &str, key: &str) -> String {
         .format()
         .unwrap()
         .find(|p| p.key() == key)
-        .unwrap()
+        .unwrap_or_else(|| panic!("{key} on {path}"))
         .to_string()
 }
 
@@ -115,7 +115,10 @@ fn links_fields_and_bookmarks_have_independent_addresses() {
         .unwrap();
     let next = add.file();
     assert_eq!(property(next, LINK, "tooltip"), r#"a "tip""#);
-    assert_eq!(property(next, LINK, "text"), "Go {δ}");
+    assert_eq!(
+        next.get(LINK).unwrap().view().text().unwrap().unwrap(),
+        "Go {δ}"
+    );
     assert_eq!(
         property(next, "/field[2]", "instruction"),
         r#"CUSTOM "x" \s"#
@@ -217,5 +220,55 @@ fn warn_names_only_unsupported_assignments() {
     assert_eq!(
         file.apply_with(&bad, &warn).unwrap_err().code(),
         Code::InvalidValue
+    );
+}
+
+#[test]
+fn word_picture_removal_takes_the_compatibility_copy_only() {
+    let bytes = include_bytes!("../../../test-data/microsoft-office/word/word-visual-objects.rtf");
+    let file = open_bytes(bytes.as_slice()).unwrap();
+    let target = "/body/p[3]/picture[1]";
+    let removed = file.remove(target).unwrap();
+    let original = litchi_rtf::Package::from_bytes(bytes).unwrap();
+    let data = removed.to_bytes().unwrap();
+    let next = litchi_rtf::Package::from_bytes(&data).unwrap();
+    assert_eq!(original.pictures().len(), next.pictures().len() + 2);
+    assert_eq!(original.text(), next.text());
+    assert_eq!(&original.pictures()[2..], next.pictures());
+}
+
+#[test]
+fn add_and_equal_set_keep_the_add_and_repeated_changes_use_staged_values() {
+    let source = open_bytes(SOURCE).unwrap();
+    let add = item("picture", &[("src", PNG), ("width", "2in"), ("alt", "A")]);
+    let mut same = BatchItem::new("set");
+    same.path = Some(PIC.into());
+    same.props = Some(
+        [(Key::wire("width"), "2in"), (Key::wire("alt"), "A")]
+            .into_iter()
+            .collect(),
+    );
+    let mut other = same.clone();
+    other.props = Some(
+        [(Key::wire("alt"), "B"), (Key::wire("width"), "1in")]
+            .into_iter()
+            .collect(),
+    );
+    let result = source
+        .batch([&add, &same, &other, &same], BatchMode::Atomic)
+        .unwrap();
+    assert!(matches!(&result.value()[0],ItemResult::Applied(a) if a.changed));
+    assert!(matches!(&result.value()[1],ItemResult::Applied(a) if !a.changed));
+    assert_eq!(property(result.file(), PIC, "alt"), "A");
+    assert_eq!(property(result.file(), PIC, "width"), "5.08cm");
+    assert_eq!(
+        result
+            .patch()
+            .inverse()
+            .apply(result.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        SOURCE
     );
 }

@@ -20,6 +20,8 @@ mod ods;
 #[cfg(feature = "odt")]
 mod odt;
 mod presentation;
+#[cfg(feature = "rtf")]
+mod rtf_objects;
 use presentation::presentation;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
 mod charts;
@@ -218,6 +220,10 @@ impl File {
             },
             (Plan::Document, _) => {
                 document(&mut out, &root, format)?;
+                #[cfg(feature = "rtf")]
+                if let File::Rtf(rtf) = self {
+                    rtf_objects::append(&mut out, rtf.package());
+                }
                 #[cfg(feature = "docx")]
                 if let File::Signed(signed) = self
                     && let File::Docx(docx) = signed.file()
@@ -361,7 +367,6 @@ struct Out {
     docx_tables: docx::Tables,
     #[cfg(feature = "odt")]
     omitted_odt_urls: bool,
-    omitted_rtf_pictures: bool,
     #[cfg(feature = "odt")]
     omitted_odt: u8,
     #[cfg(feature = "xlsb")]
@@ -415,7 +420,6 @@ impl Out {
             docx_tables: docx::Tables::default(),
             #[cfg(feature = "odt")]
             omitted_odt_urls: false,
-            omitted_rtf_pictures: false,
             #[cfg(feature = "odt")]
             omitted_odt: 0,
             #[cfg(feature = "xlsb")]
@@ -440,16 +444,6 @@ impl Out {
     }
 
     fn skip(&mut self, node: &Node<'_>) {
-        if self.format == FileFormat::Rtf && node.kind() == ElementKind::Picture {
-            if !self.omitted_rtf_pictures {
-                self.omitted_rtf_pictures = true;
-                self.warnings.push(Error::new(
-                    Code::UnsupportedElement,
-                    "dump skipped inline pictures because RTF replay cannot insert them",
-                ));
-            }
-            return;
-        }
         self.warnings.push(Error::new(
             Code::UnsupportedElement,
             format!(
@@ -1603,6 +1597,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
         let child = child?;
         any = true;
         match child.kind() {
+            ElementKind::Hyperlink | ElementKind::Picture if out.format == FileFormat::Rtf => {},
             kind @ (ElementKind::Run | ElementKind::Hyperlink) => {
                 let (add, rest) = out.split(&child, kind, &["text"])?;
                 let mut add = out.known_styles(&child, add, &doc.styles);

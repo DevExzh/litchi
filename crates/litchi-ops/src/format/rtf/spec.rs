@@ -282,6 +282,14 @@ static LINE_RULE: Tokens = Tokens::new(
     &[("multiple", 0)],
 );
 
+const READ_ADD: Access = Access {
+    add: true,
+    ..Access::READ
+};
+const SET_ADD: Access = Access {
+    add: true,
+    ..SET_ONLY
+};
 const ADD_ONLY: Access = Access {
     get: false,
     set: false,
@@ -808,26 +816,30 @@ pub(crate) const COMMENT_PROPS: &[PropSpec] = &[
 ];
 
 /// Main-story `HYPERLINK` field properties; the cached result is the text.
-pub(crate) const HYPERLINK_PROPS: &[PropSpec] = &[
-    prop("text", ValueType::Text, Access::READ),
-    prop("url", ValueType::Text, Access::READ),
-    prop("anchor", ValueType::Text, Access::READ),
-    prop("tooltip", ValueType::Text, Access::READ),
+pub(crate) static HYPERLINK_PROPS: &[PropSpec] = &[
+    prop("text", ValueType::Text, READ_ADD),
+    prop("url", ValueType::Text, READ_ADD),
+    prop("anchor", ValueType::Text, READ_ADD),
+    prop("tooltip", ValueType::Text, READ_ADD),
     prop("tgtFrame", ValueType::Text, Access::READ),
 ];
 
 /// Inline pictures and their Word compatibility copies.
 pub(crate) static PICTURE_PROPS: &[PropSpec] = &[
-    prop("width", ValueType::Length(LengthSpec::EXTENT), READ_SET),
-    prop("height", ValueType::Length(LengthSpec::EXTENT), READ_SET),
+    prop("width", ValueType::Length(LengthSpec::EXTENT), READ_SET_ADD),
+    prop(
+        "height",
+        ValueType::Length(LengthSpec::EXTENT),
+        READ_SET_ADD,
+    ),
     prop("type", ValueType::Token(&PICTURE_TYPE), Access::READ),
-    prop("alt", ValueType::Text, READ_SET),
-    prop("crop", ValueType::Text, READ_SET),
-    prop("cropLeft", ValueType::Text, SET_ONLY),
-    prop("cropTop", ValueType::Text, SET_ONLY),
-    prop("cropRight", ValueType::Text, SET_ONLY),
-    prop("cropBottom", ValueType::Text, SET_ONLY),
-    prop("src", ValueType::Text, SET_ONLY),
+    prop("alt", ValueType::Text, READ_SET_ADD),
+    prop("crop", ValueType::Text, READ_SET_ADD),
+    prop("cropLeft", ValueType::Text, SET_ADD),
+    prop("cropTop", ValueType::Text, SET_ADD),
+    prop("cropRight", ValueType::Text, SET_ADD),
+    prop("cropBottom", ValueType::Text, SET_ADD),
+    prop("src", ValueType::Text, SET_ADD),
 ];
 
 /// Stylesheet entry properties; `basedOn` and `next` name other entries.
@@ -951,14 +963,15 @@ pub(crate) static SECTION_PROPS: &[PropSpec] = &[
 ];
 
 /// A bookmark: its name.
-pub(crate) const BOOKMARK_PROPS: &[PropSpec] = &[prop("name", ValueType::Text, READ_SET)];
+pub(crate) static BOOKMARK_PROPS: &[PropSpec] = &[prop("name", ValueType::Text, READ_SET_ADD)];
 
 /// A field: its type, instruction, lock and whether it has a result.
-pub(crate) const FIELD_PROPS: &[PropSpec] = &[
-    prop("fieldType", ValueType::Text, Access::READ),
-    prop("instruction", ValueType::Text, READ_SET),
+pub(crate) static FIELD_PROPS: &[PropSpec] = &[
+    prop("fieldType", ValueType::Text, READ_ADD),
+    prop("instruction", ValueType::Text, READ_SET_ADD),
     prop("fldLock", ValueType::Bool, Access::READ),
     prop("evaluated", ValueType::Bool, Access::READ),
+    prop("text", ValueType::Text, ADD_ONLY),
 ];
 
 /// A table of contents, from its `TOC` field's switches; each is written
@@ -1470,11 +1483,11 @@ pub(crate) const SETTABLE: &[&str] = &[
     "p", "r", "tbl", "tr", "tc", "header", "footer", "footnote", "endnote", "comment", "section",
     "bookmark", "field", "toc", "tab", "style", "picture",
 ];
-/// Elements the unified RTF writer creates: paragraphs (under the body)
-/// and runs. The body itself is a parent, never added.
-pub(crate) const ADDABLE: &[&str] = &["p", "r", "tab"];
+/// Elements the unified RTF writer creates.
+pub(crate) const ADDABLE: &[&str] = &["p", "r", "tab", "picture", "hyperlink", "bookmark", "field"];
 /// Elements the unified RTF writer removes.
-pub(crate) const REMOVABLE: &[&str] = &["p", "r", "picture", "bookmark", "tab"];
+pub(crate) const REMOVABLE: &[&str] =
+    &["p", "r", "picture", "bookmark", "tab", "field", "hyperlink"];
 
 const fn operation_gap(
     verb: &'static str,
@@ -1507,7 +1520,7 @@ const LIST_EDITOR: &str = "follow-up: native RTF list editor";
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 33] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 31] = [
     operation_gap(
         "get",
         "metadata",
@@ -1677,25 +1690,11 @@ pub(crate) static WRITE_GAPS: [GapSpec; 33] = [
         "hyperlink targets and results are read-only field metadata",
     ),
     operation_gap(
-        "add",
-        "hyperlink",
-        "native-field-editor",
-        FIELD_EDITOR,
-        "the native RTF editor cannot insert or remove hyperlink fields",
-    ),
-    operation_gap(
-        "add",
-        "picture",
-        "native-picture-insertion",
-        PICTURE_EDITOR,
-        "the native RTF editor cannot insert inline pictures",
-    ),
-    operation_gap(
         "remove",
         "picture",
         "native-source-closure",
         PICTURE_EDITOR,
-        "picture removal requires every picture to be a standalone hexadecimal PNG/JPEG body group (no fields, shapes, objects, wrappers or binary payloads) and at most 64 pictures per transaction",
+        "picture removal requires isolated body picture groups or complete Word compatibility pairs",
     ),
     operation_gap(
         "set",
