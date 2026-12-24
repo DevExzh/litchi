@@ -9,6 +9,31 @@ use std::ops::Range;
 pub(super) struct Edits(pub Vec<(Range<usize>, String)>);
 
 impl Edits {
+    #[inline(never)]
+    pub(super) fn number(&mut self, at: Range<usize>, n: u32) {
+        self.push((at, (n + 1).to_string()));
+    }
+
+    #[inline(never)]
+    pub(super) fn formula(
+        &mut self,
+        xml: &str,
+        range: Range<usize>,
+        shift: Shift,
+        sheet: &str,
+        local: Option<bool>,
+    ) -> GridResult<()> {
+        let raw = xml.get(range.clone()).ok_or(INVALID)?;
+        if raw.contains('<') {
+            return Err("formula contains nested XML markup");
+        }
+        let input = quick_xml::escape::unescape(raw).map_err(|_| INVALID)?;
+        if let Some(out) = shift.formula(&input, sheet, local)? {
+            self.push((range, litchi_core::xml::escape_xml(&out)));
+        }
+        Ok(())
+    }
+
     // Share allocation and growth across all grid and metadata edits.
     #[inline(never)]
     pub(super) fn push(&mut self, edit: (Range<usize>, String)) {

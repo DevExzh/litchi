@@ -5,6 +5,7 @@ use super::{GridResult, Shift};
 use litchi_sheet::formula::{CellRef, ErrorValue, Expr, SheetScope, Target, text};
 
 impl Shift {
+    #[inline(never)]
     pub(super) fn interval(self, a: u32, b: u32) -> Option<(u32, u32)> {
         if b < self.at {
             return Some((a, b));
@@ -26,6 +27,7 @@ impl Shift {
         ))
     }
 
+    #[inline(never)]
     pub(super) fn point(self, value: u32) -> Option<u32> {
         self.interval(value, value).map(|(v, _)| v)
     }

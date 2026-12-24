@@ -3,7 +3,6 @@
 use super::body::{self, Edits, Up};
 use super::{Change, GridResult, INVALID, Shift, guard};
 use crate::raw::namespace::is_spreadsheetml_name;
-use litchi_core::xml::escape_xml;
 use litchi_sheet::{Cell, Rect};
 use quick_xml::{NsReader, events::Event};
 
@@ -60,11 +59,15 @@ fn scan(
     let mut prefix = String::new();
     let mut pending = change.filter(|_| shift.insert);
     let mut extent: Option<Rect> = None;
-    let mut include = |rect: Rect| extent = Some(extent.map_or(rect, |a| a.union(rect)));
+    #[inline(never)]
+    fn include(extent: &mut Option<Rect>, rect: Rect) {
+        *extent = Some(extent.map_or(rect, |a| a.union(rect)));
+    }
     if let Some(Change::Rows(at, lines)) = change {
         for (i, line) in lines.iter().enumerate().filter(|(_, l)| l.cells > 0) {
             let r = at + i as u32;
             include(
+                &mut extent,
                 Rect::new(Cell::at(r, 0).map_err(|_| INVALID)?, r + 1, line.cells)
                     .map_err(|_| INVALID)?,
             );
@@ -77,6 +80,7 @@ fn scan(
     let mut column = None;
     let mut breaks = false;
     let mut data = false;
+    let mut formula = None;
     let mut drop_at = None;
     let mut moving = None;
     let mut up = Up::default();
@@ -98,6 +102,10 @@ fn scan(
             Event::End(tag) => {
                 depth = depth.checked_sub(1).ok_or(INVALID)?;
                 let end = bytes.len() - reader.get_ref().len();
+                if let Some((from, local)) = formula.take() {
+                    edits.formula(xml, from..start, shift, sheet, local)?;
+                    continue;
+                }
                 match tag.local_name().as_ref() {
                     b"mergeCells" if change.is_some() && band.is_none() => {
                         let (begin, count, checkpoint) = merges.take().ok_or(INVALID)?;
@@ -143,6 +151,9 @@ fn scan(
             Event::Eof | Event::DocType(_) => return Err(INVALID),
             _ => continue,
         };
+        if formula.is_some() {
+            return Err("formula contains nested XML markup");
+        }
         let end = bytes.len() - reader.get_ref().len();
         let local = tag.local_name();
         let name = local.as_ref();
@@ -195,29 +206,16 @@ fn scan(
             } else {
                 Some(selected)
             };
-            let span = reader.read_to_end(tag.name()).map_err(|_| INVALID)?;
-            let range = end..end
-                .checked_add((span.end - span.start) as usize)
-                .ok_or(INVALID)?;
-            let raw = xml.get(range.clone()).ok_or(INVALID)?;
-            if raw.contains('<') {
-                return Err("formula contains nested XML markup");
+            if drop_at.is_none() {
+                formula = Some((end, local));
             }
-            let input = quick_xml::escape::unescape(raw).map_err(|_| INVALID)?;
-            if drop_at.is_none()
-                && let Some(output) = shift.formula(&input, sheet, local)?
-            {
-                edits.push((range, escape_xml(&output)));
-            }
+            depth += 1;
             continue;
         }
         if name == b"hyperlink" && band.is_none() {
             let loc = attr(b"location")?;
             if !loc.is_empty() {
-                let input = quick_xml::escape::unescape(&xml[loc.clone()]).map_err(|_| INVALID)?;
-                if let Some(output) = shift.formula(&input, sheet, Some(selected))? {
-                    edits.push((loc, escape_xml(&output)));
-                }
+                edits.formula(xml, loc, shift, sheet, Some(selected))?;
             }
         }
         if selected && drop_at.is_none() {
@@ -267,7 +265,7 @@ fn scan(
                         match shift.point(n) {
                             None => remove = true,
                             Some(dest) if dest >= shift.limit() => return Err(INVALID),
-                            Some(dest) if n != dest => edits.push((r, (dest + 1).to_string())),
+                            Some(dest) if n != dest => edits.number(r, dest),
                             _ => {},
                         }
                     }
@@ -313,7 +311,7 @@ fn scan(
                         {
                             up.before_band(end)?;
                         }
-                        include(Rect::single(cell));
+                        include(&mut extent, Rect::single(cell));
                     } else {
                         remove = true;
                     }
@@ -337,10 +335,10 @@ fn scan(
                             return Err(INVALID);
                         }
                         if a != first {
-                            edits.push((lo, (first + 1).to_string()));
+                            edits.number(lo, first);
                         }
                         if b != last {
-                            edits.push((hi, (last + 1).to_string()));
+                            edits.number(hi, last);
                         }
                     } else {
                         remove = true;
@@ -353,60 +351,72 @@ fn scan(
                     merges = Some((start, attr(b"count")?, edits.0.len()));
                     kept = 0;
                 },
-                b"mergeCell" if band.is_none() => {
+                b"mergeCell" => {
                     let r = attr(b"ref")?;
                     let rect = Rect::from_a1(&xml[r.clone()]).map_err(|_| INVALID)?;
                     let origin = rect.start();
-                    remove = shift
-                        .point(if shift.rows {
-                            origin.row().get()
-                        } else {
-                            origin.column().get()
-                        })
-                        .is_none();
-                    if !remove {
-                        let out = shift.ranges(&xml[r.clone()], false)?;
-                        let new = Rect::from_a1(out.as_deref().unwrap_or(&xml[r.clone()]))
-                            .map_err(|_| INVALID)?;
-                        if new.rows() == 1 && new.columns() == 1 {
-                            remove = true;
-                        } else {
-                            include(new);
-                            kept += 1;
-                            if let Some(value) = out {
-                                edits.push((r, value));
+                    if let Some(area) = band {
+                        let (r, c) = rect.end();
+                        if r > area.start().row().get()
+                            && c > area.start().column().get()
+                            && if shift.rows {
+                                origin.column().get() < area.end().1
+                            } else {
+                                origin.row().get() < area.end().0
+                            }
+                        {
+                            return Err("cell shift intersects a merged range");
+                        }
+                        include(&mut extent, rect);
+                    } else {
+                        remove = shift
+                            .point(if shift.rows {
+                                origin.row().get()
+                            } else {
+                                origin.column().get()
+                            })
+                            .is_none();
+                        if !remove {
+                            let out = shift.ranges(&xml[r.clone()], false)?;
+                            let new = Rect::from_a1(out.as_deref().unwrap_or(&xml[r.clone()]))
+                                .map_err(|_| INVALID)?;
+                            if new.rows() == 1 && new.columns() == 1 {
+                                remove = true;
+                            } else {
+                                include(&mut extent, new);
+                                kept += 1;
+                                if let Some(value) = out {
+                                    edits.push((r, value));
+                                }
                             }
                         }
                     }
                 },
                 b"rowBreaks" | b"colBreaks" => breaks = (name == b"rowBreaks") == shift.rows,
-                b"brk" if breaks && band.is_none() => {
-                    let id = attr(b"id")?;
-                    let n = number(&xml[id.clone()])?;
-                    if n >= shift.limit() {
-                        return Err(INVALID);
-                    }
-                    let dest = shift
-                        .point(n)
-                        .filter(|&d| d < shift.limit())
-                        .ok_or("cannot delete a page break")?;
-                    if dest != n {
-                        edits.push((id, (dest + 1).to_string()));
-                    }
-                },
-                b"pane" if band.is_none() => {
-                    let split = attr(if shift.rows { b"ySplit" } else { b"xSplit" })?;
-                    if !split.is_empty() {
-                        if value(b"state")? != "frozen" {
+                b"brk" | b"pane" if band.is_none() && (name == b"pane" || breaks) => {
+                    let pane = name == b"pane";
+                    let key = if !pane {
+                        b"id".as_slice()
+                    } else if shift.rows {
+                        b"ySplit"
+                    } else {
+                        b"xSplit"
+                    };
+                    let span = attr(key)?;
+                    if !span.is_empty() && (!pane || &xml[span.clone()] != "0") {
+                        if pane && value(b"state")? != "frozen" {
                             return Err("cannot shift split panes");
                         }
-                        let n = xml[split.clone()].parse::<u32>().map_err(|_| INVALID)?;
+                        let n = number(&xml[span.clone()])?;
                         if n >= shift.limit() {
                             return Err(INVALID);
                         }
-                        if n > shift.at {
-                            let end = shift.point(n - 1).ok_or("deletion overlaps frozen panes")?;
-                            edits.push((split, (end + 1).to_string()));
+                        let dest = shift
+                            .point(n)
+                            .filter(|&d| d < shift.limit())
+                            .ok_or("shift crosses a page break or frozen pane boundary")?;
+                        if n != dest {
+                            edits.number(span, dest);
                         }
                     }
                 },
@@ -422,35 +432,21 @@ fn scan(
                 },
                 _ => {},
             }
-            for key in [b"ref".as_slice(), b"sqref", b"activeCell", b"topLeftCell"] {
-                let range = attr(key)?;
-                if range.is_empty()
-                    || name == b"dimension"
-                    || (name == b"mergeCell" && band.is_none())
-                {
-                    continue;
-                }
+            if band.is_none()
+                && !remove
+                && !matches!(
+                    name,
+                    b"dimension" | b"mergeCell" | b"row" | b"col" | b"c" | b"v" | b"t"
+                )
+            {
                 let selection = matches!(name, b"selection" | b"pane" | b"sheetView");
-                if let Some(area) = band {
-                    // Cell shifts never rewrite formulas or range metadata.
-                    // A merged cell in the moving band cannot be split.
-                    if name == b"mergeCell" {
-                        let merge = Rect::from_a1(&xml[range]).map_err(|_| INVALID)?;
-                        let (r, c) = merge.end();
-                        if r > area.start().row().get()
-                            && c > area.start().column().get()
-                            && if shift.rows {
-                                merge.start().column().get() < area.end().1
-                            } else {
-                                merge.start().row().get() < area.end().0
-                            }
-                        {
-                            return Err("cell shift intersects a merged range");
-                        }
-                        include(merge);
+                for key in [b"ref".as_slice(), b"sqref", b"activeCell", b"topLeftCell"] {
+                    let range = attr(key)?;
+                    if !range.is_empty()
+                        && let Some(out) = shift.ranges(&xml[range.clone()], selection)?
+                    {
+                        edits.push((range, out));
                     }
-                } else if !remove && let Some(out) = shift.ranges(&xml[range.clone()], selection)? {
-                    edits.push((range, out));
                 }
             }
         }
