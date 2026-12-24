@@ -1,11 +1,10 @@
 //! Compare the placeholders of a deck with those that a replay adds.
 use super::losses::{Kept, Loss, Losses};
-use super::{ElementKind, File, FileFormat, Kind, Layout, Out, Props, Result, ShapeEnum};
+use super::{ElementKind, File, FileFormat, Layout, Out, Props, Result, ShapeEnum, bodies};
 use crate::batch::{BatchItem, BatchMode};
 use crate::format::ppt::{layout::names, node::length};
 use crate::{Key, value::Color};
 use litchi_ppt::odraw::{self, prop::Id};
-use litchi_ppt::shapes::shape::Shape as _;
 use litchi_ppt::{Presentation, Slide, text_edit::TextRuns};
 use std::borrow::Cow;
 
@@ -50,7 +49,7 @@ pub(super) fn has_body(layout: Layout) -> bool {
 /// What a replay gives the title and the body of one layout.
 struct Slots {
     layout: Layout,
-    found: [Option<(Bounds, Values)>; 2],
+    found: [Option<Placed>; 2],
 }
 
 /// A new deck with one slide of each layout in use.
@@ -91,30 +90,16 @@ impl Probe {
         if let File::Ppt(deck) = &file {
             let reader = deck.reader()?;
             for (index, slots) in slots.iter_mut().enumerate() {
-                let Some(page) = reader.slide_at(index)? else {
-                    continue;
-                };
-                for shape in page.shapes()? {
-                    let ShapeEnum::Placeholder(p) = shape else {
-                        continue;
-                    };
-                    let slot = usize::from(!matches!(
-                        p.placeholder_type(),
-                        Kind::Title | Kind::CenterTitle | Kind::VerticalTextTitle
-                    ));
-                    if let Some(runs) = reader.shared_shape_text_runs(index, shape.id())?
-                        && slots.found[slot].is_none()
-                    {
-                        let values = values(reader, &page, &runs)?;
-                        slots.found[slot] = Some((p.bounds(), values));
-                    }
+                if let Some(page) = reader.slide_at(index)? {
+                    let mut known = Losses::default();
+                    slots.found = bodies(reader, &page, index, slots.layout, 0, &mut known)?;
                 }
             }
         }
         Ok(Self { file, slots })
     }
 
-    fn slot(&self, place: &Placed) -> Option<&(Bounds, Values)> {
+    fn slot(&self, place: &Placed) -> Option<&Placed> {
         self.slots
             .iter()
             .find(|slots| slots.layout == place.layout)
@@ -127,7 +112,7 @@ impl Probe {
         for place in placed {
             if self
                 .slot(place)
-                .is_none_or(|(bounds, _)| *bounds == place.bounds)
+                .is_none_or(|usual| usual.bounds == place.bounds)
             {
                 continue;
             }
@@ -150,7 +135,8 @@ impl Probe {
         };
         let mut complete = true;
         for place in placed {
-            let (Some(format), Some((_, usual))) = (&place.format, self.slot(place)) else {
+            let usual = self.slot(place).and_then(|usual| usual.format.as_ref());
+            let (Some(format), Some(usual)) = (&place.format, usual) else {
                 continue;
             };
             complete &= format.complete;
@@ -163,7 +149,7 @@ impl Probe {
                     complete = false;
                     continue;
                 };
-                if usual[i].as_ref() == Some(value) {
+                if usual.values[i].as_ref() == Some(value) {
                     continue;
                 }
                 // A replay cannot add fonts to the deck.
@@ -325,11 +311,7 @@ pub(super) struct Format {
     complete: bool,
 }
 
-pub(super) fn format(
-    reader: &Presentation,
-    page: &Slide<'_>,
-    runs: &TextRuns,
-) -> Result<Option<Format>> {
+pub(super) fn format(reader: &Presentation, page: &Slide<'_>, runs: &TextRuns) -> Result<Format> {
     let end = runs.text().encode_utf16().count();
     let mut own = 0;
     for run in runs.runs().iter().filter(|run| run.start < end) {
@@ -337,16 +319,9 @@ pub(super) fn format(
     }
     let known = KEYS.iter().fold(0, |known, (_, mask)| known | mask);
     let complete = !runs.has_paragraph_styles() && !runs.has_languages() && own & !known == 0;
-    if own == 0 && complete {
-        return Ok(None);
-    }
-    Ok(Some(Format {
+    Ok(Format {
         own,
-        values: if own & known == 0 {
-            Default::default()
-        } else {
-            values(reader, page, runs)?
-        },
+        values: values(reader, page, runs)?,
         complete,
-    }))
+    })
 }

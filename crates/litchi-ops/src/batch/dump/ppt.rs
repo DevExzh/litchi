@@ -13,7 +13,7 @@ use litchi_ppt::shapes::{PlaceholderType as Kind, ShapeEnum};
 use litchi_ppt::writer::spec::SlideLayoutType as Layout;
 use litchi_ppt::{Presentation, Slide};
 use losses::{Kept, Loss, Losses};
-use placeholder::{Placed, push};
+use placeholder::{Command, Placed, push};
 
 pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     if let Some(error) = crate::format::ppt::powerpoint95_refusal(source, "dumping") {
@@ -113,13 +113,9 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             if place.hidden != hidden || place.look.is_empty() {
                 continue;
             }
-            let bytes = 64 + 2 * placeholder::text_bytes(&place.look);
-            if out.items.len() < room && history.revision(&[place.slide], bytes, None) {
-                out.set(&place.path, std::mem::take(&mut place.look));
-                continue;
-            }
-            losses.exceed(Kept::Look, 1);
-            if hidden {
+            let look = std::mem::take(&mut place.look);
+            let look = (place.slide, place.path.clone(), look, Kept::Look);
+            if !keep(out, &mut history, &mut losses, look) && hidden {
                 losses.add(Loss::Hidden);
                 if let Some(props) = &mut out.items[place.item].props {
                     props.empty(["title", "text"][place.slot]);
@@ -154,21 +150,34 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             }
         }
     }
-    for (slide, path, props, kept) in commands {
-        let text = match kept {
-            Kept::Format => Some(64),
-            // The hyperlink object, with its address three times in UTF-16.
-            Kept::Link => Some(256 + 6 * placeholder::text_bytes(&props)),
-            _ => None,
-        };
-        if out.items.len() < room && history.revision(&[slide], 64, text) {
-            out.set(&path, props);
-        } else {
-            losses.exceed(kept, 1);
-        }
+    for command in commands {
+        keep(out, &mut history, &mut losses, command);
     }
     losses.warn(out);
     file.check_source()
+}
+
+/// Adds a command of one revision if a replay has room for it, or counts it
+/// as left out.
+#[inline(never)]
+fn keep(out: &mut Out, history: &mut History, losses: &mut Losses, command: Command) -> bool {
+    let (slide, path, props, kept) = command;
+    let bytes = placeholder::text_bytes(&props);
+    let (extra, text) = match kept {
+        Kept::Look => (64 + 2 * bytes, None),
+        Kept::Format => (64, Some(64)),
+        // The hyperlink object, with its address three times in UTF-16.
+        Kept::Link => (64, Some(256 + 6 * bytes)),
+        Kept::Position | Kept::Background => (64, None),
+    };
+    let fits = out.items.len() < SemanticLimits::default().max_operations()
+        && history.revision(&[slide], extra, text);
+    if fits {
+        out.set(&path, props);
+    } else {
+        losses.exceed(kept, 1);
+    }
+    fits
 }
 
 /// The first title and the first body placeholder of a slide.
@@ -255,7 +264,7 @@ fn bodies(
             if !runs.links().is_empty() {
                 losses.add(Loss::Links);
             }
-            format = placeholder::format(reader, page, runs)?;
+            format = Some(placeholder::format(reader, page, runs)?);
         }
         bodies[slot] = Some(Placed {
             slide,
