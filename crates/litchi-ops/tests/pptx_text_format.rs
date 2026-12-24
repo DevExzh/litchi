@@ -616,9 +616,7 @@ fn cell_text_and_border_can_be_changed_together() {
     let border = "border.left=2pt dash FF0000";
     for fields in [[border, "text=New"], ["text=New", border]] {
         let file = open(&fixture(), false);
-        let next = file
-            .set(CELL, litchi_ops::props::wire_entries(fields))
-            .unwrap();
+        let next = file.set(CELL, props::wire_entries(fields)).unwrap();
         let changed = reopen(&next, false);
         assert_eq!(text(&changed, CELL), "New");
         assert_eq!(
