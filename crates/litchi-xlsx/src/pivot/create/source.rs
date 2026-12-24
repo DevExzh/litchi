@@ -96,9 +96,16 @@ impl Source {
                 "pivot source exceeds two million cells",
             ));
         }
+        // Excel qualifies local names and direct ranges. Global names and
+        // tables are identified by name alone.
+        let qualified = name.as_ref().is_none_or(|name| {
+            book.defined_names().iter().any(|d| {
+                d.local_sheet_id == Some(sheet.position() as u32) && equivalent(&d.name, name)
+            })
+        });
         let mut cache = Definition {
             id: Some("rId1".into()),
-            source_worksheet: Some(sheet.name().to_owned()),
+            source_worksheet: qualified.then(|| sheet.name().to_owned()),
             source_ref: name.is_none().then(|| area.a1()),
             source_name: name,
             record_count: Some(area.rows() - 1),
