@@ -57,6 +57,8 @@ pub(in crate::format::xlsb) struct Renamed(usize, usize, String);
 pub(in crate::format::xlsb) struct Headers {
     sheet: usize,
     tables: Vec<Header>,
+    /// The workbook that supplies number formats, once a number needs one.
+    book: Option<xlsb::Package>,
 }
 
 impl Headers {
@@ -78,7 +80,11 @@ impl Headers {
                 repeated: 0,
             })
             .collect();
-        Ok(Some(Self { sheet, tables }))
+        Ok(Some(Self {
+            sheet,
+            tables,
+            book: None,
+        }))
     }
 
     fn find(&self, at: Reference) -> Option<(usize, usize)> {
@@ -129,8 +135,11 @@ impl Headers {
                     Scalar::Number(n) => CellValue::Float(*n),
                     _ => CellValue::Empty,
                 };
-                let base = file.editor_for_write()?;
-                let book = projection(&base)?;
+                let base = match &mut self.book {
+                    Some(base) => base,
+                    slot => slot.insert(xlsb::Package::clone(&*file.editor_for_write()?)),
+                };
+                let book = projection(base)?;
                 let text = match code {
                     Some(code) => litchi_sheet::number_format::display(
                         &cell,
