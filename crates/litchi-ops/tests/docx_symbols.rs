@@ -261,3 +261,15 @@ fn symbols_in_deletions_are_not_shown_and_field_results_show_theirs() {
     assert_eq!(text(&file, "/field[1]"), "r\u{f0fe}");
     assert_eq!(file.text().unwrap().matches('\u{f0fe}').count(), 2);
 }
+
+#[test]
+fn a_dump_says_that_symbols_lose_their_font() {
+    let dump = |content: &str| {
+        let file = body(&format!("<w:p><w:r><w:t>a</w:t>{content}</w:r></w:p>"));
+        let dump = file.dump().unwrap();
+        (dump.items().len(), dump.warnings().len())
+    };
+    let (plain, none) = dump("<w:t>symbol</w:t>");
+    assert_eq!(none, 0);
+    assert_eq!(dump(SYMBOL), (plain, 1));
+}

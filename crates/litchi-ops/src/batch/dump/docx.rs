@@ -73,7 +73,13 @@ fn warn(out: &mut Out, message: String) {
 /// Complete a dump whose content is known: table formatting and pictures.
 pub(super) fn finish(out: &mut Out, body: &litchi_docx::Blocks) -> Result<()> {
     Tables::finish(out, body)?;
-    if skipped_pictures(body) {
+    if has_element(body, &[b"sym"]) {
+        warn(
+            out,
+            "dump writes characters of symbol fonts without their font".into(),
+        );
+    }
+    if has_element(body, &[b"blip", b"imagedata"]) {
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
             "dump skipped pictures in the DOCX body",
@@ -374,12 +380,13 @@ impl Table {
 
 // The ordinary paragraph view lists runs, not pictures. Inspect only the
 // cached visible blocks, without resolving image relationships or media.
-fn skipped_pictures(blocks: &litchi_docx::Blocks) -> bool {
+fn has_element(blocks: &litchi_docx::Blocks, names: &[&[u8]]) -> bool {
     use quick_xml::events::Event;
     blocks.iter().any(|block| {
         let xml = block.xml_bytes();
-        if memchr::memmem::find(xml, b"blip").is_none()
-            && memchr::memmem::find(xml, b"imagedata").is_none()
+        if names
+            .iter()
+            .all(|name| memchr::memmem::find(xml, name).is_none())
         {
             return false;
         }
@@ -387,7 +394,7 @@ fn skipped_pictures(blocks: &litchi_docx::Blocks) -> bool {
         loop {
             match reader.read_event() {
                 Ok(Event::Start(tag) | Event::Empty(tag))
-                    if matches!(tag.local_name().as_ref(), b"blip" | b"imagedata") =>
+                    if names.contains(&tag.local_name().as_ref()) =>
                 {
                     return true;
                 },
