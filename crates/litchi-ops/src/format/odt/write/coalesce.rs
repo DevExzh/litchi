@@ -271,6 +271,13 @@ impl Run {
             return true;
         }
         let BodyPlan { id, range, staged } = plan;
+        if plan.operations() == 0
+            && (!self.styles.is_empty()
+                || self.touched.contains_key(&range.start)
+                || self.formatting == Some(*id))
+        {
+            return true;
+        }
         // An equal-value check must see the previous set on this paragraph.
         if staged.reads_paragraph
             && (self.touched.contains_key(&range.start) || self.changed_parent(*id))
@@ -372,6 +379,10 @@ impl Run {
                 return Ok(changed);
             },
         };
+        if plan.operations() == 0 {
+            self.first_index.get_or_insert(index);
+            return Ok(false);
+        }
         let operations = self.operations.saturating_add(plan.operations());
         bound(
             LimitKind::Operations,

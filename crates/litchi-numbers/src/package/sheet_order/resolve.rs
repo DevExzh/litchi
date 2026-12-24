@@ -1,10 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
-use litchi_iwa_core::{ArchiveObject, RawMessage};
-use litchi_iwa_protos::numbers_sheet_order_codec::{
-    self, DecodeOptions, DecodeReport, DocumentSheetOrderSnapshot, ReferenceSnapshot,
-    TreeNodeSnapshot,
+use litchi_iwa_codecs::numbers::sheet_order::{
+    self as numbers_sheet_order_codec, DecodeOptions, DecodeReport, DocumentSheetOrderSnapshot,
+    ReferenceSnapshot, TreeNodeSnapshot,
 };
+use litchi_iwa_core::{ArchiveObject, RawMessage};
 
 use super::super::{
     DOCUMENT_MESSAGE_TYPE, FORM_BASED_SHEET_MESSAGE_TYPE, Package, Resolved, SHEET_MESSAGE_TYPE,

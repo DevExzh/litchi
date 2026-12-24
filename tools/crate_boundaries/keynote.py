@@ -3251,15 +3251,12 @@ KEYNOTE_SLIDE_TABLE_SORT_PROTO_ORIGINS = frozenset(
     {"buffa", "prost", "prost_types", "kn", "tst", "tsp", "tsd"}
 )
 KEYNOTE_SLIDE_TABLE_SORT_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/numbers_table_sort_order_codec.rs"
+    "crates/litchi-iwa-codecs/src/table/sort_order.rs"
 )
 KEYNOTE_SLIDE_TABLE_SORT_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
+    "crates/litchi-iwa-codecs/src/table/mod.rs"
 )
-KEYNOTE_SLIDE_TABLE_SORT_CODEC_MODULES = (
-    "numbers_table_sort_order_codec",
-    "table_sort_order_codec",
-)
+KEYNOTE_SLIDE_TABLE_SORT_CODEC_MODULES = ("sort_order",)
 KEYNOTE_SLIDE_TABLE_SORT_CODEC_REQUIRED_APIS = (
     "SortOrderSnapshot",
     "decode_table_model_sort_order_with_report",
@@ -3283,7 +3280,7 @@ KEYNOTE_SLIDE_TABLE_SORT_PACKAGE_MARKER_GROUPS = {
         "budget",
     ),
     "strict neutral codec": (
-        "sort_order_codec",
+        "litchi_iwa_codecs::table::sort_order",
         "decode_table_model_sort_order_with_report",
         "prepare_table_model_sort_order_rewrite",
     ),
@@ -3472,15 +3469,12 @@ KEYNOTE_SLIDE_TABLE_PHYSICAL_SORT_ACTIVATION = re.compile(
     r"(?<![A-Za-z0-9_])KEYNOTE_PHYSICAL_SORT_OWNER_ACTIVE(?![A-Za-z0-9_])"
 )
 KEYNOTE_SLIDE_TABLE_PHYSICAL_SORT_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/numbers_table_physical_sort_codec.rs"
+    "crates/litchi-iwa-codecs/src/table/physical_sort.rs"
 )
 KEYNOTE_SLIDE_TABLE_PHYSICAL_SORT_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
+    "crates/litchi-iwa-codecs/src/table/mod.rs"
 )
-KEYNOTE_SLIDE_TABLE_PHYSICAL_SORT_CODEC_MODULES = (
-    "numbers_table_physical_sort_codec",
-    "table_physical_sort_codec",
-)
+KEYNOTE_SLIDE_TABLE_PHYSICAL_SORT_CODEC_MODULES = ("physical_sort",)
 # Keep codec API checks tolerant of a neutral table_* alias while still
 # requiring the prepared, lazy rewrite lifecycle. The first spelling is the
 # canonical one used by the focused owner and by the boundary fixtures.
@@ -3710,12 +3704,12 @@ KEYNOTE_SLIDE_TABLE_PHYSICAL_SORT_TEST_SOURCES = (
 )
 KEYNOTE_SLIDE_TABLE_PHYSICAL_SORT_FUZZ_SOURCES = (
     Path(
-        "crates/litchi-iwa-protos/fuzz/fuzz_targets/keynote_table_physical_sort_codec.rs"
+        "crates/litchi-iwa-codecs/fuzz/fuzz_targets/keynote_table_physical_sort_codec.rs"
     ),
     Path("crates/litchi-keynote/fuzz/fuzz_targets/keynote_slide_table_physical_sort.rs"),
 )
 KEYNOTE_SLIDE_TABLE_PHYSICAL_SORT_FUZZ_CORPORA = (
-    Path("crates/litchi-iwa-protos/fuzz/corpus/keynote_table_physical_sort_codec"),
+    Path("crates/litchi-iwa-codecs/fuzz/corpus/keynote_table_physical_sort_codec"),
     Path("crates/litchi-keynote/fuzz/corpus/keynote_slide_table_physical_sort"),
 )
 # A short-lived neutral spelling was used by the first physical-sort handoff.
@@ -3726,9 +3720,9 @@ KEYNOTE_SLIDE_TABLE_PHYSICAL_SORT_FUZZ_CORPORA = (
 KEYNOTE_SLIDE_TABLE_PHYSICAL_SORT_FUZZ_CODEC_ALTERNATES = (
     (
         Path(
-            "crates/litchi-iwa-protos/fuzz/fuzz_targets/numbers_table_physical_sort_codec.rs"
+            "crates/litchi-iwa-codecs/fuzz/fuzz_targets/numbers_table_physical_sort_codec.rs"
         ),
-        Path("crates/litchi-iwa-protos/fuzz/corpus/numbers_table_physical_sort_codec"),
+        Path("crates/litchi-iwa-codecs/fuzz/corpus/numbers_table_physical_sort_codec"),
     ),
 )
 KEYNOTE_SLIDE_TABLE_SORT_FORBIDDEN_OWNER_PATTERNS = (
@@ -4136,12 +4130,12 @@ KEYNOTE_SLIDE_TABLE_NAME_PUBLIC_RAW_ID_PARAMETER = re.compile(
     r"(?=$|[^A-Za-z0-9_])"
 )
 KEYNOTE_SLIDE_TABLE_NAME_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/table_model_discovery_codec.rs"
+    "crates/litchi-iwa-codecs/src/table/model_discovery.rs"
 )
 KEYNOTE_SLIDE_TABLE_NAME_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
+    "crates/litchi-iwa-codecs/src/table/mod.rs"
 )
-KEYNOTE_SLIDE_TABLE_NAME_CODEC_MODULE = "table_model_discovery_codec"
+KEYNOTE_SLIDE_TABLE_NAME_CODEC_MODULE = "model_discovery"
 KEYNOTE_SLIDE_TABLE_NAME_CODEC_REQUIRED_APIS = (
     "DecodeError",
     "DecodeOptions",
@@ -4356,15 +4350,12 @@ KEYNOTE_SLIDE_TABLE_HEADERS_PROTO_ORIGINS = frozenset(
     {"buffa", "prost", "prost_types", "kn", "tst", "tsd", "tsp", "litchi_iwa_codecs", "litchi_iwa_protos"}
 )
 KEYNOTE_SLIDE_TABLE_HEADERS_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/numbers_table_header_settings_codec.rs"
+    "crates/litchi-iwa-codecs/src/table/header_settings.rs"
 )
 KEYNOTE_SLIDE_TABLE_HEADERS_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
+    "crates/litchi-iwa-codecs/src/table/mod.rs"
 )
-KEYNOTE_SLIDE_TABLE_HEADERS_CODEC_MODULES = (
-    "numbers_table_header_settings_codec",
-    "table_header_settings_codec",
-)
+KEYNOTE_SLIDE_TABLE_HEADERS_CODEC_MODULES = ("header_settings",)
 KEYNOTE_SLIDE_TABLE_HEADERS_CODEC_REQUIRED_APIS = (
     "DecodeOptions",
     "DecodeError",
@@ -4509,11 +4500,11 @@ KEYNOTE_SLIDE_TABLE_HEADERS_TEST_SOURCES = (
     Path("crates/litchi-keynote/tests/slide_table_headers.rs"),
 )
 KEYNOTE_SLIDE_TABLE_HEADERS_FUZZ_SOURCES = (
-    Path("crates/litchi-iwa-protos/fuzz/fuzz_targets/numbers_table_header_settings_codec.rs"),
+    Path("crates/litchi-iwa-codecs/fuzz/fuzz_targets/numbers_table_header_settings_codec.rs"),
     Path("crates/litchi-keynote/fuzz/fuzz_targets/keynote_slide_table_headers.rs"),
 )
 KEYNOTE_SLIDE_TABLE_HEADERS_FUZZ_CORPORA = (
-    Path("crates/litchi-iwa-protos/fuzz/corpus/numbers_table_header_settings_codec"),
+    Path("crates/litchi-iwa-codecs/fuzz/corpus/numbers_table_header_settings_codec"),
     Path("crates/litchi-keynote/fuzz/corpus/keynote_slide_table_headers"),
 )
 
@@ -4632,12 +4623,12 @@ KEYNOTE_SLIDE_TABLE_APPEARANCE_PROTO_ORIGINS = frozenset(
     {"buffa", "prost", "prost_types", "kn", "tst", "tsd", "tsp", "litchi_iwa_codecs", "litchi_iwa_protos"}
 )
 KEYNOTE_SLIDE_TABLE_APPEARANCE_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/table_appearance_codec.rs"
+    "crates/litchi-iwa-codecs/src/table/appearance.rs"
 )
 KEYNOTE_SLIDE_TABLE_APPEARANCE_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
+    "crates/litchi-iwa-codecs/src/table/mod.rs"
 )
-KEYNOTE_SLIDE_TABLE_APPEARANCE_CODEC_MODULES = ("table_appearance_codec",)
+KEYNOTE_SLIDE_TABLE_APPEARANCE_CODEC_MODULES = ("appearance",)
 KEYNOTE_SLIDE_TABLE_APPEARANCE_CODEC_REQUIRED_APIS = (
     "DecodeOptions",
     "DecodeError",
@@ -4679,11 +4670,11 @@ KEYNOTE_SLIDE_TABLE_APPEARANCE_TEST_SOURCES = (
     Path("crates/litchi-keynote/tests/slide_table_appearance.rs"),
 )
 KEYNOTE_SLIDE_TABLE_APPEARANCE_FUZZ_SOURCES = (
-    Path("crates/litchi-iwa-protos/fuzz/fuzz_targets/table_appearance.rs"),
+    Path("crates/litchi-iwa-codecs/fuzz/fuzz_targets/table_appearance.rs"),
     Path("crates/litchi-keynote/fuzz/fuzz_targets/keynote_slide_table_appearance.rs"),
 )
 KEYNOTE_SLIDE_TABLE_APPEARANCE_FUZZ_CORPORA = (
-    Path("crates/litchi-iwa-protos/fuzz/corpus/table_appearance"),
+    Path("crates/litchi-iwa-codecs/fuzz/corpus/table_appearance"),
     Path("crates/litchi-keynote/fuzz/corpus/keynote_slide_table_appearance"),
 )
 KEYNOTE_SLIDE_TABLE_APPEARANCE_OWNER_MARKER_GROUPS = {
@@ -7459,7 +7450,7 @@ def _keynote_slide_table_appearance_check_codec(root: Path) -> list[str]:
             "focused litchi-keynote slide-table appearance public API is missing "
             f"strict neutral codec source: {KEYNOTE_SLIDE_TABLE_APPEARANCE_CODEC_SOURCE}"
         ]
-    codec_raw_source = codec_path.read_text(encoding="utf-8")
+    codec_raw_source = iwa_codec_source(codec_path)
     codec_source = _mask_rust_cfg_test_items(codec_raw_source)
     codec_code = _mask_rust_non_code(codec_source)
     for api in KEYNOTE_SLIDE_TABLE_APPEARANCE_CODEC_REQUIRED_APIS:
@@ -16718,7 +16709,7 @@ def audit_keynote_slide_table_sort_facade_source_topology(
             f"codec source: {KEYNOTE_SLIDE_TABLE_SORT_CODEC_SOURCE}"
         )
     else:
-        codec_source = _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+        codec_source = _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
         codec_code = _mask_rust_non_code(codec_source)
         for api in KEYNOTE_SLIDE_TABLE_SORT_CODEC_REQUIRED_APIS:
             if re.search(
@@ -17228,7 +17219,7 @@ def _audit_keynote_slide_table_physical_sort_codec(
         )
         return violations
 
-    raw_codec = codec_path.read_text(encoding="utf-8")
+    raw_codec = iwa_codec_source(codec_path)
     codec_source = _mask_rust_cfg_test_items(raw_codec)
     codec_code = _mask_rust_non_code(codec_source)
     for label, names in KEYNOTE_SLIDE_TABLE_PHYSICAL_SORT_CODEC_REQUIRED_APIS.items():
@@ -17366,7 +17357,7 @@ def audit_keynote_slide_table_physical_sort_resource_source_topology(
     )
     codec = (
         _mask_rust_non_code(
-            _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+            _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
         )
         if codec_path.is_file()
         else ""
@@ -17965,7 +17956,7 @@ def _keynote_slide_table_name_check_codec(root: Path) -> list[str]:
             f"codec source: {KEYNOTE_SLIDE_TABLE_NAME_CODEC_SOURCE}"
         ]
 
-    codec_raw_source = codec_path.read_text(encoding="utf-8")
+    codec_raw_source = iwa_codec_source(codec_path)
     codec_source = _mask_rust_cfg_test_items(codec_raw_source)
     codec_code = _mask_rust_non_code(codec_source)
     for api in KEYNOTE_SLIDE_TABLE_NAME_CODEC_REQUIRED_APIS:
@@ -18458,7 +18449,7 @@ def _keynote_slide_table_headers_check_codec(
             "focused litchi-keynote slide-table headers public API is missing strict neutral "
             f"codec source: {KEYNOTE_SLIDE_TABLE_HEADERS_CODEC_SOURCE}"
         ]
-    codec_raw_source = codec_path.read_text(encoding="utf-8")
+    codec_raw_source = iwa_codec_source(codec_path)
     codec_source = _mask_rust_cfg_test_items(codec_raw_source)
     codec_code = _mask_rust_non_code(codec_source)
     for api in KEYNOTE_SLIDE_TABLE_HEADERS_CODEC_REQUIRED_APIS:

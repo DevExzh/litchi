@@ -965,7 +965,7 @@ where
             icon_set_type: icon_set as u8,
             cfvos,
             show_value: flags & 0x02 == 0,
-            reverse: flags & 0x04 == 0,
+            reverse: flags & 0x04 != 0,
         })
     }
 

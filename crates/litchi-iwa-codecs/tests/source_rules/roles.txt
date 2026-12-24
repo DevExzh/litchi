@@ -10,7 +10,12 @@ fuzz/fuzz_targets/keynote_chart_legend_codec.rs fuzz
 fuzz/fuzz_targets/keynote_chart_title_codec.rs fuzz
 fuzz/fuzz_targets/keynote_movie_caption.rs fuzz
 fuzz/fuzz_targets/keynote_movie_geometry_codec.rs fuzz
+fuzz/fuzz_targets/keynote_table_physical_sort_codec.rs fuzz
+fuzz/fuzz_targets/keynote_table_physical_sort_codec/fixtures.rs fuzz
 fuzz/fuzz_targets/movie_playback_codec.rs fuzz
+fuzz/fuzz_targets/numbers_table_header_settings_codec.rs fuzz
+fuzz/fuzz_targets/numbers_table_sort_order_codec.rs fuzz
+fuzz/fuzz_targets/numbers_table_title_codec.rs fuzz
 fuzz/fuzz_targets/pages_body_footnote_codec.rs fuzz
 fuzz/fuzz_targets/pages_drawable_order_codec.rs fuzz
 fuzz/fuzz_targets/pages_footnote_codec.rs fuzz
@@ -18,6 +23,10 @@ fuzz/fuzz_targets/pages_footnote_graph_codec.rs fuzz
 fuzz/fuzz_targets/pages_header_footer_codec.rs fuzz
 fuzz/fuzz_targets/pages_movie_caption_codec.rs fuzz
 fuzz/fuzz_targets/pages_section_codec.rs fuzz
+fuzz/fuzz_targets/pages_section_text_codec.rs fuzz
+fuzz/fuzz_targets/table_appearance.rs fuzz
+fuzz/fuzz_targets/table_info_codec.rs fuzz
+fuzz/fuzz_targets/table_model_discovery_codec.rs fuzz
 src/chart/arrangement.rs wire
 src/chart/arrangement/read.rs lazy buffa_chart_arrangement_generated
 src/chart/arrangement/rewrite.rs wire
@@ -182,6 +191,10 @@ src/keynote/theme/rewrite.rs raw
 src/keynote/theme/tests.rs test
 src/keynote/theme/wire.rs raw
 src/lib.rs structural
+src/numbers/mod.rs structural
+src/numbers/names.rs lazy buffa_numbers_names_generated
+src/numbers/sheet_order.rs lazy buffa_numbers_sheet_order_generated
+src/numbers/sheet_order/tests.rs test
 src/pages/body.rs wire
 src/pages/body/read.rs lazy buffa_pages_body_generated
 src/pages/body/tests.rs test
@@ -224,6 +237,19 @@ src/pages/section_background/read.rs lazy buffa_pages_section_background_generat
 src/pages/section_background/rewrite.rs raw
 src/pages/section_background/tests.rs test
 src/pages/section_background/wire.rs raw
+src/reference.rs raw
+src/scalar.rs raw
+src/table/appearance.rs raw
+src/table/appearance/rewrite.rs raw
+src/table/appearance/style.rs raw
+src/table/appearance/stylesheet.rs raw
+src/table/appearance/tests.rs test
+src/table/appearance/wire.rs raw
+src/table/group_node_category.rs lazy buffa_group_node_category_generated
+src/table/header_settings.rs lazy buffa_numbers_table_header_settings_generated
+src/table/header_settings/rewrite.rs wire
+src/table/header_settings/tests.rs test
+src/table/header_settings/wire.rs wire
 src/table/hidden_state.rs wire
 src/table/hidden_state/accounting.rs wire
 src/table/hidden_state/canonical.rs raw
@@ -246,7 +272,35 @@ src/table/hidden_state/tests.rs test
 src/table/hidden_state/tests/requirements_tests.rs test
 src/table/hidden_state/validate.rs raw
 src/table/hidden_state/wire.rs wire
+src/table/info.rs wire
+src/table/info/emit.rs wire
+src/table/info/read.rs lazy buffa_drawable_parent_generated buffa_table_info_generated
+src/table/info/rewrite.rs raw
+src/table/info/tests.rs test
+src/table/info/wire.rs wire
+src/table/merge_formula.rs lazy+bounded buffa_formula_generated
+src/table/merge_formula/tests.rs test
 src/table/mod.rs structural
+src/table/model_discovery.rs wire
+src/table/model_discovery/fields.rs raw
+src/table/model_discovery/read.rs lazy buffa_numbers_names_generated buffa_numbers_table_header_settings_generated
+src/table/model_discovery/rewrite.rs raw
+src/table/model_discovery/tests.rs test
+src/table/physical_sort.rs wire
+src/table/physical_sort/parity.rs lazy buffa_table_physical_sort_generated
+src/table/physical_sort/rows.rs raw
+src/table/physical_sort/tests.rs test
+src/table/physical_sort/uids.rs lazy buffa_table_physical_sort_generated
+src/table/physical_sort/wire.rs wire
+src/table/sort_order.rs wire
+src/table/sort_order/read.rs lazy buffa_numbers_table_sort_order_generated
+src/table/sort_order/rewrite.rs raw
+src/table/sort_order/tests.rs test
+src/table/sort_order/wire.rs raw
+src/table/strict_input.rs raw
+src/table/title.rs lazy buffa_numbers_sheet_order_generated buffa_numbers_table_title_generated
+src/table/title/tests.rs test
+src/table/varint.rs raw
 src/text/annotation_author.rs wire
 src/text/annotation_author/encode.rs bounded buffa_annotation_author_generated
 src/text/annotation_author/read.rs lazy buffa_annotation_author_generated
@@ -266,6 +320,7 @@ src/text/comment_storage/tests/leaf_tests.rs test
 src/text/hyperlink.rs raw
 src/text/mod.rs structural
 src/text/number_attachment.rs lazy buffa_number_attachment_generated
+src/text/storage.rs lazy buffa_text_storage_generated
 src/theme/archive.rs wire
 src/theme/archive/builder.rs raw
 src/theme/archive/emit.rs raw
@@ -281,10 +336,14 @@ src/theme/presets/emit.rs raw
 src/theme/presets/measure.rs raw
 src/theme/presets/tests.rs test
 src/theme/presets/wire.rs raw
+tests/keynote_table_physical_sort_codec.rs test
+tests/numbers_table_physical_sort_codec.rs test
 tests/pages_hidden_state_limits.rs test
 tests/source_rules.rs test
 tests/source_rules/chart.rs test
 tests/source_rules/hidden_state.rs test
 tests/source_rules/keynote.rs test
+tests/source_rules/numbers.rs test
 tests/source_rules/pages.rs test
 tests/source_rules/projections.rs test
+tests/source_rules/table.rs test
