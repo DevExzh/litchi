@@ -1847,7 +1847,7 @@
         "connection"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -1861,7 +1861,7 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1903,9 +1903,75 @@
         },
         "shape": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
+        },
+        "from": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "to": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "fromIdx": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "toIdx": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "x": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "y": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "width": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "height": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineWidth": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {

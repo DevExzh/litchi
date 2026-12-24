@@ -12,6 +12,7 @@
 //! unified writes stage checked scene splices on one `Package::edit()`.
 
 pub(crate) mod children;
+pub(crate) mod connector;
 mod crop;
 mod graphic;
 mod nav;

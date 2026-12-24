@@ -8,6 +8,7 @@
 //! every other byte and member keeps its source.
 
 mod admission;
+mod connector;
 mod picture;
 use admission::admit;
 pub(crate) mod coalesce;
@@ -82,6 +83,7 @@ pub(crate) struct Plan {
 /// Values one call assigns.
 #[derive(Debug, Default)]
 struct Values {
+    connector: Option<Box<connector::Request>>,
     text: Option<String>,
     name: Option<String>,
     alt: Option<String>,
@@ -369,7 +371,10 @@ pub(crate) fn plan_set(
 ) -> Result<Plan> {
     let mut plan = Plan::default();
     for node in nodes {
-        let values = admit(Some(node), node.element(), props, limits)?;
+        let mut values = admit(Some(node), node.element(), props, limits)?;
+        if let Item::Object(object, Kind::Connector) = node.item() {
+            connector::set(node, object, &mut values, props, &mut plan)?;
+        }
         // Only direct positional sets join a pending run. A suppressed
         // equal-value set still depends on the original style.
         if values.reads_style && nodes.len() == 1 {
@@ -758,7 +763,8 @@ fn commit_scene(
             || cell_text.iter().chain(changes).any(|c| {
                 matches!(
                     c,
-                    Change::InsertStyledTextBox { .. }
+                    Change::InsertConnector { .. }
+                        | Change::InsertStyledTextBox { .. }
                         | Change::SetPageSettings { .. }
                         | Change::SetGraphicProperties { .. }
                         | Change::SetTableProperties { .. }
@@ -863,6 +869,7 @@ pub(crate) fn add_with_limits(
             Ok((commit, path))
         },
         (Item::Slide(page), "picture" | "image" | "img" | "pic") => picture::add(file, &parent, *page, &node, limits),
+        (Item::Slide(page), "connector" | "connection" | "line") => connector::add(file,&parent,*page,&node,limits),
         (Item::Slide(page), "shape" | "textbox") => {
             if !matches!(node.placement(), None | Some(Placement::End)) {
                 return Err(Error::new(

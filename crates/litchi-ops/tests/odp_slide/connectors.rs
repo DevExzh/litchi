@@ -1,0 +1,167 @@
+//! Connector edits in packages and flat presentations.
+use super::{FIRST, FLAT, check, presentations, xml};
+use litchi_ops::{
+    BatchItem, BatchMode, Code, NewNode, Props,
+    batch::{Options, Unsupported},
+};
+
+const PATH: &str = "/slide[1]/connector[1]";
+const SHAPES: &str = r#"<d:rect d:name="A" svg:x="1cm" svg:y="1cm" svg:width="2cm" svg:height="2cm"/>
+<d:rect d:name="B" xml:id="b" svg:x="8cm" svg:y="5cm" svg:width="2cm" svg:height="2cm"/>"#;
+
+fn set<'a>(key: &'a str, value: &'a str) -> BatchItem<'a> {
+    let mut item = BatchItem::new("set");
+    item.path = Some(PATH.into());
+    item.props = Some(Props::from_wire([(key, value)]));
+    item
+}
+
+#[test]
+fn attach_swap_reopen_and_undo() {
+    for file in presentations(&FLAT.replace("<p:notes>", &format!("{SHAPES}<p:notes>"))) {
+        let props = Props::from_wire([
+            ("from", "/slide[1]/shape[@name=A]"),
+            ("to", "/slide[1]/shape[@id=b]"),
+            ("color", "#123456"),
+            ("lineWidth", "2pt"),
+            ("text", "a & b"),
+            ("shape", "straightConnector1"),
+        ]);
+        let result = file
+            .edit(|tx| tx.add(FIRST, NewNode::wire("connector").with_props(props)?))
+            .unwrap();
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+        let file = litchi_ops::open_bytes(result.file().to_bytes().unwrap()).unwrap();
+        let raw = xml(&file);
+        assert!(raw.contains("M3000 2000L8000 6000"), "{raw}");
+        assert!(raw.contains(r#"xml:id="lc0_2""#));
+        for (key, val) in [
+            ("from", "lc0_2"),
+            ("startShape", "lc0_2"),
+            ("to", "b"),
+            ("fromIdx", "3"),
+            ("endIdx", "1"),
+            ("shape", "straight"),
+            ("color", "#123456"),
+            ("lineWidth", "2pt"),
+            ("x", "3cm"),
+            ("y", "2cm"),
+            ("width", "5cm"),
+            ("height", "4cm"),
+        ] {
+            check(&file, PATH, key, val);
+            if key != "startShape" && key != "endIdx" {
+                let same = file.apply(&set(key, val)).unwrap();
+                assert_eq!(
+                    same.file().to_bytes().unwrap(),
+                    file.to_bytes().unwrap(),
+                    "{key}"
+                );
+            }
+        }
+        for (key, a, b) in [
+            ("shape", "straight", "curve"),
+            ("fromIdx", "3", "0"),
+            ("toIdx", "1", "0"),
+            ("x", "3cm", "1cm"),
+            ("y", "2cm", "4cm"),
+            ("width", "5cm", "6cm"),
+            ("height", "4cm", "0cm"),
+            ("lineWidth", "2pt", "1pt"),
+            ("color", "#123456", "#000000"),
+        ] {
+            let batch = file
+                .batch([set(key, b), set(key, a)], BatchMode::Atomic)
+                .unwrap();
+            check(batch.file(), PATH, key, a);
+        }
+        let swapped = file
+            .set(PATH, Props::from_wire([("to", "lc0_2"), ("from", "b")]))
+            .unwrap();
+        check(&swapped, PATH, "from", "b");
+        check(&swapped, PATH, "to", "lc0_2");
+        assert!(swapped.remove("/slide[1]/shape[2]").is_err());
+        let renamed = swapped
+            .set("/slide[1]/shape[2]", Props::from_wire([("name", "New")]))
+            .unwrap();
+        check(&renamed, PATH, "to", "lc0_2");
+        let removed = renamed.remove(PATH).unwrap();
+        assert!(removed.get(PATH).is_err());
+        assert!(removed.remove("/slide[1]/shape[2]").is_ok());
+    }
+}
+
+#[test]
+fn reversed_lines_keep_direction_and_shared_style() {
+    let lines=r#"<d:line d:style-name="stroke" svg:x1="5cm" svg:y1="2cm" svg:x2="1cm" svg:y2="2cm" d:layer="layout"/>"#.repeat(2);
+    let src=FLAT.replace("<p:notes>",&format!("{lines}<p:notes>")).replace("</office:automatic-styles>",r##"<style:style style:name="stroke" style:family="graphic"><style:graphic-properties d:stroke="solid" svg:stroke-color="#abcdef"/></style:style></office:automatic-styles>"##);
+    for file in presentations(&src) {
+        let props = [
+            ("text", "label"),
+            ("width", "6cm"),
+            ("shape", "curve"),
+            ("color", "#FABB11"),
+            ("x", "2cm"),
+        ];
+        for ordered in [
+            Props::from_wire(props),
+            Props::from_wire(props.into_iter().rev()),
+        ] {
+            let changed = file.set(PATH, ordered).unwrap();
+            let raw = xml(&changed);
+            assert!(
+                raw.contains("M8000 2000C") && raw.contains("layout") && raw.contains("label"),
+                "{raw}"
+            );
+            check(&changed, PATH, "color", "#FABB11");
+            check(&changed, "/slide[1]/connector[2]", "color", "#ABCDEF");
+            assert!(
+                changed
+                    .set(PATH, Props::from_wire([("x", "1cm"), ("X", "2cm")]))
+                    .is_err()
+            );
+        }
+        for (key, value, expected) in [
+            ("fromIDX", "1", Code::UnsupportedProperty),
+            ("Shape", "bad", Code::InvalidValue),
+            ("width", "-1cm", Code::InvalidValue),
+        ] {
+            let mut item = set(key, value);
+            item.props
+                .as_mut()
+                .unwrap()
+                .push(litchi_ops::Key::wire("name"), "ok");
+            let err = file.apply(&item).unwrap_err();
+            assert_eq!(err.code(), expected);
+            assert_eq!(err.property_wire(), Some(key));
+            let warn = Options::new().unsupported(Unsupported::Warn);
+            let single = file.apply_with(&item, &warn);
+            if expected == Code::UnsupportedProperty {
+                let commit = single.unwrap();
+                check(commit.file(), PATH, "name", "ok");
+                assert_eq!(commit.value().warnings[0].property_wire(), Some(key));
+            } else {
+                assert_eq!(single.unwrap_err().code(), expected);
+            }
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let batch = file.batch_with([set("name", "old"), item.clone()], &warn.mode(mode));
+                if expected == Code::UnsupportedProperty {
+                    check(batch.unwrap().file(), PATH, "name", "ok");
+                } else if mode == BatchMode::Atomic {
+                    assert_eq!(batch.unwrap_err().item(), Some(1));
+                } else {
+                    check(batch.unwrap().file(), PATH, "name", "old");
+                }
+            }
+        }
+    }
+}

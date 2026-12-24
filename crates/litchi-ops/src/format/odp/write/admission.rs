@@ -51,6 +51,7 @@ pub(super) fn admit(
             | Kind::Paragraph
             | Kind::Run
             | Kind::Table
+            | Kind::Connector
             | Kind::Cell => match super::super::registry::property_entry(kind, key) {
                 Ok((index, mut entry)) => {
                     // A new slide can have an empty name. A rename cannot.
@@ -62,7 +63,7 @@ pub(super) fn admit(
                 },
                 Err(error) => Err(error),
             },
-            Kind::Group | Kind::Connector => GROUP_WRITE_TABLE.resolve(key),
+            Kind::Group => GROUP_WRITE_TABLE.resolve(key),
             Kind::Notes => NOTES_WRITE_TABLE.resolve(key),
             _ => {
                 return Err(unsupported_target(
@@ -257,6 +258,7 @@ pub(super) fn admit(
                                 return Err(style_refusal());
                             }
                             if !writable
+                                || kind == Kind::Connector
                                 || key == litchi_odf_common::drawing::GraphicAttribute::ImageOpacity
                             {
                                 values.reads_style = true;
@@ -316,6 +318,9 @@ pub(super) fn admit(
                         {
                             return Err(style_refusal());
                         }
+                    },
+                    Setter::Connector(i) => {
+                        values.connector.get_or_insert_default().stage(i, value)?
                     },
                     Setter::Name => {
                         let Some(Scalar::Text(name)) = value else {
@@ -390,7 +395,9 @@ pub(super) fn admit(
                 error.with_format(FileFormat::Odp).with_property_wire(key)
             })?;
     }
-    if seen == 0 && (target.is_some() || !matches!(kind, Kind::Paragraph | Kind::Slide)) {
+    if seen == 0
+        && (target.is_some() || !matches!(kind, Kind::Paragraph | Kind::Slide | Kind::Connector))
+    {
         return Err(Error::new(
             Code::InvalidArgument,
             "the ODP write has no writable property",

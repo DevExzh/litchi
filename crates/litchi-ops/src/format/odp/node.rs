@@ -280,7 +280,9 @@ impl<'f> Node<'f> {
                 .scene
                 .page(*page)
                 .map(|p| Cow::Owned(super::slide::text(p))),
-            Item::Object(_, Kind::Shape) => self.object().map(|object| Cow::Owned(object.text())),
+            Item::Object(_, Kind::Shape | Kind::Connector) => {
+                self.object().map(|object| Cow::Owned(object.text()))
+            },
             Item::Object(_, Kind::Table) => self.object().and_then(Object::table).map(|table| {
                 let mut text = String::new();
                 for row in table.rows() {
@@ -844,45 +846,10 @@ impl<'a> Props<'a> {
                 });
                 super::graphic::read(style.as_ref()?, attr)
             },
-            PropValues::Object(object, _, file, _)
+            PropValues::Object(object, _, file, graphic)
                 if self.kind == Kind::Connector && index >= super::spec::GROUP_PROPS.len() =>
             {
-                let (local, spec) = super::spec::ENDPOINTS[index - super::spec::GROUP_PROPS.len()];
-                let scene = file.scene().ok()?;
-                let xml = file.content_xml().ok()?;
-                let get = |attr| scene.connector_attribute(xml, object, attr);
-                let value = get(local);
-                // ODF 1.3 Part 3 §§19.187, 19.229.2. Rectangular glue points
-                // run clockwise from the top. PPTX counts left before right.
-                if local == "type" {
-                    let shape = match value.as_deref() {
-                        Some("line") => "straight",
-                        Some("curve") => "curve",
-                        None if object.kind() == ObjectKind::Line => "straight",
-                        Some("standard" | "lines") | None => "elbow",
-                        _ => return None,
-                    };
-                    return text(Some(shape));
-                }
-                if matches!(spec.ty, crate::value::ValueType::Int) {
-                    let idx = match value {
-                        Some(value) => value.parse::<u32>().ok()?,
-                        None => {
-                            get(if local == "start-glue-point" {
-                                "start-shape"
-                            } else {
-                                "end-shape"
-                            })?;
-                            0
-                        },
-                    };
-                    return Some(Value::Int(i64::from(match idx {
-                        1 => 3,
-                        3 => 1,
-                        other => other,
-                    })));
-                }
-                owned(value)
+                super::connector::read(file, object, graphic, key)
             },
             PropValues::Object(object, _, file, _)
                 if self.kind == Kind::Table && index >= super::spec::TABLE_BASE.len() =>
