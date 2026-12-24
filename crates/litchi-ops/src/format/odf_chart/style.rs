@@ -81,7 +81,7 @@ fn style_ref(el: &Element) -> Option<&str> {
 }
 
 #[inline(never)]
-fn style(doc: &Document<'_>, el: &Element) -> Option<(usize, usize)> {
+pub(super) fn style(doc: &Document<'_>, el: &Element) -> Option<(usize, usize)> {
     let name = style_ref(el)?;
     let family = if el.namespace_uri() == Some(ns::TEXTNS) {
         "text"

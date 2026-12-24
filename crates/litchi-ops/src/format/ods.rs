@@ -480,8 +480,11 @@ impl Ods {
             // and republish into the flat bytes.
             OdsOwner::Flat(flat) => {
                 let flat_limits = litchi_odf_common::flat::Limits::from_options(flat.options());
-                let parts = litchi_odf_common::flat::Parts::split(flat.as_bytes(), &flat_limits)
-                    .map_err(odf_error)?;
+                let parts = litchi_odf_common::flat::Parts::split(
+                    flat.projection_xml().as_bytes(),
+                    &flat_limits,
+                )
+                .map_err(odf_error)?;
                 let bytes = parts.to_bytes(&flat_limits).map_err(odf_error)?;
                 // The flat reader admitted the document; a projection the
                 // packaged reader refuses is a gap of the edit.

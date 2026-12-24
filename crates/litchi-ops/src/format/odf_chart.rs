@@ -40,13 +40,15 @@ enum Key {
     MinorGrid,
     Gap,
     Overlap,
+    ChartType,
+    SeriesCount,
     Role, // Last key, used to size the settings array.
 }
 use Key::*;
 
 const fn spec(k: Key, name: &'static str, ty: ValueType) -> PropSpec {
     let mut p = PropSpec::new(name, ty);
-    p.access.set = !matches!(k, Role);
+    p.access.set = !matches!(k, Role | ChartType | SeriesCount);
     p.admission.clear = matches!(k, Title | AxisTitle | CatTitle);
     p
 }
@@ -64,6 +66,7 @@ properties!(CHART,CHART_KEYS;
     Min "axisMin" Number, Max "axisMax" Number, Major "majorUnit" Number, Minor "minorUnit" Number,
     Log "logBase" Number, Orientation "axisOrientation" Text, Visible "axisVisible" Bool,
     Grid "gridlines" Text, MinorGrid "minorGridlines" Text, Gap "gapWidth" Int, Overlap "overlap" Int,
+    SeriesCount "seriesCount" Int, ChartType "chartType" Text,
 );
 properties!(AXIS, AXIS_KEYS;
     Role "role" Text, AxisTitle "title" Text, Min "min" Number, Max "max" Number, Major "majorUnit" Number,
@@ -286,6 +289,7 @@ impl Model {
         match k {
             Title | Font | Size | Bold | Color => child(&self.root, Kind::Title),
             Legend => child(&self.root, Kind::Legend),
+            ChartType | SeriesCount => Some(self.root.plot_area()?.element()),
             _ => Some(
                 self.root
                     .plot_area()?
@@ -309,6 +313,52 @@ impl Model {
             .collect())
     }
 
+    fn chart_type(&self, doc: &Document<'_>, plot: &Element) -> Option<String> {
+        use chart::ChartClassKind as Class;
+        use litchi_drawingml::chart::authoring::{Grouping, Kind as Family, Variant};
+        let style =
+            style::style(doc, plot).and_then(|(_, i)| doc.child(i, "style:chart-properties"));
+        let flag =
+            |key| matches!(doc.attribute(style?, key).as_deref(), Some("true" | "1")).then_some(());
+        let kind = match self.root.chart_class().ok()?.kind() {
+            Class::Bar
+                if self.root.plot_area()?.series().any(|s| {
+                    s.element()
+                        .chart_class()
+                        .is_ok_and(|c| c.kind() == Class::Line)
+                }) =>
+            {
+                Family::Combo
+            },
+            Class::Bar if flag("chart:vertical").is_some() => Family::Bar,
+            Class::Bar => Family::Column,
+            Class::Line => Family::Line,
+            Class::Area => Family::Area,
+            Class::Circle => Family::Pie,
+            Class::Ring => Family::Doughnut,
+            Class::Radar => Family::Radar,
+            Class::Scatter => Family::Scatter,
+            Class::Bubble => Family::Bubble,
+            Class::Stock => Family::Stock,
+            _ => return None,
+        };
+        let grouping = if flag("chart:percentage").is_some() {
+            Grouping::PercentStacked
+        } else if flag("chart:stacked").is_some() {
+            Grouping::Stacked
+        } else {
+            Grouping::Standard
+        };
+        let variant = Variant {
+            kind,
+            grouping,
+            three_d: flag("chart:three-dimensional").is_some(),
+        };
+        variant
+            .is_valid()
+            .then(|| crate::format::chart::variant_name(variant))
+    }
+
     fn value(&self, doc: &Document<'_>, axis: Option<usize>, k: Key) -> Option<Value<'static>> {
         let el = self.element(axis, k);
         if k == Legend {
@@ -321,6 +371,8 @@ impl Model {
         let attr = |key| style_value(doc, el, key);
         let flag = |key| attr(key).is_some_and(|s| s == "true" || s == "1");
         Some(match k {
+            ChartType => self.chart_type(doc, el)?.into(),
+            SeriesCount => Value::Int(self.root.plot_area()?.series().count() as i64),
             Role => self.axes[axis?].into(),
             Title => el.all_text().into(),
             AxisTitle | CatTitle => child(el, Kind::Title)?.all_text().into(),
