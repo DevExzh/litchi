@@ -125,7 +125,7 @@ pub(crate) use model::fingerprint_log;
 pub(crate) use model::{
     PartDigests, capture_with_parent_digests_and_semantic_limits,
     capture_with_provenance_and_semantic_limits, package_fingerprint,
-    package_fingerprint_with_memo, relationships_equal,
+    package_fingerprint_with_memo,
 };
 pub(crate) use new_slide::{
     Planned as NewSlidePlaceholder, plan as plan_new_slide_placeholders,
