@@ -715,20 +715,10 @@ pub(super) fn validate_cell_text(value: &str) -> Result<()> {
         .with_format(FileFormat::Xls)
         .with_property_wire("value"));
     }
-    if value
-        .chars()
-        .any(|character| !is_xml_10_character(character))
-    {
+    if !litchi_core::xml::is_xml_text(value) {
         return Err(invalid_scalar());
     }
     Ok(())
-}
-
-const fn is_xml_10_character(character: char) -> bool {
-    matches!(character, '\u{9}' | '\u{a}' | '\u{d}')
-        || (character >= '\u{20}' && character <= '\u{d7ff}')
-        || (character >= '\u{e000}' && character <= '\u{fffd}')
-        || (character >= '\u{10000}' && character <= '\u{10ffff}')
 }
 
 fn native_value_bytes(value: &NativeValue) -> usize {
