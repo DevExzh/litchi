@@ -99,7 +99,7 @@ pub const AUTO_SPACE_DN: PropKey<bool> = PropKey::new("autoSpaceDN");
 /// `autoTitleDeleted` (bool): chart in docx, pptx, xlsx.
 pub const AUTO_TITLE_DELETED: PropKey<bool> = PropKey::new("autoTitleDeleted");
 
-/// `autofit` (bool): column, row in ods, xls, xlsb.
+/// `autofit` (bool): column, row in ods, xls, xlsb, xlsx.
 pub const AUTOFIT: PropKey<bool> = PropKey::new("autofit");
 
 /// `axis` (string): series in odc, odp.
@@ -561,7 +561,7 @@ pub const DISPLAY: PropKey<Text> = PropKey::new("display");
 /// `displayBackgroundShape` (bool): document in docx.
 pub const DISPLAY_BACKGROUND_SHAPE: PropKey<bool> = PropKey::new("displayBackgroundShape");
 
-/// `displayName` (string, read only): slideLayout, slideMaster, style, table in odm, odp, odt, oth, xls, xlsb, xlsx.
+/// `displayName` (string): slideLayout, slideMaster, style, table in odm, odp, odt, oth, xls, xlsb, xlsx.
 pub const DISPLAY_NAME: PropKey<Text> = PropKey::new("displayName");
 
 /// `displayXAxis` (bool): sparkline in xlsb, xlsx.
@@ -1715,6 +1715,9 @@ pub const SHOW_COL_STRIPES: PropKey<bool> = PropKey::new("showColStripes");
 
 /// `showDate` (bool, read only): slideLayout, slideMaster in pptx.
 pub const SHOW_DATE: PropKey<bool> = PropKey::new("showDate");
+
+/// `showDropDown` (bool): dataValidation in xlsx.
+pub const SHOW_DROP_DOWN: PropKey<bool> = PropKey::new("showDropDown");
 
 /// `showError` (bool): dataValidation in ods, xls, xlsb, xlsx.
 pub const SHOW_ERROR: PropKey<bool> = PropKey::new("showError");
@@ -3631,7 +3634,7 @@ pub mod column {
     use super::*;
 
     /// `autofit` (bool), scoped to the `column` element.
-    /// Declared by ods, xls, xlsb.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const AUTOFIT: PropKey<bool> = PropKey::new("autofit");
 
     /// `collapsed` (bool), scoped to the `column` element.
@@ -4151,6 +4154,10 @@ pub mod data_validation {
     /// `ref` (string), scoped to the `dataValidation` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const REF: PropKey<Text> = PropKey::new("ref");
+
+    /// `showDropDown` (bool), scoped to the `dataValidation` element.
+    /// Declared by xlsx.
+    pub const SHOW_DROP_DOWN: PropKey<bool> = PropKey::new("showDropDown");
 
     /// `showError` (bool), scoped to the `dataValidation` element.
     /// Declared by ods, xls, xlsb, xlsx.
@@ -11435,7 +11442,7 @@ pub mod table {
     /// Declared by docx.
     pub const DIRECTION: PropKey<tokens::table::Direction> = PropKey::new("direction");
 
-    /// `displayName` (string, read only), scoped to the `table` element.
+    /// `displayName` (string), scoped to the `table` element.
     /// Declared by xls, xlsb, xlsx.
     pub const DISPLAY_NAME: PropKey<Text> = PropKey::new("displayName");
 

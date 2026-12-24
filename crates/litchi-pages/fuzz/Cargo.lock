@@ -551,6 +551,7 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "litchi-iwa-archive",
+ "litchi-iwa-codecs",
  "litchi-iwa-common",
  "litchi-iwa-core",
  "litchi-iwa-protos",

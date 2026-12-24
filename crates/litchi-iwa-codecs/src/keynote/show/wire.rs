@@ -91,23 +91,9 @@ impl<'source> StrictField<'source> {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum ParseItem<'source> {
+pub(super) enum ParseItem<'source> {
     Field(StrictField<'source>),
     EndGroup(u32),
-}
-
-pub(super) fn next_strict_field<'source>(
-    source: &mut &'source [u8],
-    recursion_limit: u32,
-    budget: &mut Budget,
-) -> Result<Option<StrictField<'source>>, DecodeError> {
-    match parse_strict_field(source, recursion_limit, budget)? {
-        Some(ParseItem::Field(field)) => Ok(Some(field)),
-        Some(ParseItem::EndGroup(number)) => {
-            Err(buffa::DecodeError::InvalidEndGroup(number).into())
-        },
-        None => Ok(None),
-    }
 }
 
 pub(super) fn mark_singular(
@@ -159,7 +145,7 @@ fn decode_int32(value: u64) -> i32 {
     value as i32
 }
 
-fn parse_strict_field<'source>(
+pub(super) fn parse_strict_field<'source>(
     source: &mut &'source [u8],
     recursion_limit: u32,
     budget: &mut Budget,
