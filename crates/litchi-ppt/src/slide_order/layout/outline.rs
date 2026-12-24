@@ -50,10 +50,36 @@ fn text_atom(value: &str, key: &'static str) -> Result<Record> {
 
 struct Slot {
     master: u32,
-    anchor: Vec<u8>,
+    anchor: crate::Anchor,
 }
 
 impl Slot {
+    // Two Content repeats the body master in two half-width slots.
+    // Leave the same 96 master units between them as PowerPoint does.
+    fn bounds(&self, ph: PlaceholderAtom) -> Result<crate::Anchor> {
+        let a = self.anchor;
+        if ph.size != AtomPlaceholderSize::Half {
+            return Ok(a);
+        }
+        let gap = 48.min(a.width() / 8) as i32;
+        let mid = a.left().midpoint(a.right());
+        let (l, r) = if ph.position == 1 {
+            (a.left(), mid - gap)
+        } else {
+            (mid + gap, a.right())
+        };
+        if let (Ok(l), Ok(t), Ok(r), Ok(b)) = (
+            i16::try_from(l),
+            i16::try_from(a.top()),
+            i16::try_from(r),
+            i16::try_from(a.bottom()),
+        ) {
+            Ok(crate::Anchor::small(l, t, r, b)?)
+        } else {
+            Ok(crate::Anchor::full(l, a.top(), r, a.bottom())?)
+        }
+    }
+
     fn shape(&self, id: u32, ph: PlaceholderAtom, textbox: Vec<u8>) -> Result<Vec<u8>> {
         // PowerPoint's rectangle, with fHaveMaster and fHaveAnchor.
         // The text id belongs to this shape, hspMaster to its master.
@@ -76,7 +102,7 @@ impl Slot {
             &[
                 wire::encode(0xf00a, 2, 1, &sp)?,
                 wire::encode(0xf00b, 3, 5, &options)?,
-                self.anchor.clone(),
+                self.bounds(ph)?.to_bytes(),
                 wire::encode(
                     0xf011,
                     15,
@@ -144,11 +170,14 @@ pub(in crate::slide_order) fn populate(
             && ph.position == i as i32
             && shape.depth == 2
             && let Some(anchor) = blank::find_nested(shape.bytes, &[0xf010])?
-            && matches!(anchor.len(), 16 | 24)
+            && let Ok(anchor) =
+                crate::Anchor::parse(anchor, &crate::client_anchor::Limits::default())
+            && anchor.width() > 0
+            && anchor.height() > 0
         {
             slots[i] = Some(Slot {
                 master: shape.id,
-                anchor: anchor.to_vec(),
+                anchor,
             });
         }
         Ok(())
@@ -160,7 +189,15 @@ pub(in crate::slide_order) fn populate(
     let mut shapes = wire::payload(group)?.to_vec();
     let mut count = 2u32; // patriarch and background
     let mut texts = 0u32;
-    for (i, (key, value)) in [("title", title), ("text", body)].into_iter().enumerate() {
+    let columns = geometry == Geometry::TwoColumns;
+    for (i, (key, value)) in [("title", title), ("text", body), ("text", None)]
+        .into_iter()
+        .take(if columns { 3 } else { 2 })
+        .enumerate()
+    {
+        if geometry == Geometry::Blank && i == 1 && body.is_none() {
+            break;
+        }
         let kind = match P::try_from(layout[i]) {
             Ok(
                 kind @ (P::Title
@@ -173,8 +210,8 @@ pub(in crate::slide_order) fn populate(
             _ if value.is_some() => P::Body,
             _ => continue,
         };
-        let Some(slot) = &slots[i] else {
-            if value.is_none() && (i == 1 || body.is_none()) {
+        let Some(slot) = &slots[i.min(1)] else {
+            if value.is_none() && (i > 0 || body.is_none()) {
                 continue;
             }
             return Err(unsupported(if value.is_some() { key } else { "text" }));
@@ -182,6 +219,7 @@ pub(in crate::slide_order) fn populate(
         let role = match kind {
             P::CenterTitle => TextType::CenterTitle,
             P::SubTitle => TextType::CenterBody,
+            P::Body if columns => TextType::HalfBody,
             P::Body | P::VerticalBody => TextType::Body,
             _ => TextType::Title,
         };
@@ -189,7 +227,11 @@ pub(in crate::slide_order) fn populate(
         let mut ph = PlaceholderAtom {
             position: i as i32,
             kind,
-            size: AtomPlaceholderSize::Full,
+            size: if columns && i != 0 {
+                AtomPlaceholderSize::Half
+            } else {
+                AtomPlaceholderSize::Full
+            },
             unused: [0; 2],
         };
         let textbox = if layout[i] == kind as u8 {

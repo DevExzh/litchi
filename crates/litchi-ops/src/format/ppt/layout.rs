@@ -29,6 +29,9 @@ pub(super) fn parse(value: &str) -> Option<Layout> {
     if value.eq_ignore_ascii_case("obj") || value.eq_ignore_ascii_case("tx") {
         return Some(Layout::TitleBody);
     }
+    if value.eq_ignore_ascii_case("twoObj") || value.eq_ignore_ascii_case("twoColTx") {
+        return Some(Layout::TwoColumns);
+    }
     let number = value.parse::<u32>().ok();
     [
         Layout::TitleSlide,
