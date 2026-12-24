@@ -326,3 +326,117 @@ fn formulas_needing_workbook_context_are_refused_before_staging() {
     }
     assert!(edit.commit().unwrap().patch().is_noop());
 }
+
+#[test]
+fn first_custom_format_precedes_fonts_and_reuses_its_id() {
+    use litchi_xlsb::raw::{Limits, Records, kind};
+    let source = Package::from_bytes(include_bytes!(
+        "../../../test-data/libreoffice-core/sc/qa/unit/data/xlsb/tdf94627.xlsb"
+    ))
+    .unwrap();
+    let mut edit = source
+        .edit_cell_values(0)
+        .unwrap()
+        .resolve()
+        .unwrap()
+        .unwrap();
+    let mut format = Format::default();
+    format.number_format = Some("0.0000\" q\"".into());
+    assert!(edit.set_format(at(0, 0), &format).unwrap());
+    assert!(!edit.set_format(at(0, 0), &format).unwrap());
+    let (after, patch) = edit.commit().unwrap().into_parts();
+    let uri = litchi_opc::PackURI::new("/xl/styles.bin").unwrap();
+    let data = after.opc_package().get_part(&uri).unwrap().blob();
+    let mut records = Records::new(data, Limits::DEFAULT).map(Result::unwrap);
+    assert_eq!(records.next().unwrap().kind(), kind::BEGIN_STYLE_SHEET);
+    let begin = records.next().unwrap();
+    assert_eq!(begin.kind(), kind::BEGIN_FMTS);
+    assert_eq!(begin.payload(), &1u32.to_le_bytes());
+    let fmt = records.next().unwrap();
+    assert_eq!(fmt.kind(), kind::FMT);
+    assert_eq!(fmt.payload()[..2], 164u16.to_le_bytes());
+    assert_eq!(records.next().unwrap().kind(), kind::END_FMTS);
+    assert_eq!(records.next().unwrap().kind(), kind::BEGIN_FONTS);
+    let mut again = after
+        .edit_cell_values(0)
+        .unwrap()
+        .resolve()
+        .unwrap()
+        .unwrap();
+    assert!(!again.set_format(at(0, 0), &format).unwrap());
+    assert_eq!(
+        again.commit().unwrap().into_package().to_bytes().unwrap(),
+        after.to_bytes().unwrap()
+    );
+    assert_eq!(
+        after
+            .apply_cell_values(&patch.inverse())
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap(),
+        source.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn cell_format_materializes_absent_style_resources_without_restyling_its_neighbour() {
+    use litchi_opc::PackURI;
+    use litchi_xlsb::raw::{Limits, Records, kind};
+    let uri = PackURI::new("/xl/styles.bin").unwrap();
+    for part_missing in [false, true] {
+        let mut opc = package().into_opc();
+        if part_missing {
+            let book = opc
+                .get_part_mut(&PackURI::new("/xl/workbook.bin").unwrap())
+                .unwrap();
+            let id = book
+                .rels()
+                .iter()
+                .find(|r| r.target_ref() == "styles.bin")
+                .unwrap()
+                .r_id()
+                .to_string();
+            book.rels_mut().remove(&id);
+            opc.remove_part(&uri);
+        } else {
+            let part = opc.get_part_mut(&uri).unwrap();
+            let mut data = part.blob().to_vec();
+            let offset = |k| {
+                Records::new(&data, Limits::DEFAULT)
+                    .map(Result::unwrap)
+                    .find(|r| r.kind() == k)
+                    .unwrap()
+                    .offset()
+            };
+            data.drain(offset(kind::BEGIN_FONTS)..offset(kind::BEGIN_CELL_STYLE_XFS));
+            part.set_blob(data);
+        }
+        let source = Package::from_opc(opc).unwrap();
+        let mut edit = source
+            .edit_cell_values(0)
+            .unwrap()
+            .resolve()
+            .unwrap()
+            .unwrap();
+        assert!(edit.set_format(at(0, 0), &format_all()).unwrap());
+        let (after, patch) = edit.commit().unwrap().into_parts();
+        let workbook = after.workbook().unwrap();
+        assert_eq!(style(workbook, 1, 0), 0);
+        let table = workbook.styles();
+        let xf = table
+            .get_cell_format(style(workbook, 0, 0) as usize)
+            .unwrap();
+        assert!(xf.font_id > 0 && xf.fill_id > 0 && xf.border_id > 0);
+        assert_eq!(table.get_num_fmt(xf.num_fmt_id), Some("0.000"));
+        assert_eq!(
+            after
+                .apply_cell_values(&patch.inverse())
+                .unwrap()
+                .into_package()
+                .to_bytes()
+                .unwrap(),
+            source.to_bytes().unwrap()
+        );
+    }
+}
