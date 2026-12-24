@@ -6,6 +6,8 @@
 
 #[path = "ods_features/drawing.rs"]
 mod drawing;
+#[path = "ods_features/wrapped_comments.rs"]
+mod wrapped_comments;
 
 use std::io::Read as _;
 
@@ -946,3 +948,9 @@ fn clear_layout_and_edit_group_boundaries_without_expanding_padding() {
 
 #[path = "ods_features/charts.rs"]
 mod charts;
+
+#[path = "ods_features/outline.rs"]
+mod outline;
+
+#[path = "ods_features/group_edits.rs"]
+mod group_edits;

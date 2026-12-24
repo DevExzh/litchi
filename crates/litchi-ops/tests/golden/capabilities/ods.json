@@ -455,6 +455,36 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "printTitleRows": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "printTitleCols": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "rowGroups": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "colGroups": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "autoFilter": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -1266,6 +1296,24 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "outlineLevel": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "collapsed": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "outline": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -1323,6 +1371,24 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "outlineLevel": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "collapsed": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "outline": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
