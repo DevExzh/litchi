@@ -3472,12 +3472,12 @@ impl Element {
                     #[allow(unreachable_patterns)]
                     _ => false,
                 });
-        // XLSX cells are added, not removed: a cell is cleared.
+        // XLSX cells and pivots support creation without removal.
         #[cfg(feature = "xlsx")]
         let add = add
             || (self.adapter == Adapter::Xlsx
                 && self.retains_source != Some(false)
-                && self.data().canonical == "cell"
+                && matches!(self.data().canonical, "cell" | "pivottable")
                 && readable);
         // DOCX pictures, charts, equations and SmartArt graphics and nodes
         // are addable and removable.
