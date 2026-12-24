@@ -19,6 +19,7 @@ pub(super) struct PendingAnimation {
     pub(super) animation: EffectInstance,
     pub(super) target: Option<u32>,
     pub(super) paragraph: Option<u32>,
+    pub(super) paragraph_end: Option<u32>,
     pub(super) path: Option<String>,
     pub(super) target_element_depth: Option<usize>,
     pub(super) target_seen_in_element: bool,

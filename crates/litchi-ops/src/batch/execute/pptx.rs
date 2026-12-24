@@ -17,6 +17,10 @@ pub(super) fn candidate(item: &BatchItem<'_>, verb: Verb) -> bool {
                 })
             },
             Verb::Remove => item.path.is_some(),
+            Verb::Set => item
+                .path
+                .as_deref()
+                .is_some_and(|p| p.contains("/animation[")),
             _ => false,
         }
 }

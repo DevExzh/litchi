@@ -34,8 +34,19 @@ impl Node<'_> {
             return false;
         };
         let mut complete = !effects.is_empty();
+        // One generated effect can use as many as 100 timing events. Keep
+        // the complete chain inside both the reader and retained XML budgets.
+        let limits = litchi_pptx::animations::Limits::from_source(self.file().0.ooxml_limits);
+        if effects.len().saturating_mul(100) > limits.max_nodes
+            || effects.len().saturating_mul(2700).saturating_add(xml.len())
+                > limits.max_output_bytes.min(8 * 1024 * 1024)
+        {
+            return false;
+        }
         for p in effects.iter() {
-            if p.timing.sequence_context != litchi_pptx::animations::SequenceContext::Main {
+            if p.paragraph_end != p.paragraph
+                || p.timing.sequence_context != litchi_pptx::animations::SequenceContext::Main
+            {
                 complete = false;
                 continue;
             }

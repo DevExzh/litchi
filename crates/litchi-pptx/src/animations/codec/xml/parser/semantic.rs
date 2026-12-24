@@ -699,6 +699,8 @@ impl TimingParser {
             if is_presentationml_name(namespace, element.name(), b"pRg") {
                 pending.paragraph =
                     attribute(element, b"st", decoder)?.and_then(|s| s.parse().ok());
+                pending.paragraph_end =
+                    attribute(element, b"end", decoder)?.and_then(|s| s.parse().ok());
             } else if is_presentationml_name(namespace, element.name(), b"animMotion") {
                 pending.path = attribute(element, b"path", decoder)?.map(|v| v.to_string());
             }
@@ -883,6 +885,7 @@ impl TimingParser {
                     },
                     target: None,
                     paragraph: None,
+                    paragraph_end: None,
                     path: None,
                     target_element_depth: None,
                     target_seen_in_element: false,
@@ -1100,9 +1103,11 @@ impl TimingParser {
                     Some(TimingValue::Milliseconds(ms)) => Some(ms),
                     _ => None,
                 };
-                self.sequence
-                    .targets
-                    .push((pending.paragraph, pending.path, delay));
+                self.sequence.targets.push((
+                    (pending.paragraph, pending.paragraph_end),
+                    pending.path,
+                    delay,
+                ));
                 self.sequence.add(pending.animation);
             }
             let frame = self

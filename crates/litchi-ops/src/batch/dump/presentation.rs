@@ -14,6 +14,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
     let blank = crate::create(format)?;
     let mut layouts: Vec<(String, Vec<String>)> = Vec::new();
     let mut slides = 0_usize;
+    #[cfg(feature = "pptx")]
+    let mut animations = Vec::new();
     for child in children(root) {
         let child = child?;
         if child.kind() != ElementKind::Slide {
@@ -155,12 +157,6 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                         continue;
                     };
                     placeholders[slot].1 = true;
-                    #[cfg(feature = "pptx")]
-                    if let Some(targets) = &mut targets
-                        && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id())
-                    {
-                        targets.insert(id, slot);
-                    }
                     // A placeholder is restored with one text replacement.
                     // Keep only properties supported alongside that text.
                     let mut props = shape_props(
@@ -234,6 +230,12 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                         ).with_property_wire("x"));
                     }
                     let text = shape_text(&shape)?;
+                    #[cfg(feature = "pptx")]
+                    if let Some(targets) = &mut targets
+                        && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id())
+                    {
+                        targets.insert(id, (slot, text.split_terminator('\n').count()));
+                    }
                     if !text.is_empty() {
                         props.push(crate::Key::wire("text"), text);
                     }
@@ -252,7 +254,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         let mut count = placeholders.iter().filter(|(_, used)| *used).count();
         #[cfg(feature = "pptx")]
         if let Some(targets) = &mut targets {
-            for slot in targets.values_mut() {
+            for (slot, _) in targets.values_mut() {
                 *slot = placeholders[..=*slot]
                     .iter()
                     .filter(|(_, used)| *used)
@@ -270,14 +272,14 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             )?;
             out.add(&path, ElementKind::Shape, props);
             count += 1;
+            let text = shape_text(&shape)?;
             #[cfg(feature = "pptx")]
             if let Some(targets) = &mut targets
                 && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id())
             {
-                targets.insert(id, count);
+                targets.insert(id, (count, text.split_terminator('\n').count()));
             }
             // Text goes through `set`, whose `\n` separates paragraphs.
-            let text = shape_text(&shape)?;
             if !text.is_empty() {
                 out.set(
                     &format!("{path}/shape[{count}]"),
@@ -289,17 +291,22 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         if let Some(targets) = targets
             && let Some(slide) = child.as_pptx()
         {
+            let first = out.items.len();
             let complete = slide.dump_animations(&mut |id, paragraph, props| {
-                let Some(i) = targets.get(&id) else {
+                let Some((i, paragraphs)) = targets.get(&id) else {
                     return false;
                 };
                 let mut parent = format!("{path}/shape[{i}]");
                 if let Some(n) = paragraph {
+                    if n as usize >= *paragraphs {
+                        return false;
+                    }
                     parent.push_str(&format!("/paragraph[{}]", u64::from(n) + 1));
                 }
                 out.add(&parent, ElementKind::Animation, props);
                 true
             });
+            animations.extend(out.items.drain(first..));
             if !complete {
                 out.warnings.push(
                     Error::new(
@@ -339,20 +346,19 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
     // Prioritize the shapes, including those on later slides. Dropping
     // only the last effects could also break a chain of relative triggers.
     #[cfg(feature = "pptx")]
-    if out.items.len() > crate::transaction::SemanticLimits::default().max_operations() {
-        let before = out.items.len();
-        out.items
-            .retain(|item| item.kind.as_deref() != Some("animation"));
-        if out.items.len() < before {
-            out.warnings.push(
-                Error::new(
-                    Code::UnsupportedProperty,
-                    "dump omitted animations to fit the batch operation limit",
-                )
-                .with_format(FileFormat::Pptx)
-                .with_property_wire("animation"),
-            );
-        }
+    if out.items.len() + animations.len()
+        <= crate::transaction::SemanticLimits::default().max_operations()
+    {
+        out.items.extend(animations);
+    } else if !animations.is_empty() {
+        out.warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                "dump omitted animations to fit the batch operation limit",
+            )
+            .with_format(FileFormat::Pptx)
+            .with_property_wire("animation"),
+        );
     }
     Ok(())
 }

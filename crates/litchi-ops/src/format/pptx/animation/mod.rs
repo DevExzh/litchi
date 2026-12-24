@@ -1,5 +1,6 @@
 //! Resolve effect addresses against the current slide and publish one native edit.
 mod batch;
+pub(in crate::format::pptx) use batch::candidate;
 mod dump;
 mod motion;
 mod props;
@@ -47,6 +48,7 @@ fn new_effect(id: u32, paragraph: Option<u32>, chart: Option<GraphicChartBuildTy
     Playback {
         timing: EffectInstance::new(id, Effect::Fade).with_group_id(0u32),
         paragraph,
+        paragraph_end: paragraph,
         motion_path: None,
         chart_build: chart,
     }
@@ -60,18 +62,29 @@ fn charge(props: &Props<'_>, limits: &SemanticLimits) -> Result<usize> {
     Ok(bytes)
 }
 
-fn update(effects: &mut [Playback], index: usize, props: &Props<'_>) -> Result<()> {
-    let effect = &mut effects[index];
-    props::apply(effect, props)?;
-    if let Some(mode) = effect.chart_build {
-        let id = effect.timing.shape_id;
-        for e in effects {
-            if e.timing.shape_id == id {
-                e.chart_build = Some(mode);
-            }
-        }
+fn append_at(effects: &[Playback]) -> usize {
+    effects
+        .iter()
+        .rposition(|p| p.timing.sequence_context == litchi_pptx::animations::SequenceContext::Main)
+        .map_or(effects.len(), |i| i + 1)
+}
+
+fn target_effect(tree: &super::node::TreeItem, paragraph: Option<u32>) -> Result<Playback> {
+    let id = tree
+        .handle
+        .view()
+        .id()
+        .ok_or_else(|| unsupported("effect"))?;
+    let mut p = new_effect(
+        id,
+        paragraph,
+        (tree.kind == Kind::Chart).then_some(GraphicChartBuildType::AllAtOnce),
+    );
+    p.timing.order = 0;
+    if tree.kind == Kind::Picture {
+        p.timing.group_id = None;
     }
-    Ok(())
+    Ok(p)
 }
 
 impl Pptx {
@@ -138,28 +151,12 @@ impl Pptx {
         let slide = target
             .slide()
             .ok_or_else(|| error(Code::UnsupportedType, "an animation needs a slide object"))?;
-        let id = tree
-            .handle
-            .view()
-            .id()
-            .ok_or_else(|| unsupported("effect"))?;
         charge(node.props(), limits)?;
         let mut effects = self.animation_effects(slide)?.to_vec();
-        let index = effects.len();
-        let chart = (tree.kind == Kind::Chart).then(|| {
-            effects
-                .iter()
-                .find(|e| e.timing.shape_id == id)
-                .and_then(|e| e.chart_build)
-                .unwrap_or_default()
-        });
-        let mut effect = new_effect(id, paragraph, chart);
-        effect.timing.order = 0;
-        if tree.kind == Kind::Picture {
-            effect.timing.group_id = None;
-        }
+        let index = append_at(&effects);
+        let mut effect = target_effect(tree, paragraph)?;
+        props::apply(&mut effect, node.props())?;
         effects.push(effect);
-        update(&mut effects, index, node.props())?;
         let commit = self.publish_effects(slide, &effects, limits, Some(node.props()))?;
         Ok((commit, path(slide, index)))
     }
@@ -180,7 +177,7 @@ impl Pptx {
         let mut effects = a.effects.to_vec();
         if let Some(props) = props {
             charge(props, limits)?;
-            update(&mut effects, a.effect, props)?;
+            props::apply(&mut effects[a.effect], props)?;
         } else {
             effects.remove(a.effect);
         }

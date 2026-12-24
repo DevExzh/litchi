@@ -16,6 +16,8 @@ pub struct Playback {
     pub timing: EffectInstance,
     /// Zero-based paragraph within the target shape, or the entire shape.
     pub paragraph: Option<u32>,
+    /// Inclusive final paragraph of a text range.
+    pub paragraph_end: Option<u32>,
     /// Native motion path, in slide coordinates.
     pub motion_path: Option<String>,
     /// Chart-wide build mode for a chart target.
@@ -44,7 +46,8 @@ impl Sequence {
         let mut targets = self.targets.into_iter();
         let mut out = Vec::with_capacity(self.animations.len());
         for mut timing in self.animations {
-            let (paragraph, motion_path, delay) = targets.next().unwrap_or_default();
+            let ((paragraph, paragraph_end), motion_path, delay) =
+                targets.next().unwrap_or_default();
             if let Some(ms) = delay {
                 timing.delay = ms;
             }
@@ -58,6 +61,7 @@ impl Sequence {
                 }),
                 timing,
                 paragraph,
+                paragraph_end,
                 motion_path,
             });
         }
