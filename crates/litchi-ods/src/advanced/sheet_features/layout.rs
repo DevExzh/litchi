@@ -3,7 +3,7 @@
 pub(crate) mod bands;
 mod markup;
 use markup::compact;
-pub(in crate::advanced) mod shift;
+pub(crate) mod shift;
 pub use bands::Bands;
 
 use super::{

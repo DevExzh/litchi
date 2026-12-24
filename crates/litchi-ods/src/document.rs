@@ -9,6 +9,8 @@
 )]
 
 mod bands;
+mod structure;
+pub use structure::ColumnEdit;
 mod chart;
 mod drawing;
 

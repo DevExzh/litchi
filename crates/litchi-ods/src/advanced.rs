@@ -23,6 +23,7 @@ use quick_xml::{
 use crate::{Cell, CellValue, Row, Sheet, package::Archive};
 
 mod cell_formats;
+use sheet_features::layout::shift::{Change, Grid};
 pub mod sheet_features;
 pub use cell_formats::{CellAttribute, CellFormatRef, CellFormats};
 
@@ -721,7 +722,8 @@ pub(crate) fn edit_logical_rows(
         s.namespace.as_deref() == Some(TABLE)
             && matches!(
                 s.local.as_str(),
-                "table-row-group"
+                "database-ranges"
+                    | "table-row-group"
                     | "table-header-rows"
                     | "table-rows"
                     | "table-column-group"
@@ -732,7 +734,7 @@ pub(crate) fn edit_logical_rows(
     audit_logical_row_package(&package, wrapped)?;
     if wrapped {
         return sheet_features::layout::shift::shift(
-            source, &xml, &spans, table, edits, max_output,
+            source, &xml, &spans, table, sheet, edits, max_output,
         );
     }
     audit_ordinary_row_content(&xml, sheet)?;
@@ -1917,12 +1919,46 @@ pub(crate) fn append_sheet(source: &[u8], sheet: &Sheet, max_output: usize) -> R
 pub(crate) fn remove_sheet(source: &[u8], sheet: &str, max_output: usize) -> Result<Vec<u8>> {
     let (xml, spans) = content_spans(source)?;
     let table = select_sheet(&xml, &spans, sheet)?;
-    splice_content(
-        source,
-        spans[table].start..spans[table].end,
-        Vec::new(),
-        max_output,
-    )
+    let mut edits = Grid {
+        xml: &xml,
+        spans: &spans,
+        table,
+        sheet,
+    }
+    .plan(Change::Drop)?;
+    edits.push((spans[table].start..spans[table].end, Vec::new()));
+    sheet_features::splice_sheet(source, edits, max_output)
+}
+
+pub(crate) fn rename_sheet(source: &[u8], sheet: &str, name: &str, max: usize) -> Result<Vec<u8>> {
+    Sheet::new(name)?;
+    let package = Archive::from_bytes(source.to_vec())?;
+    let xml = package.content_xml();
+    let spans = scan(xml)?;
+    let table = select_sheet(xml, &spans, sheet)?;
+    if !spans
+        .iter()
+        .any(|s| is_element(s, TABLE, "database-ranges"))
+    {
+        let tables = children(&spans, one(&spans, OFFICE, "spreadsheet")?, TABLE, "table");
+        let at = tables
+            .iter()
+            .position(|i| *i == table)
+            .ok_or_else(|| invalid_error("missing ODS table"))?;
+        return remove_sheet(&copy_sheet(source, sheet, name, at, max)?, sheet, max);
+    }
+    audit_logical_row_package(&package, true)?;
+    if select_sheet(xml, &spans, name).is_ok() {
+        return invalid("ODS sheet name is already in use");
+    }
+    let edits = Grid {
+        xml,
+        spans: &spans,
+        table,
+        sheet,
+    }
+    .plan(Change::Rename(name))?;
+    sheet_features::splice_sheet(source, edits, max)
 }
 
 /// Reorder one complete worksheet owner while retaining every source fragment byte.
@@ -1966,7 +2002,21 @@ pub(crate) fn move_sheet(
         return Ok(source.to_vec());
     }
 
-    audit_sheet_move_package(&package, &xml, &spans, spreadsheet)?;
+    if spans
+        .iter()
+        .any(|s| is_element(s, TABLE, "database-ranges"))
+    {
+        audit_logical_row_package(&package, true)?;
+        Grid {
+            xml: &xml,
+            spans: &spans,
+            table: selected,
+            sheet,
+        }
+        .plan(Change::Reorder)?;
+    } else {
+        audit_sheet_move_package(&package, &xml, &spans, spreadsheet)?;
+    }
 
     // The table slots remain at their exact lexical positions.  Only the
     // complete table fragments occupying those slots are permuted; whitespace
@@ -2066,7 +2116,27 @@ pub(crate) fn copy_sheet(
         }
     }
 
-    let name_range = audit_sheet_copy(&package, &xml, &spans, spreadsheet, selected)?;
+    let mut edits = Vec::new();
+    let name_range = if spans
+        .iter()
+        .any(|s| is_element(s, TABLE, "database-ranges"))
+    {
+        audit_logical_row_package(&package, true)?;
+        edits = Grid {
+            xml: &xml,
+            spans: &spans,
+            table: selected,
+            sheet: source_sheet,
+        }
+        .plan(Change::Copy(destination_name))?;
+        lexical_attribute_value_range(
+            &xml,
+            spans[selected].start..spans[selected].tag_end,
+            b"table:name",
+        )?
+    } else {
+        audit_sheet_copy(&package, &xml, &spans, spreadsheet, selected)?
+    };
     let selected_span = spans
         .get(selected)
         .ok_or_else(|| invalid_error("ODS selected sheet span is missing"))?;
@@ -2117,7 +2187,8 @@ pub(crate) fn copy_sheet(
     } else {
         spans[tables[final_position]].start
     };
-    splice_content(source, insertion..insertion, replacement, max_output)
+    edits.push((insertion..insertion, replacement));
+    sheet_features::splice_sheet(source, edits, max_output)
 }
 
 /// Transfer one worksheet whose complete selected owner is a bounded plain-scalar grid.

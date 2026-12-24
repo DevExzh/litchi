@@ -1,5 +1,5 @@
-//! A single structural change on a sheet with wrapped rows. Only the
-//! addressed run changes. In particular an append is outside the last group.
+//! Plan database and range changes against the original worksheet spans.
+//! Publish the plan together with the affected row, column or sheet.
 
 use super::super::{after_rows, invalid, row_runs, set_attr, splice_sheet, tag_parts};
 use crate::advanced::{
@@ -7,6 +7,243 @@ use crate::advanced::{
 };
 use crate::advanced::{SheetCopyNamespace, sheet_copy_attribute_supported, sheet_copy_namespace};
 use crate::worksheet::codec::write_rows_bounded;
+
+mod columns;
+mod database;
+
+use super::compact;
+use crate::advanced::sheet_features::{self as sf, MAX_COLUMNS, MAX_ROWS, Splice};
+use crate::document::ColumnEdit as Action;
+
+#[derive(Clone, Copy)]
+pub(in crate::advanced) enum Change<'a> {
+    Line { rows: bool, action: Action },
+    Rename(&'a str),
+    Reorder,
+    Drop,
+    Copy(&'a str),
+}
+
+impl Action {
+    fn point(self, n: u32) -> Option<u32> {
+        match self {
+            Self::Insert(at) if at <= n => n.checked_add(1),
+            Self::Remove(at) if n == at => None,
+            Self::Remove(at) if n > at => Some(n - 1),
+            Self::Move { from, to } if n == from => Some(to),
+            Self::Move { from, to } if from < n && n <= to => Some(n - 1),
+            Self::Move { from, to } if to <= n && n < from => Some(n + 1),
+            _ => Some(n),
+        }
+    }
+
+    fn range(self, lo: u32, hi: u32) -> Option<(u32, u32)> {
+        match self {
+            Self::Remove(at) if lo == hi && lo == at => None,
+            Self::Remove(at) => Some((lo - u32::from(at < lo), hi - u32::from(at <= hi))),
+            Self::Insert(_) => Some((self.point(lo)?, self.point(hi)?)),
+            Self::Move { from, to } if lo == hi && lo == from => Some((to, to)),
+            Self::Move { from, to } if (lo..=hi).contains(&from) && (lo..=hi).contains(&to) => {
+                Some((lo, hi))
+            },
+            Self::Move { from, to } => {
+                let (a, b) = Self::Remove(from).range(lo, hi)?;
+                Self::Insert(to).range(a, b)
+            },
+        }
+    }
+}
+
+pub(in crate::advanced) struct Grid<'a> {
+    pub(in crate::advanced) xml: &'a str,
+    pub(in crate::advanced) spans: &'a [Span],
+    pub(in crate::advanced) table: usize,
+    pub(in crate::advanced) sheet: &'a str,
+}
+
+impl Grid<'_> {
+    pub(in crate::advanced) fn plan(&self, change: Change<'_>) -> Result<Vec<Splice>> {
+        let Self {
+            xml, spans, table, ..
+        } = *self;
+        let mut edits = Vec::new();
+        self.databases(change, &mut edits)?;
+        if matches!(change, Change::Drop) {
+            return Ok(edits);
+        }
+        let parent = spans[table]
+            .parent
+            .ok_or_else(|| super::invalid_error("missing spreadsheet"))?;
+        let mut database_end = 0;
+        for s in &spans[parent + 1..] {
+            if s.start >= spans[parent].end {
+                break;
+            }
+            if s.start < database_end {
+                continue;
+            }
+            if sf::is_element(s, TABLE, "database-ranges") && s.parent == Some(parent) {
+                database_end = s.end;
+                continue;
+            }
+            if s.namespace.as_deref() == Some(TABLE)
+                && matches!(
+                    s.local.as_str(),
+                    "calculation-settings" | "iteration" | "named-expressions" | "null-date"
+                )
+                || s.namespace.as_deref() == Some(OFFICE)
+                    && s.local == "forms"
+                    && s.tag_end == s.end
+            {
+                continue;
+            }
+            let selected = spans[table].start <= s.start && s.start < spans[table].end;
+            if !sheet_copy_element_supported(s) && !sf::is_element(s, TABLE, "named-range") {
+                return invalid(format!("ODS structural edit cannot update '{}'", s.local));
+            }
+            let mut tag = None;
+            let original = &xml[s.start..s.tag_end];
+            for (key, value) in tag_parts(original)?.1 {
+                let new = match key.as_str() {
+                    "table:name"
+                        if s.start == spans[table].start && matches!(change, Change::Rename(_)) =>
+                    {
+                        let Change::Rename(name) = change else {
+                            continue;
+                        };
+                        name.to_owned()
+                    },
+                    "table:name" if s.local == "named-range" => continue,
+                    "table:print-ranges"
+                    | "table:cell-range-address"
+                    | "table:base-cell-address" => {
+                        if selected && matches!(change, Change::Copy(_)) {
+                            return invalid("ODS sheet copy cannot retarget print ranges");
+                        }
+                        self.addresses(&value, change, selected)?
+                    },
+                    "table:formula" if !selected || !matches!(change, Change::Line { .. }) => {
+                        self.formula(&value, change)?
+                    },
+                    _ if movable(&key, s) => continue,
+                    _ if key.ends_with("-spanned")
+                        && (!selected || !matches!(change, Change::Line { .. })) =>
+                    {
+                        continue;
+                    },
+                    _ => return invalid(format!("ODS structural edit cannot update '{key}'")),
+                };
+                if new != value {
+                    tag = Some(database::replace(
+                        tag.as_deref().unwrap_or(original),
+                        &key,
+                        &new,
+                    )?);
+                }
+            }
+            if let Some(tag) = tag {
+                edits.push((s.start..s.tag_end, tag.into_bytes()));
+            }
+        }
+        Ok(edits)
+    }
+
+    fn addresses(&self, value: &str, change: Change<'_>, local: bool) -> Result<String> {
+        let mut out = String::new();
+        for addr in sf::split_unquoted(value, ' ') {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            let Some((owner, mut r)) = sf::parse_address(&addr) else {
+                return invalid("unsupported ODS range address");
+            };
+            if !owner.as_deref().map_or(local, |name| name == self.sheet) {
+                out.push_str(&addr);
+                continue;
+            }
+            if let Change::Line { rows, action } = change {
+                let (a, b) = if rows {
+                    (&mut r.0, &mut r.2)
+                } else {
+                    (&mut r.1, &mut r.3)
+                };
+                let Some(pair) = action.range(*a, *b) else {
+                    return invalid("ODS edit would delete a referenced range");
+                };
+                if pair.1 >= if rows { MAX_ROWS } else { MAX_COLUMNS } {
+                    return invalid("ODS range would exceed the grid");
+                }
+                (*a, *b) = pair;
+                for (i, part) in sf::split_unquoted(&addr, ':').iter().enumerate() {
+                    if i > 0 {
+                        out.push(':');
+                    }
+                    let (prefix, cell) = part
+                        .rsplit_once('.')
+                        .map_or(("", part.as_str()), |(p, c)| (&part[..p.len() + 1], c));
+                    out.push_str(prefix);
+                    if cell.starts_with('$') {
+                        out.push('$');
+                    }
+                    out.push_str(&sf::column_letters(if i == 0 { r.1 } else { r.3 }));
+                    if cell.trim_start_matches('$').contains('$') {
+                        out.push('$');
+                    }
+                    out.push_str(&(1 + if i == 0 { r.0 } else { r.2 }).to_string());
+                }
+            } else if let Change::Rename(name) = change {
+                for (i, part) in sf::split_unquoted(&addr, ':').iter().enumerate() {
+                    if i > 0 {
+                        out.push(':');
+                    }
+                    if let Some((sheet, cell)) = part.rsplit_once('.')
+                        && !sheet.is_empty()
+                    {
+                        if sheet.starts_with('$') {
+                            out.push('$');
+                        }
+                        out.push_str(&sf::quoted_sheet(name));
+                        out.push('.');
+                        out.push_str(cell);
+                    } else {
+                        out.push_str(part);
+                    }
+                }
+            } else {
+                out.push_str(&addr);
+            }
+        }
+        Ok(out)
+    }
+
+    fn formula(&self, value: &str, change: Change<'_>) -> Result<String> {
+        if !matches!(change, Change::Line { .. } | Change::Rename(_)) {
+            return Ok(value.to_owned());
+        }
+        let mut out = String::new();
+        let mut rest = value;
+        while let Some(idx) = rest.find(['"', '[']) {
+            out.push_str(&rest[..=idx]);
+            let quoted = rest.as_bytes()[idx] == b'"';
+            rest = &rest[idx + 1..];
+            let end = if quoted { '"' } else { ']' };
+            let Some((text, tail)) = rest.split_once(end) else {
+                return invalid("unsupported ODS formula reference");
+            };
+            if quoted {
+                out.push_str(text);
+            } else {
+                out.push_str(&self.addresses(text, change, false)?);
+            }
+            out.push(end);
+            rest = tail;
+        }
+        out.push_str(rest);
+        Ok(out)
+    }
+}
+
+pub(crate) use columns::column;
 
 fn movable(key: &str, s: &Span) -> bool {
     let Some((prefix, name)) = key.split_once(':') else {
@@ -35,11 +272,40 @@ pub(in crate::advanced) fn shift(
     xml: &str,
     spans: &[Span],
     table: usize,
+    name: &str,
     operations: &[LogicalRowOperation],
     max: usize,
 ) -> Result<Vec<u8>> {
+    let grid = Grid {
+        xml,
+        spans,
+        table,
+        sheet: name,
+    };
     let (index, insert) = match operations {
+        [LogicalRowOperation::Move { at, count: 1, to }] => {
+            let action = Action::Move {
+                from: u32::try_from(*at).unwrap_or(u32::MAX),
+                to: u32::try_from(*to).unwrap_or(u32::MAX),
+            };
+            let mut edits = grid.plan(Change::Line { rows: true, action })?;
+            grid.lines(
+                &row_runs(xml, spans, table)?,
+                action,
+                "",
+                after_rows(spans, table),
+                &mut edits,
+            )?;
+            return splice_sheet(source, edits, max);
+        },
         [LogicalRowOperation::Insert { at, rows }] => {
+            if !matches!(rows.as_slice(), [r] if r.repeat()==1)
+                && spans
+                    .iter()
+                    .any(|s| sf::is_element(s, TABLE, "database-range"))
+            {
+                return invalid("ODS database ranges require a single logical row insertion");
+            }
             for row in rows {
                 crate::advanced::audit_inserted_row(row)?;
             }
@@ -55,38 +321,34 @@ pub(in crate::advanced) fn shift(
         _ => return invalid("grouped sheets require a single row insertion or removal"),
     };
     let sheet = &spans[table];
-    let parent = sheet
-        .parent
-        .ok_or_else(|| super::invalid_error("missing spreadsheet"))?;
-    // Styles and Calc's empty forms container have no coordinates. As for
-    // ordinary shifts, never move a reference without updating its owner.
-    for s in &spans[parent + 1..] {
-        if s.start >= spans[parent].end {
-            break;
-        }
-        if matches!(s.namespace.as_deref(), Some(TABLE))
-            && matches!(
-                s.local.as_str(),
-                "calculation-settings" | "iteration" | "named-expressions"
-            )
-            || s.namespace.as_deref() == Some(OFFICE) && s.local == "forms" && s.tag_end == s.end
-        {
-            continue;
-        }
-        if !sheet_copy_element_supported(s)
-            || tag_parts(&xml[s.start..s.tag_end])?
-                .1
-                .iter()
-                .any(|(key, _)| !movable(key, s))
-        {
-            return invalid("grouped row shift would move dependent or unknown content");
-        }
-    }
     let rows = row_runs(xml, spans, table)?;
     let at = u32::try_from(index).map_err(|_| super::invalid_error("invalid row position"))?;
+    let action = if insert.is_some() {
+        Action::Insert(at)
+    } else {
+        Action::Remove(at)
+    };
+    let mut edits = grid.plan(Change::Line { rows: true, action })?;
     let total = rows.last().map_or(0, |r| r.first.saturating_add(r.repeat));
     if at > total || insert.is_none() && at == total {
         return invalid("invalid row position");
+    }
+    if let Some(data) = &insert
+        && data == &sf::row_markup(1, &[], "", None)
+        && let Some(prev) = rows.iter().find(|r| r.first.saturating_add(r.repeat) == at)
+        && let s = &spans[prev.span]
+        && s.parent == Some(table)
+        && &xml[s.tag_end..s.end] == "<table:table-cell/></table:table-row>"
+        && set_attr(&xml[s.start..s.tag_end], "table:number-rows-repeated", None)?
+            == "<table:table-row>"
+    {
+        let tag = set_attr(
+            &xml[s.start..s.tag_end],
+            "table:number-rows-repeated",
+            Some(&(prev.repeat + 1).to_string()),
+        )?;
+        edits.push((s.start..s.tag_end, tag.into_bytes()));
+        return splice_sheet(source, edits, max);
     }
     let mut markup = String::new();
     let range = if let Some(run) = rows.iter().find(|r| at < r.first + r.repeat) {
@@ -106,8 +368,20 @@ pub(in crate::advanced) fn shift(
             )?;
             Ok(tag + &xml[s.tag_end..s.end])
         };
-        if let Some(data) = insert {
-            if at == run.first {
+        if let Some(mut data) = insert {
+            if sf::attribute(xml, s, b"table:visibility")?.as_deref() == Some("filter")
+                && data == sf::row_markup(1, &[], "", None)
+            {
+                data = data.replacen(
+                    "<table:table-row>",
+                    r#"<table:table-row table:visibility="filter">"#,
+                    1,
+                );
+            }
+            if data == repeat(1)? {
+                markup = repeat(run.repeat + 1)?;
+                s.start..s.end
+            } else if at == run.first {
                 markup = data;
                 start..start
             } else {
@@ -144,7 +418,9 @@ pub(in crate::advanced) fn shift(
             markup.insert_str(0, "<table:table-column/>");
         }
         let edit = super::super::drawing::insert(xml, sheet, pos, markup)?;
-        return splice_sheet(source, vec![edit], max);
+        edits.push(edit);
+        return splice_sheet(source, edits, max);
     };
-    splice_sheet(source, vec![(range, super::compact(markup)?)], max)
+    edits.push((range, compact(markup)?));
+    splice_sheet(source, edits, max)
 }
