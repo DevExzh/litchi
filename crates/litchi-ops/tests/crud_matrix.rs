@@ -678,6 +678,14 @@ const RECIPES: &[Recipe] = &[
         start: false,
     },
     Recipe {
+        format: "rtf",
+        element: "table",
+        fixture: "create()",
+        parent: "/body",
+        props: &[("rows", "2"), ("cols", "2"), ("data", "a,b;c,d")],
+        start: false,
+    },
+    Recipe {
         format: "docx",
         element: "table",
         fixture: "seed",
@@ -1245,6 +1253,22 @@ const RECIPES: &[Recipe] = &[
         parent: "/",
         props: &[("name", "Totals"), ("ref", "Sheet1!$A$1:$B$2")],
         start: false,
+    },
+    Recipe {
+        format: "xlsx",
+        element: "row",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("height", "24pt")],
+        start: true,
+    },
+    Recipe {
+        format: "xlsx",
+        element: "column",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("width", "14")],
+        start: true,
     },
     Recipe {
         format: "xls",

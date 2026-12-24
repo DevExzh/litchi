@@ -87,6 +87,7 @@ pub(super) struct PptxLeaf {
 
 #[cfg(feature = "xlsx")]
 pub(super) struct XlsxLeaf {
+    pub(super) skipped_anchors: bool,
     pub(super) check_settings_ownership: bool,
     pub(super) source: litchi_xlsx::Package,
     pub(super) target: litchi_xlsx::Package,
@@ -100,6 +101,16 @@ pub(super) struct Steps {
     pub(super) count: usize,
     pub(super) leaf_operations: usize,
     pub(super) last: Option<Step>,
+}
+
+#[cfg(feature = "xlsx")]
+impl super::Edit {
+    pub(crate) fn skipped_sort_anchors(&self) -> bool {
+        self.steps
+            .last
+            .as_ref()
+            .is_some_and(|step| matches!(&step.leaf, Leaf::Xlsx(pair) if pair.skipped_anchors))
+    }
 }
 
 #[cfg(feature = "ppt")]

@@ -706,6 +706,9 @@ pub(crate) enum MarkSetter {
     FieldText,
     FieldName,
     FieldFormat,
+    FieldId,
+    FieldLock,
+    FieldAlign,
     /// A `REF`-family field's `\\h` switch and an `IF` field's expression
     /// and texts.
     FieldHyperlink,
@@ -822,25 +825,8 @@ crate::registry::registry! {
     }
 }
 
-// A field: its type, instruction, lock and whether it has a result. A new
-// field takes OfficeCLI's `fieldType` (with `name` and `format`) or a raw
-// `instruction`; `set` replaces the instruction or the result `text`.
-crate::registry::registry! {
-    pub(crate) FIELD_PROPS, FIELD_REGISTRY: MarkSetter {
-    read_add("fieldType", ValueType::Text, MarkSetter::FieldType),
-    rsa("instruction", ValueType::Text, MarkSetter::FieldInstruction, Constraint::NotEmpty),
-    read("fldLock", ValueType::Bool),
-    read("evaluated", ValueType::Bool),
-    write_only("text", ValueType::Text, MarkSetter::FieldText),
-    add_only("name", ValueType::Text, MarkSetter::FieldName),
-    add_only("bookmarkName", ValueType::Text, MarkSetter::FieldName),
-    add_only("format", ValueType::Text, MarkSetter::FieldFormat),
-    add_only("hyperlink", ValueType::Bool, MarkSetter::FieldHyperlink),
-    add_only("expression", ValueType::Text, MarkSetter::FieldExpression),
-    add_only("trueText", ValueType::Text, MarkSetter::FieldTrueText),
-    add_only("falseText", ValueType::Text, MarkSetter::FieldFalseText),
-    }
-}
+pub(super) use write::field::FIELD_PROPS;
+use write::field::FIELD_REGISTRY;
 
 // A table of contents, from its `TOC` field's switches; written on add and
 // set, with a `title` heading on add.
@@ -952,9 +938,11 @@ pub(super) fn value<'a>(mark: &MarkValue, index: usize) -> Option<NodeValue<'a>>
         MarkValue::FormField(form) => write::forms::value(form, index),
         MarkValue::Field(field) => match FIELD_PROPS.get(index)?.name {
             "fieldType" => Some(NodeValue::Text(Cow::Owned(
-                field.field_type().to_ascii_lowercase(),
+                write::field::keyword(field.instruction()).to_ascii_lowercase(),
             ))),
             "instruction" => Some(text_value(field.instruction().trim())),
+            key @ ("name" | "id" | "format") => write::field::operand(field.instruction(), key)
+                .map(|s| NodeValue::Text(Cow::Owned(s))),
             "fldLock" => field.is_locked().then_some(NodeValue::Bool(true)),
             "evaluated" => Some(NodeValue::Bool(field.result().is_some())),
             _ => None,

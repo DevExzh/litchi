@@ -733,6 +733,12 @@
           "set": false,
           "get": true
         },
+        "sort": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "merge": {
           "type": "scalar",
           "add": false,
@@ -832,6 +838,12 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "sortHeader": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -854,7 +866,7 @@
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -1455,7 +1467,7 @@
         "set": true,
         "get": true,
         "query": false,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -1471,6 +1483,12 @@
       "properties": {
         "merge": {
           "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "sort": {
+          "type": "string",
           "add": false,
           "set": true,
           "get": true
@@ -1973,6 +1991,12 @@
           "add": false,
           "set": false,
           "get": false
+        },
+        "sortHeader": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
         }
       }
     },
@@ -1981,11 +2005,11 @@
       "element": "row",
       "parent": "sheet",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -1998,13 +2022,13 @@
       "properties": {
         "height": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "hidden": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2031,6 +2055,12 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "cols": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -2050,11 +2080,11 @@
         "col"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -2068,13 +2098,13 @@
       "properties": {
         "width": {
           "type": "number",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "hidden": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2106,6 +2136,12 @@
           "type": "bool",
           "add": false,
           "set": true,
+          "get": false
+        },
+        "name": {
+          "type": "string",
+          "add": true,
+          "set": false,
           "get": false
         }
       },
