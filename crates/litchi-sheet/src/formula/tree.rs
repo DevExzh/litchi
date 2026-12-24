@@ -19,21 +19,6 @@ impl Expr {
         }
     }
 
-    /// Queue the nodes directly below this one, the first one last.
-    fn queue_operands<'a>(&'a self, pending: &mut Vec<&'a Self>) {
-        match self {
-            Self::Call(_, arguments) => pending.extend(arguments.iter().rev()),
-            Self::Unary(_, operand) | Self::Percent(operand) | Self::Paren(operand) => {
-                pending.push(operand);
-            },
-            Self::Binary(_, left, right) => {
-                pending.push(right);
-                pending.push(left);
-            },
-            _ => {},
-        }
-    }
-
     /// The node directly below this one at `position`.
     fn operand_mut(&mut self, position: usize) -> Option<&mut Self> {
         match (self, position) {
@@ -47,34 +32,35 @@ impl Expr {
 
     /// Calls `visit` on this node and every node below it.
     pub fn walk(&self, visit: &mut impl FnMut(&Self)) {
-        self.walk_within(visit, RECURSION);
+        let mut pending = Vec::new();
+        let mut next = Some(self);
+        while let Some(node) = next {
+            visit(node);
+            next = node.following(&mut pending);
+        }
     }
 
-    fn walk_within(&self, visit: &mut dyn FnMut(&Self), levels: usize) {
-        if levels == 0 {
-            let mut pending = vec![self];
-            while let Some(node) = pending.pop() {
-                visit(node);
-                node.queue_operands(&mut pending);
-            }
-            return;
-        }
-        visit(self);
+    /// The node a traversal visits after this one: its first operand, or the
+    /// last one queued.
+    #[inline(never)]
+    fn following<'a>(&'a self, pending: &mut Vec<&'a Self>) -> Option<&'a Self> {
         match self {
             Self::Call(_, arguments) => {
-                for argument in arguments {
-                    argument.walk_within(visit, levels - 1);
+                if let Some((first, rest)) = arguments.split_first() {
+                    pending.extend(rest.iter().rev());
+                    return Some(first);
                 }
             },
             Self::Unary(_, operand) | Self::Percent(operand) | Self::Paren(operand) => {
-                operand.walk_within(visit, levels - 1);
+                return Some(operand);
             },
             Self::Binary(_, left, right) => {
-                left.walk_within(visit, levels - 1);
-                right.walk_within(visit, levels - 1);
+                pending.push(right);
+                return Some(left);
             },
             _ => {},
         }
+        pending.pop()
     }
 
     /// Calls `visit` mutably on every node, children first.
