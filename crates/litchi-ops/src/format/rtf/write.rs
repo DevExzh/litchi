@@ -37,6 +37,7 @@ mod marks;
 mod metadata;
 mod picture;
 pub(crate) mod removal;
+mod scripts;
 pub(super) mod table;
 mod update;
 
@@ -275,7 +276,7 @@ pub(crate) fn add_command(
         if styled {
             appearance::refusal(e, appearance::key(&properties))
         } else {
-            Error::from(e)
+            scripts::refusal(props, Error::from(e))
         }
     })?;
 
@@ -332,10 +333,11 @@ fn add_run_with_limits<'n>(
     if replay {
         insertion = insertion.with_plain_defaults();
     }
-    edit.insert_body_runs(&[insertion]).map_err(Error::from)?;
+    let refused = |e| scripts::refusal(node.props(), Error::from(e));
+    edit.insert_body_runs(&[insertion]).map_err(refused)?;
     let native = tables
         .commit(edit, litchi_rtf::edit::Edit::commit)
-        .map_err(Error::from)?;
+        .map_err(refused)?;
 
     Ok((
         publish_format(file, native, limits)?,
@@ -511,12 +513,11 @@ fn set_properties(
             .iter()
             .enumerate()
             .filter(|(_, s)| s.name.eq_ignore_ascii_case(&style.name));
-        let Some((index, _)) = matches.next().filter(|_| matches.next().is_none()) else {
-            return Err(
-                Error::new(Code::UnsupportedCapability, "ambiguous RTF style name")
-                    .with_format(FileFormat::Rtf),
-            );
+        let ambiguous = || {
+            Error::new(Code::UnsupportedCapability, "ambiguous RTF style name")
+                .with_format(FileFormat::Rtf)
         };
+        let (index, _) = matches.next().ok_or_else(ambiguous)?;
         // An inherited match still needs an explicit local declaration.
         let package = &file.0.package;
         let local = |property| {
@@ -525,7 +526,19 @@ fn set_properties(
                 .filter(|s| std::ptr::eq(*s, style))
                 .map(|s| package.body().style_format(s))
         };
+        let active = style
+            .formatting
+            .character_type
+            .unwrap_or(litchi_rtf::text::CharacterType::LowAnsi);
+        scripts::validate(&props, 1 << active as u8)?;
+        let fonts = super::scripts::FONTS.map(|key| {
+            package
+                .style_property_source(Position::new(index), key)
+                .and_then(|style| package.body().style_format(style).script_font(key))
+        });
         let current = Resources {
+            scripts: fonts.map(|font| font.map(|f| f.name())),
+            themes: fonts.map(|font| font.and_then(|f| f.theme())),
             font: local(litchi_rtf::style::Property::Font)
                 .and_then(|f| f.font())
                 .map(|f| f.name()),
@@ -549,17 +562,27 @@ fn set_properties(
             }
             patch = run_property(file, patch, current, name, value, &mut tables)?;
         }
+        // Conditional definitions can share a name. Never change an
+        // ambiguous style, and check every matching role before a no-op.
+        for (other, _) in matches {
+            if !patch.is_empty() || !scripts::same_themes(package, Position::new(other), &props) {
+                return Err(scripts::refusal(&props, ambiguous()));
+            }
+        }
+        if patch.is_empty() && !props.is_empty() {
+            return publish_format(file, native_edit(file, limits)?.commit()?, limits);
+        }
         let native = file
             .0
             .package
             .set_style_format(Position::new(index), patch)
             .map_err(|error| match &error {
-                litchi_rtf::edit::Error::Refused(reason) if reason.operation() == "set style font" => {
+                litchi_rtf::edit::Error::Refused(reason) if reason.operation() == "set style font" && props.iter().any(|(k,_)| k.as_str().eq_ignore_ascii_case("font")) => {
                     Error::from(error)
                         .with_property_wire("font")
                         .with_suggestion("choose a non-symbol font whose character set preserves the RTF style name")
                 },
-                _ => Error::from(error),
+                _ => scripts::refusal(&props,Error::from(error)),
             })?;
         return publish_format(file, native, limits);
     }
@@ -567,6 +590,7 @@ fn set_properties(
         formatting::TABLE_KEYS
             .iter()
             .any(|name| name_eq(key.as_str(), name))
+            || scripts::index(key.as_str()).is_some_and(|i| !(5..12).contains(&i))
     });
     let mut current: Option<Resources<'_>> = None;
     let mut before_text_bytes = 0usize;
@@ -596,7 +620,10 @@ fn set_properties(
                 run_text(&props)?,
                 before_text_bytes,
                 limits,
-            );
+            )
+            .map_err(|e| {
+                scripts::named_refusal(scripts::key(&props, current.unwrap_or_default().active), e)
+            });
         },
         MutationTargets::Destination(targets) => {
             return destination::publish_texts(file, targets.as_slice(), &props, limits);
