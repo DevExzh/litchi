@@ -49,6 +49,15 @@ impl InlineObject {
         self
     }
 
+    /// The instruction of a field or a link.
+    #[must_use]
+    pub fn instruction(&self) -> Option<&str> {
+        match &self.expected {
+            Expected::Field(code, _) => Some(code),
+            _ => None,
+        }
+    }
+
     /// Number of encoded source bytes.
     #[must_use]
     pub fn encoded_len(&self) -> usize {

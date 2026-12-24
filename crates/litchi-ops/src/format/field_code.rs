@@ -3,7 +3,7 @@
 
 use crate::{Code, Error, Result};
 
-pub(crate) mod tokens;
+pub(in crate::format) mod tokens;
 
 /// The properties a typed field takes besides its type.
 #[derive(Default)]

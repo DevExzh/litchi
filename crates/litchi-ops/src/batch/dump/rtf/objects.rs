@@ -3,7 +3,6 @@
 //! be replayed where a paragraph starts or ends.
 
 use super::{Code, ElementKind, Error, Out, Props};
-use crate::format::field_code::tokens::quoted;
 use crate::{BatchItem, Key, transaction::SemanticLimits};
 use litchi_rtf::edit::InlineObject;
 use litchi_rtf::{BodyStoryEvent as Event, ImageType, Package, Picture};
@@ -155,19 +154,12 @@ fn field(field: &litchi_rtf::Field<'_>, exact: &mut bool) -> Option<Item> {
     // The state bits, such as a lock, are lost.
     *exact &= field.status == Default::default();
     let mut props = Props::new();
+    // Only a link that `add` spells the same way is written as one.
     let link = field.hyperlink().filter(|link| {
-        let mut plain = "HYPERLINK".to_owned();
-        for (switch, value) in [
-            (" ", link.external_target()),
-            (" \\l ", link.bookmark()),
-            (" \\o ", link.screen_tip()),
-        ] {
-            if let Some(value) = value {
-                plain.push_str(switch);
-                plain.push_str(&quoted(value));
-            }
-        }
-        plain == code && link.external_target().is_some() != link.bookmark().is_some()
+        let (url, anchor) = (link.external_target(), link.bookmark());
+        url.is_some() != anchor.is_some()
+            && InlineObject::hyperlink(url, anchor, link.screen_tip(), "")
+                .is_ok_and(|object| object.instruction() == Some(code))
     });
     let kind = if let Some(link) = link {
         for (key, value) in [

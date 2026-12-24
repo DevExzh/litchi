@@ -128,7 +128,7 @@ pub(in crate::format) fn decoded(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-pub(crate) fn quoted(text: &str) -> String {
+pub(in crate::format) fn quoted(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
     for c in text.chars() {
