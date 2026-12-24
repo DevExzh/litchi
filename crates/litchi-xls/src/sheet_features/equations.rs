@@ -510,7 +510,7 @@ impl Edit {
             let (store_at, entries) = entries.as_ref()?;
             let index = (pib as usize).checked_sub(1)?;
             let entry = entries.get(index)?;
-            let refs = u32_at(&group.as_ref()?.bytes, entry.at + 8 + 24);
+            let refs = self.blip_uses(&globals, group.as_ref()?, pib)?;
             (entry.fbse && entry.win != 0 && refs == 1).then_some((
                 *store_at,
                 entry.at,
@@ -520,7 +520,7 @@ impl Edit {
         let (Some((store_at, entry_at, length)), Some(group), Some(pib)) = (sole, group, old)
         else {
             if let Some(pib) = old {
-                self.release_blip(pib)?;
+                self.release_blip(pib, true)?;
             }
             return self.add_blip(kind, data);
         };

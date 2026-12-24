@@ -19,7 +19,8 @@ can also remain recoverable in the file.
 
 Replacing a picture or editing text in a PPT or XLS file can leave the old
 content recoverable, even after you remove the slide or delete the replacement
-picture from the workbook. **Do not use these edits to redact confidential
+picture from the workbook. This also applies to images used as PPT shape fills.
+**Do not use these edits to redact confidential
 content.** Converting to PPTX or XLSX with `litchi convert` writes the current
 slides or sheets to a new file, but it is not a redaction either. It carries
 over other data that can still show the old content, for example the preview image of the
