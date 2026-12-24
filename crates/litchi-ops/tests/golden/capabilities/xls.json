@@ -2495,6 +2495,12 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "reapply": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {

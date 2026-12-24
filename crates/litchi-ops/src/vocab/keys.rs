@@ -1503,6 +1503,9 @@ pub const RANGE: PropKey<bool> = PropKey::new("range");
 /// `rank` (int): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const RANK: PropKey<i64> = PropKey::new("rank");
 
+/// `reapply` (bool): autofilter in xls.
+pub const REAPPLY: PropKey<bool> = PropKey::new("reapply");
+
 /// `recordKind` (string, read only): animation in ppt.
 pub const RECORD_KIND: PropKey<Text> = PropKey::new("recordKind");
 
@@ -2348,6 +2351,10 @@ pub mod autofilter {
     /// `range` (string), scoped to the `autofilter` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const RANGE: PropKey<Text> = PropKey::new("range");
+
+    /// `reapply` (bool), scoped to the `autofilter` element.
+    /// Declared by xls.
+    pub const REAPPLY: PropKey<bool> = PropKey::new("reapply");
 }
 
 /// The `axis.*` properties.
