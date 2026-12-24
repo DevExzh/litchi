@@ -20,7 +20,6 @@ use litchi_ooxml_common::mce::InScopeNamespaces;
 
 mod display;
 mod ids;
-pub(super) use display::text;
 mod markup;
 pub(super) use ids::Ids;
 
@@ -288,7 +287,7 @@ impl Change {
             TAG => control.tag()? == Some(v),
             ALIAS => control.alias()? == Some(v),
             LOCK => control.lock()?.as_str() == v,
-            TEXT => text(control)? == v,
+            TEXT => control.text()? == v,
             DATE => control.details()?.date.as_deref().is_some_and(|old| {
                 old == v || (old.len() == 10 && v.strip_suffix("T00:00:00Z") == Some(old))
             }),

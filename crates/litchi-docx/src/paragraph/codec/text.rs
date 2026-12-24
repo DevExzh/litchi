@@ -184,7 +184,14 @@ where
                 pending_pop = empty;
                 let (prefix, local) = split_qualified_name(element.name().into_inner());
                 let paragraph = PARAGRAPHS && paragraph_depth == 0 && local == b"p";
-                let character = word_control_character(local);
+                let character = if local == b"sym" {
+                    symbol(element, |attr| {
+                        let ns = tracker.resolve_prefix_bytes(attr);
+                        is_fragment_word_local_name(&ns, b"char", b"char", &fragment_prefix)
+                    })
+                } else {
+                    word_control_character(local)
+                };
                 let discover_prefix =
                     !empty && (!ROOT_ONLY || !saw_root) && fragment_prefix.is_none();
                 let reads_word = paragraph
@@ -1096,6 +1103,13 @@ impl SemanticTextParser {
             self.foreign_text_depth = Some(self.budget.depth);
             return Ok(());
         }
+        if self.tabs_depth.is_none()
+            && self.paragraph.is_some()
+            && is_word_element(namespace, name, b"sym")
+            && let Some(c) = run_symbol(element)
+        {
+            self.append_control(c)?;
+        }
         if self.tabs_depth.is_none() && is_word_control_name(namespace, name) {
             let character = if is_word_element(namespace, name, b"tab") {
                 '\t'
@@ -1152,6 +1166,13 @@ impl SemanticTextParser {
                     "semantic DOCX w:t appears outside a paragraph".into(),
                 )));
             }
+        } else if self.tabs_depth.is_none()
+            && self.paragraph.is_some()
+            && is_word_element(namespace, name, b"sym")
+            && let Some(c) = run_symbol(element)
+        {
+            self.append_control(c)
+                .map_err(SemanticTextFailure::Document)?;
         } else if self.tabs_depth.is_none() && is_word_control_name(namespace, name) {
             if self.paragraph.is_none() {
                 return Err(SemanticTextFailure::Document(Error::InvalidFormat(
@@ -1479,6 +1500,25 @@ impl SemanticTextParser {
         }
         Ok(false)
     }
+}
+
+/// Preserve the code in the symbol font, including private-use characters.
+fn symbol(
+    element: &quick_xml::events::BytesStart<'_>,
+    word: impl Fn(Option<&[u8]>) -> bool,
+) -> Option<char> {
+    let attr = element.checked_attributes().flatten().find(|a| {
+        let (prefix, local) = split_qualified_name(a.key.into_inner());
+        local == b"char" && word(prefix)
+    })?;
+    let value = quick_xml::escape::unescape(std::str::from_utf8(&attr.value).ok()?).ok()?;
+    let code = u16::from_str_radix(&value, 16).ok()?;
+    char::from_u32(code.into()).filter(|c| !c.is_control() && !matches!(c, '\u{fffe}' | '\u{ffff}'))
+}
+
+pub(super) fn run_symbol(element: &quick_xml::events::BytesStart<'_>) -> Option<char> {
+    let (prefix, _) = split_qualified_name(element.name().into_inner());
+    symbol(element, |p| p == prefix)
 }
 
 /// Text emitted by a run-control element in the Word namespace.
