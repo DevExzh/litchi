@@ -541,11 +541,11 @@ impl Out {
             format
         };
         #[cfg(feature = "xlsx")]
-        if element == ElementKind::Sheet && format.implicit_xlsx_fit() {
-            self.warnings.push(Error::new(
-                Code::UnsupportedProperty,
-                format!("dump skipped XLSX fitToPage on {}", node.positional_path()),
-            ));
+        if element == ElementKind::Sheet && format.active_xlsx_fit() {
+            let message = format!("dump skipped XLSX fitToPage on {}", node.positional_path());
+            self.warnings.push(
+                Error::new(Code::UnsupportedProperty, message).with_property_wire("fitToPage"),
+            );
         }
         for prop in format {
             let key = prop.key();
