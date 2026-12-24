@@ -650,3 +650,41 @@ fn dumping_a_notes_page_reports_one_omission_per_slide() {
         assert!(notes[1].message().contains("/slide[2]"));
     }
 }
+
+#[test]
+fn transparent_fills_and_outline_colors_keep_their_alpha() {
+    use litchi_ops::Key;
+    let deck = slide();
+    let shape = shape()
+        .prop(Key::wire("fill"), "00000000")
+        .prop(Key::wire("line"), "#23567980:2pt")
+        .prop(Key::wire("text"), "Visible");
+    let edited = deck.add("/slide[1]", shape).unwrap().file;
+    let xml = slide_xml(&edited);
+    assert!(xml.contains(r#"val="000000"><a:alpha val="0"/>"#), "{xml}");
+    assert!(
+        xml.contains(r#"val="235679"><a:alpha val="50196"/>"#),
+        "{xml}"
+    );
+    let bytes = edited.to_bytes().unwrap();
+    let reopened = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    let path = "/slide[1]/shape[1]";
+    let again = reopened
+        .set(
+            path,
+            props! {Key::wire("fill")=>"#00000000",Key::wire("line")=>"80235679"},
+        )
+        .unwrap();
+    assert_eq!(again.to_bytes().unwrap(), bytes);
+    let changed = again
+        .set(path, props! {Key::wire("fill")=>"40FFA500"})
+        .unwrap();
+    assert!(slide_xml(&changed).contains(r#"val="FFA500"><a:alpha val="25098"/>"#));
+    let connector = NewNode::wire("connector")
+        .prop(Key::wire("from"), "")
+        .prop(Key::wire("to"), "")
+        .prop(Key::wire("color"), "80123456");
+    let xml = slide_xml(&changed.add("/slide[1]", connector).unwrap().file);
+    assert!(xml.contains(r#"val="123456"><a:alpha val="50196"/>"#));
+    assert!(!xml.contains("stCxn") && !xml.contains("endCxn"));
+}

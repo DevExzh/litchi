@@ -1,8 +1,8 @@
 //! Exact-source selector-first row and column size transactions.
 
 use litchi_iwa_archive::package::EntryEdit;
+use litchi_iwa_codecs::table::cells::storage as codec;
 use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
-use litchi_iwa_protos::numbers_table_cell_storage_codec as codec;
 
 use super::{Package, table_headers};
 use crate::table::dimension::transaction::Error as TransactionError;

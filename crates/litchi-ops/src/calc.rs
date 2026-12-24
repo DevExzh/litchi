@@ -67,8 +67,8 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use litchi_core::edit::RefusalKind;
 use litchi_core::sheet::{
@@ -80,6 +80,7 @@ use litchi_eval::FormulaEvaluator;
 use crate::path::IntoPath;
 use crate::{Code, File, Result};
 
+mod attempts;
 #[cfg(test)]
 mod tests;
 
@@ -251,10 +252,10 @@ impl Options {
         self
     }
 
-    /// Bound the chain of formula cells one evaluation follows. The engine
-    /// recurses once per formula on the chain, about 2 to 2.5 KiB of stack
-    /// each in an optimized build and about 10 KiB in a debug build, so raise
-    /// the bound only on a thread with stack to match.
+    /// Bound the chain of formula cells one evaluation follows. A long chain
+    /// of deeply nested formulas is computed on a thread of its own, whose
+    /// stack grows with this bound: 1 MiB for each cell, at least 64 MiB and
+    /// at most 1 GiB (128 MiB on 32-bit platforms).
     #[must_use]
     pub const fn max_depth(mut self, depth: usize) -> Self {
         self.max_depth = depth;
@@ -561,15 +562,17 @@ impl File {
             return Err(Error::Volatile.into());
         }
         let evaluator = grid.evaluator();
-        let computed = match grid.compute(&evaluator, sheet, row, column) {
-            Err(error) if is_depth(&error) => {
-                // A chain that runs down the sheet resolves without deep
-                // recursion when its earlier formulas are computed first.
-                grid.warm(&evaluator, sheet, (row, column))?;
-                grid.compute(&evaluator, sheet, row, column)?
-            },
-            other => other?,
-        };
+        let result = Mutex::new(None);
+        evaluator.with_stack(&|| {
+            let mut result = result.lock().unwrap_or_else(PoisonError::into_inner);
+            let last = result.is_some();
+            *result = Some(grid.resolve(&evaluator, (sheet, row, column), last));
+        });
+        let computed = result
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner)
+            .transpose()?
+            .flatten();
         match computed {
             Some(value) => Ok(Evaluated {
                 value,
@@ -601,42 +604,17 @@ impl File {
         if let Some(accept) = filter {
             evaluator = evaluator.with_array_formula_filter(accept);
         }
-        let mut report = Report::default();
-        for sheet in 0..grid.names.len() {
-            let formulas = grid.sheet(sheet)?.formulas.clone();
-            for (row, column, formula) in formulas {
-                let (computed, status) = if formula.volatile {
-                    (formula.cached.clone(), Status::Volatile)
-                } else {
-                    let computed = grid.compute(&evaluator, sheet, row, column)?;
-                    let status = match (&computed, &formula.cached) {
-                        (None, _) => Status::Unsupported,
-                        (Some(_), None) => Status::Uncached,
-                        (Some(computed), Some(cached)) => {
-                            if computed.agrees(cached, options.tolerance) {
-                                Status::Match
-                            } else {
-                                Status::Mismatch
-                            }
-                        },
-                    };
-                    (computed, status)
-                };
-                report
-                    .formulas
-                    .try_reserve(1)
-                    .map_err(|source| crate::transaction::Error::Allocation { source })?;
-                report.formulas.push(Formula {
-                    sheet,
-                    row,
-                    column,
-                    text: formula.text,
-                    cached: formula.cached,
-                    computed,
-                    status,
-                });
-            }
-        }
+        let progress = Mutex::new((Report::default(), Ok(())));
+        evaluator.with_stack(&|| {
+            let mut progress = progress.lock().unwrap_or_else(PoisonError::into_inner);
+            let (report, result) = &mut *progress;
+            *result = grid.report(&evaluator, options.tolerance, report);
+        });
+        let (mut report, result) = progress
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        result?;
+        drop(evaluator);
         report.sheet_names = grid.names;
         Ok(report)
     }
@@ -653,16 +631,6 @@ fn sheet_catalog(file: &File) -> Result<Vec<(String, bool)>> {
         File::Signed(signed) => sheet_catalog(signed.file()),
         _ => Err(not_a_workbook(file)),
     }
-}
-
-fn is_depth(error: &crate::Error) -> bool {
-    matches!(
-        error.leaf(),
-        crate::error::Source::Calc(Error::Limit {
-            kind: LimitKind::Depth,
-            ..
-        })
-    )
 }
 
 /// The zero-based sheet and cell a path names.
@@ -972,8 +940,8 @@ impl<'f> Grid<'f> {
             Err(SheetError::Limit {
                 kind: SheetLimitKind::Depth,
                 observed,
-                ..
-            }) => Err(limit(LimitKind::Depth, observed, self.max_depth)),
+                maximum,
+            }) => Err(limit(LimitKind::Depth, observed, maximum)),
             Err(error) if error == MISSING_SHEET => Err(crate::Error::new(
                 Code::NotFound,
                 MISSING_SHEET
@@ -984,33 +952,6 @@ impl<'f> Grid<'f> {
             // table: unsupported, not a failure.
             Err(_) => Ok(None),
         }
-    }
-
-    /// Compute, in row-major order, the formulas of `sheet` before `until`,
-    /// filling the engine's cache. Chains that still run too deep are left
-    /// for the final evaluation to report.
-    fn warm(
-        &self,
-        evaluator: &FormulaEvaluator<'_, Self>,
-        sheet: usize,
-        until: (u32, u32),
-    ) -> Result<()> {
-        let formulas: Vec<(u32, u32)> = self
-            .sheet(sheet)?
-            .formulas
-            .iter()
-            .map(|(row, column, _)| (*row, *column))
-            .take_while(|at| *at < until)
-            .collect();
-        for (row, column) in formulas {
-            match self.compute(evaluator, sheet, row, column) {
-                Err(error) if is_depth(&error) => {},
-                other => {
-                    other?;
-                },
-            }
-        }
-        Ok(())
     }
 
     /// Keep the typed error for [`Self::compute`] and hand the engine its

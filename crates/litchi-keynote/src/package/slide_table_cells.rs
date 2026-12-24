@@ -13,6 +13,8 @@ use std::fmt;
 use std::fmt::Write as _;
 
 use litchi_core::Position;
+use litchi_iwa_codecs::table::cells::storage;
+use litchi_iwa_codecs::table::formula as numbers_formula_codec;
 use litchi_iwa_codecs::text::annotation_author as annotation_author_codec;
 use litchi_iwa_codecs::text::comment_storage as comment_storage_codec;
 use litchi_iwa_common::WireLimits;
@@ -24,8 +26,6 @@ use litchi_iwa_common::table::read::{
 };
 use litchi_iwa_common::wire::{WireDescent, preflight_wire_tree};
 use litchi_iwa_core::RawMessage;
-use litchi_iwa_protos::numbers_formula_codec;
-use litchi_iwa_protos::numbers_table_cell_storage_codec as storage;
 use litchi_numbers_wire::Limits as NumbersWireLimits;
 use litchi_numbers_wire::formula_envelope;
 use litchi_numbers_wire::formula_names;
