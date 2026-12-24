@@ -1435,6 +1435,12 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "style": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -2497,11 +2503,11 @@
       "element": "style",
       "parent": "styles",
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -2511,14 +2517,14 @@
       "properties": {
         "id": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "name": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "type": {
@@ -2533,7 +2539,7 @@
             "char": "character",
             "para": "paragraph"
           },
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -2545,20 +2551,20 @@
         },
         "basedOn": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "next": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "linked": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "autoRedefine": {
@@ -2611,65 +2617,83 @@
         },
         "font": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "font.ea": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "font.cs": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.ascii": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.hAnsi": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
           "unit": "pt",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "size.cs": {
           "type": "font-size",
           "unit": "pt",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "bold.cs": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "italic.cs": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "color": {
           "type": "color",
           "colorContext": "word",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "underline": {
@@ -2715,38 +2739,38 @@
             "wavy": "wave",
             "word": "words"
           },
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "strike": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "dstrike": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "caps": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "smallCaps": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "vanish": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "highlight": {
@@ -2789,8 +2813,26 @@
         "charSpacing": {
           "type": "length",
           "unit": "emu",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
           "get": true
         },
         "align": {
@@ -2807,67 +2849,78 @@
             "lowKashida",
             "thaiDistribute"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "spaceBefore": {
           "type": "length",
           "unit": "twip",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "spaceAfter": {
           "type": "length",
           "unit": "twip",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "firstLineIndent": {
           "type": "length",
           "unit": "emu",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "leftIndent": {
           "type": "length",
           "unit": "emu",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "rightIndent": {
           "type": "length",
           "unit": "emu",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "outlineLvl": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "keepNext": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "keepLines": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "pageBreakBefore": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineRule": {
+          "type": "enum",
+          "values": [
+            "auto",
+            "exact",
+            "atLeast"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         },
         "basedOn.path": {
@@ -2878,74 +2931,74 @@
         },
         "widowControl": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "contextualSpacing": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "spaceBeforeAuto": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "spaceAfterAuto": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "suppressLineNumbers": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "suppressAutoHyphens": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "kinsoku": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "wordWrap": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "overflowPunct": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "topLinePunct": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "autoSpaceDE": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "autoSpaceDN": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         }
       },

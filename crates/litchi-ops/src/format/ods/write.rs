@@ -14,6 +14,7 @@ pub(crate) mod coalesce;
 pub(crate) mod find;
 pub(super) mod formatting;
 pub(crate) mod import;
+mod insert;
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
@@ -21,7 +22,7 @@ use std::num::NonZeroUsize;
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_ods::annotations::Annotation;
-use litchi_ods::document::{Edit, LogicalRowOperation, SheetPosition};
+use litchi_ods::document::{ColumnEdit, Edit, LogicalRowOperation, SheetPosition};
 use litchi_ods::model::names::{Definition, Range as NamedRange, Scope};
 use litchi_ods::worksheet::{CellChange, Selector};
 use litchi_ods::{Cell, Package, Row, Sheet};
@@ -635,13 +636,9 @@ fn set_sheet(
     let name = changes.name.as_ref().unwrap_or(current);
     let mut edit = file.leaf_edit()?;
     if current != name {
-        validate_sheet_name(file, Some(position as usize), name)?;
-        refuse_sheet_dependencies(file, current)?;
-        // The leaf moves exact table fragments: copy the sheet under its new
-        // name in its own slot, then drop the original after it.
-        edit.copy_sheet(current, name, SheetPosition::Index(position as usize))
-            .map_err(|error| file.structural_error(error, changes.name_key()))?;
-        edit.remove_sheet(current)
+        validate_sheet_name(file, Some(position as usize), name)
+            .map_err(|e| e.with_property_wire(changes.name_key().unwrap_or("name")))?;
+        edit.rename_sheet(current, name)
             .map_err(|error| file.structural_error(error, changes.name_key()))?;
     }
     changes.apply(&mut edit, name, target)?;
@@ -674,31 +671,6 @@ fn validate_sheet_name(file: &Ods, except: Option<usize>, name: &str) -> Result<
                     .with_property_wire("name"),
             );
         }
-    }
-    Ok(())
-}
-
-/// Refuse renaming or removing a sheet that a formula, a named range or
-/// expression still names: the leaf rewrites no reference.
-fn refuse_sheet_dependencies(file: &Ods, name: &str) -> Result<()> {
-    let named = |text: &str| text.contains(name);
-    let in_formula = file.worksheets()?.iter().any(|sheet| {
-        sheet.rows.iter().any(|row| {
-            row.cells
-                .iter()
-                .any(|cell| cell.formula.as_deref().is_some_and(named))
-        })
-    });
-    let in_definition = file.definitions()?.iter().any(|definition| {
-        named(super::node::definition_reference(definition))
-            || definition.scope().sheet_name() == Some(name)
-    });
-    if in_formula || in_definition {
-        return Err(refusal(
-            Code::UnsupportedCapability,
-            "a formula or named range still references the sheet; the ODS writer rewrites no reference",
-        )
-        .with_suggestion("remove or retarget the references first"));
     }
     Ok(())
 }
@@ -902,30 +874,35 @@ fn remove_targets(file: &Ods, targets: &[Target], limits: &SemanticLimits) -> Re
                 .get(position as usize)
                 .ok_or_else(super::node::missing_sheet)?
                 .name;
-            refuse_sheet_dependencies(file, name)?;
             let mut edit = file.leaf_edit()?;
             edit.remove_sheet(name)
                 .map_err(|error| file.structural_error(error, None))?;
             finish(file, edit, 1, limits)
         },
-        Kind::Row => {
+        Kind::Row | Kind::Column => {
             let (sheet, index) = single(
                 targets,
                 |target| match target {
-                    Target::Row { sheet, index } => Some((sheet, index)),
+                    Target::Row { sheet, index } | Target::Column { sheet, index } => {
+                        Some((sheet, index))
+                    },
                     _ => None,
                 },
-                "an ODS row removal takes one row per call",
+                "an ODS line removal takes one row or column per call",
             )?;
             let name = sheet_name(file, sheet)?;
             let mut edit = file.leaf_edit()?;
-            edit.edit_logical_rows(
-                &name,
-                &[LogicalRowOperation::Remove {
-                    at: index as usize,
-                    count: 1,
-                }],
-            )
+            if first.element() == Kind::Column {
+                edit.edit_logical_column(&name, ColumnEdit::Remove(index))
+            } else {
+                edit.edit_logical_rows(
+                    &name,
+                    &[LogicalRowOperation::Remove {
+                        at: index as usize,
+                        count: 1,
+                    }],
+                )
+            }
             .map_err(|error| file.structural_error(error, None))?;
             finish(file, edit, 1, limits)
         },
@@ -994,11 +971,6 @@ fn remove_targets(file: &Ods, targets: &[Target], limits: &SemanticLimits) -> Re
             stage_cells(&mut edit, changes)?;
             finish(file, edit, 1, limits)
         },
-        Kind::Column => Err(refusal(
-            Code::UnsupportedCapability,
-            "removing an ODS column needs a logical column editor the leaf does not have",
-        )
-        .with_suggestion("follow-up: ODS adapter")),
         _ => Err(refusal(
             Code::UnsupportedElement,
             "ODS removes cells, ranges, sheets, rows, named ranges, annotations and merge spans",
@@ -1186,8 +1158,9 @@ fn add(
         ]);
         return Ok((commit, path));
     }
-    if kind.eq_ignore_ascii_case("row") {
-        return add_row(file, parent, node, limits);
+    let col = kind.eq_ignore_ascii_case("col") || kind.eq_ignore_ascii_case("column");
+    if col || kind.eq_ignore_ascii_case("row") {
+        return add_line(file, parent, node, limits, col);
     }
     if kind.eq_ignore_ascii_case("namedrange") || kind.eq_ignore_ascii_case("definedname") {
         return add_name(file, parent, node, limits);
@@ -1247,21 +1220,29 @@ fn add_sheet(
     if limits.max_operations() < 1 {
         return Err(limit(LimitKind::Operations, 1, limits.max_operations()));
     }
-    // One empty row with one empty cell, as spreadsheet applications author
-    // a new sheet: later cell writes splice rows next to it.
-    let mut sheet = Sheet::new(name.clone()).map_err(|error| leaf(error, Code::InvalidValue))?;
-    let mut row = Row::new();
-    row.push_cell(Cell::empty())
-        .map_err(|error| leaf(error, Code::InvalidValue))?;
-    sheet
-        .push_row(row)
-        .map_err(|error| leaf(error, Code::InvalidValue))?;
     let mut edit = file.leaf_edit()?;
-    edit.append_sheet(&sheet)
-        .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
-    if position != count {
-        edit.move_sheet(&name, SheetPosition::Index(position))
-            .map_err(|error| file.structural_error(error, None))?;
+    if let Some(path) = node.copy_source() {
+        let from = sheet_target(file, &PathArg::parse(path)?)?;
+        let sheet = &file.worksheets()?[from].name;
+        edit.copy_sheet(sheet, &name, SheetPosition::Index(position))
+            .map_err(|e| file.structural_error(e, None))?;
+    } else {
+        // One empty row with one empty cell, as spreadsheet applications author
+        // a new sheet: later cell writes splice rows next to it.
+        let mut sheet =
+            Sheet::new(name.clone()).map_err(|error| leaf(error, Code::InvalidValue))?;
+        let mut row = Row::new();
+        row.push_cell(Cell::empty())
+            .map_err(|error| leaf(error, Code::InvalidValue))?;
+        sheet
+            .push_row(row)
+            .map_err(|error| leaf(error, Code::InvalidValue))?;
+        edit.append_sheet(&sheet)
+            .map_err(|error| odf_leaf(error, Code::UnsupportedCapability))?;
+        if position != count {
+            edit.move_sheet(&name, SheetPosition::Index(position))
+                .map_err(|error| file.structural_error(error, None))?;
+        }
     }
     changes.apply(&mut edit, &name, LayoutTarget::Sheet)?;
     let commit = finish(file, edit, 1, limits).map_err(|e| changes.refusal(e))?;
@@ -1281,71 +1262,88 @@ fn sheet_target(file: &Ods, path: &PathArg<'_>) -> Result<usize> {
 }
 
 /// The zero-based row a placement path names in `sheet`.
-fn row_target(file: &Ods, sheet: u32, path: &PathArg<'_>) -> Result<u32> {
+fn line_target(file: &Ods, sheet: u32, col: bool, path: &PathArg<'_>) -> Result<u32> {
     match Target::of(&crate::path::resolve::get(&Nav::new(file), path)?) {
         Target::Row {
             sheet: owner,
             index,
-        } if owner == sheet => Ok(index),
+        } if !col && owner == sheet => Ok(index),
+        Target::Column {
+            sheet: owner,
+            index,
+        } if col && owner == sheet => Ok(index),
         _ => Err(refusal(
             Code::UnsupportedType,
-            "an ODS row placement names a row of the same sheet",
+            "ODS placement needs the same line type and sheet",
         )),
     }
 }
 
 /// The row after the last content row: where `End` inserts.
-fn row_end(file: &Ods, sheet: u32) -> Result<u32> {
+fn line_end(file: &Ods, sheet: u32, col: bool) -> Result<u32> {
+    if col {
+        return Ok(super::node::sheet_index(file, sheet)?
+            .last_column()
+            .map_or(0, |c| c + 1));
+    }
     Ok(super::node::sheet_index(file, sheet)?
         .row_entries()
         .last()
         .map_or(0, |(row, _)| row + 1))
 }
 
-fn add_row(
+fn add_line(
     file: &Ods,
     parent: Target,
     node: &NewNode<'_>,
     limits: &SemanticLimits,
+    col: bool,
 ) -> Result<(Commit, Path<'static>)> {
     let Target::Sheet(sheet) = parent else {
         return Err(refusal(
             Code::UnsupportedType,
-            "ODS rows are added under a sheet",
+            "ODS rows and columns are added under a sheet",
         ));
     };
     let at = match node.placement() {
-        None | Some(Placement::End) => row_end(file, sheet)?,
+        None | Some(Placement::End) => line_end(file, sheet, col)?,
         Some(Placement::Start) => 0,
         Some(Placement::Position(position)) => u32::try_from(position.get()).unwrap_or(u32::MAX),
-        Some(Placement::Before(path)) => row_target(file, sheet, path)?,
-        Some(Placement::After(path)) => row_target(file, sheet, path)?.saturating_add(1),
+        Some(Placement::Before(path)) => line_target(file, sheet, col, path)?,
+        Some(Placement::After(path)) => line_target(file, sheet, col, path)?.saturating_add(1),
         Some(Placement::Into(_, position)) => match position {
             Some(position) => u32::try_from(position.get()).unwrap_or(u32::MAX),
-            None => row_end(file, sheet)?,
+            None => line_end(file, sheet, col)?,
         },
     };
-    let changes = Changes::parse(
-        file,
-        LayoutTarget::Row(at),
-        node.props(),
-        Operation::Add,
-        sheet as usize,
-    )?;
+    let target = if col {
+        LayoutTarget::Column(at)
+    } else {
+        LayoutTarget::Row(at)
+    };
+    let changes = Changes::parse(file, target, node.props(), Operation::Add, sheet as usize)?;
     let name = sheet_name(file, sheet)?;
     let mut edit = file.leaf_edit()?;
-    edit.edit_logical_rows(
-        &name,
-        &[LogicalRowOperation::Insert {
-            at: at as usize,
-            rows: vec![Row::new()],
-        }],
-    )
+    if col {
+        edit.edit_logical_column(&name, ColumnEdit::Insert(at))
+    } else {
+        edit.edit_logical_rows(
+            &name,
+            &[LogicalRowOperation::Insert {
+                at: at as usize,
+                rows: vec![Row::new()],
+            }],
+        )
+    }
     .map_err(|error| file.structural_error(error, None))?;
-    changes.apply(&mut edit, &name, LayoutTarget::Row(at))?;
+    changes.apply(&mut edit, &name, target)?;
     let path = Path::from_steps([
         Step::new("sheet").with(Predicate::Index(Position::new(sheet as usize))),
-        Step::new("row").with(Predicate::Index(Position::new(at as usize))),
+        if col {
+            crate::node::PathStep::column("col", at).to_step()
+        } else {
+            Step::new("row").with(Predicate::Index(Position::new(at as usize)))
+        },
     ]);
     Ok((finish(file, edit, 1, limits)?, path))
 }
@@ -1512,8 +1510,9 @@ fn move_target(
                 .map_err(|error| file.structural_error(error, None))?;
             finish(file, edit, 1, limits)
         },
-        Target::Row { sheet, index } => {
-            let end = row_end(file, sheet)?;
+        Target::Row { sheet, index } | Target::Column { sheet, index } => {
+            let col = matches!(target, Target::Column { .. });
+            let end = line_end(file, sheet, col)?;
             let to = match placement {
                 // The end of the content rows, measured after detaching.
                 Placement::End if index < end => end - 1,
@@ -1521,17 +1520,17 @@ fn move_target(
                 Placement::Start => 0,
                 Placement::Position(position) => u32::try_from(position.get()).unwrap_or(u32::MAX),
                 Placement::Before(path) => {
-                    let before = row_target(file, sheet, path)?;
+                    let before = line_target(file, sheet, col, path)?;
                     if before > index { before - 1 } else { before }
                 },
                 Placement::After(path) => {
-                    let after = row_target(file, sheet, path)?;
+                    let after = line_target(file, sheet, col, path)?;
                     if after >= index { after } else { after + 1 }
                 },
                 Placement::Into(_, _) => {
                     return Err(refusal(
                         Code::UnsupportedType,
-                        "ODS rows move within their sheet",
+                        "ODS rows and columns move within their sheet",
                     ));
                 },
             };
@@ -1540,20 +1539,24 @@ fn move_target(
             }
             let name = sheet_name(file, sheet)?;
             let mut edit = file.leaf_edit()?;
-            edit.edit_logical_rows(
-                &name,
-                &[LogicalRowOperation::Move {
-                    at: index as usize,
-                    count: 1,
-                    to: to as usize,
-                }],
-            )
+            if col {
+                edit.edit_logical_column(&name, ColumnEdit::Move { from: index, to })
+            } else {
+                edit.edit_logical_rows(
+                    &name,
+                    &[LogicalRowOperation::Move {
+                        at: index as usize,
+                        count: 1,
+                        to: to as usize,
+                    }],
+                )
+            }
             .map_err(|error| file.structural_error(error, None))?;
             finish(file, edit, 1, limits)
         },
         _ => Err(refusal(
             Code::UnsupportedElement,
-            "ODS moves sheets and rows",
+            "ODS moves sheets, rows and columns",
         )),
     }
 }

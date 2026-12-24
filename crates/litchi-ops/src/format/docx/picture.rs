@@ -47,7 +47,7 @@ fn bound(observed: usize, maximum: usize) -> Result<()> {
 }
 
 /// Read a picture source: a base64 `data:` URI or a local file path.
-fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
+pub(super) fn read_source(src: &str, maximum: usize) -> Result<Vec<u8>> {
     if let Some(rest) = src.strip_prefix("data:") {
         let (header, payload) = rest.split_once(',').ok_or_else(|| {
             error(

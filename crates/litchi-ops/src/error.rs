@@ -1814,6 +1814,7 @@ impl Classify for litchi_docx::document::Error {
                 reason: FormRefusal::Complex,
                 ..
             } => Class::of(Code::UnsupportedType),
+            Self::Watermark(_) => Class::of(Code::UnsupportedProperty),
             Self::FormField { .. } => Class::of(Code::InvalidValue),
             Self::Document(error) => error.classify(),
             Self::OutOfBounds { .. } => Class::of(Code::OutOfRange),

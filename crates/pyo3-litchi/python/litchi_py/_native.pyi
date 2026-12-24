@@ -978,6 +978,17 @@ class File:
     def add(
         self,
         parent: PathArg,
+        type: Literal[ElementKind.Animation],
+        props: Optional[_v.AnimationProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Tuple[File, Path]: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
         type: Literal[ElementKind.Audio],
         props: Optional[_v.AudioProps] = None,
         *,
@@ -1673,6 +1684,17 @@ class File:
         parent: PathArg,
         type: Literal[ElementKind.Video],
         props: Optional[_v.VideoProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Tuple[File, Path]: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
+        type: Literal[ElementKind.Watermark],
+        props: Optional[_v.WatermarkProps] = None,
         *,
         index: Optional[int] = None,
         after: Optional[PathArg] = None,
@@ -2106,6 +2128,17 @@ class Edit:
     def add(
         self,
         parent: PathArg,
+        type: Literal[ElementKind.Animation],
+        props: Optional[_v.AnimationProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Path: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
         type: Literal[ElementKind.Audio],
         props: Optional[_v.AudioProps] = None,
         *,
@@ -2801,6 +2834,17 @@ class Edit:
         parent: PathArg,
         type: Literal[ElementKind.Video],
         props: Optional[_v.VideoProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Path: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
+        type: Literal[ElementKind.Watermark],
+        props: Optional[_v.WatermarkProps] = None,
         *,
         index: Optional[int] = None,
         after: Optional[PathArg] = None,

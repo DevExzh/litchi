@@ -748,14 +748,14 @@ pub(crate) fn patch_snapshot_bytes(patch: &litchi_doc::Patch) -> usize {
         .saturating_add(text)
 }
 
-/// Run-only effects whose dump assignments can share one replay edit.
 pub(crate) fn run_effect_key(key: &str) -> bool {
     spec::RUN_PROPS[spec::RUN_SCRIPT..]
         .iter()
         .any(|p| p.name == key)
         || matches!(
             key,
-            "strike"
+            "rStyle"
+                | "strike"
                 | "dstrike"
                 | "caps"
                 | "smallcaps"
@@ -773,7 +773,6 @@ pub(crate) fn run_effect_key(key: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
     use crate::detect::{DetectedFormat, detect_format_smart};
     use crate::{Code, DocOptions};

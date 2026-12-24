@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - XLSX users can create pivot tables from a range, table or defined name, with row, column and filter fields, eleven aggregates, subtotals and grand totals. The sheet shows the results at once.
+- DOC users can create, rename, format and link paragraph and character styles, remove unused custom styles, and replay styles with the text that uses them.
+- PPTX users can add, edit, and remove main-sequence animations on shapes, pictures, charts, and paragraphs, including motion paths and chart builds.
+- DOCX users can add, edit, remove and replay text and picture watermarks across section headers.
+- ODS and FODS users can insert, remove and move rows and columns in filtered sheets and keep database ranges with sheets they rename, move or copy.
 - XLSX users can sort a sheet or range by multiple columns, keep a header row and read or clear the saved sort order.
 - XLSX users can remove cells and ranges, shift cells left or up, and insert or delete whole rows and columns with updates to ordinary A1 references across sheets.
 - RTF users can create tables with data, column widths and borders, insert rows, append cells, and remove rows or tables. Dumps keep body tables in paragraph order.
@@ -42,6 +46,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLSX users can rename unreferenced tables, fit columns to formatted values and set the validation dropdown flag. XLSX dumps warn about omitted tables, column layout and print titles. XLSX and XLSB column edits keep column ranges ordered and disjoint.
 - XLSB users can create and rename tables, edit column headings and table styles, and read totals functions and labels. Setting a heading cell renames its column; clearing it or giving two columns the same name is refused. Dumps warn when they omit tables.
 - XLSB users can replace embedded pictures in place, move pictures while keeping their sub-cell offsets, and set rows and columns to repeat on every printed page.
+- XLSB users can set shadow, glow, soft edge, reflection, gradient fill and link of shapes and pictures, and crop pictures or change their opacity. XLSB dumps warn once per sheet about pictures they skip.
 - XLSB users can set sheet gridlines, headings, paper size, page fitting and margins, and read manual page breaks and sheet protection details.
 - DOCX users can set fonts, kerning, shading, borders, emphasis marks, direction and vertical alignment on runs, set the font of a whole paragraph, and add borders, shading and East Asian line breaking to styles. Dumps replay these properties and warn when a shading color loses its theme reference. Long documents with many formatted runs now replay in one batch.
 - ODS and FODS users can format shape text, alignment and margins, adjust picture opacity, and set shadows on shapes and pictures.
@@ -863,6 +868,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- ODF files whose manifest states no version, or only on its root entry, keep it that way when litchi rewrites the package. litchi stated version 1.3, and LibreOffice then refused files of another version.
 - DOCX `add` returns the path of the new element even when display equations, tracked changes, or wrapped paragraphs precede it.
 - DOCX, XLSX and PPTX charts now keep extended-chart title and axis formatting and name ignored options. Settings such as `holeSize` on a bar chart can now fail by default. Use `--unsupported warn` to apply the remaining settings.
 - XLS conversions now index shared strings correctly. Text and formatting edits repair placeholder indexes in older Litchi workbooks.

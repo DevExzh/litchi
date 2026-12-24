@@ -36,9 +36,17 @@ use crate::vocab::ElementKind;
 /// ```
 #[derive(Clone)]
 pub struct NewNode<'a> {
-    kind: Cow<'a, str>,
+    source: Source<'a>,
     props: Props<'a>,
     placement: Option<Placement<'a>>,
+}
+
+// A type and a source path are mutually exclusive in an add command.
+#[derive(Clone)]
+enum Source<'a> {
+    Kind(Cow<'a, str>),
+    #[cfg(feature = "ods")]
+    Sheet(&'a str),
 }
 
 impl fmt::Debug for NewNode<'_> {
@@ -54,11 +62,27 @@ impl fmt::Debug for NewNode<'_> {
 }
 
 impl<'a> NewNode<'a> {
+    #[cfg(feature = "ods")]
+    pub(crate) fn with_copy_source(mut self, source: Option<&'a str>) -> Self {
+        if let Some(path) = source {
+            self.source = Source::Sheet(path);
+        }
+        self
+    }
+
+    #[cfg(feature = "ods")]
+    pub(crate) fn copy_source(&self) -> Option<&str> {
+        match self.source {
+            Source::Sheet(path) => Some(path),
+            Source::Kind(_) => None,
+        }
+    }
+
     /// An element of kind `kind`, with no assignments and end placement.
     #[must_use]
     pub fn new(kind: ElementKind) -> Self {
         Self {
-            kind: Cow::Borrowed(kind.as_str()),
+            source: Source::Kind(Cow::Borrowed(kind.as_str())),
             props: Props::new(),
             placement: None,
         }
@@ -70,7 +94,7 @@ impl<'a> NewNode<'a> {
     #[must_use]
     pub fn wire(kind: impl Into<Cow<'a, str>>) -> Self {
         Self {
-            kind: kind.into(),
+            source: Source::Kind(kind.into()),
             props: Props::new(),
             placement: None,
         }
@@ -105,14 +129,18 @@ impl<'a> NewNode<'a> {
     /// (always for [`NewNode::new`]; `None` for an alias such as `p`).
     #[must_use]
     pub fn kind(&self) -> Option<ElementKind> {
-        ElementKind::from_wire(&self.kind)
+        ElementKind::from_wire(self.kind_name())
     }
 
     /// The element type as supplied: the kind's wire spelling or the alias
     /// the caller wrote.
     #[must_use]
     pub fn kind_name(&self) -> &str {
-        &self.kind
+        match &self.source {
+            Source::Kind(kind) => kind,
+            #[cfg(feature = "ods")]
+            Source::Sheet(_) => "sheet",
+        }
     }
 
     /// The ordered property assignments.
@@ -168,19 +196,19 @@ pub trait IntoNode<'a> {
 }
 
 fn checked(node: NewNode<'_>) -> Result<NewNode<'_>> {
-    if node.kind.trim().is_empty() {
+    if node.kind_name().trim().is_empty() {
         return Err(
             Error::new(Code::MissingArgument, "the element to add has no type")
                 .with_suggestion("name its type, e.g. paragraph, table, slide or sheet"),
         );
     }
-    if node.kind.len() > limits::MAX_INPUT_BYTES {
+    if node.kind_name().len() > limits::MAX_INPUT_BYTES {
         return Err(Error::new(
             Code::InvalidArgument,
             "the element type exceeds the input byte limit",
         ));
     }
-    if node.kind.chars().any(char::is_control) {
+    if node.kind_name().chars().any(char::is_control) {
         return Err(Error::new(
             Code::InvalidArgument,
             "the element type contains a control character",
