@@ -99,10 +99,48 @@ pub(in crate::format::xls) fn publish(
     file.publish_features(result, limits)
 }
 
+/// Run font properties are relative to the current XF. The font budget
+/// is shared by the whole workbook, including fonts used by ordinary XFs.
+#[derive(Default)]
+pub(crate) struct ReplayFonts {
+    pub(crate) properties: Vec<Vec<u8>>,
+    reserved: Vec<bool>,
+    used: usize,
+}
+
+impl ReplayFonts {
+    fn admit(&mut self, index: usize, styles: &super::super::style::Styles<'_>) -> bool {
+        // A fresh workbook has four FONT records and no logical index 4.
+        const LIMIT: usize = litchi_xls::writer::book::MAX_FONTS - 4;
+        if styles.fonts.len() <= LIMIT {
+            return true;
+        }
+        if self.reserved.is_empty() {
+            self.reserved
+                .resize(litchi_xls::writer::book::MAX_FONTS + 1, false);
+            for xf in styles.formatting.extended_formats() {
+                if let Some(slot) = self.reserved.get_mut(usize::from(xf.font_index()))
+                    && !std::mem::replace(slot, true)
+                {
+                    self.used += 1;
+                }
+            }
+        }
+        if !self.reserved[index] {
+            if self.used >= LIMIT {
+                return false;
+            }
+            self.reserved[index] = true;
+            self.used += 1;
+        }
+        true
+    }
+}
+
 pub(in crate::format::xls) fn json(
     file: &Xls,
     state: CellState<'_>,
-    mut cache: Option<&mut Vec<Vec<u8>>>,
+    mut cache: Option<&mut ReplayFonts>,
 ) -> Option<String> {
     let CellState::Stored(cell) = state else {
         return None;
@@ -137,11 +175,12 @@ pub(in crate::format::xls) fn json(
             continue;
         }
         let start = json.len();
-        if let Some(fonts) = cache.as_deref_mut() {
+        if let Some(cache) = cache.as_deref_mut() {
             let index = usize::from(id);
-            if index > 510 {
+            if index > litchi_xls::writer::book::MAX_FONTS || !cache.admit(index, &styles) {
                 return None;
             }
+            let fonts = &mut cache.properties;
             if fonts.len() <= index {
                 fonts.resize_with(index + 1, Vec::new);
             }
@@ -202,7 +241,7 @@ pub(in crate::format::xls) fn json(
         }
         json.push(b'}');
         if let Some(fonts) = cache.as_deref_mut() {
-            fonts[usize::from(id)].extend_from_slice(&json[start..]);
+            fonts.properties[usize::from(id)].extend_from_slice(&json[start..]);
         }
     }
     json.push(b']');

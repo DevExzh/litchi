@@ -62,7 +62,7 @@ impl<'a> CellProps<'a> {
         Some(cell.xf)
     }
 
-    pub(crate) fn dump_runs(&self, cache: &mut Vec<Vec<u8>>) -> Option<String> {
+    pub(crate) fn dump_runs(&self, cache: &mut super::super::ReplayFonts) -> Option<String> {
         super::super::runs::json(self.file, self.state, Some(cache))
     }
 

@@ -168,7 +168,7 @@ pub(super) struct Runs {
     // font fragment depends on that XF through the inherited defaults.
     pub(super) xf: Option<u16>,
     pub(super) props: Props<'static>,
-    pub(super) fonts: Vec<Vec<u8>>,
+    pub(super) fonts: crate::format::xls::ReplayFonts,
     pub(super) skipped: bool,
 }
 

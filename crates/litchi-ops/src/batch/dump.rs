@@ -2236,7 +2236,7 @@ fn cell_properties(out: &mut Out, cell: &Node<'_>, _path: &str) -> Result<CellPr
             }
             source.dump_font(&mut props, &mut out.warnings, _path);
             if xf.is_some() {
-                out.xls_runs.fonts.clear();
+                out.xls_runs.fonts.properties.clear();
                 out.xls_runs.xf = xf.filter(|_| warnings == out.warnings.len());
                 out.xls_runs.props = props.clone();
             }
@@ -2244,6 +2244,13 @@ fn cell_properties(out: &mut Out, cell: &Node<'_>, _path: &str) -> Result<CellPr
         };
         if xf.is_some() {
             if let Some(json) = source.dump_runs(&mut out.xls_runs.fonts) {
+                if props.len() == 1
+                    && props.get(crate::Key::wire("quotePrefix")).is_some()
+                    && let Some((col, row)) = node.cell()
+                {
+                    out.prefixes.record(col, row);
+                    props = Props::new();
+                }
                 out.xls_runs.record(out.items.len(), props.is_empty());
                 if props.is_empty() {
                     // A run array is the entire assignment in this case.

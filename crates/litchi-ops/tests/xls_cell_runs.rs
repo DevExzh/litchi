@@ -244,3 +244,61 @@ fn excel_implicit_prefix_round_trips_as_the_same_cell() {
         .unwrap();
     assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
 }
+
+#[test]
+fn replacement_runs_use_the_new_cell_font_in_either_order() {
+    let file = create(FileFormat::Xls)
+        .unwrap()
+        .set(CELL, props! {Key::wire("runs")=>RUNS})
+        .unwrap();
+    let runs = value(&file, CELL, "runs");
+    let array = ("runs", runs.as_str());
+    let bold = ("font.bold", "true");
+    for pair in [[array, bold], [bold, array]] {
+        let edit = file.set(CELL, Props::from_wire(pair)).unwrap();
+        assert_eq!(value(&edit, "/Sheet1/A1/r[1]", "bold"), "true");
+        assert_eq!(value(&edit, RUN, "underline"), "double");
+        let repeat = edit.set(CELL, Props::from_wire(pair)).unwrap();
+        assert_eq!(repeat.to_bytes().unwrap(), edit.to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn dump_reserves_room_for_the_fresh_workbooks_fonts() {
+    use litchi_xls::writer::book::{
+        Book, Cell, Font, MAX_FONTS, RichText, Run, Sheet, Value, write,
+    };
+
+    let mut book = Book::default();
+    let mut sheet = Sheet::new("Data");
+    for font in 1..MAX_FONTS as u32 {
+        book.styles.fonts.push(Font {
+            name: format!("Family{font}"),
+            ..Font::default()
+        });
+        sheet.cells.push(Cell {
+            row: font - 1,
+            column: 0,
+            xf: 0,
+            formula: None,
+            value: Value::Text(RichText {
+                text: format!("a{font}"),
+                runs: vec![Run { start: 1, font }],
+            }),
+        });
+    }
+    book.sheets.push(sheet);
+    let source = litchi_ops::open_bytes(write(&book).unwrap().package.to_bytes().unwrap()).unwrap();
+    let dump = source.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|e| e.message().contains("rich text"))
+    );
+    let replay = create(FileFormat::Xls)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(value(replay.file(), "/Data/A1/r[2]", "font"), "Family1");
+    assert_eq!(value(replay.file(), "/Data/A509", "display"), "a509");
+}

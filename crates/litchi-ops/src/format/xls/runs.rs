@@ -21,7 +21,9 @@ use litchi_xls::cell_values::Reference;
 use litchi_xls::sheet_features::edit::{CellAppearance, FontChange, RunEdit};
 use litchi_xls::{Font, FontEscapement};
 use std::borrow::Cow;
+
 mod cell;
+pub(crate) use cell::ReplayFonts;
 pub(super) use cell::{Runs, json, publish};
 
 // BIFF exposes text as a property as well as the node text and allows
@@ -183,6 +185,9 @@ fn admit(
                         let Some(Scalar::Text(s)) = scalar else {
                             return Err(Error::new(Code::InvalidValue, "a run needs text"));
                         };
+                        if s.is_empty() {
+                            return Err(Error::new(Code::InvalidValue, "a BIFF8 run needs nonempty text"));
+                        }
                         write::validate_cell_text(s)?;
                         text = Some(s.to_owned());
                         return Ok(());
@@ -194,19 +199,27 @@ fn admit(
                     K::Strike => CellSetter::Strike,
                     K::Underline => CellSetter::Underline,
                     K::Size if !write::exact_font_size(value) => {
-                        let code=match scalar{
-                            Some(Scalar::Length(n)) if (1.0..=409.55).contains(&n.points())=>Code::UnsupportedProperty,
-                            _=>Code::InvalidValue,
+                        let code = match scalar {
+                            Some(Scalar::Length(n)) if (1.0..=409.55).contains(&n.points()) => {
+                                Code::UnsupportedProperty
+                            },
+                            _ => Code::InvalidValue,
                         };
                         return Err(Error::new(code, "XLS size must be in whole twips"));
                     },
                     K::Size => CellSetter::FontSize,
                     K::Color if super::style::rgb(scalar).is_none() => {
-                        return Err(Error::new(Code::UnsupportedProperty,"an XLS run needs a palette color"));
+                        return Err(Error::new(
+                            Code::UnsupportedProperty,
+                            "an XLS run needs a palette color",
+                        ));
                     },
                     K::Color => CellSetter::FontColor,
                     K::Font if matches!(scalar, Some(Scalar::Text(s)) if s.encode_utf16().count() > 31) => {
-                        return Err(Error::new(Code::UnsupportedProperty,"an XLS font name holds at most 31 UTF-16 units"));
+                        return Err(Error::new(
+                            Code::UnsupportedProperty,
+                            "an XLS font name holds at most 31 UTF-16 units",
+                        ));
                     },
                     K::Font => CellSetter::FontName,
                 };
