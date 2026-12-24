@@ -1,6 +1,6 @@
 //! Publish the content, common styles and Calc view changes together.
 
-use super::{Change, Grid, Result, Splice, compact, database, invalid, sf};
+use super::{Change, Grid, Result, Splice, database, invalid, put, put_lines, sf};
 use crate::advanced::{attribute_field, is_element, one, resolved_attribute};
 use sf::{XmlSourcePart, XmlSplicePublication, escape_xml, invalid_error};
 
@@ -118,12 +118,12 @@ impl Grid<'_> {
                     let mut tag = database::replace(&xml[s.start..s.tag_end], &qname, to)?;
                     if matches!(change, Change::Copy(_)) {
                         tag.push_str(&xml[s.tag_end..s.end]);
-                        edits.push((s.end..s.end, compact(tag)?));
+                        put_lines(&mut edits, s.end..s.end, tag)?;
                     } else {
-                        edits.push((s.start..s.tag_end, tag.into_bytes()));
+                        put(&mut edits, s.start..s.tag_end, tag);
                     }
                 } else {
-                    edits.push((s.start..s.end, Vec::new()));
+                    put(&mut edits, s.start..s.end, String::new());
                 }
             } else if !matches!(change, Change::Copy(_))
                 && is_element(s, CONFIG, "config-item")
@@ -146,7 +146,7 @@ impl Grid<'_> {
                     escape_xml(to),
                     &xml[s.close_start..s.end]
                 );
-                edits.push((s.start..s.end, value.into_bytes()));
+                put(&mut edits, s.start..s.end, value);
             }
         }
         if edits.is_empty() {

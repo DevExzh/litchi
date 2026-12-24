@@ -9,6 +9,7 @@ use crate::advanced::{
     SheetCopyNamespace, includes_name, sheet_copy_attribute_supported, sheet_copy_namespace,
 };
 use crate::worksheet::codec::write_rows_bounded;
+use std::ops::Range;
 
 mod columns;
 mod database;
@@ -30,6 +31,25 @@ pub(in crate::advanced) enum Change<'a> {
     Reorder,
     Drop,
     Copy(&'a str),
+}
+
+/// Add a replacement to the plan.
+#[inline(never)]
+fn put(edits: &mut Vec<Splice>, range: Range<usize>, text: String) {
+    edits.push((range, text.into_bytes()));
+}
+
+/// Add table markup to the plan with equal lines joined.
+#[inline(never)]
+fn put_lines(edits: &mut Vec<Splice>, range: Range<usize>, text: String) -> Result<()> {
+    edits.push((range, compact(text)?));
+    Ok(())
+}
+
+/// Whether the filter hides a row.
+#[inline(never)]
+fn filtered(xml: &str, row: &Span) -> Result<bool> {
+    Ok(sf::attribute(xml, row, b"table:visibility")?.as_deref() == Some("filter"))
 }
 
 impl Change<'_> {
@@ -111,13 +131,12 @@ impl Grid<'_> {
         self.databases(change, &mut edits)?;
         if matches!(change, Change::Drop) {
             self.removal(&mut edits)?;
-            sf::sort_edits(&mut edits);
-            return Ok(edits);
+        } else {
+            let parent = self.spans[self.table]
+                .parent
+                .ok_or_else(|| super::invalid_error("missing spreadsheet"))?;
+            self.tags(self.xml, self.spans, change, Some(parent), &mut edits)?;
         }
-        let parent = self.spans[self.table]
-            .parent
-            .ok_or_else(|| super::invalid_error("missing spreadsheet"))?;
-        self.tags(self.xml, self.spans, change, Some(parent), &mut edits)?;
         sf::sort_edits(&mut edits);
         Ok(edits)
     }
@@ -308,7 +327,7 @@ impl Grid<'_> {
                 }
             }
             if let Some(tag) = tag {
-                edits.push((s.start..s.tag_end, tag.into_bytes()));
+                put(edits, s.start..s.tag_end, tag);
             }
         }
         Ok(())
@@ -423,7 +442,7 @@ pub(in crate::advanced) fn shift(
             "table:number-rows-repeated",
             Some(&(prev.repeat + 1).to_string()),
         )?;
-        edits.push((s.start..s.tag_end, tag.into_bytes()));
+        put(&mut edits, s.start..s.tag_end, tag);
         return grid.publish(source, Change::Line { rows: true, action }, edits, max);
     }
     let mut markup = String::new();
@@ -439,9 +458,7 @@ pub(in crate::advanced) fn shift(
         let inner = columns::nested(s, &mut edits);
         let repeat = |n| grid.fragment(run, n, "table:number-rows-repeated", inner);
         if let Some(mut data) = insert {
-            if sf::attribute(xml, s, b"table:visibility")?.as_deref() == Some("filter")
-                && data == sf::row_markup(1, &[], "", None)
-            {
+            if filtered(xml, s)? && data == sf::row_markup(1, &[], "", None) {
                 data = data.replacen(
                     "<table:table-row>",
                     r#"<table:table-row table:visibility="filter">"#,
@@ -498,6 +515,6 @@ pub(in crate::advanced) fn shift(
         return grid.publish(source, Change::Line { rows: true, action }, edits, max);
     };
     edits.retain(|(r, b)| !r.is_empty() || !b.is_empty());
-    edits.push((range, compact(markup)?));
+    put_lines(&mut edits, range, markup)?;
     grid.publish(source, Change::Line { rows: true, action }, edits, max)
 }

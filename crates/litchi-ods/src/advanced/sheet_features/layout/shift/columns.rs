@@ -1,7 +1,9 @@
 //! A column edit affects both the layout and the cell runs of each physical row.
 //! A move inserts at the original boundary and removes at the source in one splice plan.
 
-use super::{Action, Change, Grid, MAX_COLUMNS, Result, Splice, compact, invalid, set_attr, sf};
+use super::{
+    Action, Change, Grid, MAX_COLUMNS, Result, Splice, compact, invalid, put_lines, set_attr, sf,
+};
 use crate::advanced::{TABLE, audit_logical_row_package};
 use sf::RowRun;
 
@@ -188,20 +190,20 @@ impl Grid<'_> {
         if let Some(r) = find(at) {
             let s = &spans[r.span];
             if at == r.first {
-                edits.push((s.start..s.start, compact(data)?));
+                put_lines(edits, s.start..s.start, data)?;
             } else {
                 let n = at - r.first;
                 let inner = nested(s, &mut edits[..refs]);
                 let text = fragment(r, n, inner)? + &data + &fragment(r, r.repeat - n, inner)?;
                 consume(inner);
-                edits.push((s.start..s.end, compact(text)?));
+                put_lines(edits, s.start..s.end, text)?;
             }
         } else {
             if at > total {
                 let pad = set_attr(blank, repeat, Some(&(at - total).to_string()))?;
                 data.insert_str(0, &pad);
             }
-            edits.push((end..end, compact(data)?));
+            put_lines(edits, end..end, data)?;
         }
         Ok(())
     }

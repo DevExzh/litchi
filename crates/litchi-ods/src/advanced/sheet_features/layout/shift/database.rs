@@ -1,7 +1,7 @@
 //! Database addresses are absolute in the grid. Conditions, sort keys and
 //! subtotals use zero-based offsets from the first field of the range.
 
-use super::{Action, Change, Grid, Origin};
+use super::{Action, Change, Grid, Origin, filtered, put, put_lines};
 use crate::advanced::sheet_features::{
     Splice, address, attribute, invalid, invalid_error, is_element, parse_address, set_attr,
 };
@@ -17,14 +17,14 @@ impl Grid<'_> {
         let Self {
             xml, spans, table, ..
         } = *self;
-        let mut names = std::collections::BTreeSet::new();
+        let mut names = Vec::new();
         if matches!(change, Change::Copy(_)) {
             for s in spans
                 .iter()
                 .filter(|s| is_element(s, TABLE, "database-range"))
             {
                 if let Some(name) = attribute(xml, s, b"table:name")? {
-                    names.insert(name.to_uppercase());
+                    names.push(name.to_uppercase());
                 }
             }
         }
@@ -57,7 +57,7 @@ impl Grid<'_> {
             }
             let tag = &xml[s.start..s.tag_end];
             match change {
-                Change::Drop => edits.push((s.start..s.end, Vec::new())),
+                Change::Drop => put(edits, s.start..s.end, String::new()),
                 Change::Reorder => {},
                 Change::Rename(name) | Change::Copy(name) => {
                     let mut out = replace(tag, target, &address(name, rect))?;
@@ -65,10 +65,11 @@ impl Grid<'_> {
                         if let Some(base) = attribute(xml, s, b"table:name")? {
                             let mut n = 2;
                             let mut new = format!("{base}_{n}");
-                            while !names.insert(new.to_uppercase()) {
+                            while names.contains(&new.to_uppercase()) {
                                 n += 1;
                                 new = format!("{base}_{n}");
                             }
+                            names.push(new.to_uppercase());
                             out = replace(&out, "table:name", &new)?;
                         }
                         let mut nested = Vec::new();
@@ -83,10 +84,10 @@ impl Grid<'_> {
                             cursor = range.end;
                         }
                         out.push_str(&xml[cursor..s.end]);
-                        edits.push((s.end..s.end, super::compact(out)?));
+                        put_lines(edits, s.end..s.end, out)?;
                     } else {
                         self.side_ranges(i, change, true, edits)?;
-                        edits.push((s.start..s.tag_end, out.into_bytes()));
+                        put(edits, s.start..s.tag_end, out);
                     }
                 },
                 Change::Line { .. } | Change::InsertRows(_) => {
@@ -113,11 +114,11 @@ impl Grid<'_> {
                                 return invalid("ODS database-range would exceed the grid");
                             }
                             let out = replace(tag, target, &address(&owner, rect))?;
-                            edits.push((s.start..s.tag_end, out.into_bytes()));
+                            put(edits, s.start..s.tag_end, out);
                         }
                     } else {
                         clear.push((rect.0, rect.2));
-                        edits.push((s.start..s.end, Vec::new()));
+                        put(edits, s.start..s.end, String::new());
                     }
                 },
             }
@@ -127,12 +128,13 @@ impl Grid<'_> {
                 let s = &spans[r.span];
                 if clear.iter().any(|&(a, b)| a <= r.first && r.first <= b)
                     && !matches!(change,Change::Line{rows:true,action:Action::Remove(at)} if at==r.first && r.repeat==1)
-                    && attribute(xml, s, b"table:visibility")?.as_deref() == Some("filter")
+                    && filtered(xml, s)?
                 {
-                    edits.push((
+                    put(
+                        edits,
                         s.start..s.tag_end,
-                        set_attr(&xml[s.start..s.tag_end], "table:visibility", None)?.into_bytes(),
-                    ));
+                        set_attr(&xml[s.start..s.tag_end], "table:visibility", None)?,
+                    );
                 }
             }
         }
@@ -193,7 +195,7 @@ impl Grid<'_> {
                 }
             }
             if let Some(tag) = tag {
-                edits.push((s.start..s.tag_end, tag.into_bytes()));
+                put(edits, s.start..s.tag_end, tag);
             }
         }
         Ok(())
@@ -234,7 +236,7 @@ impl Grid<'_> {
             {
                 if new - first != n - old {
                     let tag = replace(&xml[s.start..s.tag_end], key, &(new - first).to_string())?;
-                    edits.push((s.start..s.tag_end, tag.into_bytes()));
+                    put(edits, s.start..s.tag_end, tag);
                 }
             } else {
                 let mut outer = &spans[i];
@@ -252,7 +254,7 @@ impl Grid<'_> {
                 if edits.last().is_some_and(|(r, _)| r.start == outer.start) {
                     edits.pop();
                 }
-                edits.push((outer.start..outer.end, Vec::new()));
+                put(edits, outer.start..outer.end, String::new());
             }
         }
         Ok(cleared)

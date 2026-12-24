@@ -2,7 +2,7 @@
 //! Rules keep their base cell on a remaining sheet. Everything else that
 //! names the sheet stops the removal, and nothing else does.
 
-use super::{Change, Grid, Origin, Result, Span, Splice, database::replace, invalid, sf};
+use super::{Change, Grid, Origin, Result, Span, Splice, database::replace, invalid, put, sf};
 use crate::advanced::{OFFICE, TABLE, children, escape_xml, invalid_error, resolved_attribute};
 use sf::{address_cell, attribute, is_element, tag_parts};
 
@@ -196,7 +196,7 @@ impl Grid<'_> {
                 return Ok(Some(format!("{key}=\"{value}\"{what}")));
             }
             if let Some(tag) = tag {
-                edits.push((s.start..s.tag_end, tag.into_bytes()));
+                put(edits, s.start..s.tag_end, tag);
             }
         }
         Ok(None)
@@ -230,17 +230,17 @@ impl Grid<'_> {
 /// Whether text contains a name that is not part of a longer word, or, if
 /// `quoted`, a whole attribute value.
 fn contains(text: &str, name: &str, quoted: bool) -> bool {
-    text.match_indices(name).any(|(at, _)| {
-        let around = [
-            text[..at].chars().next_back(),
-            text[at + name.len()..].chars().next(),
-        ];
-        if quoted {
-            around.iter().all(|c| matches!(c, Some('"' | '\'')))
-        } else {
-            around
-                .iter()
-                .all(|c| !c.is_some_and(|c| c.is_alphanumeric() || c == '_'))
-        }
-    })
+    let (text, name) = (text.as_bytes(), name.as_bytes());
+    !name.is_empty()
+        && text.windows(name.len()).enumerate().any(|(at, found)| {
+            found == name
+                && [at.checked_sub(1), Some(at + name.len())].iter().all(|at| {
+                    let near = at.and_then(|at| text.get(at)).copied().unwrap_or(b' ');
+                    if quoted {
+                        matches!(near, b'"' | b'\'')
+                    } else {
+                        !(near.is_ascii_alphanumeric() || near == b'_' || !near.is_ascii())
+                    }
+                })
+        })
 }

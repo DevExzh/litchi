@@ -1,6 +1,9 @@
 //! Insert bare rows at increasing logical positions in a single publication.
 
-use super::{Change, Grid, LogicalRowOperation, MAX_ROWS, Result, after_rows, invalid, sf};
+use super::{
+    Change, Grid, LogicalRowOperation, MAX_ROWS, Result, after_rows, filtered, invalid, put,
+    put_lines, sf,
+};
 use crate::advanced::bounded_append;
 
 pub(super) fn batch(
@@ -53,7 +56,7 @@ pub(super) fn batch(
             continue;
         }
         let s = &spans[r.span];
-        let filtered = sf::attribute(xml, s, b"table:visibility")?.as_deref() == Some("filter");
+        let filtered = filtered(xml, s)?;
         let end = r.first + r.repeat;
         let n = rest.partition_point(|&x| x < end);
         let (mut cuts, tail) = rest.split_at(n);
@@ -63,7 +66,7 @@ pub(super) fn batch(
                 .last()
                 .filter(|p| p.parent == s.parent && sf::is_element(p, sf::TEXT, "soft-page-break"))
                 .map_or(s.start, |p| p.start);
-            edits.push((pos..pos, blank(n, filtered)?.into_bytes()));
+            put(&mut edits, pos..pos, blank(n, filtered)?);
             continue;
         }
         let inner = super::columns::nested(s, &mut edits[..refs]);
@@ -81,7 +84,7 @@ pub(super) fn batch(
         }
         bounded_append(&mut text, &piece(end - start)?, max)?;
         super::columns::consume(inner);
-        edits.push((s.start..s.end, super::compact(text)?));
+        put_lines(&mut edits, s.start..s.end, text)?;
     }
     edits.retain(|(r, b)| !r.is_empty() || !b.is_empty());
     if let Some(&first) = rest.first() {
@@ -89,7 +92,7 @@ pub(super) fn batch(
             return invalid("ODS bulk insertion splits a repeated row");
         }
         let pos = after_rows(spans, table);
-        edits.push((pos..pos, blank(rest.len(), false)?.into_bytes()));
+        put(&mut edits, pos..pos, blank(rest.len(), false)?);
     }
     grid.publish(source, Change::InsertRows(&at), edits, max)
 }
