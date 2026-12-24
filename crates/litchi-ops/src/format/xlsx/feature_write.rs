@@ -331,6 +331,9 @@ impl Xlsx {
                 Some(node.props()),
                 limits,
             ),
+            Kind::PivotTable if parent.reference.is_none() => {
+                self.add_pivot(parent.sheet, node.props(), limits)
+            },
             Kind::Comment => self.add_comment(&parent, node.props(), limits),
             Kind::Hyperlink => self.add_hyperlink(&parent, node.props(), limits),
             Kind::Picture => self
