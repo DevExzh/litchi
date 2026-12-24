@@ -1,6 +1,9 @@
 //! Whole rows are cut at group boundaries. Locate each one by the parser's
 //! cell terminators, ignoring lookalike controls in other destinations.
 
+mod definition;
+use definition::Definition;
+
 use super::{
     C, CELL_BORDERS, Change, Commit, Controls, Edit, Error, Lexer, Package, ROW_BORDERS, Row,
     Splices, TableTarget as Target, Token, body_words, same_row, splice_body_ranges,
@@ -42,7 +45,9 @@ fn cell_text(out: &mut Vec<u8>, text: &str) -> Result<(), Error> {
 
 fn boundary(out: &mut Vec<u8>, edge: i32, width: u16) -> Result<(), Error> {
     if width == 0 || edge > crate::table::MAX_TABLE_GEOMETRY_TWIPS {
-        return Err(unsafe_row());
+        return Err(Error::unsupported_source(
+            "not enough space for this RTF cell width",
+        ));
     }
     out.extend_from_slice(format!(r"\clftsWidth3\clwWidth{width}\cellx{edge}").as_bytes());
     Ok(())
@@ -94,11 +99,11 @@ fn write_row(
     Ok(())
 }
 
-fn simple(row: &Row<'_>) -> bool {
+fn simple(row: &Row<'_>, insert: bool) -> bool {
     row.revision() == Default::default()
         && row.cells().iter().all(|c| {
             c.nested_tables().is_empty()
-                && c.merge() == Default::default()
+                && (insert || c.merge() == Default::default())
                 && c.revision().is_none()
         })
 }
@@ -169,7 +174,7 @@ impl TableChange<'_> {
                 if !(remove || whole || insert || cell) {
                     continue;
                 }
-                if !simple(row) {
+                if !simple(row, insert) {
                     return Err(unsafe_row());
                 }
                 let anchor = |c| {
@@ -184,6 +189,7 @@ impl TableChange<'_> {
                 let mut reset = None;
                 let mut seen = false;
                 let mut end_cell = None;
+                let mut definition = Vec::new();
                 let mut boundaries = 0;
                 let mut defs = Vec::new();
                 let (mut end, depth) = loop {
@@ -194,6 +200,7 @@ impl TableChange<'_> {
                             start = None;
                             reset = None;
                             defs.clear();
+                            definition.clear();
                             boundaries = 0;
                         },
                         C::Pard if w.depth == 1 => reset = Some(pos),
@@ -205,12 +212,7 @@ impl TableChange<'_> {
                                 start = Some(pos);
                             }
                             boundaries = 0;
-                        },
-                        C::CellX(x) if cell => {
-                            boundaries += 1;
-                            if boundaries == row.cell_count() {
-                                defs.push((w.span.end, *x));
-                            }
+                            definition.clear();
                         },
                         C::TableCell => {
                             seen |= pos == first;
@@ -220,6 +222,20 @@ impl TableChange<'_> {
                         },
                         C::TableRow => break (w.span.end, w.depth),
                         _ => {},
+                    }
+                    if (insert || cell)
+                        && boundaries < row.cell_count()
+                        && (!definition.is_empty() || matches!(w.control, C::TableRowDefaults))
+                    {
+                        let end = w.span.end;
+                        let boundary = matches!(w.control, C::CellX(_));
+                        definition.push(w);
+                        if boundary {
+                            boundaries += 1;
+                            if boundaries == row.cell_count() {
+                                defs.push((end, Definition::read(input, &definition)?));
+                            }
+                        }
                     }
                 };
                 let start = start
@@ -246,30 +262,8 @@ impl TableChange<'_> {
                 match *self {
                     Self::Rows(_, at, counts) => {
                         let pos = if at == r { start } else { end };
-                        let mut widths = Vec::new();
-                        let mut inherited = true;
-                        for &columns in counts {
-                            if !(1..=MAX_TABLE_CELLS_PER_ROW).contains(&columns) {
-                                return Err(unsafe_row());
-                            }
-                            widths.clear();
-                            inherited &= row.cell_count() == columns;
-                            if inherited {
-                                let mut prev = row.geometry().left_edge_twips().unwrap_or(0);
-                                for c in row.cells() {
-                                    let edge = c.right_boundary().ok_or_else(unsafe_row)?;
-                                    widths.push(
-                                        u16::try_from(edge.saturating_sub(prev))
-                                            .map_err(|_| unsafe_row())?,
-                                    );
-                                    prev = edge;
-                                }
-                            } else {
-                                widths.resize(columns, 8640 / columns as u16);
-                            }
-                            write_row(&mut out, &widths, &[], &[None; 6], false, false)?;
-                            edit.admit_replacement(out.len())?;
-                        }
+                        let (_, definition) = defs.last().ok_or_else(unsafe_row)?;
+                        definition.rows(edit, counts, &mut out)?;
                         return Ok(vec![(pos..pos, out)]);
                     },
                     Self::Cell(_, _, text, width) => {
@@ -281,10 +275,8 @@ impl TableChange<'_> {
                         if defs.is_empty() {
                             return Err(unsafe_row());
                         }
-                        for (pos, x) in defs {
-                            let mut def = Vec::new();
-                            boundary(&mut def, x.saturating_add(width.into()), width)?;
-                            edits.push((pos..pos, def));
+                        for (pos, definition) in defs {
+                            edits.push((pos..pos, definition.append_cell(width)?));
                         }
                         cell_text(&mut out, text)?;
                         edits.push((end_cell..end_cell, out));

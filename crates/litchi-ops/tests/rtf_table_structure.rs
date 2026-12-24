@@ -1,5 +1,7 @@
 #![cfg(feature = "rtf")]
 
+#[path = "rtf_table_structure/inheritance.rs"]
+mod inheritance;
 use litchi_core::FileFormat;
 use litchi_ops::{
     BatchItem, BatchMode, Code, File, Key, NewNode, Placement, Props, create, open_bytes,
