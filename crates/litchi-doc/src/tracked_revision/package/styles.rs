@@ -5,8 +5,14 @@ use crate::parts::styles::StyleSheet;
 impl RevisionEditor {
     pub(crate) fn publish_styles(&mut self, data: &[u8]) -> Result<()> {
         StyleSheet::parse_data(data, 0, crate::Leniency::Strict)?;
+        self.publish_table(1, data)
+    }
+
+    // Append a checked table and point its FIB entry at it.
+    #[inline(never)]
+    pub(super) fn publish_table(&mut self, index: usize, data: &[u8]) -> Result<()> {
         let mut candidate = self.clone();
-        append_table_block(&mut candidate.word, &mut candidate.table, 1, data)?;
+        append_table_block(&mut candidate.word, &mut candidate.table, index, data)?;
         candidate.commit()?;
         *self = candidate;
         Ok(())

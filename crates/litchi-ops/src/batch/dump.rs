@@ -183,6 +183,14 @@ impl File {
     /// Returns `unsupported_capability` naming the format for the other
     /// formats, `document_protected` for a locked file, and read errors.
     pub fn dump(&self) -> Result<Dump> {
+        self.dump_with(true)
+    }
+
+    // A DOC dump over the batch item limit is repeated without styles, so
+    // that the references to them go too.
+    fn dump_with(&self, doc_styles: bool) -> Result<Dump> {
+        #[cfg(not(feature = "doc"))]
+        let _ = doc_styles;
         let Some(format) = self.format() else {
             return Err(refused(self));
         };
@@ -198,6 +206,10 @@ impl File {
         };
         let mut out = Out::new(format);
         out.items.push(meta());
+        #[cfg(feature = "doc")]
+        {
+            out.doc_styles = doc_styles && format == FileFormat::Doc;
+        }
         #[cfg(feature = "rtf")]
         if let File::Rtf(rtf) = self {
             out.limit_rtf_scripts = rtf.near_replay_limit();
@@ -232,6 +244,13 @@ impl File {
             },
             (Plan::Document, _) => {
                 document(&mut out, &root, format)?;
+                #[cfg(feature = "doc")]
+                if out.doc_styles
+                    && out.items.len()
+                        > crate::transaction::SemanticLimits::default().max_operations()
+                {
+                    return self.dump_with(false);
+                }
                 #[cfg(feature = "docx")]
                 if let File::Signed(signed) = self
                     && let File::Docx(docx) = signed.file()
@@ -389,6 +408,9 @@ struct Out {
     /// The registry's writable properties per element kind, looked up once
     /// per kind instead of once per node.
     writable: Vec<(ElementKind, Option<Writable>)>,
+    /// Whether the dump writes the styles of a DOC.
+    #[cfg(feature = "doc")]
+    doc_styles: bool,
     #[cfg(feature = "doc")]
     doc_font_indices: std::collections::BTreeSet<u16>,
     #[cfg(feature = "doc")]
@@ -448,6 +470,8 @@ impl Out {
             xls_runs: xls::Runs::default(),
             capabilities: Capabilities::of(format),
             writable: Vec::new(),
+            #[cfg(feature = "doc")]
+            doc_styles: false,
             #[cfg(feature = "doc")]
             doc_font_indices: std::collections::BTreeSet::new(),
             #[cfg(feature = "doc")]
@@ -1036,10 +1060,13 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         }
     }
     #[cfg(feature = "doc")]
-    let template_styles = doc.styles.clone();
-    #[cfg(feature = "doc")]
     if let Node::Doc(source) = root {
-        doc_styles::emit(out, source, &mut doc.styles)?;
+        if out.doc_styles {
+            doc_styles::emit(out, source, &mut doc.styles)?;
+            out.doc_styles = out.items.len() > 1;
+        } else {
+            doc::warn(out, "dump skipped DOC styles at the batch item limit");
+        }
     }
     // Styles first, so the body's style references resolve on replay.
     for child in children(root) {
@@ -1051,22 +1078,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     for child in children(root) {
         let child = child?;
         if child.kind() == ElementKind::Body {
-            #[cfg(feature = "doc")]
-            let before_body = out.items.len();
             body(out, &child, "/body", &doc, format == FileFormat::Odt)?;
-            #[cfg(feature = "doc")]
-            if format == FileFormat::Doc
-                && before_body > 1
-                && out.items.len() > crate::transaction::SemanticLimits::default().max_operations()
-            {
-                // Repeat only an over-budget dump using the blank document's
-                // styles. This removes dependent references together.
-                doc.styles.clone_from(&template_styles);
-                *out = Out::new(format);
-                out.items.push(meta());
-                doc::warn(out, "dump skipped DOC styles at the batch item limit");
-                body(out, &child, "/body", &doc, false)?;
-            }
         } else if format == FileFormat::Docx
             && matches!(child.kind(), ElementKind::Footnotes | ElementKind::Endnotes)
         {

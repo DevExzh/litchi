@@ -62,25 +62,14 @@ impl StyleSheet {
 
     /// Read direct character settings, resolving relative toggles. The two
     /// flags distinguish explicit underline and color resets from absence.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the slot lacks a character group or the group cannot be decoded.
-    pub fn character_settings(
-        &self,
-        index: u16,
-    ) -> crate::package::Result<(CharacterProperties, bool, bool)> {
-        let style = self
-            .get(index)
-            .ok_or_else(|| super::codec::corrupted("empty style"))?;
-        let source = style
-            .character_properties()
-            .ok_or_else(|| super::codec::corrupted("missing character group"))?;
+    /// `None` if the slot has no character group that can be decoded.
+    #[must_use]
+    pub fn character_settings(&self, index: u16) -> Option<(CharacterProperties, bool, bool)> {
+        let style = self.get(index)?;
+        let source = style.character_properties()?;
         let mut bytes = std::borrow::Cow::Borrowed(source);
         let (mut underline, mut color) = (false, false);
-        let group = modifiers(source)
-            .ok_or_else(|| super::codec::corrupted("malformed character group"))?;
-        for s in group {
+        for s in modifiers(source)? {
             underline |= s.opcode == op::SPRM_C_KUL;
             color |= s.opcode == op::SPRM_C_ICO;
             // One-byte operands of the toggle class only.
@@ -89,7 +78,8 @@ impl StyleSheet {
                     u8::from(self.toggle(source, style.base_style, s.opcode));
             }
         }
-        Ok((CharacterProperties::from_sprm(&bytes)?, underline, color))
+        let settings = CharacterProperties::from_sprm(&bytes).ok()?;
+        Some((settings, underline, color))
     }
 }
 

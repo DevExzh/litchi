@@ -141,8 +141,8 @@ impl StyleView {
             .paragraph_sprms()
             .and_then(|group| ParagraphProperties::from_sprm(group).ok());
         let (character, underline, color) = match sheet.character_settings(style.index) {
-            Ok((p, u, c)) => (Some(p), u, c),
-            Err(_) => (None, false, false),
+            Some((p, u, c)) => (Some(p), u, c),
+            None => (None, false, false),
         };
         Self {
             flags: std::sync::OnceLock::new(),

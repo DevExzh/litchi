@@ -191,3 +191,49 @@ fn many_styles_with_a_new_font_each_share_one_publication() {
     check(&file, "/styles/Face999", "font", "Face 999");
     assert!(file.to_bytes().unwrap().len() < 1 << 20);
 }
+
+#[test]
+fn a_dump_over_the_item_limit_leaves_out_all_styles() {
+    let limit = litchi_ops::transaction::SemanticLimits::default().max_operations();
+    // A style with a parent takes two items.
+    let styles = 4000;
+    let mut items = Vec::new();
+    for n in 0..styles {
+        let mut item = add(&[]);
+        let parent = if n == 0 { "Normal" } else { "Custom0" };
+        item.props = Some(Props::from_wire([
+            ("name", format!("Custom{n}")),
+            ("basedOn", parent.to_owned()),
+        ]));
+        items.push(item);
+    }
+    let file = blank().batch(&items, BatchMode::Atomic).unwrap();
+    let mut items = Vec::new();
+    for _ in 0..=limit - 2 * styles {
+        let mut item = add(&[("text", "a")]);
+        item.parent = Some("/body".into());
+        item.kind = Some("paragraph".into());
+        items.push(item);
+    }
+    let mut file = file.into_file();
+    items.push(set("/body/p[2]", &[("style", "Custom7")]));
+    for group in items.chunks(2000) {
+        file = file.batch(group, BatchMode::Atomic).unwrap().into_file();
+    }
+    let dump = file.dump().unwrap();
+    assert!(dump.items().len() <= limit);
+    let mut text = 0;
+    for item in dump.items() {
+        assert_ne!(item.parent.as_deref(), Some("/styles"));
+        assert!(!item.path.as_deref().unwrap_or("").starts_with("/styles"));
+        let Some(props) = &item.props else { continue };
+        assert!(props.get(litchi_ops::Key::wire("style")).is_none());
+        assert!(props.get(litchi_ops::Key::wire("styleId")).is_none());
+        text += usize::from(props.get(litchi_ops::Key::wire("text")).is_some());
+    }
+    assert!(text > limit - 2 * styles);
+    let limited = "dump skipped DOC styles at the batch item limit";
+    let messages = dump.warnings().iter().filter(|w| w.message() == limited);
+    assert_eq!(messages.count(), 1);
+    blank().batch(dump.items(), BatchMode::Atomic).unwrap();
+}
