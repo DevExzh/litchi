@@ -666,7 +666,7 @@ impl<'f> Nav<'f> {
             Some(grid) => grid
                 .get(row.row as usize)
                 .map_or(0, |cells| *cells as usize),
-            None => text::row_cells(&row.table.handle, row.row)?,
+            None => row.table.table_index()?.cell_count(row.row as usize)?,
         };
         Ok(match pick_index(cells, select) {
             Pick::Index(column) => Lookup::Found(Node::new(
@@ -1092,7 +1092,7 @@ fn available_unfenced<'f>(nav: Nav<'f>, parent: &Node<'f>, out: &mut Available) 
             }
         },
         Item::Row(row) => {
-            for _ in 0..text::row_cells(&row.table.handle, row.row)? {
+            for _ in 0..row.table.table_index()?.cell_count(row.row as usize)? {
                 note(Kind::Cell);
             }
         },
