@@ -64,6 +64,13 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
+For PPTX, `layout` takes a layout's name, a layout type such as `blank`,
+`title` or `titleOnly`, or a position counted from 1. An exact name wins, then
+a name in other letter case, a type and a position. Without `layout` the slide
+uses the deck's first layout. `title` and `text` fill its title and body
+placeholders. An unknown or ambiguous value is refused with the available
+names.
+
 Coverage of slide and shape edits differs by format; `capabilities()` lists
 what each supports. A transaction over a legacy PPT file:
 
@@ -151,6 +158,11 @@ Use these properties when adding a shape or editing one at a path such as
 `/slide[1]/shape[2]`. Colors in gradients, patterns, shadows and glows can
 be RGB hex values such as `4472C4`, color names or theme slots such as
 `accent1`. A leading `#` is optional on six-digit hex values.
+
+Eight digits are `RRGGBBAA` in `fill`, `line`, `color` and `highlight`, on
+shapes, connectors, text and cells, and in cell borders: `fill=FF000080` is
+red at 50 percent opacity. When such a color comes with `opacity` or
+`lineOpacity`, the opacity is refused as unsupported.
 
 | Property | Example | Meaning and defaults |
 | --- | --- | --- |
@@ -379,9 +391,9 @@ inherit again. Reads report the local paint. An explicit empty fill reads
 as `noFill`, and an embedded picture reads as `image`. A slide dump skips
 either with a warning.
 
-Solid backgrounds use `RRGGBBAA` for eight-digit values. Use six hex
-digits or a theme color for background gradient stops. Shape gradients
-also accept opaque `AARRGGBB` stops such as `FFFF0000` for red.
+Solid backgrounds use `RRGGBBAA` for eight-digit values. Gradient stops and
+pattern colors are opaque: use six hex digits or a theme color, and set the
+opacity of a shape's whole gradient or pattern with `opacity`.
 For linear backgrounds, the suffix `;scaled=0` keeps the angle independent
 of the slide's aspect ratio. The placeholder color `phClr` cannot supply a
 slide background.
@@ -392,8 +404,8 @@ use `background.mode=stretch` or `background.mode=tile`. On tiled images,
 `background.scale` applies the same percentage from 1 to 500 to both axes.
 
 On `/slide[1]/table[1]`, `border.top`, `border.bottom`, `border.left` and
-`border.right` set the outside edges. Use `border.all` by itself to include
-the inner dividers. Seams inside merged cells stay untouched. The values
+`border.right` set the outside edges. Use `border.all` to include
+the inner dividers. A side named next to it keeps its own value. Seams inside merged cells stay untouched. The values
 are the same as for cells, including `1pt solid 004488`, `single;8;004488`
 and `none`.
 
@@ -427,7 +439,10 @@ updates the frame extent. Reapplying the exact reported value leaves the
 file unchanged, even if the frame and grid already differ. A row can
 expand to fit its cell contents. Use `alt` for the table's alternative
 text. A table cell accepts
-`textDirection=vertical270` and `baseline=30%` for its text. A cell border
+`textDirection=vertical270` and `baseline=30%` for its text, and a color,
+`none` or a linear gradient of two colors such as `FF0000-0000FF-90` as `fill`.
+Address a cell as `/slide[1]/table[1]/tr[2]/tc[1]` or, for short,
+`/slide[1]/table[1]/cell[2,1]`. A cell border
 such as `border.left=2pt dash FF0000` specifies width, dash and RGB color.
 `border.all` sets the four outside edges of the cell. On a table,
 `border.horizontal` and `border.vertical` edit both sides of its interior

@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOCX users can set the final section’s layout from the document root, override note formatting by script, edit control aliases and tags, and batch run additions in a table cell. Warning mode keeps supported edits when layout or control changes are unavailable.
 - DOC users can set paragraph borders, patterned shading, tab stops and grid alignment, adjust right indents automatically, and append paragraphs to files saved by LibreOffice.
 - ODT and FODT users can read and edit the title, subject, description, author, last editor and keywords at `/`, and read the creation date, modification date and revision number.
+- PPTX users can add slides without naming a layout or by layout type, set transitions while adding a slide, address cells as `cell[R,C]`, use `RRGGBBAA` colors on shapes, lines, text, cells and borders, and add objects to slides with hundreds of shapes. Bare eight-digit colors were read as `AARRGGBB` before.
 - PPTX users can read drawing IDs, reorder drawings within slides and groups, attach or detach connector ends, and resize groups proportionally.
 - PPTX users can set slide, layout and master backgrounds, advance slides by time or click, and apply table borders around merged cells.
 - XLS users can edit workbook calculation settings, the active tab, object visibility, passwordless structure and window locks, and company and manager metadata.
