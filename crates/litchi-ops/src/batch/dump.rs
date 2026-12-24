@@ -15,6 +15,8 @@
 mod doc;
 #[cfg(feature = "docx")]
 mod docx;
+#[cfg(feature = "odp")]
+mod odp;
 #[cfg(feature = "ods")]
 mod ods;
 #[cfg(feature = "odt")]
@@ -145,7 +147,7 @@ const fn plan(format: FileFormat) -> Option<Plan> {
         FileFormat::Xlsx | FileFormat::Xlsb | FileFormat::Ods | FileFormat::Xls => {
             Some(Plan::Workbook)
         },
-        FileFormat::Pptx => Some(Plan::Presentation),
+        FileFormat::Pptx | FileFormat::Odp => Some(Plan::Presentation),
         _ => None,
     }
 }
@@ -171,7 +173,7 @@ impl File {
     /// Supported: DOCX, ODT, RTF and DOC body paragraphs, runs (with
     /// hyperlinks, breaks and tabs) and tables; XLSX, XLSB, ODS and XLS
     /// sheets and cells, with row layout in XLSX and XLS. PPTX slides (by layout name),
-    /// placeholders and shapes.
+    /// placeholders and shapes. ODP slides, text boxes and connectors.
     ///
     /// # Errors
     /// Returns `unsupported_capability` naming the format for the other
@@ -235,7 +237,11 @@ impl File {
                 }
             },
             (Plan::Workbook, _) => workbook(&mut out, &root, self, format)?,
-            (Plan::Presentation, _) => presentation(&mut out, &root, format)?,
+            (Plan::Presentation, _) => match &root {
+                #[cfg(feature = "odp")]
+                Node::Odp(slides) => odp::presentation(&mut out, slides)?,
+                _ => presentation(&mut out, &root, format)?,
+            },
         }
         #[cfg(feature = "doc")]
         if let File::Doc(doc) = match self {
@@ -351,7 +357,7 @@ fn refused(file: &File) -> Error {
         Code::UnsupportedCapability,
         "dump is not available for this format",
     )
-    .with_suggestion("dump covers DOCX, ODT, RTF, DOC, XLSX, XLSB, ODS, XLS and PPTX");
+    .with_suggestion("dump covers DOCX, ODT, RTF, DOC, XLSX, XLSB, ODS, XLS, PPTX and ODP");
     match file.format() {
         Some(format) => error.with_format(format),
         None => error,
@@ -2210,6 +2216,15 @@ fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
 fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Result<()> {
     #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
     charts::warn_skipped(out, sheet, index);
+    #[cfg(feature = "xlsb")]
+    if let Node::Xlsb(node) = sheet
+        && node.dump_omits_tables()
+    {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            format!("dump skipped XLSB tables on /sheet[{index}]"),
+        ));
+    }
     #[cfg(feature = "xlsb")]
     let (xlsb_sparklines, xlsb_layout, xlsb_rules) = match sheet {
         Node::Xlsb(node) => node.dump_omissions()?,

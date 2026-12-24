@@ -124,6 +124,12 @@ fn table_with_filter(records: Vec<(Kind, Vec<u8>)>) -> Vec<(Kind, Vec<u8>)> {
     table
 }
 
+/// The writer adds the required style record to a table without a style.
+fn with_style_record(mut table: Table) -> Table {
+    table.style_info.get_or_insert_default();
+    table
+}
+
 #[test]
 fn table_filter_snapshots_keep_ignored_bits_and_do_not_read_opaque_children_as_criteria() {
     let mut records = filter_records(1, "North");
@@ -151,7 +157,7 @@ fn table_filter_snapshots_keep_ignored_bits_and_do_not_read_opaque_children_as_c
     let encoded = super::write::write_table_part(&table).unwrap();
     assert_eq!(
         parse_table_part(&encoded, crate::raw::Limits::DEFAULT).unwrap(),
-        table
+        with_style_record(table)
     );
 }
 
@@ -265,7 +271,7 @@ fn table_sort_snapshots_decode_classic_comparisons_and_preserve_ignored_payloads
         let encoded = super::write::write_table_part(&table).unwrap();
         assert_eq!(
             parse_table_part(&encoded, crate::raw::Limits::DEFAULT).unwrap(),
-            table
+            with_style_record(table)
         );
     }
 }
@@ -289,7 +295,7 @@ fn table_future_sort_conditions_remain_explicitly_opaque_and_source_preserved() 
     let encoded = super::write::write_table_part(&table).unwrap();
     assert_eq!(
         parse_table_part(&encoded, crate::raw::Limits::DEFAULT).unwrap(),
-        table
+        with_style_record(table)
     );
 }
 
@@ -743,4 +749,19 @@ fn raw_limits_bound_table_records_and_strings() {
         parse_table_part(&bytes, crate::raw::Limits::new(list.len(), units - 1)),
         Err(Error::Wire(WireError::StringLimit { .. }))
     ));
+}
+
+#[test]
+fn only_a_single_cell_table_lacks_the_style_record() {
+    for single_cell in [false, true] {
+        let table = Table {
+            single_cell,
+            ..Table::default()
+        };
+        let encoded = super::write::write_table_part(&table).unwrap();
+        let styles = crate::raw::Records::new(&encoded, crate::raw::Limits::DEFAULT)
+            .filter(|record| record.as_ref().unwrap().kind() == rt::TABLE_STYLE_CLIENT)
+            .count();
+        assert_eq!(styles, usize::from(!single_cell));
+    }
 }

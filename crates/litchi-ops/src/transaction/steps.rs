@@ -127,6 +127,25 @@ impl super::Edit {
     }
 }
 
+#[cfg(feature = "xlsb")]
+impl super::Edit {
+    /// What the latest XLSB command had to drop.
+    pub(crate) fn dropped_warning(&self) -> Option<&'static str> {
+        use crate::format::xlsb::write::Patch;
+        let leaf = match &self.steps.last.as_ref()?.leaf {
+            Leaf::Ends(ends) => &ends.1,
+            single => single,
+        };
+        match leaf {
+            Leaf::Xlsb(patch) => match patch.as_ref() {
+                Patch::Feature(images) => images.warning(),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
 impl Steps {
     pub(super) fn push(&mut self, step: Step) {
         #[cfg(feature = "xls")]

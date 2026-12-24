@@ -115,3 +115,19 @@ pub(super) fn open_tag(raw: &str) -> Result<String> {
 pub(super) fn template(raw: &str) -> Result<String> {
     Ok(StartTag::parse(raw)?.write(&[], false, true))
 }
+
+/// An XML text token may occupy at most 4 MiB in an authored fragment.
+/// Bound the escaped text (at most five bytes per input byte) and keep a
+/// long label in the same paragraph with adjacent, unstyled spans.
+pub(super) fn append_text(out: &mut String, prefix: &str, mut line: &str) -> Result<()> {
+    const CHUNK: usize = 4 * 1024 * 1024 / 5;
+    while line.len() > CHUNK {
+        let (piece, rest) = line.split_at(line.floor_char_boundary(CHUNK));
+        out.push_str(&format!("<{prefix}:span>"));
+        out.push_str(&encode(prefix, piece)?.markup);
+        out.push_str(&format!("</{prefix}:span>"));
+        line = rest;
+    }
+    out.push_str(&encode(prefix, line)?.markup);
+    Ok(())
+}
