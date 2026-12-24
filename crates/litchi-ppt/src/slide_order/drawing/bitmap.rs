@@ -95,8 +95,7 @@ impl DrawingChange {
 
 impl Fields<'_> {
     pub(super) fn drop_bitmap(&mut self) {
-        self.0
-            .retain(|&id, _| !matches!(id, 0x186..=0x18a | 0x195 | 0x198..=0x19b));
+        self.drop_fill_fields(|id| matches!(id, 0x186..=0x18a | 0x195 | 0x198..=0x19b));
     }
 
     pub(super) fn bitmap(&mut self, change: &DrawingChange, slot: u32) -> Result<()> {

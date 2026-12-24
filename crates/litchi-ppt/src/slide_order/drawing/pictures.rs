@@ -118,11 +118,11 @@ fn stored_images<'a>(
             continue;
         };
         // Picture-frame source replacement supports delayed slots only.
-        if fills
+        let data = if fills
             && entry.record().len() > 36
             && let Ok(image::Storage::Embedded(blip)) = entry.storage()
         {
-            stored.insert(blip.data(), i + 1);
+            blip.data()
         } else if entry.size() != 0
             && let Some(offset) = entry.delay_offset()
             && let Ok(image::Block::Blip(blip)) = delay.at(offset)
@@ -132,8 +132,11 @@ fn stored_images<'a>(
                 .uids()
                 .is_some_and(|ids| ids.effective() == entry.uid())
         {
-            stored.insert(blip.data(), i + 1);
-        }
+            blip.data()
+        } else {
+            continue;
+        };
+        stored.insert(data, i + 1);
     }
     stored
 }
@@ -362,29 +365,32 @@ pub(super) fn release_slots(
     }
     let live = reader.picture_references(slots)?;
     let mut entries = Vec::with_capacity(store.len());
-    for (i, entry) in wire::children(store)?.enumerate() {
-        let entry = entry?;
-        let id = i + 1;
-        if old[id] == new[id] {
-            entries.extend_from_slice(entry);
-            continue;
+    for (id, entry) in (1..).zip(wire::children(store)?) {
+        let mut entry = entry?;
+        let mut header;
+        if old[id] != new[id] {
+            if wire::record_type(entry)? != 0xf007 {
+                return Err(missing());
+            }
+            let refs = live[id]
+                .checked_sub(old[id])
+                .and_then(|n| n.checked_add(new[id]))
+                .ok_or_else(missing)?;
+            let (fixed, rest) = entry.split_first_chunk::<44>().ok_or_else(missing)?;
+            // [MS-ODRAW] 2.2.32: an empty FBSE cannot contain a BLIP.
+            // The optional name precedes the embedded data.
+            if refs == 0 && rest.len() > usize::from(fixed[41]) {
+                header = [0; 44];
+                header[..8].copy_from_slice(&[2, 0, 7, 0xf0, 36, 0, 0, 0]);
+                entry = &[];
+            } else {
+                header = *fixed;
+                header[32..36].copy_from_slice(&refs.to_le_bytes());
+                entry = rest;
+            }
+            entries.extend_from_slice(&header);
         }
-        if wire::record_type(entry)? != 0xf007 || entry.len() < 44 {
-            return Err(missing());
-        }
-        let refs = live[id]
-            .checked_sub(old[id])
-            .and_then(|n| n.checked_add(new[id]))
-            .ok_or_else(missing)?;
-        // [MS-ODRAW] 2.2.32: an empty FBSE cannot contain a BLIP. The
-        // optional name follows the fixed body and precedes embedded data.
-        if refs == 0 && entry.len() > 44 + usize::from(entry[41]) {
-            entries.extend_from_slice(&wire::encode(0xf007, 2, 0, &[0; 36])?);
-        } else {
-            entries.extend_from_slice(&entry[..32]);
-            entries.extend_from_slice(&refs.to_le_bytes());
-            entries.extend_from_slice(&entry[36..]);
-        }
+        entries.extend_from_slice(entry);
     }
     let result = replace_nested(document, STORE, &entries)?;
     Ok(Some(result))
