@@ -1575,7 +1575,8 @@ mod tests {
         assert_eq!(cell.ty, crate::value::ValueType::Text);
         assert!(cell.access.get && cell.access.set && cell.access.add);
 
-        assert_eq!(RANGE_PROPS.len(), 1);
+        assert_eq!(RANGE_PROPS.len(), 2);
+        assert_eq!(RANGE_PROPS[1].name, "sort");
         assert_eq!(RANGE_PROPS[0].name, "merge");
         assert_eq!(RANGE_PROPS[0].ty, crate::value::ValueType::Bool);
         let range = RANGE_CAPABILITY_PROPS
