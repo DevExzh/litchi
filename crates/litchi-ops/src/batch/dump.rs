@@ -27,6 +27,8 @@ mod charts;
 mod data_bars;
 #[cfg(feature = "xlsb")]
 mod xlsb;
+#[cfg(feature = "xlsx")]
+mod xlsx_tables;
 
 use crate::vocab::ElementKind;
 use std::borrow::Cow;
@@ -1896,6 +1898,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     let workbook_start = out.items.len();
     #[cfg(feature = "xlsx")]
     let mut bars = data_bars::Bars::default();
+    #[cfg(feature = "xlsx")]
+    let mut tables = xlsx_tables::Tables::default();
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
     let mut sheets = 0_usize;
@@ -1942,7 +1946,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         sheet(out, &child, sheets, separate)?;
         #[cfg(feature = "xlsx")]
-        bars.collect(&child, sheets);
+        {
+            bars.collect(&child, sheets);
+            tables.collect(&child, sheets, out);
+        }
         #[cfg(feature = "xls")]
         if let Some(node) = child.as_xls() {
             layout.after_cells(out, node, sheets);
@@ -2086,6 +2093,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         out.set("/", settings);
         bars.emit(out);
+        tables.emit(out);
     }
     Ok(())
 }
@@ -2217,18 +2225,6 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
         ));
     }
     sheet::rows_and_cells(out, sheet, index, separate)?;
-    #[cfg(feature = "xlsx")]
-    if let Some(node) = sheet.as_xlsx() {
-        let (tables, columns) = node.dump_omissions();
-        for (omitted, kind) in [(tables, "tables"), (columns, "column layout")] {
-            if omitted {
-                out.warnings.push(Error::new(
-                    Code::UnsupportedElement,
-                    format!("dump skipped XLSX {kind} on /sheet[{index}]"),
-                ));
-            }
-        }
-    }
     #[cfg(feature = "xlsb")]
     if out.format == FileFormat::Xlsb {
         out.xlsb_styles
