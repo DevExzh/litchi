@@ -140,6 +140,12 @@ With `--unsupported warn` on `set`, `add` or `batch`, the other properties
 are applied, each skipped property is reported as a warning, and the run
 exits 9.
 
+For DOCX, XLSX and PPTX charts, a setting the chart type ignores can
+produce a warning even without `--unsupported warn`. This applies to
+`marker`, `markerSize`, `lineWidth`, `smooth` and `scatterStyle`. Those
+warnings alone keep exit 0 by default. Turning off an absent feature
+succeeds without changing the chart.
+
 `refresh` never reads the system clock: date and time fields change only
 when `--clock` gives a date (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]`).
 
