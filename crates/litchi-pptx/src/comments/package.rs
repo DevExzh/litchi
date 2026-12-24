@@ -687,7 +687,7 @@ pub(crate) fn remove_presentation_comment_with_limits(
             .get_part_mut(&slide_uri)?
             .rels_mut()
             .remove(&slide.relationship_id);
-        if !part_is_referenced(package, &part_uri) {
+        if !package.inbound(&part_uri).any() {
             package.remove_part(&part_uri);
         }
         settle_unsigned_change(package)?;
@@ -922,22 +922,6 @@ fn next_legacy_author_part_name(package: &OpcPackage) -> Result<PackURI> {
         }
     }
     Err(invalid("no free legacy comment-author part name"))
-}
-
-fn part_is_referenced(package: &OpcPackage, target: &PackURI) -> bool {
-    package.iter_parts().any(|part| {
-        part.rels().iter().any(|relationship| {
-            !relationship.is_external()
-                && relationship
-                    .target_partname()
-                    .is_ok_and(|name| name == *target)
-        })
-    }) || package.rels().iter().any(|relationship| {
-        !relationship.is_external()
-            && relationship
-                .target_partname()
-                .is_ok_and(|name| name == *target)
-    })
 }
 
 /// Validate a comment graph. With `tolerance`, the graph was read through the

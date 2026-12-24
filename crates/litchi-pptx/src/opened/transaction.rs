@@ -3488,26 +3488,7 @@ fn remove_unreferenced_dependencies(package: &mut OpcPackage, roots: Vec<PackURI
             Err(litchi_opc::OpcError::PartNotFound(_)) => continue,
             Err(error) => return Err(error.into()),
         }
-        if package
-            .rels()
-            .iter()
-            .filter(|relationship| !relationship.is_external())
-            .any(|relationship| {
-                relationship
-                    .target_partname()
-                    .is_ok_and(|target| target == name)
-            })
-            || package.iter_parts().any(|part| {
-                part.rels()
-                    .iter()
-                    .filter(|relationship| !relationship.is_external())
-                    .any(|relationship| {
-                        relationship
-                            .target_partname()
-                            .is_ok_and(|target| target == name)
-                    })
-            })
-        {
+        if package.inbound(&name).any() {
             continue;
         }
         let dependencies: Vec<_> = package

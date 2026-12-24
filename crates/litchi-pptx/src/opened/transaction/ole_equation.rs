@@ -289,17 +289,10 @@ fn target(package: &OpcPackage, slide: &PackURI, id: &str) -> Result<Option<Pack
 
 /// How many relationships of the package name `part` as their target.
 fn references(package: &OpcPackage, part: &PackURI) -> usize {
-    let named = |relationship: &litchi_opc::Relationship| {
-        !relationship.is_external()
-            && relationship
-                .target_partname()
-                .is_ok_and(|target| target == *part)
-    };
-    package.rels().iter().filter(|r| named(r)).count()
-        + package
-            .iter_parts()
-            .map(|owner| owner.rels().iter().filter(|r| named(r)).count())
-            .sum::<usize>()
+    package
+        .inbound(part)
+        .matches(litchi_opc::BrokenTarget::Skip)
+        .count()
 }
 
 /// The element ranges of the VML shapes in `vml` whose `id` (or `o:spid`)
