@@ -484,10 +484,9 @@ impl File {
     fn query_arg<'q>(&self, selector: Result<QueryArg<'q>>) -> Result<Matches<'_, 'q>> {
         match self {
             #[cfg(feature = "docx")]
-            Self::Docx(handle) => {
-                crate::query::run(crate::format::docx::Nav::new(handle), selector?)
-                    .map(Matches::docx)
-            },
+            Self::Docx(handle) => crate::format::docx::Nav::new(handle)
+                .query(selector?)
+                .map(Matches::docx),
             #[cfg(feature = "doc")]
             Self::Doc(handle) => {
                 crate::query::run(crate::format::doc::Nav::new(handle), selector?).map(Matches::doc)

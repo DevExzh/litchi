@@ -17,7 +17,8 @@
 
 #[path = "summaries.rs"]
 mod summaries;
-pub(super) use summaries::{MERGE, PIVOT, SERIES, TABLE};
+pub(super) use super::series::PROPS as SERIES;
+pub(super) use summaries::{MERGE, PIVOT, TABLE};
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -78,6 +79,7 @@ pub(crate) enum Data {
     Detected(crate::format::workbook::detected::Block),
     Run(Box<super::runs::Run>),
     Summary(Box<summaries::Summary>),
+    Series(Arc<super::series::Rows>),
     Comment(Note),
     Hyperlink(Box<litchi_xls::hyperlinks::Hyperlink>),
     Drawing(Box<sf::Drawing>),
@@ -156,6 +158,7 @@ impl Feature {
         Some(match &self.data {
             Data::Detected(block) => Cow::Borrowed(&block.columns),
             Data::Run(run) => Cow::Borrowed(&run.text),
+            Data::Series(rows) => Cow::Borrowed(rows.name(self.index)?),
             Data::Summary(summary) => Cow::Borrowed(summary.text.as_deref()?),
             Data::Comment(note) => Cow::Borrowed(note.text.as_str()),
             Data::Hyperlink(link) => Cow::Borrowed(
@@ -182,6 +185,7 @@ impl Feature {
         Some(Preview::Text(match &self.data {
             Data::Detected(block) => Cow::Borrowed(&block.columns),
             Data::Run(run) => Cow::Borrowed(&run.text),
+            Data::Series(rows) => Cow::Borrowed(rows.name(self.index)?),
             Data::Summary(summary) => Cow::Borrowed(summary.text.as_deref()?),
             Data::Comment(note) => {
                 Cow::Owned(format!("{}: {}", note.reference.as_str(), note.text))
@@ -205,6 +209,7 @@ impl Feature {
     }
     pub(super) fn parent_chart(&self) -> Option<u32> {
         match &self.data {
+            Data::Series(rows) => Some(rows.parent),
             Data::Summary(summary) => summary.parent,
             _ => None,
         }
@@ -220,6 +225,7 @@ impl Feature {
         match &self.data {
             Data::Detected(block) => block.value(index),
             Data::Run(run) => run.value(index),
+            Data::Series(rows) => rows.value(self.index, index).cloned(),
             Data::Summary(summary) => summary.values.get(index)?.clone(),
             Data::Comment(note) => match *COMMENT_KEYS.get(index)? {
                 CommentKey::AnchoredTo => {
