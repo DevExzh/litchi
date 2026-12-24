@@ -29,18 +29,26 @@ pub(super) struct Placed {
     pub(super) format: Option<Format>,
     /// The item that adds the slide.
     pub(super) item: usize,
+    pub(super) path: String,
+    pub(super) hidden: bool,
     pub(super) look: Props<'static>,
     pub(super) link: Option<Props<'static>>,
 }
 
 impl Placed {
     /// The path in the replayed deck, which adds the title first.
-    pub(super) fn hidden(&self) -> bool {
-        self.look.iter().any(|(key, _)| *key == "hidden")
-    }
-
-    pub(super) fn path(&self) -> String {
-        format!("/slide[{}]/shape[{}]", self.slide, self.slot + 1)
+    /// Takes the text from the item that adds the slide. The placeholder
+    /// stays.
+    pub(super) fn empty(&mut self, item: &mut BatchItem<'static>) {
+        let mut kept = Props::new();
+        for (key, value) in item.props.take().unwrap_or_default() {
+            let text = value.as_text().unwrap_or_default();
+            let lost = key.as_str() == ["title", "text"][self.slot];
+            let text = if lost { "" } else { text }.to_owned();
+            kept.push(key, text);
+        }
+        item.props = Some(kept);
+        self.format = None;
     }
 }
 
@@ -141,7 +149,7 @@ impl Probe {
             for (key, value) in [("x", x), ("y", y), ("width", width), ("height", height)] {
                 push(&mut props, key, length(value).to_string());
             }
-            commands.push((place.slide, place.path(), props, Kept::Position));
+            commands.push((place.slide, place.path.clone(), props, Kept::Position));
         }
         commands
     }
@@ -183,7 +191,7 @@ impl Probe {
                 }
             }
             if !props.is_empty() {
-                commands.push((place.slide, place.path(), props, Kept::Format));
+                commands.push((place.slide, place.path.clone(), props, Kept::Format));
             }
         }
         Ok(complete)
@@ -207,17 +215,26 @@ impl Probe {
     }
 }
 
-/// The properties of a shape that one `set` writes in one revision.
+/// The length of all values.
+#[inline(never)]
+pub(super) fn text_bytes(props: &Props<'_>) -> usize {
+    let texts = props.iter().filter_map(|(_, value)| value.as_text());
+    texts.map(str::len).sum()
+}
+
+/// The properties of a shape that one `set` writes in one revision, and
+/// whether the shape is hidden.
 pub(super) fn look(
     shape: &ShapeEnum<'static>,
     native: &odraw::Shape<'_>,
     losses: &mut Losses,
-) -> Props<'static> {
+) -> (bool, Props<'static>) {
     let mut props = Props::new();
     // fHidden and its use bit in the group shape properties, [MS-ODRAW] 2.3.4.44.
     const HIDDEN: i32 = 0x0002_0002;
     let flags = native.props().get_int(Id::from(0x03bf)).unwrap_or(0);
-    if flags & HIDDEN == HIDDEN {
+    let hidden = flags & HIDDEN == HIDDEN;
+    if hidden {
         push(&mut props, "hidden", "true".into());
     }
     for (key, label) in [("name", shape.name()), ("alt", shape.description())] {
@@ -232,7 +249,7 @@ pub(super) fn look(
     if native.props().get_int(Id::WrapText) == Some(2) {
         push(&mut props, "wrap", "false".into());
     }
-    props
+    (hidden, props)
 }
 
 /// Whether a placeholder has a look that no command here restores. A

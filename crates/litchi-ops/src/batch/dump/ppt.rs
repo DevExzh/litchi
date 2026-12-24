@@ -116,6 +116,8 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
                 bounds: body.bounds,
                 format,
                 item,
+                path: format!("/slide[{replayed}]/shape[{}]", slot + 1),
+                hidden: body.hidden,
                 look: body.look,
                 link: body.link,
             });
@@ -126,43 +128,25 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         losses.add(Loss::Design);
     }
     let room = SemanticLimits::default().max_operations();
-    // Names, visibility and wrapping come first, so that hidden text is
-    // hidden or left out. Hidden bodies lead: without its text, a blank
-    // slide has no title placeholder either.
-    placed.sort_by_key(|place| (!place.hidden(), place.slot == 0));
-    placed.retain_mut(|place| {
-        let props = out.items[place.item].props.as_ref();
-        let texts = props.is_some_and(|props| {
-            props
-                .iter()
-                .any(|(key, _)| *key == "title" || *key == "text")
-        });
-        if place.layout == Layout::Blank && !texts {
-            return false;
+    // Names, visibility and wrapping come first, and hidden placeholders
+    // before the others, so that hidden text is hidden or left out.
+    for hidden in [true, false] {
+        for place in &mut placed {
+            if place.hidden != hidden || place.look.is_empty() {
+                continue;
+            }
+            let bytes = 64 + 2 * placeholder::text_bytes(&place.look);
+            if out.items.len() < room && history.revision(&[place.slide], bytes, None) {
+                out.set(&place.path, std::mem::take(&mut place.look));
+                continue;
+            }
+            losses.exceed(Kept::Look, 1);
+            if hidden {
+                losses.add(Loss::Hidden);
+                place.empty(&mut out.items[place.item]);
+            }
         }
-        if place.look.is_empty() {
-            return true;
-        }
-        let bytes = place.look.iter().filter_map(|(_, value)| value.as_text());
-        let bytes = 64 + 2 * bytes.map(str::len).sum::<usize>();
-        if out.items.len() < room && history.revision(&[place.slide], bytes, None) {
-            out.set(&place.path(), std::mem::take(&mut place.look));
-            return true;
-        }
-        losses.exceed(Kept::Look, 1);
-        if place.hidden() {
-            losses.add(Loss::Hidden);
-            let hidden = ["title", "text"][place.slot];
-            let props = out.items[place.item].props.get_or_insert_default();
-            *props = std::mem::take(props)
-                .into_iter()
-                .filter(|(key, _)| *key != hidden)
-                .collect();
-            return false;
-        }
-        true
-    });
-    placed.sort_by_key(|place| (place.item, place.slot));
+    }
     // Consecutive placements share one revision. Each background, text
     // format and link takes one of its own.
     let moved = probe.moved(&placed);
@@ -180,29 +164,20 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         losses.add(Loss::Formatting);
     }
     for place in placed {
-        let path = place.path();
-        let Some(link) = place.link else {
-            continue;
-        };
-        // The dump may lack the slide that a link jumps to.
-        if replayed < reader.slide_count()
-            && link
-                .iter()
-                .any(|(_, value)| value.as_text().is_some_and(|v| v.starts_with("slide[")))
-        {
-            losses.add(Loss::Links);
-        } else {
-            commands.push((place.slide, path, link, Kept::Link));
+        if let Some(link) = place.link {
+            // The dump may lack the slide that a link jumps to.
+            if replayed < reader.slide_count() {
+                losses.add(Loss::Links);
+            } else {
+                commands.push((place.slide, place.path, link, Kept::Link));
+            }
         }
     }
     for (slide, path, props, kept) in commands {
         let text = match kept {
             Kept::Format => Some(64),
             // The hyperlink object, with its address three times in UTF-16.
-            Kept::Link => {
-                let texts = props.iter().filter_map(|(_, value)| value.as_text());
-                Some(256 + texts.map(|text| 6 * text.len()).sum::<usize>())
-            },
+            Kept::Link => Some(256 + 6 * placeholder::text_bytes(&props)),
             _ => None,
         };
         if out.items.len() < room && history.revision(&[slide], 64, text) {
@@ -221,6 +196,7 @@ struct Body {
     /// The text, unless it is empty or does not fit in a text atom.
     text: Option<String>,
     runs: Option<Arc<TextRuns>>,
+    hidden: bool,
     look: Props<'static>,
     link: Option<Props<'static>>,
 }
@@ -260,6 +236,7 @@ fn bodies(
             .iter()
             .flat_map(|drawing| drawing.shapes())
             .find(|native| native.id() == shape.id());
+        let mut hidden = false;
         let mut look = Props::new();
         let mut link = None;
         if let Some(native) = native {
@@ -284,7 +261,7 @@ fn bodies(
             if let Some(client) = native.client_data() {
                 losses.client(client.data(), link.is_some());
             }
-            look = placeholder::look(shape, native, losses);
+            (hidden, look) = placeholder::look(shape, native, losses);
         } else {
             losses.add(Loss::Appearance);
         }
@@ -302,6 +279,7 @@ fn bodies(
             bounds: p.bounds(),
             text: (fits && !text.is_empty()).then(|| text.to_owned()),
             runs,
+            hidden,
             look,
             link,
         });
