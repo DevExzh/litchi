@@ -7,9 +7,7 @@ use super::{
     feature_path, features, flip_value, invalid, measure, native, xlsb,
 };
 use features::PictureKey;
-use xlsb::drawing::edit::{Edit, PictureFormat};
-
-use xlsb::drawing::edit::{Change, PictureSpec, Placement};
+use xlsb::drawing::edit::{Change, Edit, PictureFormat, PictureSpec, Placement};
 
 /// A picture source: a base64 `data:` URI or a local file path.
 fn read_source(src: &str, staged: usize) -> Result<Vec<u8>> {

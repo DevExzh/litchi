@@ -3,7 +3,7 @@ use super::feature::{
     BOOL, DRAWING_COLOR, FONT_SIZE, INT, NUMBER, SCALAR, TEXT, alias, clearable, entry, keyed,
     read, write_only,
 };
-use crate::node::spec::PropSpec;
+use crate::node::{Value, spec::PropSpec};
 use crate::registry::{Access, Table};
 
 pub(crate) mod effects;
@@ -184,6 +184,21 @@ pub(crate) static PICTURE_PROPS: &[PropSpec] = &{
 };
 
 impl PictureKey {
+    pub(crate) fn percentage(
+        self,
+        crop: Option<[i32; 4]>,
+        opacity: Option<i32>,
+    ) -> Option<Value<'static>> {
+        let percent = |v| f64::from(v) / 1000.0;
+        match self {
+            Self::Crop => Some(Value::Text(
+                crop?.map(|v| percent(v).to_string()).join(",").into(),
+            )),
+            Self::Opacity => Value::number(f64::from(opacity?) / 100_000.0),
+            _ => Value::number(percent(crop?[self.side()?])),
+        }
+    }
+
     pub(crate) fn effect(self) -> Option<ShapeKey> {
         match self {
             Self::Shadow => Some(ShapeKey::Shadow),

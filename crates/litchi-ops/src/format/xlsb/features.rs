@@ -823,17 +823,12 @@ fn picture_value(element: &Element, key: PictureKey) -> Option<Value<'_>> {
         | PictureKey::FlipH
         | PictureKey::FlipV
         | PictureKey::FlipBoth => None,
-        PictureKey::Crop => Some(owned(
-            element
-                .crop?
-                .map(|v| (f64::from(v) / 1000.0).to_string())
-                .join(","),
-        )),
-        PictureKey::CropLeft
+        PictureKey::Crop
+        | PictureKey::CropLeft
         | PictureKey::CropTop
         | PictureKey::CropRight
-        | PictureKey::CropBottom => Value::number(f64::from(element.crop?[key.side()?]) / 1000.0),
-        PictureKey::Opacity => Value::number(f64::from(element.opacity?) / 100_000.0),
+        | PictureKey::CropBottom
+        | PictureKey::Opacity => key.percentage(element.crop, element.opacity),
         PictureKey::SoftEdge | PictureKey::Reflection | PictureKey::Glow | PictureKey::Shadow => {
             effects::value(element.effects(paint::project)?, key.effect()?)
         },

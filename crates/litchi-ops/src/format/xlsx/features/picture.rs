@@ -1,18 +1,17 @@
 //! Worksheet picture properties and readback.
 
-use super::{Element, Placement, Value, flip, geometry, int, owned, rotation, text};
+use super::{Element, Placement, Value, flip, geometry, int, rotation, text};
 use crate::format::workbook::drawing::{PICTURE_KEYS, PictureKey};
 
 pub(super) fn picture_value(element: &Element, index: usize) -> Option<Value<'_>> {
     let key = *PICTURE_KEYS.get(index)?;
-    let percent = |v| (f64::from(v) / 1000.0).to_string();
     match key {
-        PictureKey::Crop => Some(owned(element.crop?.map(percent).join(","))),
-        PictureKey::CropLeft
+        PictureKey::Crop
+        | PictureKey::CropLeft
         | PictureKey::CropTop
         | PictureKey::CropRight
-        | PictureKey::CropBottom => Value::number(f64::from(element.crop?[key.side()?]) / 1000.0),
-        PictureKey::Opacity => Value::number(f64::from(element.opacity?) / 100_000.0),
+        | PictureKey::CropBottom
+        | PictureKey::Opacity => key.percentage(element.crop, element.opacity),
         PictureKey::Name => element.name.as_deref().map(text),
         PictureKey::Alt => element.description.as_deref().map(text),
         PictureKey::Title => element.title.as_deref().map(text),

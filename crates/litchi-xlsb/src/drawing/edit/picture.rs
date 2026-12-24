@@ -1,4 +1,6 @@
-//! Replace one worksheet picture's media without rewriting the anchor.
+//! Worksheet drawing formatting and picture media replacement.
+
+use litchi_spreadsheet_drawing::Error as DrawingError;
 
 use super::{
     BlobPart, Edit, ElementKind, Limits, LinkPolicy, PackageError, PictureFormat, Result,
@@ -18,32 +20,18 @@ impl Edit {
         index: usize,
         format: &PictureFormat,
     ) -> Result<bool> {
-        let apply = match kind {
-            ElementKind::Shape => objects::format_shape,
-            ElementKind::Picture => objects::format_picture,
-            _ => return Err(unsupported_drawing()),
+        let apply = if kind == ElementKind::Shape {
+            objects::format_shape
+        } else if kind == ElementKind::Picture {
+            objects::format_picture
+        } else {
+            return Err(unsupported_drawing());
         };
         let drawing = self.checked_drawing(sheet, LinkPolicy::Renderable)?;
         let limits = Limits::from_source_limits(self.staged.opc().read_limits());
         let part = self.staged.opc().get_part(&drawing)?;
         let Some((xml, rels)) =
-            apply(part.blob(), part.rels(), index, format, &limits).map_err(|err| match err {
-                litchi_spreadsheet_drawing::Error::ProtectedPaint(key, reason) => {
-                    PackageError::refused(
-                        litchi_core::edit::RefusalKind::UnsupportedProperty,
-                        key,
-                        reason,
-                    )
-                },
-                litchi_spreadsheet_drawing::Error::UnsupportedEffect => unsupported_drawing(),
-                litchi_spreadsheet_drawing::Error::Invalid(message)
-                    if message.starts_with("ambiguous")
-                        || message.starts_with("the current crop") =>
-                {
-                    unsupported_drawing()
-                },
-                other => other.into(),
-            })?
+            apply(part.blob(), part.rels(), index, format, &limits).map_err(format_error)?
         else {
             return Ok(false);
         };
@@ -124,4 +112,21 @@ impl Edit {
         }
         Ok(true)
     }
+}
+
+fn format_error(error: DrawingError) -> PackageError {
+    if let DrawingError::ProtectedPaint(key, reason) = error {
+        return PackageError::refused(
+            litchi_core::edit::RefusalKind::UnsupportedProperty,
+            key,
+            reason,
+        );
+    }
+    if matches!(error, DrawingError::UnsupportedEffect)
+        || matches!(&error, DrawingError::Invalid(reason)
+            if reason.starts_with("ambiguous") || reason.starts_with("the current crop"))
+    {
+        return unsupported_drawing();
+    }
+    error.into()
 }
