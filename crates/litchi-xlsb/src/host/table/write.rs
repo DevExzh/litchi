@@ -162,6 +162,29 @@ pub(crate) fn style_client_payload(style: &StyleInfo) -> Vec<u8> {
     data
 }
 
+/// The filter buttons of an ordinary header row. They cover the headers and
+/// the data, not the totals row.
+pub(crate) fn write_header_filter<W: std::io::Write>(
+    writer: &mut Encoder<W>,
+    range: super::model::Range,
+    totals: u32,
+) -> Result<()> {
+    let filter = crate::auto_filter::AutoFilter {
+        first_row: range.first_row,
+        last_row: range
+            .last_row
+            .checked_sub(totals)
+            .ok_or_else(|| malformed("BrtBeginList", "invalid totals row"))?,
+        first_column: range.first_column,
+        last_column: range.last_column,
+    };
+    writer.write_record(
+        rt::BEGIN_A_FILTER,
+        &crate::auto_filter::encode_range(filter, crate::raw::Limits::DEFAULT)?,
+    )?;
+    Ok(writer.write_record(rt::END_A_FILTER, &[])?)
+}
+
 /// Serialize one table into its complete table-part stream.
 pub(crate) fn write_table_part(table: &Table) -> Result<Vec<u8>> {
     write_list(table, false)
@@ -176,22 +199,7 @@ pub(crate) fn write_list(table: &Table, default_filter: bool) -> Result<Vec<u8>>
         filter.check_owner(table.range)?;
         writer.write_encoded_records(filter.source_records())?;
     } else if default_filter {
-        // An ordinary table filters its headers and data, excluding totals.
-        let r = table.range;
-        let filter = crate::auto_filter::AutoFilter {
-            first_row: r.first_row,
-            last_row: r
-                .last_row
-                .checked_sub(table.totals_row_count)
-                .ok_or_else(|| malformed("BrtBeginList", "invalid totals row"))?,
-            first_column: r.first_column,
-            last_column: r.last_column,
-        };
-        writer.write_record(
-            rt::BEGIN_A_FILTER,
-            &crate::auto_filter::encode_range(filter, crate::raw::Limits::DEFAULT)?,
-        )?;
-        writer.write_record(rt::END_A_FILTER, &[])?;
+        write_header_filter(&mut writer, table.range, table.totals_row_count)?;
     }
     if let Some(sort) = &table.sort_state {
         sort.check_owner(table.range)?;
@@ -215,7 +223,14 @@ pub(crate) fn write_list(table: &Table, default_filter: bool) -> Result<Vec<u8>>
         writer.write_record(rt::END_LIST_COLS, &[])?;
     }
 
-    if let Some(style) = &table.style_info {
+    // [MS-XLSB] 2.1.7.51 requires the record also without a style. Only the
+    // single-cell tables of 2.1.7.46 have none.
+    let plain = StyleInfo::default();
+    if let Some(style) = table
+        .style_info
+        .as_ref()
+        .or((!table.single_cell).then_some(&plain))
+    {
         writer.write_record(rt::TABLE_STYLE_CLIENT, &style_client_payload(style))?;
     }
 

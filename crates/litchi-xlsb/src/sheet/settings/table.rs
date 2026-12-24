@@ -67,8 +67,31 @@ impl Edit {
         Ok(())
     }
 
-    /// Replace the table identifiers and optionally its column captions.
-    /// Column formulas, formatting and extension collections keep their bytes.
+    /// The ranges of the array formulas and data tables on one worksheet. A
+    /// table may not contain or cut any of them.
+    ///
+    /// # Errors
+    /// Returns an error for a missing worksheet or a malformed record.
+    pub fn formula_blocks(&self, sheet: usize) -> Result<Vec<table::Range>> {
+        let limits = self.staged.raw_limits();
+        let mut blocks = Vec::new();
+        for record in Records::new(self.staged.blob(&self.staged.worksheet(sheet)?)?, limits) {
+            let record = record?;
+            if matches!(record.kind(), kind::ARR_FMLA | kind::TABLE) {
+                let mut range = Cursor::new(record.payload(), "formula range", limits);
+                blocks.push(table::Range {
+                    first_row: range.read_u32()?,
+                    last_row: range.read_u32()?,
+                    first_column: range.read_u32()?,
+                    last_column: range.read_u32()?,
+                });
+            }
+        }
+        Ok(blocks)
+    }
+
+    /// Replace the table identifiers, its column captions and the texts of
+    /// its totals row. Column formulas, formatting and extension collections keep their bytes.
     pub fn set_table_labels(&mut self, sheet: usize, index: usize, table: &Table) -> Result<bool> {
         let uri = self.table_uri(sheet, index)?;
         let data = self.staged.blob(&uri)?;
@@ -80,7 +103,7 @@ impl Edit {
         let mut depth = 0;
         while let Some(r) = records.next() {
             let record = r?;
-            let (prefix, name, caption) = match record.kind() {
+            let (prefix, texts) = match record.kind() {
                 kind::AC_BEGIN | kind::FRT_BEGIN => {
                     depth += 1;
                     continue;
@@ -90,26 +113,30 @@ impl Edit {
                     continue;
                 },
                 _ if depth != 0 => continue,
-                kind::BEGIN_LIST => (64, &table.name, &table.display_name),
+                kind::BEGIN_LIST => (64, [&table.name, &table.display_name, &table.comment]),
                 kind::BEGIN_LIST_COL => {
                     let column = columns.next().ok_or(invalid("missing table column"))?;
-                    (24, &column.name, &column.caption)
+                    (
+                        24,
+                        [&column.name, &column.caption, &column.totals_row_label],
+                    )
                 },
                 _ => continue,
             };
-            // [MS-XLSB] 2.4.100 and 2.4.101 put the two nullable
-            // identifiers immediately after the fixed part of each record.
+            // [MS-XLSB] 2.4.100 and 2.4.101 put three nullable strings
+            // immediately after the fixed part of each record.
             let source = record.payload();
             let mut cursor = Cursor::new(source, "table identifiers", limits);
             cursor.skip(prefix)?;
-            let first = cursor.read_nullable_wide_string()?;
-            let second = cursor.read_nullable_wide_string()?;
-            if first == *name && second == *caption {
+            let mut payload = source[..prefix].to_vec();
+            let mut same = true;
+            for text in texts {
+                same &= cursor.read_nullable_wide_string()? == *text;
+                table::write::write_nullable_wide_string(&mut payload, text);
+            }
+            if same {
                 continue;
             }
-            let mut payload = source[..prefix].to_vec();
-            table::write::write_nullable_wide_string(&mut payload, name);
-            table::write::write_nullable_wide_string(&mut payload, caption);
             payload.extend_from_slice(&source[cursor.position()..]);
             out.extend_from_slice(&data[start..record.offset()]);
             Encoder::new(&mut out, limits).write_record(record.kind(), &payload)?;

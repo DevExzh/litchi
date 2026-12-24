@@ -245,6 +245,7 @@ impl Edit {
                 list_end = start + payload.len();
             } else if rec.kind() == kind::BEGIN_A_FILTER
                 && header == Some(false)
+                && before.header_row_count != 0
                 && let Some(filter) = &before.auto_filter
                 && xml[rec.offset()..].starts_with(filter.source_records())
             {
@@ -308,6 +309,25 @@ impl Edit {
         }
         if let Some(span) = drop_filter {
             out.drain(span);
+        } else if header == Some(true)
+            && before.header_row_count == 0
+            && before.auto_filter.is_none()
+        {
+            // The buttons leave with the header row, so they return with it.
+            let end = rect.end();
+            let range = crate::package::table::Range {
+                first_row: rect.start().row().get(),
+                last_row: end.0 - 1,
+                first_column: rect.start().column().get(),
+                last_column: end.1 - 1,
+            };
+            let mut filter = Vec::new();
+            crate::package::table::write::write_header_filter(
+                &mut Encoder::new(&mut filter, limits),
+                range,
+                totals,
+            )?;
+            out.splice(list_end..list_end, filter);
         }
         crate::package::table::parse_table_part(&out, limits)?;
         self.staged.replace_blob(&uri, out)
