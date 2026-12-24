@@ -170,6 +170,9 @@ impl Pptx {
         if crate::format::chart::series_kind(node.kind_name()) {
             return self.add_series(parent, node, limits);
         }
+        if super::animation::kind(node.kind_name()) {
+            return self.add_animation(parent, node, limits);
+        }
         if !ADDABLE
             .iter()
             .any(|kind| node.kind_name().eq_ignore_ascii_case(kind))

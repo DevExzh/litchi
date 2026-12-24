@@ -104,7 +104,7 @@ pub(super) fn animation_items(
     let effects = file.animation_effects(slide as usize)?;
     let mut out = Vec::new();
     for (effect, value) in effects.iter().enumerate() {
-        if tree.is_some_and(|t| t.handle.view().id() != Some(value.shape_id)) {
+        if tree.is_some_and(|t| t.handle.view().id() != Some(value.timing.shape_id)) {
             continue;
         }
         out.push(Item::Animation(Box::new(super::node::AnimationItem {

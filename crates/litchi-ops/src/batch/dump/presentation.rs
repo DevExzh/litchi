@@ -113,6 +113,11 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         }
         out.set(&path, slide_props);
         let mut added = Vec::new();
+        #[cfg(feature = "pptx")]
+        let mut targets = child
+            .as_pptx()
+            .filter(|s| s.has_timing())
+            .map(|_| Vec::new());
         for shape in children(&child) {
             let shape = shape?;
             match shape.kind() {
@@ -126,6 +131,12 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                         continue;
                     };
                     placeholders[slot].1 = true;
+                    #[cfg(feature = "pptx")]
+                    if let Some(targets) = &mut targets
+                        && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id())
+                    {
+                        targets.push((id, slot));
+                    }
                     // A placeholder is restored with one text replacement.
                     // Keep only properties supported alongside that text.
                     let mut props = shape_props(
@@ -215,6 +226,15 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             }
         }
         let mut count = placeholders.iter().filter(|(_, used)| *used).count();
+        #[cfg(feature = "pptx")]
+        if let Some(targets) = &mut targets {
+            for (_, slot) in targets {
+                *slot = placeholders[..=*slot]
+                    .iter()
+                    .filter(|(_, used)| *used)
+                    .count();
+            }
+        }
         for shape in added {
             let props = shape_props(
                 out,
@@ -226,12 +246,45 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             )?;
             out.add(&path, ElementKind::Shape, props);
             count += 1;
+            #[cfg(feature = "pptx")]
+            if let Some(targets) = &mut targets
+                && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id())
+            {
+                targets.push((id, count));
+            }
             // Text goes through `set`, whose `\n` separates paragraphs.
             let text = shape_text(&shape)?;
             if !text.is_empty() {
                 out.set(
                     &format!("{path}/shape[{count}]"),
                     Props::new().with(crate::Key::wire("text"), text),
+                );
+            }
+        }
+        #[cfg(feature = "pptx")]
+        if let Some(mut targets) = targets
+            && let Some(slide) = child.as_pptx()
+        {
+            targets.sort_unstable();
+            let complete = slide.dump_animations(&mut |id, paragraph, props| {
+                let Ok(i) = targets.binary_search_by_key(&id, |x| x.0) else {
+                    return false;
+                };
+                let mut parent = format!("{path}/shape[{}]", targets[i].1);
+                if let Some(n) = paragraph {
+                    parent.push_str(&format!("/paragraph[{}]", u64::from(n) + 1));
+                }
+                out.add(&parent, ElementKind::Animation, props);
+                true
+            });
+            if !complete {
+                out.warnings.push(
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        format!("dump omitted unsupported animation timing on {path}"),
+                    )
+                    .with_format(FileFormat::Pptx)
+                    .with_property_wire("animation"),
                 );
             }
         }

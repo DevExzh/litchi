@@ -7,7 +7,9 @@ pub(super) fn candidate(item: &BatchItem<'_>, verb: Verb) -> bool {
         && match verb {
             Verb::Add => {
                 item.kind.as_deref().is_some_and(|k| {
-                    k.eq_ignore_ascii_case("shape") || k.eq_ignore_ascii_case("textbox")
+                    k.eq_ignore_ascii_case("shape")
+                        || k.eq_ignore_ascii_case("textbox")
+                        || k.eq_ignore_ascii_case("animation")
                 }) && !item.props.as_ref().is_some_and(|props| {
                     props
                         .iter()

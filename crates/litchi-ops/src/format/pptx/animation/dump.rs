@@ -1,0 +1,50 @@
+//! Remap original shape IDs to replay ordinals after layout placeholder pruning.
+use super::super::Node;
+use super::*;
+use crate::Key;
+
+impl Node<'_> {
+    pub(crate) fn has_timing(&self) -> bool {
+        let Item::Slide(s) = self.item() else {
+            return false;
+        };
+        s.scene(self.file()).is_ok_and(|scene| {
+            memchr::memmem::find(litchi_pptx::shape::owned::raw::xml(scene), b"timing").is_some()
+        })
+    }
+
+    pub(crate) fn dump_animations(
+        &self,
+        emit: &mut dyn FnMut(u32, Option<u32>, Props<'static>) -> bool,
+    ) -> bool {
+        let Some(slide) = self.slide() else {
+            return false;
+        };
+        let Ok(effects) = self.file().animation_effects(slide) else {
+            return false;
+        };
+        let mut complete = !effects.is_empty();
+        for p in effects.iter() {
+            if p.timing.sequence_context != litchi_pptx::animations::SequenceContext::Main {
+                complete = false;
+                continue;
+            }
+            let mut props = Props::new();
+            for (i, k) in KEYS.iter().enumerate() {
+                if k.access.add
+                    && let Some(v) = value(p, i)
+                {
+                    props.push(Key::wire(k.name), v.to_string());
+                }
+            }
+            let mut check = new_effect(p.timing.shape_id, p.paragraph, None);
+            if props::apply(&mut check, &props).is_err()
+                || check.timing.effect != p.timing.effect
+                || !emit(p.timing.shape_id, p.paragraph, props)
+            {
+                complete = false;
+            }
+        }
+        complete
+    }
+}

@@ -85,7 +85,7 @@ pub(crate) enum Kind {
     Reply,
     /// A hyperlink (gap).
     Hyperlink,
-    /// An animation (gap).
+    /// A slide timing effect.
     Animation,
     /// A chart series (gap).
     Series,
@@ -1239,16 +1239,7 @@ const NOTES_PARTS: &str =
 
 static ZOOM_GAP: GapSpec = element_gap("zoom", "not supported yet", ALTERNATE);
 static MODEL3D_GAP: GapSpec = element_gap("model3d", "not supported yet", ALTERNATE);
-pub(super) const ANIMATION_PROPS: &[PropSpec] = &[
-    PropSpec::new("effect", ValueType::Text),
-    PropSpec::new("class", ValueType::Text),
-    PropSpec::new("presetId", ValueType::Int),
-    PropSpec::new("trigger", ValueType::Text),
-    PropSpec::new("order", ValueType::Int),
-    PropSpec::new("shapeId", ValueType::Int),
-    PropSpec::new("duration", ValueType::Int),
-    PropSpec::new("delay", ValueType::Int),
-];
+pub(super) use super::animation::KEYS as ANIMATION_PROPS;
 pub(super) const SECTION_PROPS: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("id", ValueType::Text),
@@ -1465,7 +1456,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             "picture",
             &["image", "img", "pic", "picture"],
             TREE_PARENTS,
-            &[],
+            &[Animation],
             SHAPE_IDS,
             &["/slide[N]/picture[@id=ID]", "/slide[N]/picture[N]"],
             PICTURE_PROPS,
@@ -1737,13 +1728,14 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             Animation,
             "animation",
             &["animate", "animation"],
-            &[Slide, Shape, Chart],
+            &[Slide, Shape, Picture, Chart],
             &[],
             &[],
             &[
                 "/slide[N]/animation[N]",
                 "/slide[N]/shape[N]/animation[N]",
                 "/slide[N]/chart[N]/animation[N]",
+                "/slide[N]/picture[N]/animation[N]",
             ],
             ANIMATION_PROPS,
         ),
@@ -2621,10 +2613,20 @@ const SHAPE_WRITE_ALIASES: [crate::registry::Alias; 10] = {
 };
 pub(super) static SHAPE_WRITE_TABLE: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, 10> =
     crate::registry::Table::new(shape_write_entries(), SHAPE_WRITE_ALIASES);
-// Navigation and the registry share each completed table. Only the
-// trailing write-only text entry has no corresponding ShapeKey.
-pub(crate) static SHAPE_CAPABILITY_PROPS: &[PropSpec] =
-    &super::frame::properties::<SHAPE_WRITE_COUNT>(Shape, &SHAPE_WRITE_TABLE.readable());
+// Navigation and the registry share each completed table. The final
+// text and animation shorthands are write-only.
+pub(crate) static SHAPE_CAPABILITY_PROPS: &[PropSpec] = &{
+    let mut spec = write_only("animation", ValueType::Text);
+    spec.access.set = true;
+    let mut out = [spec; SHAPE_WRITE_COUNT + 1];
+    let shape = super::frame::properties::<SHAPE_WRITE_COUNT>(Shape, &SHAPE_WRITE_TABLE.readable());
+    let mut i = 0;
+    while i < SHAPE_WRITE_COUNT {
+        out[i] = shape[i];
+        i += 1;
+    }
+    out
+};
 pub(crate) const SHAPE_READ_PROPS: &[PropSpec] =
     SHAPE_CAPABILITY_PROPS.split_at(SHAPE_PROPS.len()).0;
 /// The schema export's per-property aliases of shapes, paragraphs and runs.
