@@ -9,7 +9,8 @@ use super::anchor::{Geometry, chart_anchor};
 use super::host::Host;
 use super::ranges::{admit_series_range, is_range, series_range};
 use super::{
-    ChartSetter, ExpansionLedger, StageLedger, Table, error, int, plot, scalar_text_bytes, text,
+    ChartSetter, ExpansionLedger, StageLedger, Table, check_text, error, int, plot,
+    scalar_text_bytes, text,
 };
 use crate::error::{Code, Result};
 use crate::format::chart::{self as shared, ChartEdit, Role};
@@ -55,6 +56,7 @@ pub(crate) fn change(
     limits: &SemanticLimits,
 ) -> Result<Change> {
     let format = host.format();
+    check_text(props, format)?;
     // Read on demand: moving a chart does not need its contents.
     let summary = || part.get();
     let mut edit = ChartEdit::default();
@@ -203,7 +205,14 @@ pub(crate) fn change(
         && edit.axis_ranges.is_empty()
         && edit.axis_titles.is_empty()
         && !summary()?.extended;
-    if target == Target::Axis {
+    // XLSB also checks a chart's `majorUnit` against the stored minor one.
+    let single = format == FileFormat::Xlsb
+        && target == Target::Chart
+        && props.len() == 1
+        && props
+            .iter()
+            .any(|(key, _)| key.as_str().eq_ignore_ascii_case("majorUnit"));
+    if target == Target::Axis || single {
         part.check_intervals(&edit.axis_changes)?;
     }
     let scope = match edit.worksheet_formats() {
@@ -226,6 +235,7 @@ pub(crate) fn new_series(
     limits: &SemanticLimits,
 ) -> Result<ChartEdit> {
     let format = host.format();
+    check_text(node.props(), format)?;
     let mut expanded = ExpansionLedger::new(limits.max_expanded_targets(), format);
     expanded.add(1, "series")?;
     let mut staged = StageLedger::new(limits.max_staged_bytes(), format);

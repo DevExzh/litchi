@@ -28,11 +28,29 @@ pub(crate) use host::{Cells, Host, Stored};
 pub(crate) use set::{Scope, Target, change, new_series};
 pub(crate) use table::*;
 
-use crate::error::{Code, Error};
+use crate::error::{Code, Error, Result};
+use crate::props::Props;
 use crate::value::Scalar;
 
 fn error(code: Code, message: &'static str, format: FileFormat) -> Error {
     Error::new(code, message).with_format(format)
+}
+
+/// Refuse text that an XML part cannot hold, by the caller's key.
+fn check_text(props: &Props<'_>, format: FileFormat) -> Result<()> {
+    let fits = |text: &str| text.chars().all(litchi_core::xml::is_xml_char);
+    match props
+        .iter()
+        .find(|(_, value)| value.as_text().is_some_and(|text| !fits(text)))
+    {
+        Some((key, _)) => Err(error(
+            Code::InvalidValue,
+            "the text has a character that XML does not allow",
+            format,
+        )
+        .with_property_wire(key.as_str().to_owned())),
+        None => Ok(()),
+    }
 }
 
 fn text(value: Option<Scalar<'_>>) -> Option<String> {

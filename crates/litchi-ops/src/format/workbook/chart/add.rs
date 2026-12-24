@@ -31,6 +31,7 @@ pub(crate) fn new_chart(
     limits: &SemanticLimits,
 ) -> Result<NewChart> {
     let format = host.format();
+    super::check_text(given, format)?;
     let mut props = AddProps::default();
     let mut staged = StageLedger::new(limits.max_staged_bytes(), format);
     let mut expanded = ExpansionLedger::new(limits.max_expanded_targets(), format);

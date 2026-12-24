@@ -486,6 +486,33 @@ fn every_set_gives_the_same_part_or_the_same_refusal() {
 }
 
 #[test]
+fn text_that_xml_cannot_hold_is_refused_by_its_key() {
+    let (x, b) = both();
+    let (x, b) = twins(x, b, &[Add("/Sheet1", "chart", &[DATA])]);
+    let steps = [
+        Add("/Sheet1", "chart", &[DATA, ("title", "a\u{1}")][..]),
+        Add(
+            "/Sheet1/chart[1]",
+            "series",
+            &[("values", "1"), ("name", "a\0")],
+        ),
+        Set("/Sheet1/chart[1]", &[("Title", "a\u{ffff}")]),
+        Set("/Sheet1/chart[1]/series[1]", &[("name", "a\u{1}")]),
+        Set("/Sheet1/chart[1]/axis[1]", &[("title", "a\u{1}")]),
+    ];
+    for (step, key) in steps
+        .iter()
+        .zip(["title", "name", "Title", "name", "title"])
+    {
+        for file in [&x, &b] {
+            let error = run(file, step).unwrap_err();
+            assert_eq!(error.code(), Code::InvalidValue);
+            assert_eq!(error.property_wire(), Some(key));
+        }
+    }
+}
+
+#[test]
 fn several_keys_in_one_set_agree() {
     let (x, b) = both();
     twins(
