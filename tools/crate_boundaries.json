@@ -153,7 +153,8 @@
     "litchi-iwa-common": [],
     "litchi-iwa-core": [
       "litchi-iwa-codecs",
-      "litchi-iwa-common"
+      "litchi-iwa-common",
+      "litchi-iwa-protos"
     ],
     "litchi-iwa-detect": [
       "litchi-iwa-archive",

@@ -207,6 +207,7 @@ class BoundaryPolicyTests(unittest.TestCase):
                     boundaries.Edge("litchi-convert", "litchi-eval"),
                     boundaries.Edge("litchi-docx", "litchi-cfb"),
                     boundaries.Edge("litchi-docx", "soapberry-zip"),
+                    boundaries.Edge("litchi-iwa-core", "litchi-iwa-protos"),
                     boundaries.Edge("litchi-iwa-detect", "litchi-iwa-protos"),
                     boundaries.Edge("litchi-iwa-structured", "litchi-iwa-text"),
                     boundaries.Edge("litchi-odc", "soapberry-zip"),
