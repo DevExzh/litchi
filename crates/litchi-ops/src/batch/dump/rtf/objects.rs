@@ -1,165 +1,189 @@
-//! Append whole zero-width objects after the body has been replayed.
-//! A run add cannot cross a field or a picture already in the source.
+//! Append zero-width objects after the body has been replayed: a run cannot
+//! be added across a field or a picture that is already there. An object can
+//! be replayed where a paragraph starts or ends.
 
 use super::{Code, ElementKind, Error, Out, Props};
-use crate::{Key, transaction::SemanticLimits};
+use crate::format::field_code::tokens::quoted;
+use crate::{BatchItem, Key, transaction::SemanticLimits};
+use litchi_rtf::edit::InlineObject;
 use litchi_rtf::{BodyStoryEvent as Event, ImageType, Package, Picture};
+use std::collections::{HashMap, HashSet};
+
+/// The bytes that all objects may take in the one edit that replays them.
+const BUDGET: usize = 2 * 1024 * 1024;
+
+#[derive(Clone, Copy)]
+enum Object {
+    Field(usize),
+    Bookmark(usize),
+    Picture(usize),
+}
+
+/// Every object of the body with its text position, in source order.
+fn objects(package: &Package) -> Vec<(usize, Object)> {
+    let raw = package.raw();
+    let bookmarks = raw.bookmarks().bookmarks();
+    let mut wrappers = HashMap::new();
+    let mut out: Vec<_> = raw
+        .body_story_events()
+        .iter()
+        .enumerate()
+        .filter_map(|(order, event)| {
+            let (at, object) = match *event {
+                Event::Field(i) => (package.fields().get(i)?.position, Object::Field(i)),
+                Event::BookmarkStart(i) => (bookmarks.get(i)?.position, Object::Bookmark(i)),
+                Event::PictureCompatibility(i) => {
+                    let record = raw.picture_compatibility_records().get(i)?;
+                    wrappers.entry(record.picture_index).or_insert(order);
+                    return None;
+                },
+                _ => return None,
+            };
+            Some((at, order, object))
+        })
+        .collect();
+    // The order of a direct picture is the number of events before it.
+    out.extend(package.inline_pictures_from(0, 0).map(|(i, at)| {
+        let order = wrappers.get(&i).copied();
+        let order = order.or_else(|| Some(package.picture_body_order(i)?.0));
+        (at, order.unwrap_or(usize::MAX), Object::Picture(i))
+    }));
+    out.sort_by_key(|&(at, order, object)| (at, order, !matches!(object, Object::Picture(_))));
+    out.into_iter()
+        .map(|(at, _, object)| (at, object))
+        .collect()
+}
 
 pub(in crate::batch::dump) fn append(out: &mut Out, package: &Package) {
     let raw = package.raw();
-    let bookmarks = raw.bookmarks().bookmarks();
-    if package.fields().is_empty() && package.pictures().is_empty() && bookmarks.is_empty() {
+    if package.fields().is_empty()
+        && package.pictures().is_empty()
+        && raw.bookmarks().bookmarks().is_empty()
+    {
         return;
     }
-    // A wrapper is a body event. Direct picture order is the number
-    // of preceding events. Neither axis needs a second scan per object.
-    let mut wrappers = raw
-        .body_story_events()
-        .iter()
-        .enumerate()
-        .filter_map(|(order, e)| {
-            if let Event::PictureCompatibility(i) = *e {
-                Some((
-                    raw.picture_compatibility_records().get(i)?.picture_index,
-                    order,
-                ))
-            } else {
-                None
-            }
-        })
-        .peekable();
-    let mut pictures = package
-        .inline_pictures_from(0, 0)
-        .map(|(index, at)| {
-            while wrappers.next_if(|(i, _)| *i < index).is_some() {}
-            let order = wrappers
-                .next_if(|(i, _)| *i == index)
-                .map(|(_, n)| n)
-                .or_else(|| package.picture_body_order(index).map(|(n, _)| n))
-                .unwrap_or(usize::MAX);
-            (index, at, order)
-        })
-        .peekable();
-    let mut fields = raw
-        .body_story_events()
-        .iter()
-        .enumerate()
-        .filter_map(|(order, e)| {
-            if let Event::Field(i) = *e {
-                Some((order, package.fields().get(i)?))
-            } else {
-                None
-            }
-        })
-        .peekable();
-    let mut seen = std::collections::HashSet::new();
-    const INLINE_BUDGET: usize = 2 * 1024 * 1024;
-    let mut budget = INLINE_BUDGET;
-    let mut skipped = false;
+    let mut objects = objects(package).into_iter().peekable();
+    let mut seen = HashSet::new();
+    let mut names = HashSet::new();
+    // The text position of a bookmark in a cell is that of the next paragraph.
+    let placed = package.tables().is_empty() || !package.has_cell_marks();
+    let mut budget = BUDGET;
+    let mut exact = true;
     let max = SemanticLimits::default().max_operations();
-    for (i, p) in package.body().paragraphs().enumerate() {
-        let end = p.text_range().end;
-        loop {
-            if let Some((_, field)) = fields.next_if(|(order, f)| {
-                f.position <= end
-                    && pictures
-                        .peek()
-                        .is_none_or(|(_, at, n)| (f.position, *order) < (*at, *n))
-            }) {
-                let code = &field.instruction;
-                let text = &field.result;
-                let charge = code.len().saturating_add(text.len()).saturating_add(64);
-                if field.position != end
-                    || out.items.len() >= max
-                    || charge > budget
-                    || !field.result_events.is_empty()
-                    || field.status != Default::default()
-                    || code.trim().is_empty()
-                    || code.chars().any(char::is_control)
-                    || text.chars().any(|c| c.is_control() && c != '\t')
-                {
-                    skipped = true;
-                    continue;
+    for (i, paragraph) in package.body().paragraphs().enumerate() {
+        let range = paragraph.text_range();
+        while let Some((at, object)) = objects.next_if(|(at, _)| *at <= range.end) {
+            let item = if at != range.start && at != range.end || out.items.len() >= max {
+                None
+            } else {
+                match object {
+                    Object::Field(i) => package.fields().get(i).and_then(|f| field(f, &mut exact)),
+                    Object::Bookmark(i) => raw
+                        .bookmarks()
+                        .bookmarks()
+                        .get(i)
+                        .filter(|mark| placed && mark.content.is_empty())
+                        .filter(|mark| names.insert(mark.name.as_ref()))
+                        .and_then(|mark| bookmark(&mark.name)),
+                    // One copy of an image is enough of a script.
+                    Object::Picture(i) => package
+                        .pictures()
+                        .get(i)
+                        .filter(|pic| pic.data().len() < budget / 2 && seen.insert(pic.data()))
+                        .and_then(picture),
                 }
-                let mut props = Props::new();
-                props.push(Key::wire("instruction"), code.to_string());
-                if !text.is_empty() {
-                    props.push(Key::wire("text"), text.to_string());
-                }
-                out.add(&format!("/body/p[{}]", i + 1), ElementKind::Field, props);
-                budget -= charge;
+            };
+            let Some((kind, props)) = item else {
+                exact = false;
+                continue;
+            };
+            let charge = props
+                .iter()
+                .map(|(_, value)| value.as_text().map_or(8, str::len))
+                .sum::<usize>()
+                .saturating_add(256);
+            if charge > budget {
+                exact = false;
                 continue;
             }
-            let Some((index, at, _)) = pictures.next_if(|(_, pos, _)| *pos <= end) else {
-                break;
-            };
-            let pic = &package.pictures()[index];
-            let charge = pic
-                .data()
-                .len()
-                .saturating_mul(2)
-                .saturating_add(pic.alt_text().map_or(0, str::len))
-                .saturating_add(256);
-            if at == end
-                && out.items.len() < max
-                && charge <= budget
-                && seen.insert(pic.data())
-                && let Some(props) = picture(pic)
-            {
-                out.add(&format!("/body/p[{}]", i + 1), ElementKind::Picture, props);
-                budget -= charge;
-            } else {
-                skipped = true;
-            }
+            budget -= charge;
+            let mut item = BatchItem::new("add");
+            item.kind = Some(kind.as_str().into());
+            item.parent = Some(format!("/body/p[{}]", i + 1).into());
+            item.index = (at != range.end).then_some(0);
+            item.props = Some(props);
+            out.items.push(item);
         }
     }
-    if !bookmarks.is_empty() {
-        // A point bookmark publishes one snapshot of the entire rebuilt body.
-        // Bound the cumulative work, including formatting emitted on replay.
-        let mut points = bookmarks.iter().peekable();
-        let mut history = SemanticLimits::default().max_snapshot_bytes() / 4;
-        let charge = package
-            .body()
-            .len()
-            .saturating_mul(8)
-            .saturating_add(INLINE_BUDGET - budget)
-            .saturating_add(out.items.len().saturating_mul(1024))
-            .saturating_mul(4);
-        for (i, p) in package.body().paragraphs().enumerate() {
-            let start = p.text_range().start;
-            while let Some(mark) = points.next_if(|m| m.position <= start) {
-                if mark.position != start
-                    || !mark.content.is_empty()
-                    || mark.name.is_empty()
-                    || mark.name.len() > 255
-                    || !mark
-                        .name
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                    || !package.tables().is_empty()
-                    || out.items.len() >= max
-                    || charge > history
-                {
-                    skipped = true;
-                    continue;
-                }
-                let mut props = Props::new();
-                props.push(Key::wire("name"), mark.name.to_string());
-                out.add(&format!("/body/p[{}]", i + 1), ElementKind::Bookmark, props);
-                history -= charge;
-            }
-        }
-        skipped |= points.peek().is_some();
-    }
-    if skipped || fields.peek().is_some() || pictures.peek().is_some() {
+    if !exact || objects.peek().is_some() {
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
-            "dump skipped RTF bookmarks, fields or pictures outside replayable positions, formats or limits",
+            "dump skipped RTF bookmarks, fields or pictures inside a paragraph's text, with settings that replay cannot write, or beyond its limits",
         ));
     }
 }
 
-fn picture(pic: &Picture<'_>) -> Option<Props<'static>> {
+type Item = (ElementKind, Props<'static>);
+
+fn bookmark(name: &str) -> Option<Item> {
+    InlineObject::bookmark(name.to_owned()).ok()?;
+    let mut props = Props::new();
+    props.push(Key::wire("name"), name.to_owned());
+    Some((ElementKind::Bookmark, props))
+}
+
+fn field(field: &litchi_rtf::Field<'_>, exact: &mut bool) -> Option<Item> {
+    let code = field.instruction.trim();
+    let text = &field.result;
+    if !field.result_events.is_empty()
+        || code.is_empty()
+        || code.chars().any(char::is_control)
+        || text.chars().any(|c| c.is_control() && c != '\t')
+    {
+        return None;
+    }
+    // The state bits, such as a lock, are lost.
+    *exact &= field.status == Default::default();
+    let mut props = Props::new();
+    let mut push = |key: &'static str, value: &str| {
+        props.push(Key::wire(key), value.to_owned());
+    };
+    let link = field.hyperlink().filter(|link| {
+        let mut plain = "HYPERLINK".to_owned();
+        for (switch, value) in [
+            (" ", link.external_target()),
+            (" \\l ", link.bookmark()),
+            (" \\o ", link.screen_tip()),
+        ] {
+            if let Some(value) = value {
+                plain.push_str(switch);
+                plain.push_str(&quoted(value));
+            }
+        }
+        plain == code && link.external_target().is_some() != link.bookmark().is_some()
+    });
+    let kind = if let Some(link) = link {
+        for (key, value) in [
+            ("url", link.external_target()),
+            ("anchor", link.bookmark()),
+            ("tooltip", link.screen_tip()),
+        ] {
+            if let Some(value) = value.filter(|value| !value.is_empty()) {
+                push(key, value);
+            }
+        }
+        ElementKind::Hyperlink
+    } else {
+        push("instruction", code);
+        ElementKind::Field
+    };
+    if !text.is_empty() {
+        push("text", text);
+    }
+    Some((kind, props))
+}
+
+fn picture(pic: &Picture<'_>) -> Option<Item> {
     use base64::Engine as _;
     let mime = match pic.image_type {
         ImageType::Png => "png",
@@ -192,5 +216,5 @@ fn picture(pic: &Picture<'_>) -> Option<Props<'static>> {
             crop.map(|v| (f64::from(v) / 1000.0).to_string()).join(","),
         );
     }
-    Some(props)
+    Some((ElementKind::Picture, props))
 }

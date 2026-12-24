@@ -195,7 +195,7 @@ pub(crate) fn add_command(
         }
         return add_run_with_limits(file, parent, node, limits, replay);
     }
-    if objects::accepts(&node) || node.kind() == Some(crate::ElementKind::Bookmark) {
+    if objects::accepts(&node) {
         return objects::add(file, parent, &node, limits);
     }
     if name_eq(node.kind_name(), "tab") {

@@ -141,7 +141,7 @@ mod limits;
 pub use limits::{EditOptions, SemanticLimitKind, SemanticLimits, SemanticLimitsBuilder};
 pub use marks::{
     SectionValue,
-    inline::{InlineChange, InlineObject},
+    inline::{InlineChange, InlineObject, main_story_field_counts},
     picture::PicturePatch,
 };
 

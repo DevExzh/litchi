@@ -90,8 +90,9 @@ impl Appends {
         first: usize,
         replay: bool,
     ) -> Result<Option<Self>> {
-        let objects =
-            super::objects::target(parent, node).map(|_| super::objects::Objects::new(base));
+        let objects = super::objects::target(parent, node)
+            .map(|_| super::objects::Objects::new(base))
+            .transpose()?;
         let rows = row(parent, node).filter(|&t| t < base.0.package.tables().len());
         // Joining plain paragraphs preserves their text and breaks. The
         // native writer can spell Unicode escapes differently in a batch.
@@ -138,7 +139,7 @@ impl Appends {
             else {
                 return Ok(None);
             };
-            return match objects.push(p, node, limits) {
+            return match objects.push(&self.base, p, node, limits) {
                 Ok(path) => Ok(Some(path)),
                 Err(e) if e.code() == crate::Code::UnsupportedProperty => Ok(None),
                 Err(e) => Err(e),

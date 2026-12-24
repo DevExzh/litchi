@@ -7,6 +7,42 @@ use crate::{ImageType, Picture, PictureCompatibilityKind as Wrapper};
 use std::borrow::Cow;
 use std::io::Write as _;
 
+/// Sets the number of fallback characters that the description relies on.
+const SCOPE: &[u8] = br"{\uc1";
+const WRAPPER: &[u8] = br"{\*\shppict";
+
+/// Write a picture that shares its place with another one without the
+/// `\shppict` wrapper: a second such wrapper at one place is read as a
+/// duplicate of the first.
+pub(super) fn unwrap_neighbors(package: &Package, items: &mut [(usize, InlineObject)]) {
+    let ranges: Vec<_> = package
+        .body()
+        .paragraphs()
+        .map(|p| p.text_range())
+        .collect();
+    let taken = package.model().picture_compatibility_records();
+    let mut last = None;
+    for (p, object) in items {
+        if !matches!(object.expected, Expected::Picture(_)) {
+            continue;
+        }
+        let at = ranges
+            .get(*p)
+            .map(|r| if object.at_start { r.start } else { r.end });
+        let shared = last == at
+            || at.is_some_and(|at| {
+                taken
+                    .get(taken.partition_point(|record| record.position < at))
+                    .is_some_and(|record| record.position == at)
+            });
+        if shared {
+            object.bytes.drain(SCOPE.len()..SCOPE.len() + WRAPPER.len());
+            object.bytes.pop();
+        }
+        last = at;
+    }
+}
+
 impl InlineObject {
     /// Create a PNG or JPEG with its measured pixel dimensions. Prefer
     /// physical density in the image, falling back to 96 pixels per inch.
@@ -44,7 +80,9 @@ impl InlineObject {
         picture.goal_height = Some(h);
         let values = patch.plan(&picture)?.unwrap_or_default();
         let mut bytes = Vec::with_capacity(data.len().saturating_mul(2).saturating_add(200));
-        bytes.extend_from_slice(br"{\uc1{\*\shppict{\pict");
+        bytes.extend_from_slice(SCOPE);
+        bytes.extend_from_slice(WRAPPER);
+        bytes.extend_from_slice(br"{\pict");
         if let Some(alt) = patch.alt.as_deref().filter(|s| !s.is_empty()) {
             bytes.extend_from_slice(br"{\*\picprop{\sp{\sn wzDescription}{\sv ");
             bytes.extend_from_slice(escape(alt).as_bytes());
@@ -75,10 +113,7 @@ impl InlineObject {
             bytes.extend_from_slice(&[hex_digit(b >> 4, false), hex_digit(b & 15, false)]);
         }
         bytes.extend_from_slice(b"}}}");
-        Ok(Self {
-            bytes,
-            expected: Expected::Picture(patch),
-        })
+        Ok(Self::new(bytes, Expected::Picture(patch)))
     }
 }
 
@@ -114,30 +149,36 @@ pub(super) fn remove(
         }
         let group = if anchor.wrapper.is_some() {
             let parents = source.groups.get(..i).ok_or(UNSAFE)?;
-            let (outer, ancestors) = parents.split_last().ok_or(UNSAFE)?;
+            let outer = parents.last().ok_or(UNSAFE)?;
             if !matches!(outer.word.as_slice(), b"shppict" | b"nonshppict")
-                || outer.close != pict.close + 1
                 || outer.depth + 1 != pict.depth
-                || !source
-                    .bytes()
-                    .get(outer.word_span.end..pict.range.start)
-                    .ok_or(UNSAFE)?
-                    .iter()
-                    .all(u8::is_ascii_whitespace)
+                || ![
+                    outer.word_span.end..pict.range.start,
+                    pict.range.end..outer.range.end.saturating_sub(1),
+                ]
+                .into_iter()
+                .all(|gap| {
+                    let gap = source.bytes().get(gap);
+                    gap.is_some_and(|gap| gap.iter().all(u8::is_ascii_whitespace))
+                })
             {
                 return Err(UNSAFE);
             }
-            // Consume only the exact Unicode scope emitted by the encoder.
-            ancestors
-                .last()
-                .filter(|g| {
-                    g.close == outer.close + 1
-                        && source.bytes().get(g.range.start..outer.range.start) == Some(br"{\uc1")
-                })
-                .unwrap_or(outer)
+            outer
         } else {
             pict
         };
+        // Consume only the exact Unicode scope emitted by the encoder.
+        let group = source
+            .groups
+            .get(..i)
+            .and_then(|parents| {
+                parents.iter().rev().take(2).find(|g| {
+                    g.close == group.close + 1
+                        && source.bytes().get(g.range.start..group.range.start) == Some(SCOPE)
+                })
+            })
+            .unwrap_or(group);
         out.push((group.range.clone(), Vec::new()));
     }
     if found != indices.len() {

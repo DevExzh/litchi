@@ -1000,6 +1000,13 @@ pub(crate) static FIELD_PROPS: &[PropSpec] = &[
     prop("fldLock", ValueType::Bool, Access::READ),
     prop("evaluated", ValueType::Bool, Access::READ),
     prop("text", ValueType::Text, ADD_ONLY),
+    prop("name", ValueType::Text, ADD_ONLY),
+    prop("id", ValueType::Text, ADD_ONLY),
+    prop("format", ValueType::Text, ADD_ONLY),
+    prop("hyperlink", ValueType::Bool, ADD_ONLY),
+    prop("expression", ValueType::Text, ADD_ONLY),
+    prop("trueText", ValueType::Text, ADD_ONLY),
+    prop("falseText", ValueType::Text, ADD_ONLY),
 ];
 
 /// A table of contents, from its `TOC` field's switches; each is written

@@ -7,6 +7,11 @@ use litchi_ops::{
     BatchItem, BatchMode, Code, File, ItemResult, Key, NewNode, open_bytes, wire_props,
 };
 
+#[path = "rtf_inline_objects/fields.rs"]
+mod fields;
+#[path = "rtf_inline_objects/places.rs"]
+mod places;
+
 const SOURCE: &[u8] = br"{\rtf1\ansi\uc0\pard A{\*\extra untouched}\par {\b B}\par}";
 const P: &str = "/body/p[1]";
 const PIC: &str = "/body/p[1]/picture[1]";
@@ -190,7 +195,8 @@ fn warn_names_only_unsupported_assignments() {
     for (kind, keep, skip) in [
         ("picture", ("src", PNG), ("ALtText", " trailing ")),
         ("picture", ("src", JPEG), ("cROp", "60")),
-        ("field", ("instruction", "PAGE"), ("FieldType", "DATE")),
+        ("field", ("fieldType", "PAGE"), ("IdentiFier", "x")),
+        ("field", ("instruction", "PAGE"), ("FldLock", "true")),
         (
             "hyperlink",
             ("anchor", "Here"),
