@@ -441,7 +441,7 @@ def add_iwa_numbers_wire_formula_names_scaffold(
         if source is not None
         else (
             "use litchi_iwa_common::wire::{WireDescent, preflight_wire_tree};\n"
-            "use litchi_iwa_protos::group_node_category_codec;\n"
+            "use litchi_iwa_codecs::table::group_node_category as group_node_category_codec;\n"
             "pub struct ReadLimits;\n"
             "pub struct ReadReport;\n"
             "pub struct FormulaOwnerDependencies;\n"
@@ -1102,11 +1102,7 @@ def add_numbers_table_sort_canonical_scaffold(root: Path) -> None:
     codec_lib.parent.mkdir(parents=True, exist_ok=True)
     codec_lib.write_text(
         "#[doc(hidden)]\n"
-        f"pub mod {boundaries.NUMBERS_TABLE_SORT_CODEC_MODULE};\n"
-        "\n#[doc(hidden)]\n"
-        f"pub mod {boundaries.NUMBERS_TABLE_SORT_CODEC_NEUTRAL_MODULE} {{\n"
-        f"    pub use super::{boundaries.NUMBERS_TABLE_SORT_CODEC_MODULE}::*;\n"
-        "}\n",
+        f"pub mod {boundaries.NUMBERS_TABLE_SORT_CODEC_MODULE};\n",
         encoding="utf-8",
     )
     for fuzz_target in (
@@ -2665,7 +2661,7 @@ def add_keynote_slide_table_sort_canonical_scaffold(root: Path) -> None:
         + "use super :: slide_table_core :: { Budget,\n"
         + "    select_table, same_target, verify_locality,\n"
         + "};\n"
-        + "fn strict_codec() { numbers_table_sort_order_codec; decode_table_model_sort_order_with_report; prepare_table_model_sort_order_rewrite; }\n"
+        + "fn strict_codec() { use litchi_iwa_codecs::table::sort_order as codec; decode_table_model_sort_order_with_report; prepare_table_model_sort_order_rewrite; }\n"
         + "fn prepared() { PreparedTableSortOrderRewrite; execution_requirements; report(); execute; }\n"
         + "fn fields() { TABLE_MODEL_MESSAGE_TYPE; sort_order; }\n"
         + "fn rewrite() { replace_message_preserving_header; }\n"
@@ -2722,9 +2718,7 @@ def add_keynote_slide_table_sort_canonical_scaffold(root: Path) -> None:
     codec_lib.parent.mkdir(parents=True, exist_ok=True)
     codec_lib.write_text(
         "#[doc(hidden)]\n"
-        "pub mod numbers_table_sort_order_codec;\n"
-        "#[doc(hidden)]\n"
-        "pub mod table_sort_order_codec;\n",
+        "pub mod sort_order;\n",
         encoding="utf-8",
     )
 
@@ -3181,9 +3175,7 @@ def add_keynote_slide_table_headers_canonical_scaffold(
         codec_lib.parent.mkdir(parents=True, exist_ok=True)
         codec_lib.write_text(
             "#[doc(hidden)]\n"
-            "pub mod numbers_table_header_settings_codec;\n"
-            "#[doc(hidden)]\n"
-            "pub mod table_header_settings_codec;\n",
+            "pub mod header_settings;\n",
             encoding="utf-8",
         )
 
@@ -3322,7 +3314,7 @@ def add_keynote_slide_table_appearance_canonical_scaffold(
         codec_lib.parent.mkdir(parents=True, exist_ok=True)
         codec_lib.write_text(
             "#[doc(hidden)]\n"
-            "pub mod table_appearance_codec;\n",
+            "pub mod appearance;\n",
             encoding="utf-8",
         )
     if include_tests:
@@ -3991,7 +3983,7 @@ def add_pages_table_sort_canonical_scaffold(root: Path) -> None:
     codec_lib.parent.mkdir(parents=True, exist_ok=True)
     codec_lib.write_text(
         "#[doc(hidden)]\n"
-        "pub mod table_sort_order_codec { pub use super::numbers_table_sort_order_codec::*; }\n",
+        "pub mod sort_order;\n",
         encoding="utf-8",
     )
     for target in (
@@ -4114,7 +4106,7 @@ def add_pages_table_appearance_canonical_scaffold(
         codec_lib.parent.mkdir(parents=True, exist_ok=True)
         codec_lib.write_text(
             "#[doc(hidden)]\n"
-            "pub mod table_appearance_codec;\n",
+            "pub mod appearance;\n",
             encoding="utf-8",
         )
     if include_tests:

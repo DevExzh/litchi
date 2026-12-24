@@ -19,7 +19,6 @@ bench = false
 [dependencies]
 libfuzzer-sys = "0.4.13"
 litchi-iwa-protos = { path = ".." }
-litchi-iwa-text-wire = { path = "../../litchi-iwa-text-wire" }
 
 [[bin]]
 name = "numbers_tile_storage"
@@ -36,13 +35,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "pages_section_text_codec"
-path = "fuzz_targets/pages_section_text_codec.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "numbers_table_data_list"
 path = "fuzz_targets/numbers_table_data_list.rs"
 test = false
@@ -52,48 +44,6 @@ bench = false
 [[bin]]
 name = "table_dimension"
 path = "fuzz_targets/table_dimension.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "table_info_codec"
-path = "fuzz_targets/table_info_codec.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "table_appearance"
-path = "fuzz_targets/table_appearance.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_table_sort_order_codec"
-path = "fuzz_targets/numbers_table_sort_order_codec.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_table_header_settings_codec"
-path = "fuzz_targets/numbers_table_header_settings_codec.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "numbers_table_title_codec"
-path = "fuzz_targets/numbers_table_title_codec.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "table_model_discovery_codec"
-path = "fuzz_targets/table_model_discovery_codec.rs"
 test = false
 doc = false
 bench = false
@@ -172,13 +122,6 @@ bench = false
 [[bin]]
 name = "numbers_table_cell_duration_format_codec"
 path = "fuzz_targets/numbers_table_cell_duration_format_codec.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "keynote_table_physical_sort_codec"
-path = "fuzz_targets/keynote_table_physical_sort_codec.rs"
 test = false
 doc = false
 bench = false

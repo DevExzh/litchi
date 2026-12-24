@@ -10,6 +10,8 @@ use std::{collections::HashSet, fmt};
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::{EntryEdit, ExactArtifacts};
+use litchi_iwa_codecs::table::info as table_info_codec;
+use litchi_iwa_codecs::table::model_discovery as table_model_discovery_codec;
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes, varint::encoded_len, wire::WireView,
 };
@@ -18,7 +20,7 @@ use litchi_iwa_core::{
     ArchiveReferencePolicy, ArchiveReferenceScope, ArchiveReferenceVisitor, RawMessage,
     SnappyStream,
 };
-use litchi_iwa_protos::{package_metadata_codec, table_info_codec, table_model_discovery_codec};
+use litchi_iwa_protos::package_metadata_codec;
 use thiserror::Error as ThisError;
 
 use super::edit::{OwnedSlideSelector, SelectorError};
