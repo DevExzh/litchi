@@ -19,6 +19,11 @@ fn read(xml: &[u8], limits: Limits) -> Result<(Vec<Playback>, String)> {
     Ok((targets(seq)?, raw))
 }
 
+#[inline(never)]
+fn has_timing(xml: &[u8]) -> bool {
+    memchr::memmem::find(xml, b"timing").is_some()
+}
+
 fn targets(seq: Sequence) -> Result<Vec<Playback>> {
     let repairs = seq.tolerance_report();
     if repairs.unrecorded() != 0
@@ -216,7 +221,7 @@ pub(super) fn copy(
     map: &HashMap<u32, u32>,
     limits: Limits,
 ) -> Result<bool> {
-    if memchr::memmem::find(source, b"timing").is_none() {
+    if !has_timing(source) {
         return Ok(false);
     }
     let sequence = Sequence::parse_slide_xml(source, limits)?;
@@ -250,7 +255,7 @@ pub(in crate::opened) fn remove_targets(
     max: usize,
 ) -> Result<Vec<u8>> {
     if let Err(err) = xml::validate_shape_removal_dependencies(&candidate, ids) {
-        if memchr::memmem::find(&candidate, b"timing").is_none() {
+        if !has_timing(&candidate) {
             return Err(err);
         }
         let next = remove(xml, &candidate, ids, max).map_err(|_| err)?;

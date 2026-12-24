@@ -51,10 +51,10 @@ pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
             adding = add;
         }
         // Spread what the source has beyond the properties over the items.
-        let steps = steps as f64 * (last as f64 / content as f64);
+        let steps = (steps as u64).saturating_mul(last as u64) / content as u64;
         bytes = bytes
             .saturating_add(PRESENTATION + LISTED * (i + 1))
-            .saturating_add(steps as usize);
+            .saturating_add(usize::try_from(steps).unwrap_or(usize::MAX));
         if slide.effects != 0 {
             bytes = bytes
                 .saturating_add(last.saturating_mul(2))

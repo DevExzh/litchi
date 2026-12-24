@@ -78,6 +78,8 @@ pub(super) struct Index<'a> {
     pub(super) main: usize,
     pub(super) root: usize,
     pub(super) max_id: u32,
+    /// Whether a condition refers to a time node.
+    pub(super) references: bool,
 }
 
 impl<'a> Index<'a> {
@@ -95,6 +97,7 @@ impl<'a> Index<'a> {
             main: 0,
             root: 0,
             max_id: 0,
+            references: false,
         };
         let mut parent = 0;
         let mut ids = HashSet::new();
@@ -158,6 +161,7 @@ impl<'a> Index<'a> {
         {
             return Err(Issue::Structure);
         }
+        ix.references = !references.is_empty();
         Ok(ix)
     }
 

@@ -3,13 +3,18 @@ use super::super::Node;
 use super::*;
 use crate::Key;
 
+#[inline(never)]
+fn find(xml: &[u8], needle: &[u8]) -> Option<usize> {
+    memchr::memmem::find(xml, needle)
+}
+
 impl Node<'_> {
     pub(crate) fn has_timing(&self) -> bool {
         let Item::Slide(s) = self.item() else {
             return false;
         };
         s.scene(self.file()).is_ok_and(|scene| {
-            memchr::memmem::find(litchi_pptx::shape::owned::raw::xml(scene), b"timing").is_some()
+            find(litchi_pptx::shape::owned::raw::xml(scene), b"timing").is_some()
         })
     }
 
@@ -20,7 +25,7 @@ impl Node<'_> {
         };
         let scene = slide.scene(self.file()).ok()?;
         let xml = litchi_pptx::shape::owned::raw::xml(scene);
-        let content = memchr::memmem::find(xml, b"<p:timing").unwrap_or(xml.len());
+        let content = find(xml, b"<p:timing").unwrap_or(xml.len());
         Some((content, xml.len() - content))
     }
 
@@ -35,7 +40,7 @@ impl Node<'_> {
             return false;
         };
         let xml = litchi_pptx::shape::owned::raw::xml(scene);
-        if memchr::memmem::find(xml, b"presetID").is_none() {
+        if find(xml, b"presetID").is_none() {
             return false;
         }
         let Ok(effects) = Playback::read(

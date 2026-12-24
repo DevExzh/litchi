@@ -262,7 +262,7 @@ impl Index<'_> {
         };
         // A condition outside the edited group may still refer to an
         // effect or behavior that was removed.
-        if memchr::memmem::find(&out, b"<p:tn ").is_some() {
+        if self.references {
             Index::read(&out)?;
         }
         Ok(out)
