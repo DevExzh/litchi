@@ -80,6 +80,15 @@ impl SharedStringBucket {
 }
 
 impl crate::records::SharedStringSstScan {
+    pub(crate) fn index(&self, sst_start: usize) -> Result<SharedStringIndex> {
+        let mut builder = BucketBuilder::new(self.entries.len() as u32)?;
+        while let Some(entry) = self.entries.get(builder.next()) {
+            let (relative, offset) = self.position(entry)?;
+            builder.push(sst_start.saturating_add(relative), offset)?;
+        }
+        builder.finish()
+    }
+
     /// Return the byte position in the scanned SST family and the offset
     /// from the start of the individual SST or Continue record.
     pub(crate) fn position(

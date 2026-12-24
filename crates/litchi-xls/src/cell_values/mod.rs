@@ -4796,6 +4796,12 @@ impl Edit {
             }
             write_cell_value(&mut workbook_bytes, entry, change, &shared_strings)?;
         }
+        // Fixed fields use source offsets. Repair the index after patching
+        // those fields and before any structural edits move the SST.
+        let repaired = crate::sheet_features::repair_legacy_index(&workbook_bytes);
+        if let Some(bytes) = &repaired {
+            workbook_bytes.clone_from(bytes);
+        }
         let fixed_sst_change = self
             .changes
             .iter()
@@ -4831,7 +4837,9 @@ impl Edit {
         // survived publication; do not validate the transient resource ledger
         // as if it were part of the exact no-op. Canonicalize this path for
         // both unsigned and signed owners so the patch is genuinely empty.
-        if workbook_bytes.as_slice() == self.source.inner.workbook_stream.as_ref() {
+        if workbook_bytes.as_slice() == self.source.inner.workbook_stream.as_ref()
+            || (fixed_cells == 0 && repaired.as_ref() == Some(&workbook_bytes))
+        {
             verify_readback(&self.source, &self.changes)?;
             verify_structural_readback(
                 &self.source,

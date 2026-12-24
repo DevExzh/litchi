@@ -364,6 +364,71 @@ impl Globals {
     }
 }
 
+/// Older book writers emitted a zero-filled entry for every eight strings,
+/// split into full 8,224-byte records. Only replace that exact placeholder
+/// on a Litchi workbook, never partial, duplicated or foreign indexes.
+pub(crate) fn repair_legacy_index(bytes: &[u8]) -> Option<Vec<u8>> {
+    // The writer's fixed WriteAccess record follows the interface records.
+    if bytes.get(36..49)? != b"\x5c\x00\x70\x00\x06\x00\x00Litchi" {
+        return None;
+    }
+    let globals = Globals::parse(bytes).ok()?;
+    let records = &globals.records;
+    let sst = globals.first(SST)?;
+    let ext = globals.first(EXT_SST)?;
+    let first = records[sst];
+    let unique = u32_at(first.payload(bytes), 4);
+    if unique == 0
+        || records
+            .get(sst + 1..ext)?
+            .iter()
+            .any(|r| r.kind != CONTINUE)
+        || records[ext + 1..]
+            .iter()
+            .any(|r| matches!(r.kind, SST | EXT_SST))
+    {
+        return None;
+    }
+    let mut remaining = 2 + usize::try_from(unique).ok()?.div_ceil(8).checked_mul(8)?;
+    let mut end = records[ext].start;
+    for record in &records[ext..] {
+        if record.kind != EXT_SST && record.kind != CONTINUE {
+            break;
+        }
+        let data = record.payload(bytes);
+        if remaining == 0 || data.len() != remaining.min(8_224) {
+            return None;
+        }
+        let zeros = if record.kind == EXT_SST {
+            data.strip_prefix(&[8, 0])?
+        } else {
+            data
+        };
+        if zeros.iter().any(|&b| b != 0) {
+            return None;
+        }
+        end = record.end;
+        remaining -= data.len();
+    }
+    if remaining != 0 {
+        return None;
+    }
+    let start = records[ext].start;
+    let frames = litchi_biff::Records::new(&bytes[first.start..start], Default::default())
+        .ok()?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .ok()?;
+    let mut report = crate::ToleranceReport::default();
+    let scan = crate::records::scan_shared_string_records(&frames, &mut report).ok()?;
+    if !report.is_clean() {
+        return None;
+    }
+    let index = scan.index(first.start).ok()?.to_record_bytes().ok()?;
+    let mut repaired = bytes.to_vec();
+    splice(&mut repaired, start, end, &index).ok()?;
+    Some(repaired)
+}
+
 /// One worksheet substream and the landmarks the feature families use.
 #[derive(Debug, Clone)]
 pub(super) struct Sheet {
@@ -605,6 +670,48 @@ pub(super) fn u32_at(bytes: &[u8], at: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repairs_only_the_exact_continued_placeholder() {
+        use crate::writer::book::{self, Book, Cell, RichText, Value};
+
+        let mut sheet = book::Sheet::new("Data");
+        for row in 0..20_000 {
+            sheet.cells.push(Cell {
+                row,
+                column: 0,
+                xf: 0,
+                value: Value::Text(RichText::plain(format!("row-{row}"))),
+                formula: None,
+            });
+        }
+        let package = book::write(&Book {
+            sheets: vec![sheet],
+            ..Book::default()
+        })
+        .unwrap()
+        .package;
+        let correct = package.workbook_stream().unwrap();
+        let g = Globals::parse(&correct).unwrap();
+        let ext = g.records[g.first(EXT_SST).unwrap()];
+        let mut placeholder = vec![8];
+        placeholder.resize(20_002, 0);
+        let mut old = Vec::new();
+        for (i, chunk) in placeholder.chunks(8_224).enumerate() {
+            old.extend(record(if i == 0 { EXT_SST } else { CONTINUE }, chunk).unwrap());
+        }
+        let mut stream = correct.to_vec();
+        splice(&mut stream, ext.start, ext.end, &old).unwrap();
+        assert_eq!(repair_legacy_index(&stream).unwrap(), correct.as_ref());
+        for at in [ext.start + 4, ext.start + 6, ext.start + old.len() - 1] {
+            stream[at] ^= 1;
+            assert!(repair_legacy_index(&stream).is_none());
+            stream[at] ^= 1;
+        }
+        let end = ext.start + old.len();
+        stream.splice(end..end, record(CONTINUE, &[0; 8]).unwrap());
+        assert!(repair_legacy_index(&stream).is_none());
+    }
 
     #[test]
     fn drawing_scan_validates_every_record_and_skips_embedded_charts() {
