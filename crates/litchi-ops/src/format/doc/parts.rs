@@ -92,8 +92,11 @@ pub(super) fn base_id(style: &StyleDefinition) -> String {
 /// whose alternate names equals `name`. A stylesheet whose names repeat or
 /// are empty therefore still resolves every name to one style.
 pub(super) fn find_style(doc: &Doc, name: &str) -> Option<u16> {
-    let sheet = doc.parsed().stylesheet()?;
-    let ids = doc.style_ids();
+    find_in(doc.parsed().stylesheet()?, doc.style_ids(), name)
+}
+
+/// As [`find_style`], in a stylesheet with staged changes.
+pub(super) fn find_in(sheet: &StyleSheet, ids: &[Box<str>], name: &str) -> Option<u16> {
     let by_id = ids
         .iter()
         .position(|id| !id.is_empty() && id.as_ref() == name);

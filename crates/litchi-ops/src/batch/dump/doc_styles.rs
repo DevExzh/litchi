@@ -101,6 +101,14 @@ pub(super) fn emit(
             &["basedOn", "next", "linked"],
         )?;
         let separate = props.get(Key::wire("font.hAnsi")) != props.get(Key::wire("font"));
+        // The reader accepts duplicate display names and disambiguates
+        // their ids by slot. Use the unique id as the replay name.
+        let unnamed = duplicate
+            || default.map_or_else(
+                || s.name.encode_utf16().count() + 1 + id.encode_utf16().count() > 253,
+                |(_, name)| s.name == name,
+            );
+        skipped |= unnamed && default.is_none_or(|(_, name)| s.name != name);
         props = props
             .into_iter()
             .filter(|(key, value)| {
@@ -112,25 +120,16 @@ pub(super) fn emit(
                 }
                 match key.as_str() {
                     "font.latin" => false,
+                    "name" => !unnamed,
                     "font" => !separate,
                     "font.ascii" | "font.hAnsi" => separate,
                     _ => true,
                 }
             })
             .collect();
-        if let Some((original, name)) = default {
-            skipped |= duplicate;
-            if duplicate || s.name == name {
-                props = props.into_iter().filter(|(key, _)| key != "name").collect();
-            }
+        if let Some((original, _)) = default {
             out.set(&format!("/styles/{original}"), props);
         } else {
-            // The reader accepts duplicate display names and disambiguates
-            // their ids by slot. Use the unique id as the replay name.
-            if duplicate || s.name.encode_utf16().count() + 1 + id.encode_utf16().count() > 253 {
-                props = props.into_iter().filter(|(key, _)| key != "name").collect();
-                skipped = true;
-            }
             out.add("/styles", ElementKind::Style, props);
         }
         if let (Some((original, _)), true) = (default, duplicate) {

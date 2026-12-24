@@ -6,7 +6,6 @@ use crate::parts::styles::{StyleDefinition, StyleKind, StyleSheet};
 use crate::sprm::Grpprl;
 use crate::tracked_revision::StyleUsers;
 use crate::writer::stylesheet;
-use std::collections::HashMap;
 
 const INVALID: Error = Error::Refused(Refusal::InvalidProperty);
 
@@ -51,7 +50,7 @@ impl StyleUpdate<'_> {
         &self,
         sheet: &StyleSheet,
         index: u16,
-        names: &HashMap<String, usize>,
+        names: &[(u16, String)],
     ) -> std::result::Result<StyleKind, &'static str> {
         let existing = sheet.get(index);
         let kind = match (self.create, existing) {
@@ -109,14 +108,21 @@ impl StyleUpdate<'_> {
             if name.trim().is_empty()
                 || name.contains([',', '\0'])
                 || units > 253
-                || names.contains_key(&name.to_lowercase())
-                    && existing.is_none_or(|s| s.name.to_lowercase() != name.to_lowercase())
+                || taken(names, name) && {
+                    let lower = name.to_lowercase();
+                    existing.is_none_or(|s| s.name.to_lowercase() != lower)
+                }
             {
                 return Err(key);
             }
         }
         Ok(kind)
     }
+}
+
+fn taken(names: &[(u16, String)], name: &str) -> bool {
+    let name = name.to_lowercase();
+    names.iter().any(|(_, used)| *used == name)
 }
 
 // Compare all compatibility operands as well as the current one. Word
@@ -183,9 +189,9 @@ fn replace(
 pub struct StyleEdits<'a> {
     edit: &'a mut Edit,
     sheet: StyleSheet,
-    // Names and aliases without case, with the number of their holders:
-    // Word files can hold several styles of one name.
-    names: HashMap<String, usize>,
+    // Names and aliases without case, by slot: Word files can hold
+    // several styles of one name.
+    names: Vec<(u16, String)>,
     changes: usize,
     property: Option<&'static str>,
     users: Option<StyleUsers>,
@@ -194,10 +200,10 @@ pub struct StyleEdits<'a> {
 impl Edit {
     pub(crate) fn styles(&mut self) -> Result<StyleEdits<'_>> {
         let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
-        let mut names = HashMap::new();
+        let mut names = Vec::new();
         for s in sheet.styles().iter().flatten() {
             for name in std::iter::once(&s.name).chain(&s.aliases) {
-                *names.entry(name.to_lowercase()).or_default() += 1;
+                names.push((s.index, name.to_lowercase()));
             }
         }
         Ok(StyleEdits {
@@ -303,10 +309,12 @@ impl StyleEdits<'_> {
                 base,
                 u16::try_from(count).map_err(|_error| INVALID)?,
             );
-            record.splice(
-                base + 2..base + 2 + old * 2,
-                name.encode_utf16().flat_map(u16::to_le_bytes),
-            );
+            let tail = record.split_off(base + 2 + old * 2);
+            record.truncate(base + 2);
+            for unit in name.encode_utf16() {
+                record.extend_from_slice(&unit.to_le_bytes());
+            }
+            record.extend_from_slice(&tail);
             offset = base + 4 + count * 2;
         }
         let changing_base = change
@@ -370,21 +378,7 @@ impl StyleEdits<'_> {
                         _ => None,
                     };
                     if let Some(other) = other {
-                        let opcode = other.opcodes()[0];
-                        let base = sheet.toggle(parent, opcode);
-                        let active = Grpprl::parse(&chp)
-                            .map_err(|_error| INVALID)?
-                            .iter()
-                            .filter(|s| s.opcode == opcode)
-                            .filter_map(|s| s.operand_byte())
-                            .last()
-                            .map_or(base, |v| {
-                                crate::parts::chp::CharacterProperties::get_toggle_value(
-                                    v,
-                                    Some(base),
-                                )
-                            });
-                        if active {
+                        if sheet.toggle(&chp, parent, other.opcodes()[0]) {
                             return Err(INVALID);
                         }
                     }
@@ -416,7 +410,9 @@ impl StyleEdits<'_> {
                 if matches!(v, CharacterValue::Color(_)) {
                     let [lo, hi] = crate::sprm_operations::SPRM_C_ICO.to_le_bytes();
                     if !fragment.starts_with(&[lo, hi]) {
-                        fragment.splice(..0, [lo, hi, 0]);
+                        let mut paired = vec![lo, hi, 0];
+                        paired.extend_from_slice(&fragment);
+                        fragment = paired;
                     }
                 }
                 crate::parts::styles::validate_character_style_sprms(&fragment, false)
@@ -431,7 +427,7 @@ impl StyleEdits<'_> {
                             | CharacterValue::ComplexItalic(_)
                             | CharacterValue::Effect(..)
                     ))
-                .then(|| sheet.toggle(parent, ops[0]));
+                .then(|| sheet.toggle(&[], parent, ops[0]));
                 replace(&mut chp, ops, &fragment, baseline)?;
             }
             rewrite_set(&mut record, &mut offset, Some(&chp))?;
@@ -450,17 +446,16 @@ impl StyleEdits<'_> {
         }
         self.property = None;
         self.admit()?;
-        let prior = change
-            .name
-            .and_then(|_| original.map(|s| s.name.to_lowercase()));
         self.sheet
             .stage_record(index, record, change.linked)
             .map_err(Error::Invalid)?;
-        if let Some(name) = prior {
-            self.release(&name);
-        }
-        for name in [change.name, change.alias].into_iter().flatten() {
-            *self.names.entry(name.to_lowercase()).or_default() += 1;
+        if change.name.is_some()
+            && let Some(style) = self.sheet.get(index)
+        {
+            self.names.retain(|(slot, _)| *slot != index);
+            for name in std::iter::once(&style.name).chain(&style.aliases) {
+                self.names.push((index, name.to_lowercase()));
+            }
         }
         self.changes += 1;
         Ok(true)
@@ -492,17 +487,11 @@ impl StyleEdits<'_> {
             self.users = Some(self.edit.editor.style_users().map_err(Error::Invalid)?);
         }
         if let Some(user) = self.users.as_ref().and_then(|users| users.of(index)) {
-            return refuse(user.to_owned());
+            return refuse(user);
         }
         self.admit()?;
-        let released = std::iter::once(&target.name)
-            .chain(&target.aliases)
-            .map(|name| name.to_lowercase())
-            .collect::<Vec<_>>();
         self.sheet.clear_slot(index);
-        for name in released {
-            self.release(&name);
-        }
+        self.names.retain(|(slot, _)| *slot != index);
         self.changes += 1;
         Ok(())
     }
@@ -514,15 +503,6 @@ impl StyleEdits<'_> {
             return Err(Error::Refused(Refusal::OperationLimit { observed, limit }));
         }
         Ok(())
-    }
-
-    fn release(&mut self, name: &str) {
-        if let Some(holders) = self.names.get_mut(name) {
-            *holders -= 1;
-            if *holders == 0 {
-                self.names.remove(name);
-            }
-        }
     }
 
     /// Publish all staged definitions as one STSH.

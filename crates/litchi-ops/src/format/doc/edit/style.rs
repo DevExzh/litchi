@@ -9,8 +9,7 @@ use crate::transaction::{DocReport as Report, LimitKind, SemanticLimits};
 use crate::{NewNode, TargetArg};
 use litchi_core::selector::{Path, Step};
 use litchi_doc::body_text::{CharacterValue, StyleEdits, StyleUpdate};
-use litchi_doc::parts::styles::StyleKind;
-use std::collections::HashMap;
+use litchi_doc::parts::styles::{StyleKind, StyleSheet};
 
 fn unsupported(props: &Props<'_>, key: &str) -> Error {
     run::refused(
@@ -167,7 +166,7 @@ fn assign(
                     return Err(unsupported(props, name));
                 }
                 if original.is_none_or(|s| s.name != new)
-                    && names.lookup(new).is_some_and(|v| v != index)
+                    && names.lookup(sheet, new).is_some_and(|v| v != index)
                 {
                     return Err(unsupported(props, spec.name));
                 }
@@ -185,7 +184,7 @@ fn assign(
                     continue;
                 }
                 let target = text()?;
-                let Some(other) = names.lookup(target) else {
+                let Some(other) = names.lookup(sheet, target) else {
                     if spec.name == "next"
                         && kind == StyleKind::Paragraph
                         && (id == Some(target)
@@ -281,70 +280,45 @@ fn assign(
     })
 }
 
-// The name lookup is separate from ids because a canonical id always
-// wins over a display name or alias. Index each new style as it is added.
-struct Names {
-    ids: HashMap<String, u16>,
-    // How many styles derive the same id before it is made unique.
-    bases: HashMap<String, usize>,
-    labels: HashMap<String, u16>,
-}
+// Current ids by slot. An id wins over a display name or alias.
+struct Names(Vec<Box<str>>);
 
 impl Names {
-    fn new(sheet: &litchi_doc::StyleSheet) -> Self {
-        let mut names = Self {
-            ids: HashMap::new(),
-            bases: HashMap::new(),
-            labels: HashMap::new(),
-        };
-        let ids = parts::style_ids(Some(sheet));
-        for (style, id) in sheet.styles().iter().zip(ids) {
-            let Some(style) = style else { continue };
-            names.ids.insert(id.into(), style.index);
-            *names.bases.entry(parts::base_id(style)).or_default() += 1;
-            names.labels(style);
-        }
-        names
+    fn new(sheet: &StyleSheet) -> Self {
+        Self(parts::style_ids(Some(sheet)).into_vec())
     }
-    // Follow a rename or removal. Only a style whose id no other style
-    // competes for can be replaced alone.
-    fn replace(&mut self, old: &litchi_doc::StyleDefinition, sheet: &litchi_doc::StyleSheet) {
-        let new = sheet.get(old.index);
-        let before = parts::base_id(old);
-        let after = new.map(parts::base_id);
-        if self.ids.get(&before) != Some(&old.index)
-            || self.bases.get(&before) != Some(&1)
-            || self.ids.contains_key(&format!("{before}_"))
-            || after
-                .as_ref()
-                .is_some_and(|id| id.is_empty() || self.ids.contains_key(id))
+
+    fn lookup(&self, sheet: &StyleSheet, name: &str) -> Option<u16> {
+        parts::find_in(sheet, &self.0, name)
+    }
+
+    // Follow a new, renamed or removed style, whose id derived from
+    // `before`. Only a style whose id no other one competes for can change
+    // alone; an id made unique is the one it competed for and its slot.
+    fn update(&mut self, sheet: &StyleSheet, index: usize, before: &str) {
+        let after = sheet.styles()[index]
+            .as_ref()
+            .map_or_else(String::new, parts::base_id);
+        if index == self.0.len() {
+            self.0.push(Box::default());
+        }
+        let competes = |id: &str| {
+            !id.is_empty()
+                && self.0.iter().enumerate().any(|(i, other)| {
+                    i != index
+                        && other.strip_prefix(id).is_some_and(|rest| {
+                            rest.is_empty() || rest.trim_end_matches('_') == i.to_string()
+                        })
+                })
+        };
+        if (after.is_empty() && sheet.styles()[index].is_some())
+            || competes(before)
+            || competes(&after)
         {
             *self = Self::new(sheet);
-            return;
+        } else {
+            self.0[index] = after.into();
         }
-        self.ids.remove(&before);
-        self.bases.remove(&before);
-        for label in std::iter::once(&old.name).chain(&old.aliases) {
-            if self.labels.get(label) == Some(&old.index) {
-                self.labels.remove(label);
-            }
-        }
-        if let (Some(style), Some(id)) = (new, after) {
-            self.ids.insert(id.clone(), style.index);
-            self.bases.insert(id, 1);
-            self.labels(style);
-        }
-    }
-    fn labels(&mut self, s: &litchi_doc::StyleDefinition) {
-        for label in std::iter::once(&s.name).chain(&s.aliases) {
-            self.labels.entry(label.clone()).or_insert(s.index);
-        }
-    }
-    fn lookup(&self, name: &str) -> Option<u16> {
-        self.ids
-            .get(name)
-            .or_else(|| self.labels.get(name))
-            .copied()
     }
 }
 
@@ -402,28 +376,27 @@ impl Doc {
                 let (index, props) = match change {
                     StyleChange::Add(props) => (group.sheet().header().style_count, props),
                     StyleChange::Set(id, props) => {
-                        let Some(index) = names.lookup(id) else {
+                        let Some(index) = names.lookup(group.sheet(), id) else {
                             break;
                         };
                         (index, props)
                     },
                     StyleChange::Remove(id) => {
-                        let Some(index) = names.lookup(id) else {
+                        let Some(index) = names.lookup(group.sheet(), id) else {
                             break;
                         };
-                        let old = group.sheet().get(index).cloned()?;
+                        let before = group.sheet().get(index).map(parts::base_id)?;
                         if group.remove(index).is_err() {
                             break;
                         }
-                        names.replace(&old, group.sheet());
+                        names.update(group.sheet(), usize::from(index), &before);
                         done.push((true, None, Vec::new()));
                         continue;
                     },
                 };
                 let adding = matches!(change, StyleChange::Add(_));
-                let old = props
-                    .get(Key::wire("name"))
-                    .and_then(|_| group.sheet().get(index).cloned());
+                let before = (props.get(Key::wire("name")))
+                    .and_then(|_| group.sheet().get(index).map(parts::base_id));
                 let Ok((changed, warnings)) =
                     assign_skipping(&mut group, &names, index, props, limits, skip)
                 else {
@@ -436,26 +409,15 @@ impl Doc {
                     });
                     break;
                 };
-                let path = if adding {
-                    let style = group.sheet().get(index)?;
-                    let mut id = parts::base_id(style);
-                    *names.bases.entry(id.clone()).or_default() += 1;
-                    if id.is_empty() || names.ids.contains_key(&id) {
-                        id.push_str(&index.to_string());
-                        while names.ids.contains_key(&id) {
-                            id.push('_');
-                        }
-                    }
-                    names.ids.insert(id.clone(), index);
-                    names.labels(style);
-                    Some(Path::from_steps([Step::new("styles"), Step::new(id)]))
-                } else {
-                    // A rename can change ids disambiguated by slot.
-                    if let Some(old) = old.filter(|_| changed) {
-                        names.replace(&old, group.sheet());
-                    }
-                    None
-                };
+                // A rename can change ids disambiguated by slot.
+                if adding || changed && before.is_some() {
+                    let before = before.unwrap_or_default();
+                    names.update(group.sheet(), usize::from(index), &before);
+                }
+                let path = adding.then(|| {
+                    let id = names.0[usize::from(index)].to_string();
+                    Path::from_steps([Step::new("styles"), Step::new(id)])
+                });
                 done.push((changed, path, warnings));
             }
             let count = done.len();
@@ -507,7 +469,7 @@ impl Format {
 }
 
 impl<'a> super::Node<'a> {
-    pub(crate) fn style_sheet(&self) -> Result<Option<&'a litchi_doc::parts::styles::StyleSheet>> {
+    pub(crate) fn style_sheet(&self) -> Result<Option<&'a StyleSheet>> {
         Ok(self.doc.reader()?.stylesheet())
     }
     pub(crate) fn style_name(&self, index: u16) -> Option<&str> {

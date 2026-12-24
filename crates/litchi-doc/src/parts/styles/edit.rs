@@ -19,7 +19,9 @@ impl StyleSheet {
         for s in self.styles.iter_mut().flatten() {
             let size = (s.raw_std.len() + 8) as u16;
             s.raw_std[6..8].copy_from_slice(&size.to_le_bytes());
-            s.raw_std.splice(10..10, [0; 8]);
+            let tail = s.raw_std.split_off(10);
+            s.raw_std.extend_from_slice(&[0; 8]);
+            s.raw_std.extend_from_slice(&tail);
             s.post_2000 = Some(StylePost2000 {
                 linked_style: None,
                 has_original_style: false,
