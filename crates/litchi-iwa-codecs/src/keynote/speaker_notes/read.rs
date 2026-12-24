@@ -1,13 +1,12 @@
 use super::{
-    DecodeError, DecodeOptions, MAX_RECURSION_LIMIT, NOTE_STORAGE_FIELD, NonZeroU64,
-    NoteOwnerSnapshot, REFERENCE_DEPRECATED_EXTERNAL_FIELD, REFERENCE_DEPRECATED_TYPE_FIELD,
-    REFERENCE_IDENTIFIER_FIELD, ReferenceSnapshot, SLIDE_BODY_PLACEHOLDER_FIELD,
-    SLIDE_IN_DOCUMENT_FIELD, SLIDE_NAME_FIELD, SLIDE_NOTE_FIELD, SLIDE_NUMBER_PLACEHOLDER_FIELD,
-    SLIDE_STYLE_FIELD, SLIDE_TITLE_PLACEHOLDER_FIELD, SLIDE_TRANSITION_FIELD,
-    SlideNotesOwnerSnapshot, TRANSITION_ATTRIBUTES_FIELD, WireResourceLimit, decode_int32,
-    next_strict_field, require_canonical_bool, require_canonical_int32,
+    DecodeError, DecodeOptions, MAX_RECURSION_LIMIT, NOTE_STORAGE_FIELD, NoteOwnerSnapshot,
+    SLIDE_BODY_PLACEHOLDER_FIELD, SLIDE_IN_DOCUMENT_FIELD, SLIDE_NAME_FIELD, SLIDE_NOTE_FIELD,
+    SLIDE_NUMBER_PLACEHOLDER_FIELD, SLIDE_STYLE_FIELD, SLIDE_TITLE_PLACEHOLDER_FIELD,
+    SLIDE_TRANSITION_FIELD, SlideNotesOwnerSnapshot, TRANSITION_ATTRIBUTES_FIELD,
+    WireResourceLimit, force_reference_projection, next_strict_field, preflight_reference,
+    require_canonical_bool,
 };
-use litchi_iwa_protos::buffa_keynote_speaker_notes_generated::LitchiIwaProjection as projection;
+pub(super) use litchi_iwa_protos::buffa_keynote_speaker_notes_generated::LitchiIwaProjection as projection;
 
 /// Decode slide speaker-note ownership from one complete `KN.SlideArchive`.
 ///
@@ -144,7 +143,7 @@ impl Budget {
         Ok(())
     }
 
-    fn charge_message(&mut self, bytes: usize) -> Result<(), DecodeError> {
+    pub(super) fn charge_message(&mut self, bytes: usize) -> Result<(), DecodeError> {
         let strict_and_projection = bytes.saturating_mul(2);
         let observed = self.work_bytes.saturating_add(strict_and_projection);
         if observed > self.max_work_bytes {
@@ -343,54 +342,6 @@ fn preflight_note(
     })
 }
 
-fn preflight_reference(
-    source: &[u8],
-    options: DecodeOptions,
-    budget: &mut Budget,
-) -> Result<ReferenceSnapshot, DecodeError> {
-    budget.charge_message(source.len())?;
-    let mut identifier = None;
-    let mut deprecated_type = None;
-    let mut deprecated_is_external = None;
-    let mut remaining = source;
-    while let Some(field) = next_strict_field(&mut remaining, options, budget)? {
-        match field.number {
-            REFERENCE_IDENTIFIER_FIELD => {
-                if identifier.is_some() {
-                    return Err(DecodeError::duplicate_singular("TSP.Reference.identifier"));
-                }
-                identifier = Some(
-                    NonZeroU64::new(field.varint()?)
-                        .ok_or_else(|| DecodeError::zero_identifier("TSP.Reference.identifier"))?,
-                );
-            },
-            REFERENCE_DEPRECATED_TYPE_FIELD => {
-                if deprecated_type.is_some() {
-                    return Err(DecodeError::duplicate_singular(
-                        "TSP.Reference.deprecated_type",
-                    ));
-                }
-                deprecated_type = Some(decode_int32(require_canonical_int32(field.varint()?)?));
-            },
-            REFERENCE_DEPRECATED_EXTERNAL_FIELD => {
-                if deprecated_is_external.is_some() {
-                    return Err(DecodeError::duplicate_singular(
-                        "TSP.Reference.deprecated_is_external",
-                    ));
-                }
-                deprecated_is_external = Some(require_canonical_bool(field.varint()?)?);
-            },
-            _ => {},
-        }
-    }
-    Ok(ReferenceSnapshot {
-        identifier: identifier
-            .ok_or_else(|| DecodeError::missing_required("TSP.Reference.identifier"))?,
-        deprecated_type,
-        deprecated_is_external,
-    })
-}
-
 fn force_slide_projection<'source>(
     view: &projection::SlideArchiveLazyView<'source>,
 ) -> Result<SlideNotesOwnerSnapshot<'source>, DecodeError> {
@@ -450,19 +401,5 @@ fn force_note_projection(
         .ok_or_else(|| DecodeError::missing_required("KN.NoteArchive.containedStorage"))?;
     Ok(NoteOwnerSnapshot {
         contained_storage: force_reference_projection(&contained_storage)?,
-    })
-}
-
-fn force_reference_projection(
-    view: &projection::ReferenceLazyView<'_>,
-) -> Result<ReferenceSnapshot, DecodeError> {
-    if !view.has_identifier() {
-        return Err(DecodeError::missing_required("TSP.Reference.identifier"));
-    }
-    Ok(ReferenceSnapshot {
-        identifier: NonZeroU64::new(view.identifier)
-            .ok_or_else(|| DecodeError::zero_identifier("TSP.Reference.identifier"))?,
-        deprecated_type: view.deprecated_type,
-        deprecated_is_external: view.deprecated_is_external,
     })
 }

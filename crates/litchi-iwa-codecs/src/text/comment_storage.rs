@@ -2,7 +2,7 @@
 //!
 //! The handwritten wire pass is the authority for canonical protobuf
 //! validation, aggregate resource limits, and source-order reply streaming.
-//! A private Buffa lazy projection is forced only for parity on the selected
+//! A hidden Buffa lazy projection is forced only for parity on the selected
 //! scalar and singular nested values; it contains no generated reply vector.
 //! Every borrowed value points into the caller-owned payload, which remains
 //! the only preservation representation.
@@ -251,7 +251,7 @@ enum DecodeErrorKind {
     Invalid,
 }
 
-/// Strict raw-wire or private Buffa parity failure.
+/// Strict raw-wire or hidden Buffa parity failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeError {
     kind: DecodeErrorKind,

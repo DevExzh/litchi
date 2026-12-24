@@ -99,7 +99,7 @@ pub const AUTO_SPACE_DN: PropKey<bool> = PropKey::new("autoSpaceDN");
 /// `autoTitleDeleted` (bool): chart in docx, pptx, xlsx.
 pub const AUTO_TITLE_DELETED: PropKey<bool> = PropKey::new("autoTitleDeleted");
 
-/// `autofit` (bool): column, row in ods, xls, xlsb.
+/// `autofit` (bool): column, row in ods, xls, xlsb, xlsx.
 pub const AUTOFIT: PropKey<bool> = PropKey::new("autofit");
 
 /// `axis` (string): series in odc, odp.
@@ -1712,6 +1712,9 @@ pub const SHOW_COL_STRIPES: PropKey<bool> = PropKey::new("showColStripes");
 
 /// `showDate` (bool, read only): slideLayout, slideMaster in pptx.
 pub const SHOW_DATE: PropKey<bool> = PropKey::new("showDate");
+
+/// `showDropDown` (bool): dataValidation in xlsx.
+pub const SHOW_DROP_DOWN: PropKey<bool> = PropKey::new("showDropDown");
 
 /// `showError` (bool): dataValidation in ods, xls, xlsb, xlsx.
 pub const SHOW_ERROR: PropKey<bool> = PropKey::new("showError");
@@ -3634,7 +3637,7 @@ pub mod column {
     use super::*;
 
     /// `autofit` (bool), scoped to the `column` element.
-    /// Declared by ods, xls, xlsb.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const AUTOFIT: PropKey<bool> = PropKey::new("autofit");
 
     /// `collapsed` (bool), scoped to the `column` element.
@@ -4154,6 +4157,10 @@ pub mod data_validation {
     /// `ref` (string), scoped to the `dataValidation` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const REF: PropKey<Text> = PropKey::new("ref");
+
+    /// `showDropDown` (bool), scoped to the `dataValidation` element.
+    /// Declared by xlsx.
+    pub const SHOW_DROP_DOWN: PropKey<bool> = PropKey::new("showDropDown");
 
     /// `showError` (bool), scoped to the `dataValidation` element.
     /// Declared by ods, xls, xlsb, xlsx.

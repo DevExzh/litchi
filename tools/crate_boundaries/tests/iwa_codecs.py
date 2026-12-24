@@ -99,6 +99,14 @@ class IwaCodecBoundaryTests(unittest.TestCase):
         (self.root / "shared.rs").write_text("fn read_wire() {}", encoding="utf-8")
         self.assertIn("fn read_wire()", common.iwa_codec_source(codec))
 
+    def test_codec_checks_follow_the_common_input_reader(self):
+        family = self.root / "pages"
+        family.mkdir()
+        codec = family / "body.rs"
+        codec.write_text('#[path = "../input.rs"]\nmod input;\n', encoding="utf-8")
+        (self.root / "input.rs").write_text("fn take_varint() {}", encoding="utf-8")
+        self.assertIn("fn take_varint()", common.iwa_codec_source(codec))
+
     def test_split_codec_checks_include_children_and_keep_oracles_gated(self):
         codec = self.root / "codec.rs"
         codec.write_text("mod read;\n#[cfg(test)]\nmod tests;\n", encoding="utf-8")

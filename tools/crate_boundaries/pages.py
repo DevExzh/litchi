@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .codec_source import iwa_codec_source
 from .common import (
     CAMEL_CASE_WORD,
     CARGO_PROST_DEPENDENCY,
@@ -1962,10 +1963,11 @@ PAGES_TABLE_HIDDEN_AXES_PROTO_ORIGINS = frozenset(
     {"buffa", "prost", "prost_types", "litchi_iwa_codecs", "litchi_iwa_protos", "tsp", "tst", "tsd", "tswp"}
 )
 PAGES_TABLE_HIDDEN_AXES_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/pages_hidden_state_codec.rs"
+    "crates/litchi-iwa-codecs/src/table/hidden_state.rs"
 )
-PAGES_TABLE_HIDDEN_AXES_CODEC_PUBLIC_SOURCE = Path("crates/litchi-iwa-protos/src/lib.rs")
-PAGES_TABLE_HIDDEN_AXES_CODEC_MODULE = "pages_hidden_state_codec"
+PAGES_TABLE_HIDDEN_AXES_CODEC_PUBLIC_SOURCE = Path("crates/litchi-iwa-codecs/src/table/mod.rs")
+PAGES_TABLE_HIDDEN_AXES_SCHEMA_SOURCE = Path("crates/litchi-iwa-protos/src/lib.rs")
+PAGES_TABLE_HIDDEN_AXES_CODEC_MODULE = "hidden_state"
 PAGES_TABLE_HIDDEN_AXES_CODEC_ALIAS_MODULE = "pages_hidden_axes_codec"
 PAGES_TABLE_HIDDEN_AXES_CODEC_ALIAS_ROUTE = re.compile(
     rf"(?<![A-Za-z0-9_#])(?:mod|use|pub[ \t\r\n]+use)[ \t\r\n]+"
@@ -4135,7 +4137,7 @@ def audit_pages_table_hidden_axes_facade_source_topology(
             f"codec source: {PAGES_TABLE_HIDDEN_AXES_CODEC_SOURCE}"
         )
     else:
-        codec_raw = codec_path.read_text(encoding="utf-8")
+        codec_raw = iwa_codec_source(codec_path)
         codec_source = _mask_rust_cfg_test_items(codec_raw)
         codec_code = _mask_rust_non_code(codec_source)
         if PAGES_TABLE_HIDDEN_AXES_UID_MAP_CODEC_MARKER.search(codec_code) is None:
@@ -4214,15 +4216,19 @@ def audit_pages_table_hidden_axes_facade_source_topology(
         codec_lib_source = _mask_rust_cfg_test_items(
             codec_lib_path.read_text(encoding="utf-8")
         )
-    codec_lib_code = _mask_rust_non_code(codec_lib_source)
-    alias_route = PAGES_TABLE_HIDDEN_AXES_CODEC_ALIAS_ROUTE.search(codec_lib_code)
-    if alias_route is not None:
-        line_number = codec_lib_code.count("\n", 0, alias_route.start()) + 1
-        violations.append(
-            "focused litchi-pages body-table hidden-axes codec retains its retired "
-            f"alias module {PAGES_TABLE_HIDDEN_AXES_CODEC_ALIAS_MODULE}: "
-            f"{PAGES_TABLE_HIDDEN_AXES_CODEC_PUBLIC_SOURCE}:{line_number}"
-        )
+    schema_path = root / PAGES_TABLE_HIDDEN_AXES_SCHEMA_SOURCE
+    schema = _mask_rust_cfg_test_items(
+        schema_path.read_text(encoding="utf-8") if schema_path.is_file() else ""
+    )
+    for path, source in ((codec_lib_path, codec_lib_source), (schema_path, schema)):
+        alias_route = PAGES_TABLE_HIDDEN_AXES_CODEC_ALIAS_ROUTE.search(_mask_rust_non_code(source))
+        if alias_route is not None:
+            line_number = source.count("\n", 0, alias_route.start()) + 1
+            violations.append(
+                "focused litchi-pages body-table hidden-axes codec retains its retired "
+                f"alias module {PAGES_TABLE_HIDDEN_AXES_CODEC_ALIAS_MODULE}: "
+                f"{path.relative_to(root)}:{line_number}"
+            )
     hidden_module_pattern = re.compile(
         rf"#\s*\[\s*doc\s*\(\s*hidden\s*\)\s*\][\s\r\n]*"
         rf"pub\s+mod\s+{re.escape(PAGES_TABLE_HIDDEN_AXES_CODEC_MODULE)}\b"
@@ -4235,25 +4241,17 @@ def audit_pages_table_hidden_axes_facade_source_topology(
         )
     generated_module = re.compile(
         rf"#\s*\[\s*doc\s*\(\s*hidden\s*\)\s*\][\s\r\n]*"
-        rf"mod\s+{re.escape(PAGES_TABLE_HIDDEN_AXES_CODEC_GENERATED_MODULE)}\b"
+        rf"pub\s+mod\s+{re.escape(PAGES_TABLE_HIDDEN_AXES_CODEC_GENERATED_MODULE)}\b"
     )
-    if generated_module.search(codec_lib_source) is None:
+    if generated_module.search(schema) is None:
         violations.append(
-            "focused litchi-pages body-table hidden-axes Buffa generated module must remain private: "
-            f"{PAGES_TABLE_HIDDEN_AXES_CODEC_PUBLIC_SOURCE}"
+            "focused litchi-pages body-table hidden-axes Buffa generated module must remain hidden: "
+            f"{PAGES_TABLE_HIDDEN_AXES_SCHEMA_SOURCE}"
         )
-    if PAGES_TABLE_HIDDEN_AXES_CODEC_GENERATED_INCLUDE not in codec_lib_source:
+    if PAGES_TABLE_HIDDEN_AXES_CODEC_GENERATED_INCLUDE not in schema:
         violations.append(
             "focused litchi-pages body-table hidden-axes Buffa generated module has the wrong include: "
-            f"{PAGES_TABLE_HIDDEN_AXES_CODEC_PUBLIC_SOURCE}"
-        )
-    if re.search(
-        rf"(?m)^\s*pub\s+mod\s+{re.escape(PAGES_TABLE_HIDDEN_AXES_CODEC_GENERATED_MODULE)}\b",
-        codec_lib_source,
-    ):
-        violations.append(
-            "focused litchi-pages body-table hidden-axes Buffa generated module must not be public: "
-            f"{PAGES_TABLE_HIDDEN_AXES_CODEC_PUBLIC_SOURCE}"
+            f"{PAGES_TABLE_HIDDEN_AXES_SCHEMA_SOURCE}"
         )
 
     projection_path = root / PAGES_TABLE_HIDDEN_AXES_CODEC_PROJECTION_SOURCE
