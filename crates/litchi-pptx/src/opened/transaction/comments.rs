@@ -10,11 +10,10 @@ impl Edit {
     fn comment_conformance(&self, slide: &litchi_opc::PackURI) -> Result<Conformance> {
         let owner = self.working.get_part(slide)?;
         Ok(
-            match crate::media_parts::document_conformance_with_limits(
+            match crate::media_parts::edit_conformance(
                 owner.blob(),
-                self.semantic_limits()
-                    .media_parts()
-                    .constrained_by_source(self.working.read_limits()),
+                self.semantic_limits().media_parts(),
+                self.working.read_limits(),
             )? {
                 crate::media_parts::Conformance::Transitional => Conformance::Transitional,
                 crate::media_parts::Conformance::Strict => Conformance::Strict,

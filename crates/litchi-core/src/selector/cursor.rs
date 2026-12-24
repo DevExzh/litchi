@@ -250,7 +250,7 @@ impl<'a> Cursor<'a> {
         Ok(Predicate::Filter(expr))
     }
 
-    fn index(&self, start: usize, end: usize) -> Result<Position> {
+    pub(super) fn index(&self, start: usize, end: usize) -> Result<Position> {
         let mut value: usize = 0;
         for &b in &self.src.as_bytes()[start..end] {
             value = value
