@@ -39,6 +39,16 @@ pub(crate) struct InlinePicture {
     pub(crate) wrapper: Option<crate::PictureCompatibilityKind>,
 }
 
+/// Position and ownership captured when a top-level row opens. The number of
+/// preceding body paragraphs is updated at the first cell. A paragraph
+/// mark closing a table is structural and has no matching body paragraph.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TableSource {
+    pub(crate) offset: usize,
+    pub(crate) body: Option<usize>,
+    pub(crate) separator: Option<usize>,
+}
+
 /// Source provenance for every retained destination text story.
 ///
 /// Entries are appended in parse order, which is also ascending key order, so
@@ -61,7 +71,8 @@ pub(crate) struct TextProvenance {
     pub(crate) pictures: Vec<InlinePicture>,
     pub(crate) unplaced_pictures: Vec<usize>,
     /// Main-story UTF-8 offsets of top-level tables, in table order.
-    table_starts: Vec<usize>,
+    pub(crate) table_starts: Vec<TableSource>,
+    pub(crate) cell_marks: bool,
     pub(crate) table_order: std::collections::BTreeMap<usize, (usize, usize)>,
     pub(crate) picture_order: std::collections::BTreeMap<usize, (usize, usize)>,
     /// Main-story event index, deletion index and UTF-8 offset inside the deletion.
@@ -121,18 +132,23 @@ impl TextProvenance {
             .map(|v| (v.1, &v.2))
     }
 
-    pub(crate) fn set_table_start(&mut self, index: usize, offset: usize) {
+    pub(crate) fn set_table_start(&mut self, index: usize, offset: usize, body: Option<usize>) {
+        let table = TableSource {
+            offset,
+            body,
+            separator: None,
+        };
         // An empty provisional table has no semantic table record. Reuse
         // its slot when the next table begins at the same index.
         if let Some(start) = self.table_starts.get_mut(index) {
-            *start = offset;
+            *start = table;
         } else if index == self.table_starts.len() {
-            self.table_starts.push(offset);
+            self.table_starts.push(table);
         }
     }
 
     pub(crate) fn table_start(&self, index: usize) -> Option<usize> {
-        self.table_starts.get(index).copied()
+        self.table_starts.get(index).map(|v| v.offset)
     }
 
     pub(crate) fn push_cell(&mut self, key: CellKey, source: StorySource) {
@@ -226,4 +242,19 @@ fn lookup<'a, K: Ord>(entries: &'a [(K, StorySource)], key: &K) -> Option<&'a St
         .ok()
         .and_then(|index| entries.get(index))
         .map(|(_, source)| source)
+}
+
+impl crate::Package {
+    /// Number of preceding paragraphs and possible loss of character formatting, notes or
+    /// bookmarks when projecting tables as plain text cells. A table from a
+    /// different story or with no source anchor has no replay position.
+    #[must_use]
+    pub fn table_replay_position(&self, index: usize) -> Option<(usize, bool)> {
+        let provenance = self.model().text_provenance();
+        let table = provenance.table_starts.get(index)?;
+        Some((
+            table.body?,
+            provenance.formatted_cell_text || provenance.cell_marks,
+        ))
+    }
 }

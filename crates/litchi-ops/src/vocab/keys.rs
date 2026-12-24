@@ -510,7 +510,7 @@ pub const CUSTOM_STYLE: PropKey<bool> = PropKey::new("customStyle");
 /// `customWidth` (bool, read only): column in xls, xlsb, xlsx.
 pub const CUSTOM_WIDTH: PropKey<bool> = PropKey::new("customWidth");
 
-/// `data` (string): chart, table in docx, keynote, pages, pptx, xlsx.
+/// `data` (string): chart, table in docx, keynote, pages, pptx, rtf, xlsx.
 pub const DATA: PropKey<Text> = PropKey::new("data");
 
 /// `dataCaption` (string, read only): pivottable in xlsx.
@@ -1839,8 +1839,14 @@ pub const SNAP_TO_GRID: PropKey<bool> = PropKey::new("snapToGrid");
 /// `softEdge` (string): picture, placeholder, shape in ods, pptx, xls, xlsb, xlsx.
 pub const SOFT_EDGE: PropKey<Text> = PropKey::new("softEdge");
 
+/// `sort` (string): range, sheet in xlsx.
+pub const SORT: PropKey<Text> = PropKey::new("sort");
+
 /// `sortByField` (string, read only): pivottable in xlsx.
 pub const SORT_BY_FIELD: PropKey<Text> = PropKey::new("sortByField");
+
+/// `sortHeader` (bool): range, sheet in xlsx.
+pub const SORT_HEADER: PropKey<bool> = PropKey::new("sortHeader");
 
 /// `source` (string, read only): audio, chart, detectedtable, frame, media, ole, picture, pivottable, video in odi, odp, xls, xlsb, xlsx.
 pub const SOURCE: PropKey<Text> = PropKey::new("source");
@@ -3751,7 +3757,7 @@ pub mod column {
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
     /// `name` (string), scoped to the `column` element.
-    /// Declared by odb.
+    /// Declared by odb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `numberformat` (string), scoped to the `column` element.
@@ -9124,6 +9130,14 @@ pub mod range {
     /// Declared by xlsx.
     pub const RUNS: PropKey<Text> = PropKey::new("runs");
 
+    /// `sort` (string), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const SORT: PropKey<Text> = PropKey::new("sort");
+
+    /// `sortHeader` (bool), scoped to the `range` element.
+    /// Declared by xlsx.
+    pub const SORT_HEADER: PropKey<bool> = PropKey::new("sortHeader");
+
     /// `strike` (bool), scoped to the `range` element.
     /// Declared by ods, xlsb, xlsx.
     pub const STRIKE: PropKey<bool> = PropKey::new("strike");
@@ -9376,7 +9390,7 @@ pub mod row {
     pub const COLLAPSED: PropKey<bool> = PropKey::new("collapsed");
 
     /// `cols` (int), scoped to the `row` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf, xlsx.
     pub const COLS: PropKey<i64> = PropKey::new("cols");
 
     /// `customHeight` (bool, read only), scoped to the `row` element.
@@ -11271,6 +11285,14 @@ pub mod sheet {
     /// Declared by ods.
     pub const ROW_GROUPS: PropKey<Text> = PropKey::new("rowGroups");
 
+    /// `sort` (string), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const ROW_SORT: PropKey<Text> = PropKey::new("sort");
+
+    /// `sortHeader` (bool), scoped to the `sheet` element.
+    /// Declared by xlsx.
+    pub const SORT_HEADER: PropKey<bool> = PropKey::new("sortHeader");
+
     /// `tabColor` (color), scoped to the `sheet` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const TAB_COLOR: PropKey<Color> = PropKey::new("tabColor");
@@ -12260,7 +12282,7 @@ pub mod table {
     pub const COLUMNS: PropKey<i64> = PropKey::new("columns");
 
     /// `data` (string), scoped to the `table` element.
-    /// Declared by docx, keynote, pages, pptx.
+    /// Declared by docx, keynote, pages, pptx, rtf.
     pub const DATA: PropKey<Text> = PropKey::new("data");
 
     /// `description` (string), scoped to the `table` element.

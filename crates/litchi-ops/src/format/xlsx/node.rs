@@ -1304,7 +1304,10 @@ impl<'f> Node<'f> {
             },
             Item::Range(range) => (
                 RANGE_PROPS,
-                Props::Range(range.grid.is_exact_merge(range.rect)?),
+                Props::Range(
+                    range.grid.is_exact_merge(range.rect)?,
+                    self.range_sort(range.rect, requested)?,
+                ),
             ),
             Item::Row(row) => (ROW_PROPS, Props::Row(row.grid.row(row.index)?)),
             Item::Column(column) => (
@@ -1747,7 +1750,7 @@ pub(crate) enum Props<'a> {
     },
     Cell(CellProps<'a>, crate::format::workbook::links::CellInfo),
     CellInfo(crate::format::workbook::links::CellInfo),
-    Range(bool),
+    Range(bool, Option<String>),
     Row(xlsx::Row<'a>),
     Column(xlsx::Column<'a>),
     Table(&'a xlsx::Table),
@@ -1781,7 +1784,7 @@ impl fmt::Debug for Props<'_> {
             Self::Workbook(..) => "Workbook",
             Self::Sheet { .. } => "Sheet",
             Self::Cell(..) | Self::CellInfo(_) => "Cell",
-            Self::Range(_) => "Range",
+            Self::Range(..) => "Range",
             Self::Row(_) => "Row",
             Self::Column(_) => "Column",
             Self::Table(_) => "Table",
@@ -1864,8 +1867,9 @@ impl<'a> Props<'a> {
                 Some(key) => cell.get(key),
                 None => info.value(CELL_PROPS.get(index)?.name),
             },
-            Self::Range(merge) => match RangeKey::at(index)? {
+            Self::Range(merge, ref sort) => match RangeKey::at(index)? {
                 RangeKey::Merge => Some(Value::Bool(merge)),
+                RangeKey::Sort => sort.clone().map(|s| Value::Text(s.into())),
             },
             Self::Row(row) => row_value(row, RowKey::at(index)?),
             Self::Column(column) => column_value(column, ColumnKey::at(index)?),

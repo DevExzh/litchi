@@ -1584,7 +1584,9 @@ PropertyKey: TypeAlias = Literal[
     "smooth",
     "snapToGrid",
     "softEdge",
+    "sort",
     "sortByField",
+    "sortHeader",
     "source",
     "sourceName",
     "sourceRange",
@@ -2214,7 +2216,7 @@ CellProps = TypedDict(
         "url": str,
         "valign": Literal["bottom", "center", "distributed", "justify", "top"],
         "value": Union[bool, int, float, str],
-        "width": str,
+        "width": Union[int, float, str, Length],
         "wrap": bool,
         "wraptext": bool,
     },
@@ -2456,8 +2458,10 @@ ColbreakProps = TypedDict(
 ColumnProps = TypedDict(
     "ColumnProps",
     {
+        "hidden": bool,
+        "name": str,
         "text": str,
-        "width": str,
+        "width": Union[int, float, str],
     },
     total=False,
 )

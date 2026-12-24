@@ -18,7 +18,7 @@ use super::{
 use litchi_ooxml_common::custom_xml::valid_guid;
 use litchi_ooxml_common::xml::{decode_xml_reference, unqualified_attribute_value};
 
-const THREADED_COMMENTS_NAMESPACE: &[u8] =
+pub(crate) const THREADED_COMMENTS_NAMESPACE: &[u8] =
     b"http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments";
 
 /// Validate an optional threaded-comment timestamp.
