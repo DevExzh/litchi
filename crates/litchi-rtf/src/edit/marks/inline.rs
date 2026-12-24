@@ -50,7 +50,7 @@ pub struct InlineObject {
 
 #[derive(Debug)]
 enum Expected {
-    Picture(super::picture::PicturePatch),
+    Picture(Box<super::picture::PicturePatch>),
     Field(String, String),
     Bookmark(String),
 }

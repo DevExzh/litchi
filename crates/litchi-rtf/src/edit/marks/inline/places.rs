@@ -95,14 +95,16 @@ impl InlinePlaces {
         let p = self.paragraphs.get(paragraph)?;
         let mut at = p.start;
         if index > 0 {
-            let mut ends = Vec::new();
-            for kind in self.ends.iter().take(2) {
-                let kind = kind.as_deref()?;
-                let range = before(kind, self.previous(paragraph))..before(kind, p.text);
-                ends.extend_from_slice(kind.get(range)?);
-            }
-            ends.sort_unstable();
-            at = *ends.get(index - 1)?;
+            let pictures = self.ends.first()?.as_deref()?;
+            let links = self.ends.get(1)?.as_deref()?;
+            let children = |at| before(pictures, at) + before(links, at);
+            let first = self.previous(paragraph);
+            let wanted = children(first) + index;
+            at = [pictures, links]
+                .into_iter()
+                .flat_map(|ends| ends.get(before(ends, first)..).unwrap_or_default())
+                .copied()
+                .find(|&end| end <= p.text && children(end) == wanted)?;
         }
         Some(InlinePlace {
             at,

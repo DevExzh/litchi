@@ -47,12 +47,14 @@ fn invalid(key: &str) -> Error {
     refuse(Code::InvalidValue, key, "invalid RTF field value".into())
 }
 
+type Values<'a> = [Option<(&'a str, &'a str)>; 10];
+
 /// The assigned texts in the order of `names`, each with its spelled key.
 fn values<'a>(
     props: &'a Props<'_>,
     names: &[&str],
     aliases: &[(&str, usize)],
-) -> Result<[Option<(&'a str, &'a str)>; 10]> {
+) -> Result<Values<'a>> {
     let mut values = [None; 10];
     for (key, value) in props.iter() {
         let key = key.as_str();
@@ -106,10 +108,16 @@ fn missing(key: &str) -> Error {
 
 /// The encoded field and whether it reads back as a link.
 pub(super) fn create(node: &NewNode<'_>) -> Result<(InlineObject, bool)> {
-    if node.kind() == Some(K::Hyperlink) {
-        return link(node.props()).map(|object| (object, true));
+    let is_link = node.kind() == Some(K::Hyperlink);
+    let (names, aliases) = if is_link {
+        (LINK, [].as_slice())
+    } else {
+        (FIELD, ALIASES)
+    };
+    let values = values(node.props(), names, aliases)?;
+    if is_link {
+        return link(node.props(), values).map(|object| (object, true));
     }
-    let values = values(node.props(), FIELD, ALIASES)?;
     let text = |i: usize| values[i].map(|(_, text)| text);
     let (code, cached) = if let Some((key, code)) = values[1] {
         // The raw instruction takes precedence over all typed properties.
@@ -143,13 +151,11 @@ pub(super) fn create(node: &NewNode<'_>) -> Result<(InlineObject, bool)> {
         )
         .map_err(|error| {
             // Name the key as it was typed.
-            let spelled = FIELD
-                .iter()
-                .position(|name| error.property_wire() == Some(name))
-                .and_then(|i| values[i]);
-            match spelled {
-                Some((key, _)) => error.with_property_wire(key.to_owned()),
-                None => error,
+            let mut named = FIELD.iter().zip(values);
+            let named = named.find(|(name, _)| error.property_wire() == Some(name));
+            match named {
+                Some((_, Some((key, _)))) => error.with_property_wire(key.to_owned()),
+                _ => error,
             }
             .with_format(FileFormat::Rtf)
         })?
@@ -162,8 +168,7 @@ pub(super) fn create(node: &NewNode<'_>) -> Result<(InlineObject, bool)> {
     Ok((InlineObject::field(code.trim(), result)?, is_link))
 }
 
-fn link(props: &Props<'_>) -> Result<InlineObject> {
-    let values = values(props, LINK, &[])?;
+fn link(props: &Props<'_>, values: Values<'_>) -> Result<InlineObject> {
     for (key, text) in values.into_iter().take(3).skip(1).flatten() {
         if text.trim().is_empty() {
             return Err(invalid(key));

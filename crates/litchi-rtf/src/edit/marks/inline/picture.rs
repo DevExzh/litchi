@@ -102,7 +102,7 @@ impl InlineObject {
             bytes.extend_from_slice(&[hex_digit(b >> 4, false), hex_digit(b & 15, false)]);
         }
         bytes.extend_from_slice(b"}}}");
-        Ok(Self::new(bytes, Expected::Picture(patch)))
+        Ok(Self::new(bytes, Expected::Picture(Box::new(patch))))
     }
 }
 
