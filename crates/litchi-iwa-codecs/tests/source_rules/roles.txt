@@ -474,6 +474,8 @@ tests/keynote_table_physical_sort_codec.rs test
 tests/numbers_table_cell_fraction_format_codec.rs test
 tests/numbers_table_physical_sort_codec.rs test
 tests/package_metadata_media_codec.rs test
+tests/package_metadata_media_codec/inspection.rs test
+tests/package_metadata_media_codec/rewrite.rs test
 tests/pages_hidden_state_limits.rs test
 tests/source_rules.rs test
 tests/source_rules/archive.rs test
