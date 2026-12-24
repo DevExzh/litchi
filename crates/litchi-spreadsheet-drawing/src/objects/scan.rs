@@ -75,14 +75,10 @@ pub(super) fn inventory<C: Color>(
                     b"from" => marker_slot = Some(0),
                     b"to" => marker_slot = Some(1),
                     b"ext" => {
-                        extent = attribute(&element, b"cx")
-                            .zip(attribute(&element, b"cy"))
-                            .and_then(|(cx, cy)| Some((cx.parse().ok()?, cy.parse().ok()?)));
+                        extent = coordinates(&element, b"cx", b"cy");
                     },
                     b"pos" => {
-                        position = attribute(&element, b"x")
-                            .zip(attribute(&element, b"y"))
-                            .and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
+                        position = coordinates(&element, b"x", b"y");
                     },
                     b"clientData" => {},
                     object => {
@@ -155,11 +151,7 @@ pub(super) fn inventory<C: Color>(
                         object.opacity = picture::read_opacity(&element);
                     },
                     b"xfrm" if depth == 4 && own => {
-                        object.rotation = attribute(&element, b"rot")
-                            .and_then(|rot| rot.parse::<f64>().ok())
-                            .map(|rot| rot / 60_000.0);
-                        object.flip_h = flag(attribute(&element, b"flipH"));
-                        object.flip_v = flag(attribute(&element, b"flipV"));
+                        (object.rotation, object.flip_h, object.flip_v) = transform(&element);
                     },
                     b"prstGeom" if depth == 4 => {
                         object.geometry = attribute(&element, b"prst");
@@ -243,18 +235,7 @@ pub(super) fn inventory<C: Color>(
                     },
                     b"blip" => object.embed = relationship_attribute(&element, b"embed"),
                     b"bodyPr" => {
-                        object.valign = attribute(&element, b"anchor")
-                            .and_then(|value| VerticalAlign::parse(&value));
-                        let insets = fields(&element, [b"lIns", b"tIns", b"rIns", b"bIns"])
-                            .map(|raw| raw.and_then(|v| v.parse::<i64>().ok()));
-                        if insets.iter().any(Option::is_some) {
-                            // The schema defaults: 0.1in left and right, 0.05in
-                            // top and bottom.
-                            let defaults = [91_440, 45_720, 91_440, 45_720];
-                            object.margin = Some(
-                                [0, 1, 2, 3].map(|side| insets[side].unwrap_or(defaults[side])),
-                            );
-                        }
+                        object.valign = body_properties(&element, &mut object.margin);
                     },
                     b"p" if stack
                         .last()
@@ -266,15 +247,11 @@ pub(super) fn inventory<C: Color>(
                         object.align = attribute(&element, b"algn").and_then(|v| Align::parse(&v));
                     },
                     b"rPr" if first_run => {
-                        let [bold, italic, underline, size] =
-                            fields(&element, [b"b", b"i", b"u", b"sz"]);
-                        object.font.bold = bold.map(|v| v == "1" || v == "true");
-                        object.font.italic = italic.map(|v| v == "1" || v == "true");
-                        object.font.underline = underline
-                            .and_then(|value| Underline::from_dml(&value).ok())
-                            .filter(|underline| *underline != Underline::None);
-                        object.font.size =
-                            size.and_then(|v| v.parse::<f64>().ok()).map(|v| v / 100.0);
+                        let run = run_properties(&element);
+                        object.font.bold = run.bold;
+                        object.font.italic = run.italic;
+                        object.font.underline = run.underline;
+                        object.font.size = run.size;
                     },
                     b"latin"
                         if first_run
@@ -303,11 +280,7 @@ pub(super) fn inventory<C: Color>(
             },
             Event::Text(text) if marker_field.is_some() => {
                 if let (Some(slot), Some(field)) = (marker_slot, marker_field) {
-                    let value = String::from_utf8_lossy(text.as_ref())
-                        .trim()
-                        .parse()
-                        .unwrap_or(0);
-                    markers[slot].values[field] = value;
+                    markers[slot].values[field] = marker_value(text.as_ref());
                 }
             },
             Event::GeneralRef(reference) if in_text => {
@@ -348,27 +321,7 @@ pub(super) fn inventory<C: Color>(
                         .take()
                         .unwrap_or_else(|| Element::new(ElementKind::Other, 0..0));
                     object.span = anchor_start..end;
-                    let marker = |scan: &MarkerScan| Marker {
-                        col: u32::try_from(scan.values[0]).unwrap_or(0),
-                        col_offset: scan.values[1],
-                        row: u32::try_from(scan.values[2]).unwrap_or(0),
-                        row_offset: scan.values[3],
-                    };
-                    object.placement = match local {
-                        b"twoCellAnchor" => Some(Placement::TwoCell {
-                            from: marker(&markers[0]),
-                            to: marker(&markers[1]),
-                        }),
-                        b"oneCellAnchor" => extent.map(|(cx, cy)| Placement::OneCell {
-                            from: marker(&markers[0]),
-                            cx,
-                            cy,
-                        }),
-                        b"absoluteAnchor" => position
-                            .zip(extent)
-                            .map(|((x, y), (cx, cy))| Placement::Absolute { x, y, cx, cy }),
-                        _ => None,
-                    };
+                    object.placement = placement(local, &markers, extent, position);
                     if object.kind == ElementKind::Shape && !paragraphs.is_empty() {
                         let text = paragraphs.join("\n");
                         object.text = Some(text);
@@ -389,4 +342,96 @@ pub(super) fn inventory<C: Color>(
     }
     let root_close = root_close.ok_or_else(|| invalid("the drawing part has no closed root"))?;
     Ok((elements, root_close, max_id))
+}
+
+// The inventory is specialized for each host color type. Keep the
+// color-independent anchor and text decoders shared across those scans.
+#[inline(never)]
+fn marker_value(text: &[u8]) -> i64 {
+    String::from_utf8_lossy(text).trim().parse().unwrap_or(0)
+}
+
+#[inline(never)]
+fn coordinates(tag: &BytesStart<'_>, x: &[u8], y: &[u8]) -> Option<(i64, i64)> {
+    Some((
+        attribute(tag, x)?.parse().ok()?,
+        attribute(tag, y)?.parse().ok()?,
+    ))
+}
+
+#[inline(never)]
+fn transform(element: &BytesStart<'_>) -> (Option<f64>, bool, bool) {
+    let rotation = attribute(element, b"rot")
+        .and_then(|rot| rot.parse::<f64>().ok())
+        .map(|rot| rot / 60_000.0);
+    let flip_h = flag(attribute(element, b"flipH"));
+    let flip_v = flag(attribute(element, b"flipV"));
+    (rotation, flip_h, flip_v)
+}
+
+#[inline(never)]
+fn placement(
+    local: &[u8],
+    markers: &[MarkerScan; 2],
+    extent: Option<(i64, i64)>,
+    position: Option<(i64, i64)>,
+) -> Option<Placement> {
+    let marker = |scan: &MarkerScan| Marker {
+        col: u32::try_from(scan.values[0]).unwrap_or(0),
+        col_offset: scan.values[1],
+        row: u32::try_from(scan.values[2]).unwrap_or(0),
+        row_offset: scan.values[3],
+    };
+    match local {
+        b"twoCellAnchor" => Some(Placement::TwoCell {
+            from: marker(&markers[0]),
+            to: marker(&markers[1]),
+        }),
+        b"oneCellAnchor" => extent.map(|(cx, cy)| Placement::OneCell {
+            from: marker(&markers[0]),
+            cx,
+            cy,
+        }),
+        b"absoluteAnchor" => position
+            .zip(extent)
+            .map(|((x, y), (cx, cy))| Placement::Absolute { x, y, cx, cy }),
+        _ => None,
+    }
+}
+
+#[inline(never)]
+fn body_properties(
+    element: &BytesStart<'_>,
+    margin: &mut Option<[i64; 4]>,
+) -> Option<VerticalAlign> {
+    let valign = attribute(element, b"anchor").and_then(|value| VerticalAlign::parse(&value));
+    let insets = fields(element, [b"lIns", b"tIns", b"rIns", b"bIns"])
+        .map(|raw| raw.and_then(|v| v.parse::<i64>().ok()));
+    if insets.iter().any(Option::is_some) {
+        // The schema defaults: 0.1in left and right, 0.05in
+        // top and bottom.
+        let defaults = [91_440, 45_720, 91_440, 45_720];
+        *margin = Some([0, 1, 2, 3].map(|side| insets[side].unwrap_or(defaults[side])));
+    }
+    valign
+}
+
+struct RunProperties {
+    bold: Option<bool>,
+    italic: Option<bool>,
+    underline: Option<Underline>,
+    size: Option<f64>,
+}
+
+#[inline(never)]
+fn run_properties(element: &BytesStart<'_>) -> RunProperties {
+    let [bold, italic, underline, size] = fields(element, [b"b", b"i", b"u", b"sz"]);
+    RunProperties {
+        bold: bold.map(|v| v == "1" || v == "true"),
+        italic: italic.map(|v| v == "1" || v == "true"),
+        underline: underline
+            .and_then(|value| Underline::from_dml(&value).ok())
+            .filter(|underline| *underline != Underline::None),
+        size: size.and_then(|v| v.parse::<f64>().ok()).map(|v| v / 100.0),
+    }
 }
