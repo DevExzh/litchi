@@ -156,8 +156,14 @@ impl<'a> TextProperties<'a> {
         self.raw(7)?.parse().ok()
     }
 }
-fn unquote(name: &str) -> &str {
-    name.trim_matches(['\'', '"'])
+/// Strip one matching pair of family delimiters, preserving embedded quotes.
+pub(super) fn unquote(name: &str) -> &str {
+    for quote in ['\'', '"'] {
+        if let Some(inner) = name.strip_prefix(quote).and_then(|s| s.strip_suffix(quote)) {
+            return inner;
+        }
+    }
+    name
 }
 
 fn language_parts(tag: &str) -> [Option<&str>; 4] {

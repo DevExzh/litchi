@@ -139,3 +139,71 @@ fn matching_typed_aliases_agree_in_either_order() {
         }
     }
 }
+
+#[test]
+fn disabling_double_strike_sees_the_staged_line_type() {
+    let file = blank();
+    let items = [
+        ("dstrike", "true"),
+        ("strike", "true"),
+        ("dstrike", "false"),
+    ]
+    .map(|pair| assignment(RUN, false, Props::from_wire([pair])).0);
+    let mut sequential = file.clone();
+    for item in &items {
+        sequential = sequential.set(RUN, item.props.clone().unwrap()).unwrap();
+    }
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let edit = file.batch(&items, mode).unwrap();
+        for key in ["strike", "dstrike"] {
+            assert_eq!(prop(&sequential, RUN, key).as_deref(), Some("false"));
+            assert_eq!(prop(edit.file(), RUN, key), prop(&sequential, RUN, key));
+        }
+    }
+}
+
+#[test]
+fn malformed_languages_are_errors_even_in_warning_mode() {
+    let file = blank();
+    let options = Options::new().unsupported(Unsupported::Warn);
+    for key in ["Lang.Latin", "Lang.EA", "LANG.cs"] {
+        for value in ["", "🙂", "en--US", "123"] {
+            let item = assignment(
+                RUN,
+                false,
+                Props::from_wire([(key, value), ("italic", "true")]),
+            )
+            .0;
+            let err = file.batch_with(&[item], &options).unwrap_err();
+            assert_eq!(err.code(), Code::InvalidValue);
+            assert_eq!(err.property_wire(), Some(key));
+        }
+        let item = assignment(
+            RUN,
+            false,
+            Props::from_wire([(key, "en_US"), ("italic", "true")]),
+        )
+        .0;
+        let edit = file.batch_with(&[item], &options).unwrap();
+        assert_eq!(prop(edit.file(), RUN, "italic").as_deref(), Some("true"));
+        assert_eq!(prop(edit.file(), RUN, key), None);
+    }
+}
+
+#[test]
+fn quoted_font_family_names_round_trip_without_losing_literal_quotes() {
+    for key in ["font.latin", "font.ea", "font.cs"] {
+        for name in ["\"Q\"", "'O'", "O'Neil", "\"Two Words\"", "'One", "Two'"] {
+            let props = Props::from_wire([(key, name)]);
+            let file = blank().set(RUN, props.clone()).unwrap();
+            assert_eq!(prop(&file, RUN, key).as_deref(), Some(name));
+            let same = file.set(RUN, props).unwrap();
+            assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+            let replay = litchi_ops::create(super::FileFormat::Odt)
+                .unwrap()
+                .batch(file.dump().unwrap().items(), BatchMode::Atomic)
+                .unwrap();
+            assert_eq!(prop(replay.file(), RUN, key).as_deref(), Some(name));
+        }
+    }
+}

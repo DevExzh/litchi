@@ -242,7 +242,16 @@ fn character(
         6..=8 => {
             let tag = required(text_of(value, key)?, key)?;
             if !litchi_odt::body::ScriptUpdate::valid_language(&tag) {
-                return Err(unsupported());
+                // Office also accepts locale spellings such as en_US.
+                if tag.contains(['_', ' '])
+                    && litchi_odt::body::ScriptUpdate::valid_language(&tag.replace(['_', ' '], "-"))
+                {
+                    return Err(unsupported());
+                }
+                return Err(super::refusal(
+                    super::Code::InvalidValue,
+                    "expected a language tag such as en-US",
+                ));
             }
             scripts.languages[offset - 6] = Some(tag);
         },

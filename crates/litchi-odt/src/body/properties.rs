@@ -65,8 +65,9 @@ fn italic(style: &str) -> bool {
 }
 
 fn family(font: &str) -> String {
-    if font.contains(' ') {
-        format!("'{font}'")
+    if font.contains(' ') || font.starts_with(['\'', '"']) {
+        let quote = if font.contains('\'') { '"' } else { '\'' };
+        format!("{quote}{font}{quote}")
     } else {
         font.to_owned()
     }
@@ -206,11 +207,9 @@ impl<'a> TextProperties<'a> {
     /// The font: `style:font-name`, else `fo:font-family` without quotes.
     #[must_use]
     pub fn font(&self) -> Option<&str> {
-        self.fields[6].as_deref().or_else(|| {
-            self.fields[7]
-                .as_deref()
-                .map(|family| family.trim_matches(|c| c == '\'' || c == '"'))
-        })
+        self.fields[6]
+            .as_deref()
+            .or_else(|| self.fields[7].as_deref().map(scripts::unquote))
     }
 
     /// `fo:background-color` (`#rrggbb` or `transparent`); `None` when

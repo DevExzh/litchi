@@ -27,6 +27,12 @@ impl TextPropertyUpdate {
         }
         if later.effects.double_strike == Some(true) {
             self.strike = None;
+        } else if later.effects.double_strike == Some(false)
+            && self.effects.double_strike == Some(true)
+        {
+            // Disabling a staged double line removes it, even when an
+            // intervening strike=true left its type unchanged.
+            self.strike = Some(false);
         }
         self.effects.merge(later.effects);
         if self.scripts.is_some() || later.scripts.is_some() {
