@@ -28,7 +28,14 @@ fn excel_plot_settings_reopen_repeat_and_undo() {
         (4, "legend", "top", "left"),
         (1, "legend.overlay", "false", "true"),
         (1, "chartFill", "bg1", "#125678"),
+        (1, "plotFill", "none", "#FF0000"),
         (2, "dispBlanksAs", "zero", "gap"),
+        (2, "dispBlanksAs", "zero", "span"),
+        (3, "dispBlanksAs", "gap", "zero"),
+        (11, "dispBlanksAs", "zero", "span"),
+        (14, "dispBlanksAs", "gap", "zero"),
+        (15, "dispBlanksAs", "gap", "zero"),
+        (16, "dispBlanksAs", "gap", "zero"),
         (10, "gapdepth", "150", "220"),
         (7, "bubbleScale", "100", "240"),
         (3, "firstSliceAngle", "0", "120"),
@@ -195,4 +202,23 @@ fn classic_plot_fill_reads_staged_edits_and_dump_warns_once() {
             .iter()
             .all(|item| item.path.as_deref().is_none_or(|p| !p.contains("/chart[")))
     );
+}
+
+#[test]
+fn frame_defaults_are_independent_of_the_chart_background() {
+    let file = families();
+    let path = "/sheet[1]/chart[1]";
+    for props in [
+        props! {Key::wire("chartAreaFill")=>"background1",Key::wire("plotFill")=>"none"},
+        props! {Key::wire("plotFill")=>"none",Key::wire("chartFill")=>"BG1"},
+    ] {
+        let before = file.to_bytes().unwrap();
+        assert!(file.set(path, props.clone()).unwrap().to_bytes().unwrap() == before);
+        let changed = file
+            .set(path, props! {Key::wire("chartFill")=>"red"})
+            .unwrap();
+        let after = changed.set(path, props).unwrap();
+        assert_eq!(property(&after, path, "chartFill").as_deref(), Some("bg1"));
+        assert_eq!(property(&after, path, "plotFill").as_deref(), Some("none"));
+    }
 }
