@@ -122,6 +122,7 @@ mod pattern;
 mod pictures;
 mod stops;
 
+pub use background::{BackgroundEdit, BackgroundTarget};
 pub use gradient::LinearGradient;
 
 impl Transaction {
@@ -282,7 +283,15 @@ impl Transaction {
             let store = pictures::FillStore::register(&presentation, &[paint])?;
             let before = presentation.record_bytes_in_snapshot(persist_id)?;
             let after = crate::hyperlink::edit::rewrite_slide_shape(before, id, &mut |shape| {
-                rewrite_fill(shape, changes, limits, &defaults, attached, store.slot(0))
+                rewrite_fill(
+                    shape,
+                    changes,
+                    limits,
+                    &defaults,
+                    attached,
+                    store.slot(0),
+                    None,
+                )
             })?;
             if after == before {
                 return Ok(());
@@ -711,7 +720,7 @@ fn rewrite(
     defaults: &super::effective::Defaults<'_>,
     attached: bool,
 ) -> Result<Vec<u8>> {
-    rewrite_fill(shape, changes, limits, defaults, attached, (0, false))
+    rewrite_fill(shape, changes, limits, defaults, attached, (0, false), None)
 }
 
 fn rewrite_fill(
@@ -721,6 +730,7 @@ fn rewrite_fill(
     defaults: &super::effective::Defaults<'_>,
     attached: bool,
     (slot, appended): (u32, bool),
+    placement: Option<bitmap::Placement>,
 ) -> Result<Vec<u8>> {
     let mut fields = Fields::default();
     let mut secondary = Vec::new();
@@ -842,6 +852,9 @@ fn rewrite_fill(
             preset = *kind;
         }
         fields.apply(change, &inherited, slot)?;
+    }
+    if let Some(placement) = placement {
+        fields.place(placement)?;
     }
     if secondary.into_iter().any(|(id, other, complex)| {
         let Some(field) = fields.0.get(&id) else {

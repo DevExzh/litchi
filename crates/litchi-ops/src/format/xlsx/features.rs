@@ -42,7 +42,7 @@ use super::node::{Item, Node, Sheet, SheetHandle};
 use super::spec::Kind;
 use super::{Xlsx, XlsxOwner};
 use crate::error::{Code, Error, Result};
-use crate::node::spec::{Access as Flags, GapSpec, PropSpec, Subject};
+use crate::node::spec::{Access as Flags, GapSpec, PropSpec};
 use crate::node::{PathStep, Preview, Value};
 use crate::path::navigate::{Lookup, Select};
 use crate::registry::{Access, Alias, Constraint, Entry, Table};
@@ -913,21 +913,6 @@ const SHEET_COLOR: ValueType = ValueType::Color(ColorContext::Spreadsheet);
 const DRAWING_COLOR: ValueType = ValueType::Color(ColorContext::Drawing);
 const FONT_SIZE: ValueType = ValueType::Length(LengthSpec::FONT_SIZE);
 
-const fn effect_gap(element: &'static str, key: &'static str) -> GapSpec {
-    GapSpec {
-        subject: Subject::PropertyWire { element, key },
-        code: Code::UnsupportedProperty,
-        follow_up: "drawing effects, crops and gradient fills",
-        reason: "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet",
-    }
-}
-
-static SHAPE_GRADIENT_GAP: GapSpec = effect_gap("shape", "gradientFill");
-static SHAPE_SHADOW_GAP: GapSpec = effect_gap("shape", "shadow");
-static SHAPE_GLOW_GAP: GapSpec = effect_gap("shape", "glow");
-static SHAPE_REFLECTION_GAP: GapSpec = effect_gap("shape", "reflection");
-static SHAPE_SOFT_EDGE_GAP: GapSpec = effect_gap("shape", "softEdge");
-
 macro_rules! keyed {
     (static $key:ident, $($fields:tt)*) => { keyed!(@table static $key, $($fields)*); };
     ($key:ident, $($fields:tt)*) => { keyed!(@table const $key, $($fields)*); };
@@ -1138,10 +1123,14 @@ pub(crate) enum ShapeKey {
     FlipV,
     FlipBoth,
     Margin,
-    Pending,
+    GradientFill,
+    Shadow,
+    Glow,
+    Reflection,
+    SoftEdge,
 }
 
-keyed!(ShapeKey, ShapeKey, SHAPE_TABLE, SHAPE_PROPS, SHAPE_KEYS, [
+keyed!(static ShapeKey, ShapeKey, SHAPE_TABLE, SHAPE_PROPS, SHAPE_KEYS, [
     entry(read("name", TEXT), Access::SetAndAdd(ShapeKey::Name)) => Name,
     entry(read("text", TEXT), Access::SetAndAdd(ShapeKey::Text)) => Text,
     entry(read("geometry", TEXT), Access::SetAndAdd(ShapeKey::Geometry)) => Geometry,
@@ -1161,18 +1150,18 @@ keyed!(ShapeKey, ShapeKey, SHAPE_TABLE, SHAPE_PROPS, SHAPE_KEYS, [
     entry(read("valign", TEXT), Access::SetAndAdd(ShapeKey::Valign)) => Valign,
     entry(read("rotation", NUMBER), Access::SetAndAdd(ShapeKey::Rotation)) => Rotation,
     entry(read("flip", TEXT), Access::SetAndAdd(ShapeKey::Flip)) => Flip,
-    entry(read("hyperlink", TEXT), Access::ReadOnly) => Hyperlink,
+    clearable(read("hyperlink", TEXT), Access::SetAndAdd(ShapeKey::Hyperlink)) => Hyperlink,
     clearable(read("alt", TEXT), Access::SetAndAdd(ShapeKey::Alt)) => Alt,
     entry(write_only("anchor", TEXT), Access::Add(ShapeKey::Anchor)) => Anchor,
     entry(write_only("flipH", BOOL), Access::SetAndAdd(ShapeKey::FlipH)) => FlipH,
     entry(write_only("flipV", BOOL), Access::SetAndAdd(ShapeKey::FlipV)) => FlipV,
     entry(write_only("flipBoth", BOOL), Access::SetAndAdd(ShapeKey::FlipBoth)) => FlipBoth,
     entry(read("margin", TEXT), Access::SetAndAdd(ShapeKey::Margin)) => Margin,
-    entry(write_only("gradientFill", TEXT), Access::Gap(&SHAPE_GRADIENT_GAP)) => Pending,
-    entry(write_only("shadow", TEXT), Access::Gap(&SHAPE_SHADOW_GAP)) => Pending,
-    entry(write_only("glow", TEXT), Access::Gap(&SHAPE_GLOW_GAP)) => Pending,
-    entry(write_only("reflection", TEXT), Access::Gap(&SHAPE_REFLECTION_GAP)) => Pending,
-    entry(write_only("softEdge", TEXT), Access::Gap(&SHAPE_SOFT_EDGE_GAP)) => Pending,
+    clearable(read("gradientFill", TEXT), Access::SetAndAdd(ShapeKey::GradientFill)) => GradientFill,
+    clearable(read("shadow", TEXT), Access::SetAndAdd(ShapeKey::Shadow)) => Shadow,
+    clearable(read("glow", TEXT), Access::SetAndAdd(ShapeKey::Glow)) => Glow,
+    clearable(read("reflection", TEXT), Access::SetAndAdd(ShapeKey::Reflection)) => Reflection,
+    clearable(read("softEdge", TEXT), Access::SetAndAdd(ShapeKey::SoftEdge)) => SoftEdge,
 ], [
     alias("border", 8),
     alias("font.bold", 11),
@@ -1312,11 +1301,12 @@ fn shape_value(element: &Element, key: ShapeKey) -> Option<Value<'_>> {
                 )
             }
         }),
-        ShapeKey::Anchor
-        | ShapeKey::FlipH
-        | ShapeKey::FlipV
-        | ShapeKey::FlipBoth
-        | ShapeKey::Pending => None,
+        ShapeKey::Anchor | ShapeKey::FlipH | ShapeKey::FlipV | ShapeKey::FlipBoth => None,
+        ShapeKey::SoftEdge
+        | ShapeKey::Reflection
+        | ShapeKey::Glow
+        | ShapeKey::Shadow
+        | ShapeKey::GradientFill => super::effects::value(element, key),
     }
 }
 

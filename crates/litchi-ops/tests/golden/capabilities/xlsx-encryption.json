@@ -2132,7 +2132,7 @@
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -5107,27 +5107,27 @@
         },
         "shadow": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "glow": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "reflection": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "softEdge": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -5271,8 +5271,8 @@
         },
         "hyperlink": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "alt": {
@@ -5313,33 +5313,33 @@
         },
         "gradientFill": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "shadow": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "glow": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "reflection": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "softEdge": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {

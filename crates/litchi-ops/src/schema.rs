@@ -175,6 +175,10 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
         return crate::format::rtf::PARAGRAPH_ALIASES;
     }
     #[cfg(feature = "docx")]
+    if adapter == Adapter::Docx && canonical == "tbl" {
+        return crate::format::docx::TABLE_ALIASES;
+    }
+    #[cfg(feature = "docx")]
     if adapter == Adapter::Docx && canonical == "p" {
         return crate::format::docx::PARAGRAPH_ALIASES;
     }
@@ -235,6 +239,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
         return match canonical {
             "workbook" => XLS_WORKBOOK_ALIASES,
             "chart" => XLS_CHART_ALIASES,
+            "series" => crate::format::xls::SERIES_ALIASES,
             "picture" => XLS_PICTURE_ALIASES,
             "cell" => XLS_CELL_ALIASES,
             "run" => XLS_RUN_ALIASES,

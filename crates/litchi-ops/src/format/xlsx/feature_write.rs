@@ -333,8 +333,12 @@ impl Xlsx {
             ),
             Kind::Comment => self.add_comment(&parent, node.props(), limits),
             Kind::Hyperlink => self.add_hyperlink(&parent, node.props(), limits),
-            Kind::Picture => self.add_picture(&parent, node.props(), limits),
-            Kind::Shape => self.add_shape(&parent, node.props(), limits),
+            Kind::Picture => self
+                .add_picture(&parent, node.props(), limits)
+                .map_err(|e| drawing::spelled(e, node.props())),
+            Kind::Shape => self
+                .add_shape(&parent, node.props(), limits)
+                .map_err(|e| drawing::spelled(e, node.props())),
             Kind::Cf => self.add_cf(&parent, implied, node.props(), limits),
             Kind::DataValidation => self.add_validation(&parent, node.props(), limits),
             Kind::Autofilter => self.add_autofilter(&parent, node.props(), limits),
@@ -506,7 +510,9 @@ impl Xlsx {
             Kind::PivotTable => self.set_pivot(sheet, feature.index as usize, props, limits)?,
             Kind::Comment => self.set_comment(sheet, feature, props, limits)?,
             Kind::Hyperlink => self.set_hyperlink(sheet, feature, props, limits)?,
-            Kind::Picture | Kind::Shape => self.set_drawing(sheet, feature, props, limits)?,
+            Kind::Picture | Kind::Shape => self
+                .set_drawing(sheet, feature, props, limits)
+                .map_err(|e| drawing::spelled(e, props))?,
             Kind::Cf => self.set_cf(sheet, feature, props, limits)?,
             Kind::DataValidation => self.set_validation(sheet, feature, props, limits)?,
             Kind::Autofilter => self.set_autofilter(sheet, props, limits)?,

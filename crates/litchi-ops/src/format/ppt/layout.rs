@@ -59,7 +59,7 @@ pub(crate) struct Master {
     pub(super) kind: Kind,
     name: Option<String>,
     pub(super) id: Option<u32>,
-    background: Option<[u8; 3]>,
+    background: Option<std::sync::Arc<litchi_ppt::slide_order::BackgroundEdit>>,
     parent: Option<u32>,
     persist: u32,
     title_size: Option<i32>,
@@ -70,9 +70,8 @@ impl Master {
     pub(super) fn value(&self, key: &str) -> Option<Value<'_>> {
         Some(match key {
             "name" => Value::Text(Cow::Borrowed(self.name.as_deref()?)),
-            "background" => {
-                let [r, g, b] = self.background?;
-                Value::Text(Cow::Owned(format!("#{r:02X}{g:02X}{b:02X}")))
+            "background" | "background.mode" | "background.alpha" => {
+                super::styles::background::value(self.background.as_deref()?, key)?
             },
             "masterId" => Value::Int(i64::from(self.id?)),
             "parentMasterId" => Value::Int(i64::from(self.parent?)),
@@ -137,7 +136,11 @@ pub(super) fn masters<'f>(parent: &Node<'f>, kind: Kind) -> Result<Vec<Node<'f>>
                 kind,
                 name: master.name()?.map(|n| n.into_string()),
                 id: Some(master.identity().master_id()),
-                background: parent.file().reader()?.master_background(master),
+                background: parent
+                    .file()
+                    .reader()?
+                    .local_background(master.identity().persist().id())
+                    .map(std::sync::Arc::new),
                 parent: based_on,
                 persist: master.identity().persist().id(),
                 title_size: size(0),

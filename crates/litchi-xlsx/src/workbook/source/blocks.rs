@@ -264,7 +264,7 @@ impl SourceWorksheet {
         )
     }
 
-    /// Inspect the drawing's relationships without loading the drawing or its images.
+    /// Inspect the drawing's relationships and check small parts for an empty drawing root.
     ///
     /// # Errors
     /// Returns an error on a source failure or an unresolved drawing.
@@ -276,7 +276,14 @@ impl SourceWorksheet {
         let Some(uri) = litchi_spreadsheet_drawing::objects::drawing_of(sheet.rels())? else {
             return Ok(DrawingLinks::default());
         };
-        Ok(DrawingLinks::inspect(package.part(&uri)?.rels()))
+        let part = package.part(&uri)?;
+        let mut links = DrawingLinks::inspect(part.rels());
+        // Removing the last drawing leaves the root and its declarations.
+        // Bound the probe so a dump never inflates a large drawing just to warn.
+        if !links.images && !links.charts && part.declared_uncompressed_size()? <= 4096 {
+            links.present = memchr::memmem::find(part.data()?.as_bytes(), b"Anchor").is_some();
+        }
+        Ok(links)
     }
 
     /// Parse this worksheet's data-validation collections.
