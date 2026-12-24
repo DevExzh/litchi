@@ -491,6 +491,8 @@ mod paragraph;
 mod shape_effects;
 #[path = "pptx_property_roundtrip/spelling.rs"]
 mod spelling;
+#[path = "pptx_property_roundtrip/three_d.rs"]
+mod three_d;
 
 fn formatting_cases() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
     // Each row is a fixture, its addressed node and the local properties it can set.

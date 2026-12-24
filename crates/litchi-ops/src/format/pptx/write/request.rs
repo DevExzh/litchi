@@ -112,6 +112,12 @@ const REPLACEMENT_RULES: &[Rules] = &[
             Rule::Covers("glow", TEXT_OR_CLICK, Code::UnsupportedProperty),
             Rule::Covers("softEdge", TEXT_OR_CLICK, Code::UnsupportedProperty),
             Rule::Covers("reflection", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("textWarp", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("bevel", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("bevelBottom", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("depth", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("lighting", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("material", TEXT_OR_CLICK, Code::UnsupportedProperty),
             Rule::Covers("autoFit", TEXT_OR_CLICK, Code::UnsupportedProperty),
             Rule::Covers("cmpd", TEXT_OR_CLICK, Code::UnsupportedProperty),
             Rule::Covers("columns", TEXT_OR_CLICK, Code::UnsupportedProperty),
@@ -333,6 +339,7 @@ pub(in crate::format::pptx) fn spelled(props: &Props<'_>, err: crate::Error) -> 
         && let Some((name, _)) = props.iter().find(|(k, _)| {
             connector_key(k.as_str()).eq_ignore_ascii_case(key)
                 || (key == "zorder" && super::super::stacking::key(k.as_str()))
+                || super::names_style(k.as_str(), key)
         })
         && key != name.as_str()
         // A repeated chart key already names the later assignment exactly.

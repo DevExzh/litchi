@@ -7,7 +7,7 @@ use super::{
 use crate::backgrounds::PatternType;
 use litchi_drawingml::{chart::edit::formatting::Color, fill};
 
-fn unsupported(key: &'static str, message: &'static str) -> crate::Error {
+pub(super) fn unsupported(key: &'static str, message: &'static str) -> crate::Error {
     crate::Error::refused(
         litchi_core::edit::RefusalKind::UnsupportedProperty,
         key,
@@ -43,6 +43,8 @@ pub struct ShapeStyle {
     pub soft_edge: Option<Option<u32>>,
     /// Reflection end position in thousandths of a percent.
     pub reflection: Option<Option<u32>>,
+    /// Bevels, extrusion, material and lighting.
+    pub three_d: super::shape_3d::ThreeD,
 }
 
 impl<'a> super::TextProperties<'a> {
@@ -272,6 +274,7 @@ impl ShapeStyle {
         if !changes.is_empty() {
             edited = rewrite_scoped_properties(&edited, &[], &changes, sppr_rank, Some(inherited))?;
         }
+        edited = self.three_d.apply(edited, inherited, strict)?;
         if self.opacity.is_none() && self.line_opacity.is_none() {
             return Ok(edited);
         }

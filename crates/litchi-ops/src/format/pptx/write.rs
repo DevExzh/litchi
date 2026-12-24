@@ -642,7 +642,7 @@ impl Pptx {
                     {
                         operations += edit
                             .set_text_properties(*slide, chunk)
-                            .map_err(shape_error)?;
+                            .map_err(|e| request::spelled(&props, shape_error(e)))?;
                     }
                 }
                 let (target, patch) = edit.commit()?.into_parts();
@@ -678,7 +678,7 @@ impl Pptx {
                     {
                         operations += edit
                             .set_text_properties(*slide, chunk)
-                            .map_err(shape_error)?;
+                            .map_err(|e| request::spelled(&props, shape_error(e)))?;
                     }
                 }
                 let (target, patch) = edit.commit()?.into_parts();
@@ -934,8 +934,16 @@ fn error(code: Code, message: &'static str) -> Error {
 fn is_style(key: &str) -> bool {
     use super::spec::ShapeKey;
     SHAPE_WRITE_TABLE.lookup(key).is_some_and(|(i, _)| {
-        (ShapeKey::Opacity as usize..=ShapeKey::Reflection as usize).contains(&i)
+        (ShapeKey::Opacity as usize..=ShapeKey::Material as usize).contains(&i)
     })
+}
+
+/// Whether the caller's spelling `name` is the shape style `key`.
+pub(crate) fn names_style(name: &str, key: &str) -> bool {
+    is_style(key)
+        && SHAPE_WRITE_TABLE
+            .lookup(name)
+            .is_some_and(|(_, entry)| entry.spec.name == key)
 }
 
 /// In warning mode a shape style whose value isn't supported can be

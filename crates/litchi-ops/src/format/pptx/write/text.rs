@@ -483,6 +483,7 @@ impl TextValues {
             TextSetter::AutoFit => self.frame.autofit.is_some(),
             TextSetter::FontScale => self.frame.font_scale.is_some(),
             TextSetter::LineReduction => self.frame.line_reduction.is_some(),
+            TextSetter::TextWarp => self.frame.warp.is_some(),
             TextSetter::Style(key) => self.style.as_ref().is_some_and(|s| s.has(key)),
             TextSetter::Drawing(key) => key.assigned(&self.drawing),
             TextSetter::Align => self.align.is_some(),
@@ -908,6 +909,13 @@ impl TextValues {
             TextSetter::LineReduction => {
                 self.frame.line_reduction = Some(match value {
                     Some(Scalar::Text(v)) => Some(percent_input(v.trim(), 0, 13_200_000)? as u32),
+                    None => None,
+                    _ => unreachable!("text frame registry type"),
+                });
+            },
+            TextSetter::TextWarp => {
+                self.frame.warp = Some(match value {
+                    Some(Scalar::Text(v)) => super::super::style::text_warp(v.trim())?,
                     None => None,
                     _ => unreachable!("text frame registry type"),
                 });

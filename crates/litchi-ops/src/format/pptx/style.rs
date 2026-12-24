@@ -5,6 +5,7 @@ pub(super) use crate::format::paint::alpha_stop;
 pub(super) use crate::format::paint::gradient;
 use crate::format::paint::{self, points, shadow};
 use crate::{Code, Error, Result, value::Scalar};
+use litchi_drawingml::geom::TextPreset;
 use litchi_pptx::{backgrounds::PatternType, opened::ShapeStyle};
 
 #[derive(Default, Clone)]
@@ -12,6 +13,40 @@ pub(super) struct Assignments {
     pub(super) value: ShapeStyle,
     pub(super) bytes: usize,
     assigned: u16,
+}
+
+#[path = "style/three_d.rs"]
+mod three_d;
+
+/// The preset `text` names in any case, also without its `text` prefix, or
+/// `none`.
+pub(super) fn text_warp(text: &str) -> Result<Option<TextPreset>> {
+    const SHORT: [(&str, TextPreset); 4] = [
+        ("wave", TextPreset::Wave1),
+        ("arch", TextPreset::ArchUp),
+        ("circle", TextPreset::Circle),
+        ("button", TextPreset::Button),
+    ];
+    if text.is_empty() || text.eq_ignore_ascii_case("none") {
+        return Ok(None);
+    }
+    SHORT
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(text))
+        .map(|(_, preset)| *preset)
+        .or_else(|| {
+            TextPreset::ALL.iter().copied().find(|preset| {
+                let name = preset.token();
+                name.eq_ignore_ascii_case(text) || name[4..].eq_ignore_ascii_case(text)
+            })
+        })
+        .map(Some)
+        .ok_or_else(|| {
+            Error::new(
+                Code::InvalidValue,
+                "use a text warp such as textArchUp, textWave1 or textInflate, or none",
+            )
+        })
 }
 
 fn invalid(key: Key) -> Error {
@@ -26,6 +61,12 @@ fn invalid(key: Key) -> Error {
         Key::Reflection => "use true, tight, half, full or none for reflection",
         Key::SoftEdge => "use a nonnegative soft edge radius in points",
         Key::Glow => "use true, a color or color-radiusPt-opacityPct",
+        Key::Bevel | Key::BevelBottom => {
+            "use a bevel preset such as circle, or preset-widthPt-heightPt"
+        },
+        Key::Depth => "use a nonnegative depth such as 10, 10pt or 0.5cm",
+        Key::Lighting => "use a light rig such as threePt, balanced, soft or harsh",
+        Key::Material => "use a material such as matte, plastic, metal or clear",
         _ => "use true, a color or color-blurPt-angleDeg-distancePt-opacityPct",
     };
     Error::new(Code::InvalidValue, message)
@@ -84,6 +125,9 @@ impl Assignments {
             _ => return None,
         };
         match key {
+            Key::Bevel | Key::BevelBottom | Key::Depth | Key::Lighting | Key::Material => {
+                three_d::parse(&mut style.three_d, key, text)?;
+            },
             Key::Gradient | Key::LineGradient => {
                 let g = match text {
                     Some(t) => Some(gradient(t)?),
@@ -177,7 +221,7 @@ pub(super) fn value(style: &ShapeStyle, key: Key) -> Option<crate::node::Value<'
         Key::Glow => paint::glow_text(style.glow??)?,
         Key::Shadow => paint::shadow_text(style.shadow??),
         Key::InnerShadow => paint::shadow_text(style.inner_shadow??),
-        _ => return None,
+        _ => three_d::text(&style.three_d, key)?,
     };
     Some(Value::Text(text.into()))
 }

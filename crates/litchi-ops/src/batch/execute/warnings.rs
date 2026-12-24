@@ -256,8 +256,7 @@ pub(super) fn style_warning<'a>(
                 .iter()
                 .map(|(k, _)| k.as_str())
                 .find(|k| {
-                    k.eq_ignore_ascii_case(key)
-                        || (key == "lineGradient" && k.eq_ignore_ascii_case("line.gradient"))
+                    k.eq_ignore_ascii_case(key) || crate::format::pptx::write::names_style(k, key)
                 });
         }
     }

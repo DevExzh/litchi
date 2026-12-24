@@ -204,7 +204,12 @@ impl Pptx {
                     edit.inserted_shape_location(Position::new(slide), id)?;
                 if !format.is_empty() {
                     edit.set_text_properties(Position::new(slide), &assignment(scene_index))
-                        .map_err(super::write::shape_error)?;
+                        .map_err(|e| {
+                            super::write::request::spelled(
+                                node.props(),
+                                super::write::shape_error(e),
+                            )
+                        })?;
                 }
                 let (target, patch) = edit.commit()?.into_parts();
                 let after = self.adopt_source(target.clone())?;
@@ -236,7 +241,12 @@ impl Pptx {
                 }
                 if !format.is_empty() {
                     edit.set_text_properties(Position::new(slide), &assignment(scene_index))
-                        .map_err(super::write::shape_error)?;
+                        .map_err(|e| {
+                            super::write::request::spelled(
+                                node.props(),
+                                super::write::shape_error(e),
+                            )
+                        })?;
                 }
                 if let Some(name) = &name {
                     edit.set_shape_name(slide, scene_index.get(), name)?;

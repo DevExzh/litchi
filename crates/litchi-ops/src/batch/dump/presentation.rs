@@ -212,6 +212,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                             "autoFit",
                             "fontScale",
                             "lnSpcReduction",
+                            "textWarp",
                             "lineDash",
                             "lineCap",
                             "lineJoin",

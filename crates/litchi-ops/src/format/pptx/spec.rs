@@ -724,6 +724,7 @@ props! {
         LineAlign = "lineAlign": ValueType::Token(&LINE_ALIGN),
         HeadEnd = "headEnd": ValueType::Token(&LINE_END),
         TailEnd = "tailEnd": ValueType::Token(&LINE_END),
+        TextWarp = "textWarp": ValueType::Text,
         Opacity = "opacity": ValueType::Number,
         LineOpacity = "lineOpacity": ValueType::Number,
         Gradient = "gradient": ValueType::Text,
@@ -734,6 +735,11 @@ props! {
         Glow = "glow": ValueType::Text,
         SoftEdge = "softEdge": ValueType::Text,
         Reflection = "reflection": ValueType::Text,
+        Bevel = "bevel": ValueType::Text,
+        BevelBottom = "bevelBottom": ValueType::Text,
+        Depth = "depth": ValueType::Text,
+        Lighting = "lighting": ValueType::Text,
+        Material = "material": ValueType::Text,
     }
 }
 
@@ -1928,6 +1934,8 @@ pub(super) enum TextSetter {
     AutoFit,
     FontScale,
     LineReduction,
+    /// The preset shape the text follows (`a:prstTxWarp`).
+    TextWarp,
     Level,
     Tabs,
     ParagraphLang,
@@ -2488,6 +2496,8 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
             Some(ShapeSetter::Format(TextSetter::FontScale))
         } else if index == ShapeKey::LineReduction as usize {
             Some(ShapeSetter::Format(TextSetter::LineReduction))
+        } else if index == ShapeKey::TextWarp as usize {
+            Some(ShapeSetter::Format(TextSetter::TextWarp))
         } else if index == ShapeKey::Rotation as usize {
             Some(ShapeSetter::Format(TextSetter::Drawing(
                 DrawingKey::Rotation,
@@ -2534,7 +2544,7 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
             Some(ShapeSetter::Format(TextSetter::Drawing(
                 DrawingKey::TailEnd,
             )))
-        } else if index >= ShapeKey::Opacity as usize && index <= ShapeKey::Reflection as usize {
+        } else if index >= ShapeKey::Opacity as usize && index <= ShapeKey::Material as usize {
             Some(ShapeSetter::Format(TextSetter::Style(ShapeKey::ALL[index])))
         } else if index == ShapeKey::Link as usize {
             Some(ShapeSetter::Click(ClickKey::Link))
@@ -2588,53 +2598,34 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
 }
 /// OfficeCLI's shape aliases of writable properties (`shape.json`): the
 /// corpus scripts size shapes with `w`/`h` and set `fontSize`.
-const SHAPE_WRITE_ALIASES: [crate::registry::Alias; 10] = {
-    use crate::registry::Alias;
+const SHAPE_ALIAS_COUNT: usize = 16;
+const SHAPE_WRITE_ALIASES: [crate::registry::Alias; SHAPE_ALIAS_COUNT] = {
+    const fn alias(name: &'static str, entry: ShapeKey) -> crate::registry::Alias {
+        crate::registry::Alias {
+            name,
+            entry: entry as usize,
+        }
+    }
     [
-        Alias {
-            name: "line.gradient",
-            entry: ShapeKey::LineGradient as usize,
-        },
-        Alias {
-            name: "lineColor",
-            entry: ShapeKey::Line as usize,
-        },
-        Alias {
-            name: "left",
-            entry: ShapeKey::X as usize,
-        },
-        Alias {
-            name: "top",
-            entry: ShapeKey::Y as usize,
-        },
-        Alias {
-            name: "w",
-            entry: ShapeKey::Width as usize,
-        },
-        Alias {
-            name: "h",
-            entry: ShapeKey::Height as usize,
-        },
-        // Matched case-insensitively, so this also admits `fontsize`.
-        Alias {
-            name: "fontSize",
-            entry: ShapeKey::Size as usize,
-        },
-        Alias {
-            name: "font.size",
-            entry: ShapeKey::Size as usize,
-        },
-        Alias {
-            name: "preset",
-            entry: ShapeKey::Geometry as usize,
-        },
-        Alias {
-            name: "shape",
-            entry: ShapeKey::Geometry as usize,
-        },
+        alias("line.gradient", ShapeKey::LineGradient),
+        alias("lineColor", ShapeKey::Line),
+        alias("left", ShapeKey::X),
+        alias("top", ShapeKey::Y),
+        alias("w", ShapeKey::Width),
+        alias("h", ShapeKey::Height),
+        alias("fontSize", ShapeKey::Size),
+        alias("font.size", ShapeKey::Size),
+        alias("preset", ShapeKey::Geometry),
+        alias("shape", ShapeKey::Geometry),
+        alias("bevelTop", ShapeKey::Bevel),
+        alias("extrusion", ShapeKey::Depth),
+        alias("3dDepth", ShapeKey::Depth),
+        alias("3d.depth", ShapeKey::Depth),
+        alias("lightRig", ShapeKey::Lighting),
+        alias("wordArt", ShapeKey::TextWarp),
     ]
 };
-const SHAPE_DEFINITIONS: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, 10> =
+const SHAPE_DEFINITIONS: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, SHAPE_ALIAS_COUNT> =
     crate::registry::Table::new(shape_write_entries(), SHAPE_WRITE_ALIASES);
 // Shapes and placeholders share one read table. The last three entries
 // are the two placeholder-only fields and the write-only text assignment.
