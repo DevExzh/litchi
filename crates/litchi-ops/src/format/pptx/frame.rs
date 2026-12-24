@@ -555,6 +555,11 @@ impl Pptx {
                     error(Code::UnsupportedProperty, "unsupported connector property")
                         .with_property_wire(key.as_str().to_owned())
                 })?;
+            if matches!(field.access, Access::SetAndAdd(Field::Endpoint(_)))
+                && value.as_text() == Some("")
+            {
+                continue;
+            }
             field.prepare(Operation::Add, value, |f, v| values.stage(f, v, limits))?;
         }
         let FrameValues {
