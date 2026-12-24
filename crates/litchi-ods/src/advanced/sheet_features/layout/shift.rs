@@ -137,7 +137,7 @@ impl Grid<'_> {
                         if selected && matches!(change, Change::Copy(_)) {
                             return invalid("ODS sheet copy cannot retarget print ranges");
                         }
-                        self.addresses(&value, change, selected)?
+                        self.addresses(&value, change, selected, key.ends_with(":base-cell-address"))?
                     },
                     "table:condition" if value.contains("[.") => {
                         return invalid("ODS relative validation formula requires its base cell");
@@ -167,7 +167,13 @@ impl Grid<'_> {
         Ok(edits)
     }
 
-    fn addresses(&self, value: &str, change: Change<'_>, local: bool) -> Result<String> {
+    fn addresses(
+        &self,
+        value: &str,
+        change: Change<'_>,
+        local: bool,
+        base: bool,
+    ) -> Result<String> {
         let mut out = String::new();
         for addr in sf::split_unquoted(value, ' ') {
             if addr.is_empty() {
@@ -204,6 +210,12 @@ impl Grid<'_> {
                 };
                 let (lo, hi) = if x <= y { (x, y) } else { (y, x) };
                 let Some(pair) = action.range(*lo, *hi) else {
+                    // A base cell is an origin for relative addresses. On deletion
+                    // the next line occupies its coordinate.
+                    if base {
+                        out.push_str(&addr);
+                        continue;
+                    }
                     return invalid("ODS edit would delete a referenced range");
                 };
                 if pair.1 >= if rows { MAX_ROWS } else { MAX_COLUMNS } {
@@ -276,7 +288,7 @@ impl Grid<'_> {
                         && let Some((len, token)) = sf::reference_at(&chars[i..])
                     {
                         let old = &token[1..token.len() - 1];
-                        let new = self.addresses(old, change, local)?;
+                        let new = self.addresses(old, change, local, false)?;
                         if new == old {
                             out.extend(&chars[i..i + len]);
                         } else {
@@ -304,7 +316,7 @@ impl Grid<'_> {
             if quoted {
                 out.push_str(text);
             } else {
-                out.push_str(&self.addresses(text, change, local)?);
+                out.push_str(&self.addresses(text, change, local, false)?);
             }
             out.push(end);
             rest = tail;
