@@ -144,3 +144,36 @@ fn after_previous_reports_the_trigger_that_overflows() {
     assert_eq!(e.code(), Code::UnsupportedProperty);
     assert_eq!(e.property_wire(), Some("TrIgGer"));
 }
+
+#[test]
+fn shorthand_names_the_interactive_effects_it_cannot_replace() {
+    let bytes = include_bytes!("../../../../test-data/ooxml/pptx/trigger.pptx");
+    let original = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    // Also with a main effect that could be replaced.
+    let mixed = add(&original, SHAPE, &["effect=fade"]);
+    for file in [&original, &mixed] {
+        let effects = file.query("animation").unwrap().count();
+        for value in ["none", "false", "fade"] {
+            let props = || {
+                Props::new()
+                    .with(Key::wire("AniMation"), value)
+                    .with(Key::wire("name"), "renamed")
+            };
+            let e = file.set(SHAPE, props()).unwrap_err();
+            assert_eq!(e.code(), Code::UnsupportedProperty);
+            assert_eq!(e.property_wire(), Some("AniMation"));
+
+            let mut item = BatchItem::new("set");
+            item.path = Some(SHAPE.into());
+            item.props = Some(props());
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let options = litchi_ops::batch::Options::new()
+                    .mode(mode)
+                    .unsupported(litchi_ops::batch::Unsupported::Warn);
+                let change = file.batch_with(vec![item.clone()], &options).unwrap();
+                assert_eq!(get(change.file(), SHAPE, "name"), "renamed");
+                assert_eq!(change.file().query("animation").unwrap().count(), effects);
+            }
+        }
+    }
+}

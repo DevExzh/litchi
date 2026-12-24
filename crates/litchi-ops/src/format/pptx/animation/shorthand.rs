@@ -63,10 +63,17 @@ impl Pptx {
             .ok_or_else(|| unsupported(key))?;
         let original = self.animation_effects(slide)?;
         let mut effects = original.as_ref().clone();
-        effects.retain(|p| {
-            p.timing.shape_id != id
-                || p.timing.sequence_context != litchi_pptx::animations::SequenceContext::Main
-        });
+        effects.retain(|p| p.timing.shape_id != id);
+        if original.iter().any(|p| {
+            p.timing.shape_id == id
+                && p.timing.sequence_context != litchi_pptx::animations::SequenceContext::Main
+        }) {
+            return Err(error(
+                Code::UnsupportedProperty,
+                "the shape has effects outside the main sequence, which cannot be replaced",
+            )
+            .with_property_wire(key.to_owned()));
+        }
         let s = v
             .as_text()
             .ok_or_else(|| unsupported(key))?
