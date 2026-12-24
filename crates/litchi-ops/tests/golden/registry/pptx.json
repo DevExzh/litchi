@@ -825,6 +825,12 @@
           "set": true,
           "get": true
         },
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "isTitle": {
           "type": "bool",
           "add": false,
@@ -1056,8 +1062,8 @@
         },
         "zorder": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "rotation": {
@@ -2814,6 +2820,12 @@
           "set": false,
           "get": true
         },
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "alt": {
           "type": "string",
           "clearable": true,
@@ -2889,8 +2901,8 @@
         },
         "zorder": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "link": {
@@ -3062,6 +3074,12 @@
           "set": true,
           "get": true
         },
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "rows": {
           "type": "int",
           "constraint": {
@@ -3170,8 +3188,8 @@
         },
         "zorder": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "alt": {
@@ -3957,6 +3975,12 @@
           "set": true,
           "get": true
         },
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "alt": {
           "type": "string",
           "clearable": true,
@@ -4028,8 +4052,8 @@
         },
         "zorder": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "chartType": {
@@ -5523,6 +5547,12 @@
           "set": true,
           "get": true
         },
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "alt": {
           "type": "string",
           "clearable": true,
@@ -5599,7 +5629,7 @@
         "zorder": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "link": {
@@ -5615,6 +5645,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "keepAspect": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -5659,6 +5695,12 @@
           "set": true,
           "get": true
         },
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "alt": {
           "type": "string",
           "clearable": true,
@@ -5734,8 +5776,8 @@
         },
         "zorder": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "color": {
@@ -5875,6 +5917,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -5884,6 +5927,7 @@
           "constraint": {
             "notEmpty": true
           },
+          "clearable": true,
           "add": true,
           "set": true,
           "get": false
@@ -5904,6 +5948,32 @@
             "min": 0,
             "max": 4294967295
           },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "fromSide": {
+          "type": "enum",
+          "values": [
+            "top",
+            "left",
+            "bottom",
+            "right",
+            "center"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "toSide": {
+          "type": "enum",
+          "values": [
+            "top",
+            "left",
+            "bottom",
+            "right",
+            "center"
+          ],
           "add": true,
           "set": true,
           "get": false

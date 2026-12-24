@@ -21,6 +21,9 @@
 //! a legacy `_signatures` stream and an `_xmlsignatures` storage for DOC, PPT
 //! and XLS, as the security tests mark them.
 
+#[cfg(all(feature = "docx", feature = "xlsb"))]
+mod dump;
+
 use std::io::Cursor;
 use std::sync::Arc;
 

@@ -46,6 +46,35 @@ impl PictureFormat {
 }
 
 impl Edit {
+    // Inspect the staged drawing streams before replacing or dropping a
+    // slot. cRef can be one even when another sheet uses the same image.
+    pub(super) fn blip_uses(
+        &self,
+        globals: &super::Globals,
+        group: &super::Group,
+        pib: u32,
+    ) -> Option<u32> {
+        use crate::sheet_features::stream;
+        let index = usize::from(litchi_odraw::image::Id::new(pib).ok()?.get());
+        let mut counts = vec![0; index + 1];
+        litchi_odraw::image::count_references(&group.bytes, &mut counts).ok()?;
+        let mut bytes = Vec::new();
+        for sheet in &globals.bounds {
+            let mut drawing = false;
+            bytes.clear();
+            stream::visit_substream(&self.stream, sheet.position, |record| {
+                drawing = record.kind == stream::MSO_DRAWING
+                    || (drawing && record.kind == stream::CONTINUE);
+                if drawing {
+                    bytes.extend_from_slice(record.payload(&self.stream));
+                }
+            })
+            .ok()?;
+            litchi_odraw::image::count_references(&bytes, &mut counts).ok()?;
+        }
+        Some(counts[index])
+    }
+
     /// Add a frame sharing an embedded PNG or JPEG already in the workbook.
     ///
     /// # Errors

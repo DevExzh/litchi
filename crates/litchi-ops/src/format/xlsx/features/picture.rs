@@ -1,23 +1,10 @@
 //! Worksheet picture properties and readback.
 
+use super::ShapeKey;
 use super::{
-    Access, BOOL, Element, GapSpec, INT, NUMBER, Placement, PropSpec, SCALAR, TEXT, Table, Value,
-    alias, clearable, effect_gap, entry, flip, geometry, int, owned, read, rotation, text,
-    write_only,
+    Access, BOOL, Element, INT, NUMBER, Placement, PropSpec, SCALAR, TEXT, Table, Value, alias,
+    clearable, entry, flip, geometry, int, owned, read, rotation, text, write_only,
 };
-
-const fn picture_effect(key: &'static str) -> GapSpec {
-    GapSpec {
-        follow_up: "worksheet picture effects",
-        reason: "worksheet pictures do not support writing this effect",
-        ..effect_gap("picture", key)
-    }
-}
-
-static PICTURE_SHADOW_GAP: GapSpec = picture_effect("shadow");
-static PICTURE_GLOW_GAP: GapSpec = picture_effect("glow");
-static PICTURE_REFLECTION_GAP: GapSpec = picture_effect("reflection");
-static PICTURE_SOFT_EDGE_GAP: GapSpec = picture_effect("softEdge");
 
 /// Picture keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,7 +34,10 @@ pub(crate) enum PictureKey {
     FlipH,
     FlipV,
     FlipBoth,
-    Pending,
+    Shadow,
+    Glow,
+    Reflection,
+    SoftEdge,
 }
 
 keyed!(static PictureKey, PictureKey, PICTURE_TABLE, PICTURE_INPUT, PICTURE_KEYS, [
@@ -77,10 +67,10 @@ keyed!(static PictureKey, PictureKey, PICTURE_TABLE, PICTURE_INPUT, PICTURE_KEYS
     entry(read("cropTop", TEXT), Access::SetAndAdd(PictureKey::CropTop)) => CropTop,
     entry(read("cropRight", TEXT), Access::SetAndAdd(PictureKey::CropRight)) => CropRight,
     entry(read("cropBottom", TEXT), Access::SetAndAdd(PictureKey::CropBottom)) => CropBottom,
-    entry(write_only("shadow", TEXT), Access::Gap(&PICTURE_SHADOW_GAP)) => Pending,
-    entry(write_only("glow", TEXT), Access::Gap(&PICTURE_GLOW_GAP)) => Pending,
-    entry(write_only("reflection", TEXT), Access::Gap(&PICTURE_REFLECTION_GAP)) => Pending,
-    entry(write_only("softEdge", TEXT), Access::Gap(&PICTURE_SOFT_EDGE_GAP)) => Pending,
+    clearable(read("shadow", TEXT), Access::SetAndAdd(PictureKey::Shadow)) => Shadow,
+    clearable(read("glow", TEXT), Access::SetAndAdd(PictureKey::Glow)) => Glow,
+    clearable(read("reflection", TEXT), Access::SetAndAdd(PictureKey::Reflection)) => Reflection,
+    clearable(read("softEdge", TEXT), Access::SetAndAdd(PictureKey::SoftEdge)) => SoftEdge,
 ], [
     alias("alttext", 1),
     alias("description", 1),
@@ -158,8 +148,11 @@ pub(super) fn picture_value(element: &Element, index: usize) -> Option<Value<'_>
         | PictureKey::Anchor
         | PictureKey::FlipH
         | PictureKey::FlipV
-        | PictureKey::FlipBoth
-        | PictureKey::Pending => None,
+        | PictureKey::FlipBoth => None,
+        PictureKey::SoftEdge => super::super::effects::value(element, ShapeKey::SoftEdge),
+        PictureKey::Reflection => super::super::effects::value(element, ShapeKey::Reflection),
+        PictureKey::Glow => super::super::effects::value(element, ShapeKey::Glow),
+        PictureKey::Shadow => super::super::effects::value(element, ShapeKey::Shadow),
     }
 }
 

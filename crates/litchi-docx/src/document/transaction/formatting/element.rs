@@ -48,6 +48,7 @@ mod inline;
 pub mod marks;
 mod paragraph_runs;
 mod picture;
+mod row;
 mod shape;
 
 use cell_text::is_plain_text_block;
@@ -1176,6 +1177,17 @@ impl Edit {
         let current = properties::parse_table(&before, &inherited)?;
         let mut target = current.clone();
         change(&mut target);
+        if matches!(self.projected.conformance, Conformance::Strict)
+            && current.borders != target.borders
+            && let Some(borders) = &mut target.borders
+        {
+            if borders.left.is_some() && borders.left != current.borders.and_then(|b| b.left) {
+                borders.start = borders.left.take();
+            }
+            if borders.right.is_some() && borders.right != current.borders.and_then(|b| b.right) {
+                borders.end = borders.right.take();
+            }
+        }
         let Some(after) = properties::splice_table(&before, &current, &target, &inherited)
             .map_err(spliced(Position::new(0)))?
         else {
@@ -1184,7 +1196,11 @@ impl Edit {
         self.replace_element(path, &before, &Arc::new(after))
     }
 
-    pub(crate) fn format_cell_at(
+    /// Edit direct cell formatting at a verified row and cell position.
+    ///
+    /// # Errors
+    /// Refuses ambiguous targets, incompatible merges and unsafe spans.
+    pub fn format_cell_at(
         &mut self,
         path: &ElementPath,
         change: &mut dyn FnMut(&mut properties::Cell),
@@ -1195,6 +1211,11 @@ impl Edit {
         let current = properties::parse_cell(&before, &scope)?;
         let mut target = current.clone();
         change(&mut target);
+        if (target.horizontal_merge, target.vertical_merge)
+            != (current.horizontal_merge, current.vertical_merge)
+        {
+            self.check_merge(path, &target)?;
+        }
         // An omitted gridSpan already occupies exactly one column.
         if current.grid_span.is_none() && target.grid_span == Some(1) {
             target.grid_span = None;
@@ -1215,15 +1236,28 @@ impl Edit {
                 borders.end = borders.right.take();
             }
         }
-        let Some(after) = properties::splice_cell(&before, &current, &target, width, &scope)
-            .map_err(spliced(Position::new(0)))?
+        let Some(after) = properties::splice_cell(
+            &before,
+            &current,
+            &target,
+            width,
+            matches!(self.projected.conformance, Conformance::Strict),
+            &scope,
+        )
+        .map_err(spliced(Position::new(0)))?
         else {
             return Ok(self);
         };
         self.replace_element(path, &before, &Arc::new(after))
     }
 
-    pub(crate) fn format_cell_text_at(
+    /// Apply paragraph and run formatting inside one cell in a body or story.
+    /// Set `allow_equations` for paragraph-only formatting that leaves math intact.
+    /// A supplied `fit` enables or clears run fitting to the preferred cell width.
+    ///
+    /// # Errors
+    /// Refuses ambiguous positions, unsupported wrappers or unsafe fitting.
+    pub fn format_cell_text_at(
         &mut self,
         path: &ElementPath,
         paragraph: &mut dyn FnMut(&mut properties::Paragraph),
@@ -1305,7 +1339,11 @@ impl Edit {
         )
     }
 
-    pub(crate) fn set_table_properties_at(
+    /// Apply direct table or cell layout to a body or isolated story.
+    ///
+    /// # Errors
+    /// Refuses ambiguous targets and incompatible properties.
+    pub fn set_table_properties_at(
         &mut self,
         path: &ElementPath,
         update: &properties::TablePropertyUpdate,
@@ -1319,7 +1357,7 @@ impl Edit {
     }
 
     /// Change the direct properties (`w:trPr`) of the table row at `path`: its
-    /// height and its `cantSplit`, `tblHeader` and `hidden` flags, with the
+    /// height, grid skips, preferred skipped widths, spacing and flags, with the
     /// rules of [`Self::format_table_at`].
     ///
     /// ```
@@ -1362,7 +1400,11 @@ impl Edit {
         let current = properties::parse_row(&before, &inherited)?;
         let mut target = current.clone();
         change(&mut target);
-        let Some(after) = properties::splice_row(&before, &current, &target, &inherited)
+        if (current.grid_before, current.grid_after) != (target.grid_before, target.grid_after) {
+            self.check_row_grid(path, &target)?;
+        }
+        let strict = matches!(self.projected.conformance, Conformance::Strict);
+        let Some(after) = properties::splice_row(&before, &current, &target, strict, &inherited)
             .map_err(spliced(Position::new(0)))?
         else {
             return Ok(self);

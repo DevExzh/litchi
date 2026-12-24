@@ -1860,7 +1860,7 @@ impl RevisionEditor {
         fragment: &[u8],
     ) -> Result<()> {
         let mut candidate = self.clone();
-        candidate.stage_character_sprms(start, end, opcodes, fragment)?;
+        candidate.stage_character_sprms(start, end, opcodes, fragment, false)?;
         candidate.commit()?;
         *self = candidate;
         Ok(())
@@ -1872,6 +1872,7 @@ impl RevisionEditor {
         end: u32,
         opcodes: &[u16],
         fragment: &[u8],
+        order_story: bool,
     ) -> Result<()> {
         validate_range(
             start,
@@ -1896,7 +1897,11 @@ impl RevisionEditor {
                     crate::package::UnsupportedStructure::CharacterFormattingCapacity,
                 ));
             }
-            Ok(output)
+            if order_story {
+                layout::ordered(&output)
+            } else {
+                Ok(output)
+            }
         })?;
         self.chpx_dirty = true;
         self.changed = true;

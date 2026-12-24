@@ -81,6 +81,7 @@ mod shape_add;
 mod slide_text;
 mod smartart;
 mod spec;
+pub(crate) mod stacking;
 mod steps;
 mod structure;
 mod style;
@@ -242,14 +243,7 @@ pub(crate) fn capability_props(element: &str) -> Option<&'static [crate::node::s
         "modernComment" => spec::MODERN_COMMENT_CAPABILITY_PROPS,
         "reply" => spec::REPLY_CAPABILITY_PROPS,
         "picture" => PICTURE_CAPABILITY_PROPS,
-        "group" => {
-            const {
-                &frame::properties::<{ GROUP_CAPABILITY_PROPS.len() }>(
-                    spec::Kind::Group,
-                    GROUP_CAPABILITY_PROPS,
-                )
-            }
-        },
+        "group" => GROUP_CAPABILITY_PROPS,
         "chart" => CHART_CAPABILITY_PROPS,
         "series" => SERIES_CAPABILITY_PROPS,
         "axis" => AXIS_CAPABILITY_PROPS,
@@ -278,14 +272,7 @@ pub(crate) fn capability_props(element: &str) -> Option<&'static [crate::node::s
             }
         },
         "equation" => spec::EQUATION_CAPABILITY_PROPS,
-        "connector" => {
-            const {
-                &frame::properties::<{ spec::CONNECTOR_PROPS.len() }>(
-                    spec::Kind::Connector,
-                    spec::CONNECTOR_PROPS,
-                )
-            }
-        },
+        "connector" => spec::CONNECTOR_PROPS,
         "ole" => {
             const {
                 &frame::properties::<{ spec::FRAME_PROPS.len() }>(
