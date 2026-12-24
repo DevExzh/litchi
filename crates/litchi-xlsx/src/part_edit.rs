@@ -39,10 +39,7 @@ pub(crate) fn internal_links(
 }
 
 pub(crate) fn is_referenced(package: &OpcPackage, target: &PackURI) -> bool {
-    internal_links(package).any(|link| {
-        link.target_partname()
-            .is_ok_and(|name| name.is_equivalent_to(target))
-    })
+    package.inbound(target).any()
 }
 
 /// Removal uses the stored member name, not an alias from a relationship.
@@ -830,7 +827,9 @@ impl PartPatch {
                     .set_blob_shared(Arc::clone(&after.blob));
                 continue;
             }
-            target.remove_part(&delta.name);
+            if delta.before.is_some() {
+                target.remove_part(&delta.name);
+            }
             if let Some(after) = &delta.after {
                 target.add_part(Box::new(after.to_part(delta.name.clone())?));
                 let limits = target.read_limits();
@@ -979,6 +978,15 @@ impl Staged {
         self.staged = Some(candidate);
         self.all = true;
         Ok(value)
+    }
+
+    /// [`Self::update`] for the operations that share one compiled copy.
+    #[cold]
+    pub(crate) fn update_all(
+        &mut self,
+        operation: &mut dyn FnMut(&mut OpcPackage) -> Result<()>,
+    ) -> Result<()> {
+        self.update(operation)
     }
 
     /// Run one operation that changes at most the part `name` on a copy of

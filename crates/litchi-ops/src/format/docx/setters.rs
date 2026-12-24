@@ -919,20 +919,25 @@ impl Setter {
         }
     }
 
-    pub(super) fn cell_text(self) -> bool {
+    pub(super) fn paragraph_run(self) -> bool {
         matches!(
             self,
-            Self::RunSize
+            Self::Character(_)
+                | Self::RunSize
                 | Self::RunBold
                 | Self::RunItalic
                 | Self::RunUnderline
                 | Self::RunStrike
                 | Self::RunHighlight
                 | Self::RunColor
-                | Self::RunFontLatin
-                | Self::ParagraphDirection
-                | Self::ParagraphAlign
         )
+    }
+
+    pub(super) fn cell_text(self) -> bool {
+        matches!(
+            self,
+            Self::RunFontLatin | Self::ParagraphDirection | Self::ParagraphAlign
+        ) || (self.paragraph_run() && !matches!(self, Self::Character(_)))
     }
 
     pub(super) fn apply_cell(

@@ -505,7 +505,7 @@ pub fn validate_parts(
             }
             let present = relationship
                 .target_partname()
-                .is_ok_and(|target| package.contains_part(&target));
+                .is_ok_and(|target| package.part_metadata(&target).is_some());
             if present {
                 continue;
             }

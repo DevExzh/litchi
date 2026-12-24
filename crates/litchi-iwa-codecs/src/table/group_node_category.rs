@@ -1,4 +1,4 @@
-//! Private-type Buffa projection for `GroupNode` category labels.
+//! Hidden Buffa projection for `GroupNode` category labels.
 //!
 //! The generated projection contains only UUID and scalar wrapper messages.
 //! Recursive children and `CellValue` branches are routed by streaming over

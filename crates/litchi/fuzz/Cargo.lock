@@ -1442,6 +1442,7 @@ version = "0.1.0"
 dependencies = [
  "buffa",
  "litchi-iwa-protos",
+ "ryu",
 ]
 
 [[package]]
@@ -1492,7 +1493,6 @@ dependencies = [
  "heck",
  "proc-macro2",
  "quote",
- "ryu",
  "sha2",
 ]
 
@@ -2025,6 +2025,7 @@ dependencies = [
  "litchi-drawingml",
  "litchi-ooxml-common",
  "litchi-opc",
+ "litchi-sheet",
  "quick-xml 0.41.0",
  "thiserror",
 ]
