@@ -1146,6 +1146,8 @@ fn shared_rich_strings_expose_utf16_runs_and_edit_one_cell() {
         let file = litchi_ops::open_with(path, &OpenOptions::new().source_mode(mode)).unwrap();
         let cell = "/sheet[1]/A2";
         assert_eq!(prop(&file, cell, "richtext").as_deref(), Some("true"));
+        let rich = file.get(cell).unwrap();
+        assert_eq!(rich.view().child_count().unwrap(), Some(4));
         let run = "/sheet[1]/A2/run[2]";
         let node = file.get(run).unwrap();
         assert_eq!(node.positional_path().to_string(), run);

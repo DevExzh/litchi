@@ -496,6 +496,8 @@ fn zero_depth_sheet_counts_distinct_rows_including_uncalculated_formulas() {
         assert_eq!(view.child_count().unwrap(), Some(3));
         assert_eq!(view.children().count(), 0);
         assert_eq!(sheet.children().count(), 3);
+        let column = owner.get("/Sheet1/col[C]").unwrap();
+        assert_eq!(column.view().child_count().unwrap(), Some(3));
         assert_eq!(view.child_count().unwrap(), Some(3));
     }
 }
