@@ -264,12 +264,12 @@ pub(super) fn lower(
         }
         for heading in &mut Headings::of(known, base, *position).tables {
             heading.names.clone_from(&heading.source);
-            let end = Address::at(
-                heading.start.row().get(),
-                heading.start.column().get() + heading.names.len() as u32 - 1,
-            )?;
-            for (at, action) in actions.cells.range_mut(heading.start..=end) {
-                if let Some(i) = heading.column(*at)
+            for i in 0..heading.names.len() {
+                let at = Address::at(
+                    heading.start.row().get(),
+                    heading.start.column().get() + i as u32,
+                )?;
+                if let Some(action) = actions.cells.get_mut(&at)
                     && let Some(name) = staged(action)?
                 {
                     heading.names[i] = name;

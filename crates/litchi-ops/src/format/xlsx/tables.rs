@@ -72,11 +72,13 @@ pub(super) fn canonical(spelling: &str) -> &str {
 }
 
 #[cold]
+#[inline(never)]
 fn invalid(key: &str, reason: &'static str) -> Error {
     Error::new(Code::InvalidValue, reason).with_property_wire(key)
 }
 
 #[cold]
+#[inline(never)]
 fn unsupported(key: &str, reason: &str) -> Error {
     Error::new(Code::UnsupportedProperty, reason.to_owned()).with_property_wire(key)
 }

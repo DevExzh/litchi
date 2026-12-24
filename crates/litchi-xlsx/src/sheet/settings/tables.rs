@@ -100,16 +100,17 @@ impl Table {
     pub fn builtin_style(text: &str) -> Option<String> {
         let text = text.to_ascii_lowercase();
         let name = text.strip_prefix("tablestyle").unwrap_or(&text);
-        for (kind, max) in [("Light", 21), ("Medium", 28), ("Dark", 11)] {
-            if let Some(number) = name.get(kind.len()..)
-                && name[..kind.len()].eq_ignore_ascii_case(kind)
-                && let Ok(n @ 1..) = number.parse::<u8>()
-                && n <= max
-            {
-                return Some(format!("TableStyle{kind}{n}"));
-            }
-        }
-        None
+        let (kind, number) = name.split_at(name.find(|c: char| c.is_ascii_digit())?);
+        let (kind, max) = match kind {
+            "light" => ("Light", 21),
+            "medium" => ("Medium", 28),
+            "dark" => ("Dark", 11),
+            _ => return None,
+        };
+        let number = number.parse::<u8>().ok()?;
+        (1..=max)
+            .contains(&number)
+            .then(|| format!("TableStyle{kind}{number}"))
     }
 
     /// Whether the name is a valid Excel table identifier, independent of other declarations.
@@ -159,7 +160,6 @@ fn complete_columns(columns: &mut [(String, Option<Function>)]) -> Result<()> {
 #[cold]
 fn markup(table: &NewTable, id: u32, strict: bool, totals: &[Option<String>]) -> Result<Vec<u8>> {
     use quick_xml::escape::escape;
-    use std::fmt::Write as _;
     let namespace = if strict {
         "http://purl.oclc.org/ooxml/spreadsheetml/main"
     } else {
@@ -181,43 +181,23 @@ fn markup(table: &NewTable, id: u32, strict: bool, totals: &[Option<String>]) ->
     if table.header {
         let (end, right) = table.range.end();
         let filter = Rect::new(table.range.start(), end - u32::from(table.total), right)?.a1();
-        write!(xml, r#"<autoFilter ref="{filter}"/>"#).map_err(malformed)?;
+        xml += &format!(r#"<autoFilter ref="{filter}"/>"#);
     }
-    write!(xml, r#"<tableColumns count="{}">"#, table.columns.len()).map_err(malformed)?;
+    xml += &format!(r#"<tableColumns count="{}">"#, table.columns.len());
     for (i, (name, function)) in table.columns.iter().enumerate() {
         let name = crate::workbook::edit::encoded_heading(name);
-        write!(
-            xml,
-            r#"<tableColumn id="{}" name="{}""#,
-            i + 1,
-            escape(&name)
-        )
-        .map_err(malformed)?;
+        xml += &format!(r#"<tableColumn id="{}" name="{}""#, i + 1, escape(&name));
         if let Some(function) = function {
-            write!(xml, r#" totalsRowFunction="{}""#, function.as_str()).map_err(malformed)?;
+            xml += &format!(r#" totalsRowFunction="{}""#, function.as_str());
         }
         if let Some(Some(formula)) = totals.get(i) {
-            write!(xml, "><totalsRowFormula>{}", escape(formula)).map_err(malformed)?;
+            xml += &format!("><totalsRowFormula>{}", escape(formula));
             xml += "</totalsRowFormula></tableColumn>";
         } else {
             xml += "/>";
         }
     }
-    xml += "</tableColumns><tableStyleInfo";
-    if let Some(style) = &table.style.name {
-        write!(xml, r#" name="{}""#, escape(style)).map_err(malformed)?;
-    }
-    for (option, value) in [
-        ("showFirstColumn", table.style.show_first_column),
-        ("showLastColumn", table.style.show_last_column),
-        ("showRowStripes", table.style.show_row_stripes),
-        ("showColumnStripes", table.style.show_column_stripes),
-    ] {
-        if let Some(value) = value {
-            write!(xml, r#" {option}="{}""#, u8::from(value)).map_err(malformed)?;
-        }
-    }
-    xml += "/></table>";
+    xml += "</tableColumns></table>";
     crate::parse_table_xml(xml.as_bytes())?.ok_or_else(|| invalid("invalid new table"))?;
     Ok(xml.into_bytes())
 }
@@ -294,7 +274,7 @@ impl Package {
                         });
                     },
                     _ => {
-                        ws.set(at, name.as_str())?;
+                        ws.set(at, crate::Content::from(name.as_str()))?;
                     },
                 }
             }
@@ -358,6 +338,7 @@ impl Package {
             part.set_blob(output);
             Ok(())
         })?;
+        edit.set_table_style(sheet, index, &table.style)?;
         Ok((index, edit.commit()?))
     }
 }
@@ -441,26 +422,26 @@ fn table_parts(xml: &[u8], layout: &WorksheetLayout, id: &str, count: usize) -> 
     let prefix = &layout.prefix;
     let ns = layout.relationship_namespace();
     let item = format!(r#"<{prefix}tablePart xmlns:r="{ns}" r:id="{id}"/>"#);
-    let Some(child) = layout.child("tableParts") else {
-        let at = layout.insertion("tableParts");
-        let body = format!(r#"<{prefix}tableParts count="{count}">{item}</{prefix}tableParts>"#);
-        return Ok(splice(xml, at..at, body.as_bytes()));
+    let span = match layout.child("tableParts") {
+        Some(child) if !xml[child.span.clone()].ends_with(b"/>") => child.span.clone(),
+        other => {
+            let span = other.map_or_else(
+                || {
+                    let at = layout.insertion("tableParts");
+                    at..at
+                },
+                |child| child.span.clone(),
+            );
+            let body =
+                format!(r#"<{prefix}tableParts count="{count}">{item}</{prefix}tableParts>"#);
+            return Ok(splice(xml, span, body.as_bytes()));
+        },
     };
-    let body = &xml[child.span.clone()];
-    // The layout already delimits the entire container, including its close.
-    let edited = if body.ends_with(b"/>") {
-        let stop = body
-            .iter()
-            .position(|b| b.is_ascii_whitespace() || *b == b'/')
-            .ok_or_else(|| invalid("missing tableParts name"))?;
-        let name = std::str::from_utf8(&body[1..stop]).map_err(malformed)?;
-        let tail = format!(">{item}</{name}>");
-        splice(body, body.len() - 2..body.len(), tail.as_bytes())
-    } else {
-        let close =
-            memchr::memrchr(b'<', body).ok_or_else(|| invalid("missing tableParts close"))?;
-        splice(body, close..close, item.as_bytes())
-    };
-    let edited = attrs(&edited, &[("count", Some(count.to_string()))])?;
-    Ok(splice(xml, child.span.clone(), &edited))
+    let body = &xml[span.clone()];
+    let close = memchr::memrchr(b'<', body).ok_or_else(|| invalid("missing tableParts close"))?;
+    let edited = attrs(
+        &splice(body, close..close, item.as_bytes()),
+        &[("count", Some(count.to_string()))],
+    )?;
+    Ok(splice(xml, span, &edited))
 }

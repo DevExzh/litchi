@@ -186,14 +186,13 @@ impl Edit {
             return Err(conflict());
         }
         let rels = self.staged.opc().get_part(&uri)?.rels();
+        let mut others = Vec::new();
         for pivot in crate::workbook::worksheet::related_names(
             rels,
             &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE],
         )? {
             let pivot = crate::workbook::worksheet::parse_pivot(self.staged.blob(&pivot)?)?;
-            if conflicts(Rect::from_a1(&pivot.location_ref.replace('$', ""))?) {
-                return Err(conflict());
-            }
+            others.push(Rect::from_a1(&pivot.location_ref.replace('$', ""))?);
         }
         for other in
             crate::workbook::worksheet::related_names(rels, &[rt::TABLE, rt::STRICT_TABLE])?
@@ -201,10 +200,11 @@ impl Edit {
             if &other != table {
                 let other = crate::table::parse_table_xml(self.staged.blob(&other)?)?
                     .ok_or_else(|| invalid("missing adjacent table"))?;
-                if conflicts(other.range()?) {
-                    return Err(conflict());
-                }
+                others.push(other.range()?);
             }
+        }
+        if others.into_iter().any(conflicts) {
+            return Err(conflict());
         }
         Ok(())
     }
