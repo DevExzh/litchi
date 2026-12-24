@@ -2186,7 +2186,7 @@ CellProps = TypedDict(
         "url": str,
         "valign": Literal["bottom", "center", "distributed", "justify", "top"],
         "value": Union[bool, int, float, str],
-        "width": str,
+        "width": Union[int, float, str, Length],
         "wrap": bool,
         "wraptext": bool,
     },

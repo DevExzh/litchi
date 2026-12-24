@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - XLSX users can remove cells and ranges, shift cells left or up, and insert or delete whole rows and columns with updates to ordinary A1 references across sheets.
+- RTF users can create tables with data, column widths and borders, insert rows, append cells, and remove rows or tables. Dumps keep body tables in paragraph order.
 - PPTX `get` shows inherited text formatting and its sources on shapes, placeholders and runs, including table cells, plus theme names and presentation statistics at `/`.
 - ODP and FODP users can add, edit and remove lines and connectors, attach endpoints to shapes, and replay slides, text boxes and connectors from a dump.
 - XLS users can read, write and replay rich text in cells and edit underline and strikethrough on individual runs.
@@ -858,6 +859,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOCX `add` returns the path of the new element even when display equations, tracked changes, or wrapped paragraphs precede it.
 - DOCX, XLSX and PPTX charts now keep extended-chart title and axis formatting and name ignored options. Settings such as `holeSize` on a bar chart can now fail by default. Use `--unsupported warn` to apply the remaining settings.
 - XLS conversions now index shared strings correctly. Text and formatting edits repair placeholder indexes in older Litchi workbooks.
 - DOCX, PPTX, XLSX and XLSB edits preserve shared parts when another relationship uses different letter case or points to the part from the package root.
