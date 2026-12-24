@@ -51,13 +51,19 @@ fn within(available: usize, pass: &dyn Fn()) {
     pass();
 }
 
+/// Whether this thread is evaluating within [`run`].
+#[inline]
+pub(crate) fn is_running() -> bool {
+    LOWEST.get() != 0
+}
+
 /// Run one evaluation pass, and run it again on a thread with a larger stack
 /// when it needs more than its share of this one. `cells` is the longest
 /// chain of formula cells the caller allows.
 pub(crate) fn run(cells: usize, pass: &(dyn Fn() + Sync)) {
     // A workbook can evaluate another workbook while it supplies a cell. The
     // enclosing evaluation then repeats the pass.
-    if LOWEST.get() != 0 {
+    if is_running() {
         return pass();
     }
     EXHAUSTED.set(false);

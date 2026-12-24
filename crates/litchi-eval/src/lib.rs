@@ -1018,12 +1018,17 @@ where
         &self,
         evaluate: impl Fn(&EvalSession) -> Result<T> + Sync,
     ) -> (EvalSession, Result<T>) {
-        let last = Mutex::new(None);
-        engine::depth::run(self.max_depth, &|| {
+        let once = || {
             let session = EvalSession::default();
             let result = evaluate(&session);
-            *lock(&last) = Some((session, result));
-        });
+            (session, result)
+        };
+        // The enclosing evaluation repeats this pass when it has to.
+        if engine::depth::is_running() {
+            return once();
+        }
+        let last = Mutex::new(None);
+        engine::depth::run(self.max_depth, &|| *lock(&last) = Some(once()));
         last.into_inner()
             .unwrap_or_else(PoisonError::into_inner)
             .expect("a pass stores its result")
