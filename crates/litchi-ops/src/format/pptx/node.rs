@@ -43,6 +43,7 @@ use litchi_pptx::presentation::related::{Comment, Comments};
 use litchi_pptx::shape::Shape;
 use litchi_pptx::shape::owned::{Handle, Handles, Scene as SharedScene};
 use litchi_pptx::table::Properties as TableProperties;
+use litchi_pptx::table::shape::TableIndex;
 
 use super::Pptx;
 use super::children::{Children, Listing};
@@ -162,7 +163,7 @@ pub(super) struct AnimationItem {
     pub(super) slide: u32,
     pub(super) shape: Option<TreeItem>,
     pub(super) index: u32,
-    pub(super) effects: Arc<[litchi_pptx::animations::EffectInstance]>,
+    pub(super) effects: Arc<Vec<litchi_pptx::animations::Playback>>,
     pub(super) effect: usize,
 }
 
@@ -401,15 +402,7 @@ pub(super) struct TreeItem {
 enum FramePart {
     Chart(Arc<Summary>),
     Diagram(Arc<Outline>),
-    Table(Arc<TableRead>),
-}
-
-/// The public selectors for dimensions and row navigation have different
-/// rules for extension content. Cache each independent result once.
-#[derive(Default)]
-struct TableRead {
-    dimensions: OnceLock<Result<(usize, usize)>>,
-    grid: OnceLock<Result<Arc<Vec<u32>>>>,
+    Table(Arc<TableIndex>),
 }
 
 impl TreeItem {
@@ -480,40 +473,31 @@ impl TreeItem {
         }
     }
 
-    fn table_read(&self) -> &TableRead {
-        let part = self
-            .frame
-            .get_or_init(|| Ok(Some(FramePart::Table(Arc::default()))));
-        let Ok(Some(FramePart::Table(table))) = part else {
-            unreachable!("a table frame has its own projection cache")
-        };
-        table
+    pub(super) fn table_index(&self) -> Result<&TableIndex> {
+        let part = self.frame.get_or_init(|| {
+            #[cfg(test)]
+            table_scans::note();
+            Ok(Some(FramePart::Table(Arc::new(TableIndex::read(
+                &self.handle,
+            )?))))
+        });
+        match part {
+            Ok(Some(FramePart::Table(index))) => Ok(index),
+            Err(error) => Err(error.clone()),
+            _ => unreachable!("a table frame has its own projection cache"),
+        }
     }
 
     pub(super) fn table_grid(&self) -> Result<Option<Arc<Vec<u32>>>> {
         if self.kind != Kind::Table {
             return Ok(None);
         }
-        self.table_read()
-            .grid
-            .get_or_init(|| {
-                let counts = self.handle.table()?.row_cell_counts()?;
-                Ok(Arc::new(
-                    counts
-                        .into_iter()
-                        .map(|count| u32::try_from(count).unwrap_or(u32::MAX))
-                        .collect(),
-                ))
-            })
-            .clone()
-            .map(Some)
+        Ok(Some(self.table_index()?.grid()?))
     }
 
     pub(super) fn table_shape(&self) -> Result<(usize, usize)> {
-        self.table_read()
-            .dimensions
-            .get_or_init(|| text::table_shape(&self.handle))
-            .clone()
+        let index = self.table_index()?;
+        Ok((index.row_count()?, index.cell_count(0)?))
     }
 
     pub(super) const fn slide_position(&self) -> Option<u32> {
@@ -1327,7 +1311,7 @@ impl<'f> Node<'f> {
                     .filter(|run| text::listed_run(run).is_some())
                     .count()
             }),
-            Item::Row(table) => text::row_cells(&table.table.handle, table.row)?,
+            Item::Row(table) => table.table.table_index()?.cell_count(table.row as usize)?,
             Item::Run(_)
             | Item::LineBreak(_)
             | Item::Cell(_)
@@ -1386,7 +1370,7 @@ impl<'f> Node<'f> {
         {
             // The cell's own properties answer this key: its merge flags and
             // text body need not be read.
-            let table = cell.table.handle.table()?;
+            let table = cell.table.table_index()?;
             let properties = table
                 .cell(cell.row as usize, cell.column as usize)?
                 .map(|cell| cell.properties())
@@ -1582,11 +1566,12 @@ impl<'f> Node<'f> {
                 },
                 Kind::Table => {
                     let (rows, cols) = tree.table_shape()?;
-                    let properties = text::table_properties(&tree.handle)?;
+                    let table = tree.handle.table()?;
+                    let properties = table.properties()?;
                     let frame = TreeProps::read(tree, false)?;
                     // Only new descriptors need the direct-child projection.
                     // Its absence must not make an existing table unreadable.
-                    let layout = tree.handle.table()?.display_layout().unwrap_or_default();
+                    let layout = table.display_layout().unwrap_or_default();
                     (
                         TABLE_READ_PROPS,
                         PropKind::Table(Box::new(TableProps {
@@ -1652,7 +1637,7 @@ impl<'f> Node<'f> {
             Item::Cell(cell) => {
                 #[cfg(test)]
                 body_reads::note();
-                let table = cell.table.handle.table()?;
+                let table = cell.table.table_index()?;
                 let selected = table.cell(cell.row as usize, cell.column as usize)?;
                 let merge = selected
                     .map(|cell| visual::cell_merge(cell.xml()?))
@@ -1674,7 +1659,10 @@ impl<'f> Node<'f> {
                     ),
                 )
             },
-            Item::Row(row) => (ROW_PROPS, PropKind::Row(text::row_height(row)?)),
+            Item::Row(row) => (
+                ROW_PROPS,
+                PropKind::Row(row.table.table_index()?.row_height(row.row as usize)?),
+            ),
             Item::LineBreak(_) => (&[][..], PropKind::Empty),
             Item::Series(item) => (SERIES_PROPS, PropKind::Series(item)),
             Item::DiagramNode(item) => (NODE_PROPS, PropKind::DiagramNode(item)),
@@ -1880,7 +1868,7 @@ fn optional<T: Default>(result: std::result::Result<T, impl Into<Error>>) -> Res
 
 enum PropKind<'a> {
     Section(&'a SectionItem),
-    Animation(&'a litchi_pptx::animations::EffectInstance),
+    Animation(&'a litchi_pptx::animations::Playback),
     Root {
         size: (i64, i64),
         settings: Box<litchi_pptx::opened::PresentationSettings>,
@@ -2720,34 +2708,7 @@ impl<'a> Props<'a> {
                 "slideCount" => Some(Value::Int(section.count as i64)),
                 _ => None,
             },
-            PropKind::Animation(effect) => {
-                use litchi_pptx::animations::{Duration, Trigger};
-                match super::spec::ANIMATION_PROPS.get(index)?.name {
-                    "effect" => Some(Value::Text(Cow::Borrowed(animation_name(&effect.effect)))),
-                    "class" => Some(Value::Text(Cow::Borrowed(
-                        match effect.effect.preset_class() {
-                            "entr" => "entrance",
-                            "emph" => "emphasis",
-                            "path" => "motion",
-                            other => other,
-                        },
-                    ))),
-                    "presetId" => Some(Value::Int(i64::from(effect.effect.preset_id()))),
-                    "trigger" => Some(Value::Text(Cow::Borrowed(match effect.trigger {
-                        Trigger::OnClick => "onClick",
-                        Trigger::AfterPrevious => "afterPrevious",
-                        Trigger::WithPrevious => "withPrevious",
-                    }))),
-                    "order" => Some(Value::Int(effect.order.into())),
-                    "shapeId" => Some(Value::Int(effect.shape_id.into())),
-                    "delay" => Some(Value::Int(effect.delay.into())),
-                    "duration" => match effect.duration {
-                        Duration::Finite(ms) => Some(Value::Int(ms.into())),
-                        Duration::Indefinite => None,
-                    },
-                    _ => None,
-                }
-            },
+            PropKind::Animation(effect) => super::animation::value(effect, index),
             PropKind::Theme(theme) => super::theme::value(theme, index),
             PropKind::Column(item) => super::columns::value(item, index),
             PropKind::Hyperlink(item) => super::links::value(item, index),
@@ -2767,32 +2728,6 @@ impl<'a> Props<'a> {
             },
             PropKind::Empty => None,
         }
-    }
-}
-
-fn animation_name(effect: &litchi_pptx::animations::Effect) -> &str {
-    use litchi_pptx::animations::Effect;
-    match effect {
-        Effect::Appear => "appear",
-        Effect::Fade => "fade",
-        Effect::FlyIn => "fly",
-        Effect::FloatIn => "float",
-        Effect::Split => "split",
-        Effect::Wipe => "wipe",
-        Effect::Zoom => "zoom",
-        Effect::Bounce => "bounce",
-        Effect::Spin => "spin",
-        Effect::GrowShrink => "growShrink",
-        Effect::Custom(token) => match (effect.preset_class(), effect.preset_id()) {
-            ("exit", 1) => "disappear",
-            ("exit", 2) => "fly",
-            ("exit", 10) => "fade",
-            ("exit", 22) => "wipe",
-            ("entr" | "exit", 3) => "blinds",
-            ("entr" | "exit", 5) => "checkerboard",
-            ("entr" | "exit", 9) => "dissolve",
-            _ => token,
-        },
     }
 }
 
@@ -2978,6 +2913,25 @@ const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<Node<'static>>();
 };
+
+/// Table frames indexed on this thread, for tests that count scans.
+#[cfg(test)]
+pub(super) mod table_scans {
+    use std::cell::Cell;
+
+    thread_local! {
+        static SCANS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn note() {
+        SCANS.with(|scans| scans.set(scans.get() + 1));
+    }
+
+    /// The frames indexed since the previous call.
+    pub(in crate::format::pptx) fn take() -> usize {
+        SCANS.with(|scans| scans.replace(0))
+    }
+}
 
 /// Counts the text bodies items parse on the current thread, a cell's
 /// included, so a test can tell a reused body from a second parse.

@@ -70,6 +70,7 @@ pub mod family;
 mod generated_xml;
 /// ODF manifest parsing
 mod manifest;
+mod manifest_version;
 /// ODF metadata parsing
 pub mod metadata;
 /// ODF package handling

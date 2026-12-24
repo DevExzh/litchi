@@ -243,10 +243,10 @@ impl Parts {
         };
         if let Ok(table) = tree.handle.table()
             && let Ok(props) = table.properties()
-            && let Ok(rows) = table.rows()
+            && let Ok(size) = tree.table_shape()
         {
             info.properties = props.unwrap_or_default();
-            info.size = (rows.len(), rows.first().map_or(0, |row| row.cell_count()));
+            info.size = size;
             if info.properties.style_id.is_some() {
                 info.styles = Some(
                     self.catalog
@@ -349,8 +349,7 @@ pub(super) fn with_styles(
     if parts.local.as_ref().is_none_or(|l| l.key != key) {
         let local = match cell {
             Some((row, col)) => tree
-                .handle
-                .table()
+                .table_index()
                 .ok()
                 .and_then(|t| t.cell(row as usize, col as usize).ok().flatten())
                 .and_then(|c| TextStyles::cell(c).ok()),

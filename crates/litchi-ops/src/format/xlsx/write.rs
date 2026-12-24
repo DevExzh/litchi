@@ -29,6 +29,7 @@ use crate::value::Scalar;
 /// semantic equality without serializing and reopening the workbook.
 pub(crate) struct Commit {
     pub(crate) check_settings_ownership: bool,
+    pub(crate) skipped_anchors: bool,
     after_xlsx: Xlsx,
     source: xlsx::Package,
     target: xlsx::Package,
@@ -91,6 +92,7 @@ impl Commit {
             };
             let commit = Self {
                 check_settings_ownership: false,
+                skipped_anchors: false,
                 after_xlsx,
                 source,
                 target,
@@ -145,6 +147,7 @@ impl Commit {
             }
             let commit = Self {
                 check_settings_ownership: false,
+                skipped_anchors: false,
                 after_xlsx: base.clone(),
                 source: original,
                 target,
@@ -160,6 +163,7 @@ impl Commit {
             .saturating_add(native_patch_bytes);
         let commit = Self {
             check_settings_ownership: false,
+            skipped_anchors: false,
             after_xlsx,
             source,
             target,
@@ -431,6 +435,12 @@ impl Xlsx {
         let (link, props) = super::feature_write::split_cell_link(&props)?;
         if let Some(link) = link {
             return self.set_cell_link(&target, &props, &link, limits);
+        }
+        if props
+            .iter()
+            .any(|(key, _)| super::sort::TABLE.lookup(key.as_str()).is_some())
+        {
+            return super::sort::set(self, target, props, limits);
         }
         if let Some(commit) = self.try_set_merge(&target, &props, limits)? {
             return Ok(commit);
@@ -3637,6 +3647,7 @@ pub(crate) mod coalesce {
                         base.clone(),
                         Commit {
                             check_settings_ownership: false,
+                            skipped_anchors: false,
                             after_xlsx: base.clone(),
                             source: original.clone(),
                             target,

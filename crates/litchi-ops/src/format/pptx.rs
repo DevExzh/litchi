@@ -50,6 +50,7 @@ use crate::options::OpenOptions;
 use crate::{opc, pptx};
 
 mod advance;
+pub(crate) mod animation;
 pub(in crate::format) mod background;
 mod borders;
 mod chart;
@@ -124,6 +125,7 @@ pub(super) fn eager_package_from_source(
 
 /// The elements `set` writes (the capability report's `set` flag).
 pub(crate) const SETTABLE: &[&str] = &[
+    "animation",
     "slide",
     "shape",
     "placeholder",
@@ -167,6 +169,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 
 /// The non-slide elements `add` creates when the owner admits shape adds.
 pub(crate) const SHAPE_ADDABLE: &[&str] = &[
+    "animation",
     "shape",
     "connector",
     "chart",
@@ -198,6 +201,7 @@ pub(crate) const SHAPE_ADDABLE: &[&str] = &[
 /// The non-slide elements `remove` deletes when the owner admits shape
 /// removal.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "animation",
     "shape",
     "placeholder",
     "picture",
@@ -1458,5 +1462,7 @@ fn source_not_retained() -> Error {
     .with_suggestion("open it again with `OpenOptions::retain_source(true)`")
 }
 
+#[cfg(test)]
+mod table_batch_tests;
 #[cfg(test)]
 mod tests;

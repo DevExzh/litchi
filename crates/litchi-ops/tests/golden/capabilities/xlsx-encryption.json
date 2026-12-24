@@ -733,6 +733,12 @@
           "set": false,
           "get": true
         },
+        "sort": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "merge": {
           "type": "scalar",
           "add": false,
@@ -829,6 +835,12 @@
         },
         "printTitleCols": {
           "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "sortHeader": {
+          "type": "bool",
           "add": false,
           "set": true,
           "get": false
@@ -1475,6 +1487,12 @@
           "set": true,
           "get": true
         },
+        "sort": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "value": {
           "type": "scalar",
           "add": false,
@@ -1972,6 +1990,12 @@
           "type": "string",
           "add": false,
           "set": false,
+          "get": false
+        },
+        "sortHeader": {
+          "type": "bool",
+          "add": false,
+          "set": true,
           "get": false
         }
       }

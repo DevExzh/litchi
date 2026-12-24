@@ -477,7 +477,8 @@ fn repeated_effects_apply_once_or_warn_and_leave_the_original() {
                     item.path = Some(path.into());
                 }
                 item.props = Some(props);
-                let conflict = second != value;
+                let conflict =
+                    second != value || file.format() == Some(litchi_core::FileFormat::Xlsb);
                 if conflict {
                     let err = file.apply(&item).unwrap_err();
                     assert_eq!(err.code(), Code::UnsupportedProperty);

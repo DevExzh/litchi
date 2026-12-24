@@ -18,6 +18,7 @@ pub mod grid;
 mod guard;
 mod layout;
 mod properties;
+pub(crate) mod sort;
 pub use layout::SheetLayout;
 pub(crate) use layout::qualifier;
 pub use properties::{Flags, Properties, ShowObjects};

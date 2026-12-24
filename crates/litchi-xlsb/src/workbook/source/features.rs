@@ -296,6 +296,26 @@ impl SourceBackedWorksheet {
         })
     }
 
+    /// Inspect unresolved drawing links, probing only small parts for an empty root.
+    ///
+    /// # Errors
+    /// Returns an error on a source failure or an unresolved drawing.
+    pub fn drawing_links(&self) -> Result<crate::drawing::DrawingLinks> {
+        use crate::drawing::DrawingLinks;
+        self.fenced(|| {
+            let sheet = self.inner.package.part(self.physical_partname()?)?;
+            let Some(uri) = litchi_spreadsheet_drawing::objects::drawing_of(sheet.rels())? else {
+                return Ok(DrawingLinks::default());
+            };
+            let part = self.inner.package.part(&uri)?;
+            let mut links = DrawingLinks::inspect(part.rels());
+            if !links.images && !links.charts && part.declared_uncompressed_size()? <= 4096 {
+                links.present = memchr::memmem::find(part.data()?.as_bytes(), b"Anchor").is_some();
+            }
+            Ok(links)
+        })
+    }
+
     /// The charts of this worksheet's drawing, in drawing order, with their
     /// chart part markup.
     ///

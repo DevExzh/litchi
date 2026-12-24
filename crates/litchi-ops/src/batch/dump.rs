@@ -29,6 +29,8 @@ use presentation::presentation;
 mod charts;
 #[cfg(feature = "xlsx")]
 mod data_bars;
+#[cfg(feature = "xlsx")]
+mod sorts;
 #[cfg(feature = "xlsb")]
 mod xlsb;
 #[cfg(feature = "xlsx")]
@@ -223,7 +225,7 @@ impl File {
                 owner.ensure_current()?;
                 result?;
                 if let Some(body) = docx.cached_body() {
-                    docx::finish(&mut out, body)?;
+                    docx::finish(&mut out, body, docx)?;
                 }
             },
             (Plan::Document, _) => {
@@ -237,7 +239,7 @@ impl File {
                     && let File::Docx(docx) = signed.file()
                     && let Some(body) = docx.cached_body()
                 {
-                    docx::finish(&mut out, body)?;
+                    docx::finish(&mut out, body, docx)?;
                 }
             },
             (Plan::Workbook, _) => workbook(&mut out, &root, self, format)?,
@@ -1931,6 +1933,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     #[cfg(feature = "xlsx")]
     let mut bars = data_bars::Bars::default();
     #[cfg(feature = "xlsx")]
+    let mut sorted = false;
+    #[cfg(feature = "xlsx")]
     let mut tables = xlsx_tables::Tables::default();
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
@@ -1958,12 +1962,37 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         } else {
             &["hidden"]
         };
+        #[cfg(feature = "xlsx")]
+        let (props, sort) = if format == FileFormat::Xlsx {
+            let mut view = child.view().format()?;
+            let sort = view.take_xlsx_sort();
+            (
+                out.props_from(
+                    &child,
+                    ElementKind::Sheet,
+                    Command::Add,
+                    exclude,
+                    Some(view),
+                )?,
+                sort,
+            )
+        } else {
+            (
+                out.props(&child, ElementKind::Sheet, Command::Add, exclude)?,
+                None,
+            )
+        };
+        #[cfg(not(feature = "xlsx"))]
         let props = out.props(&child, ElementKind::Sheet, Command::Add, exclude)?;
         if sheets == 1 {
             // The created workbook has its first sheet already.
             out.set("/sheet[1]", props);
         } else {
             out.add("/", ElementKind::Sheet, props);
+        }
+        #[cfg(feature = "xlsx")]
+        if let Some(sort) = sort {
+            sorted |= sorts::emit(out, sheets, sort);
         }
         if !separate && sheet_hidden(&child)? {
             hidden.push((sheets, Props::new().with(crate::Key::wire("hidden"), true)));
@@ -2122,6 +2151,9 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         out.set("/", settings);
         bars.emit(out);
         tables.emit(out);
+        if sorted {
+            sorts::check_limit(out);
+        }
     }
     Ok(())
 }

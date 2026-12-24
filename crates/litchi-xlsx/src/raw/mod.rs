@@ -6,7 +6,7 @@ mod attributes;
 mod catalog;
 pub(crate) mod catalog_edit;
 pub(crate) mod compact;
-mod formula;
+pub(crate) mod formula;
 pub mod namespace;
 pub(crate) mod properties_edit;
 pub(crate) mod recalc;

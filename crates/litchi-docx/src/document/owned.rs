@@ -28,6 +28,7 @@ mod story_edit;
 mod styles;
 mod substitute;
 mod threads;
+mod watermark;
 pub use chart::{NewChart, chart_workbook};
 pub use comments::{CommentChange, NewComment};
 #[cfg(feature = "equation")]
@@ -40,6 +41,8 @@ pub use smartart::{NewSmartArt, SmartArtParts};
 pub use stories::NewStory;
 pub use story_edit::StoryTarget;
 pub(crate) use substitute::story_parts_of;
+pub(super) use watermark::implicit_section;
+pub use watermark::{WatermarkEdit, WatermarkShape};
 
 /// An isolated main-document edit retaining its complete source package.
 ///

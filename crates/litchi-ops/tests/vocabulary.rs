@@ -461,6 +461,14 @@ fn scoped_key_type(
     property: &Property,
     enum_name: Option<&String>,
 ) -> KeyType {
+    // Keep the published integer key while the wire format accepts fractions.
+    if (element, name) == ("watermark", "rotation") {
+        return KeyType::Plain("i64");
+    }
+    // Watermark colors were exposed as text before they became writable.
+    if (element, name) == ("watermark", "color") {
+        return KeyType::Plain("Text");
+    }
     // The published run key takes a color. The format-qualified keys
     // also accept a shading pattern and two colors as text.
     if (element, name) == ("run", "shading") && property.formats.len() > 1 {
@@ -702,6 +710,10 @@ fn scoped_ident(element: &str, name: &str) -> String {
         || (matches!(element, "paragraph" | "heading" | "style") && name.starts_with("padding."))
     {
         return name.split('.').map(screaming).collect::<Vec<_>>().join("_");
+    }
+    // sheet::SORT already controls protection.sort.
+    if (element, name) == ("sheet", "sort") {
+        return "ROW_SORT".to_owned();
     }
     // Cell padding already publishes TOP, LEFT, BOTTOM and RIGHT.
     if element == "tc" && (name.starts_with("border.") || name.starts_with("merge.")) {

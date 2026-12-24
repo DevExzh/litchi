@@ -6986,6 +6986,8 @@ fn join_normalization(error: &Error) -> JoinNormalization {
         Error::Equation(_) => JoinNormalization::Invalid,
         Error::Allocation { .. } => JoinNormalization::Allocation,
         Error::Refused(_)
+        | Error::UncalculatedSortKey(_)
+        | Error::PartialTableSort(_)
         | Error::FormControl(_)
         | Error::SheetNameConflict { .. }
         | Error::Ambiguous { .. }

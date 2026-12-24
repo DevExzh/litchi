@@ -50,7 +50,7 @@ use super::super::transaction::{FontHint, GraphChange, PartRelationship, object_
 use super::super::{ElementPath, Error, Refusal, Result};
 use super::{Edit, StoryTarget};
 use crate::Package;
-use crate::document::{TransferPart, TransferRelationship};
+use crate::document::TransferRelationship;
 use crate::object::EquationSpan;
 
 const OLE_OBJECT_RELATIONSHIP: &str =
@@ -352,7 +352,7 @@ impl Edit<Package> {
 
     /// The owner part's relationships as this edit leaves them: (id, type,
     /// target part name for an internal one).
-    fn owner_relationships(
+    pub(super) fn owner_relationships(
         &self,
         owner: &Owner<'_>,
     ) -> Result<Vec<(String, String, Option<String>)>> {
@@ -435,69 +435,9 @@ impl Edit<Package> {
         content_type: &str,
         payload: Vec<u8>,
     ) -> Result<String> {
-        let part = match owner {
-            Owner::Main => {
-                return Ok(self
-                    .add_related_part(
-                        relationship_type,
-                        directory,
-                        stem,
-                        extension,
-                        content_type,
-                        payload,
-                    )?
-                    .1);
-            },
-            Owner::Story { part, .. } => part.clone(),
-        };
-        let folder = part[..=part.rfind('/').unwrap_or(0)].to_owned();
-        let used = self.part_names()?;
-        let mut index = 1usize;
-        let (name, target) = loop {
-            let target = format!("{directory}{stem}{index}{extension}");
-            let name = format!("{folder}{target}");
-            if !used.contains(&name) {
-                break (name, target);
-            }
-            index += 1;
-        };
-        PackURI::new(name.clone()).map_err(crate::Error::Uri)?;
-        let ids: BTreeSet<String> = self
-            .owner_relationships(owner)?
-            .into_iter()
-            .map(|(id, _, _)| id)
-            .collect();
-        let mut number = ids.len() + 1;
-        let id = loop {
-            let candidate = format!("rId{number}");
-            if !ids.contains(&candidate) {
-                break candidate;
-            }
-            number += 1;
-        };
-        self.inner_mut()?.stage_graph_change(
-            Arc::new(GraphChange {
-                relationships: Arc::new([]),
-                parts: Arc::new([TransferPart {
-                    name,
-                    content_type: content_type.to_owned(),
-                    blob: Arc::new(payload),
-                    relationships: Arc::new([]),
-                }]),
-                replaced: Arc::new([]),
-                part_relationships: Arc::new([PartRelationship {
-                    part,
-                    relationship: TransferRelationship {
-                        id: id.clone(),
-                        relationship_type: relationship_type.to_owned(),
-                        target,
-                        external: false,
-                    },
-                }]),
-            }),
-            true,
-        )?;
-        Ok(id)
+        let name = (directory, stem, extension);
+        self.stage_part_of(owner, relationship_type, name, false, content_type, payload)
+            .map(|(_, id)| id)
     }
 
     /// The owner relationships an attribute of the owner part names.

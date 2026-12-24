@@ -1814,6 +1814,7 @@ impl Classify for litchi_docx::document::Error {
                 reason: FormRefusal::Complex,
                 ..
             } => Class::of(Code::UnsupportedType),
+            Self::Watermark(_) => Class::of(Code::UnsupportedProperty),
             Self::FormField { .. } => Class::of(Code::InvalidValue),
             Self::Document(error) => error.classify(),
             Self::OutOfBounds { .. } => Class::of(Code::OutOfRange),
@@ -1951,6 +1952,7 @@ fn classify_xlsx_join_source(source: Option<&litchi_xlsx::Error>) -> Class {
 impl Classify for litchi_xlsx::Error {
     fn classify(&self) -> Class {
         match self {
+            Self::UncalculatedSortKey(_) | Self::PartialTableSort(_) => Class::of(Code::UnsupportedProperty),
             // The caller's equation does not convert or render.
             #[cfg(feature = "equation")]
             Self::Equation(error) => classify_equation(error),
