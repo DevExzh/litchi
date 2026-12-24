@@ -140,6 +140,21 @@ the connection but leaves that end of an existing line in place.
 On creation, an unresolved numeric site uses a facing edge for missing
 bounds. Explicit frame dimensions and flips take precedence.
 
+## Connectors in binary PPT
+
+On a PowerPoint 97–2003 slide, add a `connector` with
+`from=/slide[1]/shape[1]` and `to=/slide[1]/shape[2]` to join two shapes.
+Choose `shape=straight`, `elbow` or `curve`. Use `color`, `lineWidth`,
+`lineDash`, `headEnd` and `tailEnd` to style the line.
+
+The default sites face each other. Use `fromSide` and `toSide` for named
+edges or `fromIdx` and `toIdx` for zero-based site numbers. Read the stored
+IDs and indices through `startShape`, `endShape`, `startIdx` and `endIdx`.
+Moving or resizing a target updates the attached end. Set `from=none` or
+`to=none` to free an end. When adding a line with only one target, supply
+`x`, `y`, `width` and `height`. Removing a joined shape drops the connection
+rule and leaves the line in place.
+
 ## Pictures in ODP and FODP
 
 Add a `picture` to a slide with `src` set to a PNG, JPEG or GIF file path or
