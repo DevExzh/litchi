@@ -5,6 +5,7 @@
 //! native identifiers, archive objects, and generated protobuf values remain
 //! private to the package and protocol crates.
 
+use litchi_iwa_core::rewrite::validate_canonical_object_length_prefixes;
 use std::{
     fmt,
     mem::size_of,
@@ -1261,7 +1262,8 @@ fn rewrite_chart_payload(
 
     let stream = SnappyStream::decompress(entry.data(), snappy_limits).map_err(map_core_error)?;
     let mut archive = Archive::parse(stream.as_bytes(), archive_limits).map_err(map_core_error)?;
-    validate_canonical_object_length_prefixes(stream.as_bytes(), &archive)?;
+    validate_canonical_object_length_prefixes(stream.as_bytes(), &archive.objects)
+        .ok_or(Error::InvalidSource)?;
     let object = archive
         .objects
         .iter()
@@ -1343,34 +1345,6 @@ fn parsed_archive_stream_bound(archive: &Archive) -> Result<usize, Error> {
             .ok_or(Error::InvalidSource)?;
         Ok(bound.max(end))
     })
-}
-
-fn validate_canonical_object_length_prefixes(
-    source: &[u8],
-    archive: &Archive,
-) -> Result<(), Error> {
-    for object in &archive.objects {
-        let offset = usize::try_from(object.header_offset).map_err(|_| Error::InvalidSource)?;
-        let remaining = source.get(offset..).ok_or(Error::InvalidSource)?;
-        let (header_bytes, prefix_bytes) = litchi_iwa_common::decode_varint_from_bytes(remaining)
-            .map_err(|_| Error::InvalidSource)?;
-        if prefix_bytes != litchi_iwa_common::varint::encoded_len(header_bytes) {
-            return Err(Error::InvalidSource);
-        }
-        let framed_header_bytes = header_bytes
-            .checked_add(u64::try_from(prefix_bytes).map_err(|_| Error::InvalidSource)?)
-            .ok_or(Error::InvalidSource)?;
-        if framed_header_bytes != object.header_length
-            || object
-                .header_offset
-                .checked_add(object.header_length)
-                .ok_or(Error::InvalidSource)?
-                != object.data_offset
-        {
-            return Err(Error::InvalidSource);
-        }
-    }
-    Ok(())
 }
 
 fn verify_chart_candidate(

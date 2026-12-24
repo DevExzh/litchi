@@ -144,21 +144,9 @@ fn take_canonical_varint(source: &mut &[u8]) -> Result<u64, Error> {
 }
 
 fn take_varint_relaxed(source: &mut &[u8]) -> Result<(u64, usize), Error> {
-    let original = *source;
-    let mut value = 0u64;
-    for index in 0..10usize {
-        let byte = *original.get(index).ok_or_else(Error::invalid)?;
-        if index == 9 && byte > 1 {
-            return Err(Error::invalid());
-        }
-        value |= u64::from(byte & 0x7f) << (index * 7);
-        if byte & 0x80 == 0 {
-            let consumed = index + 1;
-            *source = &original[consumed..];
-            return Ok((value, consumed));
-        }
-    }
-    Err(Error::invalid())
+    let before = source.len();
+    let (value, _) = crate::input::take_varint(source).map_err(|_| Error::invalid())?;
+    Ok((value, before - source.len()))
 }
 
 pub(super) const fn encoded_varint_len(mut value: u64) -> usize {
