@@ -501,7 +501,7 @@ impl Edit<Package> {
     }
 
     /// The owner relationships an attribute of the owner part names.
-    fn owner_referenced(&mut self, owner: &Owner<'_>) -> Result<BTreeSet<String>> {
+    pub(super) fn owner_referenced(&mut self, owner: &Owner<'_>) -> Result<BTreeSet<String>> {
         if matches!(owner, Owner::Main) {
             return self.referenced_main_relationships();
         }

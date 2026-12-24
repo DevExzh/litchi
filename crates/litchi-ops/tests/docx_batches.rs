@@ -9,6 +9,8 @@ use std::io::{Cursor, Write as _};
 
 #[path = "docx_batches/cell_format.rs"]
 mod cell_format;
+#[path = "docx_batches/fields.rs"]
+mod fields;
 #[path = "docx_batches/table_format.rs"]
 mod table_format;
 #[path = "docx_batches/table_merge_replay.rs"]

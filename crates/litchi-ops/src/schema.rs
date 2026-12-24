@@ -191,6 +191,10 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
         return crate::format::docx::WATERMARK_ALIASES;
     }
     #[cfg(feature = "docx")]
+    if adapter == Adapter::Docx && canonical == "field" {
+        return crate::format::docx::FIELD_ALIASES;
+    }
+    #[cfg(feature = "docx")]
     if adapter == Adapter::Docx && canonical == "formfield" {
         return crate::format::docx::FORM_ALIASES;
     }

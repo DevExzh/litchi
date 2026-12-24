@@ -66,6 +66,21 @@ impl<'a> From<&'a Base> for BaseRef<'a> {
 pub fn read(xml: &[u8], limits: &Limits) -> Result<Value> {
     let limits = limits.validate()?;
     let validated = validation::validated_fragment(xml, limits)?;
+    decode(validated, limits.max_transforms, false)
+}
+
+impl Unknown {
+    /// Resolve padded scheme and preset names for display without changing
+    /// the retained fragment or the ordinary local property projection.
+    #[cold]
+    pub fn display_color(&self) -> Option<Value> {
+        let value = decode(self.as_xml(), MAX_TRANSFORMS, true).ok()?;
+        (!value.is_unknown()).then_some(value)
+    }
+}
+
+#[inline(never)]
+fn decode(validated: &[u8], max_transforms: usize, trim_names: bool) -> Result<Value> {
     let mut reader = Reader::from_reader(validated);
 
     loop {
@@ -80,14 +95,14 @@ pub fn read(xml: &[u8], limits: &Limits) -> Result<Value> {
                     .trim()
                     .is_empty() => {},
             Event::Start(element) => {
-                return Ok(read_choice(&mut reader, &element, limits.max_transforms)?
-                    .unwrap_or_else(|| Value::Unknown(Unknown::from_validated(validated))));
-            },
-            Event::Empty(element) => {
                 return Ok(
-                    parse_empty_choice(&mut reader, &element, limits.max_transforms)?
+                    read_choice(&mut reader, &element, max_transforms, trim_names)?
                         .unwrap_or_else(|| Value::Unknown(Unknown::from_validated(validated))),
                 );
+            },
+            Event::Empty(element) => {
+                return Ok(parse_empty_choice(&mut reader, &element, trim_names)?
+                    .unwrap_or_else(|| Value::Unknown(Unknown::from_validated(validated))));
             },
             Event::End(_)
             | Event::Text(_)
@@ -145,12 +160,14 @@ pub fn write(value: &Value, limits: &Limits) -> Result<Vec<u8>> {
     Ok(output.into_bytes())
 }
 
+#[inline(never)]
 fn read_choice(
     reader: &mut Reader<&[u8]>,
     element: &BytesStart<'_>,
     max_transforms: usize,
+    trim_names: bool,
 ) -> Result<Option<Value>> {
-    let Some(base) = parse_base(element, reader.decoder())? else {
+    let Some(base) = parse_base(element, reader.decoder(), trim_names)? else {
         return Ok(None);
     };
     let root_name = element.name().as_ref().to_vec();
@@ -210,10 +227,10 @@ fn read_choice(
 fn parse_empty_choice(
     reader: &mut Reader<&[u8]>,
     element: &BytesStart<'_>,
-    _max_transforms: usize,
+    trim_names: bool,
 ) -> Result<Option<Value>> {
     let decoder = reader.decoder();
-    let Some(base) = parse_base(element, decoder)? else {
+    let Some(base) = parse_base(element, decoder, trim_names)? else {
         return Ok(None);
     };
     if !tail_is_empty(reader)? {
@@ -225,6 +242,7 @@ fn parse_empty_choice(
 fn parse_base(
     element: &BytesStart<'_>,
     decoder: quick_xml::encoding::Decoder,
+    trim_names: bool,
 ) -> Result<Option<Base>> {
     let kind = match element.local_name().as_ref() {
         b"srgbClr" => ChoiceKind::Rgb,
@@ -245,14 +263,20 @@ fn parse_base(
         return Ok(None);
     };
 
+    let name = |tag| {
+        let value = required(&attributes, VAL, tag)?;
+        Ok::<_, Error>(if trim_names {
+            value.trim_ascii()
+        } else {
+            value
+        })
+    };
     match kind {
         ChoiceKind::Rgb => {
             let value = required(&attributes, VAL, "srgbClr")?;
             Ok(Some(Base::Rgb(Rgb::parse(value)?)))
         },
-        ChoiceKind::Scheme => {
-            Ok(Scheme::from_token(required(&attributes, VAL, "schemeClr")?).map(Base::Scheme))
-        },
+        ChoiceKind::Scheme => Ok(Scheme::from_token(name("schemeClr")?).map(Base::Scheme)),
         ChoiceKind::ScRgb => {
             let red = PositiveFixedPercentage::parse(required(&attributes, RED, "scrgbClr")?)?;
             let green = PositiveFixedPercentage::parse(required(&attributes, GREEN, "scrgbClr")?)?;
@@ -277,9 +301,7 @@ fn parse_base(
                 .ok()
                 .map(Base::System))
         },
-        ChoiceKind::Preset => Ok(Preset::new(required(&attributes, VAL, "prstClr")?)
-            .ok()
-            .map(Base::Preset)),
+        ChoiceKind::Preset => Ok(Preset::new(name("prstClr")?).ok().map(Base::Preset)),
     }
 }
 
