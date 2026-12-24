@@ -3,7 +3,9 @@
 //! Format owners enforce their signature, admission and publication policies
 //! before publishing a candidate graph.
 
+mod content_types;
 mod graph;
+pub use content_types::ContentTypesChange;
 mod parts;
 mod relationships;
 pub use parts::{PartChange, PartState, optional_part, same_part};

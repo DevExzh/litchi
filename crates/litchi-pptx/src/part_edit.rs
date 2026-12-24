@@ -14,6 +14,7 @@
 
 use std::sync::Arc;
 
+use litchi_opc::patch::ContentTypesChange;
 use litchi_opc::patch::{
     PartChange as Delta, PartState as State, PatchError, RelationshipPolicy, RelationshipState,
     optional_part, same_part,
@@ -21,6 +22,13 @@ use litchi_opc::patch::{
 use litchi_opc::{OpcPackage, PackURI, Part, SourceLimitKind};
 
 use crate::{Error, Package, Result};
+
+fn patch_error(error: PatchError) -> Error {
+    match error {
+        PatchError::Conflict => Error::PatchConflict,
+        PatchError::Opc(error) => Error::from(error),
+    }
+}
 
 fn source_limit(kind: SourceLimitKind, observed: u64, maximum: u64) -> Error {
     Error::Opc(litchi_opc::OpcError::Limit {
@@ -45,87 +53,12 @@ fn check_source_limit_u64(kind: SourceLimitKind, observed: u64, maximum: u64) ->
     Ok(())
 }
 
-/// Compact manifest state. Canonical structural output is reconstructible
-/// from the typed graph. Only an explicit lexical patch needs an exact digest
-/// of a canonical base; producer source bytes always remain exact images.
-#[derive(Debug, Clone)]
-struct ContentTypesImage {
-    retained: Option<Arc<Vec<u8>>>,
-    exact_canonical: Option<[u8; 32]>,
-}
-
-impl ContentTypesImage {
-    fn new(package: &OpcPackage) -> Result<Self> {
-        Ok(Self {
-            retained: package.retained_content_types_xml()?,
-            exact_canonical: None,
-        })
-    }
-
-    fn bind_exact(&mut self, package: &OpcPackage) -> Result<()> {
-        use sha2::Digest as _;
-        if self.retained.is_none() {
-            let bytes = package.authored_content_types_xml(package.read_limits())?;
-            self.exact_canonical = Some(sha2::Sha256::digest(&*bytes).into());
-        }
-        Ok(())
-    }
-
-    fn publication_bytes(package: &OpcPackage) -> Result<Arc<Vec<u8>>> {
-        match package.retained_content_types_xml()? {
-            Some(bytes) => Ok(bytes),
-            None => Ok(package.authored_content_types_xml(package.read_limits())?),
-        }
-    }
-
-    fn matches_view(&self, package: &OpcPackage) -> Result<bool> {
-        use sha2::Digest as _;
-        if let Some(expected) = &self.retained {
-            return Ok(*expected == Self::publication_bytes(package)?);
-        }
-        if let Some(expected) = self.exact_canonical {
-            let bytes = Self::publication_bytes(package)?;
-            let digest: [u8; 32] = sha2::Sha256::digest(&*bytes).into();
-            return Ok(digest == expected);
-        }
-        // A structural patch composes with unrelated typed graph changes.
-        // A reopened canonical artifact is equivalent to an authored view.
-        match package.retained_content_types_xml()? {
-            None => Ok(true),
-            Some(bytes) => Ok(bytes == package.authored_content_types_xml(package.read_limits())?),
-        }
-    }
-
-    fn bytes_for(&self, package: &OpcPackage) -> Result<Arc<Vec<u8>>> {
-        use sha2::Digest as _;
-        if let Some(bytes) = &self.retained {
-            return Ok(Arc::clone(bytes));
-        }
-        let bytes = package.authored_content_types_xml(package.read_limits())?;
-        if let Some(expected) = self.exact_canonical {
-            let digest: [u8; 32] = sha2::Sha256::digest(&*bytes).into();
-            if digest != expected {
-                return Err(Error::PatchConflict);
-            }
-        }
-        Ok(bytes)
-    }
-}
-
-impl PartialEq for ContentTypesImage {
-    fn eq(&self, other: &Self) -> bool {
-        self.retained == other.retained && self.exact_canonical == other.exact_canonical
-    }
-}
-impl Eq for ContentTypesImage {}
-
 /// The exact, reversible part-level change of one staged edit.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PartPatch {
     deltas: Vec<Delta>,
     root: Option<(RelationshipState, RelationshipState)>,
-    content_types: Option<(ContentTypesImage, ContentTypesImage)>,
-    exact_content_types: bool,
+    content_types: Option<ContentTypesChange>,
     /// Lazily cached complete-content identity of the recorded no-op base.
     /// It is empty for a cold no-op commit and is filled by the first
     /// independent replay, so repeated cross-owner replays do not fingerprint
@@ -152,7 +85,6 @@ impl PartialEq for PartPatch {
         self.deltas == other.deltas
             && self.root == other.root
             && self.content_types == other.content_types
-            && self.exact_content_types == other.exact_content_types
             && self.base_revision.get() == other.base_revision.get()
             && match (&self.base_owner, &other.base_owner) {
                 (None, None) => true,
@@ -180,11 +112,7 @@ impl PartPatch {
                 .root
                 .as_ref()
                 .map(|(before, after)| (after.clone(), before.clone())),
-            exact_content_types: self.exact_content_types,
-            content_types: self
-                .content_types
-                .as_ref()
-                .map(|(before, after)| (after.clone(), before.clone())),
+            content_types: self.content_types.as_ref().map(ContentTypesChange::inverse),
             part_bytes_before: self.part_bytes_after,
             part_bytes_after: self.part_bytes_before,
             changed_part_bytes_before: self.changed_part_bytes_after,
@@ -354,34 +282,11 @@ impl PartPatch {
             }
         }
         let root = RelationshipState::root(before, after, RelationshipPolicy::Published)?;
-        let changes_types = deltas
-            .iter()
-            .any(|delta| match (&delta.before, &delta.after) {
-                (Some(before), Some(after)) => before.content_type != after.content_type,
-                _ => true,
-            });
-        let mut content_types = if changes_types || !before.same_retained_content_types(after)? {
-            let pair = (
-                ContentTypesImage::new(before)?,
-                ContentTypesImage::new(after)?,
-            );
-            (changes_types || !pair.0.matches_view(after)?).then_some(pair)
-        } else {
-            None
-        };
-        let exact_content_types = content_types.as_ref().is_some_and(|(_, image)| {
-            image.retained.is_some()
-                && before.content_types_source_bytes() != after.content_types_source_bytes()
-        });
-        if exact_content_types && let Some((old, new)) = &mut content_types {
-            old.bind_exact(before)?;
-            new.bind_exact(after)?;
-        }
+        let content_types = ContentTypesChange::between(before, after, &deltas)?;
         Ok(Self {
             deltas,
             root,
             content_types,
-            exact_content_types,
             base_revision: Arc::new(std::sync::OnceLock::new()),
             base_owner: None,
             part_bytes_before,
@@ -432,10 +337,7 @@ impl PartPatch {
             }
         }
         for delta in &self.deltas {
-            delta.check(source).map_err(|error| match error {
-                PatchError::Conflict => Error::PatchConflict,
-                PatchError::Opc(error) => Error::from(error),
-            })?;
+            delta.check(source).map_err(patch_error)?;
         }
         crate::package::signature::refuse_signed_change(source)?;
         let part_bytes = self.validate_destination_source_limits(package)?;
@@ -446,26 +348,10 @@ impl PartPatch {
         if let Some((before, after)) = &self.root {
             before.apply_root(after, &mut target)?;
         }
-        if let Some((before, after)) = &self.content_types {
-            let limits = target.read_limits();
-            // Ordinary structural patches compose with unrelated changes.
-            // An explicit raw manifest replacement has an exact byte guard
-            // in both directions, even when parts changed in the same edit.
-            let needs_restore = self.exact_content_types
-                || after.retained.as_ref().is_some_and(|expected| {
-                    target.content_types_source_bytes().as_ref() != Some(expected)
-                });
-            if needs_restore {
-                if before.matches_view(source)? {
-                    let current = ContentTypesImage::publication_bytes(&target)?;
-                    let replacement = after.bytes_for(&target)?;
-                    if current != replacement {
-                        target.try_replace_content_types_bytes(&current, replacement, limits)?;
-                    }
-                } else if self.exact_content_types {
-                    return Err(Error::PatchConflict);
-                }
-            }
+        if let Some(change) = &self.content_types {
+            change
+                .apply_to(source, &mut target, RelationshipPolicy::Published)
+                .map_err(patch_error)?;
         }
         if let Some(validate) = validate {
             validate(package, &target, self)?;

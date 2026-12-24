@@ -18,8 +18,8 @@
 //! patch use [`record_family!`].
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
+use litchi_opc::patch::ContentTypesChange;
 use litchi_opc::patch::{
     PartChange as Delta, PartState as State, PatchError, RelationshipPolicy, RelationshipState,
     optional_part, same_part,
@@ -46,72 +46,12 @@ pub(crate) fn remove_unreferenced(package: &mut OpcPackage, target: &PackURI) ->
 mod ownership;
 pub(crate) use ownership::{exclusively_owned, exclusively_owned_drawing};
 
-/// Compact manifest state. Canonical structural output is reconstructible
-/// from the typed graph. Only an explicit lexical patch needs an exact digest
-/// of a canonical base; producer source bytes always remain exact images.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ContentTypesImage {
-    retained: Option<Arc<Vec<u8>>>,
-    exact_canonical: Option<[u8; 32]>,
-}
-
-impl ContentTypesImage {
-    fn new(package: &OpcPackage) -> Result<Self> {
-        Ok(Self {
-            retained: package.retained_content_types_xml()?,
-            exact_canonical: None,
-        })
-    }
-
-    fn bind_exact(&mut self, package: &OpcPackage) -> Result<()> {
-        use sha2::Digest as _;
-        if self.retained.is_none() {
-            let bytes = package.authored_content_types_xml(package.read_limits())?;
-            self.exact_canonical = Some(sha2::Sha256::digest(&*bytes).into());
-        }
-        Ok(())
-    }
-
-    fn publication_bytes(package: &OpcPackage) -> Result<Arc<Vec<u8>>> {
-        match package.retained_content_types_xml()? {
-            Some(bytes) => Ok(bytes),
-            None => Ok(package.authored_content_types_xml(package.read_limits())?),
-        }
-    }
-
-    fn matches_view(&self, package: &OpcPackage) -> Result<bool> {
-        use sha2::Digest as _;
-        if let Some(expected) = &self.retained {
-            return Ok(*expected == Self::publication_bytes(package)?);
-        }
-        if let Some(expected) = self.exact_canonical {
-            let bytes = Self::publication_bytes(package)?;
-            let digest: [u8; 32] = sha2::Sha256::digest(&*bytes).into();
-            return Ok(digest == expected);
-        }
-        // A structural patch composes with unrelated typed graph changes.
-        // A reopened canonical artifact is equivalent to an authored view.
-        match package.retained_content_types_xml()? {
-            None => Ok(true),
-            Some(bytes) => Ok(bytes == package.authored_content_types_xml(package.read_limits())?),
-        }
-    }
-
-    fn bytes_for(&self, package: &OpcPackage) -> Result<Arc<Vec<u8>>> {
-        use sha2::Digest as _;
-        if let Some(bytes) = &self.retained {
-            return Ok(Arc::clone(bytes));
-        }
-        let bytes = package.authored_content_types_xml(package.read_limits())?;
-        if let Some(expected) = self.exact_canonical {
-            let digest: [u8; 32] = sha2::Sha256::digest(&*bytes).into();
-            if digest != expected {
-                return Err(Error::PatchConflict {
-                    part: "[Content_Types].xml".to_owned(),
-                });
-            }
-        }
-        Ok(bytes)
+fn content_types_error(error: PatchError) -> Error {
+    match error {
+        PatchError::Conflict => Error::PatchConflict {
+            part: "[Content_Types].xml".to_owned(),
+        },
+        PatchError::Opc(error) => Error::from(error),
     }
 }
 
@@ -120,8 +60,7 @@ impl ContentTypesImage {
 pub(crate) struct PartPatch {
     deltas: Vec<Delta>,
     root: Option<(RelationshipState, RelationshipState)>,
-    content_types: Option<(ContentTypesImage, ContentTypesImage)>,
-    exact_content_types: bool,
+    content_types: Option<ContentTypesChange>,
 }
 
 /// Metadata-only admission for one part patch.  Whole-graph callers retain
@@ -182,10 +121,6 @@ impl PartPatch {
                 .saturating_add(root_bytes(&state.relationships))
         }
 
-        fn content_types_bytes(image: &ContentTypesImage) -> usize {
-            image.retained.as_ref().map_or(0, |bytes| bytes.capacity())
-        }
-
         self.deltas
             .iter()
             .fold(0usize, |total, delta| {
@@ -197,9 +132,11 @@ impl PartPatch {
             .saturating_add(self.root.as_ref().map_or(0, |(before, after)| {
                 root_bytes(before).saturating_add(root_bytes(after))
             }))
-            .saturating_add(self.content_types.as_ref().map_or(0, |(before, after)| {
-                content_types_bytes(before).saturating_add(content_types_bytes(after))
-            }))
+            .saturating_add(
+                self.content_types
+                    .as_ref()
+                    .map_or(0, ContentTypesChange::retained_bytes),
+            )
     }
 
     /// Estimate the patch payload without constructing any patch-owned state.
@@ -326,28 +263,8 @@ impl PartPatch {
                 .saturating_add(relationship_image_bytes(after, &root)?);
         }
 
-        // Mirror `with_manifests`: differing provenance alone does not retain
-        // a manifest pair when the old image already matches the resulting
-        // publication view. Charge only buffers the actual patch retains.
-        if changes_types || !before.same_retained_content_types(after)? {
-            let before_image = ContentTypesImage::new(before)?;
-            if changes_types || !before_image.matches_view(after)? {
-                let after_image = ContentTypesImage::new(after)?;
-                observed = observed
-                    .saturating_add(
-                        before_image
-                            .retained
-                            .as_ref()
-                            .map_or(0, |bytes| bytes.capacity()),
-                    )
-                    .saturating_add(
-                        after_image
-                            .retained
-                            .as_ref()
-                            .map_or(0, |bytes| bytes.capacity()),
-                    );
-            }
-        }
+        observed =
+            observed.saturating_add(ContentTypesChange::estimate(before, after, changes_types)?);
         Ok(RetainedEstimate {
             bytes: observed,
             changed_names,
@@ -361,42 +278,13 @@ impl PartPatch {
                 .root
                 .as_ref()
                 .map(|(before, after)| (after.clone(), before.clone())),
-            exact_content_types: self.exact_content_types,
-            content_types: self
-                .content_types
-                .as_ref()
-                .map(|(before, after)| (after.clone(), before.clone())),
+            content_types: self.content_types.as_ref().map(ContentTypesChange::inverse),
         }
     }
 
     /// Attach the manifest views of both sides to a changed patch.
     fn with_manifests(mut self, before: &OpcPackage, after: &OpcPackage) -> Result<Self> {
-        let changes_types = self
-            .deltas
-            .iter()
-            .any(|delta| match (&delta.before, &delta.after) {
-                (Some(before), Some(after)) => before.content_type != after.content_type,
-                _ => true,
-            });
-        let mut content_types = if changes_types || !before.same_retained_content_types(after)? {
-            let pair = (
-                ContentTypesImage::new(before)?,
-                ContentTypesImage::new(after)?,
-            );
-            (changes_types || !pair.0.matches_view(after)?).then_some(pair)
-        } else {
-            None
-        };
-        let exact_content_types = content_types.as_ref().is_some_and(|(_, image)| {
-            image.retained.is_some()
-                && before.content_types_source_bytes() != after.content_types_source_bytes()
-        });
-        if exact_content_types && let Some((old, new)) = &mut content_types {
-            old.bind_exact(before)?;
-            new.bind_exact(after)?;
-        }
-        self.content_types = content_types;
-        self.exact_content_types = exact_content_types;
+        self.content_types = ContentTypesChange::between(before, after, &self.deltas)?;
         Ok(self)
     }
 
@@ -432,7 +320,6 @@ impl PartPatch {
             deltas,
             root: RelationshipState::root(before, after, RelationshipPolicy::TrackSource)?,
             content_types: None,
-            exact_content_types: false,
         }
         .with_manifests(before, after)
     }
@@ -490,7 +377,6 @@ impl PartPatch {
             deltas,
             root: RelationshipState::root(before, after, RelationshipPolicy::TrackSource)?,
             content_types: None,
-            exact_content_types: false,
         }
         .with_manifests(before, after)
     }
@@ -516,13 +402,8 @@ impl PartPatch {
                 });
             }
         }
-        if self.exact_content_types
-            && let Some((before, _)) = &self.content_types
-            && !before.matches_view(source)?
-        {
-            return Err(Error::PatchConflict {
-                part: "[Content_Types].xml".to_owned(),
-            });
+        if let Some(change) = &self.content_types {
+            change.check(source).map_err(content_types_error)?;
         }
         for delta in &self.deltas {
             delta.check(source).map_err(|error| match error {
@@ -540,30 +421,10 @@ impl PartPatch {
         if let Some((before, after)) = &self.root {
             before.apply_root(after, &mut target)?;
         }
-        if let Some((before, after)) = &self.content_types {
-            let limits = target.read_limits();
-            // Ordinary structural patches compose with unrelated changes.
-            // An explicit raw manifest replacement has an exact byte guard
-            // in both directions, even when parts changed in the same edit.
-            let needs_restore = self.exact_content_types
-                || after.retained.as_ref().is_some_and(|expected| {
-                    target.content_types_source_bytes().as_ref() != Some(expected)
-                });
-            if needs_restore {
-                if before.matches_view(source)? {
-                    let current = ContentTypesImage::publication_bytes(&target)?;
-                    let replacement = after.bytes_for(&target)?;
-                    if current != replacement
-                        || (self.exact_content_types && after.retained.is_some())
-                    {
-                        target.try_replace_content_types_bytes(&current, replacement, limits)?;
-                    }
-                } else if self.exact_content_types {
-                    return Err(Error::PatchConflict {
-                        part: "[Content_Types].xml".to_owned(),
-                    });
-                }
-            }
+        if let Some(change) = &self.content_types {
+            change
+                .apply_to(source, &mut target, RelationshipPolicy::TrackSource)
+                .map_err(content_types_error)?;
         }
         Ok(target)
     }
