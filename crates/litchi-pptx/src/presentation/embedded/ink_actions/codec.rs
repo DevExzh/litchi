@@ -2,6 +2,7 @@
 //! extension.  This scanner deliberately keeps the owning XML untouched: the
 //! package transaction replaces only an already classified target part.
 
+use litchi_core::xml::is_xml_char;
 use std::ops::Range;
 
 use litchi_core::xml::ReaderOrigin;
@@ -1124,7 +1125,7 @@ fn validate_text(value: &[u8], field: &'static str) -> Result<()> {
 
 fn validate_xml_characters(value: &[u8], field: &'static str) -> Result<()> {
     let value = std::str::from_utf8(value).map_err(|error| Error::Xml(error.to_string()))?;
-    if value.chars().all(is_xml_char) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(invalid(format!(
@@ -1183,18 +1184,6 @@ fn is_xml_whitespace(value: &[u8]) -> bool {
 
 fn is_xml_whitespace_character(value: char) -> bool {
     matches!(value, ' ' | '\t' | '\r' | '\n')
-}
-
-fn is_xml_char(value: char) -> bool {
-    matches!(
-        value,
-        '\u{9}'
-            | '\u{A}'
-            | '\u{D}'
-            | '\u{20}'..='\u{D7FF}'
-            | '\u{E000}'..='\u{FFFD}'
-            | '\u{10000}'..='\u{10FFFF}'
-    )
 }
 
 fn validate_declaration(declaration: &BytesDecl<'_>) -> Result<()> {

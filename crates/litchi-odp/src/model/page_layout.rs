@@ -833,25 +833,9 @@ fn validate_decimal(value: &str, complete: &str) -> Result<()> {
     Ok(())
 }
 
-fn ncname_start(character: char) -> bool {
-    matches!(character,
-        'A'..='Z' | '_' | 'a'..='z'
-        | '\u{c0}'..='\u{d6}' | '\u{d8}'..='\u{f6}' | '\u{f8}'..='\u{2ff}'
-        | '\u{370}'..='\u{37d}' | '\u{37f}'..='\u{1fff}' | '\u{200c}'..='\u{200d}'
-        | '\u{2070}'..='\u{218f}' | '\u{2c00}'..='\u{2fef}' | '\u{3001}'..='\u{d7ff}'
-        | '\u{f900}'..='\u{fdcf}' | '\u{fdf0}'..='\u{fffd}' | '\u{10000}'..='\u{effff}'
-    )
-}
-
-fn ncname_continue(character: char) -> bool {
-    ncname_start(character)
-        || matches!(character, '-' | '.' | '0'..='9' | '\u{b7}' | '\u{300}'..='\u{36f}' | '\u{203f}'..='\u{2040}')
-}
-
 fn validate_ncname(value: &str, context: &str) -> Result<()> {
     validate_text(value, context, false)?;
-    let mut characters = value.chars();
-    if !characters.next().is_some_and(ncname_start) || !characters.all(ncname_continue) {
+    if !litchi_core::xml::is_ncname(value) {
         return invalid(format!("{context} is not an XML NCName"));
     }
     Ok(())

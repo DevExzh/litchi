@@ -8,6 +8,7 @@
 #[cfg(feature = "ods")]
 mod odf;
 
+use litchi_core::xml::is_alphanumeric_name;
 use std::borrow::Cow;
 
 use quick_xml::events::{BytesStart, Event};
@@ -186,7 +187,9 @@ fn parse(xpath: &str) -> Result<Vec<Step>> {
                 Some((prefix, local)) => (Some(prefix), local),
                 None => (None, name),
             };
-            if !is_ncname(local) || prefix.is_some_and(|prefix| !is_ncname(prefix)) {
+            if !is_alphanumeric_name(local)
+                || prefix.is_some_and(|prefix| !is_alphanumeric_name(prefix))
+            {
                 return Err(invalid("a step must name an element or '*'"));
             }
             Some((prefix.map(str::to_owned), local.to_owned()))
@@ -240,7 +243,9 @@ fn predicate(body: &str) -> Result<Predicate> {
         let quoted = value.len() >= 2
             && ((value.starts_with('\'') && value.ends_with('\''))
                 || (value.starts_with('"') && value.ends_with('"')));
-        if !quoted || name.split(':').any(|part| !is_ncname(part)) || name.matches(':').count() > 1
+        if !quoted
+            || name.split(':').any(|part| !is_alphanumeric_name(part))
+            || name.matches(':').count() > 1
         {
             return Err(invalid("an attribute predicate is [@name='value']"));
         }
@@ -250,14 +255,6 @@ fn predicate(body: &str) -> Result<Predicate> {
         });
     }
     Err(invalid("unsupported predicate"))
-}
-
-fn is_ncname(value: &str) -> bool {
-    let mut chars = value.chars();
-    chars
-        .next()
-        .is_some_and(|first| first.is_alphabetic() || first == '_')
-        && chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
 impl Step {
@@ -645,7 +642,7 @@ impl<'x> Document<'x> {
             .ok_or_else(|| Error::new(Code::InvalidArgument, "setattr takes name=value"))?;
         let name = name.trim();
         if name.is_empty()
-            || name.split(':').any(|part| !is_ncname(part))
+            || name.split(':').any(|part| !is_alphanumeric_name(part))
             || name.matches(':').count() > 1
             || name.starts_with("xmlns")
         {

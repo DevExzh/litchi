@@ -7858,18 +7858,7 @@ fn escaped_attribute_len(value: &str) -> Result<usize> {
 
 fn append_escaped_attribute(output: &mut Vec<u8>, value: &str, expected: usize) -> Result<()> {
     let start = output.len();
-    for byte in value.bytes() {
-        match byte {
-            b'&' => output.extend_from_slice(b"&amp;"),
-            b'<' => output.extend_from_slice(b"&lt;"),
-            b'"' => output.extend_from_slice(b"&quot;"),
-            b'\'' => output.extend_from_slice(b"&apos;"),
-            b'\r' => output.extend_from_slice(b"&#xD;"),
-            b'\n' => output.extend_from_slice(b"&#xA;"),
-            b'\t' => output.extend_from_slice(b"&#x9;"),
-            byte => output.push(byte),
-        }
-    }
+    litchi_core::xml::AttributeEscapes::WITH_APOSTROPHE.write_bytes(output, value);
     if output.len().saturating_sub(start) != expected {
         return Err(invalid("styles escaped attribute size underflow"));
     }
