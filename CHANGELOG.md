@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- In `litchi_xlsb::sheet::settings`, `Edit::set_sizes` applies a list of `Resize` requests and reports which changed the sheet. Atomic and best-effort XLSB batches can update thousands of heights, widths and cell values within the existing undo history limit.
 - In ODT and FODT, `/` edits the first master page’s paper size, orientation, margins, columns, numbering format and writing direction. Hyperlink edits respect local XLink prefixes, and dumps keep the visible text of links without a usable URL.
 - XLS users can crop pictures and add, replace or clear external hyperlinks. Dumps store each shared PNG or JPEG once and warn about omitted picture offsets and formatting.
 - RTF users can resize, crop and replace inline pictures, edit their alt text, and set page and line numbering, text direction and paper trays for each section. Cropping keeps the drawn size. If that size is unknown, supply the width and height with the crop. Word compatibility pairs now count as one inline picture, so saved `picture[N]` paths may shift.
@@ -482,7 +483,6 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
-- Atomic and best-effort XLSB batches can update thousands of row heights, column widths and cell values on large sheets within the existing undo history limit.
 - DOC dumps with many formatted paragraphs and runs replay faster in atomic batches.
 - Moved `litchi_iwa_protos::{pages_body_codec, pages_document_settings_codec, pages_drawable_order_codec, pages_footnote_codec, pages_footnote_graph_codec, pages_footnote_marker_codec, pages_header_footer_codec, pages_media_codec, pages_page_layout_codec, pages_section_codec, pages_section_background_codec}` to `litchi_iwa_codecs::pages::{body, document_settings, drawable_order, footnote, footnote_graph, footnote_marker, header_footer, media, page_layout, section, section_background}`, `litchi_iwa_protos::pages_movie_caption_codec` to `litchi_iwa_codecs::drawable::movie_caption`, and `litchi_iwa_protos::pages_hidden_state_codec` to `litchi_iwa_codecs::table::hidden_state`.
 - Moved `litchi_iwa_protos::{keynote_build_creation_codec, keynote_document_codec, keynote_media_codec, keynote_media_creation_codec, keynote_media_lifecycle_codec, keynote_media_properties_codec, keynote_movie_caption_codec, keynote_movie_geometry_codec, keynote_placeholder_text_codec, keynote_shape_creation_codec, keynote_show_codec, keynote_slide_background_codec, keynote_slide_drawables_codec, keynote_slide_number_codec, keynote_slide_transition_codec, keynote_soundtrack_settings_codec, keynote_speaker_notes_codec, keynote_theme_codec}` to `litchi_iwa_codecs::keynote::{build_creation, document, media, media_creation, media_lifecycle, media_properties, movie_caption, movie_geometry, placeholder_text, shape_creation, show, slide_background, slide_drawables, slide_number, slide_transition, soundtrack_settings, speaker_notes, theme}`.
