@@ -84,7 +84,13 @@ fn file_reads_typed_and_text_paths_and_reuses_plans() {
 fn raw_paths_and_queries_preserve_positional_output() {
     let file = file();
     let path = "/body/p[@paraId=12345678]";
-    assert_eq!(file.get(path).unwrap_err().code(), Code::InvalidPath);
+    // A unique paragraph identifier is an ordinary path; the text revision
+    // identifier names no element and stays raw.
+    assert_eq!(file.get(path).unwrap().path().to_string(), "/body/p[1]");
+    assert_eq!(
+        file.get("/body/p[@textId=12345678]").unwrap_err().code(),
+        Code::InvalidPath
+    );
     assert_eq!(
         file.get(litchi_ops::path::raw::path(path).unwrap())
             .unwrap()

@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOCX users can format whole paragraphs with `bold`, `size`, `color` and other run settings, edit the paragraphs of text boxes, address elements by their stored identifiers, and list content controls and form fields with `view forms`. `formula` is accepted wherever an equation takes `latex`. In `litchi-docx`, `text_box_stories()` returns the text boxes with their stories, `edit_text_box` edits one, `format_body_paragraph_runs` formats the runs of a paragraph, and `Refusal::TextBoxCopies` reports stored copies that differ.
 - In `litchi_xlsb::sheet::settings`, `Edit::set_sizes` applies a list of `Resize` requests and reports which changed the sheet. Atomic and best-effort XLSB batches can update thousands of heights, widths and cell values within the existing undo history limit.
 - DOCX users can add and edit block and inline content controls, including checkboxes, date pickers, lists, placeholders and locks.
 - XLS users can inspect chart series and edit names, equal-length ranges, colors, line styles, markers, smoothing and negative-value fills on existing two-dimensional charts. Supported extended fills and lines retain exact RGB colors.
@@ -847,6 +848,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Fixed
 
 - DOCX, XLSX and PPTX charts now keep extended-chart title and axis formatting and name ignored options. Settings such as `holeSize` on a bar chart can now fail by default. Use `--unsupported warn` to apply the remaining settings. DOCX and XLSX now reject duplicate chart titles in one edit, as PPTX already did.
+- DOCX, PPTX, XLSX and XLSB edits preserve shared parts when another relationship uses different letter case or points to the part from the package root.
 - XLSB accepts the first custom number format in a workbook, validates new format codes and follows Excel’s icon order. Conversions to XLSB retain more conditional formats and long validation lists, and the CLI counts losses by sheet and content type.
 - ODS and FODS preserve significant spaces, tabs and line breaks in cells, formatted runs and comments.
 - New XLSB workbooks, including conversions from XLSX and XLS, now store conditional formats, data validations, hyperlinks and page settings in the order Excel expects. XLSX dumps warn when they skip page fitting, even with only one page count.

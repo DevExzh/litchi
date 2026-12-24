@@ -302,7 +302,9 @@ fn graph_delete_keeps_resources_referenced_outside_the_table() {
         .rels_mut()
         .add_relationship(
             "urn:litchi:test:keep-font".into(),
-            resource.relative_ref(main_name.base_uri()),
+            resource
+                .relative_ref(main_name.base_uri())
+                .to_ascii_uppercase(),
             "rIdKeepFont".into(),
             false,
         );

@@ -7,6 +7,21 @@ use super::{
 #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
 use crate::format::chart::defaults::Notices;
 
+// A transaction keeps its original failure until the isolated attempt
+// rolls back. Restore the wire spelling after that rollback, before retry.
+fn wire_error(item: &BatchItem<'_>, error: Error) -> Error {
+    if error.property_wire() == Some("latex")
+        && let Some(props) = &item.props
+        && props.get(crate::Key::wire("latex")).is_none()
+        && let Some((key, _)) = props
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("formula"))
+    {
+        return error.with_property_wire(key.as_str());
+    }
+    error
+}
+
 pub(super) fn apply_item(
     format: Option<litchi_core::FileFormat>,
     edit: &mut Edit,
@@ -25,7 +40,9 @@ pub(super) fn apply_item(
     } else {
         #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
         let notices = Notices::begin();
-        let (path, changed) = edit.isolated(|edit| dispatch(format, edit, verb, item))?;
+        let (path, changed) = edit
+            .isolated(|edit| dispatch(format, edit, verb, item))
+            .map_err(|error| wire_error(item, error))?;
         #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
         let warnings = notices.collect(item.props.as_ref(), index);
         Applied {
@@ -99,7 +116,7 @@ fn apply_skipping(
                 }
                 .with_matched(edit.take_matched()));
             },
-            Err(error) => error,
+            Err(error) => wire_error(attempt, error),
         };
         #[cfg(feature = "docx")]
         if format == Some(litchi_core::FileFormat::Docx)
