@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOCX users can format whole paragraphs with `bold`, `size`, `color` and other run settings, edit the paragraphs of text boxes, address elements by their stored identifiers, and list form fields with `view forms`. Equations in every Office format accept `formula` for `latex`.
 - DOC users can format runs with script fonts, languages, coloured underlines, borders and patterned shading, and apply text formatting to paragraphs, cells, footnotes and endnotes.
 - DOC users can edit page borders, line and note numbering, paper trays, form protection and text direction, and set metadata and page settings together, including in files saved by LibreOffice.
 - In ODT and FODT, `/` edits the first master page’s paper size, orientation, margins, columns, numbering format and writing direction. Hyperlink edits respect local XLink prefixes, and dumps keep the visible text of links without a usable URL.
