@@ -28,6 +28,8 @@ use litchi_iwa_protos::numbers_table_cell_storage_codec as table_codec;
 
 use crate::structure::{self, Fault as StructureFault, TableLeaf, Working, metadata};
 
+#[doc(hidden)]
+pub mod read;
 mod thread;
 
 pub use thread::{ReplyOperation, rewrite_reply};
