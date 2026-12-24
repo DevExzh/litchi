@@ -431,9 +431,8 @@ pub(crate) fn repair_legacy_index(bytes: &[u8]) -> Option<Vec<u8>> {
         end = record.end;
         size += data.len();
     }
-    // An appended string may have crossed the old eight-string boundary.
-    let appended = orphan && unique % 8 == 1 && size == expected - 8;
-    if size != expected && !appended {
+    // Strings appended since then need not have grown the old tail.
+    if size > expected || (size != expected && !orphan) || size % 8 != 2 {
         return None;
     }
     let start = head.start;
@@ -448,9 +447,12 @@ pub(crate) fn repair_legacy_index(bytes: &[u8]) -> Option<Vec<u8>> {
     }
     let index = scan.index(first.start).ok()?.to_record_bytes().ok()?;
     // Only discard a zero tail after a byte-exact, recomputed index.
-    // The editor starts each appended string in its own Continue record.
-    if (orphan && head.bytes(bytes) != index)
-        || (appended && scan.position(scan.entries.last()?).ok()?.1 != 4)
+    // The old index covered at most size - 2 strings. The editor starts
+    // each appended string in its own Continue record.
+    let mut appended = scan.entries.iter().skip(size - 2);
+    if orphan
+        && (head.bytes(bytes) != index
+            || !appended.all(|entry| scan.position(entry).is_ok_and(|(_, offset)| offset == 4)))
     {
         return None;
     }
@@ -858,20 +860,19 @@ mod tests {
 
         let count = 20_000;
         let old = old_package(count, 0);
-        let mut edit = old.edit().unwrap();
-        edit.set_value(
-            "Data",
-            Reference::new(0, 0).unwrap(),
-            Value::Text("new".into()),
-        )
-        .unwrap();
-        let saved = edit.commit().unwrap().into_package();
+        let appended = |texts: u32| {
+            let mut edit = old.edit().unwrap();
+            for row in 0..texts {
+                let cell = Reference::new(row, 0).unwrap();
+                edit.set_value("Data", cell, Value::Text(format!("new {row}")))
+                    .unwrap();
+            }
+            let saved = edit.commit().unwrap().into_package();
+            saved.workbook_stream().unwrap().to_vec()
+        };
         let placeholder = placeholder(count, 0);
         let tail = &placeholder[4 + 8_224..];
-        for correct in [
-            indexed_stream(count),
-            saved.workbook_stream().unwrap().to_vec(),
-        ] {
+        for correct in [indexed_stream(count), appended(1), appended(2), appended(9)] {
             let g = Globals::parse(&correct).unwrap();
             let ext = g.records[g.first(EXT_SST).unwrap()];
             let mut stream = correct.clone();
@@ -889,6 +890,7 @@ mod tests {
                 &record(CONTINUE, &[0; 2]).unwrap(),
             )
             .unwrap();
+            // Far too short for the strings that were not appended.
             assert!(repair_legacy_index(&stream).is_none());
         }
     }
