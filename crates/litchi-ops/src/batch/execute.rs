@@ -418,7 +418,8 @@ impl File {
                 let mut item = item;
                 #[cfg(feature = "xlsx")]
                 if matches!(self, File::Xlsx(_))
-                    && (verb == Verb::Add || item.path.as_deref().is_some_and(|p| p.ends_with(']')))
+                    && (matches!(verb, Verb::Remove | Verb::Add)
+                        || item.path.as_deref().is_some_and(|p| p.ends_with(']')))
                     && items.try_group(&mut item, edit, options, &mut results)?
                 {
                     continue;

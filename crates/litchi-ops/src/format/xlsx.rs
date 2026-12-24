@@ -94,7 +94,7 @@ pub(crate) mod sheet;
 mod sheet_write;
 mod spec;
 mod structure;
-pub(crate) use structure::grid::insert_batch;
+pub(crate) use structure::grid::{insert_batch, remove_batch};
 mod views;
 pub(crate) mod write;
 

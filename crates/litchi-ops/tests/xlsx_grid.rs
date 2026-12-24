@@ -218,7 +218,7 @@ fn invalid_and_unsupported_row_properties_remain_distinct() {
     );
 }
 
-// Calc's insertByIndex/removeByIndex on the same rows and columns.
+// Deleting a merge anchor removes its value and contracts the merge.
 #[test]
 fn cells_formulas_and_merges_follow_the_same_displacement() {
     let source = new()
@@ -232,7 +232,7 @@ fn cells_formulas_and_merges_follow_the_same_displacement() {
         ("row", "D5", "SUM($A$1:C4)", "B8", Some("B8:C10")),
         ("column", "E4", "SUM($A$1:D3)", "C7", Some("C7:D9")),
         ("row[2]", "D3", "SUM($A$1:C2)", "B6", Some("B6:C8")),
-        ("col[B]", "C4", "SUM($A$1:B3)", "B7", None),
+        ("col[B]", "C4", "SUM($A$1:B3)", "B7", Some("B7:B9")),
     ] {
         let file = if kind.contains('[') {
             source.remove(format!("/Sheet1/{kind}").as_str()).unwrap()
@@ -252,5 +252,117 @@ fn cells_formulas_and_merges_follow_the_same_displacement() {
             read(&file, &format!("/Sheet1/{anchor}"), "merge").as_deref(),
             merged
         );
+    }
+}
+
+fn remove(path: impl Into<String>) -> BatchItem<'static> {
+    let mut item = BatchItem::new("remove");
+    item.path = Some(path.into().into());
+    item
+}
+
+#[test]
+fn grouped_deletions_use_current_positions_and_undo_exactly() {
+    let seed = new()
+        .set("/Sheet1/A1:G7", props! {Key::wire("value")=>1})
+        .unwrap()
+        .set(
+            "/Sheet1/D4",
+            props! {Key::wire("value")=>99,Key::wire("font.bold")=>true},
+        )
+        .unwrap()
+        .set("/Sheet1/G7", props! {Key::wire("formula")=>"SUM(A1:F6)+D4"})
+        .unwrap()
+        .set("/Sheet1/B8:E10", props! {Key::wire("merge")=>true})
+        .unwrap();
+    let before = seed.to_bytes().unwrap();
+    for paths in [
+        ["/Sheet1/row[5]", "/Sheet1/row[2]", "/Sheet1/row[2]"],
+        ["/Sheet1/col[E]", "/Sheet1/col[B]", "/Sheet1/col[B]"],
+        ["/Sheet1/A2", "/Sheet1/B2", "/Sheet1/A2"],
+    ] {
+        let sequential = paths
+            .iter()
+            .fold(seed.clone(), |book, p| book.remove(*p).unwrap());
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let grouped = seed.batch(paths.map(remove), mode).unwrap();
+            assert_eq!(grouped.diagnostics().commits(), 1);
+            assert_eq!(
+                grouped.file().to_bytes().unwrap(),
+                sequential.to_bytes().unwrap()
+            );
+            assert_eq!(
+                grouped
+                    .patch()
+                    .inverse()
+                    .apply(grouped.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                before
+            );
+            assert!(
+                matches!(&grouped.value()[2],ItemResult::Applied(a) if a.changed==(paths[2]!=paths[0]))
+            );
+        }
+    }
+    for p in ["/Sheet1/row[8]", "/Sheet1/col[B]"] {
+        let one = seed.apply(remove(p)).unwrap();
+        assert_eq!(
+            one.patch()
+                .inverse()
+                .apply(one.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            before
+        );
+        assert!(read(one.file(), "/Sheet1/B8", "merge").is_some());
+    }
+}
+
+#[test]
+fn failures_inside_a_deletion_run_keep_their_item() {
+    let seed = new()
+        .set("/Sheet1/A1:E5", props! {Key::wire("value")=>1})
+        .unwrap();
+    for paths in [
+        [
+            "/Sheet1/row[1]",
+            "/Sheet1/row[1]",
+            "/Sheet1/row[8]",
+            "/Sheet1/row[1]",
+        ],
+        [
+            "/Sheet1/col[A]",
+            "/Sheet1/col[A]",
+            "/Sheet1/col[H]",
+            "/Sheet1/col[A]",
+        ],
+        ["/Sheet1/A1", "/Sheet1/B1", "/Sheet1/XFE2", "/Sheet1/C1"],
+    ] {
+        let items = paths.map(remove);
+        let err = seed.batch(items.clone(), BatchMode::Atomic).unwrap_err();
+        assert_eq!(err.item(), Some(2));
+        let best = seed.batch(items, BatchMode::BestEffort).unwrap();
+        assert!(matches!(&best.value()[2],ItemResult::Failed(e) if e.item()==Some(2)));
+        assert!(matches!(&best.value()[3],ItemResult::Applied(a) if a.changed));
+    }
+}
+
+#[test]
+fn recent_excel_metadata_allows_insertion() {
+    for f in [
+        "cell-multi-line.xlsx",
+        "hyperlink_formula.xlsx",
+        "named-ranges-hidden.xlsx",
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/ooxml/xlsx")
+            .join(f);
+        let file = litchi_ops::open(path).unwrap();
+        let mut insert = add("row", Some(0), Props::new());
+        insert.parent = Some("/sheet[1]".into());
+        file.apply(insert).unwrap_or_else(|e| panic!("{f}: {e}"));
     }
 }

@@ -127,6 +127,9 @@ impl<'a, 'i> Input<'a, 'i> {
 enum Run {
     Rows,
     Insert,
+    DeleteRow,
+    DeleteColumn,
+    RemoveCell,
     Drawing,
     Cell,
 }
@@ -141,6 +144,23 @@ fn candidate<'a>(item: &'a BatchItem<'_>) -> Option<(Run, &'a str)> {
         )
     } else {
         let (sheet, last) = item.path.as_deref()?.rsplit_once('/')?;
+        if verb == Verb::Remove && item.props.is_none() && !sheet.is_empty() {
+            if litchi_sheet::Cell::from_a1(last).is_ok() {
+                return Some((Run::RemoveCell, sheet));
+            }
+            if let Some((kind, slot)) = last.split_once('[')
+                && let Some(n) = slot.strip_suffix(']')
+            {
+                if kind.eq_ignore_ascii_case("row") && n.parse::<u32>().is_ok() {
+                    return Some((Run::DeleteRow, sheet));
+                }
+                if (kind.eq_ignore_ascii_case("col") || kind.eq_ignore_ascii_case("column"))
+                    && (litchi_sheet::Column::from_a1(n).is_ok() || n.parse::<u32>().is_ok())
+                {
+                    return Some((Run::DeleteColumn, sheet));
+                }
+            }
+        }
         let Some((name, ordinal)) = last.split_once('[') else {
             if verb == Verb::Set
                 && item.props.as_ref().is_some_and(|p| {
@@ -193,6 +213,7 @@ fn apply(
     let stage: xlsx::BatchStage = match run {
         Run::Rows => xlsx::row_batch,
         Run::Insert => xlsx::insert_batch,
+        Run::RemoveCell | Run::DeleteRow | Run::DeleteColumn => xlsx::remove_batch,
         Run::Drawing => xlsx::drawing_batch,
         Run::Cell => unreachable!("cells only join row runs"),
     };

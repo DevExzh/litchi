@@ -78,6 +78,19 @@ fn line(node: &NewNode<'_>, rows: bool) -> Result<Line> {
     Ok(result)
 }
 
+fn tail(source: &xlsx::Package, sheet: usize, rows: bool) -> Result<u32> {
+    let ws = source
+        .workbook_ref()
+        .sheet(sheet)?
+        .ok_or_else(|| not_found("missing worksheet"))?;
+    let (r, c) = ws.stored_extent()?.map_or((0, 0), |a| a.end());
+    Ok(if rows {
+        r.max(ws.rows()?.next_back().map_or(0, |r| r.index().get() + 1))
+    } else {
+        c.max(ws.columns()?.next_back().map_or(0, |c| c.index().get() + 1))
+    })
+}
+
 #[inline(never)]
 fn position(
     source: &xlsx::Package,
@@ -92,13 +105,7 @@ fn position(
             if let Some(n) = column {
                 return Ok(n);
             }
-            let ws = source.workbook_ref().sheet(sheet)?.ok_or_else(bad)?;
-            let (r, c) = ws.stored_extent()?.map_or((0, 0), |a| a.end());
-            if rows {
-                r.max(ws.rows()?.next_back().map_or(0, |r| r.index().get() + 1))
-            } else {
-                c.max(ws.columns()?.next_back().map_or(0, |c| c.index().get() + 1))
-            }
+            tail(source, sheet, rows)?
         },
         Some(Placement::Start) => 0,
         Some(Placement::Position(p)) => u32::try_from(p.get()).map_err(|_| bad())?,
@@ -332,4 +339,95 @@ pub(crate) fn insert_batch(
         outcomes,
         Vec::new(),
     ))
+}
+
+/// Each item addresses the sheet the preceding item left behind. Cell
+/// removals keep their original coordinates. Line deletions are resolved
+/// together by the native grid editor.
+pub(crate) fn remove_batch(
+    file: &Xlsx,
+    items: &[crate::BatchItem<'_>],
+    limits: &SemanticLimits,
+    at: &mut usize,
+) -> Option<super::super::BatchWrite> {
+    use super::super::write::CellTarget;
+    let budget = limits.max_snapshot_bytes();
+    let source = file.editor_for_write_with_snapshot_limit(budget).ok()?;
+    let owner = file.adopt_workbook(source.clone());
+    let mut results = Vec::with_capacity(items.len());
+    let mut cells = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut positions = Vec::new();
+    let mut sheet = 0;
+    let mut kind = Kind::Cell;
+    let mut end = 0;
+    for (i, item) in items.iter().enumerate() {
+        *at = i;
+        check_grid_limits(i + 1, limits).ok()?;
+        let crate::batch::BatchOp::Remove { target } =
+            crate::batch::BatchOp::try_from(item).ok()?
+        else {
+            return None;
+        };
+        let path = target.path()?;
+        if path.path().steps().len() != 2 {
+            return None;
+        }
+        let node = resolve_path(&owner, path).ok()?;
+        if i == 0 {
+            sheet = node.sheet_position();
+            kind = node.element();
+            if kind != Kind::Cell {
+                end = tail(&source, sheet, kind == Kind::Row).ok()?;
+            }
+        }
+        if sheet != node.sheet_position() || kind != node.element() {
+            return None;
+        }
+        let changed = if let Some((_, address)) = node.write_cell_target() {
+            let cell = CellTarget { sheet, address };
+            let stored = source
+                .workbook_ref()
+                .sheet(sheet)
+                .ok()??
+                .cell(address)
+                .ok()?
+                .stored()
+                .is_some();
+            if stored && seen.insert(cell) {
+                cells.push(cell);
+                true
+            } else {
+                false
+            }
+        } else {
+            let n = node.number()?.checked_sub(1)?;
+            // When the last record goes, only the next snapshot can resolve
+            // a sparse tail. Leave that command at the end of this group.
+            end = end.checked_sub(1)?;
+            if n > end || (n == end && i + 1 < items.len()) {
+                return None;
+            }
+            positions.push(n);
+            true
+        };
+        results.push((changed, None));
+    }
+    *at = items.len();
+    let commit = if kind == Kind::Cell {
+        let native = remove_cells(&source, &cells, budget).ok()?;
+        Commit::from_native_with_limit(file, source, native, budget).ok()?
+    } else {
+        file.grid_edit(
+            source,
+            sheet,
+            Change::DeleteLines {
+                rows: kind == Kind::Row,
+                positions: &positions,
+            },
+            limits,
+        )
+        .ok()?
+    };
+    Some((commit, results, Vec::new()))
 }

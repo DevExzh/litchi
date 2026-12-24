@@ -225,10 +225,7 @@ impl Xlsx {
                 limits,
                 Some(&source),
             )?;
-            source.remove_cells(
-                cells.iter().map(|c| (c.sheet, c.address)),
-                xlsx::EditOptions::default().with_max_retained_bytes(budget),
-            )?
+            remove_cells(&source, &cells, budget)?
         };
         Commit::from_native_with_limit(self, source, native, limits.max_snapshot_bytes())
     }
@@ -619,4 +616,17 @@ fn out_of_range(message: &'static str) -> Error {
 
 fn not_found(message: &'static str) -> Error {
     Error::new(Code::NotFound, message).with_format(FileFormat::Xlsx)
+}
+
+fn remove_cells(
+    source: &xlsx::Package,
+    cells: &[super::write::CellTarget],
+    budget: usize,
+) -> Result<xlsx::Commit> {
+    source
+        .remove_cells(
+            cells.iter().map(|c| (c.sheet, c.address)),
+            xlsx::EditOptions::default().with_max_retained_bytes(budget),
+        )
+        .map_err(super::write::native_error)
 }
