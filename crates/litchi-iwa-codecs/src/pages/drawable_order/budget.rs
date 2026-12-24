@@ -1,14 +1,5 @@
 use super::{DecodeError, DecodeOptions, DecodeReport, RewriteReport, WireResourceLimit};
 
-pub(super) fn canonical_varint_len(mut value: u64) -> usize {
-    let mut length = 1usize;
-    while value >= 0x80 {
-        value >>= 7;
-        length += 1;
-    }
-    length
-}
-
 impl Budget {
     pub(super) fn new(source: &[u8], options: DecodeOptions) -> Self {
         Self {

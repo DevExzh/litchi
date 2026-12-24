@@ -33,9 +33,11 @@
 pub mod chart;
 pub mod drawable;
 mod fill;
+mod input;
 pub mod keynote;
 pub mod numbers;
 pub mod pages;
+mod scalar;
 pub mod table;
 pub mod text;
 pub mod theme;

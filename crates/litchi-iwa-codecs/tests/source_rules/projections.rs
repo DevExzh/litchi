@@ -11,7 +11,7 @@ fn production(codec: &str) -> String {
         let mut fields = row.split_ascii_whitespace();
         let path = fields.next().unwrap();
         // Sibling codecs can share a leaf module with their own local types.
-        let shared = matches!(path, "src/input.rs" | "src/scalar.rs" | "src/reference.rs")
+        let shared = path == "src/reference.rs"
             && root.contains(&format!("#[path = \"../{}\"]", &path[4..]))
             || Path::new(&file)
                 .parent()
@@ -20,6 +20,13 @@ fn production(codec: &str) -> String {
         if (path == file || path.starts_with(&directory) || shared) && fields.next() != Some("test")
         {
             source.push_str(&production_codec_source(&fs::read_to_string(path).unwrap()));
+            source.push('\n');
+        }
+    }
+    for module in ["input", "scalar"] {
+        if source.contains(&format!("crate::{module}::")) {
+            let shared = fs::read_to_string(format!("src/{module}.rs")).unwrap();
+            source.push_str(&production_codec_source(&shared));
             source.push('\n');
         }
     }

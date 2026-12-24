@@ -448,9 +448,7 @@ fn toggle(
 
 /// Text written into an attribute: every character must be legal in XML.
 fn text(value: &str) -> Result<String, Refusal> {
-    if value.chars().all(|character| {
-        matches!(character, '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
-    }) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(value.to_owned())
     } else {
         Err(Refusal::InvalidPropertyValue)

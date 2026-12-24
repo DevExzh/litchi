@@ -2,6 +2,7 @@
 
 use super::LimitKind;
 use crate::error::{Error, Result};
+use litchi_core::xml::is_alphanumeric_name;
 use litchi_ooxml_common::custom_xml::valid_guid as is_valid_guid;
 use std::collections::{HashMap, HashSet};
 
@@ -390,7 +391,7 @@ pub(super) fn validate_element(e: &RevisionXmlElement, depth: usize) -> Result<(
     if depth > MAX_DEPTH {
         return Err(Error::limit(LimitKind::XmlDepth, depth, MAX_DEPTH));
     }
-    if !ncname(&e.name) {
+    if !is_alphanumeric_name(&e.name) {
         return Err(invalid("invalid revision payload element/depth"));
     }
     bounded(&e.text)?;
@@ -403,7 +404,7 @@ pub(super) fn validate_element(e: &RevisionXmlElement, depth: usize) -> Result<(
 pub(super) fn validate_attrs(a: &[RevisionAttribute]) -> Result<()> {
     let mut seen = HashSet::new();
     for x in a {
-        if !ncname(&x.name) || !seen.insert((x.namespace.clone(), &x.name)) {
+        if !is_alphanumeric_name(&x.name) || !seen.insert((x.namespace.clone(), &x.name)) {
             return Err(invalid("invalid/duplicate revision payload attribute"));
         }
         bounded(&x.value)?;
@@ -424,11 +425,6 @@ pub(super) fn valid_date(v: &str) -> Result<()> {
     } else {
         Err(invalid(format!("invalid XML dateTime '{v}'")))
     }
-}
-fn ncname(v: &str) -> bool {
-    let mut c = v.chars();
-    c.next().is_some_and(|x| x == '_' || x.is_alphabetic())
-        && c.all(|x| x == '_' || x == '-' || x == '.' || x.is_alphanumeric())
 }
 pub(super) fn bounded(v: &str) -> Result<()> {
     if v.len() > MAX_STRING_BYTES {

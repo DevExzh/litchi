@@ -1,6 +1,7 @@
 //! The Formula package owner, its read-only projection and source-bound
 //! transactions.
 
+use litchi_core::xml::is_xml_char;
 use litchi_core::{Error, Result as CoreResult};
 use std::sync::Arc;
 
@@ -55,7 +56,7 @@ impl OpaqueStarMath {
                 "StarMath source exceeds {MAX_STARMATH_SOURCE_BYTES} bytes"
             )));
         }
-        if !source_text.chars().all(is_xml_character) {
+        if !source_text.chars().all(is_xml_char) {
             return Err(family_invalid!(
                 "StarMath source contains a character forbidden by XML 1.0",
             ));
@@ -1827,13 +1828,6 @@ fn validate_starmath_boundaries(root: &Element) -> CoreResult<()> {
 
 fn invalid(message: impl Into<String>) -> Error {
     Error::InvalidFormat(message.into())
-}
-
-fn is_xml_character(character: char) -> bool {
-    matches!(character, '\u{9}' | '\u{A}' | '\u{D}')
-        || ('\u{20}'..='\u{D7FF}').contains(&character)
-        || ('\u{E000}'..='\u{FFFD}').contains(&character)
-        || ('\u{10000}'..='\u{10FFFF}').contains(&character)
 }
 
 fn check_package_bytes(actual: usize, limits: codec::Limits) -> CoreResult<()> {
