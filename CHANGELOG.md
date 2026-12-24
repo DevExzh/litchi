@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - In `litchi_xlsb::sheet::settings`, `Edit::set_sizes` applies a list of `Resize` requests and reports which changed the sheet. Atomic and best-effort XLSB batches can update thousands of heights, widths and cell values within the existing undo history limit.
 - DOCX field edits preserve nested fields and store instructions without running commands or loading external content. `query field` lists nested fields, and `query toc` includes cached page numbers.
 - DOCX users can add and edit block and inline content controls, including checkboxes, date pickers, lists, placeholders and locks.
+- XLS users can reposition existing legends, change chart and plot fills, and edit blank-cell display, pie and doughnut settings, bubble scale and 3-D series spacing. Dumps warn about omitted charts.
 - XLS users can inspect chart series and edit names, equal-length ranges, colors, line styles, markers, smoothing and negative-value fills on existing two-dimensional charts. Supported extended fills and lines retain exact RGB colors.
 - DOC users can format runs with script fonts, languages, coloured underlines, borders and patterned shading, and apply text formatting to paragraphs, cells, footnotes and endnotes.
 - DOC users can edit page borders, line and note numbering, paper trays, form protection and text direction, and set metadata and page settings together, including in files saved by LibreOffice.
