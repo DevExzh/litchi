@@ -18,6 +18,7 @@ pub struct ConnectorRouting {
 impl Scene {
     /// Read the route and both attachments in one pass over the drawing tag.
     #[must_use]
+    #[inline(never)]
     pub fn connector_routing(&self, xml: &str, object: &Object) -> ConnectorRouting {
         let mut route = ConnectorRouting::default();
         if object.kind() != ObjectKind::Connector {

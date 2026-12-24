@@ -19,6 +19,37 @@ fn is_connector(object: &Object) -> bool {
     matches!(object.kind(), ObjectKind::Line | ObjectKind::Connector)
 }
 
+// Only emitted boxes can be attachment targets. IDs index the compact
+// list of rectangles, independently of the slide's original drawing order.
+#[derive(Default)]
+struct Targets<'a> {
+    ids: HashMap<&'a str, usize>,
+    boxes: Vec<(usize, [i64; 4])>,
+}
+
+impl<'a> Targets<'a> {
+    fn insert(&mut self, id: &'a str, ordinal: usize, rect: [i64; 4]) {
+        self.ids.insert(id, self.boxes.len());
+        self.boxes.push((ordinal, rect));
+    }
+
+    #[inline(never)]
+    fn resolve(&self, id: &str, site: u32) -> Option<(usize, [i64; 2])> {
+        let (ordinal, rect) = self.boxes[*self.ids.get(id)?];
+        Some((ordinal, *connector::glue_points(rect).get(site as usize)?))
+    }
+}
+
+#[inline(never)]
+fn put_end(props: &mut Props<'static>, index: usize, target: usize, site: u32) {
+    put(props, ["from", "to"][index], target.to_string().into());
+    put(
+        props,
+        ["fromIdx", "toIdx"][index],
+        PropValue::Int(i64::from(connector::reverse(site))),
+    );
+}
+
 pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     let file = root.file();
     file.check_source()?;
@@ -63,8 +94,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         } else {
             out.add("/", ElementKind::Slide, props)
         }
-        let mut ids: HashMap<&str, usize> = HashMap::new();
-        let mut targets: Vec<(usize, [i64; 4])> = Vec::new();
+        let mut targets = Targets::default();
         let mut number = 0usize;
         let mut runs = [0u8; 2];
         // Attachments may refer to later shapes. Publish the boxes first.
@@ -97,18 +127,16 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                 for (i, id) in route.targets.iter().enumerate() {
                     let Some(id) = id else { continue };
                     let site = route.sites[i];
-                    let Some(&index) = ids.get(id.as_str()) else {
+                    let Some((n, point)) = targets.resolve(id, site) else {
                         omitted = true;
                         continue;
                     };
-                    let (n, rect) = targets[index];
-                    if site >= 4 || ends[0].is_some_and(|(first, _)| n == first) {
+                    if ends[0].is_some_and(|(first, _)| n == first) {
                         omitted = true;
                         continue;
                     }
                     ends[i] = Some((n, site));
-                    coords[2 * i..2 * i + 2]
-                        .copy_from_slice(&connector::glue_points(rect)[site as usize]);
+                    coords[2 * i..2 * i + 2].copy_from_slice(&point);
                 }
                 let [x, y, u, v] = coords;
                 lost[6] |= ends == [None; 2] && (x > u || y > v);
@@ -151,21 +179,24 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             if !line {
                 number += 1;
                 if let (Some(id), Some(rect)) = (object.id(), points) {
-                    ids.insert(id, targets.len());
-                    targets.push((number, rect));
+                    targets.insert(id, number, rect);
                 }
                 omitted |= object.kind() != ObjectKind::Frame || object.style_name().is_some();
                 out.add(&path, ElementKind::Shape, props);
                 continue;
             }
-            if let Some(shape) = shape {
-                put(&mut props, "shape", shape.into());
-            }
             let cache = connector::Properties::default();
-            for (index, key) in [(connector::COLOR, "color"), (connector::WIDTH, "lineWidth")] {
-                let Some(value) = cache.get(file, object, index) else {
-                    continue;
+            for (index, key) in [
+                (connector::SHAPE, "shape"),
+                (connector::COLOR, "color"),
+                (connector::WIDTH, "lineWidth"),
+            ] {
+                let value = if index == connector::SHAPE {
+                    shape.take()
+                } else {
+                    cache.get(file, object, index)
                 };
+                let Some(value) = value else { continue };
                 match value {
                     Value::Text(t) => put(&mut props, key, PropValue::Text(t)),
                     Value::Length(l) if l.coerced_in(LengthContext::LineWidth).is_some() => {
@@ -176,12 +207,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             }
             for (i, end) in ends.into_iter().enumerate() {
                 let Some((n, site)) = end else { continue };
-                put(&mut props, ["from", "to"][i], n.to_string().into());
-                put(
-                    &mut props,
-                    ["fromIdx", "toIdx"][i],
-                    PropValue::Int(i64::from(connector::reverse(site))),
-                );
+                put_end(&mut props, i, n, site);
             }
             out.add(&path, ElementKind::Connector, props);
         }

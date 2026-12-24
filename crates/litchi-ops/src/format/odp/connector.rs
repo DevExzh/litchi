@@ -41,6 +41,7 @@ pub(super) fn route(scene: &Scene, xml: &str, object: &Object) -> Option<&'stati
     .map(|(odf, _)| odf)
 }
 
+#[inline(never)]
 fn route_kind(object: &Object, kind: Option<&str>) -> Option<(&'static str, &'static str)> {
     if object.kind() == ObjectKind::Line || kind == Some("line") {
         return Some(("line", "straight"));
@@ -52,8 +53,8 @@ fn route_kind(object: &Object, kind: Option<&str>) -> Option<(&'static str, &'st
     }
 }
 
-pub(crate) fn preset(object: &Object, kind: Option<&str>) -> Option<&'static str> {
-    route_kind(object, kind).map(|(_, name)| name)
+pub(crate) fn preset(object: &Object, kind: Option<&str>) -> Option<Value<'static>> {
+    route_kind(object, kind).map(|(_, name)| Value::Text(Cow::Borrowed(name)))
 }
 
 /// The four rectangular glue points in ODF order.
@@ -135,10 +136,7 @@ impl<'a> Properties<'a> {
                 };
                 Some(Value::Int(i64::from(reverse(site))))
             },
-            SHAPE => Some(Value::Text(Cow::Borrowed(preset(
-                object,
-                get("type").as_deref(),
-            )?))),
+            SHAPE => preset(object, get("type").as_deref()),
             COLOR | WIDTH => {
                 let style = self.graphic.get_or_init(|| {
                     object.style_name()?;
@@ -173,6 +171,7 @@ pub(crate) struct Decorations<'a> {
 }
 
 impl<'a> Decorations<'a> {
+    #[inline(never)]
     pub(crate) fn get(
         &self,
         file: &'a Odp,
