@@ -653,6 +653,142 @@
           "add": true,
           "set": false,
           "get": false
+        },
+        "font.latin": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "font.ascii": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "font.hAnsi": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "font.ea": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "font.cs": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "size.cs": {
+          "type": "font-size",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "bold.cs": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "italic.cs": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "kern": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "lang.latin": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "lang.ea": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "lang.cs": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "font.asciiTheme": {
+          "type": "enum",
+          "values": [
+            "majorAscii",
+            "majorHAnsi",
+            "majorEastAsia",
+            "majorBidi",
+            "minorAscii",
+            "minorHAnsi",
+            "minorEastAsia",
+            "minorBidi"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "font.hAnsiTheme": {
+          "type": "enum",
+          "values": [
+            "majorAscii",
+            "majorHAnsi",
+            "majorEastAsia",
+            "majorBidi",
+            "minorAscii",
+            "minorHAnsi",
+            "minorEastAsia",
+            "minorBidi"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "font.eaTheme": {
+          "type": "enum",
+          "values": [
+            "majorAscii",
+            "majorHAnsi",
+            "majorEastAsia",
+            "majorBidi",
+            "minorAscii",
+            "minorHAnsi",
+            "minorEastAsia",
+            "minorBidi"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "font.csTheme": {
+          "type": "enum",
+          "values": [
+            "majorAscii",
+            "majorHAnsi",
+            "majorEastAsia",
+            "majorBidi",
+            "minorAscii",
+            "minorHAnsi",
+            "minorEastAsia",
+            "minorBidi"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -861,6 +997,142 @@
         },
         "rtl": {
           "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.ascii": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.hAnsi": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "size.cs": {
+          "type": "font-size",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bold.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "italic.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "kern": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.asciiTheme": {
+          "type": "enum",
+          "values": [
+            "majorAscii",
+            "majorHAnsi",
+            "majorEastAsia",
+            "majorBidi",
+            "minorAscii",
+            "minorHAnsi",
+            "minorEastAsia",
+            "minorBidi"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.hAnsiTheme": {
+          "type": "enum",
+          "values": [
+            "majorAscii",
+            "majorHAnsi",
+            "majorEastAsia",
+            "majorBidi",
+            "minorAscii",
+            "minorHAnsi",
+            "minorEastAsia",
+            "minorBidi"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.eaTheme": {
+          "type": "enum",
+          "values": [
+            "majorAscii",
+            "majorHAnsi",
+            "majorEastAsia",
+            "majorBidi",
+            "minorAscii",
+            "minorHAnsi",
+            "minorEastAsia",
+            "minorBidi"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.csTheme": {
+          "type": "enum",
+          "values": [
+            "majorAscii",
+            "majorHAnsi",
+            "majorEastAsia",
+            "majorBidi",
+            "minorAscii",
+            "minorHAnsi",
+            "minorEastAsia",
+            "minorBidi"
+          ],
           "add": true,
           "set": true,
           "get": true
@@ -1908,6 +2180,142 @@
         },
         "color": {
           "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "font.latin": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "font.ascii": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "font.hAnsi": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "font.ea": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "font.cs": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "size.cs": {
+          "type": "font-size",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "bold.cs": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "italic.cs": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "kern": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lang.latin": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lang.ea": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lang.cs": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "font.asciiTheme": {
+          "type": "enum",
+          "values": [
+            "majorAscii",
+            "majorHAnsi",
+            "majorEastAsia",
+            "majorBidi",
+            "minorAscii",
+            "minorHAnsi",
+            "minorEastAsia",
+            "minorBidi"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "font.hAnsiTheme": {
+          "type": "enum",
+          "values": [
+            "majorAscii",
+            "majorHAnsi",
+            "majorEastAsia",
+            "majorBidi",
+            "minorAscii",
+            "minorHAnsi",
+            "minorEastAsia",
+            "minorBidi"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "font.eaTheme": {
+          "type": "enum",
+          "values": [
+            "majorAscii",
+            "majorHAnsi",
+            "majorEastAsia",
+            "majorBidi",
+            "minorAscii",
+            "minorHAnsi",
+            "minorEastAsia",
+            "minorBidi"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "font.csTheme": {
+          "type": "enum",
+          "values": [
+            "majorAscii",
+            "majorHAnsi",
+            "majorEastAsia",
+            "majorBidi",
+            "minorAscii",
+            "minorHAnsi",
+            "minorEastAsia",
+            "minorBidi"
+          ],
           "add": false,
           "set": true,
           "get": true

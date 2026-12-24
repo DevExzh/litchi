@@ -25,6 +25,10 @@ pub struct CharacterFormat<'a> {
     pub caps: Option<Option<Caps>>,
     /// Solid RGB text highlight.
     pub highlight: Option<Option<Rgb>>,
+    /// Opacity byte of the assigned text color.
+    pub color_alpha: Option<u8>,
+    /// Opacity byte of the assigned highlight.
+    pub highlight_alpha: Option<u8>,
 }
 
 impl CharacterFormat<'_> {

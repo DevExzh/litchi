@@ -9,6 +9,7 @@ mod node;
 mod paragraph;
 pub(crate) use paragraph::ALIASES as PARAGRAPH_ALIASES;
 mod parts;
+mod scripts;
 mod spec;
 mod stories;
 pub(crate) mod views;

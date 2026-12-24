@@ -1113,7 +1113,13 @@ impl Package {
                 "unsupported RTF style formatting",
             ));
         }
-        let patch = patch.resolved(&style.formatting);
+        let mut context = style.formatting;
+        // A stylesheet can end with an associated slot rather than
+        // the primary one. Keep the repertoire that selected the name font.
+        if context.script_fonts[0] == super::slot(context.font_ref) {
+            context.character_type = Some(crate::CharacterType::LowAnsi);
+        }
+        let patch = patch.style_changes(self, position).resolved(&context);
         let mut expected = style.clone();
         patch.apply_to(&mut expected.formatting);
         let mut mask = self
@@ -1123,6 +1129,7 @@ impl Package {
             .ok_or_else(invalid)?
             .mask;
         let prior = mask;
+        mask |= patch.script_mask();
         for (property, present) in [
             (P::Font, patch.font.is_some()),
             (P::Color, patch.color.is_some()),
@@ -1158,7 +1165,8 @@ impl Package {
             Error::unsupported_source("RTF style edits require ASCII or UTF-8 source bytes")
         })?;
         let font = patch
-            .font
+            .selected_font()
+            .or(patch.font)
             .map(|slot| {
                 self.model()
                     .font_table()

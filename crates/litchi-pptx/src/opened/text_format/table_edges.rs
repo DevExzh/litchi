@@ -79,7 +79,7 @@ impl TableCells {
                 .enumerate()
             {
                 if let Some(stroke) = strokes[if outer { i } else { 5 - i / 2 }] {
-                    if matches!(stroke,Some(CellBorder::Stroke {width,..}) if width>20_116_800) {
+                    if stroke.is_some_and(CellBorder::too_wide) {
                         return Err(invalid_property_value(
                             "the cell border width exceeds the DrawingML range",
                         ));

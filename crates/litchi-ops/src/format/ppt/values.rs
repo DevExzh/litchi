@@ -37,7 +37,24 @@ pub(crate) fn decimal(value: f64, places: usize) -> String {
     text
 }
 
-/// A trailing alpha byte owns the opacity. Warning mode can then drop
+/// The channels of an RGB color that also supplies an alpha: eight digits
+/// (`#RRGGBBAA` or `AARRGGBB`) or another spelling that is not opaque.
+pub(crate) fn color_with_alpha(text: &str) -> Option<([u8; 3], u8)> {
+    use crate::value::{Base, Color, ColorContext};
+    let text = text.trim();
+    let color = Color::parse(text, ColorContext::Drawing).ok()?;
+    let Base::Rgb(rgb) = color.base() else {
+        return None;
+    };
+    let hex = text.strip_prefix('#').unwrap_or(text);
+    let digits = hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    ((digits || rgb.alpha() != 255)
+        && color.transforms().is_empty()
+        && !text.eq_ignore_ascii_case("transparent"))
+    .then(|| ([rgb.red(), rgb.green(), rgb.blue()], rgb.alpha()))
+}
+
+/// An alpha in the color owns the opacity. Warning mode can then drop
 /// the redundant property and keep the complete color in either key order.
 #[cfg(any(feature = "ppt", feature = "pptx"))]
 pub(crate) fn check_background_alpha(props: &crate::Props<'_>) -> crate::Result<()> {
@@ -60,8 +77,7 @@ pub(crate) fn check_background_alpha(props: &crate::Props<'_>) -> crate::Result<
         let Some(Scalar::Text(text)) = v else {
             return Ok(false);
         };
-        let hex = text.trim().trim_start_matches('#');
-        Ok(hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        Ok(color_with_alpha(text).is_some())
     });
     if !matches!(rgba, Ok(true)) {
         return Ok(());

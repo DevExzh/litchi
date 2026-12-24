@@ -121,7 +121,7 @@ pub(super) fn set(
                     };
                     Some((colors, Vec::new(), angle))
                 },
-                Some(s) => Some(paint::gradient(s, false).ok_or_else(bad)?),
+                Some(s) => Some(paint::gradient(s).ok_or_else(bad)?),
             });
         },
         _ => return Err(bad()),

@@ -438,7 +438,7 @@ impl<'f> Node<'f> {
                 },
             ),
             Item::Run(run) => (
-                spec::RUN_PROPS,
+                super::scripts::readable(run.format()),
                 Props::Run {
                     doc: self.doc,
                     text: run.text(),
@@ -673,7 +673,7 @@ impl<'a> Props<'a> {
                 25 => Some(Value::Bool(
                     format.direction()? == litchi_rtf::TextDirection::RightToLeft,
                 )),
-                _ => None,
+                _ => super::scripts::read(doc, Some(format), None, index),
             },
             Self::StoryParagraph(paragraph) => match index {
                 0 => Some(Value::Text(Cow::Borrowed(paragraph.text.as_ref()))),
@@ -897,7 +897,7 @@ impl<'a> Props<'a> {
                     23 => Some(script(character(P::Baseline)?)),
                     24 => Some(spacing(character(P::Expansion)?)),
                     25 => paint(character(P::Color)?.foreground()?),
-                    _ => None,
+                    _ => super::scripts::read(doc, None, Some(position), index),
                 }
             },
             Self::AbstractNum(list) => match index {

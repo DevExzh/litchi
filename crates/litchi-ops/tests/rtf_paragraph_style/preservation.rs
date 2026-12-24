@@ -151,7 +151,6 @@ fn local_controls_leave_unrelated_words_in_effect() {
 #[test]
 fn a_style_with_unsupported_properties_is_refused() {
     for word in [
-        r"\kerning28",
         r"\outl",
         r"\highlight1",
         r"\ulc1",
@@ -306,7 +305,6 @@ fn inherited_unsupported_properties_are_named() {
         (r"\charscalex80", "charscalex"),
         (r"\ls1", "ls"),
         (r"\shad", "shadow"),
-        (r"\lang1033", "language"),
     ] {
         let bytes = format!(
             r"{{\rtf1{{\colortbl;\red255;}}{{\stylesheet{{\s1{word} Title;}}{{\s2\sbasedon1 Child;}}}}\pard X\par}}"
@@ -385,8 +383,8 @@ fn word_paragraph_defaults_are_materialized_and_runs_are_checked_individually() 
         &format!(r"{defaults} first{{\lang1036 second}}"),
     ))
     .unwrap();
-    let err = f.set(P, props! {Key::wire("style")=>"Child"}).unwrap_err();
-    assert!(err.message().contains("language"), "{err}");
+    let next = f.set(P, props! {Key::wire("style")=>"Child"}).unwrap();
+    assert_eq!(value(&next, "/body/p[1]/r[2]", "lang.latin"), "fr-FR");
 }
 
 #[test]
@@ -405,12 +403,12 @@ fn word_quote_style_sets_paired_emphasis_without_overwriting_script_fonts() {
             .unwrap(),
         output
     );
-    let err = file.set(P, props! {Key::wire("style")=>"1"}).unwrap_err();
-    assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
-    assert!(
-        err.message()
-            .contains(r"separate fonts per script (\loch, \hich, \dbch)")
-    );
+    let heading = file.set(P, props! {Key::wire("style")=>"1"}).unwrap();
+    let run = "/body/p[1]/r[1]";
+    assert_eq!(value(&heading, run, "font.latin"), "Aptos Display");
+    assert_eq!(value(&heading, run, "size.cs"), "20pt");
+    assert_eq!(value(&heading, run, "font.eaTheme"), "majorEastAsia");
+    assert_eq!(value(&heading, run, "font.csTheme"), "majorBidi");
 }
 
 #[test]

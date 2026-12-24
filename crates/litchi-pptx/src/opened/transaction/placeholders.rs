@@ -133,7 +133,7 @@ impl Edit {
         result
     }
 
-    /// Point a slide at the layout named `layout_name` exactly (OfficeCLI's
+    /// Point a slide at a layout by name, type or one-based index (OfficeCLI's
     /// slide `layout` set): the slide's layout relationship is retargeted and
     /// its shapes are kept as they are. Returns whether anything changed.
     ///
@@ -157,21 +157,7 @@ impl Edit {
                 &self.working,
                 self.semantic_limits_ref(),
             );
-            let mut layout = None;
-            let mut matches = 0;
-            for candidate in presentation.slide_layouts()? {
-                if candidate.name()? == layout_name {
-                    matches += 1;
-                    layout = Some(candidate.part().part().partname().clone());
-                }
-            }
-            if matches > 1 {
-                return Err(Error::AmbiguousSlideLayoutName {
-                    name: layout_name.to_owned(),
-                    matches,
-                });
-            }
-            layout.ok_or_else(|| Error::SlideLayoutNameNotFound(layout_name.to_owned()))?
+            crate::master_layout::selection::Selector::Hint(layout_name).resolve(&presentation)?
         };
         let part = self.working.get_part(&selected.part_name)?;
         let edge = crate::opened::remove_plan::removal_layout_edge(part.rels())?;
@@ -218,11 +204,10 @@ impl Edit {
             ));
         }
         let shape_id = super::next_shape_id(&scene, "placeholder")?;
-        let conformance = crate::media_parts::document_conformance_with_limits(
+        let conformance = crate::media_parts::edit_conformance(
             owner.blob(),
-            self.semantic_limits()
-                .media_parts()
-                .constrained_by_source(self.working.read_limits()),
+            self.semantic_limits().media_parts(),
+            self.working.read_limits(),
         )?;
         drop(scene);
         let slots = self.layout_slots(slide)?;
