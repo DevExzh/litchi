@@ -6,6 +6,7 @@ use crate::section::{
     BreakKind, FootnotePosition, LineNumberRestart, NoteNumberRestart, TextFlow,
     VerticalJustification, borders,
 };
+use crate::sprm::{Grpprl, SprmRef};
 use crate::sprm_operations::{
     SPRM_S_C_COLUMNS, SPRM_S_DXA_COL_SPACING, SPRM_S_DXA_COL_WIDTH, SPRM_S_F_BIDI,
     SPRM_S_F_EVENLY_SPACED, SPRM_S_L_BETWEEN,
@@ -127,10 +128,11 @@ const SPRM_S_DZA_GUTTER: u16 = 0xB025;
 // bytes beside the opcode avoids a separate allocation per setting.
 type Operand = [u8; 9];
 
-fn operand(bytes: &[u8]) -> Operand {
+#[inline(never)]
+fn push(encoded: &mut Vec<(u16, Operand)>, opcode: u16, bytes: &[u8]) {
     let mut data = [0; 9];
     data[..bytes.len()].copy_from_slice(bytes);
-    data
+    encoded.push((opcode, data));
 }
 
 fn payload(opcode: u16, data: &Operand) -> &[u8] {
@@ -190,7 +192,7 @@ impl SectionValue {
                 match start {
                     // Word 97 readers use the two-byte operand.
                     Some(value @ 0..=Self::MAX_PAGE_START) => {
-                        encoded.push((SPRM_S_PGN_START97, operand(&value.to_le_bytes()[..2])))
+                        push(encoded, SPRM_S_PGN_START97, &value.to_le_bytes()[..2])
                     },
                     Some(_) => return Err(Error::Refused(Refusal::InvalidProperty)),
                     None => {},
@@ -216,7 +218,7 @@ impl SectionValue {
             Self::GridMode(mode) => (0x5032, mode as u16),
             Self::GridLinePitch(n @ 1..=31680) => (0x9031, n),
             Self::GridCharSpace(n @ -670925..=6488064) => {
-                encoded.push((0x7030, operand(&n.to_le_bytes())));
+                push(encoded, 0x7030, &n.to_le_bytes());
                 return Ok(());
             },
             Self::GridLinePitch(_) | Self::GridCharSpace(_) => {
@@ -258,8 +260,8 @@ impl SectionValue {
                 if let Some(style) = style {
                     pair[14] = style;
                 }
-                encoded.push((0x702b + side, operand(&pair[2..6])));
-                encoded.push((0xd234 + side, operand(&pair[8..])));
+                push(encoded, 0x702b + side, &pair[2..6]);
+                push(encoded, 0xd234 + side, &pair[8..]);
                 return Ok(());
             },
             Self::FootnoteStart(_)
@@ -279,7 +281,7 @@ impl SectionValue {
                 },
             ),
         };
-        encoded.push((opcode, operand(&scalar.to_le_bytes())));
+        push(encoded, opcode, &scalar.to_le_bytes());
         Ok(())
     }
 }
@@ -427,13 +429,19 @@ fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Opti
     encode_layout(before, values, Origin::Existing)
 }
 
+// All comparisons use the effective (last) occurrence. Keep the
+// variable-length record decoder shared across the different operands.
+#[inline(never)]
+fn last(stored: Grpprl<'_>, opcode: u16) -> Option<SprmRef<'_>> {
+    stored.iter().filter(|s| s.opcode == opcode).last()
+}
+
 fn encode_layout(
     before: &[u8],
     values: &[SectionValue],
     origin: Origin,
 ) -> Result<Option<Vec<u8>>> {
-    let stored =
-        crate::sprm::Grpprl::parse(before).map_err(|_framing| invalid("malformed SEPX"))?;
+    let stored = Grpprl::parse(before).map_err(|_framing| invalid("malformed SEPX"))?;
     // Section revision history, including the individual column geometry,
     // has to be accepted or rejected before editing its current settings.
     if stored.iter().any(|s| {
@@ -461,7 +469,7 @@ fn encode_layout(
             if start.is_some_and(|n| n > SectionValue::MAX_PAGE_START) {
                 return Err(Error::Refused(Refusal::InvalidProperty));
             }
-            if section_page_starts(before)? == (start, start) {
+            if section_page_starts(stored) == (start, start) {
                 continue;
             }
             replace_start = true;
@@ -475,9 +483,8 @@ fn encode_layout(
             let [legacy, current] = &mut encoded[start..] else {
                 return Err(Error::Refused(Refusal::InvalidProperty));
             };
-            let last = |op| stored.iter().filter(|s| s.opcode == op).last();
-            let old = last(legacy.0);
-            let new = last(current.0);
+            let old = last(stored, legacy.0);
+            let new = last(stored, current.0);
             // Brc has a length byte on disk, stripped by Grpprl.
             let matching = new
                 .as_ref()
@@ -510,24 +517,21 @@ fn encode_layout(
             return Err(Error::Refused(Refusal::InvalidProperty));
         }
         if !encoded.iter().any(|(op, _)| *op == 0x5015)
-            && stored
-                .iter()
-                .filter(|s| s.opcode == 0x5015)
-                .last()
+            && last(stored, 0x5015)
                 .and_then(|s| s.operand_word())
                 .unwrap_or_default()
                 == 0
         {
-            encoded.push((0x5015, operand(&1u16.to_le_bytes())));
+            push(&mut encoded, 0x5015, &1u16.to_le_bytes());
         }
     }
     if encoded.iter().any(|(op, b)| *op == 0x5032 && b[0] != 0)
         && !encoded.iter().any(|(op, _)| *op == 0x9031)
-        && !stored.iter().any(|s| s.opcode == 0x9031)
+        && last(stored, 0x9031).is_none()
     {
         // An enabled grid must have a pitch ([MS-DOC] 2.6.4). Use the
         // Word template's 18 pt when no explicit line height exists.
-        encoded.push((0x9031, operand(&360u16.to_le_bytes())));
+        push(&mut encoded, 0x9031, &360u16.to_le_bytes());
     }
     // Omitted SEPX fields keep their Word defaults. Do this only after
     // resolving dependent settings such as line numbering.
@@ -538,7 +542,7 @@ fn encode_layout(
         if matches!(origin, Origin::DocumentNotes)
             && matches!(*op, 0x303b | 0x303c | 0x303e | 0x503f..=0x5042)
         {
-            return stored.iter().any(|sprm| sprm.opcode == *op);
+            return last(stored, *op).is_some();
         }
         let default: u16 = match *op {
             SPRM_S_L_BETWEEN | SPRM_S_F_BIDI | SPRM_S_F_RTL_GUTTER | SPRM_S_NFC_PGN => 0,
@@ -554,20 +558,19 @@ fn encode_layout(
             SPRM_S_DXA_LEFT | SPRM_S_DXA_RIGHT => 1800,
             SPRM_S_DZA_GUTTER | 0x5032 => 0,
             0x7030 => {
-                return operand.iter().any(|&b| b != 0) || stored.iter().any(|s| s.opcode == *op);
+                return operand.iter().any(|&b| b != 0) || last(stored, *op).is_some();
             },
             SPRM_S_DYA_HDR_TOP | SPRM_S_DYA_HDR_BOTTOM | SPRM_S_DXA_COLUMNS => 720,
             _ => return true,
         };
-        operand != &default.to_le_bytes()[..operand.len()]
-            || stored.iter().any(|sprm| sprm.opcode == *op)
+        operand != &default.to_le_bytes()[..operand.len()] || last(stored, *op).is_some()
     });
     let requested_columns = encoded
         .iter()
         .rev()
         .find(|(opcode, _)| *opcode == SPRM_S_C_COLUMNS)
         .map(|(_, bytes)| u16::from_le_bytes([bytes[0], bytes[1]]).saturating_add(1));
-    let existing_columns = section_column_count(before)?;
+    let existing_columns = section_column_count(stored);
     let columns_changed =
         requested_columns.is_some_and(|requested| requested != existing_columns.unwrap_or(1));
     let mut opcodes = encoded
@@ -592,16 +595,12 @@ fn encode_layout(
         // columns after the new count is written.
         opcodes.extend([SPRM_S_DXA_COL_WIDTH, SPRM_S_DXA_COL_SPACING]);
         opcodes.push(SPRM_S_F_EVENLY_SPACED);
-        encoded.push((SPRM_S_F_EVENLY_SPACED, operand(&[1])));
+        push(&mut encoded, SPRM_S_F_EVENLY_SPACED, &[1]);
     }
     if !replace_start
         && !columns_changed
         && encoded.iter().all(|(opcode, operand)| {
-            stored
-                .iter()
-                .filter(|s| s.opcode == *opcode)
-                .last()
-                .is_some_and(|s| s.operand_bytes() == payload(*opcode, operand))
+            last(stored, *opcode).is_some_and(|s| s.operand_bytes() == payload(*opcode, operand))
         })
     {
         return Ok(None);
@@ -621,14 +620,11 @@ fn encode_layout(
 }
 
 /// The active page restart, applying either width of the start operand in source order.
-fn section_page_starts(grpprl: &[u8]) -> Result<(Option<u32>, Option<u32>)> {
+fn section_page_starts(stored: Grpprl<'_>) -> (Option<u32>, Option<u32>) {
     let mut short = 0;
     let mut restart = false;
     let mut start = 0;
-    for sprm in crate::sprm::Grpprl::parse(grpprl)
-        .map_err(|_framing| invalid("malformed SEPX"))?
-        .iter()
-    {
+    for sprm in stored.iter() {
         match sprm.opcode {
             SPRM_S_F_PGN_RESTART => restart = sprm.operand_byte().is_some_and(|value| value != 0),
             SPRM_S_PGN_START97 => {
@@ -639,20 +635,15 @@ fn section_page_starts(grpprl: &[u8]) -> Result<(Option<u32>, Option<u32>)> {
             _ => {},
         }
     }
-    Ok((restart.then_some(start), restart.then_some(short)))
+    (restart.then_some(start), restart.then_some(short))
 }
 
 /// The effective column count in one stored SEPX, where an omitted
 /// `sprmSCcolumns` means the one-column default.
-fn section_column_count(grpprl: &[u8]) -> Result<Option<u16>> {
-    let count = crate::sprm::parse_sprms(grpprl)
-        .map_err(|_error| invalid("malformed grpprl"))?
-        .into_iter()
-        .rev()
-        .find(|sprm| sprm.opcode == SPRM_S_C_COLUMNS)
-        .and_then(|sprm| sprm.operand_word())
-        .map(|count_minus_one| count_minus_one.saturating_add(1));
-    Ok(count)
+fn section_column_count(stored: Grpprl<'_>) -> Option<u16> {
+    last(stored, SPRM_S_C_COLUMNS)?
+        .operand_word()
+        .map(|n| n.saturating_add(1))
 }
 
 #[cfg(test)]
@@ -662,7 +653,12 @@ mod section_order_tests {
     #[test]
     fn section_edits_refuse_saved_history_and_use_the_last_column_count() {
         let mut properties = vec![0x0b, 0x50, 1, 0, 0x0b, 0x50, 2, 0];
-        assert!(matches!(section_column_count(&properties), Ok(Some(3))));
+        assert_eq!(
+            Grpprl::parse(&properties)
+                .ok()
+                .and_then(section_column_count),
+            Some(3)
+        );
         properties.extend_from_slice(&[0x39, 0x32, 1]);
         assert!(matches!(
             encoded_section_values(&properties, &[SectionValue::Columns(1)]),

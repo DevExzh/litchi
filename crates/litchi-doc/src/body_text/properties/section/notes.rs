@@ -40,13 +40,7 @@ pub(super) fn update(
                 0x303e
             };
             if restart
-                .or_else(|| {
-                    stored
-                        .iter()
-                        .filter(|s| s.opcode == opcode)
-                        .last()
-                        .and_then(|s| s.operand_byte())
-                })
+                .or_else(|| super::last(stored, opcode).and_then(|s| s.operand_byte()))
                 .unwrap_or_default()
                 != 0
             {
@@ -77,10 +71,11 @@ pub(super) fn update(
                 _ => None,
             }
             && editor.story_range(story).is_ok_and(|(a, b)| a == b)
-            && !crate::sprm::Grpprl::parse(before)
-                .map_err(|_framing| invalid("malformed SEPX"))?
-                .iter()
-                .any(|s| s.opcode == opcode)
+            && super::last(
+                crate::sprm::Grpprl::parse(before).map_err(|_framing| invalid("malformed SEPX"))?,
+                opcode,
+            )
+            .is_none()
         {
             continue;
         }
