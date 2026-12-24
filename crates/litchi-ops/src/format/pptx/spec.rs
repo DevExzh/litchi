@@ -13,12 +13,14 @@
 //! [`SPEC`]'s gaps.
 
 mod keys;
+mod shape;
 use super::properties::Properties;
 use crate::Code;
 use crate::node::spec::{ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, check_format_spec};
 use crate::path::navigate::ElementKind;
 use crate::path::vocabulary::{self, Vocabulary};
 use crate::value::{ColorContext, LengthContext, LengthSpec, LengthStyle, Tokens, ValueType};
+pub(super) use shape::SHAPE_WRITE_TABLE;
 
 /// The element kinds of a PPTX presentation; each one's discriminant is its
 /// index in [`SPEC`].
@@ -2640,12 +2642,12 @@ const SHAPE_WRITE_ALIASES: [crate::registry::Alias; 10] = {
         },
     ]
 };
-pub(super) static SHAPE_WRITE_TABLE: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, 10> =
+const SHAPE_DEFINITIONS: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, 10> =
     crate::registry::Table::new(shape_write_entries(), SHAPE_WRITE_ALIASES);
 // Shapes and placeholders share one read table. The last three entries
 // are the two placeholder-only fields and the write-only text assignment.
 static SHAPE_FIELDS: &[PropSpec] = &keys::extend::<{ SHAPE_WRITE_COUNT + keys::TEXT.len() }>(
-    &super::frame::properties::<SHAPE_WRITE_COUNT>(Shape, &SHAPE_WRITE_TABLE.readable()),
+    &super::frame::properties::<SHAPE_WRITE_COUNT>(Shape, &SHAPE_DEFINITIONS.readable()),
     SHAPE_PROPS.len(),
     keys::TEXT,
 );
@@ -2653,7 +2655,7 @@ pub(crate) const SHAPE_READ_PROPS: &[PropSpec] = SHAPE_FIELDS.split_at(SHAPE_PRO
 
 /// The schema export's per-property aliases of shapes, paragraphs and runs.
 pub(crate) const SHAPE_PROP_ALIASES: &[crate::registry::PropAlias] =
-    &SHAPE_WRITE_TABLE.prop_aliases();
+    &SHAPE_DEFINITIONS.prop_aliases();
 pub(crate) const PARAGRAPH_PROP_ALIASES: &[crate::registry::PropAlias] =
     &PARAGRAPH_WRITE_TABLE.prop_aliases();
 pub(crate) const CELL_PROP_ALIASES: &[crate::registry::PropAlias] =
