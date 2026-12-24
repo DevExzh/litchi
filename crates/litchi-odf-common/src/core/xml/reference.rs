@@ -11,6 +11,7 @@
 //! references are meaningful. Any other entity name is reported as an error
 //! rather than dropped or passed through.
 
+use litchi_core::xml::is_xml_char;
 use litchi_core::{Error, Result};
 use quick_xml::events::BytesRef;
 
@@ -72,7 +73,7 @@ pub fn decode_reference_name(name: &[u8]) -> Result<char> {
     };
     value
         .and_then(char::from_u32)
-        .filter(|character| is_xml_character(*character))
+        .filter(|character| is_xml_char(*character))
         .ok_or_else(|| Error::InvalidFormat(format!("invalid XML character reference '&{shown};'")))
 }
 
@@ -82,11 +83,6 @@ fn parse_digits(digits: &[u8], radix: u32) -> Option<u32> {
     }
     let digits = std::str::from_utf8(digits).ok()?;
     u32::from_str_radix(digits, radix).ok()
-}
-
-const fn is_xml_character(character: char) -> bool {
-    matches!(character, '\u{9}' | '\u{A}' | '\u{D}')
-        || matches!(character as u32, 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x1_0000..=0x10_FFFF)
 }
 
 #[cfg(test)]
