@@ -12,7 +12,6 @@ use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::PackURI;
 use litchi_opc::constants::relationship_type as rt;
 use quick_xml::events::Event;
-use std::collections::HashSet;
 use std::sync::Arc;
 
 #[cold]
@@ -33,6 +32,8 @@ struct Heading {
     start: Address,
     source: Vec<String>,
     names: Vec<String>,
+    /// The folded `names`, for finding equal headings.
+    keys: Vec<Box<str>>,
     /// The columns that formulas name, read when a column is first renamed.
     used: Option<Vec<bool>>,
 }
@@ -86,6 +87,7 @@ impl Headings {
                     uri,
                     table: table.display_name,
                     start: area.start(),
+                    keys: source.iter().map(|name| key(name)).collect(),
                     names: source.clone(),
                     source,
                     used: None,
@@ -96,8 +98,8 @@ impl Headings {
     }
 
     /// Check one heading before it is staged, given the headings that this
-    /// edit has already changed. Returns whether the cell is a heading;
-    /// other cells are accepted.
+    /// edit has already changed. Returns whether this renames a
+    /// heading; other cells are accepted.
     pub(super) fn check(
         &mut self,
         base: &Workbook,
@@ -106,9 +108,14 @@ impl Headings {
     ) -> Result<bool> {
         for heading in &mut self.tables {
             if let Some(i) = heading.column(at) {
-                let before = std::mem::replace(&mut heading.names[i], caption(content)?);
-                if let Err(error) = heading.validate(base) {
-                    heading.names[i] = before;
+                let name = caption(content)?;
+                let before = heading.names[i].clone();
+                if name == before {
+                    return Ok(false);
+                }
+                heading.rename(i, name);
+                if let Err(error) = heading.validate(i, base) {
+                    heading.rename(i, before);
                     return Err(error);
                 }
                 return Ok(true);
@@ -124,17 +131,25 @@ impl Heading {
         (at.row() == self.start.row() && i < self.names.len()).then_some(i)
     }
 
+    fn rename(&mut self, i: usize, name: String) {
+        self.keys[i] = key(&name);
+        self.names[i] = name;
+    }
+
+    /// Check the changed name of one column against the other columns and
+    /// the formulas.
     #[cold]
-    fn validate(&mut self, base: &Workbook) -> Result<()> {
-        if self.names == self.source {
-            return Ok(());
-        }
-        let mut seen = HashSet::new();
-        if !self.names.iter().all(|name| seen.insert(key(name))) {
+    fn validate(&mut self, i: usize, base: &Workbook) -> Result<()> {
+        let name = &self.keys[i];
+        if self
+            .keys
+            .iter()
+            .enumerate()
+            .any(|(other, key)| other != i && key == name)
+        {
             return Err(refused("another column of the table already has this name"));
         }
-        let renamed = |i: usize| key(&self.names[i]) != key(&self.source[i]);
-        if !(0..self.names.len()).any(renamed) {
+        if *name == key(&self.source[i]) {
             return Ok(());
         }
         if self.used.is_none() {
@@ -147,8 +162,7 @@ impl Heading {
             .map_err(|_| refused("the formulas that may use this table column cannot be read"))?;
             self.used = Some(columns.into_used());
         }
-        let used = self.used.as_deref().unwrap_or_default();
-        if used.iter().enumerate().any(|(i, used)| *used && renamed(i)) {
+        if self.used.as_ref().is_some_and(|used| used[i]) {
             return Err(refused(
                 "a formula or a slicer uses this table column; change it before the heading",
             ));
@@ -263,20 +277,30 @@ pub(super) fn lower(
             continue;
         }
         for heading in &mut Headings::of(known, base, *position).tables {
-            heading.names.clone_from(&heading.source);
+            let mut changed = Vec::new();
             for i in 0..heading.names.len() {
                 let at = Address::at(
                     heading.start.row().get(),
                     heading.start.column().get() + i as u32,
                 )?;
+                // The earlier check of an item saw only the items before it.
+                let mut name = heading.source[i].clone();
                 if let Some(action) = actions.cells.get_mut(&at)
-                    && let Some(name) = staged(action)?
+                    && let Some(staged) = staged(action)?
                 {
-                    heading.names[i] = name;
+                    name = staged;
+                }
+                if name != heading.names[i] {
+                    heading.rename(i, name);
+                }
+                if heading.names[i] != heading.source[i] {
+                    changed.push(i);
                 }
             }
-            heading.validate(base)?;
-            if heading.names != heading.source {
+            for &i in &changed {
+                heading.validate(i, base)?;
+            }
+            if !changed.is_empty() {
                 let before = base.inner.package.get_part(&heading.uri)?.blob_arc();
                 parts.push(PartChange {
                     after: Arc::new(heading.rewrite(&before)?),
