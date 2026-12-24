@@ -1,6 +1,6 @@
 //! Resolve a local worksheet source once and intern each column independently.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use super::{bad, unsupported};
 use crate::cell::{Cell, Value};
@@ -14,11 +14,13 @@ pub(super) struct Source {
     pub area: Rect,
     pub cache: Definition,
     pub records: Records,
+    pub headings: HashMap<Box<str>, u32>,
     // A date-formatted number keeps its serial for arithmetic, while its
     // cached member uses the ISO representation required by SpreadsheetML.
     pub serials: Vec<Vec<Option<f64>>>,
 }
 
+#[inline(never)]
 fn resolve(
     book: &Workbook,
     target: &Worksheet,
@@ -113,14 +115,15 @@ impl Source {
             source_name: name,
             record_count: Some(area.rows() - 1),
             background_query: false,
-            cache_fields: vec![Field::default(); width],
+
             ..Definition::default()
         };
+        cache.cache_fields.resize_with(width, Field::default);
         let mut records = Records::default();
         let mut serials = vec![Vec::new(); width];
         let mut dictionaries = vec![HashMap::new(); width];
         let mut cells = sheet.cells(area)?.peekable();
-        let mut headings = HashSet::new();
+        let mut headings = HashMap::new();
         let mut bytes = 0;
         for row in area.start().row().get()..area.end().0 {
             let mut record = CacheRecord {
@@ -182,13 +185,13 @@ impl Source {
                         _ => Item::Missing,
                     };
                 }
-                let label = item.as_string();
+                let mut label = item.as_string();
                 if row == area.start().row().get() {
                     field.name = label;
                     if field.name.trim().is_empty()
                         || field.name.chars().any(char::is_control)
                         || field.name.encode_utf16().count() > 255
-                        || !headings.insert(key(&field.name))
+                        || headings.insert(key(&field.name), i as u32).is_some()
                     {
                         return Err(bad(
                             "source",
@@ -206,18 +209,17 @@ impl Source {
                     Item::Error(_) => 'e',
                     Item::Index(_) => unreachable!(),
                 };
-                let id = *dictionaries[i]
-                    .entry(format!("{kind}{}", key(&label)))
-                    .or_insert_with(|| {
-                        let index = field.shared_items.len() as u32;
-                        bytes += label.len();
-                        if serial.is_some() {
-                            serials[i].resize(index as usize + 1, None);
-                            serials[i][index as usize] = serial;
-                        }
-                        field.shared_items.push(item);
-                        index
-                    });
+                label.push(kind);
+                let id = *dictionaries[i].entry(key(&label)).or_insert_with(|| {
+                    let index = field.shared_items.len() as u32;
+                    bytes += label.len();
+                    if serial.is_some() {
+                        serials[i].resize(index as usize + 1, None);
+                        serials[i][index as usize] = serial;
+                    }
+                    field.shared_items.push(item);
+                    index
+                });
                 if bytes > 32 * 1024 * 1024 {
                     return Err(unsupported(
                         "source",
@@ -235,6 +237,7 @@ impl Source {
             area,
             cache,
             records,
+            headings,
             serials,
         })
     }

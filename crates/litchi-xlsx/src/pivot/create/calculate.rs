@@ -8,6 +8,7 @@ use std::collections::HashMap;
 pub(super) struct Axis {
     edges: HashMap<(usize, u32), usize>,
     groups: Vec<Group>,
+    heads: Vec<usize>,
     totals: bool,
     subtotals: bool,
 }
@@ -15,7 +16,11 @@ pub(super) struct Axis {
 #[derive(Default)]
 struct Group {
     path: Vec<u32>,
-    children: Vec<(u32, usize)>,
+    children: Vec<usize>,
+    // First member of the same index reached under another parent.
+    previous: usize,
+    parent: usize,
+    slot: usize,
 }
 
 impl Axis {
@@ -33,10 +38,16 @@ impl Axis {
         for (i, &member) in key.iter().enumerate() {
             parent = *self.edges.entry((parent, member)).or_insert_with(|| {
                 let id = self.groups.len();
-                self.groups[parent].children.push((member, id));
+                if self.heads.len() <= member as usize {
+                    self.heads.resize(member as usize + 1, 0);
+                }
+                let previous = std::mem::replace(&mut self.heads[member as usize], id);
                 self.groups.push(Group {
                     path: key[..=i].to_vec(),
-                    children: Vec::new(),
+                    parent,
+                    previous,
+                    slot: id,
+                    ..Default::default()
                 });
                 id
             });
@@ -50,13 +61,13 @@ impl Axis {
     pub(super) fn contributors(&self, key: &[u32], output: &mut Vec<usize>) {
         output.clear();
         if self.totals || key.is_empty() {
-            output.push(0);
+            output.push(self.groups[0].slot);
         }
         let mut parent = 0;
         for (i, &member) in key.iter().enumerate() {
             parent = self.edges[&(parent, member)];
             if self.subtotals || i + 1 == key.len() {
-                output.push(parent);
+                output.push(self.groups[parent].slot);
             }
         }
     }
@@ -66,11 +77,20 @@ impl Axis {
     pub(super) fn order(&mut self, outline: bool) -> Vec<usize> {
         // Every parent uses the field's item order, even if its first
         // source record happened to encounter a different member first.
-        for group in &mut self.groups {
-            group.children.sort_unstable();
+        // Member numbers are dense. Visit their chains once instead of
+        // sorting the children of every group.
+        for mut child in self.heads.drain(..) {
+            while child != 0 {
+                let parent = self.groups[child].parent;
+                self.groups[parent].children.push(child);
+                child = self.groups[child].previous;
+            }
         }
         let mut order = Vec::new();
         self.visit(0, outline, &mut order);
+        for (slot, &id) in order.iter().enumerate() {
+            self.groups[id].slot = slot;
+        }
         order
     }
 
@@ -79,7 +99,7 @@ impl Axis {
         if children.is_empty() || (id != 0 && outline) {
             order.push(id);
         }
-        for &(_, child) in children {
+        for &child in children {
             self.visit(child, outline, order);
         }
         if !children.is_empty()
@@ -102,7 +122,7 @@ pub(super) enum Datum<'a> {
     Number(f64),
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Summary<'a> {
     count: u32,
     numbers: u32,
@@ -177,31 +197,29 @@ mod tests {
     #[test]
     fn grand_and_subtotals_use_observations_including_non_numeric_counts() {
         let mut axis = Axis::new(true, true);
-        let mut summaries = std::collections::HashMap::new();
         let mut ids = Vec::new();
-        for (key, value) in [
+        let records = [
             ([0, 0], Datum::Number(2.0)),
             ([0, 1], Datum::Number(4.0)),
             ([1, 1], Datum::Number(6.0)),
             ([1, 0], Datum::Missing),
             ([0, 0], Datum::Other),
-        ] {
+        ];
+        for (key, _) in records {
             axis.include(&key);
-            axis.contributors(&key, &mut ids);
-            for &id in &ids {
-                summaries
-                    .entry(id)
-                    .or_insert_with(Summary::default)
-                    .add(value);
-            }
         }
         let order = axis.order(false);
+        let mut summaries = vec![Summary::default(); order.len()];
+        for (key, value) in records {
+            axis.contributors(&key, &mut ids);
+            for &id in &ids {
+                summaries[id].add(value);
+            }
+        }
+
         assert_eq!(order.last(), Some(&0));
         assert_eq!(axis.path(order[2]), &[0]);
-        assert!(matches!(
-            summaries[&order[2]].result("average"),
-            Datum::Number(3.0)
-        ));
+        assert!(matches!(summaries[2].result("average"), Datum::Number(3.0)));
         for (function, expected) in [
             ("sum", 12.0),
             ("min", 2.0),
@@ -215,7 +233,7 @@ mod tests {
             ("varp", 8.0 / 3.0),
             ("stdDevp", (8.0_f64 / 3.0).sqrt()),
         ] {
-            let Datum::Number(value) = summaries[&0].result(function) else {
+            let Datum::Number(value) = summaries[order.len() - 1].result(function) else {
                 panic!("{function}")
             };
             assert_eq!(value, expected, "{function}");

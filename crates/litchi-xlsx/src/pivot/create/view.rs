@@ -22,6 +22,7 @@ pub(super) struct View {
 }
 
 impl View {
+    #[inline(never)]
     pub(super) fn bind(
         source: &Source,
         request: &Create,
@@ -30,9 +31,10 @@ impl View {
     ) -> Result<Self> {
         let columns = &source.cache.cache_fields;
         let find = |key, name: &str| {
-            columns
-                .iter()
-                .position(|c| crate::sheet::equivalent(&c.name, name))
+            source
+                .headings
+                .get(&crate::sheet::key(name))
+                .map(|&i| i as usize)
                 .ok_or_else(|| bad(key, "pivot field is not a source heading"))
         };
         if request.values.is_empty() || request.values.len() > 256 {
@@ -41,19 +43,14 @@ impl View {
                 "a pivot requires between one and 256 measures",
             ));
         }
-        let mut view = Self {
-            fields: vec![
-                Field {
-                    show_all: false,
-                    compact: layout == Layout::Compact,
-                    outline: layout != Layout::Tabular,
-                    subtotal_top: layout != Layout::Tabular,
-                    ..Field::default()
-                };
-                columns.len()
-            ],
-            ..Default::default()
-        };
+        let mut view = Self::default();
+        view.fields.resize_with(columns.len(), || Field {
+            show_all: false,
+            compact: layout == Layout::Compact,
+            outline: layout != Layout::Tabular,
+            subtotal_top: layout != Layout::Tabular,
+            ..Field::default()
+        });
         for (key, axis, names) in [
             ("rows", AxisType::AxisRow, &request.rows),
             ("cols", AxisType::AxisCol, &request.cols),

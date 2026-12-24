@@ -31,10 +31,12 @@ pub struct Create {
     pub show_drill: Option<bool>,
 }
 
+#[cold]
 fn bad(key: &'static str, reason: &'static str) -> Error {
     Error::refused(RefusalKind::InvalidValue, key, reason)
 }
 
+#[cold]
 fn unsupported(key: &'static str, reason: &'static str) -> Error {
     Error::refused(RefusalKind::UnsupportedProperty, key, reason)
 }

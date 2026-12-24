@@ -1,6 +1,6 @@
 //! Generate saved result cells and the corresponding axis records together.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use super::calculate::{Axis, Datum, Summary};
 use super::view::{View, items};
@@ -119,7 +119,10 @@ impl Grid {
         view.row_items = items(&rows, &row_ids, nr, outline, 1);
         view.col_items = items(&cols, &col_ids, nc, false, measures);
         let columns = &source.cache.cache_fields;
-        let mut summaries = HashMap::new();
+        // Allocate only visible lines. Each axis has already assigned the
+        // output slot of every group that contributes a value.
+        let stride = col_ids.len() * measures;
+        let mut summaries = vec![Summary::default(); row_ids.len() * stride];
         let (mut r, mut c) = (Vec::new(), Vec::new());
         for record in records {
             let row = &record.values;
@@ -157,10 +160,7 @@ impl Grid {
                 };
                 for &i in &r {
                     for &j in &c {
-                        summaries
-                            .entry((i, j, m))
-                            .or_insert_with(Summary::default)
-                            .add(value);
+                        summaries[i * stride + j * measures + m].add(value);
                     }
                 }
             }
@@ -281,11 +281,9 @@ impl Grid {
                 }
             }
             previous = group;
-            for (j, &col) in col_ids.iter().enumerate() {
+            for j in 0..col_ids.len() {
                 for (m, data) in view.data.iter().enumerate() {
-                    let Some(summary) = summaries.get(&(id, col, m)) else {
-                        continue;
-                    };
+                    let summary = &summaries[i * stride + j * measures + m];
                     let value = match summary.result(data.subtotal.as_str()) {
                         Datum::Number(n) => Value::Number(Number::new(n.to_string())?),
                         Datum::Error(e) => Value::Error(ErrorValue::parse(e)),
