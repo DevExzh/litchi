@@ -4,7 +4,7 @@ use super::{
     pictures::append_manifest, preserve,
 };
 use crate::{
-    constants::{self, ODF_CHART, ODF_CHART_TEMPLATE, ODF_MANIFEST},
+    constants::{ODF_CHART, ODF_CHART_TEMPLATE, ODF_MANIFEST},
     core::OwnedPackage,
     namespace::{MANIFESTNS, XLINKNS},
     package::resolve_package_path,
@@ -224,7 +224,7 @@ pub fn replace_chart_content(
         .and_then(|root| package.manifest().get_media_type(root));
     if !matches!(
         media,
-        Some(constants::ODF_CHART | constants::ODF_CHART_TEMPLATE)
+        Some(ODF_CHART | ODF_CHART_TEMPLATE)
     ) || xml.len() > MAX_CONTENT_REPLACEMENT_BYTES
     {
         return Err(Error::Unsupported(

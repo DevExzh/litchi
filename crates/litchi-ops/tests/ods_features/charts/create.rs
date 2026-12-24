@@ -27,7 +27,13 @@ fn flat() -> File {
 
 #[test]
 fn both_hosts_preserve_the_sheet_and_undo_the_frame() {
-    for file in [litchi_ops::create(FileFormat::Ods).must(), flat()] {
+    for file in [
+        litchi_ops::create(FileFormat::Ods)
+            .must()
+            .set("/Sheet1/A1", props! {Key::wire("value")=>12})
+            .must(),
+        flat(),
+    ] {
         let text = file.text().must();
         let source = file.to_bytes().must();
         let commit = file
@@ -60,6 +66,13 @@ fn both_hosts_preserve_the_sheet_and_undo_the_frame() {
                 added.to_bytes().must()
             );
         }
+        let other = added
+            .set("/sheet[1]/A1", props! {Key::wire("value")=>23})
+            .must();
+        assert_eq!(
+            prop(&other, path, "title").as_deref(),
+            Some("Monthly & yearly")
+        );
         let changed = added.set(path, props! {Key::wire("title")=>"New"}).must();
         assert_eq!(prop(&changed, path, "title").as_deref(), Some("New"));
         let removed = changed.remove(path).must();
@@ -231,4 +244,22 @@ fn warning_mode_retries_with_the_supported_keys() {
         .batch_with([&item], &opts.mode(BatchMode::BestEffort))
         .must();
     assert!(matches!(&batch.value()[0],ItemResult::Failed(e) if e.code()==Code::InvalidValue));
+}
+
+#[test]
+fn calc_inline_chart_is_separate_from_the_worksheet() {
+    let file = litchi_ops::open(format!(
+        "{}/../../test-data/libreoffice-core/chart2/qa/extras/data/fods/stacked-column-chart.fods",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .must();
+    let path = "/Summary/chart[1]";
+    assert_eq!(
+        prop(&file, path, "chartType").as_deref(),
+        Some("stackedColumn")
+    );
+    assert_eq!(prop(&file, path, "seriesCount").as_deref(), Some("5"));
+    let after = file.set(path, props! {Key::wire("title")=>"Review"}).must();
+    assert_eq!(prop(&after, path, "title").as_deref(), Some("Review"));
+    assert_eq!(file.text().must(), after.text().must());
 }

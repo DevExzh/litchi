@@ -15,18 +15,30 @@ pub(super) struct Inline {
     pub(super) body: Range<usize>,
 }
 
-pub(super) fn project<'a>(source: &'a str, charts: &[Inline]) -> Cow<'a, str> {
+fn project<'a>(source: &'a str, charts: &[Inline], keep_root: bool) -> Cow<'a, str> {
     if charts.is_empty() {
         return Cow::Borrowed(source);
     }
     let mut xml = String::new();
     let mut from = 0;
     for chart in charts {
-        xml.push_str(&source[from..chart.body.start]);
-        from = chart.body.end;
+        let part = if keep_root {
+            &chart.body
+        } else {
+            &chart.document
+        };
+        xml.push_str(&source[from..part.start]);
+        from = part.end;
     }
     xml.push_str(&source[from..]);
     Cow::Owned(xml)
+}
+
+pub(super) fn host(source: &std::sync::Arc<str>, charts: &[Inline]) -> std::sync::Arc<str> {
+    if charts.is_empty() {
+        return source.clone();
+    }
+    std::sync::Arc::from(project(source, charts, false).as_ref())
 }
 
 impl Workbook {
@@ -39,7 +51,7 @@ impl Workbook {
     /// Use this for package projection and restore the bodies after editing.
     #[must_use]
     pub fn projection_xml(&self) -> Cow<'_, str> {
-        project(&self.state.source, &self.state.charts)
+        project(&self.state.source, &self.state.charts, true)
     }
 
     /// Restore inline chart bodies after editing a worksheet projection.

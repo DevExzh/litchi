@@ -1,4 +1,5 @@
 //! Embedded chart properties, style sharing, undo and replay.
+#[path = "charts/create.rs"]
 mod create;
 
 use super::{Code, File, FileFormat, Must, part, prop, props, reopen};

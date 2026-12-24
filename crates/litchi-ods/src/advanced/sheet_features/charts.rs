@@ -106,7 +106,18 @@ pub(crate) fn remove(
         if !is_element(frame, DRAW, "frame") {
             return Err(Error::Unsupported("chart is not in a frame".into()));
         }
-        return Ok(((frame.start..frame.end, Vec::new()), image));
+        // Drop a plain container created for this frame when removing it.
+        // Keep producer attributes, siblings and whitespace byte-for-byte.
+        let owner = frame
+            .parent
+            .map(|i| &spans[i])
+            .filter(|s| {
+                s.tag_end == frame.start
+                    && s.close_start == frame.end
+                    && &xml[s.start..s.tag_end] == "<table:shapes>"
+            })
+            .unwrap_or(frame);
+        return Ok(((owner.start..owner.end, Vec::new()), image));
     }
     Err(invalid_error("missing worksheet chart"))
 }

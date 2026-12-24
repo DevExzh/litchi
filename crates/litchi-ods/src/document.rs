@@ -4518,8 +4518,9 @@ fn validate_authored_parts(
     }
     // An unchanged manifest is the producer's (LibreOffice indents it); only
     // a manifest this edit authored must be compact.
-    if raw_identical_members(source, target)
-        .is_some_and(|paths| paths.contains("META-INF/manifest.xml"))
+    if provenance_spliced.contains("META-INF/manifest.xml")
+        || raw_identical_members(source, target)
+            .is_some_and(|paths| paths.contains("META-INF/manifest.xml"))
     {
         return Ok(());
     }

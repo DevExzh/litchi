@@ -276,11 +276,11 @@ impl Workbook {
         let mut index = charts::Index::default();
         let bindings_unchanged = validate_flat_xml(&source, &mut index)?;
         let charts = index.charts;
-        let view = charts::project(&source, &charts);
+        let view = charts::host(&source, &charts);
         let (sheets, tolerance, has_meta, columns) =
             WorksheetHandler::parse_flat(&view, bindings_unchanged)?;
         crate::dde::Snapshot::parse_shared_with_context(
-            Arc::clone(&source),
+            Arc::clone(&view),
             crate::dde::Limits::default(),
             &crate::dde::default_context(),
             false,
@@ -288,7 +288,7 @@ impl Workbook {
         .map_err(|error| {
             CoreError::InvalidFormat(format!("flat ODS DDE metadata inspection failed: {error}"))
         })?;
-        crate::scenario::Snapshot::parse_shared(&source).map_err(|error| {
+        crate::scenario::Snapshot::parse_shared(&view).map_err(|error| {
             CoreError::InvalidFormat(format!(
                 "flat ODS scenario metadata inspection failed: {error}"
             ))
@@ -407,7 +407,7 @@ impl Workbook {
     /// metadata.
     pub fn dde(&self) -> FamilyResult<crate::dde::Snapshot> {
         Ok(crate::dde::Snapshot::parse_shared_with_context(
-            Arc::clone(&self.state.source),
+            charts::host(&self.state.source, &self.state.charts),
             crate::dde::Limits::default(),
             &crate::dde::default_context(),
             false,
@@ -424,13 +424,15 @@ impl Workbook {
     /// Returns an error when the source XML has invalid or over-budget
     /// scenario metadata.
     pub fn scenarios(&self) -> FamilyResult<crate::scenario::Snapshot> {
-        Ok(
-            crate::scenario::Snapshot::parse_shared(&self.state.source).map_err(|error| {
-                CoreError::InvalidFormat(format!(
-                    "flat ODS scenario metadata inspection failed: {error}"
-                ))
-            })?,
-        )
+        Ok(crate::scenario::Snapshot::parse_shared(&charts::host(
+            &self.state.source,
+            &self.state.charts,
+        ))
+        .map_err(|error| {
+            CoreError::InvalidFormat(format!(
+                "flat ODS scenario metadata inspection failed: {error}"
+            ))
+        })?)
     }
 
     /// Starts a detached, failure-atomic edit bound to this workbook.
