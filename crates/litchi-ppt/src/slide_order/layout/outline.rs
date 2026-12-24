@@ -5,7 +5,7 @@ use super::{
     Error, Geometry, P, PlaceholderContext, Refusal, Result, drawing, hints, master_record, wire,
 };
 use crate::Anchor;
-use crate::slide_order::{SlidePayload, Snapshot, blank, read_payload_u32};
+use crate::slide_order::{NewSlide, SlidePayload, Snapshot, blank, read_payload_u32};
 use crate::{
     AtomPlaceholderSize, PlaceholderAtom, Record, RecordType as T, text_interaction::TextType,
 };
@@ -110,51 +110,51 @@ impl Slot {
     }
 }
 
-pub(in crate::slide_order) fn populate(
-    snapshot: &Snapshot,
-    payload: &mut SlidePayload,
-    base: u32,
-    geometry: Geometry,
-    title: Option<&str>,
-    body: Option<&str>,
-) -> Result<()> {
-    let mut layout = hints(geometry, &[0; 8])?;
-    if geometry == Geometry::Blank && (title.is_some() || body.is_some()) {
-        // [MS-PPT] 2.5.10 permits the title/body pair on a blank layout.
-        layout = hints(Geometry::TitleBody, &[0; 8])?;
+/// The master placeholders of the slides inserted together.
+#[derive(Default)]
+pub(in crate::slide_order) struct Templates(Vec<((u32, bool), Template)>);
+
+impl Templates {
+    pub(in crate::slide_order) fn populate(
+        &mut self,
+        snapshot: &Snapshot,
+        payload: &mut SlidePayload,
+        base: u32,
+        slide: &NewSlide<'_>,
+    ) -> Result<()> {
+        let geometry = slide.layout;
+        let mut layout = hints(geometry, &[0; 8])?;
+        if geometry == Geometry::Blank {
+            // [MS-PPT] 2.5.10 permits the title/body pair on a blank layout.
+            layout = hints(Geometry::TitleBody, &[0; 8])?;
+        }
+        let key = (payload.master_id, geometry == Geometry::TitleSlide);
+        let found = match self.0.iter().position(|(k, _)| *k == key) {
+            Some(found) => found,
+            None => {
+                let template =
+                    Template::resolve(snapshot, key.0, key.1).map_err(|error| match error {
+                        Error::Refused(_) if slide.title.is_some() => unsupported("title"),
+                        Error::Refused(_) if slide.body.is_some() => unsupported("text"),
+                        Error::Refused(_) => unsupported("layout"),
+                        other => other,
+                    })?;
+                self.0.push((key, template));
+                self.0.len() - 1
+            },
+        };
+        self.0[found].1.fill(payload, base, slide, layout)
     }
-    let requested = if title.is_some() {
-        "title"
-    } else if body.is_some() {
-        "text"
-    } else {
-        "layout"
-    };
-    let missing = |error| match error {
-        Error::Refused(_) => unsupported(requested),
-        other => other,
-    };
-    let template = Template::resolve(
-        snapshot,
-        payload.master_id,
-        geometry == Geometry::TitleSlide,
-    )
-    .map_err(missing)?;
-    template.fill(payload, base, geometry, title, body, layout)
 }
 
-pub(in crate::slide_order) struct Template {
+struct Template {
     id: u32,
     slots: [Option<Slot>; 2],
     centered: Option<crate::DocumentDimensions>,
 }
 
 impl Template {
-    pub(in crate::slide_order) fn resolve(
-        snapshot: &Snapshot,
-        mut id: u32,
-        title: bool,
-    ) -> Result<Self> {
+    fn resolve(snapshot: &Snapshot, mut id: u32, title: bool) -> Result<Self> {
         let (mut master, mut context) = master_record(snapshot, id, true)?;
         if context == PlaceholderContext::TitleMaster && !title {
             id = read_payload_u32(&master, 28)?;
@@ -219,11 +219,10 @@ impl Template {
         &self,
         payload: &mut SlidePayload,
         base: u32,
-        geometry: Geometry,
-        title: Option<&str>,
-        body: Option<&str>,
+        slide: &NewSlide<'_>,
         layout: [u8; 8],
     ) -> Result<()> {
+        let (geometry, title, body) = (slide.layout, slide.title, slide.body);
         let page = &mut payload.record;
         payload.master_id = self.id;
         page[16..20].copy_from_slice(&(geometry as u32).to_le_bytes());

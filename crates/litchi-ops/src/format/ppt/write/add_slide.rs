@@ -81,47 +81,71 @@ impl Slide {
         edit: &mut edit::Edit,
         position: Position,
     ) -> std::result::Result<(), edit::Error> {
-        if let Some(source) = self.duplicate {
-            return edit.duplicate_slide(source, position);
+        match self.duplicate {
+            Some(source) => edit.duplicate_slide(source, position),
+            None => edit.insert_slides(position, std::iter::once(self.native())),
         }
-        let layout = self
-            .layout
-            .unwrap_or(if self.title.is_some() || self.body.is_some() {
-                Layout::TitleBody
-            } else {
-                Layout::Blank
-            });
-        edit.insert_slide_with_text(
-            position,
-            layout,
-            self.name.as_deref(),
-            self.title.as_deref(),
-            self.body.as_deref(),
-        )
+    }
+
+    fn native(&self) -> edit::NewSlide<'_> {
+        edit::NewSlide {
+            layout: self
+                .layout
+                .unwrap_or(if self.title.is_some() || self.body.is_some() {
+                    Layout::TitleBody
+                } else {
+                    Layout::Blank
+                }),
+            name: self.name.as_deref(),
+            title: self.title.as_deref(),
+            body: self.body.as_deref(),
+        }
     }
 }
 
-/// Even with two full text atoms per slide, the group leaves room for
-/// the drawing and slide directory in the native patch.
-pub(crate) const GROUP: usize = 16;
+/// The slides and the bytes of text that share one binary revision. The
+/// text of a full group leaves room for the drawings and the slide list in
+/// the native patch.
+pub(crate) const GROUP: usize = 256;
+pub(crate) const GROUP_TEXT: usize = 32 * 2 * 65_534;
 
+/// Why a group was not appended.
+pub(crate) enum Refused {
+    /// This item cannot join: its own insertion tells why.
+    Item(usize),
+    /// The slides are fine, but not all of them in one revision.
+    Group,
+}
+
+/// Append one slide per item and return the position of the first.
 pub(crate) fn append(
     file: &super::Ppt,
     items: &[crate::BatchItem<'_>],
     limits: &super::SemanticLimits,
-) -> Option<(super::WriteCommit, usize)> {
-    file.admit_edit_for_write().ok()?;
-    let start = file.slide_count().ok()?;
-    let slides = items
-        .iter()
-        .map(|item| Slide::parse(item.props.as_ref()?).ok())
-        .collect::<Option<Vec<_>>>()?;
+) -> std::result::Result<(super::WriteCommit, usize), Refused> {
+    let group = |_| Refused::Group;
+    file.admit_edit_for_write().map_err(group)?;
+    let start = file.slide_count().map_err(group)?;
+    let mut slides = Vec::with_capacity(items.len());
+    for (i, item) in items.iter().enumerate() {
+        slides.push(match &item.props {
+            Some(props) => Slide::parse(props).map_err(|_| Refused::Item(i))?,
+            None => Slide::default(),
+        });
+    }
+    let mut taken = 0;
+    let mut accepted = false;
     let native = super::stage_structural(file, slides.len(), limits, |edit| {
-        for (i, slide) in (start..).zip(slides) {
-            slide.insert(edit, Position::new(i))?;
-        }
+        let slides = slides.iter().inspect(|_| taken += 1).map(Slide::native);
+        edit.insert_slides(Position::new(start), slides)?;
+        accepted = true;
         Ok(())
-    })
-    .ok()?;
-    Some((super::finish_commit(file, native, limits).ok()?, start))
+    });
+    match native {
+        Ok(native) => super::finish_commit(file, native, limits)
+            .map(|commit| (commit, start))
+            .map_err(group),
+        Err(_) if accepted || taken == 0 => Err(Refused::Group),
+        Err(_) => Err(Refused::Item(taken - 1)),
+    }
 }

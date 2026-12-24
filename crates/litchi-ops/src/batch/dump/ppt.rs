@@ -1,6 +1,7 @@
 //! Restore PPT slide layouts and their first title and body on insertion.
 //! A separate set for each shape would duplicate the retained deck history.
 use super::{Code, ElementKind, Error, File, FileFormat, Out, Props, Result};
+use crate::format::ppt::write::add_slide::{GROUP, GROUP_TEXT};
 use crate::{Key, transaction::SemanticLimits};
 use litchi_ppt::shapes::{PlaceholderType as Kind, ShapeEnum};
 use litchi_ppt::writer::spec::SlideLayoutType as Layout;
@@ -17,9 +18,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     };
     let reader = file.reader()?;
     let limits = SemanticLimits::default();
-    let mut size = 8192usize;
-    let mut directory = 0usize;
-    let mut history = 0usize;
+    let mut history = History::default();
     let mut omitted = false;
     for index in 0..reader.slide_count() {
         let Some(page) = reader.slide_at(index)? else {
@@ -73,31 +72,12 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
                 props.push(Key::wire(key), text.replace('\r', "\n"));
             }
         }
-        // Each native revision appends the current slide list including
-        // all outline text. Charge both endpoints plus CFB sector rounding.
-        let bytes = props
-            .iter()
-            .filter_map(|(_, value)| value.as_text())
-            .map(str::len)
-            .sum::<usize>();
-        directory += 128 + 2 * bytes;
-        size += 4096;
-        let revision = size + directory;
-        let projected = history + 2 * revision;
-        if projected > limits.max_snapshot_bytes() || out.items.len() >= limits.max_operations() {
+        if !history.admits(&props) || out.items.len() >= limits.max_operations() {
             out.warnings.push(Error::new(
                 Code::LimitExceeded,
                 "PPT dump stopped before exceeding replay history or batch limits",
             ));
             break;
-        }
-        if out
-            .items
-            .len()
-            .is_multiple_of(crate::format::ppt::write::add_slide::GROUP)
-        {
-            history = projected;
-            size = revision;
         }
         out.add("/", ElementKind::Slide, props);
     }
@@ -114,10 +94,57 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
 }
 
 // TextBytesAtom stores Latin-1. TextCharsAtom stores UTF-16.
-fn fits(text: &str) -> bool {
-    if text.contains('\0') || text.len() > 2 * 65_534 {
-        return false;
-    }
+fn stored(text: &str) -> usize {
     let units = text.encode_utf16().count();
-    units <= 32_767 || units <= 65_534 && text.chars().all(|c| c <= '\u{ff}')
+    if text.chars().all(|c| c <= '\u{ff}') {
+        units
+    } else {
+        2 * units
+    }
+}
+
+fn fits(text: &str) -> bool {
+    !text.contains('\0') && stored(text) <= 65_534
+}
+
+/// The size of the file and of its history while a replay adds the slides.
+/// Each group of slides is one revision, which repeats the slide list with
+/// all outline text. The history keeps the file before and after it.
+struct History {
+    file: usize,
+    list: usize,
+    past: usize,
+    slides: usize,
+    text: usize,
+}
+
+impl Default for History {
+    fn default() -> Self {
+        Self {
+            file: 8192,
+            list: 0,
+            past: 0,
+            slides: 0,
+            text: 0,
+        }
+    }
+}
+
+impl History {
+    fn admits(&mut self, props: &Props<'_>) -> bool {
+        let texts = || props.iter().filter_map(|(_, value)| value.as_text());
+        let text = texts().map(str::len).sum::<usize>();
+        if self.slides == GROUP || self.text + text > GROUP_TEXT {
+            self.past += 2 * (self.file + self.list);
+            self.file += self.list;
+            self.slides = 0;
+            self.text = 0;
+        }
+        self.slides += 1;
+        self.text += text;
+        // The slide with its drawing, rounded to sectors.
+        self.file += 4096;
+        self.list += 128 + texts().map(stored).sum::<usize>();
+        self.past + 2 * (self.file + self.list) <= SemanticLimits::default().max_snapshot_bytes()
+    }
 }

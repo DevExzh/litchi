@@ -456,7 +456,22 @@ impl Transaction {
     /// group does not begin with exactly one `SlidePersistAtom`, or the
     /// resulting document violates identifier and outline-text invariants.
     pub(crate) fn insert_slide_group(&mut self, position: usize, group: Vec<Record>) -> Result<()> {
-        validate_slide_group(&group)?;
+        self.insert_slide_groups(position, vec![group])
+    }
+
+    /// Inserts consecutive slide-list groups, the first at `position`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::insert_slide_group`].
+    pub(crate) fn insert_slide_groups(
+        &mut self,
+        position: usize,
+        inserted: Vec<Vec<Record>>,
+    ) -> Result<()> {
+        for group in &inserted {
+            validate_slide_group(group)?;
+        }
         let mut candidate = self.candidate.clone();
         let list_index = match validation::list_index(&candidate, 0)? {
             Some(index) => index,
@@ -475,14 +490,18 @@ impl Transaction {
             return invalid("slide insertion position is out of range");
         }
         let mut reordered = groups.groups;
-        reordered.insert(position, group.clone());
+        reordered.splice(position..position, inserted.iter().cloned());
         let mut children = groups.prefix;
         for owned_group in reordered {
             children.extend(owned_group);
         }
         candidate.children[list_index].children = children;
         self.publish_candidate(candidate)?;
-        self.changes.push(Change::SlideInserted { position, group });
+        self.changes.extend(
+            (position..)
+                .zip(inserted)
+                .map(|(position, group)| Change::SlideInserted { position, group }),
+        );
         Ok(())
     }
 

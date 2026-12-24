@@ -386,8 +386,6 @@ impl File {
         let coalesce = mode == BatchMode::Atomic;
         let commit = self.edit_group(edit_options, coalesce, |edit| {
             let mut results = Vec::new();
-            #[cfg(feature = "ppt")]
-            let mut ppt_replay = false;
             #[cfg(feature = "xlsx")]
             let mut items = xlsx::Input::new(source);
             #[cfg(not(feature = "xlsx"))]
@@ -475,18 +473,22 @@ impl File {
                     continue;
                 }
                 #[cfg(feature = "ppt")]
-                if ppt_replay && ppt::candidate(&item) {
-                    let mut group = vec![item];
-                    while group.len() < crate::format::ppt::write::add_slide::GROUP
-                        && let Some((_, next)) = items.next_if(|(n, next)| {
-                            *n < limits.max_operations() && ppt::candidate(next)
-                        })
-                    {
-                        group.push(next);
+                let item = if matches!(self, File::Ppt(_)) {
+                    match ppt::Group::start(item) {
+                        Ok(mut group) => {
+                            while let Some((_, next)) = items.next_if(|(n, next)| {
+                                *n < limits.max_operations() && group.admits(next)
+                            }) {
+                                group.push(next);
+                            }
+                            group.apply(edit, options, index, &mut results)?;
+                            continue;
+                        },
+                        Err(item) => item,
                     }
-                    ppt::apply(edit, &group, options, index, &mut results)?;
-                    continue;
-                }
+                } else {
+                    item
+                };
                 #[cfg(feature = "pptx")]
                 if coalesce
                     && matches!(self, File::Pptx(_))
@@ -636,13 +638,6 @@ impl File {
                     .map_err(|error| error.with_item(index))
                 {
                     Ok(applied) => {
-                        #[cfg(feature = "ppt")]
-                        if index == 0
-                            && verb == Verb::Meta
-                            && let File::Ppt(ppt) = self
-                        {
-                            ppt_replay = ppt.slide_count()? == 0;
-                        }
                         #[cfg(feature = "odp")]
                         if index == 0 && verb == Verb::Meta && matches!(self, File::Odp(_)) {
                             edit.odp_replay = true;

@@ -683,6 +683,7 @@ mod drawing;
 mod duplicate;
 pub(crate) mod effective;
 mod elements;
+mod insert;
 mod layout;
 mod notes;
 mod order;
@@ -690,6 +691,7 @@ mod photo_album;
 mod scheme;
 mod stacking;
 mod table;
+pub use insert::NewSlide;
 pub use layout::SlideLayout;
 pub use table::TableChange;
 mod link_cache;
@@ -3033,49 +3035,11 @@ impl Transaction {
                 },
             }
         }
-        self.insert_payload(position, plan.payload.clone())
+        self.insert_payloads(position, vec![plan.payload.clone()])
     }
 
     /// Allocates the persist and slide identifiers of an inserted slide and
     /// stages its slide-list group and persisted record.
-    fn insert_payload(&mut self, position: Position, payload: SlidePayload) -> Result<()> {
-        let persist_id = next_persist_id(&self.working, &self.inserted_records)?;
-        // A notes entry can survive deletion of its persisted page. Never
-        // let an inserted slide take that reference, even transiently.
-        let doc = &self.working.document;
-        if let Some(index) = doc.structure().notes_list_child_index() {
-            for entry in &doc.record().children[index].children {
-                if read_payload_u32(&entry.data, 0)? == persist_id {
-                    return Err(Error::Refused(Refusal::UnsupportedElement {
-                        element: "drawing",
-                        reason: "the new slide would reuse a persist ID referenced by a notes page",
-                    }));
-                }
-            }
-        }
-        let slide_id = next_slide_id(&self.document)?;
-        let mut group = payload.group;
-        rewrite_slide_persist(&mut group, persist_id, slide_id)?;
-        let before_order = order_digest(&self.document)?;
-        self.document
-            .insert_slide_group(position.get(), group.clone())?;
-        let after_order = order_digest(&self.document)?;
-        self.inserted_records
-            .insert(persist_id, payload.record.clone());
-        self.structural.push(StructuralChange::Insert(ListChange {
-            position,
-            before_order,
-            after_order,
-            payload: SlidePayload {
-                group,
-                record: payload.record,
-                master_id: payload.master_id,
-                pictures: payload.pictures,
-            },
-        }));
-        Ok(())
-    }
-
     /// Publishes the complete order atomically through an append-only PPT
     /// user edit and reopens the whole candidate before returning it.
     ///

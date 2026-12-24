@@ -7,6 +7,8 @@ use std::path::PathBuf;
 
 use litchi_ops::{BatchItem, BatchMode, Code, File, NewNode, OpenOptions, Placement, SourceMode};
 
+#[path = "ppt_slide_add/bulk.rs"]
+mod bulk;
 #[path = "ppt_slide_add/placement.rs"]
 mod placement;
 

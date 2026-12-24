@@ -1,5 +1,5 @@
 //! Slide names, color schemes and master fills.
-use super::{Edit, Position, Result};
+use super::{Edit, NewSlide, Position, Result};
 
 impl Edit {
     /// Apply linear gradients to distinct top-level shapes on one slide.
@@ -124,23 +124,23 @@ impl Edit {
         self.stage(1, |inner| inner.insert_named_slide(position, Some(name)))
     }
 
-    /// Insert a slide using a native layout and its title and body placeholders.
-    /// Newlines separate paragraphs. A title slide uses a centered title and subtitle.
+    /// Insert consecutive slides, the first at `position`, with their
+    /// layouts and the text of their title and body placeholders.
+    ///
+    /// A slide that is refused is the last one taken from `slides`. No slide
+    /// is inserted then.
     ///
     /// # Errors
     ///
     /// As for [`Self::insert_slide`]. Also refuses missing master placeholders,
     /// invalid slide names and text that exceeds the binary text atom limit.
-    pub fn insert_slide_with_text(
+    pub fn insert_slides<'a>(
         &mut self,
         position: Position,
-        layout: crate::writer::spec::SlideLayoutType,
-        name: Option<&str>,
-        title: Option<&str>,
-        body: Option<&str>,
+        mut slides: impl ExactSizeIterator<Item = NewSlide<'a>>,
     ) -> Result<()> {
-        self.stage(1, |inner| {
-            inner.insert_slide_with_text(position, layout, name, title, body)
+        self.stage(slides.len(), |inner| {
+            inner.insert_slides(position, &mut slides)
         })
     }
 

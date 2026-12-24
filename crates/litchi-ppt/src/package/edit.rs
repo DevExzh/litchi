@@ -16,7 +16,7 @@ pub use crate::document_structure::CustomTableStylesPlacement;
 pub use crate::external_media::Playback;
 use crate::slide_order;
 pub use crate::slide_order::{
-    ShapeTextReplacement, SlideAdvance, SlideTransitionVisual, TransferPlan,
+    NewSlide, ShapeTextReplacement, SlideAdvance, SlideTransitionVisual, TransferPlan,
 };
 pub use crate::text_edit::Target;
 pub use litchi_core::Position;

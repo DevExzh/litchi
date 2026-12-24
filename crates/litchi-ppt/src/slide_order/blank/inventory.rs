@@ -304,11 +304,24 @@ pub(in crate::slide_order) fn validate_shape(
     .map(drop)
 }
 
-pub(in crate::slide_order) fn allocate_blank(
-    snapshot: &Snapshot,
-    staged: &BTreeMap<u32, Vec<u8>>,
-) -> Result<Allocation> {
-    Inventory::read(snapshot, staged, Check::Inserting)?.next()
+/// Identifiers for consecutive new slides, after one look at the drawings
+/// that exist.
+pub(in crate::slide_order) struct Allocator(Inventory);
+
+impl Allocator {
+    pub(in crate::slide_order) fn new(
+        snapshot: &Snapshot,
+        staged: &BTreeMap<u32, Vec<u8>>,
+    ) -> Result<Self> {
+        Inventory::read(snapshot, staged, Check::Inserting).map(Self)
+    }
+
+    pub(in crate::slide_order) fn next(&mut self) -> Result<Allocation> {
+        let next = self.0.next()?;
+        // Only the owner of the cluster matters for the next one.
+        self.0.group.clusters.push((next.drawing_id, 0));
+        Ok(next)
+    }
 }
 
 pub(in crate::slide_order) fn validate_insertions(

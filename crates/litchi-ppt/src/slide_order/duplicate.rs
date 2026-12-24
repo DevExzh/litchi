@@ -133,14 +133,14 @@ impl Transaction {
         super::rewrite_officeart_records(&mut bytes, &empty, &empty, &empty, &empty, &ids)?;
         let record = blank::replace_nested(&source, &[RecordType::PPDrawing.as_u16()], &bytes)?;
         let group = self.working.document.edit().slide_group(index)?;
-        self.insert_payload(
+        self.insert_payloads(
             destination,
-            super::SlidePayload {
+            vec![super::SlidePayload {
                 record,
                 group,
                 master_id,
                 pictures: Vec::new(),
-            },
+            }],
         )
     }
 }
