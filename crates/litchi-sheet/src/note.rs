@@ -35,7 +35,13 @@ pub fn retarget_vml(
             return None;
         }
     }
-    let span = span?;
+    rewrite_box(bytes, span?, from, to)
+}
+
+// Share the XML splice between single-note moves and the one-box slices
+// supplied by worksheet permutations, regardless of the shape iterator.
+#[inline(never)]
+fn rewrite_box(bytes: &[u8], span: Range<usize>, from: Cell, to: Cell) -> Option<Vec<u8>> {
     let xml = std::str::from_utf8(bytes).ok()?;
     let body = xml.get(span.clone())?;
     if xml.contains("<!") || body.matches("<x:ClientData").count() != 1 {
