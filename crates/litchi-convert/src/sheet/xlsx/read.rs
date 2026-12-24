@@ -1684,7 +1684,16 @@ fn read_features(
                     .get(*position as usize)
                     .cloned()
                     .unwrap_or_default(),
-                Some(DifferentialRef::Inline(inline)) => differential(inline),
+                Some(DifferentialRef::Inline(inline)) => {
+                    let (style, omitted) = differential(inline);
+                    // Keep the test even when an inline theme or number format
+                    // cannot be represented by the XLSB differential writer.
+                    if rules.to_xlsb && crate::sheet::xls::binary_styles::style(&style).is_none() {
+                        (Default::default(), true)
+                    } else {
+                        (style, omitted)
+                    }
+                },
                 None => Default::default(),
             };
             if rules.to_xlsb && omitted && style == crate::sheet::model::Dxf::default() {

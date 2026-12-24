@@ -109,3 +109,68 @@ fn skipped_objects_keep_their_own_sheet_locations() {
         );
     }
 }
+
+#[test]
+fn extension_fills_survive_or_report_a_loss_without_removing_the_test() {
+    for (name, color, count) in [
+        ("condFormat_cellis.xlsx", 0x92_D050, 1),
+        ("conditional_fmt_checkpriority.xlsx", 0x00_B050, 2),
+    ] {
+        let input = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../test-data/ooxml/xlsx")
+                .join(name),
+        )
+        .unwrap();
+        let result = convert(&input, FileFormat::Xlsb, &Options::new()).unwrap();
+        let package = litchi_xlsb::Package::from_bytes(&result.output).unwrap();
+        let edit = package.edit_conditional_formats().unwrap();
+        let styles = edit.differential_formats().unwrap();
+        let groups = edit.formats(0).unwrap();
+        assert_eq!(groups.iter().flat_map(|g| &g.rules).count(), 2);
+        assert_eq!(
+            groups
+                .iter()
+                .flat_map(|g| &g.rules)
+                .filter_map(|r| r.dxf_id)
+                .filter(|id| styles[*id as usize].fill == Some(color))
+                .count(),
+            count,
+            "{name}"
+        );
+        if count == 1 {
+            assert!(
+                result
+                    .report
+                    .findings_in(Category::ConditionalFormatting)
+                    .any(|f| f.reason == litchi_convert::Reason::NotRepresentable)
+            );
+        }
+    }
+}
+
+#[test]
+fn capped_examples_still_count_all_sheet_losses() {
+    let input =
+        include_bytes!("../../../test-data/ooxml/xlsx/StructuredRefs-lots-with-lookups.xlsx");
+    let result = convert(
+        input,
+        FileFormat::Xlsb,
+        &Options::new().limits(litchi_convert::Limits::new().max_findings(1)),
+    )
+    .unwrap();
+    assert_eq!(result.report.findings().len(), 1);
+    assert!(result.report.omitted_findings() > 3000);
+    let mut total = 0;
+    let mut formulas = std::collections::BTreeSet::new();
+    for (finding, count) in result.report.xlsb_warnings() {
+        total += count;
+        if finding.category == Category::Formulas
+            && let litchi_convert::Location::Cell { sheet, .. } = finding.location
+        {
+            assert!(formulas.insert(sheet));
+        }
+    }
+    assert!(formulas.len() >= 2);
+    assert_eq!(total, 1 + result.report.omitted_findings());
+}

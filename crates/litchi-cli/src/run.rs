@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use litchi_ops::batch::{BatchItem, ItemResult, Options, SourceLimits, Unsupported};
 use litchi_ops::capabilities::Capabilities;
-use litchi_ops::conversion::{Category, Finding, Location};
+use litchi_ops::conversion::{Category, Finding};
 use litchi_ops::node::ViewOptions;
 use litchi_ops::view::Mode;
 use litchi_ops::{BatchMode, Code, Error, File, Overwrite, Props, Result, SaveTo};
@@ -22,7 +22,7 @@ struct ConvertJson<'a> {
     findings_retained: usize,
     findings_omitted: u64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    warnings: Vec<&'a Finding>,
+    warnings: Vec<ConvertWarning<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     findings: Option<&'a [Finding]>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -127,26 +127,11 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
     }
 }
 
-/// Keep one example of the most severe loss per sheet and kind. The
-/// conversion report retains its original counts and source locations.
-fn xlsb_warnings(findings: &[Finding]) -> Vec<&Finding> {
-    let mut examples = BTreeMap::new();
-    for finding in findings {
-        let sheet = match finding.location {
-            Location::Sheet { sheet }
-            | Location::SheetObject { sheet, .. }
-            | Location::Cell { sheet, .. }
-            | Location::Range { sheet, .. }
-            | Location::Column { sheet, .. }
-            | Location::Row { sheet, .. } => Some(sheet),
-            _ => None,
-        };
-        let example = examples.entry((sheet, finding.category)).or_insert(finding);
-        if finding.severity > example.severity {
-            *example = finding;
-        }
-    }
-    examples.into_values().collect()
+#[derive(serde::Serialize)]
+struct ConvertWarning<'a> {
+    #[serde(flatten)]
+    finding: &'a Finding,
+    count: u64,
 }
 
 fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> {
@@ -162,11 +147,6 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
     let exported = file.export_with(&args.output, &options)?;
     let findings_retained = exported.report.findings().len();
     let findings_omitted = exported.report.omitted_findings();
-    let warnings = if exported.target == litchi_core::FileFormat::Xlsb {
-        xlsb_warnings(exported.report.findings())
-    } else {
-        Vec::new()
-    };
     if json {
         render::json(
             out,
@@ -175,7 +155,11 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                 target: formats::name(exported.target),
                 findings_retained,
                 findings_omitted,
-                warnings,
+                warnings: exported
+                    .report
+                    .xlsb_warnings()
+                    .map(|(finding, count)| ConvertWarning { finding, count })
+                    .collect(),
                 findings: args.upgrade_biff8.then(|| exported.report.findings()),
                 converted: args
                     .upgrade_biff8
@@ -202,8 +186,9 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
             )
         }
         .map_err(|error| render::io(&error))?;
-        for warning in warnings {
-            writeln!(out, "warning {warning}").map_err(|error| render::io(&error))?;
+        for (warning, count) in exported.report.xlsb_warnings() {
+            writeln!(out, "warning {warning} (count {count})")
+                .map_err(|error| render::io(&error))?;
         }
         if args.upgrade_biff8 {
             for finding in exported.report.findings() {
