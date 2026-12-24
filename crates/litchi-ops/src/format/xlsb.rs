@@ -66,8 +66,6 @@ mod name_write;
 mod nav;
 mod node;
 mod owner;
-#[path = "xlsx_plot.rs"]
-pub(crate) mod plot;
 #[cfg(test)]
 mod read_tests;
 mod runs;

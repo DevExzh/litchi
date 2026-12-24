@@ -14,11 +14,11 @@ use litchi_xlsb as xlsb;
 use xlsb::drawing::edit::Placement;
 
 use super::node::{Item, Node, Sheet, SheetHandle};
-use super::plot;
 use super::spec::Kind;
 use super::{Xlsb, XlsbOwner};
 use crate::error::{Code, Error, Result};
 use crate::format::chart::{self as shared, Role, Summary};
+use crate::format::workbook::chart::plot;
 use crate::node::spec::{GapSpec, PropSpec};
 use crate::node::{PathStep, Value};
 use crate::path::navigate::{Lookup, Select};
