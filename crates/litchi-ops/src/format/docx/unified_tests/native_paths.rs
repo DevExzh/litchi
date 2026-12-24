@@ -189,7 +189,7 @@ fn the_forms_view_lists_content_controls_and_form_fields() {
     assert_eq!(json["forms"][1]["checked"], true);
     assert!(body(LEVELS).view(Mode::Forms).unwrap().is_empty());
 
-    let controls = r#"<w:sdt><w:sdtPr><w:alias w:val="Name"/><w:tag w:val="n"/><w:text/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>Ada</w:t></w:r></w:p></w:sdtContent></w:sdt><w:p><w:r><w:t>in </w:t></w:r><w:sdt><w:sdtPr><w:tag w:val="ok"/><w14:checkbox><w14:checked w14:val="1"/></w14:checkbox></w:sdtPr><w:sdtContent><w:r><w:t>x</w:t></w:r></w:sdtContent></w:sdt></w:p>"#;
+    let controls = r#"<w:sdt><w:sdtPr><w:alias w:val="Name"/><w:tag w:val="n"/><w:text/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>Ada</w:t></w:r></w:p></w:sdtContent></w:sdt><w:p><w:r><w:t>in </w:t></w:r><w:sdt><w:sdtPr><w:tag w:val="ok"/><w14:checkbox><w14:checked w14:val="1"/></w14:checkbox></w:sdtPr><w:sdtContent><w:r><w:t>x</w:t></w:r></w:sdtContent></w:sdt></w:p><w:sdt><w:sdtPr><w:tag w:val="due"/><w:date w:fullDate="2026-02-01T00:00:00Z"/></w:sdtPr><w:sdtContent><w:p/></w:sdtContent></w:sdt>"#;
     let file = add(
         &body(controls),
         "/body",
@@ -198,6 +198,6 @@ fn the_forms_view_lists_content_controls_and_form_fields() {
     );
     assert_eq!(
         file.view(Mode::Forms).unwrap().trim_end(),
-        "[/body/sdt[1]] text Name Ada\n[/body/p[1]/sdt[1]] checkbox ok true\n[/formfield[1]] text Last z"
+        "[/body/sdt[1]] text Name Ada\n[/body/p[1]/sdt[1]] checkbox ok true\n[/body/sdt[2]] date due 2026-02-01T00:00:00Z\n[/formfield[1]] text Last z"
     );
 }

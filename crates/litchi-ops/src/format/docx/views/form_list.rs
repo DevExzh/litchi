@@ -14,6 +14,7 @@ const ALIAS: usize = index_of(SDT_PROPS, "alias");
 const TAG: usize = index_of(SDT_PROPS, "tag");
 const CHECKED: usize = index_of(SDT_PROPS, "checked");
 const COMBO: usize = index_of(SDT_PROPS, "comboBox.lastValue");
+const DATE: usize = index_of(SDT_PROPS, "date.fullDate");
 const DROPDOWN: usize = index_of(SDT_PROPS, "dropDown.lastValue");
 
 pub(super) fn list(docx: &Docx) -> Result<Vec<Form>> {
@@ -38,7 +39,8 @@ pub(super) fn list(docx: &Docx) -> Result<Vec<Form>> {
                 .filter(|value| !value.is_empty())
                 .map(|value| value.to_string())
                 .or_else(|| text(COMBO))
-                .or_else(|| text(DROPDOWN)),
+                .or_else(|| text(DROPDOWN))
+                .or_else(|| text(DATE)),
             checked,
         });
     }
