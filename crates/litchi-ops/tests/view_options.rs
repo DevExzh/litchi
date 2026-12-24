@@ -246,13 +246,7 @@ fn the_issues_view_renders_the_validation_report() {
             .view(Mode::Issues)
             .is_supported()
     );
-    for mode in [
-        Mode::Forms,
-        Mode::Html,
-        Mode::Svg,
-        Mode::Screenshot,
-        Mode::Pdf,
-    ] {
+    for mode in [Mode::Html, Mode::Svg, Mode::Screenshot, Mode::Pdf] {
         assert_eq!(
             file.view(mode).unwrap_err().code(),
             Code::UnsupportedCapability,

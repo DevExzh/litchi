@@ -28,7 +28,7 @@ pub(crate) use layout::{STANDARD_WIDTH, default_column_width};
 pub(crate) use structural::gutters::sync_guts;
 mod record_group;
 mod structural;
-pub(crate) use structural::{references_name_from, write_run_string};
+pub(crate) use structural::{references_name_from, write_run_strings};
 mod tabs;
 
 pub use format::FormatChange;

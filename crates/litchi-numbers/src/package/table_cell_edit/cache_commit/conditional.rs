@@ -4,7 +4,7 @@
 //! result that would feed another calculation. Only the literal is taken
 //! from the AST. Formula entries and their reference counts stay unchanged.
 
-use litchi_iwa_protos::numbers_formula_codec::{
+use litchi_iwa_codecs::table::formula::{
     BranchLiteral, DecodeOptions, FormulaContext, inspect_literal_if, may_end_in_literal_if,
 };
 

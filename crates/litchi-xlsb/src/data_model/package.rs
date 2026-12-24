@@ -453,30 +453,19 @@ pub(crate) fn model_part_uri() -> Result<PackURI> {
 }
 
 pub(crate) fn reject_inbound_relationships(package: &OpcPackage, target: &PackURI) -> Result<()> {
-    for relationship in package.rels().iter() {
-        if relationship_targets(relationship, target)? {
-            return Err(invalid(
-                "package relationship targets the relationship-free Data Model part",
-            ));
-        }
-    }
-    for source in package.iter_parts() {
-        for relationship in source.rels().iter() {
-            if relationship_targets(relationship, target)? {
-                return Err(invalid(
-                    "part has a relationship to the relationship-free Data Model part",
-                ));
-            }
-        }
+    if let Some((owner, _)) = package
+        .inbound(target)
+        .matches(litchi_opc::BrokenTarget::Report)
+        .next()
+        .transpose()?
+    {
+        return Err(invalid(if owner.is_none() {
+            "package relationship targets the relationship-free Data Model part"
+        } else {
+            "part has a relationship to the relationship-free Data Model part"
+        }));
     }
     Ok(())
-}
-
-fn relationship_targets(relationship: &litchi_opc::Relationship, target: &PackURI) -> Result<bool> {
-    if relationship.target_mode() == TargetMode::External || relationship.is_external() {
-        return Ok(false);
-    }
-    Ok(relationship.target_partname()?.is_equivalent_to(target))
 }
 
 fn invalid(message: &'static str) -> Error {

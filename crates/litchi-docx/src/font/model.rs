@@ -271,13 +271,9 @@ pub fn obfuscate(data: &mut [u8], font_key: FontKey) -> Result<()> {
     if data.len() < 32 {
         return Err(invalid("OOXML font obfuscation requires at least 32 bytes"));
     }
-    for (byte, key_byte) in data
-        .iter_mut()
-        .take(32)
-        .zip(font_key.bytes().iter().rev().cycle())
-    {
-        *byte ^= *key_byte;
-    }
+    let mut key = font_key.into_bytes();
+    key.reverse();
+    litchi_core::simd::xor::xor_32_bytes_inplace(&mut data[..32], &key);
     Ok(())
 }
 

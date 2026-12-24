@@ -35,7 +35,7 @@ pub use objects::{
 };
 
 mod appearance;
-pub use appearance::{CellAppearance, ColumnFormat, FontChange, RunEdit};
+pub use appearance::{CellAppearance, ColumnFormat, FontChange, RichCell, RunEdit};
 mod choices;
 mod links;
 mod merges;

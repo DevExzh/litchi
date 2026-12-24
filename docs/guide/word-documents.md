@@ -103,15 +103,55 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
+Setting `bold`, `italic`, `underline`, `strike`, `size`, `font`, `color` or
+`highlight` on a DOCX paragraph formats all its runs, and its paragraph mark
+when the mark has formatting of its own. An empty paragraph keeps the
+formatting on its mark. Reading the paragraph does not return these keys: read
+its runs instead.
+
+A DOCX path can also name an element by the identifier stored in the file:
+`/body/p[@paraId=X]`, `/comments/comment[@commentId=N]`,
+`/footnote[@footnoteId=N]`, `/endnote[@endnoteId=N]`, `/bookmarkEnd[@id=N]`,
+`/body/p[N]/permStart[@id=X]`, `/numbering/num[@id=N]` and
+`/numbering/abstractNum[@id=N]`. Below such an `abstractNum`, `level[L]` is
+the level index in the file, which starts at 0. Everywhere else `level[N]`
+counts from 1, also in a path made with `path::raw::path`. `/revision` takes
+`@id`, `@author` and `@type`, alone or together. An `@author` or an identifier
+that several elements share is refused.
+
 `capabilities()` lists the properties of paragraphs, runs, tables, cells,
 sections, styles, comments, hyperlinks and the other elements each format
 supports.
 
-On RTF paragraphs, `style` selects an existing paragraph style by name or
-number. Direct formatting is preserved. The Heading, Title and Subtitle styles
-Word normally writes cannot be applied yet because they use separate fonts
-for different scripts. With `--unsupported warn`, the CLI skips a style it
-cannot apply and keeps the other supported edits in the command.
+On RTF paragraphs, `style` selects an existing style by name or number.
+Heading, Title and Subtitle styles can supply separate fonts for each
+script, kerning and references to existing list numbering. Direct run
+formatting takes precedence. In a complete Word paragraph style, missing
+spacing and kerning use the RTF defaults. Sparse styles can inherit them
+from a parent. An outline level of 9 means body text.
+
+Styles that need an undefined list override,
+a character border, patterned character shading, underline color or
+character scaling cannot be applied. Document protection and paragraph
+boundaries inside a continuing group can also prevent the change.
+With `--unsupported warn` the CLI skips the style and keeps the other
+supported edits.
+
+On RTF runs, existing paragraph or character styles and the initial text
+of a new paragraph, use `font.latin` for both Latin slots or `font.ascii`
+and `font.hAnsi` separately. Use `font.ea` for East Asian text and
+`font.cs`, `size.cs`, `bold.cs` and `italic.cs` for complex scripts.
+`kern` is the threshold in half-points. The `lang.latin`, `lang.ea` and
+`lang.cs` properties take a Windows language tag such as `ja-JP` or a
+decimal language identifier. With proofing disabled, language reads retain
+the language Word saved for when proofing resumes. Style edits use fonts
+already in the file.
+The `font.asciiTheme`, `font.hAnsiTheme`, `font.eaTheme` and `font.csTheme`
+properties select existing theme fonts, for example `majorEastAsia`.
+Reapplying a role preserves the font’s character set. A new selection uses
+the role’s base font. A dump uses concrete names because the new file has its own
+font table. Near the RTF event limit, a dump keeps the primary font and
+warns when it omits script settings to allow replay.
 
 On DOCX paragraphs, `markRPr.bold`, `markRPr.size` and the other `markRPr.*`
 keys format the paragraph mark independently of the text runs. Use `tabs` to
@@ -180,7 +220,9 @@ You can edit a DrawingML shape in a body paragraph run, including the
 single shape choice Word stores in `mc:AlternateContent`. Set `text` on
 `/body/textbox[N]` to replace its text. Line feeds reuse existing soft
 breaks and paragraph boundaries in order. Extra paragraphs inherit the
-last paragraph's formatting and final run style.
+last paragraph's formatting and final run style. The paragraphs of a text
+box are `/body/textbox[N]/p[M]`. You can add, format and remove them, except
+the last one. Edits apply to the DrawingML text and its VML copy alike.
 
 Edits to text, size, position, solid RGB fill and outline colors, outline
 width and alternative text also update the corresponding VML shape when
@@ -455,6 +497,10 @@ DOCX-to-DOC conversion uses decimal page numbers when `w:pgNumType` omits `w:fmt
 LibreOffice can display the same stored page-number format differently when importing DOC and DOCX. For example, Litchi preserves `decimalZero` as DOC format code 22, but LibreOffice can display page seven as `07` in DOCX and `7` in DOC. Check the printed page numbers in the application that will render the document.
 
 ## Equations
+
+When you add or set an equation, `formula` is another spelling of `latex`.
+Giving both with different values is refused. Reading an equation returns
+`latex`.
 
 With the `equation` feature, `litchi::equation` converts MathType, Equation
 Editor and Office Math (OMML) equations to LaTeX:

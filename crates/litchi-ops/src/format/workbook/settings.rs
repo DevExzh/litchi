@@ -225,35 +225,21 @@ pub(crate) fn take<'a>(
 
 pub(crate) fn area(formula: &str) -> String {
     use litchi_sheet::formula::{BinaryOp, Expr, SheetScope, text};
-    fn append(expr: &Expr, out: &mut String) -> bool {
-        match expr {
-            Expr::Reference(r) => {
-                let mut local = r.clone();
-                local.scope = SheetScope::Local;
-                out.extend(
-                    text::print(&Expr::Reference(local))
-                        .chars()
-                        .filter(|c| *c != '$'),
-                );
-                true
-            },
-            Expr::Paren(inner) => append(inner, out),
-            Expr::Binary(op @ (BinaryOp::Union | BinaryOp::Range), left, right) => {
-                if !append(left, out) {
-                    return false;
-                }
-                out.push_str(op.text());
-                append(right, out)
-            },
-            _ => false,
-        }
+    let Ok(mut expr) = text::parse(formula) else {
+        return formula.to_owned();
+    };
+    let mut only_areas = true;
+    expr.walk_mut(&mut |node| match node {
+        Expr::Reference(reference) => reference.scope = SheetScope::Local,
+        Expr::Paren(_) | Expr::Binary(BinaryOp::Union | BinaryOp::Range, ..) => {},
+        _ => only_areas = false,
+    });
+    if !only_areas {
+        return formula.to_owned();
     }
-    let mut result = String::with_capacity(formula.len());
-    if text::parse(formula).is_ok_and(|expr| append(&expr, &mut result)) {
-        result
-    } else {
-        formula.to_owned()
-    }
+    let mut printed = text::print(&expr);
+    printed.retain(|c| !matches!(c, '$' | '(' | ')'));
+    printed
 }
 
 pub(crate) fn split_add<'a>(props: &'a Props<'a>) -> (Props<'a>, Props<'a>) {

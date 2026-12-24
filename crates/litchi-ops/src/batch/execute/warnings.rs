@@ -4,6 +4,21 @@ use super::{
     dispatch,
 };
 
+// A transaction keeps its original failure until the isolated attempt
+// rolls back. Restore the wire spelling after that rollback, before retry.
+fn wire_error(item: &BatchItem<'_>, error: Error) -> Error {
+    if error.property_wire() == Some("latex")
+        && let Some(props) = &item.props
+        && props.get(crate::Key::wire("latex")).is_none()
+        && let Some((key, _)) = props
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("formula"))
+    {
+        return error.with_property_wire(key.as_str());
+    }
+    error
+}
+
 pub(super) fn apply_item(
     format: Option<litchi_core::FileFormat>,
     edit: &mut Edit,
@@ -20,7 +35,9 @@ pub(super) fn apply_item(
     let result = if warn {
         apply_skipping(format, edit, verb, item, index)?
     } else {
-        let (path, changed) = edit.isolated(|edit| dispatch(format, edit, verb, item))?;
+        let (path, changed) = edit
+            .isolated(|edit| dispatch(format, edit, verb, item))
+            .map_err(|error| wire_error(item, error))?;
         Applied {
             path: path.map(Box::new),
             changed,
@@ -85,7 +102,7 @@ fn apply_skipping(
                 }
                 .with_matched(edit.take_matched()));
             },
-            Err(error) => error,
+            Err(error) => wire_error(attempt, error),
         };
         #[cfg(feature = "docx")]
         if format == Some(litchi_core::FileFormat::Docx)
@@ -124,7 +141,7 @@ fn apply_skipping(
             },
             _ => error,
         };
-        let Some(rest) = props.and_then(|props| without_refused(props, &error)) else {
+        let Some(rest) = props.and_then(|props| without_refused(format, props, &error)) else {
             // The command failed for another reason after skipping: the
             // error is that of the reduced command, so it carries what was
             // skipped (`Error::warnings`) rather than hiding the cause.
@@ -176,7 +193,11 @@ pub(super) fn style_warning<'a>(
 
 /// `props` without the property `error` refused, when `error` is an
 /// `unsupported_property` refusal naming one of them.
-fn without_refused<'a>(props: &Props<'a>, error: &Error) -> Option<Props<'a>> {
+fn without_refused<'a>(
+    format: Option<litchi_core::FileFormat>,
+    props: &Props<'a>,
+    error: &Error,
+) -> Option<Props<'a>> {
     if error.code() != Code::UnsupportedProperty {
         return None;
     }
@@ -187,10 +208,24 @@ fn without_refused<'a>(props: &Props<'a>, error: &Error) -> Option<Props<'a>> {
         // alias, or something that is not one of the props: never guess.
         return None;
     }
+    // RTF diagnoses repeated assignments. Retry with the last spelling
+    // and value so a repeated key does not lose both assignments.
+    let mut remaining = if format == Some(litchi_core::FileFormat::Rtf) {
+        props.iter().filter(|(key, _)| skipped(key)).count()
+    } else {
+        0
+    };
+    let keep_last = remaining > 1;
     Some(
         props
             .iter()
-            .filter(|(key, _)| !skipped(key))
+            .filter(|(key, _)| {
+                if !skipped(key) {
+                    return true;
+                }
+                remaining = remaining.saturating_sub(1);
+                keep_last && remaining == 0
+            })
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect(),
     )

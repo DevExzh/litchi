@@ -253,3 +253,35 @@ pub fn column_number(letters: &str) -> Option<u32> {
     }
     (column <= MAX_COLUMN).then_some(column)
 }
+
+/// Converts a zero-based column index to A1 letters, without a grid limit.
+///
+/// Within the Excel grid, [`column_number`] returns the corresponding
+/// one-based number.
+///
+/// ```
+/// use litchi_core::selector::column_letters;
+///
+/// assert_eq!(column_letters(0), "A");
+/// assert_eq!(column_letters(26), "AA");
+/// assert_eq!(column_letters(u32::MAX), "MWLQKWV");
+/// ```
+#[must_use]
+pub fn column_letters(column: u32) -> String {
+    column_letters_usize(column as usize)
+}
+
+/// The spreadsheet column name of a zero-based column index (`0` is `A`).
+#[must_use]
+pub fn column_letters_usize(mut index: usize) -> String {
+    let mut name = Vec::new();
+    loop {
+        name.push(b'A' + (index % 26) as u8);
+        if index < 26 {
+            break;
+        }
+        index = index / 26 - 1;
+    }
+    name.reverse();
+    String::from_utf8(name).unwrap_or_default()
+}
