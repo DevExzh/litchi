@@ -53,7 +53,8 @@ fn estimated_history(out: &Out, document: &Props<'_>, limits: &SemanticLimits) -
         image = image.saturating_add(bytes.saturating_mul(2));
     }
     // Styles are staged before any body text and share one publication.
-    // Every later image holds the finished stylesheet once.
+    // The settings precede them on the template, so styles never decide
+    // whether the settings fit.
     let settings = image.saturating_mul(4);
     let mut groups = 0usize;
     let mut append = 0;
@@ -66,12 +67,6 @@ fn estimated_history(out: &Out, document: &Props<'_>, limits: &SemanticLimits) -
                 .as_deref()
                 .is_some_and(|path| path.starts_with("/styles/"))
         {
-            let text = |p: &Props<'_>| {
-                p.iter()
-                    .map(|(_, v)| 8 + v.as_text().map_or(0, str::len) * 2)
-                    .sum::<usize>()
-            };
-            image = image.saturating_add(item.props.as_ref().map_or(0, text) + 64);
             continue;
         }
         let props = item.props.as_ref();
