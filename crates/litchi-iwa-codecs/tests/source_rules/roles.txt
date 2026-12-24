@@ -239,6 +239,9 @@ src/pages/section_background/wire.rs raw
 src/table/appearance.rs raw
 src/table/group_node_category.rs lazy buffa_group_node_category_generated
 src/table/header_settings.rs lazy buffa_numbers_table_header_settings_generated
+src/table/header_settings/rewrite.rs wire
+src/table/header_settings/tests.rs test
+src/table/header_settings/wire.rs wire
 src/table/hidden_state.rs wire
 src/table/hidden_state/accounting.rs wire
 src/table/hidden_state/canonical.rs raw
