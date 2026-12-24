@@ -263,3 +263,47 @@ fn chartex_requires_one_complete_root_and_a_restricted_prolog() {
     processing_instruction.extend_from_slice(b"<?chart extension?>");
     assert!(read(&processing_instruction, &Limits::DEFAULT).is_err());
 }
+
+#[test]
+fn extended_text_preserves_schema_order_and_escaping() {
+    use crate::chart::edit::formatting::Color;
+    let mut spec = sample(Kind::BoxWhisker);
+    let text = spec.extended_text_mut();
+    text.title.bold = Some(true);
+    text.title.name = Some("A&B".into());
+    text.axis.color = Some(Color::Rgb(Rgb::new(18, 52, 86)));
+    text.number_format = Some("\"$<\"0".into());
+    let xml = spec.to_xml(None).unwrap();
+    let wire = std::str::from_utf8(&xml).unwrap();
+    assert!(wire.contains(
+        r#"</cx:tx><cx:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr b="1"><a:latin typeface="A&amp;B"/>"#
+    ));
+    assert!(wire.contains(
+        r#"<cx:tickLabels/><cx:numFmt formatCode="&quot;$&lt;&quot;0" sourceLinked="0"/><cx:txPr>"#
+    ));
+    assert_eq!(wire.matches(r#"<a:srgbClr val="123456"/>"#).count(), 2);
+    let parsed = read(&xml, &Limits::DEFAULT).unwrap();
+    assert_eq!(parsed.spec.extended_text(), spec.extended_text());
+    assert!(parsed.is_authored(&xml, &Limits::DEFAULT));
+}
+
+#[test]
+fn binning_and_pareto_axis_ids_use_simple_content() {
+    let mut spec = sample(Kind::Pareto).with_categories(Vec::<String>::new());
+    spec.appearance_mut().bins = Some(Bins {
+        count: Some(4),
+        ..Bins::default()
+    });
+    let xml = String::from_utf8(spec.to_xml(None).unwrap()).unwrap();
+    assert!(xml.contains("<cx:binCount>4</cx:binCount>"));
+    assert!(xml.contains("<cx:axisId>2</cx:axisId>"));
+    let old = xml
+        .replace("<cx:binCount>4</cx:binCount>", r#"<cx:binCount val="4"/>"#)
+        .replace("<cx:axisId>1</cx:axisId>", r#"<cx:axisId val="1"/>"#)
+        .replace("<cx:axisId>2</cx:axisId>", r#"<cx:axisId val="2"/>"#);
+    for bytes in [xml.as_bytes(), old.as_bytes()] {
+        let parsed = read(bytes, &Limits::DEFAULT).unwrap();
+        assert_eq!(parsed.spec.appearance().bins.unwrap().count, Some(4));
+        assert!(parsed.is_authored(bytes, &Limits::DEFAULT));
+    }
+}

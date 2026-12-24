@@ -505,6 +505,8 @@ pub struct Spec {
     binding: Binding,
     appearance: Appearance,
     series_kinds: Vec<Kind>,
+    pub(super) legacy_chartex_values: bool,
+    pub(super) extended_text: Option<Box<super::chartex::TextSettings>>,
     formats: Vec<crate::chart::edit::SeriesFormat>,
     secondary: Vec<usize>,
     sizes: Vec<(usize, Vec<f64>, Option<String>)>,
@@ -529,7 +531,7 @@ pub(crate) fn srgb(color: &Argb) -> String {
     }
 }
 
-fn line_xml(line: &Line) -> String {
+pub(super) fn line_xml(line: &Line) -> String {
     let width = line
         .width
         .map(|points| format!(r#" w="{}""#, (points * 12_700.0).round() as i64))
@@ -567,6 +569,8 @@ impl Spec {
             binding: Binding::Literal,
             appearance: Appearance::default(),
             series_kinds: Vec::new(),
+            legacy_chartex_values: false,
+            extended_text: None,
             formats: Vec::new(),
             secondary: Vec::new(),
             sizes: Vec::new(),
