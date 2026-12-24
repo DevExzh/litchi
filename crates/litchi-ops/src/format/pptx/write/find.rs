@@ -497,15 +497,18 @@ fn cell_scopes(
     scopes: &mut Vec<Scope>,
 ) -> Result<()> {
     let slide = slide_of(tree)?;
-    let table = tree.handle.table().map_err(Error::from)?;
-    for (row_index, row) in table.rows().map_err(Error::from)?.iter().enumerate() {
+    let table = tree.table_index()?;
+    for row_index in 0..table.row_count().map_err(Error::from)? {
         if only_row.is_some_and(|wanted| wanted != row_index) {
             continue;
         }
-        for (column, cell) in row.cells().map_err(Error::from)?.iter().enumerate() {
+        for column in 0..table.cell_count(row_index).map_err(Error::from)? {
             if only_column.is_some_and(|wanted| wanted != column) {
                 continue;
             }
+            let Some(cell) = table.cell(row_index, column).map_err(Error::from)? else {
+                continue;
+            };
             let Some(body) = cell.text_body().map_err(Error::from)? else {
                 continue;
             };

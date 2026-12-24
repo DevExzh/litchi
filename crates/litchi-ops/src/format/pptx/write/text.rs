@@ -1291,7 +1291,7 @@ impl Pptx {
             if let Item::Paragraph(text) | Item::Run(text) | Item::LineBreak(text) = node.item()
                 && let Some((row, column)) = text.cell.get()
             {
-                let table = text.shape.handle.table()?;
+                let table = text.shape.table_index()?;
                 if let Some(cell) = table.cell(row as usize, column as usize)? {
                     cell.text_body()?;
                 }

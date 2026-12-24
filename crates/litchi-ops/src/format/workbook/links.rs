@@ -96,3 +96,38 @@ impl Links {
             .unwrap_or_default())
     }
 }
+
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+/// Unsafe link schemes OfficeCLI refuses.
+fn check_url(key: &'static str, url: &str, format: litchi_core::FileFormat) -> Result<()> {
+    let lower = url.trim().to_ascii_lowercase();
+    if ["javascript:", "vbscript:", "data:", "file:"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme))
+    {
+        return Err(
+            crate::Error::new(crate::Code::InvalidValue, "the link scheme is not allowed")
+                .with_property_wire(key)
+                .with_format(format),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+/// A link value as (location, external target): `#Sheet!A1` and `Sheet!A1`
+/// are internal, anything else an external target.
+pub(crate) fn target(
+    key: &'static str,
+    value: &str,
+    format: litchi_core::FileFormat,
+) -> Result<(Option<String>, Option<String>)> {
+    if let Some(location) = value.strip_prefix('#') {
+        return Ok((Some(location.to_owned()), None));
+    }
+    if !value.contains("://") && !value.contains(':') && value.contains('!') {
+        return Ok((Some(value.to_owned()), None));
+    }
+    check_url(key, value, format)?;
+    Ok((None, Some(value.to_owned())))
+}

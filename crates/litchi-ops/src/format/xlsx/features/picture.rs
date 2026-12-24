@@ -1,125 +1,17 @@
 //! Worksheet picture properties and readback.
 
-use super::ShapeKey;
-use super::{
-    Access, BOOL, Element, INT, NUMBER, Placement, PropSpec, SCALAR, TEXT, Table, Value, alias,
-    clearable, entry, flip, geometry, int, owned, read, rotation, text, write_only,
-};
-
-/// Picture keys.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PictureKey {
-    Name,
-    Alt,
-    Title,
-    Decorative,
-    Crop,
-    CropLeft,
-    CropTop,
-    CropRight,
-    CropBottom,
-    Opacity,
-    Hyperlink,
-    X,
-    Y,
-    Width,
-    Height,
-    AnchorMode,
-    Rotation,
-    Flip,
-    ContentType,
-    FileSize,
-    Src,
-    Anchor,
-    FlipH,
-    FlipV,
-    FlipBoth,
-    Shadow,
-    Glow,
-    Reflection,
-    SoftEdge,
-}
-
-keyed!(static PictureKey, PictureKey, PICTURE_TABLE, PICTURE_INPUT, PICTURE_KEYS, [
-    entry(read("name", TEXT), Access::SetAndAdd(PictureKey::Name)) => Name,
-    clearable(read("alt", TEXT), Access::SetAndAdd(PictureKey::Alt)) => Alt,
-    entry(read("title", TEXT), Access::SetAndAdd(PictureKey::Title)) => Title,
-    entry(read("decorative", BOOL), Access::SetAndAdd(PictureKey::Decorative)) => Decorative,
-    clearable(read("hyperlink", TEXT), Access::SetAndAdd(PictureKey::Hyperlink)) => Hyperlink,
-    entry(read("x", SCALAR), Access::SetAndAdd(PictureKey::X)) => X,
-    entry(read("y", SCALAR), Access::SetAndAdd(PictureKey::Y)) => Y,
-    entry(read("width", SCALAR), Access::SetAndAdd(PictureKey::Width)) => Width,
-    entry(read("height", SCALAR), Access::SetAndAdd(PictureKey::Height)) => Height,
-    entry(read("anchorMode", TEXT), Access::Add(PictureKey::AnchorMode)) => AnchorMode,
-    entry(read("rotation", NUMBER), Access::SetAndAdd(PictureKey::Rotation)) => Rotation,
-    entry(read("flip", TEXT), Access::SetAndAdd(PictureKey::Flip)) => Flip,
-    entry(read("contentType", TEXT), Access::ReadOnly) => ContentType,
-    entry(read("fileSize", INT), Access::ReadOnly) => FileSize,
-    // `set src` replaces the image.
-    entry(write_only("src", TEXT), Access::SetAndAdd(PictureKey::Src)) => Src,
-    entry(write_only("anchor", TEXT), Access::Add(PictureKey::Anchor)) => Anchor,
-    entry(write_only("flipH", BOOL), Access::SetAndAdd(PictureKey::FlipH)) => FlipH,
-    entry(write_only("flipV", BOOL), Access::SetAndAdd(PictureKey::FlipV)) => FlipV,
-    entry(write_only("flipBoth", BOOL), Access::SetAndAdd(PictureKey::FlipBoth)) => FlipBoth,
-    entry(read("crop", TEXT), Access::SetAndAdd(PictureKey::Crop)) => Crop,
-    entry(read("opacity", TEXT), Access::SetAndAdd(PictureKey::Opacity)) => Opacity,
-    entry(read("cropLeft", TEXT), Access::SetAndAdd(PictureKey::CropLeft)) => CropLeft,
-    entry(read("cropTop", TEXT), Access::SetAndAdd(PictureKey::CropTop)) => CropTop,
-    entry(read("cropRight", TEXT), Access::SetAndAdd(PictureKey::CropRight)) => CropRight,
-    entry(read("cropBottom", TEXT), Access::SetAndAdd(PictureKey::CropBottom)) => CropBottom,
-    clearable(read("shadow", TEXT), Access::SetAndAdd(PictureKey::Shadow)) => Shadow,
-    clearable(read("glow", TEXT), Access::SetAndAdd(PictureKey::Glow)) => Glow,
-    clearable(read("reflection", TEXT), Access::SetAndAdd(PictureKey::Reflection)) => Reflection,
-    clearable(read("softEdge", TEXT), Access::SetAndAdd(PictureKey::SoftEdge)) => SoftEdge,
-], [
-    alias("alttext", 1),
-    alias("description", 1),
-    alias("image", 14),
-    alias("path", 14),
-    alias("srcRect", 19),
-    alias("crop.l", 21),
-    alias("crop.t", 22),
-    alias("crop.r", 23),
-    alias("crop.b", 24),
-]);
-
-// Accept percentage strings on write while exposing the same numeric
-// crop edges and opacity as a presentation picture.
-pub(crate) static PICTURE_PROPS: &[PropSpec] = &{
-    let mut props = [PICTURE_INPUT[0]; PICTURE_INPUT.len()];
-    let mut i = 0;
-    while i < props.len() {
-        props[i] = PICTURE_INPUT[i];
-        if PICTURE_KEYS[i].side().is_some() || matches!(PICTURE_KEYS[i], PictureKey::Opacity) {
-            props[i].ty = NUMBER;
-        }
-        i += 1;
-    }
-    props
-};
-
-impl PictureKey {
-    pub(in crate::format::xlsx) const fn side(self) -> Option<usize> {
-        match self {
-            Self::CropLeft => Some(0),
-            Self::CropTop => Some(1),
-            Self::CropRight => Some(2),
-            Self::CropBottom => Some(3),
-            _ => None,
-        }
-    }
-}
+use super::{Element, Placement, Value, flip, geometry, int, rotation, text};
+use crate::format::workbook::drawing::{PICTURE_KEYS, PictureKey};
 
 pub(super) fn picture_value(element: &Element, index: usize) -> Option<Value<'_>> {
     let key = *PICTURE_KEYS.get(index)?;
-    let percent = |v| (f64::from(v) / 1000.0).to_string();
     match key {
-        PictureKey::Crop => Some(owned(element.crop?.map(percent).join(","))),
-        PictureKey::CropLeft
+        PictureKey::Crop
+        | PictureKey::CropLeft
         | PictureKey::CropTop
         | PictureKey::CropRight
-        | PictureKey::CropBottom => Value::number(f64::from(element.crop?[key.side()?]) / 1000.0),
-        PictureKey::Opacity => Value::number(f64::from(element.opacity?) / 100_000.0),
+        | PictureKey::CropBottom
+        | PictureKey::Opacity => key.percentage(element.crop, element.opacity),
         PictureKey::Name => element.name.as_deref().map(text),
         PictureKey::Alt => element.description.as_deref().map(text),
         PictureKey::Title => element.title.as_deref().map(text),
@@ -149,10 +41,12 @@ pub(super) fn picture_value(element: &Element, index: usize) -> Option<Value<'_>
         | PictureKey::FlipH
         | PictureKey::FlipV
         | PictureKey::FlipBoth => None,
-        PictureKey::SoftEdge => super::super::effects::value(element, ShapeKey::SoftEdge),
-        PictureKey::Reflection => super::super::effects::value(element, ShapeKey::Reflection),
-        PictureKey::Glow => super::super::effects::value(element, ShapeKey::Glow),
-        PictureKey::Shadow => super::super::effects::value(element, ShapeKey::Shadow),
+        PictureKey::SoftEdge | PictureKey::Reflection | PictureKey::Glow | PictureKey::Shadow => {
+            super::super::effects::value(
+                element.effects(crate::format::paint::project)?,
+                key.effect()?,
+            )
+        },
     }
 }
 

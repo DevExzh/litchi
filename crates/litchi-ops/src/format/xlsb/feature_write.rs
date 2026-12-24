@@ -24,6 +24,7 @@ pub(super) mod sparkline;
 pub(super) mod table;
 
 use super::appearance;
+use crate::format::workbook::drawing::effects;
 use std::sync::OnceLock;
 
 use litchi_core::selector::{Path, Predicate, Step};
@@ -1010,8 +1011,9 @@ impl Xlsb {
             },
             Kind::Comment => self.add_comment(&parent, node.props(), max_snapshot_bytes),
             Kind::Hyperlink => self.add_hyperlink(&parent, node.props(), max_snapshot_bytes),
-            Kind::Picture => self.add_picture(&parent, node.props(), max_snapshot_bytes),
-            Kind::Shape => self.add_shape(&parent, node.props(), max_snapshot_bytes),
+            Kind::Picture | Kind::Shape => self
+                .add_drawing(kind, &parent, node.props(), max_snapshot_bytes)
+                .map_err(|e| effects::spelled(e, node.props())),
             Kind::Cf => self.add_cf(&parent, implied, node.props(), max_snapshot_bytes),
             Kind::DataValidation => self.add_validation(&parent, node.props(), max_snapshot_bytes),
             Kind::Autofilter => self.add_autofilter(&parent, node.props(), max_snapshot_bytes),
@@ -1084,7 +1086,9 @@ impl Xlsb {
             },
             Kind::Comment => self.set_comment(sheet, feature, props, limits)?,
             Kind::Hyperlink => self.set_hyperlink(sheet, feature, props, limits)?,
-            Kind::Picture | Kind::Shape => self.set_drawing(sheet, feature, props, limits)?,
+            Kind::Picture | Kind::Shape => self
+                .set_drawing(sheet, feature, props, limits)
+                .map_err(|e| effects::spelled(e, props))?,
             Kind::Cf => self.set_cf(sheet, feature, props, limits)?,
             Kind::DataValidation => self.set_validation(sheet, feature, props, limits)?,
             Kind::Autofilter => self.set_autofilter(sheet, props, limits)?,
@@ -1341,29 +1345,8 @@ impl Xlsb {
 // ---------------------------------------------------------------------------
 // Hyperlinks
 
-/// Unsafe link schemes OfficeCLI refuses.
-fn check_url(key: &'static str, url: &str) -> Result<()> {
-    let lower = url.trim().to_ascii_lowercase();
-    if ["javascript:", "vbscript:", "data:", "file:"]
-        .iter()
-        .any(|scheme| lower.starts_with(scheme))
-    {
-        return Err(invalid(key, "the link scheme is not allowed"));
-    }
-    Ok(())
-}
-
-/// A link value as (location, external target): `#Sheet!A1` and `Sheet!A1`
-/// are internal, anything else an external target.
 fn link_target(key: &'static str, value: &str) -> Result<(Option<String>, Option<String>)> {
-    if let Some(location) = value.strip_prefix('#') {
-        return Ok((Some(location.to_owned()), None));
-    }
-    if !value.contains("://") && !value.contains(':') && value.contains('!') {
-        return Ok((Some(value.to_owned()), None));
-    }
-    check_url(key, value)?;
-    Ok((None, Some(value.to_owned())))
+    crate::format::workbook::links::target(key, value, FileFormat::Xlsb)
 }
 
 fn hyperlink(
@@ -1752,6 +1735,7 @@ impl Xlsb {
         &self,
         parent: &Parent,
         props: &Props<'_>,
+        format: &drawing::Format<'_>,
         max_snapshot_bytes: usize,
     ) -> Result<(Commit, Path<'static>)> {
         let mut spec = ShapeSpec::new(
@@ -1880,7 +1864,14 @@ impl Xlsb {
                 ShapeKey::FlipBoth => (spec.flip_h, spec.flip_v) = (arg.flag(), arg.flag()),
                 ShapeKey::Margin => spec.margin = Some(margin(name_key, &text())?),
                 ShapeKey::Alt => spec.description = arg.text(),
-                ShapeKey::Hyperlink | ShapeKey::Pending => {},
+                ShapeKey::Hyperlink
+                | ShapeKey::Glow
+                | ShapeKey::SoftEdge
+                | ShapeKey::GradientFill
+                | ShapeKey::Shadow
+                | ShapeKey::Reflection => {
+                    return Err(invalid(name_key, "unexpected drawing effect"));
+                },
             }
         }
         if !geometry.is_empty() {
@@ -1902,6 +1893,7 @@ impl Xlsb {
             .edit_drawings_with_options(feature_edit_options!(drawing, max_snapshot_bytes))
             .map_err(native)?;
         let index = edit.add_shape(parent.sheet, &spec).map_err(authored)?;
+        format.apply(&mut edit, parent.sheet, ElementKind::Shape, index)?;
         let commit = self.publish(edit.commit().map_err(native)?, 1, max_snapshot_bytes)?;
         Ok((commit, feature_path(parent.sheet, "shape", Some(index))))
     }
