@@ -410,6 +410,10 @@ impl Staging {
         })
     }
 
+    pub(super) fn check_change_access(&self) -> PackageResult<()> {
+        self.protection_policy.authorize(self.source.protection)
+    }
+
     /// The staged artifact bytes, authorized by the protection policy when
     /// they differ from the source.
     pub(crate) fn finish(self) -> PackageResult<Vec<u8>> {
