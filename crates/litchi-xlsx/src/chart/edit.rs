@@ -45,12 +45,8 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
-use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{BlobPart, OpcPackage, PackURI, Part, TargetMode};
-use quick_xml::events::Event;
-use quick_xml::name::ResolveResult;
-use quick_xml::reader::NsReader;
 
 pub use crate::Error;
 use crate::Package;
@@ -58,14 +54,21 @@ use crate::error::invalid;
 
 use crate::builder::chart::Anchor;
 use litchi_drawingml::chart::chartex;
+use litchi_spreadsheet_drawing::chart::frames::{self, Frame, Inventory};
 
 type Result<T> = std::result::Result<T, Error>;
 
-const CHART_NS: &[u8] = b"http://schemas.openxmlformats.org/drawingml/2006/chart";
-const STRICT_CHART_NS: &[u8] = b"http://purl.oclc.org/ooxml/drawingml/chart";
-const RELATIONSHIP_NS: &[u8] =
-    b"http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-const STRICT_RELATIONSHIP_NS: &[u8] = b"http://purl.oclc.org/ooxml/officeDocument/relationships";
+fn shared(error: litchi_spreadsheet_drawing::Error) -> Error {
+    match error {
+        // Package errors keep their own type.
+        litchi_spreadsheet_drawing::Error::Opc(error) => Error::from(error),
+        error => Error::from(error),
+    }
+}
+
+fn read_inventory(xml: &[u8]) -> Result<Inventory> {
+    frames::inventory(xml).map_err(shared)
+}
 
 /// The most ordinary charts one worksheet drawing may carry.
 pub const MAX_CHARTS: usize = 4_096;
@@ -426,22 +429,6 @@ pub struct Edit {
     max_retained_bytes: Option<usize>,
 }
 
-/// One ordinary chart frame of a worksheet drawing.
-#[derive(Debug, Clone)]
-struct Frame {
-    /// The byte span of the frame's anchor element in the drawing XML.
-    anchor: std::ops::Range<usize>,
-    /// The chart relationship the frame names.
-    relationship_id: String,
-}
-
-/// The ordinary chart frames of a drawing, and its largest `cNvPr` id.
-struct Inventory {
-    frames: Vec<Frame>,
-    max_id: u32,
-    root_close: usize,
-}
-
 /// Owner-scoped, single-entry memo of the chart inventory of the drawing
 /// payload read last.
 ///
@@ -491,291 +478,12 @@ impl InventoryCache {
             return Ok(Arc::clone(inventory));
         }
         *entry = None;
-        let inventory = Arc::new(inventory(&payload)?);
+        let inventory = Arc::new(read_inventory(&payload)?);
         if inventory.frames.len() <= MAX_CHARTS {
             *entry = Some((Arc::downgrade(&payload), Arc::clone(&inventory)));
         }
         Ok(inventory)
     }
-}
-
-fn is_chart_namespace(namespace: &ResolveResult<'_>) -> bool {
-    matches!(namespace, ResolveResult::Bound(ns) if ns.as_ref() == CHART_NS
-        || ns.as_ref() == STRICT_CHART_NS
-        || ns.as_ref() == chartex::NAMESPACE.as_bytes())
-}
-
-/// Whether a drawing relationship names a chart: an ordinary one, or an
-/// extended (`cx:chartSpace`) one.
-pub(crate) fn is_chart_relationship(reltype: &str) -> bool {
-    matches!(reltype, rt::CHART | rt::STRICT_CHART) || reltype == chartex::RELATIONSHIP_TYPE
-}
-
-/// The content type a chart relationship's target must have.
-fn chart_content_type(reltype: &str) -> &'static str {
-    if reltype == chartex::RELATIONSHIP_TYPE {
-        chartex::CONTENT_TYPE
-    } else {
-        ct::DML_CHART
-    }
-}
-
-fn is_relationship_namespace(namespace: &ResolveResult<'_>) -> bool {
-    matches!(namespace, ResolveResult::Bound(ns) if ns.as_ref() == RELATIONSHIP_NS || ns.as_ref() == STRICT_RELATIONSHIP_NS)
-}
-
-fn inventory(xml: &[u8]) -> Result<Inventory> {
-    use litchi_core::xml::ReaderOrigin;
-    let mut reader = NsReader::from_reader(xml);
-    let origin = ReaderOrigin::of(xml);
-    reader.config_mut().trim_text(false);
-    reader.config_mut().check_end_names = true;
-    let position = |reader: &NsReader<&[u8]>| {
-        origin
-            .offset(reader.buffer_position())
-            .ok_or_else(|| invalid("worksheet drawing position overflow"))
-    };
-    let mut depth = 0_usize;
-    let mut anchor_start = None;
-    let mut anchor_chart: Option<String> = None;
-    let mut frames = Vec::new();
-    let mut max_id = 1_u32;
-    let mut root_close = None;
-    loop {
-        let start = position(&reader)?;
-        // The event borrows the input, not the reader: no copy is needed.
-        let (in_chart_namespace, event) = {
-            let (namespace, event) = reader
-                .read_resolved_event()
-                .map_err(|error| invalid(format!("worksheet drawing XML: {error}")))?;
-            (is_chart_namespace(&namespace), event)
-        };
-        let end = position(&reader)?;
-        let (element, empty) = match &event {
-            Event::Start(element) => (Some(element), false),
-            Event::Empty(element) => (Some(element), true),
-            _ => (None, false),
-        };
-        if let Some(element) = element {
-            if depth == 1 {
-                anchor_start = Some(start);
-                anchor_chart = None;
-            }
-            let local = element.local_name();
-            if local.as_ref() == b"cNvPr" {
-                for attribute in element.checked_attributes().flatten() {
-                    if attribute.key.as_ref() == b"id"
-                        && let Ok(value) = std::str::from_utf8(&attribute.value)
-                        && let Ok(id) = value.trim().parse::<u32>()
-                    {
-                        max_id = max_id.max(id);
-                    }
-                }
-            }
-            if depth >= 2 && local.as_ref() == b"chart" && in_chart_namespace {
-                for attribute in element.checked_attributes().flatten() {
-                    let (attribute_ns, local_name) =
-                        reader.resolver().resolve_attribute(attribute.key);
-                    if local_name.as_ref() == b"id" && is_relationship_namespace(&attribute_ns) {
-                        let value = attribute
-                            .decoded_and_normalized_value(
-                                quick_xml::XmlVersion::Implicit1_0,
-                                reader.decoder(),
-                            )
-                            .map_err(|error| invalid(format!("chart relationship id: {error}")))?;
-                        anchor_chart = Some(value.into_owned());
-                    }
-                }
-            }
-            if empty {
-                if depth == 1 {
-                    anchor_start = None;
-                }
-            } else {
-                depth += 1;
-            }
-            continue;
-        }
-        match event {
-            Event::End(_) => {
-                depth = depth.saturating_sub(1);
-                if depth == 1
-                    && let Some(anchor) = anchor_start.take()
-                    && let Some(relationship_id) = anchor_chart.take()
-                {
-                    frames.push(Frame {
-                        anchor: anchor..end,
-                        relationship_id,
-                    });
-                }
-                if depth == 0 {
-                    root_close = Some(start);
-                }
-            },
-            Event::Eof => break,
-            _ => {},
-        }
-    }
-    Ok(Inventory {
-        frames,
-        max_id,
-        root_close: root_close.ok_or_else(|| invalid("worksheet drawing has no root element"))?,
-    })
-}
-
-/// The two-cell anchor of a frame: its value, and the byte spans and
-/// qualified names of its `from` and `to` markers within the fragment.
-struct Marker {
-    anchor: Anchor,
-    from: std::ops::Range<usize>,
-    to: std::ops::Range<usize>,
-    prefix: String,
-}
-
-/// Read the two-cell anchor of one anchor fragment; `None` for a one-cell
-/// or absolute anchor.
-fn marker_of(fragment: &[u8]) -> Result<Option<Marker>> {
-    use litchi_core::xml::ReaderOrigin;
-    let mut reader = NsReader::from_reader(fragment);
-    let origin = ReaderOrigin::of(fragment);
-    reader.config_mut().trim_text(true);
-    let position = |reader: &NsReader<&[u8]>| {
-        origin
-            .offset(reader.buffer_position())
-            .ok_or_else(|| invalid("chart anchor position overflow"))
-    };
-    let mut depth = 0_usize;
-    let mut root_is_two_cell = false;
-    let mut marker: Option<(bool, usize)> = None;
-    let mut field: Option<String> = None;
-    let mut values = [[0_i64; 4]; 2];
-    let mut spans = [None, None];
-    let mut prefix = String::new();
-    loop {
-        let start = position(&reader)?;
-        let event = reader
-            .read_event()
-            .map_err(|error| invalid(format!("chart anchor XML: {error}")))?;
-        let end = position(&reader)?;
-        match event {
-            Event::Start(element) => {
-                let local = element.local_name();
-                if depth == 0 {
-                    root_is_two_cell = local.as_ref() == b"twoCellAnchor";
-                } else if depth == 1 && matches!(local.as_ref(), b"from" | b"to") {
-                    let name = String::from_utf8_lossy(element.name().as_ref()).into_owned();
-                    prefix = name
-                        .split_once(':')
-                        .map(|(p, _)| p.to_owned())
-                        .unwrap_or_default();
-                    marker = Some((local.as_ref() == b"to", start));
-                } else if depth == 2 && marker.is_some() {
-                    field = Some(String::from_utf8_lossy(local.as_ref()).into_owned());
-                }
-                depth += 1;
-            },
-            Event::Text(text) => {
-                if let (Some((to, _)), Some(name)) = (marker, &field) {
-                    let text = text
-                        .decode()
-                        .map_err(|error| invalid(format!("chart anchor text: {error}")))?;
-                    let slot = match name.as_str() {
-                        "col" => 0,
-                        "colOff" => 1,
-                        "row" => 2,
-                        "rowOff" => 3,
-                        _ => continue,
-                    };
-                    values[usize::from(to)][slot] = text
-                        .trim()
-                        .parse::<i64>()
-                        .map_err(|_| invalid("chart anchor marker is not a number"))?;
-                }
-            },
-            Event::End(_) => {
-                depth = depth.saturating_sub(1);
-                if depth == 2 {
-                    field = None;
-                } else if depth == 1
-                    && let Some((to, begin)) = marker.take()
-                {
-                    spans[usize::from(to)] = Some(begin..end);
-                }
-            },
-            Event::Eof => break,
-            _ => {},
-        }
-    }
-    let (Some(from), Some(to)) = (spans[0].clone(), spans[1].clone()) else {
-        return Ok(None);
-    };
-    if !root_is_two_cell {
-        return Ok(None);
-    }
-    let cell =
-        |value: i64| u32::try_from(value).map_err(|_| invalid("chart anchor cell is out of range"));
-    let [f, t] = values;
-    Ok(Some(Marker {
-        anchor: Anchor {
-            from_col: cell(f[0])?,
-            from_col_offset: f[1],
-            from_row: cell(f[2])?,
-            from_row_offset: f[3],
-            to_col: cell(t[0])?,
-            to_col_offset: t[1],
-            to_row: cell(t[2])?,
-            to_row_offset: t[3],
-        },
-        from,
-        to,
-        prefix,
-    }))
-}
-
-fn marker_xml(
-    prefix: &str,
-    element: &str,
-    col: u32,
-    col_offset: i64,
-    row: u32,
-    row_offset: i64,
-) -> String {
-    let q = |local: &str| {
-        if prefix.is_empty() {
-            local.to_owned()
-        } else {
-            format!("{prefix}:{local}")
-        }
-    };
-    format!(
-        "<{e}><{c}>{col}</{c}><{co}>{col_offset}</{co}><{r}>{row}</{r}><{ro}>{row_offset}</{ro}></{e}>",
-        e = q(element),
-        c = q("col"),
-        co = q("colOff"),
-        r = q("row"),
-        ro = q("rowOff"),
-    )
-}
-
-fn validate_anchor(anchor: &Anchor) -> Result<()> {
-    if anchor.to_row < anchor.from_row || anchor.to_col < anchor.from_col {
-        return Err(invalid("chart anchor cannot be descending"));
-    }
-    if anchor.to_row >= 1_048_576 || anchor.to_col >= 16_384 {
-        return Err(invalid("chart anchor exceeds the worksheet bounds"));
-    }
-    if [
-        anchor.from_col_offset,
-        anchor.from_row_offset,
-        anchor.to_col_offset,
-        anchor.to_row_offset,
-    ]
-    .iter()
-    .any(|offset| *offset < 0)
-    {
-        return Err(invalid("chart anchor offsets cannot be negative"));
-    }
-    Ok(())
 }
 
 fn worksheet_uri(package: &Package, sheet: usize) -> Result<PackURI> {
@@ -803,41 +511,24 @@ fn chart_uri(package: &OpcPackage, drawing: &PackURI, relationship_id: &str) -> 
         .rels()
         .get(relationship_id)
         .ok_or_else(|| invalid("drawing chart relationship is missing"))?;
-    if relationship.is_external() || !is_chart_relationship(relationship.reltype()) {
+    if relationship.is_external() || !frames::is_chart_relationship(relationship.reltype()) {
         return Err(invalid(
             "drawing chart relationship is not an internal chart",
         ));
     }
     let target = relationship.target_partname()?;
-    if package.get_part(&target)?.content_type() != chart_content_type(relationship.reltype()) {
+    if package.get_part(&target)?.content_type()
+        != frames::chart_content_type(relationship.reltype())
+    {
         return Err(invalid("drawing chart target is not a chart part"));
     }
     Ok(target)
 }
 
-fn free_name(package: &OpcPackage, prefix: &str, suffix: &str) -> Result<PackURI> {
-    for index in 1_u32..=1_000_000 {
-        let candidate = PackURI::new(format!("{prefix}{index}{suffix}"))
-            .map_err(|error| invalid(error.to_string()))?;
-        if package.part_metadata(&candidate).is_none() {
-            return Ok(candidate);
-        }
-    }
-    Err(invalid("no free part name is left"))
-}
-
 /// Validate a chart part; `true` for an extended (`cx:chartSpace`) one.
 fn check_chart(xml: &[u8]) -> Result<bool> {
     LimitKind::ChartBytes.check(xml.len())?;
-    let mut drawing_limits = litchi_drawingml::chart::Limits::DEFAULT;
-    drawing_limits.max_input_bytes = MAX_CHART_BYTES.min(drawing_limits.max_input_bytes);
-    drawing_limits.max_output_bytes = MAX_CHART_BYTES.min(drawing_limits.max_output_bytes);
-    if chartex::is_chartex(xml) {
-        chartex::read(xml, &drawing_limits)?;
-        return Ok(true);
-    }
-    litchi_drawingml::chart::reader::read(xml, &drawing_limits)?;
-    Ok(false)
+    frames::validate(xml, MAX_CHART_BYTES).map_err(shared)
 }
 
 /// The drawing part named by a worksheet's relationships, if any.
@@ -879,7 +570,7 @@ fn source_frames(
     let Some(drawing) = drawing_in(package.part(worksheet)?.rels())? else {
         return Ok(None);
     };
-    let frames = inventory(&source_bytes(package, &drawing)?)?.frames;
+    let frames = read_inventory(&source_bytes(package, &drawing)?)?.frames;
     Ok(Some((drawing, frames)))
 }
 
@@ -895,11 +586,11 @@ pub(crate) fn source_chart_anchor(
         return Ok(None);
     };
     let xml = source_bytes(package, &drawing)?;
-    let frames = inventory(&xml)?.frames;
+    let frames = read_inventory(&xml)?.frames;
     let Some(frame) = frames.get(index) else {
         return Ok(None);
     };
-    Ok(marker_of(&xml[frame.anchor.clone()])?.map(|marker| marker.anchor))
+    frames::anchor_of(&xml, frame).map_err(shared)
 }
 
 /// The number of ordinary charts on a source-backed worksheet part.
@@ -929,13 +620,13 @@ pub(crate) fn source_chart_xml(
         .rels()
         .get(&frame.relationship_id)
         .ok_or_else(|| invalid("drawing chart relationship is missing"))?;
-    if relationship.is_external() || !is_chart_relationship(relationship.reltype()) {
+    if relationship.is_external() || !frames::is_chart_relationship(relationship.reltype()) {
         return Err(invalid(
             "drawing chart relationship is not an internal chart",
         ));
     }
     let chart = relationship.target_partname()?;
-    if package.part(&chart)?.content_type() != chart_content_type(relationship.reltype()) {
+    if package.part(&chart)?.content_type() != frames::chart_content_type(relationship.reltype()) {
         return Err(invalid("drawing chart target is not a chart part"));
     }
     source_bytes(package, &chart).map(Some)
@@ -994,7 +685,7 @@ impl Package {
         let Some(frame) = inventory.frames.get(index) else {
             return Ok(None);
         };
-        Ok(marker_of(&xml[frame.anchor.clone()])?.map(|marker| marker.anchor))
+        frames::anchor_of(xml, frame).map_err(shared)
     }
 
     /// The chart inventory of the drawing part `drawing`, through the
@@ -1088,7 +779,7 @@ impl Edit {
     /// anchor, XML that is not a chart, a full drawing, or a signed
     /// workbook.
     pub fn add(&mut self, sheet: usize, anchor: &Anchor, name: &str, xml: &[u8]) -> Result<usize> {
-        validate_anchor(anchor)?;
+        frames::validate_anchor(anchor).map_err(shared)?;
         let extended = check_chart(xml)?;
         if name.contains('\0') {
             return Err(invalid("chart frame name contains a NUL character"));
@@ -1099,7 +790,8 @@ impl Edit {
         let drawing = match drawing_uri(&staged, &worksheet)? {
             Some(drawing) => drawing,
             None => {
-                let drawing = free_name(&staged, "/xl/drawings/drawing", ".xml")?;
+                let drawing =
+                    frames::free_name(&staged, "/xl/drawings/drawing", ".xml").map_err(shared)?;
                 staged.add_part(Box::new(BlobPart::new(
                     drawing.clone(),
                     ct::OFC_DRAWING.to_owned(),
@@ -1121,66 +813,33 @@ impl Edit {
                 drawing
             },
         };
-        let inventory = inventory(staged.get_part(&drawing)?.blob())?;
+        let inventory = read_inventory(staged.get_part(&drawing)?.blob())?;
         LimitKind::Charts.check(inventory.frames.len() + 1)?;
-        let (stem, content_type, relationship_type) = if extended {
-            (
-                "/xl/charts/chartEx",
-                chartex::CONTENT_TYPE,
-                chartex::RELATIONSHIP_TYPE,
-            )
-        } else {
-            ("/xl/charts/chart", ct::DML_CHART, rt::CHART)
-        };
-        let chart = free_name(&staged, stem, ".xml")?;
-        let mut chart_part = BlobPart::new(chart.clone(), content_type.to_owned(), xml.to_vec());
-        if extended {
-            // An extended chart needs its style and color companions.
-            for (stem, content_type, relationship_type, bytes) in [
-                (
-                    "/xl/charts/style",
-                    chartex::STYLE_CONTENT_TYPE,
-                    chartex::STYLE_RELATIONSHIP_TYPE,
-                    chartex::style_xml(),
-                ),
-                (
-                    "/xl/charts/colors",
-                    chartex::COLORS_CONTENT_TYPE,
-                    chartex::COLORS_RELATIONSHIP_TYPE,
-                    chartex::colors_xml(),
-                ),
-            ] {
-                let companion = free_name(&staged, stem, ".xml")?;
-                chart_part.relate_to(&companion.relative_ref(chart.base_uri()), relationship_type);
-                staged.add_part(Box::new(BlobPart::new(
-                    companion.clone(),
-                    content_type.to_owned(),
-                    bytes,
-                )));
-                self.touch(&companion);
-            }
-        }
-        staged.add_part(Box::new(chart_part));
-        let target = chart.relative_ref(drawing.base_uri());
-        let part = staged.get_part_mut(&drawing)?;
-        let relationship_id = part.relate_to(&target, relationship_type);
-        let id = inventory
-            .max_id
-            .checked_add(1)
-            .ok_or_else(|| invalid("drawing shape ids are exhausted"))?;
-        let fragment = anchor_xml(anchor, id, name, &relationship_id, extended);
-        let mut bytes = part.blob().to_vec();
-        bytes.splice(inventory.root_close..inventory.root_close, fragment.bytes());
-        part.set_blob(bytes);
+        let mut added = Vec::new();
+        let relationship_id = frames::insert(
+            &mut staged,
+            &drawing,
+            &frames::NewFrame {
+                anchor,
+                name,
+                xml,
+                extended,
+            },
+            &inventory,
+            &mut added,
+        )
+        .map_err(shared)?;
         let after = staged.get_part(&drawing)?.blob();
-        let frames = inventory_of(after)?;
-        let index = frames
+        let index = read_inventory(after)?
+            .frames
             .iter()
             .position(|frame| frame.relationship_id == relationship_id)
             .ok_or_else(|| invalid("the added chart frame did not read back"))?;
+        for part in &added {
+            self.touch(part);
+        }
         self.touch(&worksheet);
         self.touch(&drawing);
-        self.touch(&chart);
         self.staged = staged;
         Ok(index)
     }
@@ -1239,44 +898,17 @@ impl Edit {
     /// chart placed by a one-cell or absolute anchor, or a changed edit of
     /// a signed workbook.
     pub fn set_anchor(&mut self, sheet: usize, index: usize, anchor: &Anchor) -> Result<bool> {
-        validate_anchor(anchor)?;
+        frames::validate_anchor(anchor).map_err(shared)?;
         let (_, drawing, inventory) = self.frames(sheet)?;
         let frame = inventory
             .frames
             .get(index)
             .ok_or_else(|| invalid(format!("chart {index} does not exist")))?;
         let xml = self.staged.get_part(&drawing)?.blob();
-        let fragment = &xml[frame.anchor.clone()];
-        let marker = marker_of(fragment)?
-            .ok_or_else(|| invalid("only a two-cell chart anchor can be moved"))?;
-        if marker.anchor == *anchor {
+        let Some(bytes) = frames::move_frame(xml, frame, anchor).map_err(shared)? else {
             return Ok(false);
-        }
+        };
         crate::signature_policy::ensure_unsigned(&self.staged)?;
-        let from = marker_xml(
-            &marker.prefix,
-            "from",
-            anchor.from_col,
-            anchor.from_col_offset,
-            anchor.from_row,
-            anchor.from_row_offset,
-        );
-        let to = marker_xml(
-            &marker.prefix,
-            "to",
-            anchor.to_col,
-            anchor.to_col_offset,
-            anchor.to_row,
-            anchor.to_row_offset,
-        );
-        let base = frame.anchor.start;
-        let mut bytes = xml.to_vec();
-        // The `to` marker follows the `from` one: replace it first.
-        bytes.splice(base + marker.to.start..base + marker.to.end, to.bytes());
-        bytes.splice(
-            base + marker.from.start..base + marker.from.end,
-            from.bytes(),
-        );
         self.staged.get_part_mut(&drawing)?.set_blob(bytes);
         self.touch(&drawing);
         Ok(true)
@@ -1298,33 +930,10 @@ impl Edit {
         crate::signature_policy::ensure_unsigned(&self.staged)?;
         let chart = chart_uri(&self.staged, &drawing, &frame.relationship_id)?;
         let mut staged = self.staged.clone();
-        let part = staged.get_part_mut(&drawing)?;
-        let mut bytes = part.blob().to_vec();
-        bytes.drain(frame.anchor.clone());
-        part.set_blob(bytes);
-        part.rels_mut().remove(&frame.relationship_id);
-        let mut removed = vec![chart];
-        let mut position = 0;
-        while let Some(name) = removed.get(position).cloned() {
-            position += 1;
-            if staged
-                .inbound(&name)
-                .excluding(litchi_opc::Exclude::Owners(&[&name]))
-                .any()
-            {
-                continue;
-            }
-            let part = staged.get_part(&name)?;
-            let stored = part.partname().clone();
-            let targets: Vec<PackURI> = part
-                .rels()
-                .iter()
-                .filter(|relationship| !relationship.is_external())
-                .filter_map(|relationship| relationship.target_partname().ok())
-                .collect();
-            staged.remove_part(&stored);
-            self.touch(&stored);
-            removed.extend(targets);
+        let mut removed = Vec::new();
+        frames::detach(&mut staged, &drawing, &frame, chart, &mut removed).map_err(shared)?;
+        for part in &removed {
+            self.touch(part);
         }
         self.touch(&drawing);
         self.staged = staged;
@@ -1409,55 +1018,6 @@ impl Edit {
     }
 }
 
-fn inventory_of(xml: &[u8]) -> Result<Vec<Frame>> {
-    Ok(inventory(xml)?.frames)
-}
-
-fn anchor_xml(
-    anchor: &Anchor,
-    id: u32,
-    name: &str,
-    relationship_id: &str,
-    extended: bool,
-) -> String {
-    use litchi_core::xml::escape_xml;
-    let (uri, prefix) = if extended {
-        (chartex::GRAPHIC_DATA_URI, "cx")
-    } else {
-        (
-            "http://schemas.openxmlformats.org/drawingml/2006/chart",
-            "c",
-        )
-    };
-    format!(
-        concat!(
-            r#"<xdr:twoCellAnchor xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" "#,
-            r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
-            "<xdr:from><xdr:col>{fc}</xdr:col><xdr:colOff>{fco}</xdr:colOff><xdr:row>{fr}</xdr:row><xdr:rowOff>{fro}</xdr:rowOff></xdr:from>",
-            "<xdr:to><xdr:col>{tc}</xdr:col><xdr:colOff>{tco}</xdr:colOff><xdr:row>{tr}</xdr:row><xdr:rowOff>{tro}</xdr:rowOff></xdr:to>",
-            r#"<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="{id}" name="{name}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>"#,
-            r#"<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>"#,
-            r#"<a:graphic><a:graphicData uri="{uri}">"#,
-            r#"<{prefix}:chart xmlns:{prefix}="{uri}" "#,
-            r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="{rel}"/>"#,
-            "</a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>"
-        ),
-        fc = anchor.from_col,
-        fco = anchor.from_col_offset,
-        fr = anchor.from_row,
-        fro = anchor.from_row_offset,
-        tc = anchor.to_col,
-        tco = anchor.to_col_offset,
-        tr = anchor.to_row,
-        tro = anchor.to_row_offset,
-        uri = uri,
-        prefix = prefix,
-        id = id,
-        name = escape_xml(name),
-        rel = escape_xml(relationship_id),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1480,7 +1040,7 @@ mod tests {
             ct::DML_CHART.into(),
             chart("Original"),
         )));
-        let name = free_name(&package, "/xl/charts/chart", ".xml").unwrap();
+        let name = frames::free_name(&package, "/xl/charts/chart", ".xml").unwrap();
         assert_eq!(name.as_str(), "/xl/charts/chart2.xml");
     }
 
