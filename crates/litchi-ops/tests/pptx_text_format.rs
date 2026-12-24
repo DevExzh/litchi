@@ -655,9 +655,26 @@ fn cell_borders_orientation_and_baseline_round_trip() {
             )
             .unwrap();
         assert_eq!(prop(&reopen(&cleared, eager), CELL, "border.top"), None);
+        for assignments in [
+            ["border.all=none", "border.left=2pt dash #FF0000"],
+            ["border.left=2pt dash #FF0000", "border.all=none"],
+        ] {
+            let next = changed.set(CELL, wire_entries(&assignments[..])).unwrap();
+            assert_eq!(
+                prop(&next, CELL, "border.left").as_deref(),
+                Some("2pt dash #FF0000")
+            );
+            assert_eq!(prop(&next, CELL, "border.top").as_deref(), Some("none"));
+            assert_eq!(
+                next.set(CELL, wire_entries(&assignments[..]))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                next.to_bytes().unwrap()
+            );
+        }
         for bad in [
-            &["border.all=none", "border.left=none"][..],
-            &["border.top=2000pt solid FF0000"],
+            &["border.top=2000pt solid FF0000"][..],
             &["border.bottom=1pt dash FF0000 extra"],
         ] {
             let before = changed.to_bytes().unwrap();

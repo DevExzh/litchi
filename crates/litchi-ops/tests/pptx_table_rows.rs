@@ -561,13 +561,16 @@ fn table_perimeter_and_merged_seams() {
             ["border.all=1pt solid #AABBCC", "border.left=none"],
             ["border.left=none", "border.all=1pt solid #AABBCC"],
         ] {
-            assert!(changed.set(TABLE, wire_entries(&assignments[..])).is_err());
+            let next = changed.set(TABLE, wire_entries(&assignments[..])).unwrap();
+            assert_eq!(prop(&next, anchor, "border.left").as_deref(), Some("none"));
+            assert_eq!(prop(&next, anchor, "border.right").as_deref(), Some(stroke));
         }
         let added = file
             .add(
                 "/slide[1]",
                 NewNode::wire("table")
                     .prop(Key::wire("data"), "a,b;c,d")
+                    .prop(Key::wire("border.horizontal"), "none")
                     .prop(Key::wire("border.all"), stroke),
             )
             .unwrap();
@@ -578,7 +581,11 @@ fn table_perimeter_and_merged_seams() {
             .unwrap();
         assert_eq!(prop(&result, path, "border.all"), None);
         assert_eq!(prop(&result, path, "border.right").as_deref(), Some("none"));
-        for key in ["border.horizontal", "border.vertical", "border.left"] {
+        assert_eq!(
+            prop(&result, path, "border.horizontal").as_deref(),
+            Some("none")
+        );
+        for key in ["border.vertical", "border.left"] {
             assert_eq!(prop(&result, path, key).as_deref(), Some(stroke));
         }
     }

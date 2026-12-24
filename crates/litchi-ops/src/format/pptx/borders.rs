@@ -100,7 +100,7 @@ pub(super) fn display(border: CellBorder) -> Option<String> {
 }
 
 /// Apply interior dividers on both facing edges and perimeter strokes on
-/// the outside cells. The last assignment covers both sets of edges.
+/// the outside cells. Named strokes override the common stroke.
 pub(super) fn set_cells(
     edit: &mut litchi_pptx::opened::Edit,
     slide: usize,
@@ -148,7 +148,7 @@ pub(super) fn set_cells(
         count.saturating_mul(size_of::<TextAssignment<'_>>()),
         limits.max_staged_bytes(),
     )?;
-    let strokes = [2, 3, 4, 5, 0, 1].map(|i| borders[6].or(borders[i]));
+    let strokes = [2, 3, 4, 5, 0, 1].map(|i| borders[i].or(borders[6]));
     let has_borders = strokes.iter().any(Option::is_some);
     let mut assignments = Vec::new();
     assignments

@@ -241,39 +241,28 @@ const RULES: &[Rules] = &[
         )],
     },
     Rules {
-        kinds: &[Kind::Table],
-        rules: &[Rule::Covers(
-            "border.all",
-            &[
-                "border.left",
-                "border.right",
-                "border.top",
-                "border.bottom",
-                "border.horizontal",
-                "border.vertical",
-            ],
-            Code::InvalidValue,
-        )],
+        kinds: &[Kind::Table, Kind::Cell],
+        rules: &[
+            Rule::Retain("border.all", "border.left"),
+            Rule::Retain("border.all", "border.right"),
+            Rule::Retain("border.all", "border.top"),
+            Rule::Retain("border.all", "border.bottom"),
+            Rule::Retain("border.all", "border.horizontal"),
+            Rule::Retain("border.all", "border.vertical"),
+        ],
     },
     Rules {
         kinds: &[Kind::Cell],
-        rules: &[
-            Rule::Covers(
-                "padding",
-                &[
-                    "padding.left",
-                    "padding.right",
-                    "padding.top",
-                    "padding.bottom",
-                ],
-                Code::InvalidArgument,
-            ),
-            Rule::Covers(
-                "border.all",
-                &["border.left", "border.right", "border.top", "border.bottom"],
-                Code::InvalidValue,
-            ),
-        ],
+        rules: &[Rule::Covers(
+            "padding",
+            &[
+                "padding.left",
+                "padding.right",
+                "padding.top",
+                "padding.bottom",
+            ],
+            Code::InvalidArgument,
+        )],
     },
     Rules {
         kinds: &[Kind::Shape, Kind::Placeholder],

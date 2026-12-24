@@ -628,15 +628,15 @@ impl TextValues {
                 }
             },
             TextSetter::Border(edge) => {
-                if self.has(setter) {
-                    return Err(error(
-                        Code::InvalidValue,
-                        "a cell border was assigned twice",
-                    ));
-                }
                 let border = value.map(super::super::borders::parse).transpose()?;
-                for edge in super::super::borders::edges(edge) {
-                    self.borders.push((*edge, border));
+                for side in super::super::borders::edges(edge) {
+                    if let Some((_, old)) = self.borders.iter_mut().find(|(s, _)| s == side) {
+                        if edge.is_some() {
+                            *old = border;
+                        }
+                    } else {
+                        self.borders.push((*side, border));
+                    }
                 }
             },
             TextSetter::Margin(_) | TextSetter::Padding => {
