@@ -2219,8 +2219,12 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
     sheet::rows_and_cells(out, sheet, index, separate)?;
     #[cfg(feature = "xlsx")]
     if let Some(node) = sheet.as_xlsx() {
-        let (tables, columns) = node.dump_omissions();
-        for (omitted, kind) in [(tables, "tables"), (columns, "column layout")] {
+        let (tables, columns, pivots) = node.dump_omissions();
+        for (omitted, kind) in [
+            (tables, "tables"),
+            (columns, "column layout"),
+            (pivots, "pivot tables"),
+        ] {
             if omitted {
                 out.warnings.push(Error::new(
                     Code::UnsupportedElement,
