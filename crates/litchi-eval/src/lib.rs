@@ -1002,6 +1002,17 @@ where
         }
     }
 
+    /// Run `work`, which evaluates many cells with this evaluator, and run it
+    /// a second time on one thread with a larger stack when a formula needs
+    /// more than its share of the calling thread's stack. That formula fails
+    /// with a [`LimitKind::Depth`] error whose maximum is below the chain
+    /// limit. `work` should stop there and go on from the same cell when it
+    /// runs again; values computed so far stay cached.
+    #[doc(hidden)]
+    pub fn with_stack(&self, work: &(dyn Fn() + Sync)) {
+        engine::depth::run(self.max_depth, work);
+    }
+
     /// Run one pass over a new session, with the stack it needs.
     fn pass<T: Send>(
         &self,

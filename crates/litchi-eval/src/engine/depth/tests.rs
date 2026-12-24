@@ -101,3 +101,52 @@ fn a_formula_too_deep_for_any_stack_is_refused() {
         })
     ));
 }
+
+#[test]
+fn many_deep_chains_share_one_thread() {
+    const CHAINS: u32 = 20;
+    let mut book = chain(64, "IF(TRUE,MAX(0,ROUND(ABS(MIN(#,9)),2)),0)");
+    // Further columns, each a chain of its own.
+    let cells = (1..=64_u32).flat_map(|row| {
+        (2..=CHAINS).map(move |column| {
+            let value = if row == 64 {
+                CellValue::Int(i64::from(column))
+            } else {
+                let name = char::from(b'A' + column as u8 - 1);
+                CellValue::Formula {
+                    formula: format!("IF(TRUE,MAX(0,ROUND(ABS(MIN({name}{},9)),2)),0)", row + 1),
+                    cached_value: None,
+                    is_array: false,
+                    array_range: None,
+                }
+            };
+            ((row, column), value)
+        })
+    });
+    book.cells.extend(cells);
+    let evaluator = FormulaEvaluator::new(&book).with_max_depth(64);
+    let state = std::sync::Mutex::new((Vec::new(), Vec::new()));
+    evaluator.with_stack(&|| {
+        let mut state = state.lock().unwrap();
+        state.0.push(std::thread::current().id());
+        while state.1.len() < CHAINS as usize {
+            let column = state.1.len() as u32 + 1;
+            let mut evaluation = std::pin::pin!(evaluator.evaluate_cell("Sheet1", 1, column));
+            let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+            let std::task::Poll::Ready(value) = evaluation.as_mut().poll(&mut context) else {
+                panic!("evaluation needs no transport");
+            };
+            match value {
+                Ok(value) => state.1.push(crate::engine::to_number(&value).unwrap()),
+                Err(_) => return,
+            }
+        }
+    });
+    let (threads, values) = state.into_inner().unwrap();
+    assert_eq!(threads.len(), 2);
+    assert_ne!(threads[0], threads[1]);
+    let expected: Vec<f64> = std::iter::once(4.0)
+        .chain((2..=CHAINS).map(|column| f64::from(column.min(9))))
+        .collect();
+    assert_eq!(values, expected);
+}
