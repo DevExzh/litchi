@@ -817,6 +817,7 @@ impl Error {
     /// error it reports for malformed file content, so only the call site that
     /// received the argument can tell the two apart.
     #[cfg(any(
+        feature = "docx",
         feature = "xlsx",
         feature = "xlsb",
         feature = "ods",

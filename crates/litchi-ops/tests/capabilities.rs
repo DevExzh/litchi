@@ -311,7 +311,17 @@ fn ordinary_reports_hide_native_selection_fields() {
                     assert!(!property.get(), "{}", property.name());
                     assert_eq!(
                         property.set(),
-                        property.name() == "font",
+                        matches!(
+                            property.name(),
+                            "font"
+                                | "size"
+                                | "bold"
+                                | "italic"
+                                | "underline"
+                                | "strike"
+                                | "highlight"
+                                | "color"
+                        ),
                         "{}",
                         property.name()
                     );

@@ -65,6 +65,7 @@ fn error(code: Code, message: &'static str) -> Error {
 }
 
 fn input(props: &Props<'_>, operation: Operation, limits: &SemanticLimits) -> Result<Input> {
+    let props = crate::format::equation::inputs(props, cfg!(feature = "equation"))?;
     let mut input = Input::default();
     let mut assigned = 0_u32;
     for (key, value) in props.iter() {

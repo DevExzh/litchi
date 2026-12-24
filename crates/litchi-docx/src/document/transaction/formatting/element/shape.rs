@@ -58,6 +58,7 @@ fn unsupported() -> Error {
 mod alternate;
 mod story;
 
+type StoryEdit<'a> = &'a mut dyn FnMut(&mut Edit) -> Result<()>;
 type Edits = Vec<(std::ops::Range<usize>, Vec<u8>)>;
 
 fn bound(tree: &Tree, mut i: usize, prefix: &[u8], ns: &str) -> bool {
@@ -128,7 +129,12 @@ impl Edit {
         }
     }
 
-    pub(crate) fn rewrite_shape(&mut self, id: u32, change: &ShapeChange) -> Result<()> {
+    pub(crate) fn rewrite_shape(
+        &mut self,
+        id: u32,
+        change: &ShapeChange,
+        story: Option<StoryEdit<'_>>,
+    ) -> Result<()> {
         if change.shadow {
             return Err(unsupported());
         }
@@ -144,7 +150,7 @@ impl Edit {
             .ok_or_else(|| {
                 location("the drawing is in a table or outside a direct body paragraph")
             })?;
-        self.edit_shape_in_paragraph(index, at, change)
+        self.edit_shape_in_paragraph(index, at, change, story)
             .map_err(|error| match error {
                 Error::Refused { reason, .. } => Error::Refused {
                     position: index,
@@ -159,6 +165,7 @@ impl Edit {
         index: usize,
         at: usize,
         change: &ShapeChange,
+        story: Option<StoryEdit<'_>>,
     ) -> Result<()> {
         let path = ElementPath::new([ElementStep::Paragraph(Position::new(index))]);
         let (located, inherited) = self.element_with_scope(&path, b"p")?;
@@ -198,7 +205,7 @@ impl Edit {
         {
             return Err(unsupported());
         }
-        let after = change.rewrite(&before, &tree, frame, self.projected.conformance)?;
+        let after = change.rewrite(&before, &tree, frame, self.projected.conformance, story)?;
         if *before != after {
             self.replace_element(&path, &before, &Arc::new(after))?;
         }
@@ -266,7 +273,7 @@ impl Edit {
             r#"<wp:anchor xmlns:wp="{wp}" xmlns:a="{a}" xmlns:wps="{WPS}" xmlns:w="{w}"{start}<wp:extent cx="{cx}" cy="{cy}"/>{wrap}<wp:docPr id="{id}" name="{name}"/><a:graphic><a:graphicData uri="{WPS}"><wps:wsp><wps:cNvSpPr txBox="{tx}"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{outline}{effects}</wps:spPr>{story}<wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor>"#
         );
         let tree = scan(xml.as_bytes(), 10).map_err(Error::Document)?;
-        let frame = change.rewrite(xml.as_bytes(), &tree, 0, conformance)?;
+        let frame = change.rewrite(xml.as_bytes(), &tree, 0, conformance, None)?;
         self.insert_run_markup_at(paragraph, None, |_| {
             let mut run = format!(r#"<w:r xmlns:w="{w}"><w:drawing>"#).into_bytes();
             run.extend_from_slice(&frame);
@@ -552,6 +559,7 @@ impl ShapeChange {
         tree: &Tree,
         frame: usize,
         conformance: Conformance,
+        story: Option<StoryEdit<'_>>,
     ) -> Result<Vec<u8>> {
         let (wp, a, _) = picture::namespaces(conformance);
         let el = &tree.elements;
@@ -580,6 +588,29 @@ impl ShapeChange {
             }
         }
         let mut edits = Vec::new();
+        if let Some(edit) = story {
+            let owner = child(shape, b"txbx", WPS)?;
+            let first = story::edit_content(xml, tree, owner, w, edit, &mut edits)?;
+            if let Some(vml) = fallback {
+                let legacy = child(vml, b"textbox", "urn:schemas-microsoft-com:vml")?;
+                // The edit fits the first copy, so a failure here is a difference too.
+                let second = story::edit_content(xml, tree, legacy, w, edit, &mut edits);
+                if second.ok().as_ref() != Some(&first) {
+                    return Err(refusal(Refusal::TextBoxCopies));
+                }
+                if !edits.is_empty() {
+                    alternate::sync(
+                        &alternate::Changes::default(),
+                        xml,
+                        tree,
+                        vml,
+                        w,
+                        &mut edits,
+                    )?;
+                }
+            }
+            return Ok(apply_edits(xml, edits));
+        }
         let mut applied = alternate::Changes::default();
         // Never use an extension with the same local name as a drawing property.
         for (i, e) in el
@@ -700,11 +731,15 @@ impl ShapeChange {
         {
             alternate::sync(&applied, xml, tree, vml, w, &mut edits)?;
         }
-        edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
-        let mut result = xml.to_vec();
-        for (range, bytes) in edits {
-            result.splice(range, bytes);
-        }
-        Ok(result)
+        Ok(apply_edits(xml, edits))
     }
+}
+
+fn apply_edits(xml: &[u8], mut edits: Edits) -> Vec<u8> {
+    edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+    let mut result = xml.to_vec();
+    for (range, bytes) in edits {
+        result.splice(range, bytes);
+    }
+    result
 }

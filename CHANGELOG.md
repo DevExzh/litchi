@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOCX users can format whole paragraphs with `bold`, `size`, `color` and other run settings, edit the paragraphs of text boxes, address elements by their stored identifiers, and list content controls and form fields with `view forms`. `formula` is accepted wherever an equation takes `latex`. In `litchi-docx`, `text_box_stories()` returns the text boxes with their stories, `edit_text_box` edits one, `format_body_paragraph_runs` formats the runs of a paragraph, and `Refusal::TextBoxCopies` reports stored copies that differ.
 - In `litchi_xlsb::sheet::settings`, `Edit::set_sizes` applies a list of `Resize` requests and reports which changed the sheet. Atomic and best-effort XLSB batches can update thousands of heights, widths and cell values within the existing undo history limit.
 - DOCX users can add and edit block and inline content controls, including checkboxes, date pickers, lists, placeholders and locks.
 - XLS users can inspect chart series and edit names, equal-length ranges, colors, line styles, markers, smoothing and negative-value fills on existing two-dimensional charts. Supported extended fills and lines retain exact RGB colors.
@@ -495,6 +496,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- ODT, ODS and ODP streaming writers now share code for tracking output bytes, reporting failures and writing plain text.
 - DOC dumps with many formatted paragraphs and runs replay faster in atomic batches.
 - Moved `litchi_iwa_protos::{table_appearance_codec, group_node_category_codec, numbers_table_header_settings_codec, table_info_codec, table_merge_formula_codec, table_model_discovery_codec, numbers_table_physical_sort_codec, numbers_table_sort_order_codec, numbers_table_title_codec}` to `litchi_iwa_codecs::table::{appearance, group_node_category, header_settings, info, merge_formula, model_discovery, physical_sort, sort_order, title}`. For `table_header_settings_codec` and `table_sort_order_codec`, use `litchi_iwa_codecs::table::{header_settings, sort_order}`. Replace both `table_physical_sort_codec` and `keynote_table_physical_sort_codec` with `litchi_iwa_codecs::table::physical_sort`. Moved `litchi_iwa_protos::{numbers_names_codec, numbers_sheet_order_codec}` to `litchi_iwa_codecs::numbers::{names, sheet_order}` and `litchi_iwa_protos::text_storage_codec` to `litchi_iwa_codecs::text::storage`.
 - Moved `litchi_iwa_protos::{pages_body_codec, pages_document_settings_codec, pages_drawable_order_codec, pages_footnote_codec, pages_footnote_graph_codec, pages_footnote_marker_codec, pages_header_footer_codec, pages_media_codec, pages_page_layout_codec, pages_section_codec, pages_section_background_codec}` to `litchi_iwa_codecs::pages::{body, document_settings, drawable_order, footnote, footnote_graph, footnote_marker, header_footer, media, page_layout, section, section_background}`, `litchi_iwa_protos::pages_movie_caption_codec` to `litchi_iwa_codecs::drawable::movie_caption`, and `litchi_iwa_protos::pages_hidden_state_codec` to `litchi_iwa_codecs::table::hidden_state`.
@@ -846,11 +848,15 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOCX, PPTX, XLSX and XLSB edits preserve shared parts when another relationship uses different letter case or points to the part from the package root.
 - XLSB accepts the first custom number format in a workbook, validates new format codes and follows Excel’s icon order. Conversions to XLSB retain more conditional formats and long validation lists, and the CLI counts losses by sheet and content type.
 - ODS and FODS preserve significant spaces, tabs and line breaks in cells, formatted runs and comments.
 - New XLSB workbooks, including conversions from XLSX and XLS, now store conditional formats, data validations, hyperlinks and page settings in the order Excel expects. XLSX dumps warn when they skip page fitting, even with only one page count.
+- XLSB preserves relative references in validation rules and keeps reference unions and intersections during conversion. Deeply nested and very long spreadsheet formulas now calculate and convert, or return a limit error, without overflowing the stack.
+- `litchi_sheet::formula::Expr` now implements `Drop`, so that very long formulas are freed without overflowing the stack. Code that moves operands out of an `Expr` by pattern must borrow, clone or `std::mem::replace` them instead.
 - More XLSB edits, such as merges, sparklines, pictures, slicers and timelines, keep worksheet records in Excel order and preserve sheet and hyperlink identifiers. XLSX sheets with page fitting enabled and no page counts now report `fitToPage=1x1`.
 - Large XLSX dumps with row heights and formatted cells replay without extra undo history. Batches stream long runs of cell values and group picture and shape edits. Pictures added to Strict drawings remain editable. Dumps warn about data bars that use the positive color for negative values even when a tab or line break precedes the rule ID.
+- Spreadsheet formula and ODS column labels now handle the full zero-based `u32` range without overflow.
 - Hiding, outlining or best-fitting an XLS column that has no stored width no longer makes it narrower.
 - XLS batches can write more than about 1 MB of text in a row, so dumps of text-heavy sheets replay. A cell accepts 32,767 characters in every script.
 - The library keeps DOCX and PPTX edits if the source file is overwritten, even after signature removal. CLI edits of DOCX and PPTX files check for source changes before replacing the destination.
