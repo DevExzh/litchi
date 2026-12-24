@@ -4,6 +4,7 @@ use super::Playback;
 use super::index::{Edits, Index, Issue, Plan, number};
 use crate::animations::{self, Repeat, Trigger};
 use std::collections::HashSet;
+use std::ops::Range;
 
 /// The nesting level an effect starts: none, a step or a click.
 fn rank(p: &Playback) -> u8 {
@@ -103,13 +104,13 @@ impl Index<'_> {
         edits: &mut Edits,
         added: &[Playback],
         last: usize,
-        end: u64,
+        step: Range<u64>,
         mut id: u32,
         limit: usize,
     ) -> Plan<()> {
         if self.main == 0 {
             id = id.checked_add(1).ok_or(Issue::Structure)?;
-            let steps = animations::groups(added, id, 0, 0, id, &[], limit)?;
+            let steps = animations::groups(added, id, 0, 0..0, id, &[], limit)?;
             let seq = format!(
                 r#"<p:seq concurrent="1" nextAc="seek"><p:cTn id="{id}" dur="indefinite" nodeType="mainSeq"><p:childTnLst>{steps}</p:childTnLst></p:cTn>{}</p:seq>"#,
                 animations::NAVIGATION
@@ -131,7 +132,7 @@ impl Index<'_> {
             Trigger::WithPrevious => 2,
         };
         let main_id = number(self.attr(self.main, b"id").ok_or(Issue::Structure)?)?;
-        let steps = animations::groups(added, id, depth, end, main_id, &[], limit)?;
+        let steps = animations::groups(added, id, depth, step, main_id, &[], limit)?;
         if let Ok(list) = self.child(self.main, b"p:childTnLst") {
             let to = match depth {
                 2 => self.ancestor(last, 2),
@@ -252,7 +253,7 @@ impl Index<'_> {
             }
         }
         if !added.is_empty() {
-            self.extend(&mut edits, added, last, end, id, limit)?;
+            self.extend(&mut edits, added, last, start..end, id, limit)?;
         }
         let patched = self.write(edits, &drop, limit)?;
         let out = if regroup {
@@ -338,7 +339,7 @@ impl Index<'_> {
             main.push(p.clone());
         }
         ix.check_wrappers(cursor..ix.tag(list).next)?;
-        let out = animations::groups(&main, ix.max_id, 0, 0, main_id, &original, limit)?;
+        let out = animations::groups(&main, ix.max_id, 0, 0..0, main_id, &original, limit)?;
         let range = ix.tag(list).body();
         Ok(crate::opened::xml::splice(patched, &range, range.clone(), out.as_bytes())?.0)
     }

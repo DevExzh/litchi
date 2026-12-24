@@ -399,3 +399,112 @@ fn an_effect_can_follow_the_empty_root_of_removed_effects() {
     assert_eq!(tree(&added), tree(&add(&plain, SHAPE, &["effect=fade"])));
     assert_eq!(xml(&added.remove(FIRST).unwrap()), xml(&plain));
 }
+
+/// The start delays of the steps, in tree order.
+fn steps(file: &File) -> Vec<String> {
+    xml(file)
+        .split("<p:par><p:cTn ")
+        .skip(1)
+        .filter_map(|s| s.split_once(r#" fill="hold"><p:stCondLst><p:cond delay=""#))
+        .filter(|(id, _)| !id.contains(['<', ' ']))
+        .map(|(_, s)| s.split_once('"').unwrap().0.to_owned())
+        .filter(|delay| delay != "indefinite")
+        .collect()
+}
+
+const WITH: &str = "withPrevious";
+const AFTER: &str = "afterPrevious";
+const CLICK: &str = "onClick";
+
+/// Add effects with these triggers and durations one by one, and check that
+/// one batch gives the same tree.
+fn check(file: &File, added: &[(&str, &str)]) -> File {
+    let mut single = file.clone();
+    for (trigger, duration) in added {
+        let props = [
+            "effect=wipe",
+            &format!("trigger={trigger}"),
+            &format!("duration={duration}"),
+        ];
+        single = add(&single, SHAPE, &props);
+    }
+    let items = added.iter().map(|&(trigger, duration)| {
+        let mut item = BatchItem::new("add");
+        item.parent = Some(SHAPE.into());
+        item.kind = Some("animation".into());
+        item.props = Some(
+            Props::new()
+                .with(Key::wire("effect"), "wipe")
+                .with(Key::wire("trigger"), trigger)
+                .with(Key::wire("duration"), duration),
+        );
+        item
+    });
+    let batch = file.batch(items, BatchMode::Atomic).unwrap();
+    assert_eq!(steps(batch.file()), steps(&single), "{added:?}");
+    assert_eq!(tree(batch.file()), tree(&single), "{added:?}");
+    single
+}
+
+#[test]
+fn effects_added_to_a_late_step_in_one_batch_start_as_if_added_alone() {
+    // The last step begins at 500 and ends at 1100.
+    let first = add(&deck(), SHAPE, &["effect=fade", "duration=500"]);
+    let late = add(
+        &first,
+        SHAPE,
+        &["effect=fade", "trigger=afterPrevious", "duration=600"],
+    );
+    let file = check(&late, &[(WITH, "900"), (AFTER, "100")]);
+    assert_eq!(steps(&file), ["0", "500", "1400"]);
+    let file = check(&late, &[(WITH, "200"), (AFTER, "100")]);
+    assert_eq!(steps(&file), ["0", "500", "1100"]);
+    let file = check(
+        &late,
+        &[(WITH, "700"), (WITH, "900"), (AFTER, "100"), (AFTER, "50")],
+    );
+    assert_eq!(steps(&file), ["0", "500", "1400", "1500"]);
+    let file = check(&late, &[(AFTER, "300"), (WITH, "800"), (AFTER, "100")]);
+    assert_eq!(steps(&file), ["0", "500", "1100", "1900"]);
+    let chain = [
+        (WITH, "900"),
+        (CLICK, "400"),
+        (WITH, "700"),
+        (AFTER, "100"),
+        (WITH, "300"),
+        (AFTER, "100"),
+    ];
+    let file = check(&late, &chain);
+    assert_eq!(steps(&file), ["0", "500", "0", "700", "1000"]);
+
+    // The same behind a later click, and in a group that starts by itself.
+    let click = add(&late, SHAPE, &["effect=fade", "duration=200"]);
+    let later = add(
+        &click,
+        SHAPE,
+        &["effect=fade", "trigger=afterPrevious", "duration=100"],
+    );
+    let file = check(&later, &[(WITH, "900"), (AFTER, "100")]);
+    assert_eq!(steps(&file), ["0", "500", "0", "200", "1100"]);
+    let own = late.set(FIRST, wire_entries(["trigger=afterPrevious"]));
+    let file = check(&own.unwrap(), &[(WITH, "900"), (AFTER, "100")]);
+    assert_eq!(steps(&file), ["0", "500", "1400"]);
+}
+
+#[test]
+fn effects_added_beside_interactive_ones_follow_the_late_step() {
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/ooxml/pptx/trigger.pptx"
+    ))
+    .unwrap();
+    let file = litchi_ops::open_bytes_with(bytes, &OpenOptions::new()).unwrap();
+    let late = add(&file, SHAPE, &["effect=fade", "duration=500"]);
+    let late = add(
+        &late,
+        SHAPE,
+        &["effect=fade", "trigger=afterPrevious", "duration=600"],
+    );
+    let file = check(&late, &[(WITH, "900"), (AFTER, "100")]);
+    assert!(steps(&file).contains(&"1400".to_owned()));
+}

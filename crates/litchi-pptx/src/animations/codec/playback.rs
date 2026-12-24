@@ -101,7 +101,7 @@ pub(crate) fn render(effects: &[Playback], limit: usize) -> Result<String> {
     }
     let mut xml = BoundedXml::new(limit);
     xml.push_str(HEAD);
-    xml.push_str(&groups(effects, 2, 0, 0, 2, &[], limit)?);
+    xml.push_str(&groups(effects, 2, 0, 0..0, 2, &[], limit)?);
     xml.push_str("</p:childTnLst></p:cTn>");
     xml.push_str(NAVIGATION);
     xml.push_str("</p:seq></p:childTnLst></p:cTn></p:par></p:tnLst>");
@@ -117,19 +117,19 @@ pub(crate) fn render(effects: &[Playback], limit: usize) -> Result<String> {
 
 // depth is the number of open parallel groups on entry. The caller
 // provides the surrounding end tags when extending an existing click.
+// step is the start of its last step and the time when all its effects ended.
 pub(crate) fn groups(
     effects: &[Playback],
     mut id: u32,
     depth: u8,
-    previous: u64,
+    step: std::ops::Range<u64>,
     main_id: u32,
     original: &[&str],
     limit: usize,
 ) -> Result<String> {
     let mut xml = BoundedXml::new(limit);
 
-    let mut start = 0u64;
-    let mut end = previous;
+    let std::ops::Range { mut start, mut end } = step;
     let mut buf = String::new();
     if effects.len() > MAX_ANIMATIONS || id > u32::MAX - 6 * effects.len() as u32 {
         return Err(unsupported());
