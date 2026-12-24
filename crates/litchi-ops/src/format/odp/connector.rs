@@ -127,13 +127,7 @@ impl<'a> Properties<'a> {
             )?))),
             2 | 3 | 7 | 8 => {
                 let end = usize::from(matches!(index, 3 | 8));
-                let site = match get(SITES[end]) {
-                    Some(n) => n.parse().ok()?,
-                    None => {
-                        get(IDS[end])?;
-                        0
-                    },
-                };
+                let site = get(SITES[end])?.parse().ok()?;
                 Some(Value::Int(i64::from(reverse(site))))
             },
             SHAPE => preset(object, get("type").as_deref()),

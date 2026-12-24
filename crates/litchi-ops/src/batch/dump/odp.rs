@@ -34,20 +34,26 @@ impl<'a> Targets<'a> {
     }
 
     #[inline(never)]
-    fn resolve(&self, id: &str, site: u32) -> Option<(usize, [i64; 2])> {
+    fn resolve(&self, id: &str, site: Option<u32>) -> Option<(usize, Option<[i64; 2]>)> {
         let (ordinal, rect) = self.boxes[*self.ids.get(id)?];
-        Some((ordinal, *connector::glue_points(rect).get(site as usize)?))
+        let point = match site {
+            Some(i) => Some(*connector::glue_points(rect).get(i as usize)?),
+            None => None,
+        };
+        Some((ordinal, point))
     }
 }
 
 #[inline(never)]
-fn put_end(props: &mut Props<'static>, index: usize, target: usize, site: u32) {
+fn put_end(props: &mut Props<'static>, index: usize, target: usize, site: Option<u32>) {
     put(props, ["from", "to"][index], target.to_string().into());
-    put(
-        props,
-        ["fromIdx", "toIdx"][index],
-        PropValue::Int(i64::from(connector::reverse(site))),
-    );
+    if let Some(site) = site {
+        put(
+            props,
+            ["fromIdx", "toIdx"][index],
+            PropValue::Int(i64::from(connector::reverse(site))),
+        );
+    }
 }
 
 pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
@@ -122,8 +128,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                     omitted = true;
                     continue;
                 };
-                // Impress moves a glued endpoint when the target moves. Only a
-                // free end still takes its position from the stored SVG path.
+                // Only a fixed glue site determines a new corner. Automatic
+                // and free ends keep the coordinates stored on the connector.
                 for (i, id) in route.targets.iter().enumerate() {
                     let Some(id) = id else { continue };
                     let site = route.sites[i];
@@ -136,7 +142,9 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                         continue;
                     }
                     ends[i] = Some((n, site));
-                    coords[2 * i..2 * i + 2].copy_from_slice(&point);
+                    if let Some(point) = point {
+                        coords[2 * i..2 * i + 2].copy_from_slice(&point);
+                    }
                 }
                 let [x, y, u, v] = coords;
                 lost[6] |= ends == [None; 2] && (x > u || y > v);

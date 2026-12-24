@@ -596,6 +596,9 @@ pub struct Edit {
     /// A v2 batch starting from the canonical blank DOC can register fonts.
     #[cfg(feature = "doc")]
     pub(crate) doc_replay: bool,
+    /// Missing ODP connector sites in a dump mean automatic attachment.
+    #[cfg(feature = "odp")]
+    pub(crate) odp_replay: bool,
     /// Runs from a dump are independent even after a publication barrier.
     #[cfg(feature = "rtf")]
     pub(crate) rtf_replay: bool,
@@ -734,6 +737,8 @@ impl File {
                 doc_replay: false,
                 #[cfg(feature = "rtf")]
                 rtf_replay: false,
+                #[cfg(feature = "odp")]
+                odp_replay: false,
                 steps: Steps::default(),
                 limits,
                 failure: None,
@@ -1235,6 +1240,7 @@ impl Edit {
                     _parent.into_path()?,
                     _node.into_node()?,
                     &operation_limits,
+                    false,
                 )?;
                 wrap_odp(handle, commit, path)
             },
@@ -1283,6 +1289,8 @@ impl Edit {
         );
         #[cfg(feature = "rtf")]
         let replay = self.rtf_replay;
+        #[cfg(feature = "odp")]
+        let odp_replay = self.odp_replay;
         self.execute(|file| match file {
             #[cfg(feature = "docx")]
             File::Docx(handle) => {
@@ -1405,6 +1413,7 @@ impl Edit {
                     _parent.into_path()?,
                     _node.into_node()?,
                     &operation_limits,
+                    odp_replay,
                 )?;
                 wrap_odp(handle, commit, path)
             },
@@ -1431,10 +1440,10 @@ impl Edit {
             let parent = parent.into_path()?;
             let node = node.into_node()?;
             let path = if let RunState::Odp(run) = &mut self.pending {
-                run.append(&parent, &node, &self.limits, _item)
+                run.append(&parent, &node, &self.limits, _item, self.odp_replay)
             } else {
                 let mut run = crate::format::odp::write::coalesce::Run::new(handle);
-                let path = run.append(&parent, &node, &self.limits, _item);
+                let path = run.append(&parent, &node, &self.limits, _item, self.odp_replay);
                 if path.is_some() {
                     self.begin(RunState::Odp(run));
                 }

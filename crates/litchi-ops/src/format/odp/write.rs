@@ -842,6 +842,7 @@ pub(crate) fn add_with_limits(
     parent: PathArg<'_>,
     node: crate::NewNode<'_>,
     limits: &SemanticLimits,
+    replay: bool,
 ) -> Result<(WriteCommit, crate::path::Path<'static>)> {
     file.package()?;
     let nav = Nav::new(file);
@@ -869,7 +870,7 @@ pub(crate) fn add_with_limits(
             Ok((commit, path))
         },
         (Item::Slide(page), "picture" | "image" | "img" | "pic") => picture::add(file, &parent, *page, &node, limits),
-        (Item::Slide(page), "connector" | "connection" | "line") => connector::add(file, &parent, *page, &node, limits),
+        (Item::Slide(page), "connector" | "connection" | "line") => connector::add(file, &parent, *page, &node, limits, replay),
         (Item::Slide(page), "shape" | "textbox") => {
             if !matches!(node.placement(), None | Some(Placement::End)) {
                 return Err(Error::new(

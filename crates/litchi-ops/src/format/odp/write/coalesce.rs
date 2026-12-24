@@ -259,6 +259,7 @@ impl Run {
         node: &crate::NewNode<'_>,
         limits: &SemanticLimits,
         index: usize,
+        replay: bool,
     ) -> Option<crate::path::Path<'static>> {
         use super::{Item, Kind, Nav, object_kind};
         let kind = match node.kind_name() {
@@ -297,7 +298,7 @@ impl Run {
             },
         };
         let change = if kind == Kind::Connector {
-            super::connector::insertion(&self.base, page, node, limits).ok()?
+            super::connector::insertion(&self.base, page, node, limits, replay).ok()?
         } else {
             let v = super::admit(None, kind, node.props(), limits).ok()?;
             Change::InsertTextBox {

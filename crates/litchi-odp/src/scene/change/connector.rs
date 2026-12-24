@@ -15,8 +15,8 @@ pub struct Connector {
     pub route: Option<&'static str>,
     /// Absolute SVG start and end coordinates as ODF lengths.
     pub points: Option<[String; 4]>,
-    /// Top-level object index on this page and ODF glue point at each changed end.
-    pub ends: [Option<(usize, u32)>; 2],
+    /// Target index on this page and optional fixed ODF glue point at each changed end.
+    pub ends: [Option<(usize, Option<u32>)>; 2],
     /// Detach these ends without removing their stored coordinates.
     pub clear: [bool; 2],
     /// Plain label. None preserves existing text.
@@ -164,7 +164,7 @@ impl Planner<'_> {
                 let (id, site) = if let Some((index, site)) = *target {
                     (
                         Some(self.endpoint_id(page, index, draw)?),
-                        Some(site.to_string()),
+                        site.map(|s| s.to_string()),
                     )
                 } else if edit.clear[i] {
                     (None, None)

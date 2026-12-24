@@ -11,8 +11,8 @@ pub struct ConnectorRouting {
     pub skew: bool,
     /// Target XML identifiers, if attached.
     pub targets: [Option<String>; 2],
-    /// ODF glue points, defaulting to the top of the target.
-    pub sites: [u32; 2],
+    /// Explicit ODF glue points. An absent index lets Impress select the side.
+    pub sites: [Option<u32>; 2],
 }
 
 impl Scene {
@@ -40,7 +40,7 @@ impl Scene {
                 },
                 b":start-glue-point" | b":end-glue-point" => {
                     route.sites[usize::from(local == b":end-glue-point")] =
-                        unescape(value).parse().unwrap_or(0);
+                        unescape(value).parse().ok();
                 },
                 _ => {},
             }

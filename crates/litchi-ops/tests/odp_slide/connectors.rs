@@ -1,4 +1,6 @@
 //! Connector edits in packages and flat presentations.
+#[path = "connectors/automatic.rs"]
+mod automatic;
 #[path = "connectors/geometry.rs"]
 mod geometry;
 use super::{FIRST, FLAT, check, presentations, xml};

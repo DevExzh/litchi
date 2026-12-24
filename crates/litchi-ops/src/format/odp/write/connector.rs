@@ -17,6 +17,7 @@ pub(super) struct Request {
     targets: [Option<String>; 2],
     axes: [Option<i64>; 4],
     sites: [Option<u32>; 2],
+    replay: bool,
     route: Option<&'static str>,
 }
 
@@ -174,7 +175,7 @@ fn attachments(
     let attr = |name| object.and_then(|o| scene.connector_attribute(xml, o, name));
     for i in 0..2 {
         let old = attr(IDS[i]);
-        let site = attr(SITES[i]).and_then(|v| v.parse().ok()).unwrap_or(0);
+        let site = attr(SITES[i]).and_then(|v| v.parse().ok());
         let target = request.targets[i].as_deref();
         if target.is_some_and(|v| {
             v.is_empty() || v.eq_ignore_ascii_case("none") || v.eq_ignore_ascii_case("clear")
@@ -199,8 +200,8 @@ fn attachments(
         positions[i] = pos;
         let existing =
             same || pos.is_some_and(|n| old.is_some() && objects[n].id() == old.as_deref());
-        if existing && sites[i].is_none_or(|s| s == site) {
-            sites[i] = Some(site);
+        if existing && (sites[i].is_none() || sites[i] == site) {
+            sites[i] = site;
             continue;
         }
         key = if existing { SITE[i] } else { END[i] };
@@ -244,6 +245,9 @@ fn attachments(
         return Err(invalid(key, "a connector requires distinct targets"));
     }
     let single = positions.iter().flatten().count() == 1;
+    // A replay with one fixed end must orient both axes from that point.
+    // The automatic end's stored corner can differ from its facing side.
+    let one_fixed = request.replay && explicit && sites.iter().flatten().count() == 1;
     if object.is_none() && !explicit && single {
         return Err(invalid(key, "a single attachment needs all four bounds"));
     }
@@ -253,13 +257,17 @@ fn attachments(
         else {
             continue;
         };
+        if one_fixed && sites[i].is_none() {
+            edit.ends[i] = Some((n, None));
+            continue;
+        }
         let other = positions[1 - i]
             .and_then(|p| rectangle(&objects[p]))
             .map(center);
         let site = match rectangle(&objects[n]) {
             Some(rect) => {
                 let pairs = glue_points(rect);
-                if single {
+                if single || one_fixed {
                     single_end(coords, i, pairs, sites[i], request.axes)
                 } else {
                     let site =
@@ -288,7 +296,9 @@ fn attachments(
             },
         };
         if changed[i] {
-            edit.ends[i] = Some((n, site));
+            // An ordinary add chooses a fixed side. On replay that choice
+            // only orients the cached path: an omitted site stays automatic.
+            edit.ends[i] = Some((n, if request.replay { sites[i] } else { Some(site) }));
         }
     }
     Ok(key)
@@ -434,6 +444,7 @@ pub(super) fn add(
     page: usize,
     node: &crate::NewNode<'_>,
     limits: &SemanticLimits,
+    replay: bool,
 ) -> Result<(WriteCommit, crate::path::Path<'static>)> {
     if !matches!(node.placement(), None | Some(Placement::End)) {
         return Err(Error::new(
@@ -441,7 +452,7 @@ pub(super) fn add(
             "connectors require end placement",
         ));
     }
-    let change = insertion(file, page, node, limits)?;
+    let change = insertion(file, page, node, limits, replay)?;
     let ordinal = file.scene()?.pages()[page]
         .objects()
         .iter()
@@ -457,8 +468,12 @@ pub(super) fn insertion(
     page: usize,
     node: &crate::NewNode<'_>,
     limits: &SemanticLimits,
+    replay: bool,
 ) -> Result<Change> {
     let mut values = admit(None, Kind::Connector, node.props(), limits)?;
+    if let Some(request) = &mut values.connector {
+        request.replay = replay;
+    }
     let mut connector = prepare(file, page, None, &mut values, node.props())?;
     connector.route.get_or_insert("line");
     connector.name = values.name;
