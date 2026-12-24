@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLSX users can sort a sheet or range by multiple columns, keep a header row and read or clear the saved sort order.
+- XLSX users can remove cells and ranges, shift cells left or up, and insert or delete whole rows and columns with updates to ordinary A1 references across sheets.
+- RTF users can create tables with data, column widths and borders, insert rows, append cells, and remove rows or tables. Dumps keep body tables in paragraph order.
 - PPTX `get` shows inherited text formatting and its sources on shapes, placeholders and runs, including table cells, plus theme names and presentation statistics at `/`.
 - ODP and FODP users can add, edit and remove lines and connectors, attach endpoints to shapes, and replay slides, text boxes and connectors from a dump.
 - XLS users can read, write and replay rich text in cells and edit underline and strikethrough on individual runs.
@@ -18,6 +21,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - In `litchi_xlsb::sheet::settings`, `Edit::set_sizes` applies a list of `Resize` requests and reports which changed the sheet. Atomic and best-effort XLSB batches can update thousands of heights, widths and cell values within the existing undo history limit.
 - DOCX field edits preserve nested fields and store instructions without running commands or loading external content. `query field` lists nested fields, and `query toc` includes cached page numbers.
 - DOCX users can add and edit block and inline content controls, including checkboxes, date pickers, lists, placeholders and locks.
+- XLS users can reposition existing legends, change chart and plot fills, and edit blank-cell display, pie and doughnut settings, bubble scale and 3-D series spacing. Dumps warn about omitted charts.
 - XLS users can inspect chart series and edit names, equal-length ranges, colors, line styles, markers, smoothing and negative-value fills on existing two-dimensional charts. Supported extended fills and lines retain exact RGB colors.
 - DOC users can format runs with script fonts, languages, coloured underlines, borders and patterned shading, and apply text formatting to paragraphs, cells, footnotes and endnotes.
 - DOC users can edit page borders, line and note numbering, paper trays, form protection and text direction, and set metadata and page settings together, including in files saved by LibreOffice.
@@ -501,6 +505,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- DOCX, PPTX, XLSX and XLSB share OPC patches for replaying and undoing package edits.
 - Shared XML character checks, name validation, entity decoding and attribute escaping across Office and OpenDocument formats.
 - ODT, ODS and ODP streaming writers now share code for tracking output bytes, reporting failures and writing plain text.
 - DOC dumps with many formatted paragraphs and runs replay faster in atomic batches.
@@ -857,6 +862,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOCX `add` returns the path of the new element even when display equations, tracked changes, or wrapped paragraphs precede it.
 - DOCX, XLSX and PPTX charts now keep extended-chart title and axis formatting and name ignored options. Settings such as `holeSize` on a bar chart can now fail by default. Use `--unsupported warn` to apply the remaining settings.
 - XLS conversions now index shared strings correctly. Text and formatting edits repair placeholder indexes in older Litchi workbooks.
 - DOCX, PPTX, XLSX and XLSB edits preserve shared parts when another relationship uses different letter case or points to the part from the package root.

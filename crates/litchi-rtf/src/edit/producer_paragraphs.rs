@@ -266,14 +266,7 @@ pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, E
         _ => None,
     };
     let attempt = |replay: bool| -> Result<(Vec<u8>, Package), Error> {
-        let bytes = splice(
-            source_bytes,
-            &cut,
-            operation,
-            &order,
-            replay,
-            source.limits(),
-        )?;
+        let bytes = splice(source_bytes, &cut, operation, &order, replay, &source)?;
         let snapshot =
             Package::from_bytes_with_options(&bytes, source.options()).map_err(|_error| {
                 Error::unsupported_source("the spliced paragraph segments do not parse as RTF")
@@ -1191,7 +1184,7 @@ pub(super) fn commit_properties(
             continue;
         }
         let property = change.property;
-        if crosses_row {
+        if crosses_row && property != Property::Alignment {
             return Err(Error::unsupported_source(
                 "a table row inherits the paragraph property being set",
             ));
@@ -2355,10 +2348,11 @@ fn segments_with(source: &Package, input: &str, inner_boundaries: bool) -> Resul
     let mut lexer = Lexer::new_with_limits(input, &arena, source.limits())
         .for_document(source.options().leniency_value());
     let (tokens, spans) = lexer.tokenize_with_spans()?;
-    segment_tokens(input, inner_boundaries, &tokens, &spans)
+    segment_tokens(source, input, inner_boundaries, &tokens, &spans)
 }
 
 fn segment_tokens(
+    source: &Package,
     input: &str,
     inner_boundaries: bool,
     tokens: &[Token<'_>],
@@ -2387,7 +2381,15 @@ fn segment_tokens(
     // Where the paragraph a `\par` inside a formatting group ended would
     // end if the group continues; see `inner_boundaries`.
     let mut pending_boundary = 0usize;
-    for (token, span) in tokens.iter().zip(spans) {
+    let mut marks = source
+        .model()
+        .text_provenance()
+        .table_starts
+        .iter()
+        .filter_map(|t| t.separator)
+        .peekable();
+    for (index, (token, span)) in tokens.iter().zip(spans).enumerate() {
+        let structural = marks.next_if_eq(&index).is_some();
         if state == RootState::Section {
             match token {
                 Token::Control(control) if depth == 1 && !matches!(control, ControlWord::Pard) => {
@@ -2527,7 +2529,7 @@ fn segment_tokens(
                     first_fallback = Some(span.start);
                 }
                 boundaries.push(boundary_end(input, span.end));
-                rows.push(false);
+                rows.push(structural);
             },
             Token::Text(text) if depth == 1 && first_start.is_none() && !text.trim().is_empty() => {
                 // Without a `\pard`, the first paragraph starts at its first
@@ -2542,7 +2544,9 @@ fn segment_tokens(
                 // A `\par` that ends a character-formatting group bounds its
                 // paragraph where the group closes back to the root; content
                 // after it inside the group does not.
-                state = RootState::AwaitingGroupClose { ends_row: false };
+                state = RootState::AwaitingGroupClose {
+                    ends_row: structural,
+                };
                 pending_boundary = boundary_end(input, span.end);
             },
             Token::Control(ControlWord::TableRow | ControlWord::TableCell) if !in_destination => {
@@ -3035,8 +3039,9 @@ fn splice(
     operation: &Operation,
     order: &[Slot<'_>],
     replay_state: bool,
-    limits: crate::SourceLimits,
+    package: &Package,
 ) -> Result<Vec<u8>, Error> {
+    let limits = package.limits();
     let blocks = cut.blocks.as_slice();
     let (Some(first), Some(last)) = (blocks.first(), blocks.last()) else {
         return Err(Error::unsupported_source(
@@ -3055,6 +3060,11 @@ fn splice(
             Item::New(text) => {
                 if index + 1 == items.len() && cut.unterminated_last {
                     output.extend_from_slice(br"\par");
+                }
+                if let Operation::RestoreParagraph { position, .. } = operation
+                    && insert::needs_table_break(package, *position, text)
+                {
+                    output.extend_from_slice(br"{\pard\par }");
                 }
                 // A group scopes the new paragraph's reset properties, so
                 // the blocks after it keep the state they had.

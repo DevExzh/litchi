@@ -256,6 +256,14 @@ impl crate::workbook::source::SourceBackedWorkbook {
 }
 
 impl SourceWorksheet {
+    /// The worksheet's row sort, including a sort nested in its auto-filter.
+    pub fn sort_state(&self) -> Result<Option<crate::sort::SortState>> {
+        self.finish_result(
+            self.blocks()
+                .and_then(|b| crate::workbook::settings::sort::read(b.xml())),
+        )
+    }
+
     /// Check for classic and extended data bars without loading styles.
     pub fn data_bar_markup(&self) -> Result<crate::workbook::worksheet::DataBarMarkup> {
         self.finish_result(
