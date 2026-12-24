@@ -25,6 +25,7 @@ use crate::pptx;
 #[derive(Default)]
 pub(super) struct Related {
     animations: std::sync::Mutex<Option<(usize, std::sync::Arc<Vec<pptx::animations::Playback>>)>>,
+    pub(super) effective: super::effective::Cache,
     layout_counts: std::sync::Mutex<Vec<(usize, usize)>>,
     masters: std::sync::Mutex<Vec<(usize, Scene)>>,
     layouts: std::sync::Mutex<Vec<((usize, usize), Scene)>>,
@@ -908,10 +909,10 @@ impl Pptx {
                 let metadata = presentation
                     .properties_with_tolerance(&mut pptx::ToleranceReport::default())?
                     .unwrap_or_default();
-                let metadata = crate::format::metadata::with_source_app_props(
-                    metadata,
-                    presentation.source_backed_package(),
-                );
+                let mut metadata = metadata;
+                if let Some(app) = self.application() {
+                    app.project_into(&mut metadata);
+                }
                 let metadata = Some(metadata).filter(Metadata::has_data);
                 let _ = self.0.metadata.set(metadata);
             }

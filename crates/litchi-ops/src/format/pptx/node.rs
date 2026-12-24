@@ -20,7 +20,7 @@
 //! weighted scene memo is the only retention policy.
 //!
 //! The view's `format` member reads typed values from those leaf values with
-//! OfficeCLI's keys ([`super::spec`]), local properties only.
+//! OfficeCLI's keys ([`super::spec`]), including inherited text on a direct object read.
 
 #[path = "visual.rs"]
 mod visual;
@@ -48,13 +48,13 @@ use super::Pptx;
 use super::children::{Children, Listing};
 use super::owner::SlideFacts;
 use super::spec::{
-    AXIS_PROPS, CELL_PROPS, COLUMN_PROPS, COMMENT_PROPS, CellKey, ChartKey, CommentKey,
+    AXIS_PROPS, CELL_READ_PROPS, COLUMN_PROPS, COMMENT_PROPS, CellKey, ChartKey, CommentKey,
     EQUATION_PROPS, FRAME_PROPS, FrameKey, HYPERLINK_PROPS, Kind, LINKED_FRAME_PROPS,
     LinkedFrameKey, MEDIA_PROPS, MediaKey, NODE_PROPS, NOTES_PROPS, NodeKey, NotesKey,
-    PARAGRAPH_PROPS, PICTURE_PROPS, PLACEHOLDER_TYPE, PRESENTATION_PROPS, ParagraphKey, ROW_PROPS,
-    RUN_PROPS, RootKey, RowKey, RunKey, SERIES_PROPS, SHAPE_READ_PROPS, SLIDE_READ_PROPS,
-    SLIDE_SIZE, SMARTART_PROPS, ShapeKey, SlideKey, SmartArtKey, TABLE_READ_PROPS, THEME_PROPS,
-    TableKey,
+    PARAGRAPH_READ_PROPS, PICTURE_PROPS, PLACEHOLDER_TYPE, PRESENTATION_PROPS, ParagraphKey,
+    ROW_PROPS, RUN_PROPS, RootKey, RowKey, RunKey, SERIES_PROPS, SHAPE_READ_PROPS,
+    SLIDE_READ_PROPS, SLIDE_SIZE, SMARTART_PROPS, ShapeKey, SlideKey, SmartArtKey,
+    TABLE_READ_PROPS, THEME_PROPS, TableKey,
 };
 use super::steps::{self, Builder};
 use super::text;
@@ -73,6 +73,19 @@ const UNTITLED: &str = "(untitled)";
 
 /// A node of a PPTX presentation.
 ///
+/// Direct `get` views above depth zero show inherited text properties under
+/// `effective.*`. Shapes use their first text run. Sizes precede `normAutofit`
+/// scaling. Effective colours are resolved to hex, including theme references
+/// and supported transforms. Unresolved values and exact local duplicates are
+/// omitted. Local `color` retains the original scheme spelling.
+///
+/// The matching `.src` identifies the layer that supplied the value. Sources
+/// include `/run`, `/paragraph/pPr`, `/shape/txBody/lstStyle`, `/tc/txBody/lstStyle`,
+/// `/tableStyle/<region>`, `/slideLayout/placeholder`, `/slideMaster/placeholder`,
+/// `/slideMaster/txStyles/{titleStyle,bodyStyle,otherStyle}`,
+/// `/presentation/defaultTextStyle` and `/theme`. A font reference appends
+/// `/style/fontRef` to the shape or placeholder path.
+///
 /// Get one from the unified `get`, `find`, `query` and `children` reads; it
 /// borrows the [`Pptx`] handle it came from. The generic accessors live on
 /// [`crate::node::Node`]; the typed ones here give the leaf values.
@@ -90,14 +103,14 @@ const UNTITLED: &str = "(untitled)";
 pub struct Node<'f> {
     file: &'f Pptx,
     item: Item,
-    /// The paths of an address of more than four steps, written on first
-    /// use; shorter paths are written on each request.
-    deep: OnceLock<Box<DeepPaths>>,
+    /// Only direct reads and paths longer than four steps need this storage.
+    details: OnceLock<Box<Details>>,
 }
 
-/// The paths of a deep address, each written on first use.
+/// Keep the extra state off the nodes moved through every query.
 #[derive(Clone, Default)]
-struct DeepPaths {
+struct Details {
+    direct: bool,
     canonical: OnceLock<Box<[PathStep<'static>]>>,
     positional: OnceLock<Box<[PathStep<'static>]>>,
 }
@@ -825,8 +838,28 @@ impl<'f> Node<'f> {
         Self {
             file,
             item,
-            deep: OnceLock::new(),
+            details: OnceLock::new(),
         }
+    }
+
+    pub(crate) fn direct(mut self) -> Self {
+        if matches!(self.item, Item::Presentation | Item::Run(_) | Item::Tree(_)) {
+            let mut details = self.details.take().unwrap_or_default();
+            details.direct = true;
+            self.details = OnceLock::from(details);
+        }
+        self
+    }
+
+    pub(crate) fn view_format(&self, depth: u32) -> Result<Format<'_>> {
+        self.file.finish(|| {
+            self.project_format(depth != 0 && self.details.get().is_some_and(|d| d.direct))
+        })
+    }
+
+    pub(crate) fn key_format(&self, name: &str) -> Result<Format<'_>> {
+        self.file
+            .finish(|| self.project_format(super::effective::is_key(name)))
     }
 
     pub(super) fn file(&self) -> &'f Pptx {
@@ -1316,6 +1349,15 @@ impl<'f> Node<'f> {
         Ok(Some(u32::try_from(count).unwrap_or(u32::MAX)))
     }
 
+    pub(super) fn inherited(&self, index: usize) -> bool {
+        match &self.item {
+            Item::Presentation => index >= PRESENTATION_PROPS.len(),
+            Item::Run(_) => index >= RUN_PROPS.len(),
+            Item::Tree(t) if t.kind == Kind::Shape => index >= SHAPE_READ_PROPS.len(),
+            _ => false,
+        }
+    }
+
     /// The value at `index` of the node's property table: what
     /// [`Self::format_member`] gives there. A shape-tree element other than
     /// a table reads only that key's inputs (its transform, alternative
@@ -1323,6 +1365,9 @@ impl<'f> Node<'f> {
     /// does not decode the text body; a read error of an input
     /// the key does not use is not reported here, but by `format`.
     pub(super) fn prop_member(&self, index: usize) -> Result<Option<Value<'_>>> {
+        if self.inherited(index) {
+            return Ok(self.project_format(true)?.get(index));
+        }
         if let Item::Cell(cell) = &self.item
             && let Some(key) = CellKey::at(index)
             && !matches!(
@@ -1417,31 +1462,42 @@ impl<'f> Node<'f> {
     /// The canonical or positional path: written now and carried by value
     /// when it has at most four steps, else written once and kept.
     fn address(&self, canonical: bool) -> NodePath<'_> {
-        fn kept(deep: &DeepPaths, canonical: bool) -> &OnceLock<Box<[PathStep<'static>]>> {
+        fn kept(deep: &Details, canonical: bool) -> &OnceLock<Box<[PathStep<'static>]>> {
             if canonical {
                 &deep.canonical
             } else {
                 &deep.positional
             }
         }
-        if let Some(steps) = self.deep.get().and_then(|deep| kept(deep, canonical).get()) {
+        if let Some(steps) = self
+            .details
+            .get()
+            .and_then(|deep| kept(deep, canonical).get())
+        {
             return NodePath::new(steps);
         }
         let steps = self.steps(canonical).finish();
         if let Some(path) = NodePath::inline(steps.as_slice()) {
             return path;
         }
-        let deep = self.deep.get_or_init(Box::default);
+        let deep = self.details.get_or_init(Box::default);
         NodePath::new(kept(deep, canonical).get_or_init(|| steps.into_boxed()))
     }
 
     /// The `format` member's values.
     pub(super) fn format_member(&self) -> Result<Format<'_>> {
+        self.project_format(false)
+    }
+
+    fn project_format(&self, resolve: bool) -> Result<Format<'_>> {
         let (table, kind) = match &self.item {
             Item::Presentation => {
                 let (width, height) = self.file.slide_size()?;
                 let metadata = self.file.cached_metadata()?;
-                let theme = optional(self.file.presentation_theme())?.map(AsRef::as_ref);
+                let theme = match resolve.then(|| self.file.named_theme()).flatten() {
+                    Some(named) if named.2 => Some(&named.0),
+                    _ => optional(self.file.presentation_theme())?.map(AsRef::as_ref),
+                };
                 let (settings, font) = self.file.finish(|| {
                     use super::PptxOwner;
                     let mut settings = optional(match &self.file.0.owner {
@@ -1580,8 +1636,8 @@ impl<'f> Node<'f> {
                 ),
             },
             Item::Paragraph(text) => match text.paragraph() {
-                Some(paragraph) => (PARAGRAPH_PROPS, PropKind::Paragraph(paragraph)),
-                None => (PARAGRAPH_PROPS, PropKind::Empty),
+                Some(paragraph) => (PARAGRAPH_READ_PROPS, PropKind::Paragraph(paragraph)),
+                None => (PARAGRAPH_READ_PROPS, PropKind::Empty),
             },
             Item::Run(text) => match text.run() {
                 Some(run) => (
@@ -1603,7 +1659,7 @@ impl<'f> Node<'f> {
                     .transpose()?
                     .unwrap_or_default();
                 (
-                    CELL_PROPS,
+                    CELL_READ_PROPS,
                     PropKind::Cell(
                         Box::new(
                             selected
@@ -1652,6 +1708,15 @@ impl<'f> Node<'f> {
             Item::Hyperlink(item) => (HYPERLINK_PROPS, PropKind::Hyperlink(item)),
             Item::Equation(item) => (EQUATION_PROPS, PropKind::Equation(item)),
         };
+        // Return the local projection directly on walks and dumps.
+        if resolve && let Some(full) = super::effective::table(self) {
+            let local = Props { kind };
+            let values = super::effective::read(self, &local);
+            let props = Props {
+                kind: PropKind::Resolved(Box::new((local, table.len(), values))),
+            };
+            return Ok(Format::new(full, Source::Pptx(props)));
+        }
         Ok(Format::new(table, Source::Pptx(Props { kind })))
     }
 }
@@ -1859,6 +1924,7 @@ enum PropKind<'a> {
     Media(Box<MediaProps<'a>>),
     Equation(&'a super::equations::EquationItem),
     Empty,
+    Resolved(Box<(Props<'a>, usize, super::effective::Values)>),
 }
 
 /// A shape-tree element's values. Fallible leaf properties are decoded while
@@ -1931,7 +1997,6 @@ impl Needs {
             visual::drawing_keys!() => Self::NONE,
             ShapeKey::Name
             | ShapeKey::PhType
-            | ShapeKey::PhIndex
             | ShapeKey::Id
             | ShapeKey::IsTitle
             | ShapeKey::Zorder
@@ -2136,7 +2201,6 @@ impl<'a> TreeProps<'a> {
             visual::drawing_keys!() => self.visual.shape_value(key),
             ShapeKey::Name => Some(self.name()),
             ShapeKey::PhType => tree.placeholder_type().map(Value::Token),
-            ShapeKey::PhIndex => None,
             ShapeKey::Id => self.id(),
             ShapeKey::Alt => self.alt(),
             ShapeKey::IsTitle => Some(Value::Bool(tree.is_title())),
@@ -2665,6 +2729,14 @@ impl<'a> Props<'a> {
                 MediaKey::TrimStart => props.trim.0.clone().map(|ms| Value::Text(Cow::Owned(ms))),
                 MediaKey::TrimEnd => props.trim.1.clone().map(|ms| Value::Text(Cow::Owned(ms))),
                 _ => props.tree.frame(FrameKey::at(index)?),
+            },
+            PropKind::Resolved(values) => {
+                let (local, start, extra) = &**values;
+                if index < *start {
+                    local.get(index)
+                } else {
+                    extra.get(index - *start)?.clone()
+                }
             },
             PropKind::Empty => None,
         }
