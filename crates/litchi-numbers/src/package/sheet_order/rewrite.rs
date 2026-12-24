@@ -1,7 +1,7 @@
 use litchi_iwa_archive::{SourceCatalog, package::EntryEdit};
+use litchi_iwa_codecs::numbers::sheet_order::ReferenceSnapshot;
 use litchi_iwa_common::{WireLimits, wire::parse_wire_fields};
 use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
-use litchi_iwa_protos::numbers_sheet_order_codec::ReferenceSnapshot;
 
 use super::super::Package;
 use super::error::{map_archive_error, map_candidate_read_error, map_core_error, map_wire_error};
@@ -1140,10 +1140,11 @@ fn selected_central_record_preserved(source: &[u8], candidate: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use litchi_iwa_archive::{Limits, package::to_bytes};
+    use litchi_iwa_codecs::numbers::sheet_order as numbers_sheet_order_codec;
     use litchi_iwa_common::wire::append_length_delimited_field;
     use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, RawMessage, SnappyStream};
     use litchi_iwa_protos::Message as _;
-    use litchi_iwa_protos::{numbers_sheet_order_codec, tn, tsk, tsp};
+    use litchi_iwa_protos::{tn, tsk, tsp};
 
     use super::super::Error;
     use super::{metadata_reorder_report, reorder_raw_records, reordered_identifiers};

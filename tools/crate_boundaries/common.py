@@ -5407,9 +5407,9 @@ IWA_NUMBERS_WIRE_TABLE_MERGE_WRITER_SOURCE = Path(
 # in flight.  Once either the module or its writer import appears, the audit
 # becomes strict and prevents a handwritten TSCE schema from returning.
 IWA_TABLE_MERGE_FORMULA_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/table_merge_formula_codec.rs"
+    "crates/litchi-iwa-codecs/src/table/merge_formula.rs"
 )
-IWA_TABLE_MERGE_FORMULA_CODEC_MODULE = "table_merge_formula_codec"
+IWA_TABLE_MERGE_FORMULA_CODEC_MODULE = "merge_formula"
 IWA_TABLE_MERGE_FORMULA_CODEC_REQUIRED_TYPES = (
     "EncodeOptions",
     "EncodeReport",
@@ -5419,17 +5419,11 @@ IWA_TABLE_MERGE_FORMULA_CODEC_REQUIRED_TYPES = (
 IWA_TABLE_MERGE_FORMULA_CODEC_REQUIRED_FUNCTIONS = (
     "encode_merge_formula",
 )
-IWA_TABLE_MERGE_FORMULA_CODEC_BUILD_SOURCE = Path(
-    "crates/litchi-iwa-protos/build.rs"
+IWA_TABLE_MERGE_FORMULA_CODEC_MODULE_SOURCE = Path(
+    "crates/litchi-iwa-codecs/src/table/mod.rs"
 )
-IWA_TABLE_MERGE_FORMULA_CODEC_BUILD_RERUN_MARKER = (
-    'println!("cargo:rerun-if-changed=src/table_merge_formula_codec.rs");'
-)
-IWA_TABLE_MERGE_FORMULA_CODEC_BUILD_INVENTORY = re.compile(
-    r"(?s)\(\s*"
-    r'"src/table_merge_formula_codec\.rs"\s*,\s*'
-    r'"crate::buffa_formula_generated::"\s*,\s*'
-    r'"mod buffa_formula_generated \{"\s*,?\s*\)'
+IWA_TABLE_MERGE_FORMULA_CODEC_ROLE = (
+    "src/table/merge_formula.rs lazy+bounded buffa_formula_generated"
 )
 IWA_TABLE_MERGE_FORMULA_CODEC_HIDDEN_MODULE = re.compile(
     rf"(?m)#\s*\[\s*doc\s*\(\s*hidden\s*\)\s*\][\s\r\n]*"
@@ -7494,7 +7488,7 @@ def audit_iwa_table_merge_formula_codec_source_topology(
 
     codec_path = IWA_TABLE_MERGE_FORMULA_CODEC_SOURCE
     codec_absolute = root / codec_path
-    facade_absolute = root / IWA_PROTOS_FACADE_SOURCE
+    facade_absolute = root / IWA_TABLE_MERGE_FORMULA_CODEC_MODULE_SOURCE
     writer_absolute = root / IWA_NUMBERS_WIRE_TABLE_MERGE_WRITER_SOURCE
     facade_source = (
         _mask_rust_cfg_test_items(facade_absolute.read_text(encoding="utf-8"))
@@ -7521,29 +7515,16 @@ def audit_iwa_table_merge_formula_codec_source_topology(
         )
         return violations
 
-    build_absolute = root / IWA_TABLE_MERGE_FORMULA_CODEC_BUILD_SOURCE
-    if not build_absolute.is_file():
+    inventory = root / IWA_CODEC_ROLES.relative_to(ROOT)
+    if not inventory.is_file() or IWA_TABLE_MERGE_FORMULA_CODEC_ROLE not in (
+        inventory.read_text(encoding="utf-8").splitlines()
+    ):
         violations.append(
-            "table-merge formula codec build inventory source is missing: "
-            f"{IWA_TABLE_MERGE_FORMULA_CODEC_BUILD_SOURCE}"
+            "table-merge formula codec is missing its bounded Buffa "
+            f"production-ingress inventory entry: {inventory.relative_to(root)}"
         )
-    else:
-        build_source = build_absolute.read_text(encoding="utf-8")
-        if IWA_TABLE_MERGE_FORMULA_CODEC_BUILD_RERUN_MARKER not in build_source:
-            violations.append(
-                "table-merge formula codec build is missing its rerun inventory "
-                f"marker: {IWA_TABLE_MERGE_FORMULA_CODEC_BUILD_SOURCE}"
-            )
-        if IWA_TABLE_MERGE_FORMULA_CODEC_BUILD_INVENTORY.search(build_source) is None:
-            violations.append(
-                "table-merge formula codec build is missing its private Buffa "
-                "production-ingress inventory entry: "
-                f"{IWA_TABLE_MERGE_FORMULA_CODEC_BUILD_SOURCE}"
-            )
 
-    codec_source = _mask_rust_cfg_test_items(
-        codec_absolute.read_text(encoding="utf-8")
-    )
+    codec_source = _mask_rust_cfg_test_items(iwa_codec_source(codec_absolute))
     code = _mask_rust_non_code(codec_source)
     if not re.search(r"\bbuffa\b", code):
         violations.append(f"table-merge formula codec must use Buffa: {codec_path}")
@@ -7590,10 +7571,15 @@ def audit_iwa_table_merge_formula_codec_source_topology(
     if IWA_TABLE_MERGE_FORMULA_CODEC_HIDDEN_MODULE.search(facade_source) is None:
         violations.append(
             f"table-merge formula codec module must be doc(hidden): "
-            f"{IWA_PROTOS_FACADE_SOURCE}"
+            f"{IWA_TABLE_MERGE_FORMULA_CODEC_MODULE_SOURCE}"
         )
     # Each shared view may have one explicitly hidden declaration.
-    private_views = facade_source
+    schema = root / IWA_PROTOS_FACADE_SOURCE
+    private_views = (
+        _mask_rust_cfg_test_items(schema.read_text(encoding="utf-8"))
+        if schema.is_file()
+        else ""
+    )
     for view in IWA_CODEC_EXPOSED_VIEWS:
         private_views = private_views.replace(f"#[doc(hidden)]\npub mod {view} {{", "", 1)
     if re.search(r"(?m)^\s*pub\s+mod\s+[A-Za-z0-9_]*generated\b", private_views):

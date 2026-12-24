@@ -8,6 +8,7 @@
 use std::fmt;
 
 use litchi_iwa_archive::package::{EntryEdit, OwnedExactArtifacts};
+use litchi_iwa_codecs::table::appearance as codec;
 use litchi_iwa_common::WireLimits;
 use litchi_iwa_core::archive::{FieldObjectReferenceTransition, ObjectReferenceTransition};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldType, RawMessage, SnappyStream};
@@ -17,7 +18,6 @@ use litchi_iwa_protos::package_metadata_codec::{
     RewriteOptions as MetadataRewriteOptions, SaveTokenBatch, UuidBits,
     inspect_package_metadata_with_visitor, prepare_package_metadata_additions_and_save_tokens,
 };
-use litchi_iwa_protos::table_appearance_codec as codec;
 use thiserror::Error as ThisError;
 
 use super::Package;
