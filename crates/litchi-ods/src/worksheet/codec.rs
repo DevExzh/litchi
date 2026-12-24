@@ -3347,7 +3347,9 @@ pub(super) fn write_cell_bounded(
             bounded_push(output, &value, max_bytes)?;
             bounded_push(output, "\"", max_bytes)?;
         }
-        if source.calcext && let Some(token) = calcext_token(&cell.value) {
+        if source.calcext
+            && let Some(token) = calcext_token(&cell.value)
+        {
             bounded_push(output, " calcext:value-type=\"", max_bytes)?;
             bounded_push(output, token, max_bytes)?;
             bounded_push(output, "\"", max_bytes)?;
