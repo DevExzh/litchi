@@ -238,16 +238,26 @@ fn admit_mark<const N: usize, const A: usize>(
                 .with_property_wire(key.as_str().to_owned())
                 .with_format(FileFormat::Docx)
         })?;
+        if entry.spec.name == "instruction"
+            && !key.as_str().eq_ignore_ascii_case("instruction")
+            && props
+                .iter()
+                .any(|(k, _)| k.as_str().eq_ignore_ascii_case("instruction"))
+        {
+            return Err(error(
+                Code::UnsupportedProperty,
+                "the instruction is already supplied",
+            )
+            .with_property_wire(key.as_str()));
+        }
         let adding = matches!(operation, Operation::Add);
         let mut entry = *entry;
-        if adding
-            && matches!(
-                entry.access,
-                crate::registry::Access::SetAndAdd(MarkSetter::FieldName)
-            )
-        {
-            // Main accepts an empty unused name on add. A typed field
-            // that needs the operand checks it when building its code.
+        if matches!(
+            entry.access,
+            crate::registry::Access::SetAndAdd(MarkSetter::FieldName)
+        ) {
+            // An unused name is accepted on add and skippable on set.
+            // Validate it only after resolving the field type.
             entry.constraint = crate::registry::Constraint::None;
         }
         entry

@@ -45,17 +45,20 @@ fn value(token: &str) -> Option<String> {
     (!token.starts_with('\\')).then(|| decoded(token).into_owned())
 }
 
-pub(in crate::format::docx) fn unsupported(props: &Props<'_>, name: &str) -> Error {
-    let key = props
+fn spelling<'a>(props: &'a Props<'_>, name: &'a str) -> &'a str {
+    props
         .iter()
         .map(|(k, _)| k.as_str())
         .find(|s| canonical(s).eq_ignore_ascii_case(name))
-        .unwrap_or(name);
+        .unwrap_or(name)
+}
+
+pub(in crate::format::docx) fn unsupported(props: &Props<'_>, name: &str) -> Error {
     error(
         Code::UnsupportedProperty,
         "this property cannot be changed on this field",
     )
-    .with_property_wire(key)
+    .with_property_wire(spelling(props, name))
 }
 
 pub(super) fn instruction_key<'a>(props: &'a Props<'_>) -> Option<&'a str> {
@@ -110,7 +113,7 @@ impl MarkValues {
             }
             return Ok((spaced(code), None));
         }
-        if self.id.is_some() && self.field_name.is_some() {
+        if self.id.is_some() && (word != "SEQ" || self.field_name.is_some()) {
             return Err(unsupported(
                 props,
                 if word == "SEQ" { "name" } else { "id" },
@@ -118,7 +121,6 @@ impl MarkValues {
         }
         if old.is_some() {
             for (property, invalid) in [
-                ("id", self.id.is_some() && word != "SEQ"),
                 ("name", self.field_name.is_some() && !NAMED.contains(&word)),
                 ("hyperlink", self.hyperlink.is_some() && !reference(word)),
                 ("expression", self.expression.is_some() && word != "IF"),
@@ -130,15 +132,24 @@ impl MarkValues {
                 }
             }
         }
+        if old.is_some()
+            && self
+                .field_name
+                .as_ref()
+                .is_some_and(|s| s.trim().is_empty())
+        {
+            return Err(error(Code::InvalidValue, "empty field name")
+                .with_property_wire(spelling(props, "name")));
+        }
         if word == "IF"
+            && prior.eq_ignore_ascii_case("IF")
             && self
                 .expression
                 .as_ref()
                 .is_some_and(|v| v.trim().is_empty())
         {
-            return Err(
-                error(Code::InvalidValue, "empty IF expression").with_property_wire("expression")
-            );
+            return Err(error(Code::InvalidValue, "empty IF expression")
+                .with_property_wire(spelling(props, "expression")));
         }
         let previous = field_word(prior).unwrap_or(prior);
         if old.is_some()
@@ -149,21 +160,16 @@ impl MarkValues {
             return Ok((self.patch(props, existing, word)?, None));
         }
         let (mut code, cached) = typed_field(self, target).map_err(|err| {
+            // A change of type may require operands that the caller did
+            // not supply, or an instruction outside the typed shortcuts.
             if old.is_some()
                 && (err.code() == Code::MissingProperty
-                    || ["QUOTE", "ASK", "TOC", "SYMBOL"]
-                        .iter()
-                        .any(|s| s.eq_ignore_ascii_case(word)))
+                    || (err.property_wire() == Some("fieldType")
+                        && target.chars().all(char::is_alphabetic)))
             {
                 unsupported(props, "fieldType")
             } else if err.property_wire() == Some("fieldType") {
-                err.with_property_wire(
-                    props
-                        .iter()
-                        .map(|(k, _)| k.as_str())
-                        .find(|k| canonical(k) == "fieldType")
-                        .unwrap_or("fieldType"),
-                )
+                err.with_property_wire(spelling(props, "fieldType"))
             } else {
                 err
             }
@@ -259,7 +265,7 @@ impl MarkValues {
                 ));
             }
         }
-        edits.apply(existing)
+        Ok(edits.apply(existing))
     }
 
     fn patch_if(
@@ -323,7 +329,7 @@ impl Edits {
         self.changes.push((start..start + token.len(), new));
     }
 
-    fn apply(mut self, existing: &str) -> Result<String> {
+    fn apply(mut self, existing: &str) -> String {
         self.changes.sort_unstable_by_key(|(r, _)| r.start);
         let mut code = String::with_capacity(existing.len());
         let mut from = 0;
@@ -334,6 +340,6 @@ impl Edits {
         }
         code.push_str(&existing[from..]);
         code.push_str(&self.suffix);
-        Ok(spaced(code.trim()))
+        spaced(code.trim())
     }
 }
