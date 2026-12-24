@@ -1,5 +1,6 @@
 //! Typed writing and lossless mutation for password and file controls.
 
+use litchi_core::xml::is_xml_char;
 use std::ops::Range;
 
 use litchi_core::{Error, Result};
@@ -971,9 +972,6 @@ fn parse_echo_char(value: &str) -> Result<char> {
     }
     Ok(first)
 }
-fn is_xml_char(value: char) -> bool {
-    matches!(value as u32, 9 | 10 | 13 | 32..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
-}
 fn validate_name(label: &str, value: &str) -> Result<()> {
     validate_string(label, value, MAX_STRING)?;
     if value.is_empty() {
@@ -1005,7 +1003,7 @@ fn validate_string(label: &str, value: &str, limit: usize) -> Result<()> {
     if value.len() > limit {
         return invalid(format!("{label} exceeds {limit} bytes"));
     }
-    if value.chars().any(|ch| !is_xml_char(ch)) {
+    if !litchi_core::xml::is_xml_text(value) {
         return invalid(format!("{label} contains invalid XML characters"));
     }
     Ok(())

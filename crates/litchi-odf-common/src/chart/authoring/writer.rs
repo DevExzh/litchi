@@ -946,12 +946,7 @@ fn validate_scalar(value: &str, kind: &str) -> Result<()> {
     validate_xml_chars(value, kind)
 }
 fn validate_xml_chars(value: &str, kind: &str) -> Result<()> {
-    if value.chars().any(|ch| {
-        !matches!(
-            ch as u32,
-            0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x1_0000..=0x0010_FFFF
-        )
-    }) {
+    if !litchi_core::xml::is_xml_text(value) {
         return invalid(format!("{kind} contains a character forbidden by XML 1.0"));
     }
     Ok(())

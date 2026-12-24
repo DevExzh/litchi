@@ -1287,21 +1287,13 @@ fn validate_source_event_characters(
 }
 
 fn validate_source_xml_characters(value: &str, path: &str, kind: &str) -> Result<()> {
-    if value.chars().all(is_xml_character) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         invalid(format!(
             "XML part '{path}' has an invalid character in {kind}"
         ))
     }
-}
-
-fn is_xml_character(character: char) -> bool {
-    matches!(
-        character,
-        '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}'
-            | '\u{10000}'..='\u{10FFFF}'
-    )
 }
 
 fn guess_media_type(path: &str) -> &'static str {

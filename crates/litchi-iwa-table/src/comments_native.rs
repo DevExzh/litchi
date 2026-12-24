@@ -28,6 +28,8 @@ use litchi_iwa_core::{ArchiveObject, RawMessage};
 
 use crate::structure::{self, Fault as StructureFault, TableLeaf, Working, metadata};
 
+#[doc(hidden)]
+pub mod read;
 mod thread;
 
 pub use thread::{ReplyOperation, rewrite_reply};

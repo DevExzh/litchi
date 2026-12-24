@@ -5,7 +5,7 @@ pub use crate::payload::PayloadHandle;
 use crate::rel::{Relationship, Relationships};
 use crate::xml_attributes::BytesStartExt as _;
 use memchr::memmem;
-use quick_xml::events::{BytesRef, Event};
+use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
 /// Open Packaging Convention (OPC) objects related to package parts.
 ///
@@ -539,7 +539,9 @@ impl XmlPart {
                     text_content.push_str(&text);
                 },
                 Ok(Event::GeneralRef(reference)) if target_depth > 0 => {
-                    text_content.push_str(&decode_xml_reference(&reference)?);
+                    let value = crate::decode_xml_reference(&reference)
+                        .map_err(|error| OpcError::XmlError(error.into_message()))?;
+                    text_content.push_str(&value);
                 },
                 Ok(Event::End(_)) if target_depth > 0 => {
                     target_depth -= 1;
@@ -613,31 +615,6 @@ impl XmlPart {
     /// Returns an error if the XML content is not valid UTF-8.
     pub fn xml_str(&self) -> Result<&str> {
         std::str::from_utf8(self.xml_bytes.decoded_or_empty()).map_err(Into::into)
-    }
-}
-
-/// Decode the predefined and numeric XML references emitted by quick-xml as
-/// separate events. Unknown named entities remain an error because OPC parts
-/// are XML 1.0 documents and external entity resolution is not permitted.
-fn decode_xml_reference(reference: &BytesRef<'_>) -> Result<String> {
-    if let Some(character) = reference
-        .resolve_char_ref()
-        .map_err(|error| OpcError::XmlError(error.to_string()))?
-    {
-        return Ok(character.to_string());
-    }
-    let name = reference
-        .decode()
-        .map_err(|error| OpcError::XmlError(error.to_string()))?;
-    match name.as_ref() {
-        "amp" => Ok("&".to_owned()),
-        "lt" => Ok("<".to_owned()),
-        "gt" => Ok(">".to_owned()),
-        "quot" => Ok("\"".to_owned()),
-        "apos" => Ok("'".to_owned()),
-        _ => Err(OpcError::XmlError(format!(
-            "unsupported XML entity reference '&{name};'"
-        ))),
     }
 }
 
