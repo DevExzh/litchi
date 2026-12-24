@@ -3,6 +3,10 @@
 
 #[path = "odp_slide/links.rs"]
 mod links;
+#[path = "odp_slide/paint.rs"]
+mod paint;
+#[path = "odp_slide/pictures.rs"]
+mod pictures;
 #[path = "odp_slide/warnings.rs"]
 mod warnings;
 
