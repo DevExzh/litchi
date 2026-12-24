@@ -1,5 +1,5 @@
 //! Classic Excel placement and the layout and overlay used by newer readers.
-use super::{ChartDetails, Patch, PlotChange, Range, Result, unique, unsupported};
+use super::{ChartDetails, Patch, PlotChange, Range, Result, refusal, unique};
 use crate::chart::model::Chart;
 use crate::chart::wire::{BEGIN, END, LEGEND, u32_at};
 
@@ -10,15 +10,18 @@ const CRT_ML_FRT: u16 = 0x089e;
 /// The single XmlTkBool in Excel's legend XmlTkChain. The following byte
 /// and the bytes between the chain and the end of the record are unused.
 pub(in crate::chart) fn overlay(data: &[u8]) -> Option<bool> {
-    match data {
-        [0x9e, 8, ..]
-            if data.get(12..24) == Some(&[10, 0, 0, 0, 0, 0, 15, 0, 2, 0, 47, 0])
-                && data.len() >= 26 =>
+    match data.get(12..)? {
+        [10, 0, 0, 0, 0, _, 15, 0, 2, _, 47, 0, value, _, _, _, _, _]
+            if data.starts_with(&CRT_ML_FRT.to_le_bytes()) =>
         {
-            Some(data[24] != 0)
+            Some(*value != 0)
         },
         _ => None,
     }
+}
+
+fn unsupported() -> crate::Error {
+    refusal("the existing legend needs one editable position and automatic layout")
 }
 
 pub(super) fn patch(
@@ -28,10 +31,19 @@ pub(super) fn patch(
     details: &ChartDetails,
     change: PlotChange,
 ) -> Result<Patch> {
-    if change == PlotChange::Legend(5) && chart.legend.is_none() {
-        return Ok((0..0, Vec::new()));
+    if change == PlotChange::Legend(5) {
+        return if chart.legend.is_none() {
+            Ok((0..0, Vec::new()))
+        } else {
+            Err(refusal(
+                "an existing XLS legend can be repositioned but cannot be removed",
+            ))
+        };
     }
-    let legend = chart.legend.as_ref().ok_or_else(unsupported)?;
+    let legend = chart
+        .legend
+        .as_ref()
+        .ok_or_else(|| refusal("the chart has no legend to edit"))?;
     let side = details.legend_position(legend);
     if change == PlotChange::Legend(side) && (legend.position == 7 || legend.position == side) {
         return Ok((0..0, Vec::new()));
@@ -65,8 +77,9 @@ pub(super) fn patch(
         }
     }
     if let PlotChange::LegendOverlay(on) = change {
-        let t = token.ok_or_else(unsupported)?;
-        overlay(&input[t.body_start..t.end]).ok_or_else(unsupported)?;
+        let missing = || refusal("the legend has no editable Excel overlay token");
+        let t = token.ok_or_else(missing)?;
+        overlay(&input[t.body_start..t.end]).ok_or_else(missing)?;
         let at = t.body_start + 24;
         return Ok((at..at + 1, vec![u8::from(on)]));
     }

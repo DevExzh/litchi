@@ -1,5 +1,5 @@
 //! Chart and plot frames. An attached label or legend can own a frame too.
-use super::{Color, Patch, Range, Result, unique, unsupported};
+use super::{Color, Patch, Range, Result, refusal, unique};
 use crate::Palette;
 use crate::chart::wire::{
     AREA_FORMAT, AXIS_PARENT, BEGIN, CHART_FORMAT, END, FRAME, LINE_FORMAT, PLOT_AREA, PLOT_GROWTH,
@@ -125,6 +125,10 @@ pub(in crate::chart) fn frame(input: &[u8], records: &[Range]) -> Option<FrameFi
     }
 }
 
+fn unsupported() -> crate::Error {
+    refusal("select a single chart or plot frame with a plain solid fill or no fill")
+}
+
 pub(super) fn patch(
     input: &[u8],
     records: &[Range],
@@ -167,14 +171,20 @@ pub(super) fn patch(
         FrameFill::Solid(c) => {
             let (index, fallback) = palette.nearest(c);
             if fallback != c && !extended {
-                return Err(unsupported());
+                return Err(refusal(
+                    "choose a workbook palette color for a frame without an extended RGB fill",
+                ));
             }
             area[..3].copy_from_slice(&[fallback.red(), fallback.green(), fallback.blue()]);
             if palette.color(u16_at(&area, 12)?) != Some(fallback) {
                 area[12..14].copy_from_slice(&u16::from(index).to_le_bytes());
             }
         },
-        FrameFill::Background if !extended => return Err(unsupported()),
+        FrameFill::Background if !extended => {
+            return Err(refusal(
+                "the background theme color requires a frame with an extended fill",
+            ));
+        },
         FrameFill::Background => {
             area[..3].fill(255);
             area[12..14].copy_from_slice(&9u16.to_le_bytes());

@@ -390,13 +390,21 @@ fn chart(index: usize, source: chart::SeriesSource, details: chart::ChartDetails
             },
             details.legend_overlay.map(Value::Bool),
             details.chart_fill.map(super::chart::fill_value),
-            details.plot_fill.map(super::chart::fill_value),
+            if c.plot_area_present {
+                details.plot_fill.map(super::chart::fill_value)
+            } else {
+                Some(super::text("none"))
+            },
             gap_depth,
             angle,
             explosion.map(int),
             hole,
             bubble,
-            super::chart::blanks(c.sheet_properties),
+            super::chart::blanks(
+                details
+                    .blank_override
+                    .unwrap_or((c.sheet_properties >> 16) as u8),
+            ),
         ],
         None,
         children,

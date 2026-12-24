@@ -77,7 +77,7 @@ use super::super::feature_write::native;
 use super::Value;
 use crate::format::biff_chart;
 use crate::registry::Operation;
-use crate::value::{Color, ColorContext, Scalar, Tokens};
+use crate::value::{Base, Color, ColorContext, Scalar, Scheme, Tokens};
 use crate::{Code, Error, Props, Result};
 use litchi_xls::chart::{AxisKind, FrameFill, Location, PlotChange, ValueAxisChange};
 use litchi_xls::sheet_features::edit::{Edit, Error as Leaf};
@@ -106,8 +106,8 @@ pub(super) fn legend(position: u8) -> Option<Value<'static>> {
     SIDES.get(position as usize).map(|s| super::text(s))
 }
 
-pub(super) fn blanks(flags: u32) -> Option<Value<'static>> {
-    BLANKS.get((flags >> 16) as usize).map(|s| super::text(s))
+pub(super) fn blanks(mode: u8) -> Option<Value<'static>> {
+    BLANKS.get(mode as usize).map(|s| super::text(s))
 }
 
 pub(super) fn fill_value(v: FrameFill) -> Value<'static> {
@@ -129,9 +129,6 @@ fn fill(s: &str) -> Result<FrameFill> {
     if s.eq_ignore_ascii_case("none") {
         return Ok(FrameFill::None);
     }
-    if s.eq_ignore_ascii_case("bg1") {
-        return Ok(FrameFill::Background);
-    }
     let unsupported = || {
         Error::new(
             Code::UnsupportedProperty,
@@ -139,6 +136,9 @@ fn fill(s: &str) -> Result<FrameFill> {
         )
     };
     if let Ok(c) = Color::parse(s, ColorContext::Drawing) {
+        if c.base() == Base::Scheme(Scheme::Background1) && c.transforms().is_empty() {
+            return Ok(FrameFill::Background);
+        }
         return super::super::style::rgb(Some(Scalar::Color(c)))
             .map(FrameFill::Solid)
             .ok_or_else(unsupported);

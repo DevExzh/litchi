@@ -1,9 +1,10 @@
 //! Plot options stored in the chart group, frames and sheet properties.
+pub(in crate::chart) mod blanks;
 mod fill;
 mod legend;
 
 use super::{Limits, Location, Range, ranges_with, selected_chart};
-use crate::chart::wire::{BEGIN, CHART_FORMAT, PIE, PIE_FORMAT, SCATTER, SHT_PROPS};
+use crate::chart::wire::{BEGIN, CHART_FORMAT, PIE, PIE_FORMAT, SCATTER};
 use crate::chart::{ChartDetails, Format, GroupKind, Kind};
 use crate::chart_3d::CHART_3D_RECORD_TYPE;
 use crate::{Color, Error, Package, Result};
@@ -41,12 +42,12 @@ pub enum PlotChange {
 
 type Patch = (std::ops::Range<usize>, Vec<u8>);
 
+fn refusal(reason: &'static str) -> Error {
+    Error::refused(RefusalKind::UnsupportedTarget, "set chart plot", reason)
+}
+
 fn unsupported() -> Error {
-    Error::refused(
-        RefusalKind::UnsupportedTarget,
-        "set chart plot",
-        "the chart needs one compatible plot with editable Excel records",
-    )
+    refusal("the chart is missing a required BIFF record or contains conflicting records")
 }
 
 fn unique(records: &[Range], kind: u16) -> Result<&Range> {
@@ -108,6 +109,7 @@ pub(crate) fn plot_replacement(
     let word = |at, n: u16| (at..at + 2, n.to_le_bytes().to_vec());
     let (range, bytes) = match change {
         Legend(_) | LegendOverlay(_) => legend::patch(input, &records, c, &stored.details, change)?,
+        PlotFill(FrameFill::None) if !c.plot_area_present => return Ok(None),
         ChartFill(v) | PlotFill(v) => fill::patch(
             input,
             &records,
@@ -115,12 +117,11 @@ pub(crate) fn plot_replacement(
             matches!(change, PlotFill(_)),
             v,
         )?,
-        Blanks(n @ 0..=2) => {
-            let at = unique(&records, SHT_PROPS)?.body_start + 2;
-            (at..at + 1, vec![n])
-        },
-        _ if c.groups.len() != 1 => return Err(unsupported()),
-        GapDepth(n @ 0..=500) if matches!(c.kind(), Kind::Bar | Kind::Line | Kind::Area) => {
+        Blanks(n @ 0..=2) => blanks::patch(input, &records, c, n)?,
+        _ if c.groups.len() != 1 => return Err(refusal("select a chart with one plot group")),
+        GapDepth(n @ 0..=500)
+            if c.is_3d() && matches!(c.kind(), Kind::Bar | Kind::Line | Kind::Area) =>
+        {
             let r = unique(&records, CHART_3D_RECORD_TYPE)?;
             crate::Chart3d::parse(&input[r.body_start..r.end]).map_err(|_| unsupported())?;
             word(r.body_start + 10, n)
@@ -137,7 +138,34 @@ pub(crate) fn plot_replacement(
             }
             (first..last + 2, bytes)
         },
+        GapDepth(_) => {
+            return Err(refusal(
+                "gap depth requires a 3-D bar, column, line or area chart",
+            ));
+        },
+        Explosion(_) => {
+            return Err(refusal(
+                "explosion requires a pie or doughnut with a single series and a default slice format",
+            ));
+        },
         _ => {
+            let (kind, offset, n) = match (change, &c.groups[0].kind) {
+                (FirstSliceAngle(n @ 0..=360), GroupKind::Pie { .. }) if !c.is_3d() => (PIE, 0, n),
+                (HoleSize(n @ 1..=90), GroupKind::Pie { hole_size, .. }) if *hole_size != 0 => {
+                    (PIE, 2, n)
+                },
+                (BubbleScale(n @ 0..=300), GroupKind::Scatter { flags, .. }) if flags & 1 != 0 => {
+                    (SCATTER, 0, n)
+                },
+                (FirstSliceAngle(_), _) => {
+                    return Err(refusal(
+                        "the first slice angle requires a two-dimensional pie or doughnut chart",
+                    ));
+                },
+                (HoleSize(_), _) => return Err(refusal("hole size requires a doughnut chart")),
+                (BubbleScale(_), _) => return Err(refusal("bubble scale requires a bubble chart")),
+                _ => return Err(unsupported()),
+            };
             let i = records
                 .iter()
                 .position(|r| r.kind == CHART_FORMAT)
@@ -145,26 +173,10 @@ pub(crate) fn plot_replacement(
             let [_, begin, family, ..] = &records[i..] else {
                 return Err(unsupported());
             };
-            if begin.kind != BEGIN || family.end - family.body_start != 6 {
+            if begin.kind != BEGIN || family.kind != kind || family.end - family.body_start != 6 {
                 return Err(unsupported());
             }
-            let at = family.body_start;
-            match (change, family.kind, &c.groups[0].kind) {
-                (FirstSliceAngle(n @ 0..=360), PIE, GroupKind::Pie { .. }) if !c.is_3d() => {
-                    word(at, n)
-                },
-                (HoleSize(n @ 1..=90), PIE, GroupKind::Pie { hole_size, .. })
-                    if *hole_size != 0 =>
-                {
-                    word(at + 2, n)
-                },
-                (BubbleScale(n @ 0..=300), SCATTER, GroupKind::Scatter { flags, .. })
-                    if flags & 1 != 0 =>
-                {
-                    word(at, n)
-                },
-                _ => return Err(unsupported()),
-            }
+            word(family.body_start + offset, n)
         },
     };
     if input[range.clone()] == bytes {
@@ -178,12 +190,21 @@ pub(crate) fn plot_replacement(
             .and_then(|s| s.parsed_worksheet_index())
             .and_then(|i| reader.xls_worksheet(i).ok())
             .is_some_and(|s| s.protection().objects_protected())
-        || stream.len() - range.len() + bytes.len() > limits.max_workbook_bytes
     {
-        return Err(unsupported());
+        return Err(refusal(
+            "unprotect the chart and worksheet objects before changing the plot",
+        ));
+    }
+    if stream.len() - range.len() + bytes.len() > limits.max_workbook_bytes {
+        return Err(refusal(
+            "the plot change would exceed the workbook size limit",
+        ));
     }
     Ok(Some((
         stored.start + range.start..stored.start + range.end,
         bytes,
     )))
 }
+
+#[cfg(test)]
+mod tests;

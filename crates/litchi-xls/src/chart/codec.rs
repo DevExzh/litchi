@@ -98,10 +98,15 @@ pub(super) fn parse_formats(
     for (i, value) in records.iter().enumerate().skip(1).take(records.len() - 2) {
         let data = &input[value.body_start..value.body_end];
         if value.kind == 0x089e
-            && legend_depth == Some(depth)
             && let Some(details) = details.as_deref_mut()
         {
-            details.legend_overlay = super::package::plot::overlay(data);
+            if legend_depth == Some(depth) {
+                details.legend_overlay = super::package::plot::overlay(data);
+            } else if depth == 1
+                && let Some(n) = super::package::plot::blanks::read(input, data, &records[i + 1..])
+            {
+                details.blank_override = Some(n);
+            }
         }
         if pending_line.is_some() && value.kind != LINE_FORMAT {
             return invalid(
