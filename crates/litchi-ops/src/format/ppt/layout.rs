@@ -3,7 +3,7 @@
 //! their SL_ prefix.
 use litchi_ppt::writer::spec::SlideLayoutType as Layout;
 
-pub(super) const fn names(layout: Layout) -> (&'static str, &'static str) {
+pub(crate) const fn names(layout: Layout) -> (&'static str, &'static str) {
     match layout {
         Layout::TitleSlide => ("Title Slide", "titleSlide"),
         Layout::TitleBody => ("Title and Content", "titleBody"),
@@ -23,6 +23,13 @@ pub(super) const fn names(layout: Layout) -> (&'static str, &'static str) {
 }
 
 pub(super) fn parse(value: &str) -> Option<Layout> {
+    if value.eq_ignore_ascii_case("title") {
+        return Some(Layout::TitleSlide);
+    }
+    if value.eq_ignore_ascii_case("obj") || value.eq_ignore_ascii_case("tx") {
+        return Some(Layout::TitleBody);
+    }
+    let number = value.parse::<u32>().ok();
     [
         Layout::TitleSlide,
         Layout::TitleBody,
@@ -41,7 +48,9 @@ pub(super) fn parse(value: &str) -> Option<Layout> {
     .into_iter()
     .find(|&layout| {
         let (name, kind) = names(layout);
-        value.eq_ignore_ascii_case(name) || value.eq_ignore_ascii_case(kind)
+        number == Some(layout as u32)
+            || value.eq_ignore_ascii_case(name)
+            || value.eq_ignore_ascii_case(kind)
     })
 }
 

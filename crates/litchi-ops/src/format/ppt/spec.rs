@@ -1598,6 +1598,7 @@ pub(super) enum ShapeSetter {
 /// Setter key for the fixed-width slide visibility owner.
 #[derive(Clone, Copy)]
 pub(super) enum SlideSetter {
+    Body,
     Name,
     Title,
     Background,
@@ -1932,7 +1933,7 @@ pub(super) static PICTURE_WRITE_TABLE: crate::registry::Table<
 pub(crate) const PICTURE_CAPABILITY_PROPS: &[PropSpec] =
     &link_capabilities(PICTURE_WRITE_TABLE.readable());
 
-const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len() + 1;
+const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len() + 2;
 const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WRITE_COUNT] {
     use crate::registry::{Access as WriteAccess, Entry};
 
@@ -1945,7 +1946,7 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
         } else if same_name(SLIDE_PROPS[index].name, "hidden") {
             entries[index].access = WriteAccess::Set(SlideSetter::Hidden);
         } else if same_name(SLIDE_PROPS[index].name, "title") {
-            entries[index].access = WriteAccess::Set(SlideSetter::Title);
+            entries[index].access = WriteAccess::SetAndAdd(SlideSetter::Title);
         } else if same_name(SLIDE_PROPS[index].name, "background")
             || same_name(SLIDE_PROPS[index].name, "background.alpha")
             || same_name(SLIDE_PROPS[index].name, "background.mode")
@@ -1980,6 +1981,14 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
         }
         index += 1;
     }
+    let mut body = PropSpec::new("text", ValueType::Text);
+    body.access.get = false;
+    entries[SLIDE_PROPS.len() + 1] = Entry {
+        spec: body,
+        access: WriteAccess::Add(SlideSetter::Body),
+        constraint: crate::registry::Constraint::None,
+        clear: false,
+    };
     let mut source = PropSpec::new("duplicateFrom", ValueType::Int);
     source.access.get = false;
     entries[SLIDE_PROPS.len()] = Entry {
@@ -1994,9 +2003,9 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
     entries
 }
 
-pub(super) const SLIDE_WRITE_TABLE: crate::registry::Table<SlideSetter, SLIDE_WRITE_COUNT, 0> =
+pub(super) static SLIDE_WRITE_TABLE: crate::registry::Table<SlideSetter, SLIDE_WRITE_COUNT, 0> =
     crate::registry::Table::new(slide_write_entries(), []);
-pub(crate) const SLIDE_CAPABILITY_PROPS: &[PropSpec] = &SLIDE_WRITE_TABLE.readable();
+pub(crate) static SLIDE_CAPABILITY_PROPS: &[PropSpec] = &SLIDE_WRITE_TABLE.readable();
 
 /// Setter key of the text-only notes and paragraph registries.
 #[derive(Clone, Copy)]
