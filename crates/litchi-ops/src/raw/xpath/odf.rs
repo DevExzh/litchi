@@ -104,4 +104,20 @@ impl<'x> Document<'x> {
             })
         })
     }
+
+    /// The document with the missing prefixes declared on its root.
+    pub(crate) fn declare(&self, bindings: &[(&str, &str)]) -> Vec<u8> {
+        let mut out = self.xml.to_vec();
+        let Some(root) = self.elements.first() else {
+            return out;
+        };
+        let missing: String = bindings
+            .iter()
+            .filter(|(prefix, _)| !root.declarations.iter().any(|(p, _)| p == prefix))
+            .map(|(prefix, uri)| format!(r#" xmlns:{prefix}="{uri}""#))
+            .collect();
+        let at = root.start + 1 + root.qname.len();
+        out.splice(at..at, missing.into_bytes());
+        out
+    }
 }

@@ -627,20 +627,30 @@ impl Model {
         else {
             return Ok(None);
         };
-        if !doc.canonical_prefixes(&[
+        // The last prefixes are needed only by titles and by their fonts.
+        let prefixes = [
             ("chart", ns::CHARTNS),
             ("office", ns::OFFICENS),
             ("style", ns::STYLENS),
             ("text", ns::TEXTNS),
             ("fo", ns::FONS),
-        ]) {
+        ];
+        if !doc.canonical_prefixes(&prefixes) {
             return Err(
                 unsupported("the chart rebinds a required ODF namespace prefix")
                     .with_property_wire(first.name),
             );
         }
+        let changes = |keys: &[Key]| keys.iter().any(|&k| settings[k as usize].changed());
+        let used = if changes(&[Font, Size, Bold, Color]) {
+            5
+        } else if changes(&[Title, CatTitle, AxisTitle]) {
+            4
+        } else {
+            3
+        };
         let mut draft = Draft {
-            xml: source.as_bytes().to_vec(),
+            xml: doc.declare(&prefixes[..used]),
             title: settings[Title as usize].change.as_deref(),
             title_style: None,
             value_style: None,
