@@ -288,3 +288,8 @@ fn ink_behavior_accepts_a_timing_only_edit() {
     assert_eq!(get(&updated, FIRST, "duration"), "400");
     assert_eq!(get(&updated, FIRST, "presetId"), "63");
 }
+
+#[path = "pptx_animation/commands.rs"]
+mod commands;
+#[path = "pptx_animation/timing.rs"]
+mod timing;

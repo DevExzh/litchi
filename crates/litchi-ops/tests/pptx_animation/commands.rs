@@ -1,0 +1,131 @@
+//! Wire aliases, replacement semantics and shared timing edits.
+use super::*;
+
+#[test]
+fn shorthand_replaces_the_complete_chain_and_clears() {
+    let f = add(
+        &add(&deck(), SHAPE, &["effect=fly", "delay=900", "repeat=3"]),
+        SHAPE,
+        &["effect=fade-exit"],
+    );
+    for input in [
+        ["animation=FADE-in-1000-Click", "name=Example"],
+        ["name=Example", "animation=fade-in-1000-click"],
+    ] {
+        let changed = f.set(SHAPE, wire_entries(input)).unwrap();
+        assert_eq!(get(&changed, FIRST, "delay"), "0");
+        assert_eq!(get(&changed, FIRST, "duration"), "1000");
+        assert_eq!(get(&changed, FIRST, "class"), "entrance");
+        assert!(
+            !changed
+                .get(FIRST)
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .any(|p| p.key() == "repeat")
+        );
+        assert!(changed.get("/slide[1]/animation[2]").is_err());
+        let changed = changed
+            .set(SHAPE, wire_entries(["animation=fly-in-left-500-after"]))
+            .unwrap();
+        assert_eq!(get(&changed, FIRST, "trigger"), "afterPrevious");
+        assert_eq!(get(&changed, FIRST, "direction"), "left");
+        for v in ["animation=false", "animation=none"] {
+            assert!(
+                changed
+                    .set(SHAPE, wire_entries([v]))
+                    .unwrap()
+                    .get(FIRST)
+                    .is_err()
+            );
+        }
+    }
+}
+
+#[test]
+fn short_and_long_keys_share_validation() {
+    let f = add(
+        &deck(),
+        SHAPE,
+        &[
+            "effect=fly-out",
+            "trigger=with",
+            "duration=0",
+            "autoReverse=yes",
+            "easing=30",
+        ],
+    );
+    for (k, v) in [
+        ("duration", "0"),
+        ("class", "exit"),
+        ("trigger", "withPrevious"),
+        ("easein", "30"),
+        ("easeout", "30"),
+        ("autoReverse", "true"),
+    ] {
+        assert_eq!(get(&f, FIRST, k), v);
+    }
+    for values in [
+        ["class=exit", "effect=fade-in"],
+        ["effect=fade-in", "class=exit"],
+        ["easein=1", "easing=1"],
+        ["easing=1", "easein=1"],
+    ] {
+        assert_eq!(
+            f.set(FIRST, wire_entries(values)).unwrap_err().code(),
+            Code::InvalidValue
+        );
+    }
+    let err = f
+        .set(SHAPE, wire_entries(["AnImation=fade-garbage", "name=new"]))
+        .unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedProperty);
+    assert_eq!(err.property_wire(), Some("AnImation"));
+}
+
+#[test]
+fn alternating_slides_and_paragraphs_share_a_patch() {
+    let f = deck()
+        .add(
+            "/",
+            NewNode::wire("slide").prop(Key::wire("layout"), "Blank"),
+        )
+        .unwrap()
+        .file
+        .add(
+            "/slide[2]",
+            NewNode::wire("shape")
+                .with_props(wire_entries(["text=two", "width=2cm", "height=1cm"]))
+                .unwrap(),
+        )
+        .unwrap()
+        .file;
+    let commands = (0..500).map(|i| {
+        let mut item = BatchItem::new("add");
+        item.parent = Some(format!("/slide[{}]/shape[1]/paragraph[1]", i % 2 + 1).into());
+        item.kind = Some("animation".into());
+        item.props = Some(Props::new().with(Key::wire("effect"), "fade"));
+        item
+    });
+    let b = f.batch(commands, BatchMode::Atomic).unwrap();
+    for slide in 1..=2 {
+        assert_eq!(
+            get(
+                b.file(),
+                &format!("/slide[{slide}]/animation[250]"),
+                "order"
+            ),
+            "250"
+        );
+    }
+    let dump = b.file().dump().unwrap();
+    let replay = litchi_ops::create(FileFormat::Pptx)
+        .unwrap()
+        .batch(dump.into_items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(
+        get(replay.file(), "/slide[2]/animation[250]", "effect"),
+        "fade"
+    );
+}
