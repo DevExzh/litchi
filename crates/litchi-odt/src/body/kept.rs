@@ -68,7 +68,7 @@ pub(super) fn plan(node: Node<'_>) -> Result<Vec<Kept>> {
     reader.config_mut().check_end_names = false;
     let mut walk = Walk {
         chars: 0,
-        last_space: true,
+        last_space: super::text::preceding_space(node),
         pending_break: false,
         blocks: 0,
     };
@@ -144,6 +144,11 @@ pub(super) fn plan(node: Node<'_>) -> Result<Vec<Kept>> {
         }
         let name = tag.name();
         let resolved = prefixes.resolve(name.as_ref());
+        if let Some((ns, local)) = resolved
+            && super::text::separates_spaces(ns, local)
+        {
+            walk.last_space = false;
+        }
         let element = || String::from_utf8_lossy(name.as_ref()).into_owned();
         let at_block = object.is_none() && block.is_some_and(|level| level == depth);
         let in_note = matches!(root, Kind::Footnote | Kind::Endnote) && depth == 0;
@@ -191,7 +196,6 @@ pub(super) fn plan(node: Node<'_>) -> Result<Vec<Kept>> {
                 },
                 Some((Ns::Text, b"line-break")) => {
                     walk.push("\n");
-                    walk.last_space = true;
                     Class::Wrapper
                 },
                 Some((Ns::Text, b"span")) => Class::Wrapper,
@@ -449,7 +453,7 @@ impl Walk {
             self.pending_break = false;
         }
         self.chars += count;
-        self.last_space = true;
+        self.last_space = false;
     }
 }
 

@@ -14,13 +14,13 @@ use litchi_iwa_archive::{
     SourceCatalog,
     package::{EntryEdit, OwnedExactArtifacts},
 };
+use litchi_iwa_codecs::table::info as table_info_codec;
 use litchi_iwa_common::wire::{
     patch_length_delimited_field, patch_nested_varint_field,
     rewrite_repeated_length_delimited_fields,
 };
 use litchi_iwa_core::archive::{FieldObjectReferenceTransition, ObjectReferenceTransition};
 use litchi_iwa_core::{Archive, ArchiveObject, Error as CoreError, RawMessage, SnappyStream};
-use litchi_iwa_protos::table_info_codec;
 use thiserror::Error as ThisError;
 
 use super::{Package, table_headers};

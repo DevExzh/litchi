@@ -22,8 +22,29 @@ pub(super) fn text<'a>(node: Node<'a>) -> Result<Cow<'a, str>> {
         return Ok(Cow::Borrowed(content));
     }
     let mut out = String::new();
-    walk(node.body.prefixes(), kind, content, &mut out)?;
+    walk(
+        node.body.prefixes(),
+        kind,
+        content,
+        &mut out,
+        preceding_space(node),
+    )?;
     Ok(Cow::Owned(out))
+}
+
+pub(super) fn preceding_space(node: Node<'_>) -> bool {
+    !matches!(node.kind(), Kind::Text | Kind::Span | Kind::Hyperlink)
+        || node.body.data(node.id).preceding_space
+}
+
+/// A citation or generated page number separates literal whitespace
+/// even when the surrounding text excludes its displayed value.
+pub(super) fn separates_spaces(ns: Ns, local: &[u8]) -> bool {
+    ns == Ns::Text
+        && matches!(
+            local,
+            b"note" | b"page-number" | b"page-count" | b"soft-page-break"
+        )
 }
 
 /// The visible text of `content`, markup of a part bound by `prefixes`, read
@@ -34,7 +55,7 @@ pub(super) fn text_of(prefixes: &Prefixes, root: Kind, content: &str) -> Result<
         return Ok(content.to_owned());
     }
     let mut out = String::new();
-    walk(prefixes, root, content, &mut out)?;
+    walk(prefixes, root, content, &mut out, true)?;
     Ok(out)
 }
 
@@ -64,7 +85,13 @@ pub(super) fn skipped(root: Kind, ns: Ns, local: &[u8]) -> bool {
     }
 }
 
-fn walk(prefixes: &Prefixes, root: Kind, content: &str, out: &mut String) -> Result<()> {
+fn walk(
+    prefixes: &Prefixes,
+    root: Kind,
+    content: &str,
+    out: &mut String,
+    last_space: bool,
+) -> Result<()> {
     let mut reader = Reader::from_str(content);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = false;
@@ -72,7 +99,7 @@ fn walk(prefixes: &Prefixes, root: Kind, content: &str, out: &mut String) -> Res
         skip_depth: 0,
         blocks: 0,
         pending_break: false,
-        last_space: true,
+        last_space,
     };
     // This is an interior fragment. The first U+FEFF is text even though
     // quick-xml consumes its bytes as a signature.
@@ -128,7 +155,13 @@ fn walk(prefixes: &Prefixes, root: Kind, content: &str, out: &mut String) -> Res
             continue;
         }
         let name = tag.name();
-        match prefixes.resolve(name.as_ref()) {
+        let resolved = prefixes.resolve(name.as_ref());
+        if let Some((ns, local)) = resolved
+            && separates_spaces(ns, local)
+        {
+            state.last_space = false;
+        }
+        match resolved {
             Some((ns, local)) if skipped(root, ns, local) => {
                 if !empty {
                     state.skip_depth = 1;
@@ -137,13 +170,12 @@ fn walk(prefixes: &Prefixes, root: Kind, content: &str, out: &mut String) -> Res
             Some((Ns::Text, b"s")) => {
                 let count = space_count(prefixes, &tag, reader.decoder());
                 state.push(out, &" ".repeat(count));
+                // Only adjacent literal whitespace collapses (ODF 1.3 part 3, 6.1.2).
+                state.last_space = false;
                 check_len(out)?;
             },
             Some((Ns::Text, b"tab")) => state.push(out, "\t"),
-            Some((Ns::Text, b"line-break")) => {
-                state.push(out, "\n");
-                state.last_space = true;
-            },
+            Some((Ns::Text, b"line-break")) => state.push(out, "\n"),
             Some((Ns::Text, b"p" | b"h")) => {
                 if state.blocks > 0 {
                     state.pending_break = true;
