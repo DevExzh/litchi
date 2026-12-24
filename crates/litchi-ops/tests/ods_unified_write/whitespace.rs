@@ -129,3 +129,72 @@ fn a_damaged_space_count_leaves_the_workbook_editable() {
         assert!(content_xml(&after).contains(damaged));
     }
 }
+
+/// Calc drops `text:s`, `text:tab` and `text:line-break` inside `text:a`.
+fn assert_plain_links(file: &File, anchors: &[&str]) {
+    let xml = content_xml(file);
+    let found: Vec<_> = xml
+        .split("<text:a ")
+        .skip(1)
+        .map(|rest| {
+            let (anchor, _) = rest.split_once("</text:a>").unwrap();
+            anchor.split_once('>').unwrap().1
+        })
+        .collect();
+    assert_eq!(found, anchors);
+}
+
+const LINKED: &str = r#"<table:table-cell office:value-type="string"><text:p><text:a xmlns:xlink="http://www.w3.org/1999/xlink" xlink:type="simple" xlink:href="http://x.y/">a  b </text:a></text:p></table:table-cell>"#;
+
+#[test]
+fn link_text_is_written_as_plain_characters() {
+    let plain = r#"<table:table-cell office:value-type="string"><text:p>a<text:s text:c="2"/>b<text:s/></text:p></table:table-cell>"#;
+    for bytes in styled_inputs(
+        "",
+        &format!("<table:table-row>{plain}{TARGET}</table:table-row>"),
+    ) {
+        let file = open_bytes(bytes).must();
+        let link = || props! {Key::wire("link")=>"http://x.y/"};
+        let added = file.set("/S/A1", link()).must();
+        assert_plain_links(&added, &["a  b "]);
+        assert_eq!(text(&added, "/S/A1"), "a  b ");
+        for (value, anchors) in [
+            ("a  b ", &["a  b "][..]),
+            (" a\t b\n  c ", &[" a\t b", "  c "][..]),
+        ] {
+            let set = file
+                .set(
+                    "/S/B1",
+                    props! {Key::wire("value")=>value,Key::wire("link")=>"http://x.y/"},
+                )
+                .must();
+            assert_plain_links(&set, anchors);
+            assert_eq!(text(&set, "/S/B1"), value);
+        }
+    }
+}
+
+#[test]
+fn edits_keep_the_plain_text_of_a_neighboring_link() {
+    for (repeat, links) in [("", 1), (r#" table:number-rows-repeated="2""#, 2)] {
+        let row = format!("<table:table-row{repeat}>{TARGET}{LINKED}{TARGET}</table:table-row>");
+        for rows in [grouped(&row), row] {
+            for bytes in styled_inputs("", &rows) {
+                let file = open_bytes(bytes).must();
+                let one = undone(&file, "/S/C1", "new");
+                let both = file
+                    .edit(|tx| {
+                        tx.set("/S/A1", props! {Key::wire("value")=>"left"})?;
+                        tx.set("/S/C1", props! {Key::wire("value")=>"right"})
+                    })
+                    .must();
+                for after in [&one, both.file()] {
+                    assert_plain_links(after, &vec!["a  b "; links]);
+                    for line in 1..=links {
+                        assert_eq!(text(after, &format!("/S/B{line}")), "a  b ");
+                    }
+                }
+            }
+        }
+    }
+}

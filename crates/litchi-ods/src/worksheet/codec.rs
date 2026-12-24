@@ -3665,6 +3665,13 @@ fn requires_xml_space_preserve(text: &str) -> bool {
         .any(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r'))
 }
 
+/// Text of a link as plain characters: Calc drops `text:s`, `text:tab` and
+/// `text:line-break` inside `text:a` but keeps raw white space there. A literal
+/// CR becomes LF during XML input normalization.
+pub(crate) fn link_text(text: &str) -> String {
+    escape_xml(text).replace('\r', "&#13;")
+}
+
 fn write_link_bounded(output: &mut String, link: &Link, max_bytes: usize) -> Result<()> {
     bounded_push(
         output,
@@ -3709,11 +3716,7 @@ fn write_link_bounded(output: &mut String, link: &Link, max_bytes: usize) -> Res
         bounded_push(output, "\"", max_bytes)?;
     }
     bounded_push(output, ">", max_bytes)?;
-    bounded_push(
-        output,
-        &litchi_odf_common::text::inline(&link.text),
-        max_bytes,
-    )?;
+    bounded_push(output, &link_text(&link.text), max_bytes)?;
     bounded_push(output, "</text:a>", max_bytes)
 }
 

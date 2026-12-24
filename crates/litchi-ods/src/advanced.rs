@@ -139,7 +139,7 @@ impl RichText {
                         output.push_str("<text:a xlink:href=\"");
                         output.push_str(&escape_xml(href));
                         output.push_str("\" xlink:type=\"simple\">");
-                        output.push_str(&litchi_odf_common::text::inline(text));
+                        output.push_str(&crate::worksheet::codec::link_text(text));
                         output.push_str("</text:a>");
                     },
                     RichRun::Space(count) => {
