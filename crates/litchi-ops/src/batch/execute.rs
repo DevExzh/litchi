@@ -1,4 +1,6 @@
 //! Strict command admission over the shared immutable coordinator.
+#[cfg(feature = "ods")]
+mod ods;
 
 #[cfg(feature = "doc")]
 mod doc;
@@ -414,6 +416,13 @@ impl File {
                     Error::from(TransactionError::Allocation { source }).with_item(index)
                 })?;
                 let verb = Verb::for_file(self, &item);
+                #[cfg(feature = "ods")]
+                if verb == Verb::Add
+                    && matches!(self, File::Ods(_))
+                    && ods::group(&mut items, &item, edit, options, &mut results)?
+                {
+                    continue;
+                }
                 #[cfg(feature = "xlsx")]
                 let mut item = item;
                 #[cfg(feature = "xlsx")]

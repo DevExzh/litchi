@@ -20,6 +20,8 @@ mod doc;
 mod import;
 mod limits;
 mod merge;
+#[cfg(feature = "ods")]
+mod ods;
 mod options;
 #[cfg(feature = "pptx")]
 mod pptx;

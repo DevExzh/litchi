@@ -14,6 +14,7 @@ pub(crate) mod coalesce;
 pub(crate) mod find;
 pub(super) mod formatting;
 pub(crate) mod import;
+mod insert;
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
