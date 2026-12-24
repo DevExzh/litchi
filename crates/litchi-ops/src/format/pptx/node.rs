@@ -2008,6 +2008,12 @@ impl Needs {
             | ShapeKey::Highlight
             | ShapeKey::Spacing
             | ShapeKey::Color
+            | ShapeKey::TextFill
+            | ShapeKey::TextOutline
+            | ShapeKey::TextOutlineColor
+            | ShapeKey::TextOutlineWidth
+            | ShapeKey::Superscript
+            | ShapeKey::Subscript
             | ShapeKey::List
             | ShapeKey::Align
             | ShapeKey::LineSpacing
@@ -2217,6 +2223,12 @@ impl<'a> TreeProps<'a> {
             | ShapeKey::Highlight
             | ShapeKey::Spacing
             | ShapeKey::Color
+            | ShapeKey::TextFill
+            | ShapeKey::TextOutline
+            | ShapeKey::TextOutlineColor
+            | ShapeKey::TextOutlineWidth
+            | ShapeKey::Superscript
+            | ShapeKey::Subscript
             | ShapeKey::List
             | ShapeKey::Align
             | ShapeKey::LineSpacing

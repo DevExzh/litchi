@@ -178,6 +178,20 @@ const REPLACEMENT_RULES: &[Rules] = &[
             Rule::Covers("kern", TEXT_OR_CLICK, Code::UnsupportedProperty),
             Rule::Covers("lang", TEXT_OR_CLICK, Code::UnsupportedProperty),
             Rule::Covers("spacing", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("textFill", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("textOutline", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers(
+                "textOutline.color",
+                TEXT_OR_CLICK,
+                Code::UnsupportedProperty,
+            ),
+            Rule::Covers(
+                "textOutline.width",
+                TEXT_OR_CLICK,
+                Code::UnsupportedProperty,
+            ),
+            Rule::Covers("superscript", TEXT_OR_CLICK, Code::UnsupportedProperty),
+            Rule::Covers("subscript", TEXT_OR_CLICK, Code::UnsupportedProperty),
         ],
     },
     Rules {
@@ -233,6 +247,31 @@ const RULES: &[Rules] = &[
             Kind::Hyperlink,
         ],
         rules: &[Rule::Retain("link", "tooltip")],
+    },
+    Rules {
+        kinds: &[Kind::Shape, Kind::Placeholder, Kind::Run],
+        rules: &[Rule::Covers(
+            "textFill",
+            &["color"],
+            Code::UnsupportedProperty,
+        )],
+    },
+    Rules {
+        kinds: &[
+            Kind::Shape,
+            Kind::Placeholder,
+            Kind::Paragraph,
+            Kind::Run,
+            Kind::Cell,
+        ],
+        rules: &[
+            Rule::Covers(
+                "superscript",
+                &["subscript", "baseline"],
+                Code::UnsupportedProperty,
+            ),
+            Rule::Covers("subscript", &["baseline"], Code::UnsupportedProperty),
+        ],
     },
     Rules {
         kinds: &[Kind::Shape, Kind::Placeholder, Kind::Run, Kind::Cell],
@@ -581,6 +620,8 @@ impl Request {
                                 | TextSetter::BodyDirection
                                 | TextSetter::Wrap
                                 | TextSetter::Baseline
+                                | TextSetter::TextOutline(_)
+                                | TextSetter::Script(_)
                                 | TextSetter::Border(_)
                         )
                     ) {

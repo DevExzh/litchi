@@ -213,6 +213,10 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                             "fontScale",
                             "lnSpcReduction",
                             "textWarp",
+                            "textFill",
+                            "textOutline",
+                            "textOutline.color",
+                            "textOutline.width",
                             "lineDash",
                             "lineCap",
                             "lineJoin",
@@ -284,7 +288,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 &shape,
                 ElementKind::Shape,
                 Command::Add,
-                &["text"],
+                // The outline names its color and width.
+                &["text", "textOutline.color", "textOutline.width"],
             )?;
             out.add(&path, ElementKind::Shape, props);
             count += 1;

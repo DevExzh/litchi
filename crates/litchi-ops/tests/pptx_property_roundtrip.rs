@@ -483,6 +483,8 @@ fn check_readback(file: &File, path: &str, key: &str) {
 mod background;
 #[path = "pptx_property_roundtrip/connectors.rs"]
 mod connectors;
+#[path = "pptx_property_roundtrip/glyphs.rs"]
+mod glyphs;
 #[path = "pptx_property_roundtrip/ordering.rs"]
 mod ordering;
 #[path = "pptx_property_roundtrip/paragraph.rs"]

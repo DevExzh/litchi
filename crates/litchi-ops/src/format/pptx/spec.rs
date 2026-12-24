@@ -15,6 +15,7 @@
 mod keys;
 mod shape;
 use super::properties::Properties;
+use super::write::text::glyph::Part as OutlinePart;
 use crate::Code;
 use crate::node::spec::{ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, check_format_spec};
 use crate::path::navigate::ElementKind;
@@ -588,6 +589,9 @@ macro_rules! pptx_prop {
     ($name:literal, $ty:expr) => {
         PropSpec::new($name, $ty)
     };
+    ($name:literal, $ty:expr; write) => {
+        write_only($name, $ty)
+    };
     ($name:literal, $ty:expr; raw) => {
         PropSpec {
             name: $name,
@@ -724,6 +728,12 @@ props! {
         LineAlign = "lineAlign": ValueType::Token(&LINE_ALIGN),
         HeadEnd = "headEnd": ValueType::Token(&LINE_END),
         TailEnd = "tailEnd": ValueType::Token(&LINE_END),
+        TextFill = "textFill": ValueType::Text,
+        TextOutline = "textOutline": ValueType::Text,
+        TextOutlineColor = "textOutline.color": ValueType::Text,
+        TextOutlineWidth = "textOutline.width": ValueType::Text,
+        Superscript = "superscript": ValueType::Bool; write,
+        Subscript = "subscript": ValueType::Bool; write,
         TextWarp = "textWarp": ValueType::Text,
         Opacity = "opacity": ValueType::Number,
         LineOpacity = "lineOpacity": ValueType::Number,
@@ -911,6 +921,10 @@ props! {
         Cap = "cap": ValueType::Token(&CAPS),
         Kern = "kern": ValueType::Int,
         Lang = "lang": ValueType::Text,
+        TextFill = "textFill": ValueType::Text,
+        TextOutline = "textOutline": ValueType::Text,
+        TextOutlineColor = "textOutline.color": ValueType::Text,
+        TextOutlineWidth = "textOutline.width": ValueType::Text,
         Link = "link": ValueType::Text,
         Tooltip = "tooltip": ValueType::Text,
     }
@@ -1936,6 +1950,12 @@ pub(super) enum TextSetter {
     LineReduction,
     /// The preset shape the text follows (`a:prstTxWarp`).
     TextWarp,
+    /// A color, a gradient or no fill for the glyphs.
+    TextFill,
+    /// The outline of the glyphs (`a:rPr/a:ln`).
+    TextOutline(OutlinePart),
+    /// Raised or lowered text, by this baseline offset.
+    Script(i32),
     Level,
     Tabs,
     ParagraphLang,
@@ -2112,7 +2132,26 @@ const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
     spec
 }
 
-const RUN_WRITE_COUNT: usize = RUN_FIELDS.len() + 2;
+/// The setters of `textOutline`, `textOutline.color`, `textOutline.width`,
+/// `superscript` and `subscript`.
+const GLYPH_SETTERS: [TextSetter; 5] = [
+    TextSetter::TextOutline(OutlinePart::Whole),
+    TextSetter::TextOutline(OutlinePart::Color),
+    TextSetter::TextOutline(OutlinePart::Width),
+    TextSetter::Script(30_000),
+    TextSetter::Script(-25_000),
+];
+
+/// The write-only spec of each of [`GLYPH_SETTERS`].
+const GLYPH_SPECS: [PropSpec; 5] = [
+    write_only("textOutline", ValueType::Text),
+    write_only("textOutline.color", ValueType::Text),
+    write_only("textOutline.width", ValueType::Text),
+    write_only("superscript", ValueType::Bool),
+    write_only("subscript", ValueType::Bool),
+];
+
+const RUN_WRITE_COUNT: usize = RUN_FIELDS.len() + 4;
 const fn run_write_entries() -> [crate::registry::Entry<TextSetter>; RUN_WRITE_COUNT] {
     use crate::registry::Entry;
     let mut entries = [Entry::read(RUN_FIELDS[0]); RUN_WRITE_COUNT];
@@ -2147,6 +2186,12 @@ const fn run_write_entries() -> [crate::registry::Entry<TextSetter>; RUN_WRITE_C
             text_add_entry(spec, TextSetter::Highlight)
         } else if index == RunKey::Cap as usize {
             text_add_entry(spec, TextSetter::Cap)
+        } else if index == RunKey::TextFill as usize {
+            text_add_entry(spec, TextSetter::TextFill)
+        } else if index >= RunKey::TextOutline as usize
+            && index <= RunKey::TextOutlineWidth as usize
+        {
+            text_add_entry(spec, GLYPH_SETTERS[index - RunKey::TextOutline as usize])
         } else if index == RunKey::Baseline as usize {
             text_add_entry(spec, TextSetter::Baseline)
         } else if index == RunKey::Link as usize {
@@ -2162,10 +2207,12 @@ const fn run_write_entries() -> [crate::registry::Entry<TextSetter>; RUN_WRITE_C
         text_add_entry(write_only("text", ValueType::Text), TextSetter::Text);
     entries[RUN_FIELDS.len() + 1] =
         text_add_entry(write_only("font", ValueType::Text), TextSetter::Font);
+    entries[RUN_FIELDS.len() + 2] = text_add_entry(GLYPH_SPECS[3], GLYPH_SETTERS[3]);
+    entries[RUN_FIELDS.len() + 3] = text_add_entry(GLYPH_SPECS[4], GLYPH_SETTERS[4]);
     entries
 }
 /// OfficeCLI's run aliases of writable properties (`run.json`).
-const RUN_WRITE_ALIASES: [crate::registry::Alias; 3] = {
+const RUN_WRITE_ALIASES: [crate::registry::Alias; 4] = {
     use crate::registry::Alias;
     let font = RUN_FIELDS.len() + 1;
     [
@@ -2181,9 +2228,13 @@ const RUN_WRITE_ALIASES: [crate::registry::Alias; 3] = {
             name: "font.name",
             entry: font,
         },
+        Alias {
+            name: "textGradient",
+            entry: RunKey::TextFill as usize,
+        },
     ]
 };
-pub(super) const RUN_WRITE_TABLE: crate::registry::Table<TextSetter, RUN_WRITE_COUNT, 3> =
+pub(super) const RUN_WRITE_TABLE: crate::registry::Table<TextSetter, RUN_WRITE_COUNT, 4> =
     crate::registry::Table::new(run_write_entries(), RUN_WRITE_ALIASES);
 pub(crate) static RUN_CAPABILITY_PROPS: &[PropSpec] =
     &keys::extend::<{ RUN_WRITE_COUNT + keys::TEXT.len() - 2 }>(
@@ -2194,7 +2245,7 @@ pub(crate) static RUN_CAPABILITY_PROPS: &[PropSpec] =
 
 pub(super) static RUN_PROPS: &[PropSpec] = RUN_CAPABILITY_PROPS.split_at(RUN_FIELDS.len()).0;
 
-const PARAGRAPH_WRITE_COUNT: usize = PARAGRAPH_PROPS.len() + 7;
+const PARAGRAPH_WRITE_COUNT: usize = PARAGRAPH_PROPS.len() + 12;
 const fn paragraph_write_entries() -> [crate::registry::Entry<TextSetter>; PARAGRAPH_WRITE_COUNT] {
     use crate::registry::Entry;
     let mut entries = [Entry::read(PARAGRAPH_PROPS[0]); PARAGRAPH_WRITE_COUNT];
@@ -2231,6 +2282,11 @@ const fn paragraph_write_entries() -> [crate::registry::Entry<TextSetter>; PARAG
         write_only("strike", ValueType::Token(&STRIKE)),
         TextSetter::Strike,
     );
+    let mut i = 0;
+    while i < GLYPH_SPECS.len() {
+        entries[base + 7 + i] = text_add_entry(GLYPH_SPECS[i], GLYPH_SETTERS[i]);
+        i += 1;
+    }
     entries
 }
 /// OfficeCLI's paragraph aliases of writable properties (`paragraph.json`).
@@ -2265,7 +2321,7 @@ pub(crate) static PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &PARAGRAPH_WRITE_TAB
 pub(super) static PARAGRAPH_READ_PROPS: &[PropSpec] =
     PARAGRAPH_CAPABILITY_PROPS.split_at(PARAGRAPH_PROPS.len()).0;
 
-const CELL_WRITE_COUNT: usize = CELL_PROPS.len() + 12;
+const CELL_WRITE_COUNT: usize = CELL_PROPS.len() + 17;
 const fn cell_write_entries() -> [crate::registry::Entry<TextSetter>; CELL_WRITE_COUNT] {
     use litchi_pptx::opened::CellMargin;
     let mut entries = [text_entry(CELL_PROPS[0], TextSetter::Fill); CELL_WRITE_COUNT];
@@ -2352,6 +2408,11 @@ const fn cell_write_entries() -> [crate::registry::Entry<TextSetter>; CELL_WRITE
         TextSetter::Strike,
     );
     entries[base + 9] = text_entry(write_only("padding", EXTENT), TextSetter::Padding);
+    let mut i = 0;
+    while i < GLYPH_SPECS.len() {
+        entries[base + 12 + i] = text_entry(GLYPH_SPECS[i], GLYPH_SETTERS[i]);
+        i += 1;
+    }
     let mut i = 0;
     while i < 4 {
         let (index, spec) = if i < 2 {
@@ -2498,6 +2559,12 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
             Some(ShapeSetter::Format(TextSetter::LineReduction))
         } else if index == ShapeKey::TextWarp as usize {
             Some(ShapeSetter::Format(TextSetter::TextWarp))
+        } else if index == ShapeKey::TextFill as usize {
+            Some(ShapeSetter::Format(TextSetter::TextFill))
+        } else if index >= ShapeKey::TextOutline as usize && index <= ShapeKey::Subscript as usize {
+            Some(ShapeSetter::Format(
+                GLYPH_SETTERS[index - ShapeKey::TextOutline as usize],
+            ))
         } else if index == ShapeKey::Rotation as usize {
             Some(ShapeSetter::Format(TextSetter::Drawing(
                 DrawingKey::Rotation,
@@ -2598,7 +2665,7 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
 }
 /// OfficeCLI's shape aliases of writable properties (`shape.json`): the
 /// corpus scripts size shapes with `w`/`h` and set `fontSize`.
-const SHAPE_ALIAS_COUNT: usize = 16;
+const SHAPE_ALIAS_COUNT: usize = 17;
 const SHAPE_WRITE_ALIASES: [crate::registry::Alias; SHAPE_ALIAS_COUNT] = {
     const fn alias(name: &'static str, entry: ShapeKey) -> crate::registry::Alias {
         crate::registry::Alias {
@@ -2623,6 +2690,7 @@ const SHAPE_WRITE_ALIASES: [crate::registry::Alias; SHAPE_ALIAS_COUNT] = {
         alias("3d.depth", ShapeKey::Depth),
         alias("lightRig", ShapeKey::Lighting),
         alias("wordArt", ShapeKey::TextWarp),
+        alias("textGradient", ShapeKey::TextFill),
     ]
 };
 const SHAPE_DEFINITIONS: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, SHAPE_ALIAS_COUNT> =

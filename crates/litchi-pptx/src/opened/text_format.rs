@@ -44,9 +44,12 @@ mod shape_style;
 pub use shape_style::{LinearGradient, ShapeStyle};
 #[path = "body_format.rs"]
 mod body_format;
+#[path = "glyph_format.rs"]
+mod glyph_format;
 #[path = "shape_3d.rs"]
 pub mod shape_3d;
 pub use body_format::TextFrameFormat;
+pub use glyph_format::{GlyphFill, GlyphOutline};
 pub(super) mod advance;
 pub(super) mod background;
 mod background_attributes;
@@ -2196,6 +2199,18 @@ fn rewrite_scoped_rpr(
         });
     }
     let extra = &properties.character;
+    if let Some(fill) = extra.fill {
+        changes.push(fill.change(element, prefix, properties.strict)?);
+    }
+    if let Some(outline) = extra.outline {
+        changes.push(GlyphOutline::change(
+            outline,
+            element,
+            prefix,
+            properties.strict,
+            scope,
+        )?);
+    }
     if let Some(value) = extra.caps {
         attributes.push((b"cap", value.map(|v| v.token().as_bytes())));
     }

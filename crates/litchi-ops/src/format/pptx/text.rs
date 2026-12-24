@@ -21,6 +21,7 @@ use litchi_pptx::table::shape::TableIndex;
 
 use super::node::TableItem;
 use super::spec::{Kind, ParagraphKey, RunKey, ShapeKey};
+use super::write::text::glyph::{Part as OutlinePart, outline_text};
 use crate::error::Result;
 use crate::node::Value;
 use crate::value::{Color, Rgba, Scheme, System, Transform, TransformKind};
@@ -307,6 +308,14 @@ impl<'a> Facts<'a> {
             ShapeKey::Spacing => run_value(self.first?, RunKey::Spacing),
             ShapeKey::Color if !self.mixed_color => character(RunKey::Color),
             ShapeKey::Lang => uniform_character(self.paragraphs, RunKey::Lang),
+            ShapeKey::TextFill => uniform_character(self.paragraphs, RunKey::TextFill),
+            ShapeKey::TextOutline => uniform_character(self.paragraphs, RunKey::TextOutline),
+            ShapeKey::TextOutlineColor => {
+                uniform_character(self.paragraphs, RunKey::TextOutlineColor)
+            },
+            ShapeKey::TextOutlineWidth => {
+                uniform_character(self.paragraphs, RunKey::TextOutlineWidth)
+            },
             ShapeKey::Kern => uniform_character(self.paragraphs, RunKey::Kern),
             _ => None,
         }
@@ -486,6 +495,24 @@ pub(crate) fn run_value(properties: &RunProperties, key: RunKey) -> Option<Value
         RunKey::Kern => properties
             .kerning
             .map(|kerning| Value::Int(i64::from(kerning.get()))),
+        RunKey::TextFill => match properties.fill.as_ref()? {
+            litchi_drawingml::text::body::TextFill::None => Some(Value::Token("none")),
+            litchi_drawingml::text::body::TextFill::Gradient => {
+                let gradient = properties.paint.as_ref()?.gradient.as_ref()?;
+                crate::format::paint::gradient_text(gradient, false)
+                    .map(|text| Value::Text(Cow::Owned(text)))
+            },
+            _ => None,
+        },
+        RunKey::TextOutline | RunKey::TextOutlineColor | RunKey::TextOutlineWidth => {
+            let part = match key {
+                RunKey::TextOutline => OutlinePart::Whole,
+                RunKey::TextOutlineColor => OutlinePart::Color,
+                _ => OutlinePart::Width,
+            };
+            let outline = properties.paint.as_ref()?.outline.as_ref()?;
+            outline_text(outline, part).map(|text| Value::Text(Cow::Owned(text)))
+        },
         // Resolved through the slide's relationships by the node layer.
         RunKey::Link | RunKey::Tooltip => None,
         RunKey::Lang => properties

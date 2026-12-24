@@ -1,5 +1,6 @@
 //! Rich text formatting on shapes, paragraphs, runs and table cells, staged
 //! through the native `set_text_properties` edits of both PPTX owners.
+pub(in crate::format::pptx) mod glyph;
 mod paragraph;
 use super::{Commit, Editable, Pptx, Proof, allocation, bound, error, validate_text};
 use crate::format::pptx::Nav;
@@ -10,7 +11,7 @@ use crate::format::pptx::spec::{
 use crate::registry::{Operation, Table};
 use crate::target::TargetArg;
 use crate::transaction::{LimitKind, SemanticLimits};
-use crate::value::{Base, Scalar};
+use crate::value::{Base, Color, ColorContext, Scalar};
 use crate::{Code, Props, Result};
 use litchi_core::Position;
 use litchi_drawingml::geom::Preset;
@@ -90,6 +91,7 @@ pub(in crate::format::pptx) struct TextValues {
     frame: TextFrameFormat,
     drawing: DrawingFormat,
     style: Option<Box<super::super::style::Assignments>>,
+    glyph: Option<Box<glyph::Glyph>>,
     align: Option<Option<Alignment>>,
     underline: Option<Option<Underline>>,
     strike: Option<Option<Strike>>,
@@ -218,6 +220,10 @@ impl TextValues {
         format.east_asian = self.east_asian.as_ref().map(|v| v.as_deref());
         format.complex_script = self.complex_script.as_ref().map(|v| v.as_deref());
         format.language = self.language.as_ref().map(|v| v.as_deref());
+        if let Some(glyph) = &self.glyph {
+            format.fill = glyph.fill();
+            format.outline = glyph.outline();
+        }
         format
     }
 
@@ -227,6 +233,7 @@ impl TextValues {
 
     fn has_separate_format(&self) -> bool {
         self.style.is_some()
+            || self.glyph.is_some()
             || self.adjustments.is_some()
             || self.span != [None; 2]
             || !self.borders.is_empty()
@@ -366,6 +373,7 @@ impl TextValues {
             .saturating_add(self.tabs.as_deref().map_or(0, size_of_val))
             .saturating_add(self.adjustments.as_ref().map_or(0, |a| a.bytes))
             .saturating_add(self.style.as_ref().map_or(0, |s| s.bytes))
+            .saturating_add(self.glyph.as_ref().map_or(0, |g| g.charge()))
             .saturating_add(border_charge(self.borders.len()))
             .saturating_add(FORMAT_BYTES)
     }
@@ -484,6 +492,9 @@ impl TextValues {
             TextSetter::FontScale => self.frame.font_scale.is_some(),
             TextSetter::LineReduction => self.frame.line_reduction.is_some(),
             TextSetter::TextWarp => self.frame.warp.is_some(),
+            TextSetter::TextFill => self.glyph.as_ref().is_some_and(|g| g.has_fill()),
+            TextSetter::TextOutline(part) => self.glyph.as_ref().is_some_and(|g| g.has(part)),
+            TextSetter::Script(_) => self.character.baseline.is_some(),
             TextSetter::Style(key) => self.style.as_ref().is_some_and(|s| s.has(key)),
             TextSetter::Drawing(key) => key.assigned(&self.drawing),
             TextSetter::Align => self.align.is_some(),
@@ -913,6 +924,32 @@ impl TextValues {
                     _ => unreachable!("text frame registry type"),
                 });
             },
+            TextSetter::TextFill => {
+                let color = match value {
+                    Some(Scalar::Text(text)) => {
+                        if self.glyph.get_or_insert_default().stage_fill(text)? {
+                            return Ok(());
+                        }
+                        let color = Color::parse(text.trim(), ColorContext::Drawing)
+                            .map_err(|_| invalid_format())?;
+                        Some(Scalar::Color(color))
+                    },
+                    None => None,
+                    _ => unreachable!("text coercion"),
+                };
+                self.stage(TextSetter::Color, color, limits)?;
+            },
+            TextSetter::TextOutline(part) => {
+                self.glyph
+                    .get_or_insert_default()
+                    .stage_outline(part, value)?;
+            },
+            TextSetter::Script(offset) => {
+                self.character.baseline = Some(match value {
+                    Some(Scalar::Bool(true)) => Some(offset),
+                    _ => None,
+                });
+            },
             TextSetter::TextWarp => {
                 self.frame.warp = Some(match value {
                     Some(Scalar::Text(v)) => super::super::style::text_warp(v.trim())?,
@@ -1037,12 +1074,11 @@ pub(in crate::format::pptx) fn shape_fill(text: &str) -> Result<ShapeFill> {
     if text.trim().eq_ignore_ascii_case("none") {
         return Ok(ShapeFill::None);
     }
-    let color =
-        crate::value::Color::parse(text, crate::value::ColorContext::Drawing).map_err(|_| {
-            error(Code::InvalidValue, "a shape fill is `none` or a colour")
-                .with_property_wire("fill")
-                .with_suggestion("use none, a hex colour such as 1F4E79, or a colour name")
-        })?;
+    let color = Color::parse(text, ColorContext::Drawing).map_err(|_| {
+        error(Code::InvalidValue, "a shape fill is `none` or a colour")
+            .with_property_wire("fill")
+            .with_suggestion("use none, a hex colour such as 1F4E79, or a colour name")
+    })?;
     let (color, alpha) = rgb(&color).map_err(|error| error.with_property_wire("fill"))?;
     Ok(match alpha {
         Some(a) => ShapeFill::Rgba(color, a),
@@ -1092,7 +1128,7 @@ fn font_size(points: f64) -> Result<u32> {
     Ok(hundredths as u32)
 }
 
-fn rgb(color: &crate::value::Color) -> Result<(Rgb, Option<u8>)> {
+fn rgb(color: &Color) -> Result<(Rgb, Option<u8>)> {
     match color.base() {
         Base::Rgb(value) if color.transforms().is_empty() => Ok((
             Rgb([value.red(), value.green(), value.blue()]),
@@ -1108,7 +1144,7 @@ fn rgb(color: &crate::value::Color) -> Result<(Rgb, Option<u8>)> {
 
 /// A table cell fill colour: RGB, or a theme colour without
 /// transforms.
-pub(in crate::format::pptx) fn cell_fill(color: &crate::value::Color) -> Result<CellFill> {
+pub(in crate::format::pptx) fn cell_fill(color: &Color) -> Result<CellFill> {
     if let Base::Scheme(scheme) = color.base()
         && color.transforms().is_empty()
     {

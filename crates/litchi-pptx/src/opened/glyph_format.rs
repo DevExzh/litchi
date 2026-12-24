@@ -1,0 +1,119 @@
+//! Fill and outline of the glyphs of a run.
+use super::drawing_format::{empty, line_rank};
+use super::shape_style::LinearGradient;
+use super::{ChildChange, Node, Result, child, element_attribute, root};
+use litchi_drawingml::chart::edit::formatting::Color;
+use litchi_drawingml::fill;
+use quick_xml::name::NamespaceResolver;
+
+/// A fill of the glyphs other than one color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum GlyphFill<'a> {
+    /// No fill (`a:noFill`).
+    None,
+    /// A linear gradient.
+    Linear(&'a LinearGradient),
+}
+
+/// Changes to the outline of the glyphs. An absent field leaves the property
+/// alone, an inner `None` removes it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct GlyphOutline {
+    /// Line width in EMU.
+    pub width: Option<Option<u32>>,
+    /// Color, and opacity in thousandths of a percent.
+    pub color: Option<Option<(Color, Option<u32>)>>,
+}
+
+impl GlyphFill<'_> {
+    pub(super) fn change(self, xml: &[u8], prefix: &[u8], strict: bool) -> Result<ChildChange> {
+        let bytes = match self {
+            Self::None => empty(prefix, "noFill"),
+            Self::Linear(gradient) => {
+                let bytes =
+                    fill::linear_xml(prefix, &gradient.0, &gradient.1, gradient.2, strict, false)?
+                        .into_bytes();
+                let node = root(xml)?;
+                match child(xml, &super::children(xml, &node)?, b"gradFill") {
+                    Some(old) => {
+                        fill::direct::preserve_mapping(&xml[old.span.clone()], bytes, true)?
+                    },
+                    None => bytes,
+                }
+            },
+        };
+        Ok(ChildChange {
+            rank: 1,
+            bytes: Some(bytes),
+        })
+    }
+}
+
+impl GlyphOutline {
+    /// Rewrite the `a:ln` of the run properties `xml`, `None` to remove it.
+    pub(super) fn change(
+        outline: Option<Self>,
+        xml: &[u8],
+        prefix: &[u8],
+        strict: bool,
+        scope: Option<&NamespaceResolver>,
+    ) -> Result<ChildChange> {
+        let Some(outline) = outline else {
+            return Ok(ChildChange {
+                rank: 0,
+                bytes: None,
+            });
+        };
+        let node = root(xml)?;
+        let kids = super::drawing_children(xml, &node, scope)?;
+        let fresh = empty(prefix, "ln");
+        let old =
+            child(xml, &kids, b"ln").map_or(fresh.as_slice(), |n: &Node| &xml[n.span.clone()]);
+        let width = outline.width.map(|w| w.map(|w| w.to_string()));
+        let mut attributes: Vec<(&[u8], Option<&[u8]>)> = Vec::new();
+        if let Some(width) = &width
+            && element_attribute(old, b"w")?.as_deref().map(str::trim) != width.as_deref()
+        {
+            attributes.push((b"w", width.as_deref().map(str::as_bytes)));
+        }
+        let prefix = root(old)?.prefix(old);
+        let mut changes = Vec::new();
+        if let Some(color) = outline.color {
+            let bytes = match color {
+                Some((color, alpha)) => {
+                    let color = match alpha {
+                        Some(alpha) => fill::effect_color(prefix, color, alpha, strict)?,
+                        None => fill::color_xml(prefix, color, false),
+                    };
+                    let name = super::qualified(prefix, "solidFill");
+                    Some(
+                        [
+                            b"<",
+                            name.as_slice(),
+                            b">",
+                            color.as_bytes(),
+                            b"</",
+                            &name,
+                            b">",
+                        ]
+                        .concat(),
+                    )
+                },
+                None => None,
+            };
+            changes.push(ChildChange { rank: 0, bytes });
+        }
+        Ok(ChildChange {
+            rank: 0,
+            bytes: Some(super::rewrite_scoped_properties(
+                old,
+                &attributes,
+                &changes,
+                line_rank,
+                scope,
+            )?),
+        })
+    }
+}

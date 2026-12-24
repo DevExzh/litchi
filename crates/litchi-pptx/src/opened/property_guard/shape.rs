@@ -11,6 +11,7 @@ pub(super) fn edited_slot<'a>(parent: &[u8], name: &'a [u8]) -> Option<&'a [u8]>
         },
         (b"spPr", b"scene3d" | b"sp3d")
         | (b"bodyPr", b"prstTxWarp")
+        | (b"rPr" | b"endParaRPr", b"ln")
         | (b"scene3d", b"camera" | b"lightRig")
         | (b"sp3d", b"bevelT" | b"bevelB") => Some(name),
         (p, b"alpha") if color(p) => Some(name),

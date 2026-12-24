@@ -12,7 +12,7 @@ const VALUES: [(&str, &str, &str); 5] = [
 ];
 
 /// The slide without the line break a rewritten part leaves out.
-fn content(file: &File) -> String {
+pub(super) fn content(file: &File) -> String {
     slide_xml(file).replace("\r\n", "")
 }
 

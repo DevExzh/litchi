@@ -99,9 +99,9 @@ pub(crate) use text_format::guard as property_guard;
 pub use text_format::inheritance::{TableTextStyles, TextStyle, TextStyles};
 pub use text_format::shape_3d;
 pub use text_format::{
-    CellFill, CellMargin, CharacterFormat, DrawingFormat, LinearGradient, ListStyle, MAX_FONT_SIZE,
-    MAX_TYPEFACE_BYTES, MIN_FONT_SIZE, ParagraphFormat, Rgb, ShapeFill, ShapeStyle, TextAssignment,
-    TextBody, TextFrameFormat, TextProperties, TextTarget,
+    CellFill, CellMargin, CharacterFormat, DrawingFormat, GlyphFill, GlyphOutline, LinearGradient,
+    ListStyle, MAX_FONT_SIZE, MAX_TYPEFACE_BYTES, MIN_FONT_SIZE, ParagraphFormat, Rgb, ShapeFill,
+    ShapeStyle, TextAssignment, TextBody, TextFrameFormat, TextProperties, TextTarget,
 };
 pub(crate) use text_format::{
     TextChange, stage_text_properties_with_limits, stage_text_property_chunks_with_limits,
