@@ -79,6 +79,7 @@ enum State {
         container: TreeContainer,
         handles: Option<Handles>,
         counters: [u32; 8],
+        order: u32,
         layouts: Option<(u32, u32, bool)>,
         notes: bool,
         comments: bool,
@@ -233,6 +234,7 @@ impl<'f> Children<'f> {
                     container,
                     handles,
                     counters,
+                    order,
                     layouts,
                     notes,
                     comments,
@@ -255,7 +257,9 @@ impl<'f> Children<'f> {
                         *layouts = None;
                     }
                     if let Some(handles) = handles {
-                        if let Some(node) = next_tree(file, kinds, *container, handles, counters) {
+                        if let Some(node) =
+                            next_tree(file, kinds, *container, handles, counters, order)
+                        {
                             return Ok(Some(node));
                         }
                     }
@@ -482,30 +486,22 @@ fn next_tree<'f>(
     container: TreeContainer,
     handles: &mut Handles,
     counters: &mut [u32; 8],
+    order: &mut u32,
 ) -> Option<Node<'f>> {
     for handle in handles.by_ref() {
         let Some(kind) = steps::tree_kind(&handle) else {
+            // An unlisted graphic frame still occupies a stacking position.
+            *order += u32::from(super::node::is_content(&handle));
             continue;
         };
+        *order += 1;
         let counter = &mut counters[slot(kind)];
         let ordinal = *counter;
         *counter += 1;
         if kinds.contains(kind) {
-            return Some(Node::new(
-                file,
-                Item::Tree(match container {
-                    TreeContainer::Slide(slide) => TreeItem::new(slide, kind, handle, ordinal),
-                    TreeContainer::Master(master) => {
-                        TreeItem::new_master(master, kind, handle, ordinal)
-                    },
-                    TreeContainer::Layout { master, position } => {
-                        TreeItem::new_layout(master, position, kind, handle, ordinal)
-                    },
-                    container @ TreeContainer::Notes(_) => {
-                        TreeItem::in_container(container, kind, handle, ordinal)
-                    },
-                }),
-            ));
+            let mut tree = TreeItem::in_container(container, kind, handle, ordinal);
+            tree.order = *order;
+            return Some(Node::new(file, Item::Tree(tree)));
         }
     }
     None
@@ -559,6 +555,7 @@ impl State {
                     container: TreeContainer::Slide(slide.position),
                     handles,
                     counters: [0; 8],
+                    order: 0,
                     layouts: None,
                     notes,
                     comments,
@@ -585,6 +582,7 @@ impl State {
                     container: TreeContainer::Master(master.position),
                     handles,
                     counters: [0; 8],
+                    order: 0,
                     layouts: (layout_end > 0).then_some((
                         0,
                         layout_end,
@@ -606,6 +604,7 @@ impl State {
                     },
                     handles: Some(layout.scene(file)?.roots()),
                     counters: [0; 8],
+                    order: 0,
                     layouts: None,
                     notes: false,
                     comments: false,
@@ -617,6 +616,7 @@ impl State {
                     container: tree.container,
                     handles: Some(tree.handle.children()),
                     counters: [0; 8],
+                    order: 0,
                     layouts: None,
                     notes: false,
                     comments: false,
