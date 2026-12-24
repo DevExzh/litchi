@@ -1708,16 +1708,16 @@ impl<'f> Node<'f> {
             Item::Hyperlink(item) => (HYPERLINK_PROPS, PropKind::Hyperlink(item)),
             Item::Equation(item) => (EQUATION_PROPS, PropKind::Equation(item)),
         };
-        let mut props = Props { kind };
-        let mut visible = table;
+        // Return the local projection directly on walks and dumps.
         if resolve && let Some(full) = super::effective::table(self) {
-            let values = super::effective::read(self, &props);
-            props = Props {
-                kind: PropKind::Resolved(Box::new((props, table.len(), values))),
+            let local = Props { kind };
+            let values = super::effective::read(self, &local);
+            let props = Props {
+                kind: PropKind::Resolved(Box::new((local, table.len(), values))),
             };
-            visible = full;
+            return Ok(Format::new(full, Source::Pptx(props)));
         }
-        Ok(Format::new(visible, Source::Pptx(props)))
+        Ok(Format::new(table, Source::Pptx(Props { kind })))
     }
 }
 
@@ -1879,7 +1879,6 @@ fn optional<T: Default>(result: std::result::Result<T, impl Into<Error>>) -> Res
 }
 
 enum PropKind<'a> {
-    Resolved(Box<(Props<'a>, usize, super::effective::Values)>),
     Section(&'a SectionItem),
     Animation(&'a litchi_pptx::animations::EffectInstance),
     Root {
@@ -1925,6 +1924,7 @@ enum PropKind<'a> {
     Media(Box<MediaProps<'a>>),
     Equation(&'a super::equations::EquationItem),
     Empty,
+    Resolved(Box<(Props<'a>, usize, super::effective::Values)>),
 }
 
 /// A shape-tree element's values. Fallible leaf properties are decoded while
@@ -2522,14 +2522,6 @@ impl<'a> Props<'a> {
     /// The value of the property at `index` of the node's table, if set.
     pub(crate) fn get(&self, index: usize) -> Option<Value<'a>> {
         match &self.kind {
-            PropKind::Resolved(values) => {
-                let (local, start, extra) = &**values;
-                if index < *start {
-                    local.get(index)
-                } else {
-                    extra.get(index - *start)?.clone()
-                }
-            },
             PropKind::Root {
                 size,
                 settings: s,
@@ -2764,6 +2756,14 @@ impl<'a> Props<'a> {
                 MediaKey::TrimStart => props.trim.0.clone().map(|ms| Value::Text(Cow::Owned(ms))),
                 MediaKey::TrimEnd => props.trim.1.clone().map(|ms| Value::Text(Cow::Owned(ms))),
                 _ => props.tree.frame(FrameKey::at(index)?),
+            },
+            PropKind::Resolved(values) => {
+                let (local, start, extra) = &**values;
+                if index < *start {
+                    local.get(index)
+                } else {
+                    extra.get(index - *start)?.clone()
+                }
             },
             PropKind::Empty => None,
         }
