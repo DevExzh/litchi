@@ -22,6 +22,10 @@ pub(super) fn check(
     v: &PropValue<'_>,
     supplied: &str,
 ) -> Result<()> {
+    // The character writer compares repeated script and effect values after coercion.
+    if (spec::PARAGRAPH_CHARACTER..spec::PARAGRAPH_PROPS.len()).contains(&index) {
+        return Ok(());
+    }
     let primary = match index {
         36..=39 => index - 8,
         40 | 41 => 11,

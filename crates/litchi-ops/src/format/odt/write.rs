@@ -341,11 +341,11 @@ fn translate(
     node: Option<&Node<'_>>,
 ) -> Result<Staged> {
     let mut staged = Staged::default();
-    let mut seen = 0_u128;
+    let mut character = formatting::CharacterAssignments::default();
     let mut paragraph = matches!(kind, Kind::Paragraph | Kind::Heading)
         .then(|| paragraph::Assignments::new(props, node));
     let specs = spec::SPEC.elements[kind as usize].props;
-    for (key, value) in props.iter() {
+    for (position, (key, value)) in props.iter().enumerate() {
         let name = if paragraph.is_some() {
             paragraph::spelling(key.as_str())
         } else {
@@ -381,16 +381,7 @@ fn translate(
         {
             continue;
         }
-        if matches!(kind, Kind::Run | Kind::Paragraph | Kind::Heading)
-            && formatting::stage(
-                kind,
-                index,
-                &mut seen,
-                props,
-                (supplied, value),
-                &mut staged.text_properties,
-            )?
-        {
+        if character.collect(kind, index, props, position)? {
             continue;
         }
         let coerced = coerce(value, spec.ty, key)?;
@@ -503,6 +494,7 @@ fn translate(
             },
         }
     }
+    character.apply(props, &mut staged.text_properties)?;
     staged.cell_text = kind == Kind::Cell
         && (!staged.text_properties.is_empty() || !staged.paragraph_properties.is_empty());
     Ok(staged)

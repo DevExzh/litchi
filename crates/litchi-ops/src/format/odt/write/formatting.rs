@@ -66,54 +66,62 @@ pub(super) fn set(
     Ok(())
 }
 
-/// Apply the shared character block and catch aliases before the legacy
-/// paragraph and character slots are translated.
-pub(super) fn stage(
-    kind: Kind,
-    index: usize,
-    seen: &mut u128,
-    props: &super::Props<'_>,
-    (name, value): (&str, &super::PropValue<'_>),
-    text: &mut TextPropertyUpdate,
-) -> Result<bool> {
-    let bit = 1_u128 << index;
-    if *seen & bit != 0 {
-        return Err(conflict(name));
-    }
-    *seen |= bit;
-    let base = if kind == Kind::Run {
-        14
-    } else {
-        spec::PARAGRAPH_CHARACTER
-    };
-    if index >= base && (kind == Kind::Run || index < spec::PARAGRAPH_PROPS.len()) {
-        character(index - base, name, value, text).map_err(|e| e.with_property_wire(name))?;
-        if text.strike == Some(false) && text.effects.double_strike == Some(true) {
-            return Err(conflict(name));
-        }
-        return Ok(true);
-    }
-    let Some(slot) = slot(kind, index) else {
-        return Ok(false);
-    };
-    match slot {
-        15 if text.effects.double_strike == Some(true) => {
-            if !bool_of(
-                super::coerce(value, crate::value::ValueType::Bool, "strike")?,
-                "strike",
-            )? {
-                return Err(conflict(name));
+const FIRST: usize = 14;
+
+/// Keep the original assignments for script and effect keys. Applying them
+/// after the plain keys preserves last-wins on the original run properties
+/// and lets explicit script values override them in either input order.
+#[derive(Default)]
+pub(super) struct CharacterAssignments {
+    positions: [Option<usize>; spec::RUN_PROPS.len() - FIRST],
+}
+
+impl CharacterAssignments {
+    pub(super) fn collect(
+        &mut self,
+        kind: Kind,
+        index: usize,
+        props: &super::Props<'_>,
+        position: usize,
+    ) -> Result<bool> {
+        let offset = match kind {
+            Kind::Run if index >= FIRST => index - FIRST,
+            Kind::Paragraph | Kind::Heading
+                if (spec::PARAGRAPH_CHARACTER..spec::PARAGRAPH_PROPS.len()).contains(&index) =>
+            {
+                index - spec::PARAGRAPH_CHARACTER
+            },
+            _ => return Ok(false),
+        };
+        if let Some(previous) = self.positions[offset] {
+            let (key, value) = &props.as_slice()[position];
+            let earlier = &props.as_slice()[previous].1;
+            let ty = spec::RUN_PROPS[FIRST + offset].ty;
+            let same = earlier
+                .with_coerced(ty, |a| value.with_coerced(ty, |b| Ok(a == b)))
+                .map_err(|e| e.with_property_wire(key.as_str()))?;
+            if !same {
+                return Err(conflict(key.as_str()));
             }
-        },
-        18 if super::find_prop(props, "font.latin").is_some() => {
-            required(super::coerce_text(value, "font")?, "font")?;
-            return Ok(true);
-        },
-        19 if text.highlight.is_some() => return Err(conflict(name)),
-        20 | 21 if super::find_prop(props, "vertAlign").is_some() => return Err(conflict(name)),
-        _ => {},
+        } else {
+            self.positions[offset] = Some(position);
+        }
+        Ok(true)
     }
-    Ok(false)
+
+    pub(super) fn apply(
+        &self,
+        props: &super::Props<'_>,
+        text: &mut TextPropertyUpdate,
+    ) -> Result<()> {
+        for (offset, position) in self.positions.iter().enumerate() {
+            let Some(position) = position else { continue };
+            let (key, value) = &props.as_slice()[*position];
+            let name = key.as_str();
+            character(offset, name, value, text).map_err(|e| e.with_property_wire(name))?;
+        }
+        Ok(())
+    }
 }
 
 fn conflict(name: &str) -> super::Error {
@@ -130,7 +138,7 @@ fn character(
     value: &super::PropValue<'_>,
     text: &mut TextPropertyUpdate,
 ) -> Result<()> {
-    let property = &spec::RUN_PROPS[14 + offset];
+    let property = &spec::RUN_PROPS[FIRST + offset];
     let key = property.name;
     if offset == 20 && value.as_text().is_some_and(|s| s.contains(';')) {
         return Err(super::refusal(
@@ -166,7 +174,13 @@ fn character(
         use litchi_odt::body::Emphasis;
         let effects = &mut text.effects;
         match offset {
-            10 => effects.double_strike = Some(bool_of(value, key)?),
+            10 => {
+                let double = bool_of(value, key)?;
+                if double && text.strike == Some(false) {
+                    return Err(conflict(supplied));
+                }
+                effects.double_strike = Some(double);
+            },
             11 => effects.hidden = Some(bool_of(value, key)?),
             12 => effects.outline = Some(bool_of(value, key)?),
             13 => effects.shadow = Some(bool_of(value, key)?),
@@ -182,18 +196,26 @@ fn character(
                 }
             },
             16 => {
-                if text.superscript.is_some() || text.subscript.is_some() {
+                let position = required(text_of(value, key)?, key)?;
+                let raised = position == "superscript";
+                let lowered = position == "subscript";
+                if text.superscript.is_some_and(|v| v != raised)
+                    || text.subscript.is_some_and(|v| v != lowered)
+                {
                     return Err(conflict(supplied));
                 }
-                let position = required(text_of(value, key)?, key)?;
-                text.superscript = Some(position == "superscript");
-                text.subscript = Some(position == "subscript");
+                text.superscript = Some(raised);
+                text.subscript = Some(lowered);
             },
             17 | 19 | 20 => {
                 let color = color_of(value, key).map_err(|_| unsupported())?;
                 if offset == 17 {
                     effects.underline_color = Some(color);
-                } else if text.highlight.replace(color.into()).is_some() {
+                } else if text
+                    .highlight
+                    .replace(color.into())
+                    .is_some_and(|old| old != color.into())
+                {
                     return Err(conflict(supplied));
                 }
             },
@@ -242,7 +264,8 @@ pub(super) fn unchanged(
     let mut source = super::super::props::Props::of(node)?;
     let mut groups = super::super::props::Groups::default();
     let specs = spec::SPEC.elements[node.element_kind() as usize].props;
-    for (key, value) in props.iter() {
+    let mut seen = 0u128;
+    for (key, value) in props.as_slice().iter().rev() {
         let Some((index, spec)) = specs
             .iter()
             .enumerate()
@@ -250,6 +273,10 @@ pub(super) fn unchanged(
         else {
             return Ok(false);
         };
+        if seen & (1 << index) != 0 {
+            continue;
+        }
+        seen |= 1 << index;
         if spec.name == "font" && super::find_prop(props, "font.latin").is_some() {
             continue;
         }
