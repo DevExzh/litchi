@@ -10,6 +10,7 @@
 
 use std::sync::Arc;
 
+use litchi_iwa_codecs::table::cells::storage as table_codec;
 use litchi_iwa_codecs::table::info as table_info_codec;
 use litchi_iwa_codecs::text::comment_storage::{
     self as comment_codec, CommentStorageLeafWrite, DateSnapshot, UuidSnapshot,
@@ -24,10 +25,11 @@ use litchi_iwa_core::archive::{
     ObjectReferenceTransition,
 };
 use litchi_iwa_core::{ArchiveObject, RawMessage};
-use litchi_iwa_protos::numbers_table_cell_storage_codec as table_codec;
 
 use crate::structure::{self, Fault as StructureFault, TableLeaf, Working, metadata};
 
+#[doc(hidden)]
+pub mod read;
 mod thread;
 
 pub use thread::{ReplyOperation, rewrite_reply};

@@ -600,7 +600,14 @@ fn write_workbook(
         let index = binding.ordinal;
         let name = &workbook.names[index];
         let usable = body.filter(|_| !dependencies[index].iter().any(|i| unavailable.contains(i)));
-        let tokens = if let Some(tokens) = usable {
+        let tokens = if let Some(mut tokens) = usable {
+            // A defined name returns the union or intersection as a reference.
+            // The cell compiler supplies a value-class PtgMemFunc at the root.
+            if let Some(first) = tokens.first_mut()
+                && *first == 0x49
+            {
+                *first = litchi_xlsb::formula::ptg_types::PTG_MEM_FUNC;
+            }
             tokens
         } else {
             recorder.dropped(
@@ -683,7 +690,10 @@ fn write_workbook(
                 if style_count <= MAX_FORMATTED_CELLS as u64 {
                     cells_styled.extend((cell.column..=last).map(|col| (cell.row, col, cell.xf)));
                 }
-            } else if cell.formula.is_none() && cell.value == Value::Blank {
+            } else if cell.formula.is_none()
+                && cell.value == Value::Blank
+                && rendered.peek().is_none_or(|(index, _)| *index != i)
+            {
                 continue;
             }
             let location = Location::Cell {
@@ -1063,17 +1073,23 @@ fn write_workbook(
                 let mut formulas = formulas.into_iter().peekable();
                 let cells =
                     crate::sheet::model::spans(&workbook.sheets[index].cells, storage.get(index))
-                        .filter(|(cell, _)| {
-                            cell.xf != 0 || cell.formula.is_some() || cell.value != Value::Blank
-                        })
+                        // Only ordinary blanks form runs. A single blank can
+                        // also be an uncached formula compiled from source text.
+                        .filter(|(cell, last)| cell.xf != 0 || cell.column == *last)
                         .flat_map(|(cell, last)| {
                             (cell.column..=last).map(move |column| (cell, column))
                         })
-                        .map(move |(cell, col)| {
-                            let plain = cell_value(workbook, &cell.value);
-                            let data = if let Some((_, parsed)) =
-                                formulas.next_if(|(at, _)| *at == (cell.row, col))
+                        .filter_map(move |(cell, col)| {
+                            let parsed = formulas.next_if(|(at, _)| *at == (cell.row, col));
+                            if parsed.is_none()
+                                && cell.xf == 0
+                                && cell.formula.is_none()
+                                && cell.value == Value::Blank
                             {
+                                return None;
+                            }
+                            let plain = cell_value(workbook, &cell.value);
+                            let data = if let Some((_, parsed)) = parsed {
                                 CellData {
                                     value: CellValue::Formula {
                                         formula: String::new(),
@@ -1093,7 +1109,7 @@ fn write_workbook(
                                     formula_flags: 0,
                                 }
                             };
-                            (cell.row, col, data)
+                            Some((cell.row, col, data))
                         });
                 Some((row, column, cells))
             },

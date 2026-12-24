@@ -11,10 +11,6 @@ use std::{fmt, str};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-#[path = "../input.rs"]
-mod input;
-use input::{take_exact, take_varint};
-
 mod read;
 #[cfg(test)]
 use read::preflight_slide_transition;

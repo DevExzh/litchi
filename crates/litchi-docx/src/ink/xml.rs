@@ -1,6 +1,7 @@
 //! Borrowed, bounded XML token validation for the DOCX Ink story scanner.
 
 use crate::ink::LimitKind;
+use litchi_core::xml::is_xml_char;
 use std::str;
 
 use litchi_ooxml_common::xml_name::is_qualified_name;
@@ -213,7 +214,7 @@ fn validate_qname(name: &[u8], resource: LimitKind) -> Result<()> {
 }
 
 fn validate_xml_characters(value: &str, resource: &'static str) -> Result<()> {
-    if value.chars().all(is_xml10_character) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(invalid_with_resource(
@@ -223,22 +224,10 @@ fn validate_xml_characters(value: &str, resource: &'static str) -> Result<()> {
     }
 }
 
-const fn is_xml10_character(value: char) -> bool {
-    matches!(
-        value,
-        '\u{9}'
-            | '\u{A}'
-            | '\u{D}'
-            | '\u{20}'..='\u{D7FF}'
-            | '\u{E000}'..='\u{FFFD}'
-            | '\u{10000}'..='\u{10FFFF}'
-    )
-}
-
 fn validate_reference_character(codepoint: u32) -> Result<()> {
     let character = char::from_u32(codepoint)
         .ok_or_else(|| invalid("XML character reference is not a Unicode scalar"))?;
-    if is_xml10_character(character) {
+    if is_xml_char(character) {
         Ok(())
     } else {
         Err(invalid(

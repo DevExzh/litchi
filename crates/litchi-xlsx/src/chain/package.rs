@@ -143,12 +143,19 @@ fn remove_staged(package: &mut OpcPackage) -> Result<bool> {
     };
     validate_part_set(package, Some(&existing.part_name))?;
     validate_part(package, &existing.part_name)?;
-    let retain_part = part_is_referenced_elsewhere(
-        package,
-        &existing.part_name,
-        &workbook_uri,
-        &existing.relationship_id,
-    )?;
+    let incoming =
+        package
+            .inbound(&existing.part_name)
+            .excluding(litchi_opc::Exclude::Relationship(
+                &workbook_uri,
+                &existing.relationship_id,
+            ));
+    // A malformed root target must not hide a part owner that already
+    // establishes retention. Without that proof, propagate the error.
+    let retain_part = match incoming.try_any() {
+        Err(_) if incoming.any() => true,
+        result => result?,
+    };
     if package.is_signed() {
         return Err(Error::Signed);
     }
@@ -407,28 +414,4 @@ fn next_relationship_id(package: &OpcPackage, workbook_uri: &PackURI) -> Result<
         }
     }
     Err(invalid("no free calculation-chain relationship ID"))
-}
-
-fn part_is_referenced_elsewhere(
-    package: &OpcPackage,
-    target: &PackURI,
-    owner: &PackURI,
-    owner_relationship: &str,
-) -> Result<bool> {
-    for part in package.iter_parts() {
-        for relationship in part.rels().iter() {
-            if part.partname() == owner && relationship.r_id() == owner_relationship {
-                continue;
-            }
-            if !relationship.is_external() && relationship.target_partname()? == *target {
-                return Ok(true);
-            }
-        }
-    }
-    for relationship in package.rels().iter() {
-        if !relationship.is_external() && relationship.target_partname()? == *target {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }

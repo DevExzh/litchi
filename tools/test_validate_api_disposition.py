@@ -99,13 +99,9 @@ class DispositionValidationTests(unittest.TestCase):
                 "litchi_iwa_codecs::keynote::media_lifecycle::BuildLifecycleEdit",
                 "litchi_iwa_codecs::keynote::media_lifecycle::BuildChunkLifecycleEdit",
                 "litchi_iwa_codecs::keynote::media_lifecycle::node_cache::SlideNodeBuildCacheEdit",
-            )
-        ] + [
-            ("litchi-iwa-protos", "edit_type", path)
-            for path in (
-                "litchi_iwa_protos::numbers_table_cell_storage_codec::TableDataListEntryRefCountEdit",
-                "litchi_iwa_protos::numbers_table_cell_storage_codec::HeaderSizeEdit",
-                "litchi_iwa_protos::numbers_table_cell_storage_codec::ControlCellSpecTableReferenceEdit",
+                "litchi_iwa_codecs::table::cells::storage::TableDataListEntryRefCountEdit",
+                "litchi_iwa_codecs::table::cells::storage::HeaderSizeEdit",
+                "litchi_iwa_codecs::table::cells::storage::ControlCellSpecTableReferenceEdit",
             )
         ]
         schema_paths = (
@@ -166,16 +162,16 @@ class DispositionValidationTests(unittest.TestCase):
                 "litchi_iwa_protos::tswp::UndoTransaction",
             ),
             (
-                "WIRE_REQUEST", "litchi-iwa-protos", "edit_type",
-                "litchi_iwa_protos::numbers_table_cell_storage_codec::CommentStorageTableReferenceEdit",
+                "WIRE_REQUEST", "litchi-iwa-codecs", "edit_type",
+                "litchi_iwa_codecs::table::cells::storage::CommentStorageTableReferenceEdit",
             ),
             (
-                "WIRE_REQUEST", "litchi-iwa-protos", "edit_type",
-                "litchi_iwa_protos::numbers_table_cell_storage_codec::ControlCellSpecTableReferenceEditAlias",
+                "WIRE_REQUEST", "litchi-iwa-codecs", "edit_type",
+                "litchi_iwa_codecs::table::cells::storage::ControlCellSpecTableReferenceEditAlias",
             ),
             (
-                "WIRE_REQUEST", "litchi-iwa-protos", "mut_owner",
-                "litchi_iwa_protos::numbers_table_cell_storage_codec::ControlCellSpecTableReferenceEdit",
+                "WIRE_REQUEST", "litchi-iwa-codecs", "mut_owner",
+                "litchi_iwa_codecs::table::cells::storage::ControlCellSpecTableReferenceEdit",
             ),
             (
                 "WIRE_SCHEMA", "litchi-iwa-protos", "edit_type",

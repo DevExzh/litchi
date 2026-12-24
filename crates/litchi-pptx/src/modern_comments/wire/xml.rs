@@ -405,22 +405,7 @@ pub(super) fn namespaces(out: &mut Vec<u8>, declarations: &[NamespaceDeclaration
 }
 
 pub(super) fn escape(out: &mut Vec<u8>, value: &str) {
-    for character in value.chars() {
-        match character {
-            '&' => out.extend_from_slice(b"&amp;"),
-            '<' => out.extend_from_slice(b"&lt;"),
-            '>' => out.extend_from_slice(b"&gt;"),
-            '"' => out.extend_from_slice(b"&quot;"),
-            '\'' => out.extend_from_slice(b"&apos;"),
-            '\t' => out.extend_from_slice(b"&#x9;"),
-            '\n' => out.extend_from_slice(b"&#xA;"),
-            '\r' => out.extend_from_slice(b"&#xD;"),
-            _ => {
-                let mut bytes = [0; 4];
-                out.extend_from_slice(character.encode_utf8(&mut bytes).as_bytes());
-            },
-        }
-    }
+    litchi_core::xml::AttributeEscapes::ALL.write_bytes(out, value);
 }
 
 pub(super) fn resolve_namespace(value: ResolveResult<'_>) -> Result<String> {

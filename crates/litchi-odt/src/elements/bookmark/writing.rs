@@ -504,7 +504,9 @@ fn validate_name(name: &str) -> Result<()> {
     if name.len() > MAX_NAME_BYTES {
         return invalid(format!("bookmark name exceeds {MAX_NAME_BYTES} bytes"));
     }
-    if name.chars().any(|character| !matches!(character, '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')) { return invalid("bookmark name contains a forbidden XML character"); }
+    if !litchi_core::xml::is_xml_text(name) {
+        return invalid("bookmark name contains a forbidden XML character");
+    }
     Ok(())
 }
 

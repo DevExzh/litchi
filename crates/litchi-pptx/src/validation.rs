@@ -7,6 +7,7 @@
 //! storage, and markup-compatibility input without fetching, executing,
 //! repairing, selecting an MCE branch, or retaining document text.
 
+use litchi_core::xml::is_xml_char;
 use std::{error::Error as StdError, fmt, sync::Arc};
 
 use litchi_core::{
@@ -997,7 +998,7 @@ fn has_unresolved_prefix(namespace: &ResolveResult<'_>, name: quick_xml::name::Q
 
 fn validate_xml_text(text: &[u8]) -> Result<(), XmlInspectionError> {
     let value = std::str::from_utf8(text).map_err(|_| XmlInspectionError::Malformed)?;
-    if value.chars().all(is_xml_char) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(XmlInspectionError::Malformed)
@@ -1008,15 +1009,8 @@ fn valid_xml_comment(value: &[u8]) -> bool {
     !value.windows(2).any(|pair| pair == b"--")
         && value.last() != Some(&b'-')
         && std::str::from_utf8(value)
-            .map(|text| text.chars().all(is_xml_char))
+            .map(litchi_core::xml::is_xml_text)
             .unwrap_or(false)
-}
-
-fn is_xml_char(value: char) -> bool {
-    matches!(
-        value as u32,
-        0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
-    )
 }
 
 fn valid_general_ref(value: &[u8]) -> bool {

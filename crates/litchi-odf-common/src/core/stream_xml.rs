@@ -1068,7 +1068,7 @@ pub(crate) fn validate_event_bytes(event: &Event<'_>, offset: u64) -> Result<()>
     }
     let text = str::from_utf8(bytes)
         .map_err(|error| invalid_xml(offset, format!("XML is not UTF-8: {error}")))?;
-    if text.chars().any(|character| !is_xml10_character(character)) {
+    if !litchi_core::xml::is_xml_text(text) {
         return Err(invalid_xml(
             offset,
             "XML contains a character forbidden by XML 1.0",
@@ -1484,37 +1484,12 @@ pub(crate) fn reject_unknown_namespace(result: &ResolveResult<'_>, offset: u64) 
     Ok(())
 }
 
-fn is_xml10_character(character: char) -> bool {
-    matches!(character, '\u{9}' | '\u{A}' | '\u{D}')
-        || matches!(
-            character as u32,
-            0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
-        )
-}
-
 fn is_xml_name_start(character: char) -> bool {
-    matches!(
-        character as u32,
-        0x3A | 0x5F | 0x41..=0x5A | 0x61..=0x7A | 0xC0..=0xD6 | 0xD8..=0xF6
-            | 0xF8..=0x2FF
-            | 0x370..=0x37D
-            | 0x37F..=0x1FFF
-            | 0x200C..=0x200D
-            | 0x2070..=0x218F
-            | 0x2C00..=0x2FEF
-            | 0x3001..=0xD7FF
-            | 0xF900..=0xFDCF
-            | 0xFDF0..=0xFFFD
-            | 0x10000..=0xEFFFF
-    )
+    character == ':' || litchi_core::xml::is_ncname_start(character)
 }
 
 fn is_xml_name_char(character: char) -> bool {
-    is_xml_name_start(character)
-        || matches!(
-            character as u32,
-            0x2D | 0x2E | 0x30..=0x39 | 0xB7 | 0x300..=0x36F | 0x203F..=0x2040
-        )
+    character == ':' || litchi_core::xml::is_ncname_char(character)
 }
 
 fn checked_count(current: usize, limit: usize, scope: &'static str) -> Result<usize> {

@@ -446,7 +446,8 @@
       "litchi-core",
       "litchi-drawingml",
       "litchi-ooxml-common",
-      "litchi-opc"
+      "litchi-opc",
+      "litchi-sheet"
     ],
     "litchi-vba": [
       "litchi-cfb",

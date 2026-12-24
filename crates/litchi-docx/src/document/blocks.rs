@@ -28,6 +28,7 @@
 mod control;
 pub use control::ControlDetails;
 mod edited;
+mod joined;
 mod scan;
 #[cfg(test)]
 mod tests;
@@ -541,6 +542,14 @@ impl Blocks {
                 .and_then(|position| self.get(Position::new(position))),
             _ => None,
         })
+    }
+
+    pub(crate) fn para_id_repeats(&self, id: Id) -> Result<bool> {
+        let table = self.para_id_table()?;
+        let first = table.partition_point(|(candidate, _)| *candidate < id.get());
+        Ok(table
+            .get(first + 1)
+            .is_some_and(|(next, _)| *next == id.get()))
     }
 
     fn para_id_table(&self) -> Result<&[(u32, u32)]> {

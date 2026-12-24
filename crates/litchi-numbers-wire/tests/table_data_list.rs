@@ -10,7 +10,7 @@
 
 use std::collections::HashSet;
 
-use litchi_iwa_protos::numbers_table_cell_storage_codec::{
+use litchi_iwa_codecs::table::cells::storage::{
     DecodeError, DecodeLimit, DecodeOptions, ReferenceRecord, StorageVisitor,
     TableDataListEntryRecord, decode_table_data_list_segment_type_with_report,
     decode_table_data_list_segment_with_visitor, decode_table_data_list_type_with_report,

@@ -7615,7 +7615,7 @@ def _audit_iwa_component_removal_codec_source_topology(
     prepared_pattern: re.Pattern[str],
     prepare_pattern: re.Pattern[str],
     marker_groups: dict[str, tuple[str, ...]],
-    build_marker: str,
+    build_marker: str | None,
     guard_marker: str,
 ) -> list[str]:
     """Audit one private source-preserving component/dependency codec child."""
@@ -7635,7 +7635,9 @@ def _audit_iwa_component_removal_codec_source_topology(
 
     parent_source = _mask_rust_cfg_test_items(parent_absolute.read_text(encoding="utf-8"))
     parent_code = _mask_rust_non_code(parent_source)
-    child_source = _mask_rust_cfg_test_items(child_absolute.read_text(encoding="utf-8"))
+    child_source = _mask_rust_cfg_test_items(
+        iwa_codec_source(child_absolute) if build_marker is None else child_absolute.read_text(encoding="utf-8")
+    )
     child_code = _mask_rust_non_code(child_source)
 
     modules = _rust_root_level_module_declarations(parent_source, frozenset({module_name}))
@@ -7696,6 +7698,15 @@ def _audit_iwa_component_removal_codec_source_topology(
                 f"{label} codec parent does not re-export prepared type {name}: "
                 f"{parent_path}"
             )
+
+    if build_marker is None:
+        inventory = root / IWA_CODEC_ROLES.relative_to(ROOT)
+        if not inventory.is_file() or guard_marker not in inventory.read_text(encoding="utf-8").splitlines():
+            violations.append(
+                f"{label} codec child is missing production inventory registration: "
+                f"{inventory.relative_to(root)}"
+            )
+        return sorted(set(violations))
 
     build_absolute = root / IWA_CODEC_BUILD_SOURCE
     if not build_absolute.is_file():

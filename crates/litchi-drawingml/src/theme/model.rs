@@ -2,6 +2,7 @@
 
 use crate::color::Rgb;
 use crate::{Error, Result};
+use litchi_core::xml::is_xml_char;
 
 const MAX_NAME_CHARS: usize = 256;
 pub(crate) const MAX_SCRIPT_COUNT: usize = 64;
@@ -517,20 +518,13 @@ pub(super) fn validate_label(kind: &str, value: &str) -> Result<()> {
 }
 
 pub(crate) fn validate_xml_text(kind: &str, value: &str) -> Result<()> {
-    if let Some(character) = value.chars().find(|character| !is_xml_1_0(*character)) {
+    if let Some(character) = value.chars().find(|character| !is_xml_char(*character)) {
         return Err(invalid(format!(
             "{kind} contains an XML 1.0 forbidden character U+{:04X}",
             u32::from(character)
         )));
     }
     Ok(())
-}
-
-fn is_xml_1_0(character: char) -> bool {
-    matches!(character, '\u{9}' | '\u{A}' | '\u{D}')
-        || matches!(character, '\u{20}'..='\u{D7FF}')
-        || matches!(character, '\u{E000}'..='\u{FFFD}')
-        || matches!(character, '\u{10000}'..='\u{10FFFF}')
 }
 
 pub(crate) fn validate_palette(value: &Palette) -> Result<()> {
