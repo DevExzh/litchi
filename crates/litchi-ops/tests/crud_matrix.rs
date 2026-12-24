@@ -520,6 +520,14 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         format: "xlsb",
+        element: "table",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("ref", "A1:B3")],
+        start: false,
+    },
+    Recipe {
+        format: "xlsb",
         element: "cell",
         fixture: "create()",
         parent: "/sheet[1]",
