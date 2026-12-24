@@ -579,7 +579,7 @@ impl Edit<Package> {
         let mut parts = if relationships.is_empty() {
             Vec::new()
         } else {
-            self.unreachable_parts_without(&roots, &BTreeSet::new(), &dropped, false)?
+            self.unreachable_parts_without(&roots, &BTreeSet::new(), &dropped, true)?
         };
         // A relationship this edit added and no longer needs goes with the
         // part it added, so nothing it staged survives.
@@ -621,31 +621,21 @@ impl Edit<Package> {
     /// relationship `id` once: through another relationship of any part, or
     /// through `id` named more than once in the owner part.
     fn shared_beyond(&mut self, owner: &Owner<'_>, name: &str, id: &str) -> Result<bool> {
+        let package = self.package.opc_package();
         let owner_name = match owner {
-            Owner::Main => self
-                .package
-                .opc_package()
+            Owner::Main => package
                 .main_document_part()
                 .map_err(crate::Error::from)?
-                .partname()
-                .as_str()
-                .to_owned(),
-            Owner::Story { part, .. } => part.clone(),
+                .partname(),
+            Owner::Story { part, .. } => &PackURI::new(part.as_str()).map_err(crate::Error::Uri)?,
         };
-        for part in self.package.opc_package().iter_parts() {
-            for relationship in part.rels().iter() {
-                if relationship.is_external()
-                    || (part.partname().as_str() == owner_name && relationship.r_id() == id)
-                {
-                    continue;
-                }
-                if relationship
-                    .target_partname()
-                    .is_ok_and(|target| target.as_str() == name)
-                {
-                    return Ok(true);
-                }
-            }
+        let target = PackURI::new(name).map_err(crate::Error::Uri)?;
+        if package
+            .inbound(&target)
+            .excluding(litchi_opc::Exclude::Relationship(owner_name, id))
+            .any()
+        {
+            return Ok(true);
         }
         let quoted = format!("\"{id}\"");
         let named = self

@@ -9,6 +9,7 @@ mod edit;
 mod model;
 pub(crate) mod package;
 pub mod placeholder;
+pub(crate) mod selection;
 
 #[cfg(test)]
 mod tests;

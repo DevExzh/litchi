@@ -24,6 +24,28 @@ fn invalid(message: &'static str) -> Error {
         .with_suggestion("use TYPE[-DIRECTION][-SPEED|-MS], for example fade, push-right or split-vertical-in, or none")
 }
 
+#[cfg(feature = "pptx")]
+pub(in crate::format::pptx) fn assignment(
+    value: Option<crate::value::Scalar<'_>>,
+) -> Result<Option<Transition>> {
+    let Some(crate::value::Scalar::Text(text)) = value else {
+        return Ok(None);
+    };
+    parse(text).map_err(|err| {
+        if err.code() != Code::UnsupportedCapability {
+            return err;
+        }
+        // Warning mode skips an unsupported property, not a missing capability.
+        let mut property = Error::new(Code::UnsupportedProperty, err.message().to_owned())
+            .with_format(litchi_core::FileFormat::Pptx)
+            .with_property_wire("transition");
+        if let Some(suggestion) = err.suggestion() {
+            property = property.with_suggestion(suggestion.to_owned());
+        }
+        property
+    })
+}
+
 /// Parse `text`; `Ok(None)` removes the transition.
 pub(in crate::format) fn parse(text: &str) -> Result<Option<Transition>> {
     let text = text.trim();
@@ -193,6 +215,59 @@ pub(in crate::format) fn parse(text: &str) -> Result<Option<Transition>> {
         transition = transition.with_duration(duration);
     }
     Ok(Some(transition))
+}
+
+/// The shorthand whose assignment restores the effect, direction, speed and
+/// duration of `transition`, if there is one.
+pub(in crate::format::pptx) fn shorthand(transition: &Transition) -> Option<String> {
+    let name = super::super::owner::transition_name(transition)?;
+    let restores = |text: &str, whole: bool| {
+        parse(text).ok().flatten().is_some_and(|read| {
+            read.kind() == transition.kind()
+                && (!whole
+                    || read.speed() == transition.speed()
+                        && read.duration() == transition.duration())
+        })
+    };
+    // The canonical spellings of all directions, wheel spokes and `fade`.
+    static MODIFIERS: &[&str] = &[
+        "-left",
+        "-right",
+        "-up",
+        "-down",
+        "-leftup",
+        "-rightup",
+        "-leftdown",
+        "-rightdown",
+        "-horizontal",
+        "-vertical",
+        "-in",
+        "-out",
+        "-horizontal-out",
+        "-vertical-out",
+        "-byword",
+        "-bychar",
+        "-thru-black",
+        "-1",
+        "-2",
+        "-3",
+        "-8",
+    ];
+    let mut text = std::iter::once("")
+        .chain(MODIFIERS.iter().copied())
+        .map(|modifier| format!("{name}{modifier}"))
+        .find(|text| restores(text, false))?;
+    if !restores(&text, true) {
+        text.push_str(match transition.speed() {
+            Speed::Slow => "-slow",
+            Speed::Medium => "-medium",
+            _ => "-fast",
+        });
+        if let Some(duration) = transition.duration() {
+            text.push_str(&format!("-{}", duration.get()));
+        }
+    }
+    restores(&text, true).then_some(text)
 }
 
 fn no_direction(direction: Option<&str>) -> Result<()> {

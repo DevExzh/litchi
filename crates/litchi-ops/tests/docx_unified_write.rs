@@ -198,7 +198,8 @@ fn sample_props(kind: &str, key: &'static str) -> Props<'static> {
             // through its numId.
             "listStyle" => Props::new().with(litchi_ops::Key::wire(key), "bullet"),
             "start" => Props::new().with(litchi_ops::Key::wire(key), 3),
-            "font" => sample_run_props(key),
+            "font" | "bold" | "italic" | "size" | "color" | "underline" | "strike"
+            | "highlight" => sample_run_props(key),
             _ if key.starts_with("markRPr.") => sample_run_props(key),
             _ => panic!("unhandled writable DOCX paragraph property {key}"),
         };
@@ -349,7 +350,18 @@ fn every_advertised_paragraph_and_run_setter_is_live_after_reopen() {
             for property in writable {
                 let key = property.name();
                 let original = open();
-                let view = if kind == "paragraph" && key == "font" {
+                let view = if kind == "paragraph"
+                    && matches!(
+                        key,
+                        "font"
+                            | "bold"
+                            | "italic"
+                            | "underline"
+                            | "strike"
+                            | "highlight"
+                            | "size"
+                            | "color"
+                    ) {
                     "/body/p[1]/r[1]"
                 } else {
                     path

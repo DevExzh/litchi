@@ -3784,7 +3784,7 @@ fn registered_layouts(
     Ok(result)
 }
 
-/// Select one registered source layout by its exact producer-visible name.
+/// Select one registered source layout by its name or layout hint.
 ///
 /// This is intentionally a metadata-only companion to [`registered_layouts`].
 /// It validates the same physical master/layout/theme graph and reads only the
@@ -3799,7 +3799,7 @@ pub(super) fn registered_source_layout_by_name(
     package: &SourceBackedPackage,
     presentation: &PartView<'_>,
     xml: &[u8],
-    layout_name: &str,
+    layout_name: crate::master_layout::selection::Selector<'_>,
     execution_context: Option<&ExecutionContext>,
 ) -> Result<PackURI> {
     const CONTEXT: &str = "source";
@@ -3827,28 +3827,16 @@ pub(super) fn registered_source_layout_by_name(
         true,
         execution_context,
     )?;
-    let mut selected = None;
-    let mut matches = 0usize;
+    let mut search = crate::master_layout::selection::Search::new(layout_name);
     for layout_uri in registered {
         check_execution(execution_context)?;
         let layout = package.part(&layout_uri)?;
         let data = layout.data()?;
         let name = crate::namespace::presentation_name(data.as_bytes())?
             .unwrap_or_else(|| layout_uri.to_string());
-        if name == layout_name {
-            matches = matches
-                .checked_add(1)
-                .ok_or_else(|| invalid("source layout match count overflow"))?;
-            selected = Some(layout_uri);
-        }
+        search.consider(&name, data.as_bytes(), &layout_uri)?;
     }
-    if matches > 1 {
-        return Err(Error::AmbiguousSlideLayoutName {
-            name: layout_name.to_owned(),
-            matches,
-        });
-    }
-    selected.ok_or_else(|| Error::SlideLayoutNameNotFound(layout_name.to_owned()))
+    search.finish()
 }
 
 pub(super) fn validate_registered_source_layout(
