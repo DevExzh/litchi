@@ -11,6 +11,7 @@ fuzz/fuzz_targets/keynote_chart_title_codec.rs fuzz
 fuzz/fuzz_targets/keynote_movie_caption.rs fuzz
 fuzz/fuzz_targets/keynote_movie_geometry_codec.rs fuzz
 fuzz/fuzz_targets/keynote_table_physical_sort_codec.rs fuzz
+fuzz/fuzz_targets/keynote_table_physical_sort_codec/fixtures.rs fuzz
 fuzz/fuzz_targets/movie_playback_codec.rs fuzz
 fuzz/fuzz_targets/numbers_table_header_settings_codec.rs fuzz
 fuzz/fuzz_targets/numbers_table_sort_order_codec.rs fuzz
