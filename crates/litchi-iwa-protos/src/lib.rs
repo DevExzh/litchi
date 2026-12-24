@@ -54,7 +54,7 @@ mod generated {
     include!(concat!(env!("OUT_DIR"), "/iwa_protos.rs"));
 }
 
-/// Private Buffa eager/lazy view projection for the archive-header adapter.
+/// Hidden Buffa eager/lazy view projection for the archive-header adapter.
 ///
 /// The projection is deliberately not an untrusted-ingress API. In Buffa
 /// 0.9.2, deferred lazy message access replays the element-memory budget that
@@ -63,14 +63,14 @@ mod generated {
 /// establish their own complete resource policy before accepting untrusted
 /// payloads through this path.
 #[doc(hidden)]
-mod buffa_archive_header_generated {
+pub mod buffa_archive_header_generated {
     #![allow(
         elided_lifetimes_in_paths,
         reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
-        reason = "The Buffa sidecar is intentionally private to this crate."
+        reason = "The archive-header projection is shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
@@ -1277,15 +1277,6 @@ pub mod buffa_keynote_slide_background_generated {
         "/buffa-keynote-slide-background/iwa_keynote_slide_background_buffa_protos.rs"
     ));
 }
-
-/// Internal archive-header codec implemented by the private Buffa sidecar.
-///
-/// This module exchanges only owned, schema-neutral archive-header DTOs.
-/// Generated views and the full native schema remain implementation
-/// details of their respective boundaries and cannot leak through this
-/// focused format API.
-#[doc(hidden)]
-pub mod archive_codec;
 
 // Keep only schema modules with current workspace consumers at the crate root.
 // The generated collaboration/change-set modules (`*_sos`) and `tsck` remain

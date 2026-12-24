@@ -1,6 +1,6 @@
 // Wire-only Buffa projection for the bounded IWA archive-header seam.
 //
-// This is the complete message closure consumed by `archive_codec.rs`.  The
+// This is the complete message closure used by the archive header codec. The
 // canonical TSP archive schema contains many additional package and component
 // messages; keeping those messages out of this sidecar prevents an archive
 // header decode from compiling or materializing the unrelated closure.

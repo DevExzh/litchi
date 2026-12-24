@@ -4,6 +4,7 @@
 //!
 //! Pages, Numbers and Keynote share the following record families.
 //!
+//! - `archive` handles archive headers.
 //! - [`package`] handles the metadata registry and media records.
 //! - [`text`] handles [hyperlinks](text::hyperlink), [number attachments](text::number_attachment),
 //!   `storage`, `annotation_author` and `comment_storage`, including comment lifecycle operations.
@@ -30,6 +31,9 @@
 //! (`footnote`, `footnote_marker` and `footnote_graph`), and `drawable_order` and `media`.
 //!
 //! The schema and generated views live in `litchi-iwa-protos`.
+
+#[doc(hidden)]
+pub mod archive;
 
 pub mod chart;
 pub mod drawable;

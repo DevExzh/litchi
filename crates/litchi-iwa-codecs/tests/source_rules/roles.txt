@@ -46,6 +46,7 @@ fuzz/fuzz_targets/table_appearance.rs fuzz
 fuzz/fuzz_targets/table_dimension.rs fuzz
 fuzz/fuzz_targets/table_info_codec.rs fuzz
 fuzz/fuzz_targets/table_model_discovery_codec.rs fuzz
+src/archive.rs lazy+bounded buffa_archive_header_generated
 src/chart/arrangement.rs wire
 src/chart/arrangement/read.rs lazy buffa_chart_arrangement_generated
 src/chart/arrangement/rewrite.rs wire
@@ -464,6 +465,7 @@ tests/numbers_table_physical_sort_codec.rs test
 tests/package_metadata_media_codec.rs test
 tests/pages_hidden_state_limits.rs test
 tests/source_rules.rs test
+tests/source_rules/archive.rs test
 tests/source_rules/cells.rs test
 tests/source_rules/chart.rs test
 tests/source_rules/hidden_state.rs test

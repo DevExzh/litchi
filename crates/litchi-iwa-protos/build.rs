@@ -37,7 +37,6 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     println!("cargo:rerun-if-changed={PROTO_DIRECTORY}");
     println!("cargo:rerun-if-changed={BUFFA_PROJECTION_DIRECTORY}");
-    println!("cargo:rerun-if-changed=src/archive_codec.rs");
     println!("cargo:rerun-if-changed=src/production_codec_guard.rs");
     println!("cargo:rerun-if-changed=src/lib.rs");
     // `enforce_source_rules` also reads consumers of these codecs in the Pages
@@ -1886,8 +1885,8 @@ fn enforce_projection_schema_ratchets(projection_directory: &Path) -> Result<(),
     const EXPECTED_PROJECTIONS: &[(&str, usize, &str)] = &[
         (
             "TSPArchiveHeaderProjection.proto",
-            2005,
-            "73d1dd85fe7e2e29e5fe0bcbaded613ef6ff3c30e4cd908f054a220ea02aabd0",
+            2006,
+            "ec8e98a6b369f7391b8e908a72bebce062215d103e321767a39ad34e854fcb14",
         ),
         (
             "TSPDataReferenceProjection.proto",
@@ -2281,11 +2280,7 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
     // Keep every production Buffa ingress tied to one private generated
     // module. Production codecs must not decode untrusted bytes through
     // owned messages or expose the generated views downstream.
-    const CODECS: &[(&str, &str, &str)] = &[(
-        "src/archive_codec.rs",
-        "buffa_archive_header_generated::LitchiIwaArchiveHeaderProjection",
-        "mod buffa_archive_header_generated {",
-    )];
+    const CODECS: &[(&str, &str, &str)] = &[];
     // Not every focused codec needs a generated view.  Keep those raw-only
     // paths explicit as well, so adding a new `*_codec.rs` cannot silently
     // bypass the production ingress review.  Raw entries are checked below

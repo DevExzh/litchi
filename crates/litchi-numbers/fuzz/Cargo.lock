@@ -425,8 +425,8 @@ dependencies = [
 name = "litchi-iwa-core"
 version = "0.1.0"
 dependencies = [
+ "litchi-iwa-codecs",
  "litchi-iwa-common",
- "litchi-iwa-protos",
  "smallvec",
  "snap",
  "thiserror",

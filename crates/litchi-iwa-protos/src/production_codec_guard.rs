@@ -7,7 +7,7 @@ pub(crate) mod source;
 mod tests {
     use super::source::{has_forbidden_codec_marker, production_codec_source};
 
-    const FOCUSED_CODECS: &[(&str, &str)] = &[("archive", include_str!("archive_codec.rs"))];
+    const FOCUSED_CODECS: &[(&str, &str)] = &[];
 
     #[test]
     fn ratchet_rejects_test_only_prost_oracle() {

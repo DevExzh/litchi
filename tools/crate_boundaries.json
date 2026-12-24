@@ -152,8 +152,8 @@
     ],
     "litchi-iwa-common": [],
     "litchi-iwa-core": [
-      "litchi-iwa-common",
-      "litchi-iwa-protos"
+      "litchi-iwa-codecs",
+      "litchi-iwa-common"
     ],
     "litchi-iwa-detect": [
       "litchi-iwa-archive",
