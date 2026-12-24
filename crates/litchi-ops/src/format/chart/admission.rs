@@ -11,6 +11,18 @@ pub(super) fn unsupported(property: &'static str, message: &'static str) -> Erro
     Error::new(Code::UnsupportedProperty, message).with_property_wire(property)
 }
 
+/// ChartEx writes a series palette as individual fills. Compare that form
+/// with the parsed series after applying any explicit series overrides.
+pub(super) fn resolve_palette(spec: &mut Spec) {
+    let colors = &spec.appearance().colors;
+    if !colors.is_empty() && colors.len() <= spec.series().len() {
+        let colors = std::mem::take(&mut spec.appearance_mut().colors);
+        for (series, color) in spec.series_mut().iter_mut().zip(colors) {
+            series.color.get_or_insert(color);
+        }
+    }
+}
+
 pub(super) fn cannot_rebuild(key: &'static str) -> Error {
     unsupported(key, "the chart contains content this edit cannot preserve")
 }
@@ -75,11 +87,12 @@ impl super::Assigned {
 
     pub(crate) fn duplicate(name: &str, wire: &str) -> Error {
         let code = if super::format_index(name).is_some() {
+            super::defaults::Notices::duplicate();
             Code::UnsupportedProperty
         } else {
             Code::InvalidArgument
         };
-        Error::new(code, "the chart property was assigned more than once. Warning mode skips every assignment with this spelling").with_property_wire(wire)
+        Error::new(code, "the chart property was assigned more than once").with_property_wire(wire)
     }
 }
 

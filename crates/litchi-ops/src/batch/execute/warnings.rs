@@ -222,6 +222,13 @@ fn without_refused<'a>(
         // alias, or something that is not one of the props: never guess.
         return None;
     }
+    // A chart rejects the later assignment. Keep the first when the
+    // rejected spelling occurs more than once, just as for two aliases.
+    #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+    let mut keep_first =
+        Notices::is_duplicate() && props.iter().filter(|(k, _)| skipped(k)).nth(1).is_some();
+    #[cfg(not(any(feature = "docx", feature = "xlsx", feature = "pptx")))]
+    let mut keep_first = false;
     // RTF diagnoses repeated assignments. Retry with the last spelling
     // and value so a repeated key does not lose both assignments.
     let mut remaining = if format == Some(litchi_core::FileFormat::Rtf) {
@@ -234,7 +241,7 @@ fn without_refused<'a>(
         props
             .iter()
             .filter(|(key, _)| {
-                if !skipped(key) {
+                if !skipped(key) || std::mem::take(&mut keep_first) {
                     return true;
                 }
                 remaining = remaining.saturating_sub(1);

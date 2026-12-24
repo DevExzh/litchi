@@ -195,3 +195,55 @@ fn chart_colors_distinguish_css_and_office_alpha() {
         super::argb("80123456", "colors").unwrap()
     );
 }
+
+#[test]
+fn setting_a_reported_series_fill_preserves_foreign_chart_content() {
+    use super::{ChartEdit, FormatKey, Scalar, Series, Spec, Summary, parse_variant};
+    let fill = super::argb("C55A11", "colors").unwrap();
+    let mut xml = Spec::new(parse_variant("funnel").unwrap())
+        .with_series(Series::new("A", vec![1.0, 2.0]).with_color(fill))
+        .to_xml(None)
+        .unwrap();
+    xml.extend_from_slice(b"<!-- retained -->");
+    let summary = Summary::read(&xml).unwrap();
+    let value = summary.format(FormatKey::Colors).unwrap().to_string();
+    let mut edit = ChartEdit::default();
+    edit.format(
+        &summary,
+        FormatKey::Colors,
+        "colors",
+        Some(Scalar::Text(&value)),
+    )
+    .unwrap();
+    assert!(edit.apply(xml, false).unwrap().is_none());
+}
+
+#[test]
+fn warning_retry_keeps_the_first_spelling_of_a_repeated_chart_key() {
+    let file = crate::create(FileFormat::Xlsx)
+        .unwrap()
+        .add("/Sheet1", chart("column"))
+        .unwrap()
+        .file;
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for repeated in ["colors", "COLORS"] {
+        let item = set(Props::from_wire([
+            ("colors", "112233"),
+            (repeated, "334455"),
+            ("title", "Kept"),
+        ]));
+        let changed = file.apply_with(item, &warn).unwrap();
+        assert_eq!(changed.value().warnings.len(), 1);
+        assert_eq!(changed.value().warnings[0].property_wire(), Some(repeated));
+        let chart = changed.file().get(CHART).unwrap();
+        let mut props = chart.view().format().unwrap();
+        assert_eq!(
+            props
+                .find(|p| p.key() == "colors")
+                .unwrap()
+                .value()
+                .to_string(),
+            "112233"
+        );
+    }
+}

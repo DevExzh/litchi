@@ -2764,6 +2764,7 @@ impl ChartEdit {
             }
             admission::check(&spec, &self.requested)?;
             admission::extended(&mut spec, &mut self.axis_changes, &mut self.formatting)?;
+            admission::resolve_palette(&mut spec);
             return if spec == *original {
                 Ok(None)
             } else {

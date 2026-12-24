@@ -39,6 +39,18 @@ impl Notices {
         Self(UNUSED.replace(Some(0)))
     }
 
+    // A duplicate refusal ends this attempt. Keep it distinct from an
+    // unsupported key, where retrying any assignment would fail again.
+    pub(crate) fn duplicate() {
+        if UNUSED.get().is_some() {
+            UNUSED.set(Some(u8::MAX));
+        }
+    }
+
+    pub(crate) fn is_duplicate() -> bool {
+        UNUSED.get() == Some(u8::MAX)
+    }
+
     pub(crate) fn collect(
         &self,
         props: Option<&crate::Props<'_>>,
