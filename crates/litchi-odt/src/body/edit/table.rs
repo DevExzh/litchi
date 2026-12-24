@@ -332,6 +332,7 @@ impl<'a> Body<'a> {
     ) -> Option<Cow<'a, str>> {
         let mut style = self.style_in_family(base, family)?;
         let local = match family {
+            "graphic" => "graphic-properties",
             "table" => "table-properties",
             "table-row" => "table-row-properties",
             "table-column" => "table-column-properties",
@@ -613,7 +614,7 @@ pub(super) fn format(
 
 impl StyleAllocator {
     #[inline(never)]
-    fn table_style(
+    pub(super) fn table_style(
         &mut self,
         body: Body<'_>,
         family: &str,
@@ -673,7 +674,19 @@ impl StyleAllocator {
                 out.insert_str(open, &tag);
             }
         }
-        self.register(body, key, STYLE_PREFIX, out)
+        if family == "graphic" {
+            super::layout::declare(&mut out, p);
+        }
+        self.register(
+            body,
+            key,
+            if family == "graphic" {
+                "Frame"
+            } else {
+                STYLE_PREFIX
+            },
+            out,
+        )
     }
 }
 

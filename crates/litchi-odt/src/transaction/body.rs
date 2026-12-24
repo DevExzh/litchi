@@ -8,6 +8,20 @@ type BodyStage<'a> =
     dyn FnMut(&mut crate::body::BodyEdits, crate::body::Body<'_>) -> CoreResult<()> + 'a;
 
 impl Edit {
+    /// Insert or update one picture or text box on the transaction's body.
+    ///
+    /// # Errors
+    /// Refuses invalid frame targets, image sources and overlapping edits.
+    #[doc(hidden)]
+    pub fn update_frame(
+        &mut self,
+        target: crate::body::FrameTarget,
+        update: crate::body::FrameUpdate,
+    ) -> FamilyResult<&mut Self> {
+        let source = self.source.package.clone();
+        self.stage_body(|edits, body| edits.frame(body, target, update, &source))
+    }
+
     pub(crate) fn set_page_properties(
         &mut self,
         changes: &[(crate::page_layout::Property, String)],

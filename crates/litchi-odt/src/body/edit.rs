@@ -12,6 +12,7 @@
 //! changed ranges keeps its source spelling.
 
 mod cell;
+pub(super) mod drawing;
 pub(super) mod edges;
 mod layout;
 pub(super) mod named;
@@ -284,6 +285,7 @@ enum Fragment {
 /// Body edits staged against one source tree.
 #[derive(Debug, Default)]
 pub(crate) struct BodyEdits {
+    pictures: Option<Box<drawing::Pictures>>,
     cell_formats: Vec<NodeId>,
     nodes: BTreeMap<u32, NodeEdit>,
     claims: Claims,
@@ -696,6 +698,13 @@ impl BodyEdits {
         let target = node(body, id)?;
         check_detachable(target)?;
         self.detach(body, target)?;
+        if matches!(target.kind(), Kind::Frame | Kind::Image | Kind::TextBox) {
+            let pictures = self.pictures.get_or_insert_with(Box::default);
+            pictures.removed(target);
+            for child in target.children().filter(|n| n.kind() == Kind::Image) {
+                pictures.removed(child);
+            }
+        }
         self.edit_mut(id).replacement = Some(Replacement::Remove);
         Ok(())
     }
@@ -2178,7 +2187,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             && edits.named_splices.is_empty()
             && edits.regions.is_empty()
             && edits.metadata.is_empty()
-            && node_edits.values().any(layout::changes_layout)
+            && (edits.pictures.is_some() || node_edits.values().any(layout::changes_layout))
         {
             layout::candidate(content, &splices)
         } else {
@@ -2195,6 +2204,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
                 &candidate,
                 publication,
             )?;
+            let bytes = drawing::publish(edits.pictures, bytes)?;
             if bytes.len() > MAX_PACKAGE_BYTES {
                 return Err(invalid("paragraph layout exceeds the package limit"));
             }
@@ -2247,6 +2257,9 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             MAX_PACKAGE_BYTES,
         )?)
     };
+    let rebuilt = rebuilt
+        .map(|bytes| drawing::publish(edits.pictures, bytes))
+        .transpose()?;
     if !create_meta {
         return Ok(rebuilt);
     }
