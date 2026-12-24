@@ -675,30 +675,6 @@ fn validate_sheet_name(file: &Ods, except: Option<usize>, name: &str) -> Result<
     Ok(())
 }
 
-/// A removed sheet must not leave a dangling formula or definition.
-fn refuse_sheet_dependencies(file: &Ods, name: &str) -> Result<()> {
-    let named = |text: &str| text.contains(name);
-    let in_formula = file.worksheets()?.iter().any(|sheet| {
-        sheet.rows.iter().any(|row| {
-            row.cells
-                .iter()
-                .any(|cell| cell.formula.as_deref().is_some_and(named))
-        })
-    });
-    let in_definition = file.definitions()?.iter().any(|definition| {
-        named(super::node::definition_reference(definition))
-            || definition.scope().sheet_name() == Some(name)
-    });
-    if in_formula || in_definition {
-        return Err(refusal(
-            Code::UnsupportedCapability,
-            "a formula or named range still references the sheet; the ODS writer rewrites no reference",
-        )
-        .with_suggestion("remove or retarget the references first"));
-    }
-    Ok(())
-}
-
 fn set_name(
     file: &Ods,
     targets: &[Target],
@@ -898,7 +874,6 @@ fn remove_targets(file: &Ods, targets: &[Target], limits: &SemanticLimits) -> Re
                 .get(position as usize)
                 .ok_or_else(super::node::missing_sheet)?
                 .name;
-            refuse_sheet_dependencies(file, name)?;
             let mut edit = file.leaf_edit()?;
             edit.remove_sheet(name)
                 .map_err(|error| file.structural_error(error, None))?;

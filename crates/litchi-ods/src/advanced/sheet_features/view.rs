@@ -4,7 +4,7 @@ use super::{
     Archive, OFFICE, Result, children, escape_xml, invalid, invalid_error, scan, splice_part,
 };
 
-const CONFIG: &str = "urn:oasis:names:tc:opendocument:xmlns:config:1.0";
+pub(super) const CONFIG: &str = "urn:oasis:names:tc:opendocument:xmlns:config:1.0";
 
 /// Per-sheet Calc view changes in settings.xml.
 #[derive(Default, Debug, PartialEq)]

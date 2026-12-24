@@ -1,8 +1,6 @@
 //! Insert bare rows at increasing logical positions in a single publication.
 
-use super::{
-    Change, Grid, LogicalRowOperation, MAX_ROWS, Result, after_rows, invalid, sf, splice_sheet,
-};
+use super::{Change, Grid, LogicalRowOperation, MAX_ROWS, Result, after_rows, invalid, sf};
 use crate::advanced::bounded_append;
 
 pub(super) fn batch(
@@ -93,7 +91,7 @@ pub(super) fn batch(
         let pos = after_rows(spans, table);
         edits.push((pos..pos, blank(rest.len(), false)?.into_bytes()));
     }
-    splice_sheet(source, edits, max)
+    grid.publish(source, Change::InsertRows(&at), edits, max)
 }
 
 fn blank(count: usize, filtered: bool) -> Result<String> {

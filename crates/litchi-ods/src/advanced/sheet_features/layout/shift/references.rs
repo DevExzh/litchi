@@ -47,7 +47,7 @@ impl Grid<'_> {
                 continue;
             }
             if matches!(change, Change::Drop) {
-                return invalid("an ODS filter or sort range still references the removed sheet");
+                return invalid("an ODS range or formula still references the removed sheet");
             }
             if let Some(rows) = change.rows() {
                 let (x, y) = if rows {
@@ -150,7 +150,7 @@ impl Grid<'_> {
         change: Change<'_>,
         origin: Origin,
     ) -> Result<String> {
-        if change.rows().is_none() && !matches!(change, Change::Rename(_)) {
+        if change.rows().is_none() && !matches!(change, Change::Rename(_) | Change::Drop) {
             return Ok(value.to_owned());
         }
         let mut out = String::new();

@@ -1,9 +1,7 @@
 //! A column edit affects both the layout and the cell runs of each physical row.
 //! A move inserts at the original boundary and removes at the source in one splice plan.
 
-use super::{
-    Action, Change, Grid, MAX_COLUMNS, Result, Splice, compact, invalid, set_attr, sf, splice_sheet,
-};
+use super::{Action, Change, Grid, MAX_COLUMNS, Result, Splice, compact, invalid, set_attr, sf};
 use crate::advanced::{TABLE, audit_logical_row_package};
 use sf::RowRun;
 
@@ -21,6 +19,7 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
     let spans = sf::scan(xml)?;
     let table = sf::select_sheet(xml, &spans, sheet)?;
     let grid = Grid {
+        package: &package,
         xml,
         spans: &spans,
         table,
@@ -59,7 +58,15 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
     if edits.is_empty() {
         return invalid("ODS column edit has no stored target");
     }
-    splice_sheet(source, edits, max)
+    grid.publish(
+        source,
+        Change::Line {
+            rows: false,
+            action,
+        },
+        edits,
+        max,
+    )
 }
 
 pub(super) enum Runs {

@@ -1,7 +1,7 @@
 //! Plan database and range changes against the original worksheet spans.
 //! Publish the plan together with the affected row, column or sheet.
 
-use super::super::{after_rows, invalid, row_runs, set_attr, splice_sheet, tag_parts};
+use super::super::{after_rows, invalid, row_runs, set_attr, tag_parts};
 use crate::advanced::{
     LogicalRowOperation, OFFICE, Result, Span, TABLE, sheet_copy_element_supported,
 };
@@ -13,6 +13,7 @@ use crate::worksheet::codec::write_rows_bounded;
 mod columns;
 mod database;
 mod insert;
+mod parts;
 mod references;
 use references::Origin;
 
@@ -86,6 +87,7 @@ impl Action {
 }
 
 pub(in crate::advanced) struct Grid<'a> {
+    pub(in crate::advanced) package: &'a sf::Archive,
     pub(in crate::advanced) xml: &'a str,
     pub(in crate::advanced) spans: &'a [Span],
     pub(in crate::advanced) table: usize,
@@ -95,36 +97,77 @@ pub(in crate::advanced) struct Grid<'a> {
 impl Grid<'_> {
     #[inline(never)]
     pub(in crate::advanced) fn plan(&self, change: Change<'_>) -> Result<Vec<Splice>> {
-        let Self {
-            xml, spans, table, ..
-        } = *self;
+        if change.rows().is_none()
+            && self
+                .package
+                .styles_xml()
+                .is_some_and(|xml| xml.contains(":event-listeners") || xml.contains(":scripts>"))
+        {
+            return invalid("ODS sheet edit cannot update scripts or event listeners");
+        }
         let mut edits = Vec::new();
         self.databases(change, &mut edits)?;
-        if matches!(change, Change::Drop) {
-            return Ok(edits);
-        }
-        let parent = spans[table]
+        let parent = self.spans[self.table]
             .parent
             .ok_or_else(|| super::invalid_error("missing spreadsheet"))?;
+        self.tags(self.xml, self.spans, change, Some(parent), &mut edits)?;
+        sf::sort_edits(&mut edits);
+        Ok(edits)
+    }
+
+    #[inline(never)]
+    fn tags(
+        &self,
+        xml: &str,
+        spans: &[Span],
+        change: Change<'_>,
+        parent: Option<usize>,
+        edits: &mut Vec<Splice>,
+    ) -> Result<()> {
+        let sheet = &self.spans[self.table];
         let mut database_end = 0;
         let mut row = 0u32;
         let mut column = 0u32;
         let mut deleted_row = false;
-        for s in spans {
-            if s.start >= spans[parent].end {
+        for (index, s) in spans.iter().enumerate() {
+            if parent.is_some_and(|i| s.start >= spans[i].end) {
                 break;
             }
+            if change.rows().is_none()
+                && s.namespace.as_deref() == Some(OFFICE)
+                && matches!(s.local.as_str(), "event-listeners" | "script")
+            {
+                // Calc emits an empty Basic library even in a macro-free FODS.
+                if s.local == "script"
+                    && let Some(child) = spans.get(index + 1)
+                    && child.parent == Some(index)
+                    && sf::is_element(child, "http://openoffice.org/2004/office", "libraries")
+                    && child.tag_end == child.end
+                    && xml[s.tag_end..s.close_start].trim() == &xml[child.start..child.end]
+                {
+                    continue;
+                }
+                return invalid("ODS sheet edit cannot update scripts or event listeners");
+            }
             let map = sf::is_element(s, sf::STYLE, "map")
-                && s.parent
-                    .and_then(|p| spans[p].parent)
-                    .is_some_and(|p| sf::is_element(&spans[p], OFFICE, "automatic-styles"));
-            if s.start <= spans[parent].start && !map {
+                && s.parent.and_then(|p| spans[p].parent).is_some_and(|p| {
+                    sf::is_element(
+                        &spans[p],
+                        OFFICE,
+                        if parent.is_some() {
+                            "automatic-styles"
+                        } else {
+                            "styles"
+                        },
+                    )
+                });
+            if parent.is_none_or(|i| s.start <= spans[i].start) && !map {
                 continue;
             }
             if s.start < database_end {
                 continue;
             }
-            if sf::is_element(s, TABLE, "database-ranges") && s.parent == Some(parent) {
+            if sf::is_element(s, TABLE, "database-ranges") && s.parent == parent {
                 database_end = s.end;
                 continue;
             }
@@ -139,7 +182,30 @@ impl Grid<'_> {
             {
                 continue;
             }
-            let selected = spans[table].start <= s.start && s.start < spans[table].end;
+            let selected = parent.is_some() && sheet.start <= s.start && s.start < sheet.end;
+            if selected && matches!(change, Change::Drop) {
+                continue;
+            }
+            if sf::is_element(s, sf::TEXT, "a") {
+                return invalid("ODS structural edit cannot update hyperlink targets");
+            }
+            // Unrelated content on surviving sheets need not be editable.
+            let original = &xml[s.start..s.tag_end];
+            if matches!(change, Change::Drop)
+                && !map
+                && !sf::is_element(s, sf::CALCEXT, "condition")
+                && ![
+                    "address",
+                    "formula",
+                    "expression",
+                    "print-ranges",
+                    "condition",
+                ]
+                .iter()
+                .any(|key| original.contains(key))
+            {
+                continue;
+            }
             let validation = s.namespace.as_deref() == Some(TABLE)
                 && includes_name(
                     b"content-validations content-validation help-message error-message",
@@ -156,7 +222,6 @@ impl Grid<'_> {
                 return invalid(format!("ODS structural edit cannot update '{}'", s.local));
             }
             let mut tag = None;
-            let original = &xml[s.start..s.tag_end];
             let attrs = tag_parts(original)?.1;
             let attr = |name: &str| {
                 attrs
@@ -209,11 +274,11 @@ impl Grid<'_> {
                 }
             }
             for (key, value) in attrs {
-                if !(key == "table:name" && s.start == spans[table].start) && movable(&key, s) {
+                if !(key == "table:name" && s.start == sheet.start) && movable(&key, s) {
                     continue;
                 }
                 let new = match key.as_str() {
-                    "table:name" if s.start == spans[table].start => match change {
+                    "table:name" if s.start == sheet.start => match change {
                         Change::Rename(name) => name.to_owned(),
                         _ => continue,
                     },
@@ -258,8 +323,7 @@ impl Grid<'_> {
                 edits.push((s.start..s.tag_end, tag.into_bytes()));
             }
         }
-        sf::sort_edits(&mut edits);
-        Ok(edits)
+        Ok(())
     }
 }
 
@@ -289,19 +353,13 @@ fn movable(key: &str, s: &Span) -> bool {
 
 pub(in crate::advanced) fn shift(
     source: &[u8],
-    xml: &str,
-    spans: &[Span],
-    table: usize,
-    name: &str,
+    grid: Grid<'_>,
     operations: &[LogicalRowOperation],
     max: usize,
 ) -> Result<Vec<u8>> {
-    let grid = Grid {
-        xml,
-        spans,
-        table,
-        sheet: name,
-    };
+    let Grid {
+        xml, spans, table, ..
+    } = grid;
     if operations.len() > 1 {
         return insert::batch(source, &grid, operations, max);
     }
@@ -321,7 +379,7 @@ pub(in crate::advanced) fn shift(
                 &mut edits,
             )?;
             edits.retain(|(r, b)| !r.is_empty() || !b.is_empty());
-            return splice_sheet(source, edits, max);
+            return grid.publish(source, Change::Line { rows: true, action }, edits, max);
         },
         [LogicalRowOperation::Insert { at, rows }] => {
             for row in rows {
@@ -359,7 +417,7 @@ pub(in crate::advanced) fn shift(
             return invalid("invalid row position");
         }
         if insert.is_none() {
-            return splice_sheet(source, edits, max);
+            return grid.publish(source, Change::Line { rows: true, action }, edits, max);
         }
     }
     if let Some(data) = &insert
@@ -378,7 +436,7 @@ pub(in crate::advanced) fn shift(
             Some(&(prev.repeat + 1).to_string()),
         )?;
         edits.push((s.start..s.tag_end, tag.into_bytes()));
-        return splice_sheet(source, edits, max);
+        return grid.publish(source, Change::Line { rows: true, action }, edits, max);
     }
     let mut markup = String::new();
     let range = if let Some(run) = rows.iter().find(|r| at < r.first + r.repeat) {
@@ -449,9 +507,9 @@ pub(in crate::advanced) fn shift(
         }
         let edit = super::super::drawing::insert(xml, sheet, pos, markup)?;
         edits.push(edit);
-        return splice_sheet(source, edits, max);
+        return grid.publish(source, Change::Line { rows: true, action }, edits, max);
     };
     edits.retain(|(r, b)| !r.is_empty() || !b.is_empty());
     edits.push((range, compact(markup)?));
-    splice_sheet(source, edits, max)
+    grid.publish(source, Change::Line { rows: true, action }, edits, max)
 }

@@ -21,6 +21,26 @@ pub enum ColumnEdit {
 }
 
 impl Edit {
+    pub(super) fn stage_structure(
+        &mut self,
+        op: &str,
+        target: &str,
+        bytes: Vec<u8>,
+    ) -> FamilyResult<()> {
+        if self.stage(op, target, bytes)?
+            && let Some(step) = self.steps.last()
+        {
+            for effect in &step.effects {
+                if let Some(path @ ("content.xml" | "styles.xml" | "settings.xml")) =
+                    effect.strip_prefix("part:")
+                {
+                    self.spliced_parts.insert(path.to_owned());
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Shift columns and their database fields in one worksheet.
     ///
     /// # Errors
@@ -32,7 +52,7 @@ impl Edit {
             action,
             self.before.limits.package_bytes,
         )?;
-        self.stage_spliced_family("column.logical", sheet, bytes)
+        self.stage_structure("column.logical", sheet, bytes)
     }
 
     /// Rename a worksheet together with its database ranges.
@@ -47,6 +67,6 @@ impl Edit {
             None,
             self.before.limits.package_bytes,
         )?;
-        self.stage_spliced_family("sheet.rename", sheet, bytes)
+        self.stage_structure("sheet.rename", sheet, bytes)
     }
 }

@@ -718,32 +718,44 @@ pub(crate) fn edit_logical_rows(
     let spans = scan(&xml)?;
     let table = select_sheet(&xml, &spans, sheet)?;
     // The ordinary shift audit covers every table in the spreadsheet.
-    let wrapped = spans.iter().any(|s| {
-        is_element(s, STYLE, "map")
-            || is_element(s, CALCEXT, "conditional-formats")
-            || is_element(s, TABLE, "table")
-                && xml[s.start..s.tag_end].contains("table:print-ranges")
-            || is_element(s, TABLE, "table-cell")
-                && xml[s.start..s.tag_end].contains("table:formula")
-            || s.namespace.as_deref() == Some(TABLE)
-                && matches!(
-                    s.local.as_str(),
-                    "database-ranges"
-                        | "named-range"
-                        | "named-expression"
-                        | "content-validation"
-                        | "table-row-group"
-                        | "table-header-rows"
-                        | "table-rows"
-                        | "table-column-group"
-                        | "table-header-columns"
-                        | "table-columns"
-                )
-    });
+    let wrapped = package
+        .styles_xml()
+        .is_some_and(|x| x.contains(":map") && x.contains(":base-cell-address"))
+        || spans.iter().any(|s| {
+            is_element(s, STYLE, "map")
+                || is_element(s, CALCEXT, "conditional-formats")
+                || is_element(s, TABLE, "table")
+                    && xml[s.start..s.tag_end].contains("table:print-ranges")
+                || is_element(s, TABLE, "table-cell")
+                    && xml[s.start..s.tag_end].contains("table:formula")
+                || s.namespace.as_deref() == Some(TABLE)
+                    && matches!(
+                        s.local.as_str(),
+                        "database-ranges"
+                            | "named-range"
+                            | "named-expression"
+                            | "content-validation"
+                            | "table-row-group"
+                            | "table-header-rows"
+                            | "table-rows"
+                            | "table-column-group"
+                            | "table-header-columns"
+                            | "table-columns"
+                    )
+        });
     audit_logical_row_package(&package, wrapped)?;
     if wrapped {
         return sheet_features::layout::shift::shift(
-            source, &xml, &spans, table, sheet, edits, max_output,
+            source,
+            Grid {
+                package: &package,
+                xml: &xml,
+                spans: &spans,
+                table,
+                sheet,
+            },
+            edits,
+            max_output,
         );
     }
     audit_ordinary_row_content(&xml, sheet)?;
@@ -1116,7 +1128,7 @@ fn audit_logical_row_package(package: &Archive, wrapped: bool) -> Result<()> {
             || lower.starts_with("object")
         {
             return invalid(format!(
-                "ODS ordinary logical-row edits refuse dependent package member '{path}'"
+                "ODS structural edit cannot update dependent package member '{path}'"
             ));
         }
     }
@@ -1733,28 +1745,21 @@ pub(crate) fn append_sheet(source: &[u8], sheet: &Sheet, max_output: usize) -> R
 }
 
 pub(crate) fn remove_sheet(source: &[u8], sheet: &str, max_output: usize) -> Result<Vec<u8>> {
-    let (xml, spans) = content_spans(source)?;
-    let table = select_sheet(&xml, &spans, sheet)?;
-    if !spans
-        .iter()
-        .any(|s| is_element(s, TABLE, "database-ranges"))
-    {
-        return splice_content(
-            source,
-            spans[table].start..spans[table].end,
-            Vec::new(),
-            max_output,
-        );
-    }
-    let mut edits = Grid {
-        xml: &xml,
+    let package = Archive::from_bytes(source.to_vec())?;
+    let xml = package.content_xml();
+    let spans = scan(xml)?;
+    let table = select_sheet(xml, &spans, sheet)?;
+    audit_logical_row_package(&package, true)?;
+    let grid = Grid {
+        package: &package,
+        xml,
         spans: &spans,
         table,
         sheet,
-    }
-    .plan(Change::Drop)?;
+    };
+    let mut edits = grid.plan(Change::Drop)?;
     edits.push((spans[table].start..spans[table].end, Vec::new()));
-    sheet_features::splice_sheet(source, edits, max_output)
+    grid.publish(source, Change::Drop, edits, max_output)
 }
 
 /// Reorder one complete worksheet owner while retaining every source fragment byte.
@@ -1796,18 +1801,23 @@ pub(crate) fn move_sheet(
         return Ok(source.to_vec());
     }
 
-    if spans
-        .iter()
-        .any(|s| is_element(s, TABLE, "database-ranges"))
+    if package.package().has_file("settings.xml")?
+        || spans
+            .iter()
+            .any(|s| is_element(s, TABLE, "database-ranges"))
     {
         audit_logical_row_package(&package, true)?;
-        Grid {
+        let grid = Grid {
+            package: &package,
             xml: &xml,
             spans: &spans,
             table: selected,
             sheet,
+        };
+        grid.plan(Change::Reorder)?;
+        if package.package().has_file("settings.xml")? {
+            grid.views(Change::Reorder)?;
         }
-        .plan(Change::Reorder)?;
     } else {
         audit_sheet_move_package(&package, &xml, &spans, spreadsheet)?;
     }
@@ -1891,28 +1901,35 @@ pub(crate) fn copy_sheet(
         }
     }
 
+    let grid = Grid {
+        package: &package,
+        xml: &xml,
+        spans: &spans,
+        table: selected,
+        sheet: source_sheet,
+    };
+    let change = if copy_at.is_some() {
+        Change::Copy(destination_name)
+    } else {
+        Change::Rename(destination_name)
+    };
     let mut edits = Vec::new();
-    let name_range = if spans.iter().any(|s| {
-        is_element(s, TABLE, "database-ranges")
-            || copy_at.is_none()
-                && (is_element(s, STYLE, "map")
-                    || is_element(s, TABLE, "named-range")
-                    || is_element(s, TABLE, "named-expression"))
-    }) {
+    let mapped = copy_at.is_none()
+        && xml[spans[selected].start..spans[selected].tag_end].contains("table:name")
+        || package.package().has_file("settings.xml")?
+        || package.styles_xml().is_some_and(|x| x.contains(":map"))
+        || spans.iter().any(|s| {
+            is_element(s, TABLE, "database-ranges")
+                || copy_at.is_none()
+                    && (is_element(s, STYLE, "map")
+                        || is_element(s, TABLE, "named-range")
+                        || is_element(s, TABLE, "named-expression"))
+        });
+    let name_range = if mapped {
         audit_logical_row_package(&package, true)?;
-        edits = Grid {
-            xml: &xml,
-            spans: &spans,
-            table: selected,
-            sheet: source_sheet,
-        }
-        .plan(if copy_at.is_some() {
-            Change::Copy(destination_name)
-        } else {
-            Change::Rename(destination_name)
-        })?;
+        edits = grid.plan(change)?;
         if copy_at.is_none() {
-            return sheet_features::splice_sheet(source, edits, max_output);
+            return grid.publish(source, change, edits, max_output);
         }
         lexical_attribute_value_range(
             &xml,
@@ -1980,14 +1997,14 @@ pub(crate) fn copy_sheet(
     } else {
         spans[tables[final_position]].start
     };
-    if edits.is_empty() {
+    if !mapped {
         return splice_content(source, insertion..insertion, replacement, max_output);
     }
     let replacement = sheet_features::layout::compact(
         String::from_utf8(replacement).map_err(|_| invalid_error("invalid ODS sheet encoding"))?,
     )?;
     edits.push((insertion..insertion, replacement));
-    sheet_features::splice_sheet(source, edits, max_output)
+    grid.publish(source, change, edits, max_output)
 }
 
 /// Transfer one worksheet whose complete selected owner is a bounded plain-scalar grid.

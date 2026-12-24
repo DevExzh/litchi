@@ -1895,7 +1895,7 @@ impl Edit {
             edits,
             self.before.limits.package_bytes,
         )?;
-        self.stage_spliced_family("row.logical-batch", sheet, bytes)
+        self.stage_structure("row.logical-batch", sheet, bytes)
     }
 
     /// Append one compact structural column declaration.
@@ -1961,7 +1961,7 @@ impl Edit {
             sheet,
             self.before.limits.package_bytes,
         )?;
-        self.stage_spliced_family("sheet.remove", sheet, bytes)
+        self.stage_structure("sheet.remove", sheet, bytes)
     }
 
     /// Move one complete, dependency-free worksheet to a checked final position.
@@ -2054,7 +2054,7 @@ impl Edit {
         )?;
         let source_id = DiagnosticFingerprint::of(source_sheet.as_bytes()).as_hex();
         let destination_id = DiagnosticFingerprint::of(destination_name.as_bytes()).as_hex();
-        self.stage_spliced_family(
+        self.stage_structure(
             "sheet.copy",
             &format!("sha256:{source_id}->sha256:{destination_id}@{final_position}"),
             bytes,
