@@ -228,8 +228,22 @@ src/numbers/mod.rs structural
 src/numbers/names.rs lazy buffa_numbers_names_generated
 src/numbers/sheet_order.rs lazy buffa_numbers_sheet_order_generated
 src/numbers/sheet_order/tests.rs test
-src/package/media.rs lazy buffa_package_metadata_media_generated
+src/package/media.rs raw
+src/package/media/batch.rs raw
 src/package/media/content_replacement_tests.rs test
+src/package/media/encoding.rs raw
+src/package/media/execution.rs raw
+src/package/media/identities.rs raw
+src/package/media/limits.rs wire
+src/package/media/lookup.rs raw
+src/package/media/metadata_map.rs lazy buffa_package_metadata_media_generated
+src/package/media/records.rs lazy buffa_package_metadata_media_generated
+src/package/media/rewrite.rs raw
+src/package/media/scan.rs raw
+src/package/media/snapshots.rs raw
+src/package/media/tests.rs test
+src/package/media/validation.rs raw
+src/package/media/wire.rs raw
 src/package/metadata.rs raw
 src/package/metadata/addition_tokens.rs lazy buffa_package_metadata_generated
 src/package/metadata/additions.rs lazy buffa_package_metadata_generated
