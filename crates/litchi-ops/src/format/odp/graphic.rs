@@ -184,12 +184,28 @@ pub(super) fn stage(
                 } else {
                     s
                 };
-                let parsed = Color::parse(s, ColorContext::Drawing).map_err(|_| invalid())?;
+                let unsupported = || {
+                    if key == Attr::Fill {
+                        Error::new(
+                            Code::UnsupportedProperty,
+                            "ODP shape fill requires an opaque colour or none",
+                        )
+                    } else {
+                        invalid()
+                    }
+                };
+                let parsed = Color::parse(s, ColorContext::Drawing).map_err(|_| {
+                    if key == Attr::Fill && super::slide::other_background(s) {
+                        unsupported()
+                    } else {
+                        invalid()
+                    }
+                })?;
                 let Base::Rgb(rgb) = parsed.base() else {
-                    return Err(invalid());
+                    return Err(unsupported());
                 };
                 if !rgb.is_opaque() || !parsed.transforms().is_empty() {
-                    return Err(invalid());
+                    return Err(unsupported());
                 }
                 if key != Attr::Stroke || !already_painted(target)? {
                     put(key, on);

@@ -10,6 +10,7 @@ pub mod formula;
 pub mod model;
 
 pub(crate) mod codec;
+pub(crate) mod lines;
 pub(crate) mod package;
 pub(crate) mod snapshot;
 pub(crate) mod transaction;

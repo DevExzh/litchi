@@ -536,7 +536,7 @@ fn caption_objects(
     drawable: u64,
     caption: u64,
 ) -> Result<Vec<u64>, Error> {
-    use litchi_iwa_protos::pages_movie_caption_codec as codec;
+    use litchi_iwa_codecs::drawable::movie_caption as codec;
     let in_member = |identifier: u64| -> Result<bool, Error> {
         let located = index.get(NonZeroU64::new(identifier).ok_or(Error::InvalidSource)?)?;
         Ok(index.component_name(located.component_index)?.as_ref() == member)

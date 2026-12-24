@@ -243,3 +243,54 @@ impl Xlsx {
         self.publish_names(&names, limits).map(Some)
     }
 }
+
+pub(super) static TABLE_PROPS: &[PropSpec] = &{
+    let mut fields = *crate::format::workbook::table::PROPS;
+    fields[0].access.set = true;
+    fields[1].access.set = true;
+    fields
+};
+
+type Rename<'a> = Option<(&'a str, &'a str)>;
+
+pub(super) fn table_changes<'a>(
+    props: &'a Props<'_>,
+    before: &litchi_xlsx::Table,
+) -> Result<(Rename<'a>, crate::format::workbook::table::Change)> {
+    let mut names = [None; 2];
+    let mut rest = Props::new();
+    for (key, value) in props.iter() {
+        let spelling = key.as_str();
+        let Some(index) = TABLE_PROPS[..2]
+            .iter()
+            .position(|prop| spelling.eq_ignore_ascii_case(prop.name))
+        else {
+            rest.push(key.reborrow(), value.reborrow());
+            continue;
+        };
+        if names[index].is_some() {
+            return Err(
+                Error::new(Code::InvalidArgument, "assign a table name only once")
+                    .with_property_wire(spelling),
+            );
+        }
+        let name = value.as_text().ok_or_else(|| {
+            Error::new(Code::InvalidValue, "expected a table name").with_property_wire(spelling)
+        })?;
+        names[index] = Some((spelling, name));
+    }
+    let [name, display] = names;
+    if let (Some((_, a)), Some((key, b))) = (name, display)
+        && a != b
+    {
+        return Err(Error::new(
+            Code::UnsupportedProperty,
+            "displayName must agree with name",
+        )
+        .with_property_wire(key));
+    }
+    let rename = name
+        .filter(|&(_, value)| value != before.name)
+        .or_else(|| display.filter(|&(_, value)| value != before.display_name));
+    Ok((rename, crate::format::workbook::table::Change::read(&rest)?))
+}

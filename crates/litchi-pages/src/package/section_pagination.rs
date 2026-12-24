@@ -6,13 +6,13 @@ use std::sync::Arc;
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::EntryEdit;
+use litchi_iwa_codecs::pages::section::{
+    DecodeOptions as ProjectionOptions, PaginationSnapshot, decode_pagination,
+};
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes, encode_varint_into, varint::encoded_len, wire::WireView,
 };
 use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
-use litchi_iwa_protos::pages_section_codec::{
-    DecodeOptions as ProjectionOptions, PaginationSnapshot, decode_pagination,
-};
 use thiserror::Error as ThisError;
 
 use super::{
