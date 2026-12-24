@@ -135,6 +135,8 @@ fn inserting_a_cell_before_a_height_preserves_the_next_rows_prefix() {
         size("/sheet[1]/col[A]".into(), "width", 16),
         size("/sheet[1]/A2".into(), "value", 123),
         size("/sheet[1]/row[2]".into(), "height", 21),
+        size("/sheet[1]/B2".into(), "value", 321),
+        size("/sheet[1]/row[2]".into(), "height", 21),
     ];
     let expected = items
         .iter()
@@ -146,6 +148,9 @@ fn inserting_a_cell_before_a_height_preserves_the_next_rows_prefix() {
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
         let commit = file.batch(&items, mode).unwrap();
         assert_eq!(commit.file().to_bytes().unwrap(), expected);
+        assert_eq!(commit.value().len(), items.len());
+        assert!(matches!(&commit.value()[3], ItemResult::Applied(item) if item.changed));
+        assert!(matches!(&commit.value()[4], ItemResult::Applied(item) if !item.changed));
     }
 }
 

@@ -169,10 +169,10 @@ impl Xlsb {
         &self,
         sizes: &[(usize, &str, &Props<'_>)],
         limits: &SemanticLimits,
-        mixed: bool,
+        first_cell: Option<usize>,
         mode: BatchMode,
         first: usize,
-        results: &mut [Result<bool>],
+        results: &mut Vec<Result<bool>>,
     ) -> Result<Option<Commit>> {
         let budget = limits.max_snapshot_bytes();
         self.admit_edit_for_write()?;
@@ -211,23 +211,26 @@ impl Xlsb {
                 Err(e) => return Err(e.with_item(index)),
             };
             let size = plan.change.size.flatten().ok_or_else(invalid)?;
-            positions.push(pos);
             requests.push(if matches!(node.item(), Item::Column(_)) {
                 Resize::Column(Column::new(plan.index).map_err(children::coordinate)?, size)
             } else {
                 // A cell insertion and a height insertion can attach the
                 // following row's compatibility prefix to different records.
                 // Preserve command order for gaps inside the existing rows.
-                if mixed
+                if first_cell.is_some_and(|cell| cell < i)
                     && rows.last().is_some_and(|last| plan.index < last.row)
                     && rows
                         .binary_search_by_key(&plan.index, |row| row.row)
                         .is_err()
                 {
-                    return Err(invalid().with_item(index));
+                    // Publish the already admitted prefix once, so even a
+                    // grid too large for the cache needs no second lookup.
+                    results.truncate(i);
+                    break;
                 }
                 Resize::Row(Row::new(plan.index).map_err(children::coordinate)?, size)
             });
+            positions.push(pos);
         }
         if requests.is_empty() {
             return Ok(None);

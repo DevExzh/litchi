@@ -48,7 +48,7 @@ impl Edit {
             if let Some(commit) = file.resize(
                 &sizes,
                 &self.limits.with_snapshot_budget(budget),
-                !cells.is_empty(),
+                cells.first().map(|(i, _)| *i),
                 mode,
                 items[0].0,
                 &mut results,
@@ -68,6 +68,9 @@ impl Edit {
                 .saturating_sub(self.snapshot_bytes);
             let mut run = Run::new(file, first.target.sheet, &self.limits, budget)?;
             for (i, plan) in cells {
+                if i >= results.len() {
+                    break;
+                }
                 let index = items[i].0;
                 results[i] = Ok(run
                     .stage(plan, index)

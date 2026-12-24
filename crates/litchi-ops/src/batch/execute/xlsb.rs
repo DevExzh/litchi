@@ -161,6 +161,12 @@ impl<'i> Groups<'i> {
                 .map_err(|source| TransactionError::Allocation { source })?;
             match edit.isolated(|edit| edit.xlsb_group(&items[..n], options.mode)) {
                 Ok((changes, _)) => {
+                    let accepted = changes.len();
+                    if accepted < n {
+                        // A row insertion needs the preceding cells in place.
+                        // Resume streaming from that row in the original order.
+                        self.pending.clear();
+                    }
                     results.extend(changes.into_iter().map(|result| match result {
                         Ok(changed) => ItemResult::Applied(Applied {
                             changed,
@@ -170,12 +176,12 @@ impl<'i> Groups<'i> {
                         }),
                         Err(error) => ItemResult::Failed(error),
                     }));
-                    self.items.nth(n - 1);
+                    self.items.nth(accepted - 1);
                 },
                 Err(error) => {
                     // Retry the accepted prefix, then dispatch the failing
-                    // item alone. With no prefix (e.g. an immediate row
-                    // gap), or a group limit, resume ordinary execution.
+                    // item alone. With no prefix or a group limit, resume
+                    // ordinary execution.
                     let at = error.item().and_then(|index| index.checked_sub(items[0].0));
                     if !self.retry
                         && let Some(i) = at.filter(|&i| i > 0 && i < n)
