@@ -55,7 +55,11 @@ impl Footprint {
             } => Self::Attribute(object.clone(), *attribute),
             Change::SetPictureAlt { object, .. } => Self::Alt(object.clone()),
             Change::SetShapeClick { object, .. } => Self::Click(object.clone()),
-            Change::SetGraphicProperties { object, .. } => Self::Graphic(object.clone()),
+            // A connector label can expand a self-closing start tag, so a
+            // later style or label edit must see it before planning.
+            Change::SetConnector { object, .. } | Change::SetGraphicProperties { object, .. } => {
+                Self::Graphic(object.clone())
+            },
             Change::SetTableProperties { target, .. } => Self::Table(target.clone()),
             Change::SetPageSettings { page, .. } | Change::SetPageName { page, .. } => {
                 Self::PageName(*page)
@@ -184,6 +188,8 @@ impl Index {
 /// A pending run of coalesced sets on one base snapshot.
 pub(crate) struct Run {
     base: Odp,
+    // Consecutive appends share the page, kind and next ordinal.
+    append: Option<(usize, super::Kind, usize)>,
     changes: Vec<Change>,
     index: Index,
     first_index: Option<usize>,
@@ -234,11 +240,89 @@ impl Run {
     pub(crate) fn new(base: &Odp) -> Self {
         Self {
             base: base.clone(),
+            append: None,
             changes: Vec::new(),
             index: Index::default(),
             first_index: None,
             staged: 0,
         }
+    }
+
+    /// Append consecutive text boxes or connectors to an already open slide.
+    /// A different kind goes through ordinary dispatch so new endpoints can
+    /// resolve the shapes in the preceding run. Any refusal also takes that
+    /// path, including the original property spelling in warning mode.
+    #[inline(never)]
+    pub(crate) fn append(
+        &mut self,
+        parent: &crate::path::PathArg<'_>,
+        node: &crate::NewNode<'_>,
+        limits: &SemanticLimits,
+        index: usize,
+        replay: bool,
+    ) -> Option<crate::path::Path<'static>> {
+        use super::{Item, Kind, Nav, object_kind};
+        let kind = match node.kind_name() {
+            "connector" => Kind::Connector,
+            "shape"
+                if node.props().iter().all(|(key, _)| {
+                    matches!(
+                        key.as_str(),
+                        "name" | "x" | "y" | "width" | "height" | "text"
+                    )
+                }) =>
+            {
+                Kind::Shape
+            },
+            _ => return None,
+        };
+        if !matches!(node.placement(), None | Some(crate::Placement::End))
+            || self.append.is_none() && !self.changes.is_empty()
+        {
+            return None;
+        }
+        let slide = crate::path::resolve::get(&Nav::new(&self.base), parent).ok()?;
+        let Item::Slide(page) = *slide.item() else {
+            return None;
+        };
+        let ordinal = match self.append {
+            Some((p, k, n)) if page == p && kind == k => n,
+            Some(_) => return None,
+            None => {
+                let objects = slide.scene().page(page)?.objects();
+                // A self-closing page needs one expansion first.
+                if objects.is_empty() {
+                    return None;
+                }
+                objects.iter().filter(|o| object_kind(o) == kind).count()
+            },
+        };
+        let change = if kind == Kind::Connector {
+            super::connector::insertion(&self.base, page, node, limits, replay).ok()?
+        } else {
+            let v = super::admit(None, kind, node.props(), limits).ok()?;
+            Change::InsertTextBox {
+                page,
+                text_box: super::new_text_box(v.geometry, v.name, v.text.unwrap_or_default())
+                    .ok()?,
+            }
+        };
+        let bytes = match &change {
+            Change::InsertTextBox { text_box, .. } => text_box.text.len(),
+            Change::InsertConnector { connector, .. } => {
+                connector.text.as_ref().map_or(0, String::len)
+            },
+            _ => return None,
+        };
+        let staged = self.staged.checked_add(bytes)?;
+        if staged > limits.max_staged_bytes() {
+            return None;
+        }
+        self.first_index.get_or_insert(index);
+        self.staged = staged;
+        self.changes.push(change);
+        self.append = Some((page, kind, ordinal + 1));
+        Some(super::drawing_path(&slide, kind, ordinal))
     }
 
     /// The snapshot the run's sets resolve against.
@@ -254,7 +338,8 @@ impl Run {
     /// Whether `plan` must see the published result of the pending run, or
     /// would exceed its staging bound.
     pub(crate) fn requires_barrier(&self, plan: &Plan, limits: &SemanticLimits) -> bool {
-        if self.changes.len() + plan.changes.len() > limits.max_expanded_targets()
+        if self.append.is_some()
+            || self.changes.len() + plan.changes.len() > limits.max_expanded_targets()
             || self.staged.saturating_add(plan.staged) > limits.max_staged_bytes()
         {
             return !self.changes.is_empty();

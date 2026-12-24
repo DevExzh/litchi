@@ -2,6 +2,7 @@
 
 use super::{
     Xlsb,
+    feature_write::table::headers::Headers,
     features::{Data, Feature},
     node::{CellState, Node},
     owner::SheetHandle,
@@ -196,12 +197,14 @@ impl Xlsb {
             return Ok(None);
         };
         let mut change = None;
+        let mut spelling = "text";
         let mut font = crate::Props::new();
         for (k, v) in props.iter() {
             if !k.as_str().eq_ignore_ascii_case("text") {
                 font.push(k.reborrow(), v.reborrow());
                 continue;
             }
+            spelling = k.as_str();
             if change
                 .replace(
                     v.as_text().ok_or_else(|| {
@@ -245,14 +248,18 @@ impl Xlsb {
         if let Some(text) = change {
             edit.set_run_text(reference, f.index as usize, text)?;
         }
-        super::write::Commit::from_cell_native(
+        let maximum = limits.max_snapshot_bytes();
+        let commit = super::write::Commit::from_cell_native(
             self,
             edit.commit()?,
             sheet,
             native_limits,
-            limits.max_snapshot_bytes(),
+            maximum,
             1,
-        )
-        .map(Some)
+        )?;
+        if change.is_none() {
+            return Ok(Some(commit));
+        }
+        Headers::follow(self, commit, (sheet, reference), spelling, maximum).map(Some)
     }
 }
