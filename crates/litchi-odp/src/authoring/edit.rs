@@ -3265,7 +3265,9 @@ impl Edit {
                 validate_compact_xml_parts_except(
                     &reopened,
                     &source_package,
-                    &["content.xml", "meta.xml"],
+                    crate::scene::audited_parts(
+                        &self.content.as_ref().expect("scene draft").operations,
+                    ),
                 )?;
             } else {
                 validate_compact_xml_parts(&reopened, &source_package)?;

@@ -3,11 +3,7 @@
 use super::{Archive, Result, Splice, XmlSourcePart, publication, splice_part};
 use litchi_odf_common::package::{MAX_CONTENT_REPLACEMENT_BYTES, replace_content_xml_spliced};
 
-pub(in crate::advanced) fn splice_sheet(
-    source: &[u8],
-    mut edits: Vec<Splice>,
-    limit: usize,
-) -> Result<Vec<u8>> {
+pub(crate) fn splice_sheet(source: &[u8], mut edits: Vec<Splice>, limit: usize) -> Result<Vec<u8>> {
     super::sort_edits(&mut edits);
     if let Some(bytes) = preserve(source, &edits, limit) {
         return Ok(bytes);

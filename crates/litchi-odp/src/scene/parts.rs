@@ -9,6 +9,7 @@
 //! vocabularies of ODF use them without ambiguity there.
 
 mod click;
+mod picture;
 pub(crate) use click::wrapper_ranges;
 pub use click::{Click, shape_click};
 
@@ -606,21 +607,8 @@ pub fn formula_text(mathml: &str) -> Option<String> {
     }
 }
 
-/// A graphic properties element borrowed from an automatic style.
-#[derive(Debug)]
-pub struct GraphicProperties<'a> {
-    prefixes: &'a super::Prefixes,
-    tag: &'a str,
-}
-
-impl GraphicProperties<'_> {
-    /// The local value, without applying defaults from the master.
-    #[must_use]
-    pub fn get(&self, key: GraphicAttribute) -> Option<String> {
-        let (prefix, local) = self.prefixes.graphic_name(key)?;
-        property(self.tag, prefix, local)
-    }
-}
+pub(crate) mod paint;
+pub use paint::GraphicProperties;
 
 fn property(tag: &str, prefix: &str, local: &str) -> Option<String> {
     property_value(tag, prefix, local).map(Cow::into_owned)
@@ -701,26 +689,6 @@ impl super::Scene {
         let tag = xml.get(self.settings_tag.clone()?)?;
         let prefix = self.prefixes.presentation.as_deref()?;
         property(tag, prefix, key.as_str())
-    }
-
-    /// Read the object's automatic graphic or presentation style on demand.
-    #[must_use]
-    pub fn graphic_properties<'a>(
-        &'a self,
-        xml: &'a str,
-        styles: &'a AutomaticStyles,
-        object: &Object,
-    ) -> Option<GraphicProperties<'a>> {
-        let name = object.style_name()?;
-        let style = styles.get(self.graphic_family(xml, object)?, name)?;
-        let tag = style
-            .projected
-            .as_deref()
-            .or_else(|| xml.get(self.graphic_tag(xml, style)?))?;
-        Some(GraphicProperties {
-            prefixes: &self.prefixes,
-            tag,
-        })
     }
 
     // A presentation style and a drawing style are alternatives. Combining

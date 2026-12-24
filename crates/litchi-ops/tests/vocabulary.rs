@@ -673,6 +673,13 @@ fn scoped_ident(element: &str, name: &str) -> String {
     if element == "paragraph" && name == "rtl" {
         return "LAYOUT_RTL".to_owned();
     }
+    // Style sides already name pbdr.*. Keep those keys and distinguish
+    // paragraph padding from the corresponding border.
+    if (element == "style" && name.starts_with("border."))
+        || (matches!(element, "paragraph" | "heading" | "style") && name.starts_with("padding."))
+    {
+        return name.split('.').map(screaming).collect::<Vec<_>>().join("_");
+    }
     // Cell padding already publishes TOP, LEFT, BOTTOM and RIGHT.
     if element == "tc" && (name.starts_with("border.") || name.starts_with("merge.")) {
         name.split('.').map(screaming).collect::<Vec<_>>().join("_")

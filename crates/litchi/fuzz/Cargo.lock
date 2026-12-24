@@ -1835,6 +1835,7 @@ dependencies = [
  "litchi-docx",
  "litchi-drawingml",
  "litchi-eval",
+ "litchi-imgconv",
  "litchi-iwa-archive",
  "litchi-iwa-detect",
  "litchi-keynote",
