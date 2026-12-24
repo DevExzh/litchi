@@ -854,7 +854,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- XLS conversions now index shared strings correctly. Text and formatting edits repair placeholder indexes in older Litchi workbooks, and number-only edits work again.
+- XLS conversions now index shared strings correctly. Text and formatting edits repair placeholder indexes in older Litchi workbooks.
 - DOCX, PPTX, XLSX and XLSB edits preserve shared parts when another relationship uses different letter case or points to the part from the package root.
 - XLSB accepts the first custom number format in a workbook, validates new format codes and follows Excel’s icon order. Conversions to XLSB retain more conditional formats and long validation lists, and the CLI counts losses by sheet and content type.
 - ODS and FODS preserve significant spaces, tabs and line breaks in cells, formatted runs and comments.
