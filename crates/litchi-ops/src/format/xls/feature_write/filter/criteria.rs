@@ -11,11 +11,12 @@ use std::sync::LazyLock;
 // The registry advertises the first member of the family. Only a filter
 // with stored conditions needs the other BIFF8 column names.
 pub(in crate::format::xls) fn table() -> &'static [PropSpec] {
-    static NAMES: LazyLock<Vec<String>> =
-        LazyLock::new(|| (0..256).map(|i| format!("criteria{i}")).collect());
     static TABLE: LazyLock<Vec<PropSpec>> = LazyLock::new(|| {
         let mut props = vec![super::features::AUTOFILTER_PROPS[0]];
-        props.extend(NAMES.iter().map(|s| PropSpec::new(s, ValueType::Text)));
+        props.extend((0..256).map(|i| {
+            let name = Box::leak(format!("criteria{i}").into_boxed_str());
+            PropSpec::new(name, ValueType::Text)
+        }));
         props
     });
     &TABLE
@@ -105,17 +106,19 @@ fn unsupported(key: &str) -> crate::error::Error {
     )
 }
 
+fn flag(raw: &str) -> Option<bool> {
+    let words = ["0", "1", "false", "true", "no", "yes", "off", "on"];
+    let word = |w: &&str| w.eq_ignore_ascii_case(raw.trim());
+    words.iter().position(word).map(|i| i % 2 == 1)
+}
+
 fn operand(key: &str, op: usize, raw: &str) -> Result<Operand> {
     if op >= 17 {
-        return if matches!(
-            raw.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes" | "on"
-        ) {
-            Ok(Operand::MatchAll {
+        return match flag(raw) {
+            Some(true) => Ok(Operand::MatchAll {
                 operator: if op == 17 { 2 } else { 5 },
-            })
-        } else {
-            Err(bad(key))
+            }),
+            _ => Err(bad(key)),
         };
     }
     if op == 0 || op > 10 {
@@ -207,14 +210,7 @@ pub(super) fn parse(key: &str, index: u16, op: Option<&str>, raw: &str) -> Resul
     };
     let op = operator(key, name)?;
     match op {
-        17 | 18
-            if matches!(
-                raw.trim().to_ascii_lowercase().as_str(),
-                "0" | "false" | "no" | "off"
-            ) =>
-        {
-            return Ok(None);
-        },
+        17 | 18 if flag(raw) == Some(false) => return Ok(None),
         11 | 12 => {
             let (lo, hi) = raw.split_once(',').ok_or_else(|| bad(key))?;
             c.or = op == 12;
