@@ -18,7 +18,9 @@ use litchi_ods::advanced::sheet_features::address;
 
 fn cache(spec: &Spec, n: u32, xy: bool) -> CachedTable {
     let mut table = CachedTable::new("local-table", spec.series().len() as u32 + 1);
-    table.header_columns = u32::from(!xy);
+    // Calc reserves the first local column for labels even when the
+    // X domain occupies that column and carries numeric values.
+    table.header_columns = 1;
     let mut headers = vec![CachedCell::new(CachedValue::Empty)];
     for series in spec.series() {
         headers.push(CachedCell::new(CachedValue::String(series.name.clone())));
@@ -101,7 +103,13 @@ pub(super) fn build(
         }
         (name, rect)
     } else {
-        let (spec, _, _) = input.into_chart()?;
+        let (mut spec, _, _) = input.into_chart()?;
+        // Excel uses high, low, close. Calc uses low, high, close.
+        // Stock charts with four series have a leading open in both.
+        if kind == Kind::Stock {
+            let n = spec.series().len();
+            spec.series_mut().swap(n - 3, n - 2);
+        }
         let n = spec.series()[0].values.len();
         if spec.series().iter().any(|s| s.values.len() != n)
             || (!spec.categories().is_empty() && spec.categories().len() != n)
@@ -182,17 +190,31 @@ pub(super) fn build(
         x.categories_cell_range_address = Some(values(col));
     }
     x.name = Some("primary-x".into());
+    if !circular {
+        styles.push_str(r#"<style:style style:name="axis" style:family="chart"><style:chart-properties chart:display-label="true"/></style:style>"#);
+        x.style_name = Some("axis".into());
+    }
     plot.axes.push(x);
     if !circular {
         let mut y = AxisSpec::new(Dimension::Y);
         y.name = Some("primary-y".into());
+        y.style_name = Some("axis".into());
         plot.axes.push(y);
     }
     for i in 0..count {
-        let c = col + 1 + i;
+        let c = if kind == Kind::Stock && range.is_some() && i == count - 3 {
+            last - 1
+        } else if kind == Kind::Stock && range.is_some() && i == count - 2 {
+            last - 2
+        } else {
+            col + 1 + i
+        };
         let mut series = SeriesSpec {
             class: Some(if kind == Kind::Combo && i > 0 {
                 ChartClass::line()
+            } else if kind == Kind::Doughnut {
+                // Calc writes a ring chart with circle series.
+                ChartClass::circle()
             } else {
                 class.clone()
             }),

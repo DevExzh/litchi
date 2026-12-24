@@ -194,7 +194,7 @@ fn encode(key: Key, scalar: Option<Scalar<'_>>) -> Result<String> {
         Grid | MinorGrid if is("true|show") => "true".into(),
         Grid | MinorGrid if is("false|hide|none") => "false".into(),
         Grid | MinorGrid => return Err(unsupported("use true or false for ODF gridlines")),
-        Min | Max | Visible => v,
+        Min | Max | Visible | SeriesCount | ChartType => v,
         Gap if matches!(s, Scalar::Int(0..=500)) => v,
         Overlap if matches!(s, Scalar::Int(-100..=100)) => v,
         Major | Minor if t.parse::<f64>().is_ok_and(|n| n > 0.) => v,
@@ -543,18 +543,25 @@ fn admit<'a>(
                     .with_property_wire(name.to_owned())
             })?;
         let mut entry = Entry::read(spec);
-        if entry.spec.access.set {
+        // A caller can send back a complete read projection. Admit a
+        // read-only chart field only as a check of the original value.
+        let projection = matches!(key, ChartType | SeriesCount);
+        if entry.spec.access.set || projection {
             entry.access = Access::Set(key);
         }
         if key == Log {
             entry.spec.ty = ValueType::Scalar;
         }
         entry.clear = entry.spec.admission.clear;
-        if settings[key as usize]
-            .change
-            .replace(entry.prepare(Operation::Set, value, encode)?)
-            .is_some()
-        {
+        let next = entry.prepare(Operation::Set, value, encode)?;
+        let slot = &mut settings[key as usize];
+        if projection && slot.original.is_none_or(|old| old.to_string() != next) {
+            return Err(
+                Error::new(Code::UnsupportedProperty, "the chart field is read-only")
+                    .with_property_wire(name.to_owned()),
+            );
+        }
+        if slot.change.replace(next).is_some() {
             return Err(
                 Error::new(Code::InvalidArgument, "duplicate chart property")
                     .with_property_wire(spec.name),
