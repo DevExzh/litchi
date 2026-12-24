@@ -854,12 +854,9 @@ mod buffa_numbers_table_cell_date_time_format_generated {
     ));
 }
 
-/// Private lazy-view roots for the Numbers custom-format registry and its
-/// selected `FormatStructArchive` scalar fields.  Repeated registry entries
-/// and nested condition payloads are represented as borrowed bytes; the
-/// strict custom-format codec owns their complete validation and rewrites.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_numbers_table_cell_custom_format_generated {
+pub mod buffa_numbers_table_cell_custom_format_generated {
     #![allow(
         unreachable_pub,
         non_snake_case,
@@ -1376,12 +1373,6 @@ pub mod numbers_table_cell_text_format_codec;
 /// to the shared table-cell implementation.
 #[doc(hidden)]
 pub mod numbers_table_cell_date_time_format_codec;
-
-/// Strict source-preserving native Numbers custom-format registry codec.
-/// Generated lazy views remain private to this crate; callers receive only
-/// source-borrowed snapshots and measured rewrite plans.
-#[doc(hidden)]
-pub mod numbers_table_cell_custom_format_codec;
 
 /// Strict source-preserving native Numbers Duration format codec.
 #[doc(hidden)]

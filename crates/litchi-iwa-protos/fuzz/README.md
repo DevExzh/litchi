@@ -15,7 +15,6 @@
 | `numbers_table_cell_fraction_format_codec` | Read and write fraction format in Numbers cells. |
 | `numbers_table_cell_text_format_codec` | Read and write text format in Numbers cells. |
 | `numbers_table_cell_date_time_format_codec` | Read and write date time format in Numbers cells. |
-| `numbers_table_cell_custom_format_codec` | Read and rewrite the custom cell-format registry. |
 | `numbers_table_cell_duration_format_codec` | Read and write duration format in Numbers cells. |
 | `package_metadata_media_codec` | Read and rewrite media entries in package metadata. |
 

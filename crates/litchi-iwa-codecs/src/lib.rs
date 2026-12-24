@@ -15,7 +15,7 @@
 //!   `hidden_state`, `group_node_category`, `sort_order`, `physical_sort`, `formula` and `merge_formula`.
 //! - [`theme`] handles the [theme archive](theme::archive) and its `presets`.
 //!
-//! [Numbers](numbers) also handles sheet and table `names` and `sheet_order`.
+//! [Numbers](numbers) also handles sheet and table `names`, `sheet_order` and the `custom_format` registry.
 //!
 //! [Keynote](keynote) also has presentation codecs (`document`, `show`, `soundtrack_settings`
 //! and `theme`), slide codecs (`slide_background`, `slide_drawables`, `slide_number`,

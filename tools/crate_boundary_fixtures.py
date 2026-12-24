@@ -1517,9 +1517,14 @@ def add_numbers_table_cell_custom_format_canonical_scaffold(root: Path) -> None:
     public.parent.mkdir(parents=True, exist_ok=True)
     public.write_text(
         "#[doc(hidden)]\n"
-        f"pub mod {boundaries.NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_MODULE};\n"
+        f"pub mod {boundaries.NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_MODULE};\n",
+        encoding="utf-8",
+    )
+    schema = root / boundaries.IWA_PROTOS_FACADE_SOURCE
+    schema.parent.mkdir(parents=True, exist_ok=True)
+    schema.write_text(
         "#[doc(hidden)]\n"
-        f"mod {boundaries.NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_GENERATED_MODULE} {{\n"
+        f"pub mod {boundaries.NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_GENERATED_MODULE} {{\n"
         "    include!(concat!(env!(\"OUT_DIR\"), "
         "\"/buffa-numbers-table-cell-custom-format/generated.rs\"));\n"
         "}\n",

@@ -48,7 +48,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/numbers_table_cell_fraction_format_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_table_cell_text_format_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_table_cell_date_time_format_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_table_cell_custom_format_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_table_cell_duration_format_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_table_cell_dependency_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_table_cell_dependency_codec/inbound.rs");
@@ -2334,11 +2333,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "src/numbers_table_cell_pop_up_menu_codec.rs",
             "crate::buffa_numbers_table_cell_date_time_format_generated::",
             "mod buffa_numbers_table_cell_date_time_format_generated {",
-        ),
-        (
-            "src/numbers_table_cell_custom_format_codec.rs",
-            "crate::buffa_numbers_table_cell_custom_format_generated::",
-            "mod buffa_numbers_table_cell_custom_format_generated {",
         ),
         (
             "src/numbers_table_cell_pop_up_menu_codec.rs",
@@ -4838,38 +4832,6 @@ fn enforce_numbers_table_cell_custom_format_codec_provenance(
     proto_directory: &Path,
     projection_directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
-    const CODEC_MARKERS: [&str; 30] = [
-        "pub const CUSTOM_FORMAT_REGISTRY_MESSAGE_TYPE: u32 = 222;",
-        "pub const CUSTOM_FORMAT_LIST_MESSAGE_TYPE: u32 = CUSTOM_FORMAT_REGISTRY_MESSAGE_TYPE;",
-        "pub const CUSTOM_FORMAT_REGISTRY_REFERENCE_FIELD: u32 = 9;",
-        "pub const CUSTOM_FORMAT_LIST_KIND: u32 = 6;",
-        "pub const NATIVE_CUSTOM_NUMBER_FORMAT_TYPE: u32 = 270;",
-        "pub const NATIVE_CUSTOM_TEXT_FORMAT_TYPE: u32 = 271;",
-        "pub const NATIVE_CUSTOM_DATE_TIME_FORMAT_TYPE: u32 = 272;",
-        "pub const NATIVE_CUSTOM_FRACTION_SENTINEL: u32 = u32::MAX - 2;",
-        "pub struct FormatStructSnapshot<'source>",
-        "pub struct FormatStructWrite<'source>",
-        "pub struct CustomFormatSnapshot<'source>",
-        "pub struct CustomFormatWrite<'source, 'conditions>",
-        "pub struct CustomFormatListSnapshot<'source>",
-        "pub struct CustomFormatListWrite<'source, 'items>",
-        "pub struct PreparedCustomFormatRewrite<'source, 'conditions>",
-        "pub struct PreparedCustomFormatListRewrite<'source, 'items>",
-        "pub fn decode_format_struct(",
-        "pub fn decode_custom_format(",
-        "pub fn decode_custom_format_list(",
-        "pub fn prepare_custom_format_rewrite<'source, 'conditions>(",
-        "pub fn rewrite_custom_format(",
-        "pub fn prepare_custom_format_write<'source, 'conditions>(",
-        "pub fn canonical_custom_format(",
-        "pub fn prepare_custom_format_list_rewrite<'source, 'items>(",
-        "pub fn rewrite_custom_format_list(",
-        "pub fn prepare_custom_format_list_write<'source, 'items>(",
-        "pub fn canonical_custom_format_list(",
-        "fn decode_uuid_with_budget(",
-        "fn validate_unique_uuids(",
-        "buffa_numbers_table_cell_custom_format_generated::",
-    ];
     const PROJECTION_MARKERS: [&str; 12] = [
         "syntax = \"proto2\";",
         "package LitchiIwaNumbersTableCellCustomFormatProjection;",
@@ -4889,15 +4851,10 @@ fn enforce_numbers_table_cell_custom_format_codec_provenance(
     let tsk = fs::read_to_string(proto_directory.join("TSKArchives.proto"))?;
     let projection =
         fs::read_to_string(projection_directory.join("TSTTableCellCustomFormatArchive.proto"))?;
-    let codec = fs::read_to_string("src/numbers_table_cell_custom_format_codec.rs")?;
     let lib = fs::read_to_string("src/lib.rs")?;
-    let production_codec = production_codec_source(&codec);
-    if !CODEC_MARKERS
+    if !PROJECTION_MARKERS
         .iter()
-        .all(|marker| codec.matches(marker).count() == 1)
-        || !PROJECTION_MARKERS
-            .iter()
-            .all(|marker| projection.matches(marker).count() == 1)
+        .all(|marker| projection.matches(marker).count() == 1)
         || tn
             .matches("optional .TSP.Reference custom_format_list = 9;")
             .count()
@@ -4914,20 +4871,9 @@ fn enforce_numbers_table_cell_custom_format_codec_provenance(
         || projection.len() > 3 * 1024
         || projection.contains("import ")
         || lib
-            .matches("pub mod numbers_table_cell_custom_format_codec;")
+            .matches("pub mod buffa_numbers_table_cell_custom_format_generated {")
             .count()
             != 1
-        || lib
-            .matches("mod buffa_numbers_table_cell_custom_format_generated {")
-            .count()
-            != 1
-        || !production_codec.contains("crate::buffa_numbers_table_cell_custom_format_generated::")
-        || !production_codec.contains("decode_lazy_view(")
-        || production_codec.contains("prost::")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err(
             "Numbers table-cell Custom projection/codec drifted from TSK custom archives, exposed generated storage, or introduced production encoding".into(),

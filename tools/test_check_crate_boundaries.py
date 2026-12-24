@@ -17729,12 +17729,10 @@ fn rewrite_movie_title_operation(
                 violations,
             )
 
-            # The generated Buffa projection is private and must use the
+            # The generated Buffa projection is hidden and must use the
             # build-script output path.
-            public = root / boundaries.NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_PUBLIC_SOURCE
+            public = root / boundaries.IWA_PROTOS_FACADE_SOURCE
             public.write_text(
-                "#[doc(hidden)]\n"
-                f"pub mod {boundaries.NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_MODULE};\n"
                 f"pub mod {boundaries.NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_GENERATED_MODULE};\n",
                 encoding="utf-8",
             )
@@ -17743,14 +17741,13 @@ fn rewrite_movie_title_operation(
                 root
             )
             self.assertTrue(
-                any("generated projection module must remain private" in item for item in violations),
+                any("generated projection module must remain hidden" in item for item in violations),
                 violations,
             )
 
             public.write_text(
                 "#[doc(hidden)]\n"
-                f"pub mod {boundaries.NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_MODULE};\n"
-                f"mod {boundaries.NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_GENERATED_MODULE} {{\n"
+                f"pub mod {boundaries.NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_GENERATED_MODULE} {{\n"
                 "    include!(\"not-a-buffa-generated-file.rs\");\n"
                 "}\n",
                 encoding="utf-8",

@@ -14,6 +14,7 @@ fuzz/fuzz_targets/keynote_table_physical_sort_codec.rs fuzz
 fuzz/fuzz_targets/keynote_table_physical_sort_codec/fixtures.rs fuzz
 fuzz/fuzz_targets/movie_playback_codec.rs fuzz
 fuzz/fuzz_targets/numbers_formula_archive.rs fuzz
+fuzz/fuzz_targets/numbers_table_cell_custom_format_codec.rs fuzz
 fuzz/fuzz_targets/numbers_table_header_settings_codec.rs fuzz
 fuzz/fuzz_targets/numbers_table_sort_order_codec.rs fuzz
 fuzz/fuzz_targets/numbers_table_title_codec.rs fuzz
@@ -192,6 +193,7 @@ src/keynote/theme/rewrite.rs raw
 src/keynote/theme/tests.rs test
 src/keynote/theme/wire.rs raw
 src/lib.rs structural
+src/numbers/custom_format.rs lazy buffa_numbers_table_cell_custom_format_generated
 src/numbers/mod.rs structural
 src/numbers/names.rs lazy buffa_numbers_names_generated
 src/numbers/sheet_order.rs lazy buffa_numbers_sheet_order_generated

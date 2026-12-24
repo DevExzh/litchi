@@ -4,7 +4,7 @@
 //! UUIDs and `TSK.CustomFormatArchive` values.  A custom archive contains
 //! nested `FormatStructArchive` values and (for custom Number formats) an
 //! ordered condition list.  This module keeps those collections and nested
-//! records borrowed from the caller's source bytes.  A private Buffa lazy
+//! records borrowed from the caller's source bytes.  A hidden Buffa lazy
 //! projection checks the selected scalar/bytes shapes after the handwritten
 //! scanner has completed its bounded wire preflight; no generated type is
 //! part of the public API or owns a rewrite.
@@ -13,7 +13,7 @@ use core::{fmt, mem::size_of, str};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_numbers_table_cell_custom_format_generated::LitchiIwaNumbersTableCellCustomFormatProjection as projection;
+use litchi_iwa_protos::buffa_numbers_table_cell_custom_format_generated::LitchiIwaNumbersTableCellCustomFormatProjection as projection;
 
 /// Message identifier used by the Numbers custom-format registry.
 pub const CUSTOM_FORMAT_REGISTRY_MESSAGE_TYPE: u32 = 222;
@@ -251,7 +251,7 @@ impl std::error::Error for DecodeError {}
 
 /// Aggregate resource consumption for one strict operation.
 ///
-/// Wire scanning itself is allocation-free, but the private Buffa lazy
+/// Wire scanning itself is allocation-free, but the hidden Buffa lazy
 /// projections use a `Vec` for each repeated bytes field.  `allocations` and
 /// `scratch_bytes` include those temporary repeated-view collections using a
 /// conservative backing-capacity bound.  The source and all selected text
@@ -318,7 +318,7 @@ impl DecodeReport {
         self.text_bytes
     }
 
-    /// Logical private Buffa repeated-view allocations performed by the
+    /// Logical hidden Buffa repeated-view allocations performed by the
     /// strict operation.
     #[must_use]
     pub const fn allocations(self) -> usize {
@@ -331,7 +331,7 @@ impl DecodeReport {
         self.retained_bytes
     }
 
-    /// Conservative temporary backing storage for private Buffa repeated
+    /// Conservative temporary backing storage for hidden Buffa repeated
     /// views.
     #[must_use]
     pub const fn scratch_bytes(self) -> usize {
@@ -1333,7 +1333,7 @@ impl RewriteExecutionRequirements {
         self.text_bytes
     }
 
-    /// Logical output and private Buffa repeated-view allocations required by
+    /// Logical output and hidden Buffa repeated-view allocations required by
     /// the prepared operation.
     #[must_use]
     pub const fn allocations(self) -> usize {
@@ -1346,7 +1346,7 @@ impl RewriteExecutionRequirements {
         self.retained_bytes
     }
 
-    /// Conservative temporary backing storage for private Buffa repeated
+    /// Conservative temporary backing storage for hidden Buffa repeated
     /// views.
     #[must_use]
     pub const fn scratch_bytes(self) -> usize {
@@ -3470,7 +3470,7 @@ fn write_counts(write: CustomFormatWrite<'_, '_>) -> Result<WriteCounts, DecodeE
 }
 
 /// Conservative backing-storage and logical-allocation requirements for one
-/// private Buffa lazy repeated-bytes view.
+/// hidden Buffa lazy repeated-bytes view.
 fn repeated_view_materialization(count: usize) -> Result<(usize, usize), DecodeError> {
     if count == 0 {
         return Ok((0, 0));

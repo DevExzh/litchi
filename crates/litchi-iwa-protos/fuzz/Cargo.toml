@@ -106,13 +106,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "numbers_table_cell_custom_format_codec"
-path = "fuzz_targets/numbers_table_cell_custom_format_codec.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "numbers_table_cell_duration_format_codec"
 path = "fuzz_targets/numbers_table_cell_duration_format_codec.rs"
 test = false

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .iwa_codecs import WIRE_CRATE
+from .iwa_codecs import WIRE_CRATE, check_cell_projection
 from .codec_source import iwa_codec_source
 from .common import (
     CAMEL_CASE_WORD,
@@ -2090,13 +2090,13 @@ NUMBERS_TABLE_CELL_CUSTOM_FORMAT_NATIVE_SOURCE = Path(
     "crates/litchi-iwa-table/src/cell_format/display.rs"
 )
 NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/numbers_table_cell_custom_format_codec.rs"
+    "crates/litchi-iwa-codecs/src/numbers/custom_format.rs"
 )
 NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
+    "crates/litchi-iwa-codecs/src/numbers/mod.rs"
 )
 NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_MODULE = (
-    "numbers_table_cell_custom_format_codec"
+    "custom_format"
 )
 NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_GENERATED_MODULE = (
     "buffa_numbers_table_cell_custom_format_generated"
@@ -2270,10 +2270,10 @@ NUMBERS_TABLE_CELL_CUSTOM_FORMAT_EXAMPLE = Path(
     "crates/litchi-numbers/examples/edit_table_cell_custom_format.rs"
 )
 NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_FUZZ_SOURCE = Path(
-    "crates/litchi-iwa-protos/fuzz/fuzz_targets/numbers_table_cell_custom_format_codec.rs"
+    "crates/litchi-iwa-codecs/fuzz/fuzz_targets/numbers_table_cell_custom_format_codec.rs"
 )
 NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_FUZZ_CORPUS = Path(
-    "crates/litchi-iwa-protos/fuzz/corpus/numbers_table_cell_custom_format_codec"
+    "crates/litchi-iwa-codecs/fuzz/corpus/numbers_table_cell_custom_format_codec"
 )
 NUMBERS_TABLE_CELL_CUSTOM_FORMAT_FUZZ_SOURCE = Path(
     "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_cell_custom_format.rs"
@@ -10024,7 +10024,7 @@ def audit_numbers_table_cell_custom_format_codec_source_topology(
 
     violations: list[str] = []
     codec_path = root / NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_SOURCE
-    codec_raw = codec_path.read_text(encoding="utf-8") if codec_path.is_file() else ""
+    codec_raw = iwa_codec_source(codec_path) if codec_path.is_file() else ""
     codec_production = _mask_rust_cfg_test_items(codec_raw)
     codec_code = _mask_rust_non_code(codec_production)
     if not codec_path.is_file() or not codec_code.strip():
@@ -10147,36 +10147,10 @@ def audit_numbers_table_cell_custom_format_codec_source_topology(
             f"{NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_PUBLIC_SOURCE}"
         )
 
-    generated = _rust_root_level_module_declarations(
-        public_production,
+    violations.extend(check_cell_projection(
+        root, public_production,
         frozenset({NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_GENERATED_MODULE}),
-    )
-    if not generated:
-        violations.append(
-            "focused litchi-numbers Custom-format public API is missing a private "
-            f"Buffa generated projection: {NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_PUBLIC_SOURCE}"
-        )
-    for _module, visibility, shape, body, line_number in generated:
-        if visibility is not None:
-            violations.append(
-                "focused litchi-numbers Custom-format generated projection module "
-                f"must remain private: {NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_PUBLIC_SOURCE}:{line_number}"
-            )
-        if shape == "invalid" or (
-            shape == "inline" and not _rust_generated_module_include_is_valid(body)
-        ):
-            violations.append(
-                "focused litchi-numbers Custom-format generated projection module "
-                f"has invalid include shape: {NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_PUBLIC_SOURCE}:{line_number}"
-            )
-    if _rust_root_generated_public_leaks(
-        public_production,
-        frozenset({NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_GENERATED_MODULE}),
-    ):
-        violations.append(
-            "focused litchi-numbers Custom-format public API reexports its Buffa "
-            f"generated projection: {NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_PUBLIC_SOURCE}"
-        )
+    ))
 
     if re.search(
         r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\][\s\S]{0,4096}"
