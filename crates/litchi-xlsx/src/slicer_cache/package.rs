@@ -102,7 +102,12 @@ pub(crate) fn load_slicer_caches_limited(
         .iter_parts()
         .filter(|part| part.content_type() == SLICER_CACHE_CONTENT_TYPE)
     {
-        if !seen_targets.contains(part.partname().as_str()) {
+        if !seen_targets.contains(part.partname().as_str())
+            && !package
+                .inbound(part.partname())
+                .excluding(litchi_opc::Exclude::Owners(&[part.partname()]))
+                .any()
+        {
             return Err(invalid(format!(
                 "orphan Slicer Cache part '{}'",
                 part.partname()
