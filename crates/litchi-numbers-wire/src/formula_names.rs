@@ -16,11 +16,11 @@
 use core::fmt;
 use std::str;
 
+use litchi_iwa_codecs::table::group_node_category as group_node_category_codec;
 use litchi_iwa_common::wire::{
     RawWireField, RawWireFields, RawWireLimits, WireDescent, WirePreflight, preflight_wire_tree,
 };
 use litchi_iwa_common::{Error, LimitKind, WireLimits};
-use litchi_iwa_protos::group_node_category_codec;
 
 const FORMULA_OWNER_UUID_FIELD: u32 = 1;
 const FORMULA_OWNER_TABLE_INFO_FIELD: u32 = 11;

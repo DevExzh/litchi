@@ -21,13 +21,13 @@ use litchi_iwa_codecs::chart::arrangement::{
 use litchi_iwa_codecs::chart::data as chart_data_codec;
 use litchi_iwa_codecs::chart::metadata as chart_metadata_codec;
 use litchi_iwa_codecs::chart::style as chart_style_codec;
+use litchi_iwa_codecs::numbers::sheet_order as numbers_sheet_order_codec;
 use litchi_iwa_common::chart::arrangement::ChartArrangement;
 use litchi_iwa_common::wire::{WireDescent, WirePreflight, WireView, preflight_wire_tree};
 use litchi_iwa_common::{
     Error as CommonError, LimitKind as CommonLimitKind, WireLimits, decode_varint_from_bytes,
 };
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
-use litchi_iwa_protos::numbers_sheet_order_codec;
 use thiserror::Error as ThisError;
 
 use super::{Error as PackageError, Package};

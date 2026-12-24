@@ -14,11 +14,11 @@ use litchi_iwa_archive::package::{
     EntryEdit, OwnedExactArtifacts, ReassemblyExecutionRequirements,
 };
 use litchi_iwa_archive::{Error as ArchiveError, LimitKind as ArchiveLimitKind};
+use litchi_iwa_codecs::table::sort_order as codec;
 use litchi_iwa_common::WireLimits;
 use litchi_iwa_core::{
     Archive, Error as CoreError, LimitKind as CoreLimitKind, RawMessage, SnappyStream,
 };
-use litchi_iwa_protos::table_sort_order_codec as codec;
 use thiserror::Error as ThisError;
 
 use super::{
