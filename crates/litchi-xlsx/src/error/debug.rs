@@ -54,6 +54,7 @@ debug_variants!(
         Outline,
         SheetName,
         Invalid,
+        TableFormulaReference,
         Uri,
         Internal,
         DurablePatch,
@@ -121,7 +122,6 @@ debug_variants!(
         PatchConflict { part },
         SourceChanged { expected, observed },
         Unsupported { feature },
-        TableFormulaReference { table, column },
         UnreadableFormulas { place, reason },
         CustomDataReferenced { id, connections }
     ],

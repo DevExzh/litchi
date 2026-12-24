@@ -88,15 +88,18 @@ pub(super) fn drawing(bytes: &[u8], local: bool) -> GridResult<()> {
                 if name.as_ref().starts_with(b"Fmla") {
                     return Err(reason);
                 }
-                for attr in tag.checked_attributes() {
+                // Check every occurrence. Even a repeated attribute with
+                // a nonempty link must prevent the edit.
+                for attr in tag.unchecked_attributes() {
                     let attr = attr.map_err(|_| reason)?;
                     let key = attr.key.local_name();
+                    let key = key.as_ref();
                     if !attr.value.is_empty()
-                        && (key.as_ref().starts_with(b"fmla")
-                            || matches!(
-                                key.as_ref(),
-                                b"textlink" | b"macro" | b"linkedCell" | b"listFillRange"
-                            ))
+                        && (key.starts_with(b"fmla")
+                            || key == b"textlink"
+                            || key == b"macro"
+                            || key == b"linkedCell"
+                            || key == b"listFillRange")
                     {
                         return Err(reason);
                     }
@@ -119,10 +122,13 @@ fn check_table(bytes: &[u8], sheets: &[Arc<SheetData>], sheet: usize) -> crate::
     let table = crate::parse_table_xml(bytes)
         .map_err(|_| unreadable())?
         .ok_or_else(unreadable)?;
-    for column in table.columns {
-        for formula in [column.calculated_column_formula, column.totals_row_formula]
-            .into_iter()
-            .flatten()
+    for column in &table.columns {
+        for formula in [
+            &column.calculated_column_formula,
+            &column.totals_row_formula,
+        ]
+        .into_iter()
+        .flatten()
         {
             if !formula.text.contains('!') {
                 continue;
@@ -130,42 +136,46 @@ fn check_table(bytes: &[u8], sheets: &[Arc<SheetData>], sheet: usize) -> crate::
             let expr = text::parse(&formula.text).map_err(|_| unreadable())?;
             let mut linked = false;
             expr.walk(&mut |e| {
-                if let Expr::Reference(r) = e
-                    && r.target != Target::Error
+                if !linked
+                    && let Expr::Reference(r) = e
+                    && !matches!(r.target, Target::Error)
                 {
-                    let index = |name: &str| {
-                        sheets
-                            .iter()
-                            .position(|s| crate::sheet::equivalent(&s.name, name))
-                    };
-                    linked |= match &r.scope {
-                        SheetScope::Sheet(name)
-                        | SheetScope::External {
-                            book: 0,
-                            first: Some(name),
-                            last: None,
-                        } => index(name) == Some(sheet),
-                        SheetScope::Span(a, b)
-                        | SheetScope::External {
-                            book: 0,
-                            first: Some(a),
-                            last: Some(b),
-                        } => index(a)
-                            .zip(index(b))
-                            .is_some_and(|(a, b)| (a.min(b)..=a.max(b)).contains(&sheet)),
-                        _ => false,
-                    };
+                    linked = references_sheet(&r.scope, sheets, sheet);
                 }
             });
             if linked {
-                return Err(crate::Error::TableFormulaReference {
-                    table: table.display_name,
-                    column: column.name,
-                });
+                return Err(crate::Error::TableFormulaReference(format!(
+                    "table {:?}, column {:?}",
+                    table.display_name, column.name
+                )));
             }
         }
     }
     Ok(())
+}
+
+fn references_sheet(scope: &SheetScope, sheets: &[Arc<SheetData>], sheet: usize) -> bool {
+    let (first, last) = match scope {
+        SheetScope::Sheet(name) => (name, None),
+        SheetScope::Span(a, b) => (a, Some(b)),
+        SheetScope::External {
+            book: 0,
+            first: Some(name),
+            last,
+        } => (name, last.as_ref()),
+        _ => return false,
+    };
+    let Some(last) = last else {
+        return crate::sheet::equivalent(&sheets[sheet].name, first);
+    };
+    let index = |name: &str| {
+        sheets
+            .iter()
+            .position(|s| crate::sheet::equivalent(&s.name, name))
+    };
+    index(first)
+        .zip(index(last))
+        .is_some_and(|(a, b)| (a.min(b)..=a.max(b)).contains(&sheet))
 }
 
 pub(super) fn uri(value: &str, book: bool) -> GridResult<()> {
