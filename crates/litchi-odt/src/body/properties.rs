@@ -11,8 +11,13 @@ use litchi_odf_common::value::{
 
 use super::xml::{self, Ns, Prefixes};
 
+mod character_update;
 mod effective;
+mod effects;
+pub use effects::{Emphasis, TextEffects};
+pub(super) mod scripts;
 pub(super) use effective::Resolved;
+pub use scripts::ScriptUpdate;
 
 type Slots<'a> = [Option<Field<'a>>; 12];
 
@@ -51,10 +56,29 @@ fn shared(raw: &str) -> Field<'static> {
     Field::Shared(xml::unescape(raw).as_ref().into())
 }
 
+fn bold(weight: &str) -> bool {
+    weight == "bold" || weight.parse::<u16>().is_ok_and(|weight| weight >= 600)
+}
+
+fn italic(style: &str) -> bool {
+    matches!(style, "italic" | "oblique")
+}
+
+fn family(font: &str) -> String {
+    if font.contains(' ') || font.starts_with(['\'', '"']) {
+        let quote = if font.contains('\'') { '"' } else { '\'' };
+        format!("{quote}{font}{quote}")
+    } else {
+        font.to_owned()
+    }
+}
+
 /// Character properties a style sets (`style:text-properties`), as written.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextProperties<'a> {
     fields: Cow<'a, Slots<'a>>,
+    extra: Cow<'a, [(usize, Field<'a>)]>,
+    effects: TextEffects,
 }
 
 impl<'a> TextProperties<'a> {
@@ -67,6 +91,7 @@ impl<'a> TextProperties<'a> {
     fn overlay<'t>(&mut self, tag: &'t str, prefixes: &Prefixes, store: fn(&'t str) -> Field<'a>) {
         let fields = self.fields.to_mut();
         let mut local_font = false;
+        let mut seen = 0;
         let mut size = None;
         let mut color = None;
         for (name, raw) in xml::attributes(tag) {
@@ -94,16 +119,22 @@ impl<'a> TextProperties<'a> {
                 (Ns::Fo, b"font-variant") => 11,
                 // A relative size and an automatic color displace absolute values.
                 (Ns::Style, b"font-size-rel") => {
+                    Self::extra_field(&mut self.extra, ns, local, raw, store, &mut seen);
                     fields[4] = None;
                     continue;
                 },
                 (Ns::Style, b"use-window-font-color")
                     if matches!(&*xml::unescape(raw), "true" | "1") =>
                 {
+                    Self::extra_field(&mut self.extra, ns, local, raw, store, &mut seen);
                     fields[5] = None;
                     continue;
                 },
-                _ => continue,
+                _ if self.effects.read(ns, local, raw) => continue,
+                _ => {
+                    Self::extra_field(&mut self.extra, ns, local, raw, store, &mut seen);
+                    continue;
+                },
             };
             if !local_font && matches!(slot, 6 | 7) {
                 fields[6] = None;
@@ -114,6 +145,11 @@ impl<'a> TextProperties<'a> {
         }
         // Alternate declarations mask inherited values. Explicit values
         // on the same tag take precedence independent of attribute order.
+        for (slot, explicit) in [(13, size), (14, color)] {
+            if explicit.is_some() && seen & (1 << slot) == 0 {
+                self.extra.to_mut().retain(|(i, _)| *i != slot);
+            }
+        }
         if let Some(raw) = size {
             fields[4] = Some(store(raw));
         }
@@ -125,19 +161,13 @@ impl<'a> TextProperties<'a> {
     /// Whether the weight is bold (`fo:font-weight` `bold` or 600 and up).
     #[must_use]
     pub fn bold(&self) -> Option<bool> {
-        self.fields[0].as_deref().map(|weight| match weight {
-            "bold" => true,
-            "normal" => false,
-            numeric => numeric.parse::<u16>().is_ok_and(|weight| weight >= 600),
-        })
+        self.fields[0].as_deref().map(bold)
     }
 
     /// Whether the posture is italic or oblique.
     #[must_use]
     pub fn italic(&self) -> Option<bool> {
-        self.fields[1]
-            .as_deref()
-            .map(|style| matches!(style, "italic" | "oblique"))
+        self.fields[1].as_deref().map(italic)
     }
 
     /// Whether text is underlined (`style:text-underline-style` other than
@@ -177,11 +207,9 @@ impl<'a> TextProperties<'a> {
     /// The font: `style:font-name`, else `fo:font-family` without quotes.
     #[must_use]
     pub fn font(&self) -> Option<&str> {
-        self.fields[6].as_deref().or_else(|| {
-            self.fields[7]
-                .as_deref()
-                .map(|family| family.trim_matches(|c| c == '\'' || c == '"'))
-        })
+        self.fields[6]
+            .as_deref()
+            .or_else(|| self.fields[7].as_deref().map(scripts::unquote))
     }
 
     /// `fo:background-color` (`#rrggbb` or `transparent`); `None` when
@@ -514,133 +542,16 @@ pub struct TextPropertyUpdate {
     pub caps: Option<bool>,
     /// Small capitals, or normal.
     pub small_caps: Option<bool>,
+    /// Script overrides and letter spacing.
+    pub scripts: Option<Box<ScriptUpdate>>,
+    /// Character decorations.
+    pub effects: TextEffects,
 }
 
 // The same token assignments are emitted for automatic and named styles.
 #[inline(never)]
 fn push_token(out: &mut Vec<(Ns, &'static str, String)>, ns: Ns, local: &'static str, token: &str) {
     out.push((ns, local, token.to_owned()));
-}
-
-impl TextPropertyUpdate {
-    /// An edit that changes nothing.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Whether the edit sets nothing.
-    #[must_use]
-    #[inline(never)]
-    pub fn is_empty(&self) -> bool {
-        *self == Self::default()
-    }
-
-    /// Merge `later` over this edit: its set fields win.
-    pub fn merge(&mut self, later: &Self) {
-        macro_rules! take {
-            ($($field:ident),*) => {$(
-                if later.$field.is_some() {
-                    self.$field.clone_from(&later.$field);
-                }
-            )*};
-        }
-        take!(
-            bold,
-            italic,
-            underline,
-            strike,
-            size,
-            color,
-            font,
-            highlight,
-            superscript,
-            subscript,
-            caps,
-            small_caps
-        );
-    }
-
-    pub(crate) fn validate(&self) -> Result<()> {
-        if let Some(size) = self.size {
-            check_length(size, "font size", false)?;
-        }
-        if let Some(font) = &self.font {
-            if font.is_empty() || font.len() > 256 {
-                return Err(Error::InvalidFormat(
-                    "ODT font names hold 1 to 256 bytes".to_string(),
-                ));
-            }
-            xml::check_text(font, "font name")?;
-        }
-        Ok(())
-    }
-
-    /// The `(namespace, local, value)` attributes this edit writes.
-    pub(crate) fn attributes(&self) -> Vec<(Ns, &'static str, String)> {
-        let mut out = Vec::new();
-        if let Some(bold) = self.bold {
-            let value = if bold { "bold" } else { "normal" };
-            push_token(&mut out, Ns::Fo, "font-weight", value);
-            push_token(&mut out, Ns::Style, "font-weight-asian", value);
-            push_token(&mut out, Ns::Style, "font-weight-complex", value);
-        }
-        if let Some(italic) = self.italic {
-            let value = if italic { "italic" } else { "normal" };
-            push_token(&mut out, Ns::Fo, "font-style", value);
-            push_token(&mut out, Ns::Style, "font-style-asian", value);
-            push_token(&mut out, Ns::Style, "font-style-complex", value);
-        }
-        if let Some(underline) = self.underline {
-            if underline {
-                push_token(&mut out, Ns::Style, "text-underline-style", "solid");
-                push_token(&mut out, Ns::Style, "text-underline-width", "auto");
-                push_token(&mut out, Ns::Style, "text-underline-color", "font-color");
-            } else {
-                push_token(&mut out, Ns::Style, "text-underline-style", "none");
-            }
-        }
-        if let Some(strike) = self.strike {
-            let value = if strike { "solid" } else { "none" };
-            push_token(&mut out, Ns::Style, "text-line-through-style", value);
-        }
-        if let Some(size) = self.size {
-            out.push((Ns::Fo, "font-size", size.to_string()));
-            out.push((Ns::Style, "font-size-asian", size.to_string()));
-            out.push((Ns::Style, "font-size-complex", size.to_string()));
-        }
-        if let Some(color) = self.color {
-            out.push((Ns::Fo, "color", color.to_hex_string()));
-        }
-        if let Some(font) = &self.font {
-            let quoted = if font.contains(' ') {
-                format!("'{font}'")
-            } else {
-                font.clone()
-            };
-            out.push((Ns::Fo, "font-family", quoted));
-        }
-        if let Some(highlight) = self.highlight {
-            out.push((Ns::Fo, "background-color", highlight.to_string()));
-        }
-        match (self.superscript, self.subscript) {
-            (Some(true), _) => push_token(&mut out, Ns::Style, "text-position", "super 58%"),
-            (_, Some(true)) => push_token(&mut out, Ns::Style, "text-position", "sub 58%"),
-            (Some(false), _) | (_, Some(false)) => {
-                push_token(&mut out, Ns::Style, "text-position", "0% 100%");
-            },
-            (None, None) => {},
-        }
-        if let Some(caps) = self.caps {
-            let value = if caps { "uppercase" } else { "none" };
-            push_token(&mut out, Ns::Fo, "text-transform", value);
-        }
-        if let Some(small_caps) = self.small_caps {
-            let value = if small_caps { "small-caps" } else { "normal" };
-            push_token(&mut out, Ns::Fo, "font-variant", value);
-        }
-        out
-    }
 }
 
 /// Paragraph properties to set on a paragraph or heading.

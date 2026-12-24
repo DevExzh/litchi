@@ -25,6 +25,8 @@ mod options;
 mod pptx;
 mod refresh;
 mod steps;
+#[cfg(feature = "xlsb")]
+mod xlsb;
 #[cfg(feature = "xlsx")]
 mod xlsx;
 pub use limits::{Error, LimitKind, SemanticLimits, SemanticLimitsBuilder};

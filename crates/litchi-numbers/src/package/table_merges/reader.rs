@@ -5,8 +5,8 @@
 
 use std::{fmt, path::Path, sync::Arc};
 
+use litchi_iwa_codecs::numbers::names as numbers_names_codec;
 use litchi_iwa_core::{ArchiveObject, RawMessage};
-use litchi_iwa_protos::numbers_names_codec;
 
 use super::super::{Components, Index, Profile, read_source, validate_numbers_application};
 use super::{
