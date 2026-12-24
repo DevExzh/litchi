@@ -262,52 +262,6 @@ fn write_single_ref(
     Ok(output)
 }
 
-fn rewrite_block(
-    data: &[u8],
-    existing: Option<(usize, usize)>,
-    replacement: Option<&[u8]>,
-    insert_before: crate::raw::Kind,
-) -> Result<Vec<u8>> {
-    let (start, end) = if let Some(span) = existing {
-        span
-    } else if replacement.is_some() {
-        let mut iterator = Records::new(data, crate::raw::Limits::DEFAULT);
-        let mut offset = None;
-        while let Some(record) = iterator.next() {
-            let record = record?;
-            if record.kind() == insert_before {
-                if offset.replace(record.offset()).is_some() {
-                    return Err(invalid(
-                        "BIFF12 integration",
-                        "duplicate insertion boundary",
-                    ));
-                }
-            }
-        }
-        let offset =
-            offset.ok_or_else(|| invalid("BIFF12 integration", "missing insertion boundary"))?;
-        (offset, offset)
-    } else {
-        return Ok(data.to_vec());
-    };
-    let replacement_len = replacement.map_or(0, <[u8]>::len);
-    let capacity = data
-        .len()
-        .checked_sub(end - start)
-        .and_then(|length| length.checked_add(replacement_len))
-        .ok_or(Error::InvalidLength {
-            expected: usize::MAX,
-            found: data.len(),
-        })?;
-    let mut output = Vec::with_capacity(capacity);
-    output.extend_from_slice(&data[..start]);
-    if let Some(replacement) = replacement {
-        output.extend_from_slice(replacement);
-    }
-    output.extend_from_slice(&data[end..]);
-    Ok(output)
-}
-
 fn next_rel_id(part: &dyn Part) -> String {
     let mut index = 1u32;
     loop {
@@ -502,11 +456,10 @@ pub(crate) fn store_caches(
                 kind::BEGIN_SLICER_CACHE_ID,
                 kind::END_SLICER_CACHE_ID,
             )?;
-            workbook_blob = rewrite_block(
+            workbook_blob = ViewCollection::Slicers.rewrite_cache_ids(
                 &workbook_blob,
                 old_block,
                 Some(&replacement),
-                kind::END_BOOK,
             )?;
             package.get_part_mut(workbook)?.set_blob(workbook_blob);
         }
@@ -514,7 +467,8 @@ pub(crate) fn store_caches(
     }
     remove_cache_parts(package, workbook)?;
     if caches.is_empty() {
-        workbook_blob = rewrite_block(&workbook_blob, old_block, None, kind::END_BOOK)?;
+        workbook_blob =
+            ViewCollection::Slicers.rewrite_cache_ids(&workbook_blob, old_block, None)?;
         package.get_part_mut(workbook)?.set_blob(workbook_blob);
         return Ok(());
     }
@@ -551,12 +505,8 @@ pub(crate) fn store_caches(
         kind::BEGIN_SLICER_CACHE_ID,
         kind::END_SLICER_CACHE_ID,
     )?;
-    workbook_blob = rewrite_block(
-        &workbook_blob,
-        old_block,
-        Some(&replacement),
-        kind::END_BOOK,
-    )?;
+    workbook_blob =
+        ViewCollection::Slicers.rewrite_cache_ids(&workbook_blob, old_block, Some(&replacement))?;
     {
         let part = package.get_part_mut(workbook)?;
         for (relationship_id, uri, _) in &planned {
