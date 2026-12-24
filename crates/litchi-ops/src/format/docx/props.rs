@@ -1827,21 +1827,12 @@ impl Node<'_> {
         super::column::grid(&block.into())
     }
 
-    pub(crate) fn dump_row(
-        source: &litchi_docx::Row,
-        columns: usize,
-    ) -> Result<(crate::Props<'static>, bool)> {
+    pub(crate) fn dump_row(direct: &direct::Row, fits: bool) -> (crate::Props<'static>, bool) {
         let mut props = crate::Props::new();
-        let direct = source.properties()?;
-        let fits = direct.grid_before.is_none() && direct.grid_after.is_none()
-            || source.cell_count()? as u64
-                + u64::from(direct.grid_before.unwrap_or(0))
-                + u64::from(direct.grid_after.unwrap_or(0))
-                == columns as u64;
         let mut omitted =
             direct.invalid_properties().next().is_some() || direct.justification.is_some();
         for (i, spec) in ROW_PROPS.iter().enumerate() {
-            let Some(value) = row(&direct, i) else {
+            let Some(value) = row(direct, i) else {
                 continue;
             };
             let name = match i {
@@ -1870,7 +1861,7 @@ impl Node<'_> {
                 _ => omitted = true,
             }
         }
-        Ok((props, omitted))
+        (props, omitted)
     }
 
     /// Emit the existing cell layout and count additional edits without
@@ -1931,18 +1922,11 @@ impl Node<'_> {
     }
 
     pub(crate) fn dump_cell_extras(
-        source: &litchi_docx::Cell,
+        direct: &direct::Cell,
         width: u32,
         merges: bool,
-    ) -> Result<crate::Props<'static>> {
+    ) -> crate::Props<'static> {
         let mut props = crate::Props::new();
-        if plain_cell(source.xml_bytes(), Some(width)) {
-            return Ok(props);
-        }
-        let direct = source.properties()?;
-        if direct.invalid_properties().next().is_some() {
-            return Ok(props);
-        }
         let changed_width = direct
             .width
             .filter(|&w| w != Width::Twips(direct::Twips(i64::from(width))));
@@ -1967,7 +1951,7 @@ impl Node<'_> {
         {
             props.push(crate::Key::wire("width"), value);
         }
-        Ok(props)
+        props
     }
 }
 

@@ -24,7 +24,7 @@ impl Edit {
         {
             return Err(refusal(Refusal::TransitionalValue));
         }
-        if !table.regular_merges(Some((r, col.get(), cell)))? {
+        if !table.regular_merges(Some((r, col.get(), cell)), None)? {
             return Err(refusal(Refusal::ComplexContent));
         }
         Ok(())
@@ -56,6 +56,8 @@ impl Edit {
     }
 }
 
+type GridVisit<'a> = dyn FnMut(usize, usize, &Row, &Cell) + 'a;
+
 impl crate::Table {
     /// Whether merge markers can be replayed in row order on a rectangular grid.
     /// This requires one cell per column and a predecessor for every continuation.
@@ -63,10 +65,27 @@ impl crate::Table {
     /// # Errors
     /// Returns a parsing error for unreadable table, row or cell properties.
     pub fn has_regular_merges(&self) -> crate::Result<bool> {
-        self.regular_merges(None)
+        self.regular_merges(None, None)
     }
 
-    fn regular_merges(&self, change: Option<(usize, usize, &Cell)>) -> crate::Result<bool> {
+    /// Visit direct properties during the same pass that checks merge
+    /// continuity. Positions are zero-based. Use the visits only when the
+    /// result is true, since an irregular grid stops the walk early.
+    ///
+    /// # Errors
+    /// Returns a parsing error for unreadable table, row or cell properties.
+    pub fn visit_regular_cells(
+        &self,
+        visit: &mut dyn FnMut(usize, usize, &Row, &Cell),
+    ) -> crate::Result<bool> {
+        self.regular_merges(None, Some(visit))
+    }
+
+    fn regular_merges(
+        &self,
+        change: Option<(usize, usize, &Cell)>,
+        mut visit: Option<&mut GridVisit<'_>>,
+    ) -> crate::Result<bool> {
         let Some(grid) = self.properties()?.grid else {
             return Ok(false);
         };
@@ -95,6 +114,9 @@ impl crate::Table {
                     || p.vertical_merge == Some(Merge::Continue) && !above[c]
                 {
                     return Ok(false);
+                }
+                if let Some(f) = &mut visit {
+                    f(r, c, &props, p);
                 }
                 left = p.horizontal_merge.is_some();
                 above[c] = p.vertical_merge.is_some();

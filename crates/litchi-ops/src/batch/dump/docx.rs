@@ -15,9 +15,9 @@ struct Table {
     row_edits: usize,
     cell_edits: usize,
     markers: usize,
-    table: usize,
-    rows: usize,
-    merges: usize,
+    index: usize,
+    bad_rows: usize,
+    bad_merges: usize,
     budget: usize,
     bad_cells: usize,
     first_bad: String,
@@ -27,12 +27,12 @@ impl Table {
     fn report(&self, out: &mut Out) {
         for (n, unit, what) in [
             (
-                self.rows,
+                self.bad_rows,
                 "row",
                 "with unsupported or unreadable formatting",
             ),
             (
-                self.merges,
+                self.bad_merges,
                 "cell",
                 "with merge markers outside a rectangular grid",
             ),
@@ -48,7 +48,7 @@ impl Table {
                     format!(
                         "dump skipped {n} {unit}{} {what} at /body/tbl[{}]",
                         if n == 1 { "" } else { "s" },
-                        self.table
+                        self.index
                     ),
                 ));
             }
@@ -138,7 +138,7 @@ impl Tables {
         let state = &mut out.docx_tables;
         state.cells = state.cells.saturating_add(rows.saturating_mul(cols));
         state.entries.push(Table {
-            table: index,
+            index,
             block: position.get(),
             add: out.items.len(),
             columns: cols,
@@ -223,7 +223,7 @@ impl Tables {
             } else {
                 match row.properties() {
                     Ok(p) => report.row_edits += usize::from(p != Default::default()),
-                    Err(_) => report.rows += 1,
+                    Err(_) => report.row_edits += 1,
                 }
             }
         }
@@ -255,33 +255,74 @@ impl Table {
             return Ok(());
         }
         let Some(table) = table else { return Ok(()) };
-        let merges = self.markers != 0 && table.has_regular_merges().unwrap_or(false);
-        if !merges {
-            self.merges = self.markers;
+        let width = |c: usize| {
+            widths
+                .get(c)
+                .copied()
+                .unwrap_or_else(|| (9360 / self.columns).max(1) as u32)
+        };
+        let emit_cell =
+            |out: &mut Out, r: usize, c: usize, p: &litchi_docx::properties::Cell, merges: bool| {
+                let props = WordNode::dump_cell_extras(p, width(c), merges);
+                if !props.is_empty() {
+                    out.set(
+                        &format!("/body/tbl[{}]/tr[{}]/tc[{}]", self.index, r + 1, c + 1),
+                        props,
+                    );
+                }
+            };
+        let emit_row = |out: &mut Out,
+                        skipped: &mut usize,
+                        r: usize,
+                        p: &litchi_docx::properties::Row,
+                        fits: bool| {
+            let (props, omitted) = WordNode::dump_row(p, fits);
+            *skipped += usize::from(omitted);
+            if !props.is_empty() {
+                out.set(&format!("/body/tbl[{}]/tr[{}]", self.index, r + 1), props);
+            }
+        };
+        if self.markers != 0 {
+            // Validation already needs the direct properties of every cell.
+            // Avoid parsing them a second time on regular tables.
+            let start = out.items.len();
+            let old_rows = self.bad_rows;
+            if table
+                .visit_regular_cells(&mut |r, c, row, cell| {
+                    emit_cell(out, r, c, cell, true);
+                    if self.row_edits != 0 && c + 1 == self.columns {
+                        emit_row(out, &mut self.bad_rows, r, row, true);
+                    }
+                })
+                .unwrap_or(false)
+            {
+                return Ok(());
+            }
+            out.items.truncate(start);
+            self.bad_rows = old_rows;
+            self.bad_merges = self.markers;
         }
         for (r, row) in table.rows()?.iter().enumerate() {
-            let path = format!("/body/tbl[{}]/tr[{}]", self.table, r + 1);
             if self.cell_edits != 0 {
                 for (c, cell) in row.cells()?.iter().enumerate() {
-                    let width = widths
-                        .get(c)
-                        .copied()
-                        .unwrap_or_else(|| (9360 / self.columns).max(1) as u32);
-                    match WordNode::dump_cell_extras(cell, width, merges) {
-                        Ok(props) if !props.is_empty() => {
-                            out.set(&format!("{path}/tc[{}]", c + 1), props)
-                        },
-                        Ok(_) => {},
-                        Err(e) if e.code() == Code::CorruptFile => {},
-                        Err(e) => return Err(e),
+                    if let Ok(p) = cell.properties()
+                        && p.invalid_properties().next().is_none()
+                    {
+                        emit_cell(out, r, c, &p, false);
                     }
                 }
             }
-            if self.row_edits != 0
-                && let Ok((props, omitted)) = WordNode::dump_row(row, self.columns)
-            {
-                self.rows += usize::from(omitted);
-                out.set(&path, props);
+            if self.row_edits != 0 {
+                let Ok(p) = row.properties() else {
+                    self.bad_rows += 1;
+                    continue;
+                };
+                let fits = p.grid_before.is_none() && p.grid_after.is_none()
+                    || row.cell_count()? as u64
+                        + u64::from(p.grid_before.unwrap_or(0))
+                        + u64::from(p.grid_after.unwrap_or(0))
+                        == self.columns as u64;
+                emit_row(out, &mut self.bad_rows, r, &p, fits);
             }
         }
         Ok(())

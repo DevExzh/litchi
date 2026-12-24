@@ -220,7 +220,16 @@ impl File {
                     ));
                 }
             },
-            (Plan::Document, _) => document(&mut out, &root, format)?,
+            (Plan::Document, _) => {
+                document(&mut out, &root, format)?;
+                #[cfg(feature = "docx")]
+                if let File::Signed(signed) = self
+                    && let File::Docx(docx) = signed.file()
+                    && let Some(body) = docx.cached_body()
+                {
+                    docx::Tables::finish(&mut out, body)?;
+                }
+            },
             (Plan::Workbook, _) => workbook(&mut out, &root, self, format)?,
             (Plan::Presentation, _) => presentation(&mut out, &root, format)?,
         }
