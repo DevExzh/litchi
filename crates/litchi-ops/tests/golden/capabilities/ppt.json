@@ -775,7 +775,7 @@
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -2678,7 +2678,7 @@
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -2700,7 +2700,7 @@
             "curvedConnector3"
           ],
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "startShape": {
@@ -2874,6 +2874,56 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "from": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "to": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "fromIdx": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "toIdx": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "fromSide": {
+          "type": "enum",
+          "values": [
+            "top",
+            "left",
+            "bottom",
+            "right",
+            "center"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "toSide": {
+          "type": "enum",
+          "values": [
+            "top",
+            "left",
+            "bottom",
+            "right",
+            "center"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {

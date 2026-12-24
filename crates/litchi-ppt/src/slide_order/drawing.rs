@@ -795,6 +795,7 @@ fn rewrite_fill(
     let sp = sp.ok_or_else(|| unsupported("missing OfficeArtFSP"))?;
     let original = fields.0.clone();
     let mut preset = wire::record_instance(sp)?;
+    let mut set_connector = false;
     let inherited = if changes.iter().any(|c| {
         !matches!(
             c,
@@ -844,14 +845,22 @@ fn rewrite_fill(
         }
         if let DrawingChange::Preset(kind) = change {
             if matches!(kind, 32..=40) && matches!(preset, 20 | 32..=40) {
-                fields.set(
-                    Id::ShapeConnectorStyle,
-                    match kind {
-                        32 => 0,
-                        33..=36 => 1,
-                        _ => 2,
-                    },
-                )?;
+                let style = match kind {
+                    32 => 0,
+                    33..=36 => 1,
+                    _ => 2,
+                };
+                // A straight Office line can have sptLine and fConnector.
+                // Some producers use the preset alone, without cxstyle.
+                if (*kind == preset || (*kind == 32 && preset == 20))
+                    && fields
+                        .get(Id::ShapeConnectorStyle)?
+                        .is_none_or(|s| s == style)
+                {
+                    continue;
+                }
+                fields.set(Id::ShapeConnectorStyle, style)?;
+                set_connector = true;
                 preset = *kind;
                 continue;
             }
@@ -952,13 +961,11 @@ fn rewrite_fill(
         if child == sp {
             data.extend_from_slice(&((preset << 4) | 2).to_le_bytes());
             data.extend_from_slice(&child[2..]);
-            if matches!(preset, 32..=40)
-                && changes
-                    .iter()
-                    .any(|c| matches!(c, DrawingChange::Preset(_)))
-            {
-                let flags = data.len() - 3;
-                data[flags] |= 1;
+            if set_connector {
+                let flags =
+                    super::read_payload_u32(sp, 12)? | crate::odraw::Flags::CONNECTOR.bits();
+                let end = data.len();
+                data[end - 4..end].copy_from_slice(&flags.to_le_bytes());
             }
             if opt.is_none() && !fields.0.is_empty() {
                 data.extend_from_slice(&table);

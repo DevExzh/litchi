@@ -1,8 +1,8 @@
-//! Insertion and placement of text shapes and free connectors.
+//! Insertion and placement of text shapes and connectors.
 use super::super::{children, spec};
 use super::{
     Anchor, Code, Error, FileFormat, Kind, LimitKind, Node, Operation, Placement, Position, Ppt,
-    Props, Result, SHAPE_WRITE_TABLE, Scalar, SemanticLimits, WriteCommit, admit_shape_props,
+    Result, SHAPE_WRITE_TABLE, SemanticLimits, WriteCommit, admit_shape_props,
     admit_structural_targets, authored_charge, bound, elements, finish_commit, invalid_geometry,
     master_from_emu, native_anchor_error, stage_structural, unsupported_target,
 };
@@ -32,29 +32,17 @@ pub(super) fn add_shape(
         Kind::Shape
     };
     let mut preset = None;
+    let mut binding = None;
     let (values, style, language) = if connector {
-        let mut rest = Props::new();
-        for (key, value) in node.props().iter() {
-            if key.eq_ignore_ascii_case("shape") {
-                if preset.is_some() {
-                    return Err(invalid_geometry("duplicate connector preset"));
-                }
-                let (_, entry) = spec::CONNECTOR_FRAME.resolve("shape")?;
-                preset = Some(entry.prepare(Operation::Add, value, |_, v| match v {
-                    Some(Scalar::Token("straightConnector1")) => Ok(ShapeKind::Connector),
-                    Some(Scalar::Token("bentConnector3")) => Ok(ShapeKind::BentConnector),
-                    Some(Scalar::Token("curvedConnector3")) => Ok(ShapeKind::CurvedConnector),
-                    _ => Err(invalid_geometry("invalid connector preset")),
-                })?);
-            } else {
-                rest.push(key.reborrow(), value.reborrow());
-            }
+        let (mut values, request) = super::connector::parse(node.props(), Operation::Add, limits)?;
+        binding = request.resolve(file, slide, None, node.props(), &values)?;
+        preset = request.preset;
+        if binding.is_some() {
+            values.geometry = [None; 4];
         }
-        (
-            admit_shape_props(&rest, element, limits)?,
-            Default::default(),
-            None,
-        )
+        values.geometry[2].get_or_insert(914400);
+        values.geometry[3].get_or_insert(0);
+        (values, Default::default(), None)
     } else {
         for (key, _) in node.props().iter() {
             if !SHAPE_WRITE_TABLE
@@ -128,7 +116,9 @@ pub(super) fn add_shape(
         if !values.drawing.is_empty() {
             edit.set_drawing(target, None, &values.drawing)?;
         }
-        if values.flips != [None; 2] {
+        if let Some(binding) = binding {
+            binding.stage(edit, target)?;
+        } else if values.flips != [None; 2] {
             edit.set_shape_flip(target, values.flips[0], values.flips[1])?;
         }
         if style != Default::default() {

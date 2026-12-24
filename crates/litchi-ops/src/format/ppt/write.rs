@@ -9,6 +9,7 @@
 
 mod add_shape;
 mod chart;
+mod connector;
 mod presentation;
 mod ruler;
 use add_shape::add_shape;
@@ -621,6 +622,12 @@ pub(crate) fn remove_with_limits(
 ) -> Result<WriteCommit> {
     file.admit_edit_for_write()?;
     let nodes = resolve_remove_nodes(file, &target, limits)?;
+    if nodes
+        .iter()
+        .all(|n| matches!(n.element(), Kind::Connector | Kind::Shape))
+    {
+        return connector::remove(file, &nodes, limits);
+    }
     if nodes.iter().any(|node| node.element() == Kind::Notes) {
         let [node] = nodes.as_slice() else {
             return Err(unsupported_target("remove one notes page at a time"));
@@ -980,6 +987,17 @@ impl Assignments<'_> {
 fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Result<u128> {
     let kind = node.property_kind();
     let table = super::capability_props(kind.name()).unwrap_or(kind.spec().props);
+    if kind == Kind::Connector
+        && node.native_shape_target().is_some()
+        && props.iter().any(|(k, _)| {
+            k.eq_ignore_ascii_case("shape")
+                || super::spec::CONNECTOR_FRAME
+                    .lookup(k.as_str())
+                    .is_some_and(|(_, e)| !e.spec.access.get)
+        })
+    {
+        return Ok(u128::MAX);
+    }
     if props.is_empty() || props.len() > 128 || props.len() > table.len() {
         return Ok(u128::MAX);
     }
@@ -1486,7 +1504,14 @@ fn build_plans(
             return Ok(Vec::new());
         }
         let first_kind = kinds[0];
-        let values = admit_shape_props(props, first_kind, limits)?;
+        let (values, request) = if first_kind == Kind::Connector {
+            connector::parse(props, Operation::Set, limits)?
+        } else {
+            (
+                admit_shape_props(props, first_kind, limits)?,
+                Default::default(),
+            )
+        };
         // A query can intentionally select both physical shapes and semantic
         // placeholders. Validate the same payload against every selected
         // registry before allocating native plans.
@@ -1551,7 +1576,13 @@ fn build_plans(
             {
                 check_shape_text(node.file(), target.slide().get(), shape.id())?;
             }
-            let anchor = if values.has_geometry() {
+            let binding =
+                request.resolve(node.file(), target.slide(), Some(&node), props, &values)?;
+            let connected = binding.is_some();
+            if let Some(binding) = binding {
+                plans.push(Plan::Element(elements::Action::Connect(target, binding)));
+            }
+            let anchor = if !connected && values.has_geometry() {
                 build_anchor(&node, &values.geometry)?
             } else {
                 None
@@ -1563,7 +1594,7 @@ fn build_plans(
                 target,
                 text: values.text.clone(),
                 drawing: values.drawing.clone(),
-                flips: values.flips,
+                flips: if connected { [None; 2] } else { values.flips },
                 anchor,
             }));
         }

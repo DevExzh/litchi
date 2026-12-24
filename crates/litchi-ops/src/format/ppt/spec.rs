@@ -7,6 +7,7 @@
 //! path.  Property tables contain only values the native projection answers.
 
 mod chart;
+mod connector;
 use crate::Code;
 use crate::node::spec::{
     Access, ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, check_format_spec,
@@ -16,6 +17,7 @@ use crate::path::vocabulary::{self, Vocabulary};
 use crate::value::{ColorContext, LengthSpec, Tokens, ValueType};
 pub(super) use chart::CHART_FRAME;
 use chart::{CHART_PROPS, SERIES_PROPS};
+pub(super) use connector::CONNECTOR_FRAME;
 
 /// A node kind in a legacy PowerPoint presentation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -672,7 +674,14 @@ const GROUP_PROPS: &[PropSpec] = &[
 static CONNECTOR_PRESETS: Tokens = Tokens::new(
     "connector preset",
     &["straightConnector1", "bentConnector3", "curvedConnector3"],
-    &[("curve", 2), ("curved", 2), ("elbow", 1), ("straight", 0)],
+    &[
+        ("bentconnector2", 1),
+        ("curve", 2),
+        ("curved", 2),
+        ("curvedconnector2", 2),
+        ("elbow", 1),
+        ("straight", 0),
+    ],
 );
 
 const CONNECTOR_PROPS: &[PropSpec] = &[
@@ -1777,7 +1786,7 @@ const fn shape_write_entries<const N: usize>(
                 };
             }
         } else if matches!(kind, Kind::Connector) && same_name(readable[index].name, "shape") {
-            entries[index].access = WriteAccess::Add(ShapeSetter::Drawing);
+            entries[index].access = WriteAccess::SetAndAdd(ShapeSetter::Drawing);
         }
         index += 1;
     }
@@ -1796,7 +1805,6 @@ macro_rules! frame_tables {
 }
 frame_tables! {
     GROUP_FRAME: GROUP_PROPS => Group,
-    CONNECTOR_FRAME: CONNECTOR_PROPS => Connector,
     OLE_FRAME: OLE_PROPS => Ole, MEDIA_FRAME: MEDIA_PROPS => Media,
 }
 
