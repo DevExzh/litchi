@@ -387,3 +387,62 @@ fn last_assignment_wins_and_cells_accept_paragraphs() {
     let added = source.apply(item).unwrap();
     assert_eq!(cells(added.file()), ["ok", "", "one\ntwo", ""]);
 }
+
+#[test]
+fn paragraph_edits_after_adjacent_tables() {
+    let table = || NewNode::wire("table").prop(Key::wire("data"), "a,b");
+    let paragraph = || NewNode::wire("paragraph").prop(Key::wire("text"), "after");
+    for initial in [
+        r"{\rtf1\ansi}",
+        r"{\rtf1\ansi\pard before\par}",
+        r"{\rtf1\ansi\pard before\par\trowd\cellx1000\intbl a\cell\row}",
+    ] {
+        let mut f = open_bytes(initial.as_bytes().to_vec()).unwrap();
+        if cells(&f).is_empty() {
+            f = f.add("/body", table()).unwrap().file;
+        }
+        let f = f.add("/body", table()).unwrap().file;
+        let p = f.add("/body", paragraph()).unwrap();
+        assert_eq!(
+            p.file.get(&p.path).unwrap().view().text().unwrap().unwrap(),
+            "after"
+        );
+        let old = cells(&p.file);
+        let aligned = p
+            .file
+            .set(
+                "/body/p[1]",
+                Props::new().with(Key::wire("align"), "center"),
+            )
+            .unwrap();
+        let removed = aligned.remove("/body/p[1]").unwrap();
+        assert_eq!(cells(&removed), old);
+    }
+    let mut item = BatchItem::new("add");
+    item.parent = Some("/body".into());
+    item.kind = Some("table".into());
+    item.props = Some(Props::new().with(Key::wire("data"), "a,b"));
+    let mut p = item.clone();
+    p.kind = Some("paragraph".into());
+    p.props = Some(Props::new().with(Key::wire("text"), "after"));
+    let result = create(FileFormat::Rtf)
+        .unwrap()
+        .batch([item.clone(), item, p], BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(result.file().query("p").unwrap().count(), 1);
+    assert_eq!(result.file().query("tbl").unwrap().count(), 2);
+}
+
+#[test]
+fn removal_keeps_a_delimiter_before_following_text() {
+    for path in [TABLE, ROW] {
+        let source =
+            br"{\rtf1\ansi\pard prev\par\trowd\cellx1440\intbl A\cell\row\pard\par next\par}";
+        let file = open_bytes(source.to_vec()).unwrap();
+        let result = file.remove(path).unwrap();
+        assert_eq!(
+            result.to_bytes().unwrap(),
+            br"{\rtf1\ansi\pard prev\par\pard next\par}"
+        );
+    }
+}

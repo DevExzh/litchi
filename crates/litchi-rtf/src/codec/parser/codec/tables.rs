@@ -14,6 +14,8 @@ impl<'a> Parser<'a> {
             self.text_provenance.set_table_start(
                 self.tables.len(),
                 self.body_text_len.max(self.body_after_last_paragraph_break),
+                self.current_state()
+                    .is_ok_and(|s| s.destination == Destination::DocumentBody),
             );
             self.current_table = Some(super::super::super::table::Table::new());
         }

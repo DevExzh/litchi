@@ -273,7 +273,12 @@ impl TableChange<'_> {
                         return Ok(vec![(pos..pos, out)]);
                     },
                     Self::Cell(_, _, text, width) => {
-                        if defs.is_empty() || row.cell_count() >= MAX_TABLE_CELLS_PER_ROW {
+                        if width == 0 || row.cell_count() >= MAX_TABLE_CELLS_PER_ROW {
+                            return Err(Error::unsupported_source(
+                                "RTF row has no room for another cell",
+                            ));
+                        }
+                        if defs.is_empty() {
                             return Err(unsafe_row());
                         }
                         for (pos, x) in defs {
@@ -294,33 +299,23 @@ impl TableChange<'_> {
                         if r + 1 == table.row_count()
                             && (whole || (0..table.row_count()).all(|r| self.removes(t, Some(r))))
                         {
-                            let next = spans.partition_point(|s| s.start < end);
-                            for (token, span) in tokens.iter().zip(&spans).skip(next) {
-                                match token {
-                                    Token::Control(C::Par) => {
-                                        edits.push((span.clone(), Vec::new()));
-                                        break;
-                                    },
-                                    Token::Control(
-                                        C::InTable
-                                        | C::TableRowDefaults
-                                        | C::Unicode(_)
-                                        | C::Tab
-                                        | C::Line
-                                        | C::IgnorableDestination,
-                                    ) => break,
-                                    Token::OpenBrace
-                                        if super::super::producer_paragraphs::opens_destination(
-                                            input.as_bytes().get(span.end..).unwrap_or_default(),
-                                        ) =>
-                                    {
-                                        break;
-                                    },
-                                    Token::Text(v) if !v.trim_matches(['\r', '\n']).is_empty() => {
-                                        break;
-                                    },
-                                    _ => {},
+                            if let Some(span) = provenance
+                                .table_starts
+                                .get(t)
+                                .and_then(|t| t.separator)
+                                .and_then(|i| spans.get(i))
+                            {
+                                // Leave a delimiter when removing the mark would join
+                                // the next text to the preceding control word.
+                                let bytes = input.as_bytes();
+                                let mut marker = span.clone();
+                                if marker.start > end
+                                    && super::super::paragraph_removal_needs_delimiter(bytes, span)
+                                    && bytes.get(span.end - 1) == Some(&b' ')
+                                {
+                                    marker.end -= 1;
                                 }
+                                edits.push((marker, Vec::new()));
                             }
                         }
                     },
@@ -470,12 +465,37 @@ impl Edit {
         let source = &self.source;
         super::super::ensure_changed_publication_allowed(source)?;
         let bytes = source.source_bytes().ok_or_else(unsafe_row)?;
-        let input = std::str::from_utf8(bytes).map_err(|_| unsafe_row())?;
+        let input = std::str::from_utf8(bytes).map_err(|_| {
+            Error::unsupported_source("RTF table editing requires ASCII or UTF-8 source bytes")
+        })?;
         let edits = change.plan(&self, input)?;
         self.admit_replacement(edits.iter().map(|(_, b)| b.len()).sum())?;
         let output = splice_body_ranges(bytes, &edits, source.limits())?;
         let candidate = Package::from_bytes_with_options(&output, source.options())?;
         if bytes == output || !change.verify(source, &candidate) {
+            if matches!(change, TableChange::Remove(_)) {
+                let reason = if source.fields().len() != candidate.fields().len() {
+                    "RTF table removal would drop a field or hyperlink"
+                } else if source.pictures().len() != candidate.pictures().len()
+                    || source.shapes().len() != candidate.shapes().len()
+                    || source.objects().len() != candidate.objects().len()
+                {
+                    "RTF table removal would drop a drawing or embedded object"
+                } else if source.notes().len() != candidate.notes().len()
+                    || source.annotations().len() != candidate.annotations().len()
+                {
+                    "RTF table removal would drop a note or comment"
+                } else if source.model().bookmarks().bookmarks().len()
+                    != candidate.model().bookmarks().bookmarks().len()
+                {
+                    "RTF table removal would drop a bookmark"
+                } else if source.opaque().len() != candidate.opaque().len() {
+                    "RTF table removal would drop an unknown control or destination"
+                } else {
+                    "RTF table removal would change a neighbouring row, paragraph or its formatting"
+                };
+                return Err(Error::unsupported_source(reason));
+            }
             return Err(Error::unsupported_source(
                 "RTF table edit would change other content or leave an incomplete row",
             ));
