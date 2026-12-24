@@ -5,7 +5,7 @@
 //! column in the same commit.
 
 use super::super::{Code, Commit, Error, Result, Xlsb, authored, error, xlsb};
-use super::{CellValue, List, Type, unavailable};
+use super::{CellValue, List, Type, caption, is_name, unavailable};
 use crate::format::xlsb::{
     node::{Grid, display_text},
     owner::SheetHandle,
@@ -14,6 +14,7 @@ use crate::format::xlsb::{
 use litchi_core::sheet::WorkbookTrait as _;
 use std::collections::HashMap;
 use xlsb::cell_values::{Reference, Scalar};
+use xlsb::sheet::settings::{Edit, EditOptions};
 
 /// The text `value` shows in the format of `cell`.
 pub(super) fn display(
@@ -28,26 +29,59 @@ pub(super) fn display(
     litchi_sheet::number_format::display(value, code, book.is_1904_date_system()).to_string()
 }
 
+/// Names compared without regard to case, with how often each occurs.
+#[derive(Default)]
+pub(super) struct Names(HashMap<String, usize>);
+
+impl Names {
+    #[inline(never)]
+    pub(super) fn count(&mut self, name: &str) -> &mut usize {
+        self.0.entry(name.to_lowercase()).or_default()
+    }
+}
+
+/// Start an edit of worksheet settings and tables.
+#[inline(never)]
+pub(super) fn settings(base: &xlsb::Package, maximum: usize) -> Result<Edit> {
+    Ok(base
+        .edit_worksheet_settings_with_options(EditOptions::default().max_snapshot_bytes(maximum))?)
+}
+
+/// Change the tables of the workbook that a cell edit of `file` produced, and
+/// join both changes into one commit. Without a cell edit, `source` is the
+/// package of `file` itself.
+pub(super) fn publish(
+    file: &Xlsb,
+    source: std::result::Result<Commit, &xlsb::Package>,
+    maximum: usize,
+    change: &mut dyn FnMut(&mut Edit) -> std::result::Result<(), xlsb::package::PackageError>,
+) -> Result<Commit> {
+    let mut prior = 0;
+    let mut middle = None;
+    let mut edit = match source {
+        Ok(cells) => {
+            prior = cells.snapshot_bytes();
+            let file = middle.insert(cells.into_file());
+            settings(&*file.editor_for_write()?, maximum)?
+        },
+        Err(base) => settings(base, maximum)?,
+    };
+    change(&mut edit).map_err(authored)?;
+    let last =
+        middle
+            .as_ref()
+            .unwrap_or(file)
+            .publish(edit.commit().map_err(authored)?, 1, maximum)?;
+    file.combine_within(prior, last, maximum)
+}
+
 struct Header {
     index: usize,
     list: List,
     changed: bool,
-    /// How often each caption occurs, in lower case. Filled on the first edit.
-    names: HashMap<String, usize>,
+    /// The captions; filled on the first edit.
+    names: Option<Names>,
     repeated: usize,
-}
-
-impl Header {
-    fn count(&mut self, name: &str, add: bool) {
-        let count = self.names.entry(name.to_lowercase()).or_default();
-        if add {
-            self.repeated += usize::from(*count > 0);
-            *count += 1;
-        } else {
-            *count -= 1;
-            self.repeated -= usize::from(*count > 0);
-        }
-    }
 }
 
 /// A staged caption: table, column and the previous text.
@@ -76,7 +110,7 @@ impl Headers {
                 index,
                 list,
                 changed: false,
-                names: HashMap::new(),
+                names: None,
                 repeated: 0,
             })
             .collect();
@@ -165,11 +199,10 @@ impl Headers {
             .columns
             .get(c)
             .ok_or_else(|| error(Code::CorruptFile, "a table column is missing"))?;
-        let old = column.caption.as_ref().or(column.name.as_ref());
-        if old == Some(&shown) {
+        if caption(column) == Some(&shown) {
             return Ok(None);
         }
-        if shown.is_empty() || shown.encode_utf16().count() > 255 || shown.contains('\0') {
+        if !is_name(&shown) {
             return Err(refused(
                 key,
                 "a table header cell needs a text of 1 to 255 characters",
@@ -178,11 +211,12 @@ impl Headers {
         if header.list.table_type != Type::Range {
             return Err(refused(key, "cannot rename mapped or query table columns"));
         }
-        if header.names.is_empty() {
-            let names: Vec<_> = super::names(&header.list).map(str::to_owned).collect();
-            for name in names {
-                header.count(&name, true);
+        if header.names.is_none() {
+            let mut names = Names::default();
+            for name in header.list.columns.iter().filter_map(caption) {
+                *names.count(name) += 1;
             }
+            header.names = Some(names);
         }
         Ok(Some(self.rename(Renamed(i, c, shown))))
     }
@@ -192,12 +226,19 @@ impl Headers {
         let Renamed(i, c, name) = new;
         let header = &mut self.tables[i];
         header.changed = true;
-        header.count(&name, true);
         let column = &mut header.list.columns[c];
         // A plain worksheet table must not carry a separate field name.
         let field = column.name.take();
-        let old = column.caption.replace(name).or(field).unwrap_or_default();
-        header.count(&old, false);
+        let old = column.caption.take().or(field).unwrap_or_default();
+        if let Some(names) = &mut header.names {
+            let count = names.count(&name);
+            header.repeated += usize::from(*count > 0);
+            *count += 1;
+            let count = names.count(&old);
+            *count -= 1;
+            header.repeated -= usize::from(*count > 0);
+        }
+        column.caption = Some(name);
         Renamed(i, c, old)
     }
 
@@ -219,19 +260,12 @@ impl Headers {
         if !self.tables.iter().any(|t| t.changed) {
             return Ok(commit);
         }
-        let prior = commit.snapshot_bytes();
-        let middle = commit.into_file();
-        let mut edit = middle
-            .editor_for_write()?
-            .edit_worksheet_settings_with_options(
-                xlsb::sheet::settings::EditOptions::default().max_snapshot_bytes(maximum),
-            )?;
-        for table in self.tables.iter().filter(|t| t.changed) {
-            edit.set_table_labels(self.sheet, table.index, &table.list)
-                .map_err(authored)?;
-        }
-        let last = middle.publish(edit.commit().map_err(authored)?, 1, maximum)?;
-        file.combine_within(prior, last, maximum)
+        publish(file, Ok(commit), maximum, &mut |edit| {
+            for table in self.tables.iter().filter(|t| t.changed) {
+                edit.set_table_labels(self.sheet, table.index, &table.list)?;
+            }
+            Ok(())
+        })
     }
 
     /// Follow an edit that already stored text in `at`.
@@ -260,6 +294,7 @@ impl Headers {
     }
 }
 
+#[cold]
 fn refused(key: Option<&str>, message: &'static str) -> Error {
     match key {
         Some(key) => unavailable(key, message),

@@ -52,15 +52,18 @@ use crate::target::TargetArg;
 use crate::transaction::SemanticLimits;
 use crate::value::{Color, ColorContext, Length, Scalar};
 
+#[cold]
 fn error(code: Code, message: impl Into<String>) -> Error {
     Error::new(code, message.into()).with_format(FileFormat::Xlsb)
 }
 
+#[cold]
 fn invalid(key: &'static str, message: impl Into<String>) -> Error {
     error(Code::InvalidValue, message).with_property_wire(key)
 }
 
 /// A leaf refusal of authored input: an invalid value, not a corrupt file.
+#[cold]
 fn authored(error: xlsb::package::PackageError) -> Error {
     use xlsb::package::PackageError as Leaf;
     match error {
@@ -77,6 +80,7 @@ fn authored(error: xlsb::package::PackageError) -> Error {
     }
 }
 
+#[cold]
 fn authored_axis(error: xlsb::package::PackageError) -> Error {
     match error {
         xlsb::package::PackageError::Drawing(litchi_drawingml::Error::Invalid(message)) => {
@@ -86,6 +90,7 @@ fn authored_axis(error: xlsb::package::PackageError) -> Error {
     }
 }
 
+#[cold]
 fn native(error: xlsb::package::PackageError) -> Error {
     Error::from(error).with_format(FileFormat::Xlsb)
 }

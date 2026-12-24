@@ -11,12 +11,12 @@ use crate::node::spec::PropSpec;
 use crate::registry::{Access, Alias, Constraint, Entry, Table};
 use crate::value::ValueType;
 
+use headers::Names;
 use litchi_core::sheet::{Cell as _, CellValue};
 use litchi_xlsb::{
     self as xlsb,
     package::table::{Column, Range, StyleInfo, Table as List, Type},
 };
-use std::collections::HashSet;
 
 const fn field(i: usize) -> Entry<usize> {
     Entry {
@@ -77,14 +77,24 @@ pub(in crate::format::xlsb) static PROPS: &[PropSpec] = &{
     p
 };
 
-fn names(list: &List) -> impl Iterator<Item = &str> {
-    list.columns
-        .iter()
-        .filter_map(|c| c.caption.as_deref().or(c.name.as_deref()))
+fn caption(column: &Column) -> Option<&String> {
+    column.caption.as_ref().or(column.name.as_ref())
+}
+
+/// Whether a text of at most 255 characters can be stored as a name.
+fn is_name(text: &str) -> bool {
+    !text.is_empty() && text.encode_utf16().count() <= 255 && !text.contains('\0')
 }
 
 pub(in crate::format::xlsb) fn columns(list: &List) -> String {
-    names(list).collect::<Vec<_>>().join(",")
+    let mut text = String::new();
+    for (i, name) in list.columns.iter().filter_map(caption).enumerate() {
+        if i > 0 {
+            text.push(',');
+        }
+        text.push_str(name);
+    }
+    text
 }
 
 pub(in crate::format::xlsb) fn totals(
@@ -128,6 +138,7 @@ pub(in crate::format::xlsb) fn totals(
     Some(crate::node::Value::Text(text.into()))
 }
 
+#[cold]
 fn unavailable(key: &str, message: &'static str) -> crate::error::Error {
     error(Code::UnsupportedProperty, message).with_property_wire(key)
 }
@@ -204,7 +215,7 @@ impl<'a> Request<'a> {
                 }
             })?;
         if let Some(Some(name)) = &change.name
-            && (name.is_empty() || name.encode_utf16().count() > 255 || name.contains('\0'))
+            && !is_name(name)
         {
             return Err(invalid(
                 "style",
@@ -276,29 +287,34 @@ impl<'a> Request<'a> {
         let table = &mut self.table;
         // Names are workbook-wide. A manually named table can have the
         // same spelling as the default for a different numeric identifier.
-        let mut names = HashSet::new();
-        let mut ids = HashSet::new();
+        let mut names = Names::default();
+        let mut ids = Vec::new();
         for (_, t) in book.structured_tables() {
             if old.is_some_and(|item| t.id == item.id) {
                 continue;
             }
-            ids.insert(t.id);
+            ids.push(t.id);
             for name in [t.display_name.as_ref(), t.name.as_ref()]
                 .into_iter()
                 .flatten()
             {
-                names.insert(name.to_lowercase());
+                *names.count(name) += 1;
             }
         }
-        names.extend(book.defined_names().iter().map(|n| n.to_lowercase()));
+        for name in book.defined_names() {
+            *names.count(name) += 1;
+        }
         if old.is_none() {
-            table.id = (1..u32::MAX)
-                .find(|id| !ids.contains(id))
-                .ok_or_else(|| invalid("name", "no unused table id"))?;
+            // The lowest unused identifier.
+            ids.sort_unstable();
+            table.id = 1;
+            for id in ids {
+                table.id += u32::from(id == table.id);
+            }
             if table.name.is_none() {
                 table.name = (1..u32::MAX)
                     .map(|i| format!("Table{i}"))
-                    .find(|s| !names.contains(&s.to_lowercase()));
+                    .find(|s| *names.count(s) == 0);
                 table.display_name = table.name.clone();
             }
         }
@@ -323,75 +339,57 @@ impl<'a> Request<'a> {
                     "XLSB reserves table names starting with _xl",
                 ));
             }
-            if names.contains(&name.to_lowercase()) {
+            if *names.count(name) > 0 {
                 return Err(unavailable(key, "table name already in use"));
             }
         }
         Ok(())
     }
 
-    fn captions(&mut self, shown: Vec<String>) -> Result<()> {
+    /// Plan the column captions and tell whether any of them changes.
+    fn captions(&mut self, shown: Vec<String>) -> Result<bool> {
         let table = &mut self.table;
         let r = table.range;
         let width = (r.last_column - r.first_column + 1) as usize;
         let key = self.keys[10].or(self.keys[2]).unwrap_or("columns");
-        // The wire value is comma-joined and a source caption itself may
-        // contain a comma. Keep the original boundaries on equal input.
-        if !table.columns.is_empty()
-            && self
-                .columns
-                .as_deref()
-                .is_some_and(|text| text == columns(table))
-        {
-            return Ok(());
-        }
-        if self
-            .columns
-            .as_deref()
-            .is_some_and(|s| s.split(',').count() != width)
-        {
+        let adding = table.columns.is_empty();
+        let mut taken = Names::default();
+        let texts = match self.columns.take() {
+            // The wire value is comma-joined and a source caption itself may
+            // contain a comma. Keep the original boundaries on equal input.
+            Some(text) if !adding && text == columns(table) => return Ok(false),
+            Some(text) => text.split(',').map(str::to_owned).collect(),
+            None => {
+                // A later distinct heading keeps its text: a name made for an
+                // empty or repeated one avoids all of them.
+                for name in &shown {
+                    *taken.count(name) += 1;
+                }
+                shown
+            },
+        };
+        if texts.len() != width {
             return Err(
                 invalid("columns", "expected one caption for each table column")
                     .with_property_wire(key),
             );
         }
-        let mut names = self.columns.as_deref().map(|names| names.split(','));
-        let mut seen = HashSet::new();
-        let adding = table.columns.is_empty();
-        // A later distinct heading keeps its text: a name made for an empty
-        // or repeated one avoids all of them.
-        let taken: HashSet<_> = shown.iter().map(|s| s.to_lowercase()).collect();
-        let mut shown = shown.into_iter();
-        for col in r.first_column..=r.last_column {
-            let id = col - r.first_column + 1;
-            let explicit = names.as_mut().and_then(Iterator::next);
-            let name = match explicit {
-                Some(name) => name.to_owned(),
-                None if adding => {
-                    let mut name = shown.next().unwrap_or_default();
-                    let blank = name.is_empty();
-                    if blank {
-                        name = "Column".to_owned();
+        let mut seen = Names::default();
+        let mut changed = adding;
+        for (id, mut name) in (1..).zip(texts) {
+            let blank = name.is_empty();
+            if self.keys[10].is_none() && (blank || *seen.count(&name) > 0) {
+                let mut suffix = if blank { id } else { 2 };
+                loop {
+                    let made = format!("{}{suffix}", if blank { "Column" } else { &name });
+                    if *seen.count(&made) + *taken.count(&made) == 0 {
+                        name = made;
+                        break;
                     }
-                    let free = |s: &str| {
-                        let s = s.to_lowercase();
-                        !seen.contains(&s) && !taken.contains(&s)
-                    };
-                    if blank || seen.contains(&name.to_lowercase()) {
-                        name = (if blank { id } else { 2 }..)
-                            .map(|i| format!("{name}{i}"))
-                            .find(|s| free(s))
-                            .unwrap_or_default();
-                    }
-                    name
-                },
-                None => break,
-            };
-            if name.is_empty()
-                || name.encode_utf16().count() > 255
-                || name.contains('\0')
-                || !seen.insert(name.to_lowercase())
-            {
+                    suffix += 1;
+                }
+            }
+            if !is_name(&name) || std::mem::replace(seen.count(&name), 1) > 0 {
                 return Err(invalid(
                     "columns",
                     "expected distinct, nonempty captions of at most 255 characters",
@@ -401,25 +399,24 @@ impl<'a> Request<'a> {
             if adding {
                 table.columns.push(Column {
                     id,
-                    caption: Some(name),
                     ..Column::default()
                 });
-            } else {
-                let c = &mut table.columns[(id - 1) as usize];
-                if c.caption.as_ref().or(c.name.as_ref()) == Some(&name) {
-                    continue;
-                }
-                if table.table_type != Type::Range {
-                    return Err(unavailable(
-                        key,
-                        "cannot rename mapped or query table columns",
-                    ));
-                }
-                c.name = None;
-                c.caption = Some(name);
             }
+            let c = &mut table.columns[(id - 1) as usize];
+            if caption(c) == Some(&name) {
+                continue;
+            }
+            if table.table_type != Type::Range {
+                return Err(unavailable(
+                    key,
+                    "cannot rename mapped or query table columns",
+                ));
+            }
+            c.name = None;
+            c.caption = Some(name);
+            changed = true;
         }
-        Ok(())
+        Ok(changed)
     }
 }
 
@@ -540,8 +537,8 @@ impl Xlsb {
         if renamed {
             request.identity(book, old)?;
         }
-        let mut prior = 0;
-        let mut middle = self.clone();
+        let maximum = limits.max_snapshot_bytes();
+        let mut cells = None;
         if moved || sync || keys[10].is_some() || renamed {
             let grid = book
                 .grid(sheet)?
@@ -562,8 +559,8 @@ impl Xlsb {
                 ));
             }
             let blocks = if moved {
-                base.edit_worksheet_settings_with_options(Default::default())
-                    .and_then(|edit| edit.formula_blocks(sheet))
+                headers::settings(&base, maximum)?
+                    .formula_blocks(sheet)
                     .map_err(authored)?
             } else {
                 Vec::new()
@@ -591,9 +588,7 @@ impl Xlsb {
                     heads.push(head);
                 }
             }
-            if adding || keys[10].is_some() {
-                request.captions(heads)?;
-            }
+            let recaptioned = (adding || keys[10].is_some()) && request.captions(heads)?;
             if request.table.totals_row_count == 1 && (moved || keys[9].is_some()) {
                 // The text of a visible totals cell is also the column's
                 // total ([MS-XLSB] 2.4.101).
@@ -619,7 +614,7 @@ impl Xlsb {
                     for (i, changed) in [
                         (0, old.name != table.name),
                         (1, old.display_name != table.display_name),
-                        (10, old.columns != table.columns),
+                        (10, recaptioned),
                     ] {
                         if changed && let Some(key) = keys[i] {
                             return Err(unavailable(key, "the worksheet is protected"));
@@ -628,105 +623,80 @@ impl Xlsb {
                 }
             }
             if sync {
-                let native = write::cell_transfer_limits(
-                    write::cell_snapshot_budget(limits.max_snapshot_bytes())?,
-                    limits,
-                )?;
-                let unchained;
-                let source = if (r.first_column..=r.last_column).any(|c| {
-                    ws.get_cell(r.first_row, c)
-                        .is_some_and(|cell| cell.is_formula())
-                }) {
-                    let mut chain = base.edit_worksheet_settings_with_options(
-                        xlsb::sheet::settings::EditOptions::default()
-                            .max_snapshot_bytes(limits.max_snapshot_bytes()),
-                    )?;
-                    chain.remove_calculation_chain().map_err(authored)?;
-                    unchained = chain.commit().map_err(authored)?.into_package();
-                    &unchained
-                } else {
-                    &*base
-                };
-                let mut cells = source.edit_cell_values_with_options(
-                    sheet,
-                    xlsb::cell_values::EditOptions::new().transfer_limits(native),
-                )?;
-                let mut changed = false;
-                for (col, c) in (r.first_column..=r.last_column).zip(&table.columns) {
-                    let name = c
-                        .caption
-                        .as_ref()
-                        .or(c.name.as_ref())
-                        .ok_or_else(|| invalid("columns", "missing column caption"))?;
-                    if ws.get_cell(r.first_row, col).is_some_and(
-                        |cell| matches!(cell.value(), CellValue::String(s) if *s == *name),
-                    ) {
-                        continue;
-                    }
-                    if ws.sheet_protection().is_some_and(|p| p.locked) {
-                        return Err(unavailable(key, "the worksheet is protected"));
-                    }
-                    let at = xlsb::cell_values::Reference::new(r.first_row, col)?;
-                    changed |= cells
-                        .set_scalar(at, xlsb::cell_values::Scalar::Text(name.clone()))
-                        .map_err(|err| match err {
-                            xlsb::package::PackageError::Refused(_) => {
-                                unavailable(key, "cannot update the table header cells")
-                            },
-                            err => authored(err),
-                        })?;
-                }
-                if changed {
-                    let commit = Commit::from_cell_native(
-                        self,
-                        cells.commit()?,
-                        sheet,
-                        native,
-                        limits.max_snapshot_bytes(),
-                        1,
-                    )?;
-                    prior = commit.snapshot_bytes();
-                    middle = commit.into_file();
-                }
+                cells = self.write_headers(&base, sheet, ws, table, key, limits)?;
             }
         }
         let Request { table, change, .. } = request;
-        let updated;
-        let owner = if prior == 0 {
-            &*base
-        } else {
-            updated = middle.editor_for_write()?;
-            &*updated
-        };
-        let maximum = limits.max_snapshot_bytes();
-        let mut edit = owner.edit_worksheet_settings_with_options(
-            xlsb::sheet::settings::EditOptions::default().max_snapshot_bytes(maximum),
-        )?;
-        if let Some(before) = old {
-            if table.name != before.name
-                || table.display_name != before.display_name
-                || table.columns != before.columns
-            {
-                edit.set_table_labels(sheet, index, &table)
-                    .map_err(authored)?;
-            }
+        let commit = headers::publish(self, cells.ok_or(&*base), maximum, &mut |edit| {
+            let Some(before) = old else {
+                return edit.add_table(sheet, &table);
+            };
+            edit.set_table_labels(sheet, index, &table)?;
             if table.style_info != before.style_info
                 && let Some(style) = &table.style_info
             {
-                edit.set_table_style(sheet, index, style)
-                    .map_err(authored)?;
+                edit.set_table_style(sheet, index, style)?;
             }
             if change.reference.is_some() || change.header.is_some() || change.total.is_some() {
-                edit.set_table_layout(sheet, index, change.reference, change.header, change.total)
-                    .map_err(authored)?;
+                edit.set_table_layout(sheet, index, change.reference, change.header, change.total)?;
             }
-        } else {
-            edit.add_table(sheet, &table).map_err(authored)?;
+            Ok(())
+        })?;
+        Ok((commit, feature_path(sheet, "table", Some(index))))
+    }
+
+    /// Store the captions as text in the header cells of a planned table.
+    fn write_headers(
+        &self,
+        base: &xlsb::Package,
+        sheet: usize,
+        ws: &xlsb::Worksheet,
+        table: &List,
+        key: &str,
+        limits: &SemanticLimits,
+    ) -> Result<Option<Commit>> {
+        let row = table.range.first_row;
+        let mut formula = false;
+        let mut names = Vec::new();
+        for (col, name) in (table.range.first_column..).zip(table.columns.iter().map(caption)) {
+            let name = name.ok_or_else(|| invalid("columns", "missing column caption"))?;
+            let cell = ws.get_cell(row, col);
+            formula |= cell.is_some_and(|cell| cell.is_formula());
+            if !cell.is_some_and(|c| matches!(c.value(), CellValue::String(s) if s == name)) {
+                names.push((col, name));
+            }
         }
-        let commit = middle.publish(edit.commit().map_err(authored)?, 1, maximum)?;
-        Ok((
-            self.combine(prior, commit, limits)?,
-            feature_path(sheet, "table", Some(index)),
-        ))
+        if names.is_empty() {
+            return Ok(None);
+        }
+        if ws.sheet_protection().is_some_and(|p| p.locked) {
+            return Err(unavailable(key, "the worksheet is protected"));
+        }
+        let maximum = limits.max_snapshot_bytes();
+        let native = write::cell_transfer_limits(write::cell_snapshot_budget(maximum)?, limits)?;
+        let unchained;
+        let mut source = base;
+        if formula {
+            let mut chain = headers::settings(base, maximum)?;
+            chain.remove_calculation_chain().map_err(authored)?;
+            unchained = chain.commit().map_err(authored)?.into_package();
+            source = &unchained;
+        }
+        let mut cells = source.edit_cell_values_with_options(
+            sheet,
+            xlsb::cell_values::EditOptions::new().transfer_limits(native),
+        )?;
+        for (col, name) in names {
+            let at = xlsb::cell_values::Reference::new(row, col)?;
+            cells
+                .set_scalar(at, xlsb::cell_values::Scalar::Text(name.clone()))
+                .map_err(|err| match err {
+                    xlsb::package::PackageError::Refused(_) => {
+                        unavailable(key, "cannot update the table header cells")
+                    },
+                    err => authored(err),
+                })?;
+        }
+        Commit::from_cell_native(self, cells.commit()?, sheet, native, maximum, 1).map(Some)
     }
 }

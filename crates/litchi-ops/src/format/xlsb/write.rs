@@ -1402,12 +1402,13 @@ fn set_cells_with_limits(
             if let Some(headers) = &mut headers
                 && headers.holds(target.reference)
             {
-                let mut own = assignments.clone();
-                let code = own.format.number_format.as_deref();
-                headers.take(file, target.reference, own.value.as_mut(), code, key)?;
-                apply_cell_assignments(&mut edit, target.reference, &own)?;
+                let mut value = assignments.value.clone();
+                let code = assignments.format.number_format.as_deref();
+                headers.take(file, target.reference, value.as_mut(), code, key)?;
+                apply_cell_assignments(&mut edit, target.reference, value, &assignments)?;
             } else {
-                apply_cell_assignments(&mut edit, target.reference, &assignments)?;
+                let value = assignments.value.clone();
+                apply_cell_assignments(&mut edit, target.reference, value, &assignments)?;
             }
         }
         if let Some(headers) = headers {
@@ -1481,11 +1482,11 @@ fn identity_commit(file: &Xlsb, limits: &SemanticLimits) -> Result<Commit> {
 fn apply_cell_assignments(
     edit: &mut NativeCellEdit,
     reference: Reference,
+    value: Option<NativeScalar>,
     assignments: &CellAssignments,
 ) -> Result<()> {
-    if let Some(value) = assignments.value.as_ref() {
-        edit.set_scalar(reference, value.clone())
-            .map_err(native_error)?;
+    if let Some(value) = value {
+        edit.set_scalar(reference, value).map_err(native_error)?;
     }
     if let Some(formula) = assignments.formula.as_deref() {
         edit.set_formula_text(reference, formula)
@@ -1500,6 +1501,7 @@ fn apply_cell_assignments(
 
 /// Classify a leaf refusal of a caller-supplied value: invalid text is
 /// `invalid_value` on the property; other failures keep their class.
+#[cold]
 fn caller_value_error(error: litchi_xlsb::package::PackageError, property: &'static str) -> Error {
     match error {
         litchi_xlsb::package::PackageError::InvalidFormula(_)
@@ -2158,14 +2160,17 @@ fn expanded_limit(observed: usize, maximum: usize) -> Error {
     transaction_limit(LimitKind::ExpandedTargets, observed, maximum)
 }
 
+#[cold]
 fn staged_limit(observed: usize, maximum: usize) -> Error {
     transaction_limit(LimitKind::StagedBytes, observed, maximum)
 }
 
+#[cold]
 pub(super) fn snapshot_limit(observed: usize, maximum: usize) -> Error {
     transaction_limit(LimitKind::SnapshotBytes, observed, maximum)
 }
 
+#[cold]
 fn transaction_limit(kind: LimitKind, observed: usize, maximum: usize) -> Error {
     Error::from(TransactionError::Limit {
         kind,
@@ -2190,6 +2195,7 @@ fn allocation(resource: &'static str) -> Error {
         .with_suggestion(resource)
 }
 
+#[cold]
 pub(super) fn native_error(error: litchi_xlsb::package::PackageError) -> Error {
     Error::from(error).with_format(FileFormat::Xlsb)
 }

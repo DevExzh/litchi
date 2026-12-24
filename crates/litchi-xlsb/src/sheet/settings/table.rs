@@ -70,30 +70,22 @@ impl Edit {
     /// Drop the stored calculation order of the workbook, if there is one. It
     /// is an optional cache; a cell that stops being a formula must leave it.
     pub fn remove_calculation_chain(&mut self) -> Result<()> {
-        let mut staged = self.staged.clone();
-        let workbook = staged.opc().main_document_part()?;
+        let workbook = self.staged.opc().main_document_part()?;
         let owner = workbook.partname().clone();
-        let chains = workbook
-            .rels()
-            .iter()
-            .filter(|r| {
-                matches!(
-                    r.reltype(),
-                    relationship_type::CALC_CHAIN | relationship_type::STRICT_CALC_CHAIN
-                )
-            })
-            .map(|r| Ok((r.r_id().to_owned(), r.target_partname()?)))
-            .collect::<Result<Vec<_>>>()?;
-        for (id, part) in chains {
-            staged
-                .opc_mut()?
-                .get_part_mut(&owner)?
-                .rels_mut()
-                .remove(&id);
-            staged.touch(&owner);
-            staged.remove_part(&part)?;
+        let chain = workbook.rels().iter().find(|r| {
+            matches!(
+                r.reltype(),
+                relationship_type::CALC_CHAIN | relationship_type::STRICT_CALC_CHAIN
+            )
+        });
+        if let Some(chain) = chain {
+            let part = chain.target_partname()?;
+            let id = chain.r_id().to_owned();
+            let workbook = self.staged.opc_mut()?.get_part_mut(&owner)?;
+            workbook.rels_mut().remove(&id);
+            self.staged.touch(&owner);
+            self.staged.remove_part(&part)?;
         }
-        self.staged = staged;
         Ok(())
     }
 
@@ -160,21 +152,9 @@ impl Edit {
                 },
                 _ => continue,
             };
-            // [MS-XLSB] 2.4.100 and 2.4.101 put three nullable strings
-            // immediately after the fixed part of each record.
-            let source = record.payload();
-            let mut cursor = Cursor::new(source, "table identifiers", limits);
-            cursor.skip(prefix)?;
-            let mut payload = source[..prefix].to_vec();
-            let mut same = true;
-            for text in texts {
-                same &= cursor.read_nullable_wide_string()? == *text;
-                table::write::write_nullable_wide_string(&mut payload, text);
-            }
-            if same {
+            let Some(payload) = relabel(record.payload(), prefix, &texts, limits)? else {
                 continue;
-            }
-            payload.extend_from_slice(&source[cursor.position()..]);
+            };
             out.extend_from_slice(&data[start..record.offset()]);
             Encoder::new(&mut out, limits).write_record(record.kind(), &payload)?;
             start = records.offset();
@@ -182,8 +162,35 @@ impl Edit {
         if columns.next().is_some() {
             return Err(invalid("too many table columns"));
         }
+        if start == 0 {
+            return Ok(false);
+        }
         out.extend_from_slice(&data[start..]);
         table::parse_table_part(&out, limits)?;
         self.staged.replace_blob(&uri, out)
     }
+}
+
+/// Replace the nullable strings that [MS-XLSB] 2.4.100 and 2.4.101 put right
+/// after the fixed part of a record. `None` when they are already equal.
+#[inline(never)]
+fn relabel(
+    source: &[u8],
+    prefix: usize,
+    texts: &[&Option<String>],
+    limits: crate::raw::Limits,
+) -> Result<Option<Vec<u8>>> {
+    let mut cursor = Cursor::new(source, "table identifiers", limits);
+    cursor.skip(prefix)?;
+    let mut payload = source[..prefix].to_vec();
+    let mut same = true;
+    for text in texts {
+        same &= cursor.read_nullable_wide_string()? == **text;
+        table::write::write_nullable_wide_string(&mut payload, text);
+    }
+    if same {
+        return Ok(None);
+    }
+    payload.extend_from_slice(&source[cursor.position()..]);
+    Ok(Some(payload))
 }

@@ -75,7 +75,7 @@ impl SourceBackedWorksheet {
         }
         let mut seen = std::collections::HashSet::new();
         for id in &ids {
-            if !seen.insert(id) {
+            if !seen.insert(id.as_str()) {
                 return Err(Error::InvalidRelationship(
                     "duplicate worksheet table reference",
                 ));

@@ -120,6 +120,7 @@ pub(crate) fn exclusively_owned<const N: usize>(
     Ok(seen.into_iter().all(|found| found))
 }
 
+#[cold]
 pub(crate) fn invalid(message: &'static str) -> Error {
     Error::InvalidFormat(message)
 }
