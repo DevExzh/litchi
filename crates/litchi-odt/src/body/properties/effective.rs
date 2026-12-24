@@ -10,6 +10,7 @@ pub(in crate::body) struct Resolved {
     paragraph: ParagraphProperties<'static>,
     tabs: Option<u32>,
     has_text: bool,
+    extended_text: bool,
     has_paragraph: bool,
 }
 
@@ -19,6 +20,11 @@ impl Resolved {
         if let Some((tag, p)) = style.property_tag(data.text.as_ref()) {
             self.has_text = true;
             self.text.overlay(tag, p, super::shared);
+            // The extension block also exposes aliases of the Western font,
+            // background and text position. Include inherited declarations.
+            self.extended_text = !self.text.extra.is_empty()
+                || self.text.fields[6..=9].iter().any(Option::is_some)
+                || self.text.effects != super::TextEffects::default();
         }
         if let Some((tag, p)) = style.property_tag(data.paragraph.as_ref()) {
             self.has_paragraph = true;
@@ -105,6 +111,8 @@ impl<'a> Style<'a> {
     pub fn inherited_text_properties(self) -> TextProperties<'a> {
         TextProperties {
             fields: Cow::Borrowed(&self.effective().text.fields),
+            extra: Cow::Borrowed(&self.effective().text.extra),
+            effects: self.effective().text.effects,
         }
     }
 
@@ -118,6 +126,13 @@ impl<'a> Style<'a> {
             || v.paragraph.fields[9].is_some()
             || v.paragraph.fields[10].is_some();
         (v.has_paragraph, v.has_text, layout)
+    }
+
+    /// Whether the resolved style can supply script, effect or alias values.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_extended_text(self) -> bool {
+        self.effective().extended_text
     }
 
     /// Whether this style or an ancestor declares a tab collection.
