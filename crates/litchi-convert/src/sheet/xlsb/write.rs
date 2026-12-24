@@ -947,7 +947,10 @@ fn write_workbook(
                     range.last_column,
                     place.clone(),
                 ),
-                (None, None) => continue,
+                (None, None) => {
+                    recorder.dropped(Category::Hyperlinks, location, Reason::UnreadableSource)?;
+                    continue;
+                },
             };
             let hyperlink = match (&link.tooltip, &link.display) {
                 (Some(tooltip), Some(display)) => hyperlink

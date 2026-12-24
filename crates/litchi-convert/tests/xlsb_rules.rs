@@ -70,3 +70,42 @@ fn a_long_inline_list_keeps_every_choice() {
             .is_none()
     );
 }
+
+#[test]
+fn skipped_objects_keep_their_own_sheet_locations() {
+    for (source, category, sheet) in [
+        (
+            "microsoft-office/excel/excel-pivot-controls.xlsx",
+            Category::Charts,
+            0,
+        ),
+        (
+            "libreoffice-core/chart2/qa/extras/data/xlsx/tdf143127.xlsx",
+            Category::Images,
+            0,
+        ),
+        ("ooxml/xlsx/customxml.xlsx", Category::Hyperlinks, 0),
+        (
+            "poi/test-data/spreadsheet/50939.xls",
+            Category::AutoFilters,
+            0,
+        ),
+    ] {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data")
+            .join(source);
+        let result = convert(
+            &std::fs::read(file).unwrap(),
+            FileFormat::Xlsb,
+            &Options::new(),
+        )
+        .unwrap();
+        assert!(
+            result
+                .report
+                .findings_in(category)
+                .any(|finding| finding.location == litchi_convert::Location::Sheet { sheet }),
+            "{source}"
+        );
+    }
+}

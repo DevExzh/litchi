@@ -2107,6 +2107,9 @@ fn read_features(
     }
     if let Some(filter) = features.auto_filter {
         sheet.autofilter = filter.area.as_ref().map(area);
+        if target == FileFormat::Xlsb && filter.area.is_none() {
+            recorder.dropped(Category::AutoFilters, location, Reason::UnreadableSource)?;
+        }
     }
     sheet.page_setup.row_breaks = features
         .row_breaks

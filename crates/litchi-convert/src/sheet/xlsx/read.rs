@@ -102,26 +102,16 @@ fn audit_extensions(
                 .copied()
                 .unwrap_or(Location::Document)
         };
-        for link in part.rels().iter().filter(|r| !r.is_external()) {
-            if link.reltype() == rt::THREADED_COMMENTS {
-                recorder.dropped(Category::Comments, location(), Reason::ThreadedConversation)?;
-            } else if to_xlsb {
-                let category = match link.reltype() {
-                    rt::PIVOT_TABLE | rt::STRICT_PIVOT_TABLE => {
-                        rules.sheet_pivots = true;
-                        Category::Pivots
-                    },
-                    rt::OLE_OBJECT | rt::STRICT_OLE_OBJECT | rt::PACKAGE | rt::STRICT_PACKAGE => {
-                        Category::EmbeddedObjects
-                    },
-                    rt::IMAGE | rt::STRICT_IMAGE => Category::Images,
-                    typ => match typ.rsplit('/').next() {
-                        Some("control" | "ctrlProp") => Category::Controls,
-                        Some("slicer" | "timeline") => Category::Slicers,
-                        Some("queryTable") => Category::ExternalLinks,
-                        _ => continue,
-                    },
-                };
+        if part
+            .rels()
+            .iter()
+            .any(|r| !r.is_external() && r.reltype() == rt::THREADED_COMMENTS)
+        {
+            recorder.dropped(Category::Comments, location(), Reason::ThreadedConversation)?;
+        }
+        if to_xlsb {
+            for category in super::objects::omitted(&opc, part.rels()) {
+                rules.sheet_pivots |= category == Category::Pivots;
                 recorder.dropped(category, location(), Reason::NotYetSupported)?;
             }
         }
@@ -333,8 +323,8 @@ fn read_workbook(
         let elements = package.drawing_elements(index).unwrap_or_default();
         if target == FileFormat::Xlsb {
             use litchi_xlsx::drawing::edit::ElementKind;
-            if elements.iter().any(|e| e.kind == ElementKind::Picture) {
-                recorder.dropped(Category::Images, location, Reason::NotYetSupported)?;
+            if charts == 0 && workbook.sheets[index].kind == SheetKind::Chart {
+                recorder.dropped(Category::Charts, location, Reason::NotYetSupported)?;
             }
             if elements.iter().any(|e| {
                 e.kind != ElementKind::Picture && !(e.kind == ElementKind::Frame && charts > 0)
@@ -1182,7 +1172,15 @@ fn read_sheet(
     {
         sheet.view = read_view(entry.view());
     }
-    for link in worksheet.hyperlinks().unwrap_or_default() {
+    let links = worksheet.hyperlinks();
+    if rules.to_xlsb && links.is_err() {
+        recorder.dropped(
+            Category::Hyperlinks,
+            Location::Sheet { sheet: index },
+            Reason::UnreadableSource,
+        )?;
+    }
+    for link in links.unwrap_or_default() {
         let range = link.reference().range();
         let start = range.start();
         let (last_row, last_column) = range.end();
