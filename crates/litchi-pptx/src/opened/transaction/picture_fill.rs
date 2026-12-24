@@ -45,7 +45,7 @@ pub(super) fn retire_images(
     owner: &mut dyn Part,
     before: &[u8],
     next: &[u8],
-    added: impl IntoIterator<Item = String>,
+    added: &mut dyn Iterator<Item = String>,
 ) -> Result<Vec<PackURI>> {
     let mut used = shape_relationship_ids(before, owner.rels())?;
     used.extend(added);
@@ -65,6 +65,11 @@ pub(super) fn retire_images(
     Ok(removed)
 }
 
+/// Rewrites the slide XML for some chunks of assignments. Returns the new XML,
+/// if it changed, and the number of changes.
+type Stage<'s> =
+    &'s mut dyn FnMut(&[u8], &[&[TextAssignment<'_>]]) -> Result<(Option<Vec<u8>>, usize)>;
+
 impl Edit {
     /// Whether `chunks` add or remove an image of the slide `xml`.
     pub(super) fn edits_picture_fills(xml: &[u8], chunks: &[&[TextAssignment<'_>]]) -> bool {
@@ -81,7 +86,7 @@ impl Edit {
         &mut self,
         part: &PackURI,
         chunks: &[&[TextAssignment<'_>]],
-        stage: impl FnOnce(&[u8], &[&[TextAssignment<'_>]]) -> Result<(Option<Vec<u8>>, usize)>,
+        stage: Stage<'_>,
     ) -> Result<usize> {
         let maximum = self.source_ref()?.limits.max_patch_bytes();
         let mut candidate = self.working.clone();
@@ -131,7 +136,7 @@ impl Edit {
         let before = owner.blob_arc();
         let (next, changed) = stage(&before, &resolved)?;
         if let Some(next) = next {
-            let removed = retire_images(owner, &before, &next, added.into_values())?;
+            let removed = retire_images(owner, &before, &next, &mut added.into_values())?;
             owner.set_blob(next);
             remove_unreferenced_dependencies(&mut candidate, removed)?;
             self.working = candidate;

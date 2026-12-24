@@ -44,7 +44,9 @@ pub fn write_with_rels<W: Write>(
         external_data_relationship_id,
         user_shapes_relationship_id,
     )?;
-    let mut bounded = LimitedWriter::new(writer, limits.max_output_bytes);
+    // One writer type for every caller, so the chart writer is compiled once.
+    let mut writer: &mut dyn Write = writer;
+    let mut bounded = LimitedWriter::new(&mut writer, limits.max_output_bytes);
     match write_chart_space(
         &mut bounded,
         chart,

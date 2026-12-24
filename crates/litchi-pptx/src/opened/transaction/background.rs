@@ -175,7 +175,7 @@ impl Edit {
                         owner,
                         &before,
                         &next,
-                        [],
+                        &mut std::iter::empty(),
                     )?);
                 }
                 owner.set_blob(next);
