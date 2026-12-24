@@ -3,7 +3,6 @@
 
 use super::{DML, Effects, STRICT_DML, STRICT_XDR, XDR};
 use crate::objects::{Color, Element, Limits, Result, resolve, scan};
-use litchi_core::xml::ReaderOrigin;
 use litchi_drawingml::chart::edit::formatting::StopColor;
 use litchi_opc::{
     PackURI, PartData, Relationships,
@@ -243,8 +242,7 @@ impl Cache {
     ) -> Option<Arc<Paint>> {
         let start = self.start.take()?;
         let gradient = std::mem::take(&mut self.gradient);
-        let origin = ReaderOrigin::of(xml);
-        let span = origin.offset(start as u64)?..origin.offset(end as u64)?;
+        let span = start..end;
         let fragment = xml.get(span.clone())?;
         // Neighbours mostly repeat their parent tags byte for byte.
         self.tags.clear();
@@ -292,7 +290,7 @@ impl Paint {
         let mut fx = Effects::default();
         let mut list = false;
         loop {
-            let (ns, event) = r.read_resolved_event().ok()?;
+            let event = r.read_event().ok()?;
             let empty = matches!(event, Event::Empty(_));
             let tag = match event {
                 Event::Start(t) | Event::Empty(t) => t,
@@ -303,6 +301,10 @@ impl Paint {
                 Event::Eof => break,
                 _ => continue,
             };
+            if tag.attributes_raw().contains(&b'&') {
+                resolve_paint_bindings(r.resolver_mut(), &tag).ok()?;
+            }
+            let ns = r.resolver().resolve_element(tag.name()).0;
             if matches!(ns,ResolveResult::Bound(n) if n.as_ref()==dml.as_bytes()) {
                 match (list, tag.local_name().as_ref()) {
                     (false, b"effectLst") if !empty => {

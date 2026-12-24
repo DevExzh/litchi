@@ -326,6 +326,31 @@ fn inherited_effects_return_only_when_the_edit_empties_the_list() {
 }
 
 #[test]
+fn drawing_offsets_and_effect_bindings_follow_the_source_xml() {
+    let file = workbook()
+        .add("/Sheet1", NewNode::wire("shape"))
+        .unwrap()
+        .file;
+    let edited = drawing(&file, |s| format!("\u{feff}{s}"));
+    let named = edited
+        .set(SHAPE, props! {Key::wire("name")=>"Named"})
+        .unwrap();
+    assert_eq!(prop(&named, SHAPE, "name").as_deref(), Some("Named"));
+    let local = drawing(&file, |s| {
+        s.replace("</xdr:spPr>", r#"<d:effectLst xmlns:d="http://schemas.openxmlformats.org/drawingml/2006/mai&#110;"><d:softEdge rad="12700"/></d:effectLst></xdr:spPr>"#)
+    });
+    assert_eq!(prop(&local, SHAPE, "softEdge").as_deref(), Some("1pt"));
+    let changed = local
+        .set(SHAPE, props! {Key::wire("softEdge")=>"2pt"})
+        .unwrap();
+    drawing(&changed, |s| {
+        assert_eq!(s.matches(":effectLst>").count(), 1);
+        s.to_owned()
+    });
+    assert_eq!(prop(&changed, SHAPE, "softEdge").as_deref(), Some("2pt"));
+}
+
+#[test]
 fn foreign_shadow_does_not_inherit_the_previous_anchors_namespace() {
     let mut file = workbook();
     for _ in 0..2 {
