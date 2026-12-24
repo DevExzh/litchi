@@ -29,6 +29,7 @@ use super::{Index, Resolved};
 use crate::MAX_TEXT_BYTES;
 use crate::cell::FiniteF64;
 use crate::cell::Value as CellValue;
+use litchi_iwa_codecs::table::cells::storage as numbers_table_cell_storage_codec;
 use litchi_iwa_codecs::table::formula as numbers_formula_codec;
 use litchi_iwa_codecs::table::group_node_category::{
     self as group_node_category_codec, CategoryValueView, GroupNodeView,
@@ -48,7 +49,7 @@ use litchi_iwa_common::{LimitKind, WireLimits};
 use litchi_iwa_protos::Message as _;
 #[cfg(test)]
 use litchi_iwa_protos::tsce;
-use litchi_iwa_protos::{numbers_table_cell_storage_codec, tst};
+use litchi_iwa_protos::tst;
 use litchi_numbers_wire::cell_value::{
     CachedValueSource, DecodeError as CellValueDecodeError, ValueSource,
     decode_cell_value_with_cache,
@@ -6625,6 +6626,7 @@ mod tests {
     };
     use crate::{MAX_TEXT_BYTES, OpenOptions, Package, SemanticLimitKind, SemanticLimits};
     use litchi_iwa_archive::Limits;
+    use litchi_iwa_codecs::table::cells::storage as numbers_table_cell_storage_codec;
     use litchi_iwa_common::comment::{Comment, StorageId};
     use litchi_iwa_common::wire::{append_length_delimited_field, append_varint_field};
     use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
@@ -6635,7 +6637,7 @@ mod tests {
         AstLocalCellReferenceNodeArchive, AstNodeArchive, AstNodeType, AstRowCoordinateArchive,
         AstStickyBits,
     };
-    use litchi_iwa_protos::{numbers_table_cell_storage_codec, tn, tsce, tsd, tsp, tst};
+    use litchi_iwa_protos::{tn, tsce, tsd, tsp, tst};
     use litchi_numbers_wire::Error as WireError;
     use litchi_numbers_wire::cell_value::DecodeError as CellValueDecodeError;
     use std::collections::HashMap;

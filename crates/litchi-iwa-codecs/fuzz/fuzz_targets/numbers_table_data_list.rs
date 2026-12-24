@@ -1,13 +1,13 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::Message as _;
-use litchi_iwa_protos::numbers_table_cell_storage_codec::{
+use litchi_iwa_codecs::table::cells::storage::{
     DecodeError, DecodeOptions, ReferenceRecord, ReferenceSnapshot, StorageVisitor,
     TableDataListEntrySnapshot, TableDataListSegmentSnapshot,
     decode_table_data_list_segment_with_report, decode_table_data_list_segment_with_visitor,
     decode_table_data_list_with_report, decode_table_data_list_with_visitor,
 };
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tsp::Reference;
 use litchi_iwa_protos::tst::{TableDataList, TableDataListSegment};
 
@@ -511,7 +511,7 @@ fn assert_reference_matches(strict: ReferenceSnapshot, native: &Reference) {
 }
 
 fn assert_root_matches(
-    strict: litchi_iwa_protos::numbers_table_cell_storage_codec::TableDataListSnapshot,
+    strict: litchi_iwa_codecs::table::cells::storage::TableDataListSnapshot,
     native: &TableDataList,
 ) {
     assert_eq!(strict.list_type(), native.list_type);

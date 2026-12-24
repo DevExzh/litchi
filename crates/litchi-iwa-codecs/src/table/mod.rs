@@ -3,6 +3,12 @@
 mod varint;
 
 #[doc(hidden)]
+pub mod cells;
+
+#[doc(hidden)]
+pub mod dimension;
+
+#[doc(hidden)]
 pub mod appearance;
 
 #[doc(hidden)]

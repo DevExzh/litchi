@@ -1,18 +1,18 @@
 #![no_main]
 
-//! Strict, source-preserving fuzzing for the native Numbers Percentage
+//! Strict, source-preserving fuzzing for the native Numbers Scientific
 //! `FormatStructArchive` projection.
 //!
-//! The Number and Percentage wire shapes are intentionally similar, but their
-//! native format types are not interchangeable.  This target keeps the
-//! Percentage wrapper honest: successful snapshots must borrow the caller's
-//! source, malformed and cross-family messages must be rejected, and both
-//! source-preserving and canonical writes must replay under exact limits.
+//! Scientific is a deliberately narrow member of the shared decimal-format
+//! envelope: it uses native format type 259, fixed precision from 0 through
+//! 30, the minus-sign negative style, and no thousands separator.  This
+//! target keeps that family boundary explicit while exercising the complete
+//! source-preserving rewrite and finite-resource contracts.
 
 use std::{hint::black_box, sync::OnceLock};
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::numbers_table_cell_percentage_format_codec as codec;
+use litchi_iwa_codecs::table::cells::scientific_format as codec;
 
 const MAX_INPUT_BYTES: usize = 64 * 1024;
 const MAX_OUTPUT_BYTES: usize = 128 * 1024;
@@ -20,47 +20,78 @@ const MAX_FIELDS: usize = 16 * 1024;
 const MAX_WORK_BYTES: usize = 512 * 1024;
 const MAX_RECURSION: u32 = 64;
 
+// Native Scientific, fixed precision, minus-sign negatives, and no separator.
+const CANONICAL_ZERO: &[u8] = &[0x08, 0x83, 0x02, 0x10, 0x00, 0x20, 0x00, 0x28, 0x00];
+const CANONICAL_MAX: &[u8] = &[0x08, 0x83, 0x02, 0x10, 0x1e, 0x20, 0x00, 0x28, 0x00];
+
 const FIXED_CASES: &[&[u8]] = &[
-    // Native Percentage: fixed two places, minus-sign negatives, no
-    // separator.
-    &[0x08, 0x82, 0x02, 0x10, 0x02, 0x20, 0x00, 0x28, 0x00],
-    // Native Percentage: automatic places and a visible separator.
-    &[0x08, 0x82, 0x02, 0x10, 0xfd, 0x01, 0x20, 0x02, 0x28, 0x01],
-    // Unknown scalar and balanced group must stay source-authoritative.
+    CANONICAL_ZERO,
+    CANONICAL_MAX,
+    // Unknown scalar, fixed-width, length-delimited, and balanced group
+    // spans are interleaved with selected fields.  The overlong unknown
+    // scalar value is intentionally source-authoritative.
     &[
-        0x08, 0x82, 0x02, 0x10, 0x02, 0x20, 0x00, 0x28, 0x00, 0xa0, 0x06, 0x81, 0x00, 0xa3, 0x06,
-        0xa8, 0x06, 0x01, 0xa4, 0x06,
+        0x08, 0x83, 0x02, 0xa0, 0x06, 0x81, 0x00, 0x10, 0x0a, 0xa1, 0x06, 0x01, 0x02, 0x03, 0x04,
+        0x05, 0x06, 0x07, 0x08, 0xa2, 0x06, 0x04, 0x01, 0x02, 0x03, 0x04, 0xa5, 0x06, 0xde, 0xad,
+        0xbe, 0xef, 0xa3, 0x06, 0xa8, 0x06, 0x01, 0xa4, 0x06, 0x20, 0x00, 0x28, 0x00,
     ],
     // An unknown length-delimited extension after the selected fields.
     &[
-        0x08, 0x82, 0x02, 0x10, 0x02, 0x20, 0x00, 0x28, 0x00, 0xa2, 0x06, 0x01, 0x7f,
+        0x08, 0x83, 0x02, 0x10, 0x0f, 0x20, 0x00, 0x28, 0x00, 0xaa, 0x06, 0x03, 0x01, 0x7f, 0x00,
     ],
-    // Missing a required selected field is rejected by the strict route.
-    &[0x08, 0x82, 0x02, 0x20, 0x00, 0x28, 0x00],
-    // Duplicate and wrong-wire selected fields are rejected.
+    // Missing one selected field in each case.
+    &[0x10, 0x00, 0x20, 0x00, 0x28, 0x00],
+    &[0x08, 0x83, 0x02, 0x20, 0x00, 0x28, 0x00],
+    &[0x08, 0x83, 0x02, 0x10, 0x00, 0x28, 0x00],
+    &[0x08, 0x83, 0x02, 0x10, 0x00, 0x20, 0x00],
+    // Duplicate selected fields, one fixture for each selected slot.
     &[
-        0x08, 0x82, 0x02, 0x10, 0x02, 0x20, 0x00, 0x28, 0x00, 0x08, 0x82, 0x02,
-    ],
-    &[0x0a, 0x01, 0x00, 0x10, 0x02, 0x20, 0x00, 0x28, 0x00],
-    // Currency and other known non-Percentage fields cannot be hidden as
-    // opaque extensions behind the focused API.
-    &[
-        0x08, 0x82, 0x02, 0x10, 0x02, 0x1a, 0x00, 0x20, 0x00, 0x28, 0x00,
-    ],
-    // Invalid native scalar domains.
-    &[0x08, 0x82, 0x02, 0x10, 0x1f, 0x20, 0x00, 0x28, 0x00],
-    &[0x08, 0x82, 0x02, 0x10, 0x02, 0x20, 0x04, 0x28, 0x00],
-    &[0x08, 0x82, 0x02, 0x10, 0x02, 0x20, 0x00, 0x28, 0x02],
-    // A known selected varint encoded noncanonically is rejected.
-    &[0x08, 0x82, 0x02, 0x10, 0x82, 0x00, 0x20, 0x00, 0x28, 0x00],
-    // A valid Number message must not be accepted by the Percentage wrapper.
-    &[0x08, 0x80, 0x02, 0x10, 0x02, 0x20, 0x00, 0x28, 0x00],
-    // Unterminated and unmatched groups remain malformed.
-    &[
-        0x08, 0x82, 0x02, 0x10, 0x02, 0x20, 0x00, 0x28, 0x00, 0xa3, 0x06, 0x08, 0x01,
+        0x08, 0x83, 0x02, 0x08, 0x83, 0x02, 0x10, 0x00, 0x20, 0x00, 0x28, 0x00,
     ],
     &[
-        0x08, 0x82, 0x02, 0x10, 0x02, 0x20, 0x00, 0x28, 0x00, 0xa4, 0x06,
+        0x08, 0x83, 0x02, 0x10, 0x00, 0x10, 0x01, 0x20, 0x00, 0x28, 0x00,
+    ],
+    &[
+        0x08, 0x83, 0x02, 0x10, 0x00, 0x20, 0x00, 0x20, 0x01, 0x28, 0x00,
+    ],
+    &[
+        0x08, 0x83, 0x02, 0x10, 0x00, 0x20, 0x00, 0x28, 0x00, 0x28, 0x00,
+    ],
+    // Wrong wire types for every selected field.
+    &[0x0a, 0x01, 0x00, 0x10, 0x00, 0x20, 0x00, 0x28, 0x00],
+    &[0x08, 0x83, 0x02, 0x12, 0x01, 0x00, 0x20, 0x00, 0x28, 0x00],
+    &[0x08, 0x83, 0x02, 0x10, 0x00, 0x22, 0x01, 0x00, 0x28, 0x00],
+    &[0x08, 0x83, 0x02, 0x10, 0x00, 0x20, 0x00, 0x2a, 0x01, 0x00],
+    // Known selected varints encoded noncanonically.
+    &[0x88, 0x00, 0x83, 0x02, 0x10, 0x00, 0x20, 0x00, 0x28, 0x00],
+    &[0x08, 0x83, 0x02, 0x10, 0x80, 0x00, 0x20, 0x00, 0x28, 0x00],
+    &[0x08, 0x83, 0x02, 0x10, 0x00, 0x20, 0x80, 0x00, 0x28, 0x00],
+    &[0x08, 0x83, 0x02, 0x10, 0x00, 0x20, 0x00, 0x28, 0x80, 0x00],
+    // Scientific rejects automatic precision, out-of-range precision,
+    // non-minus negative styles, and visible separators.
+    &[0x08, 0x83, 0x02, 0x10, 0xfd, 0x01, 0x20, 0x00, 0x28, 0x00],
+    &[0x08, 0x83, 0x02, 0x10, 0x1f, 0x20, 0x00, 0x28, 0x00],
+    &[0x08, 0x83, 0x02, 0x10, 0x00, 0x20, 0x01, 0x28, 0x00],
+    &[0x08, 0x83, 0x02, 0x10, 0x00, 0x20, 0x00, 0x28, 0x01],
+    // Known fields belonging to other FormatStructArchive families cannot be
+    // hidden behind the scientific route.
+    &[
+        0x08, 0x83, 0x02, 0x10, 0x00, 0x1a, 0x03, b'U', b'S', b'D', 0x20, 0x00, 0x28, 0x00,
+    ],
+    // Number, Percentage, and Currency discriminators are all wrong-family
+    // payloads even when the rest of the four-field shape looks valid.
+    &[0x08, 0x80, 0x02, 0x10, 0x00, 0x20, 0x00, 0x28, 0x00],
+    &[0x08, 0x82, 0x02, 0x10, 0x00, 0x20, 0x00, 0x28, 0x00],
+    &[0x08, 0x81, 0x02, 0x10, 0x00, 0x20, 0x00, 0x28, 0x00],
+    // Unterminated, mismatched, and truncated groups remain malformed.
+    &[
+        0x08, 0x83, 0x02, 0x10, 0x00, 0x20, 0x00, 0x28, 0x00, 0xa3, 0x06, 0x08, 0x01,
+    ],
+    &[
+        0x08, 0x83, 0x02, 0x10, 0x00, 0x20, 0x00, 0x28, 0x00, 0xa4, 0x06,
+    ],
+    &[
+        0x08, 0x83, 0x02, 0x10, 0x00, 0x20, 0x00, 0x28, 0x00, 0xa3, 0x06, 0xa5, 0x06,
     ],
 ];
 
@@ -70,13 +101,14 @@ fuzz_target!(|data: &[u8]| {
     };
     exercise_source(&source, data);
 
-    // Keep semantic and resource-boundary guards reachable even when a
-    // campaign's initial inputs are all malformed.
+    // Keep every semantic precision and resource-boundary assertion
+    // reachable even when a campaign starts with only malformed bytes.
     static FIXTURES: OnceLock<()> = OnceLock::new();
     FIXTURES.get_or_init(|| {
         for fixed in FIXED_CASES {
-            exercise_source(fixed, b"fixed-percentage-format");
+            exercise_source(fixed, b"fixed-scientific-format");
         }
+        exercise_all_precisions();
         exercise_canonical_writes();
         exercise_limit_guards();
     });
@@ -137,13 +169,13 @@ fn options(source: &[u8]) -> codec::DecodeOptions {
 fn exercise_source(source: &[u8], data: &[u8]) {
     let before = source.to_vec();
     let decode_options = options(source);
-    let scalar = codec::decode_percentage_format(source, decode_options);
+    let scalar = codec::decode_scientific_format(source, decode_options);
     assert_eq!(
         source,
         before.as_slice(),
         "scalar decode modified its source"
     );
-    let reported = codec::decode_percentage_format_with_report(source, decode_options);
+    let reported = codec::decode_scientific_format_with_report(source, decode_options);
     assert_eq!(
         source,
         before.as_slice(),
@@ -153,6 +185,7 @@ fn exercise_source(source: &[u8], data: &[u8]) {
     match (scalar, reported) {
         (Ok(snapshot), Ok((reported_snapshot, report))) => {
             assert_eq!(snapshot, reported_snapshot);
+            assert_snapshot(snapshot);
             assert_eq!(snapshot.raw(), source);
             assert_borrowed(source, snapshot.raw());
             assert_report(report, source.len());
@@ -164,13 +197,13 @@ fn exercise_source(source: &[u8], data: &[u8]) {
             assert_eq!(
                 scalar_error.resource_limit(),
                 reported_error.resource_limit(),
-                "Percentage-format scalar/report error classifications disagree"
+                "Scientific-format scalar/report error classifications disagree"
             );
             observe_error(scalar_error);
             observe_error(reported_error);
         },
         (scalar_result, reported_result) => panic!(
-            "Percentage-format scalar/report disagreement: scalar={:?}, report={:?}",
+            "Scientific-format scalar/report disagreement: scalar={:?}, report={:?}",
             scalar_result.map(|snapshot| snapshot.decimal_places()),
             reported_result.map(|(snapshot, _)| snapshot.decimal_places())
         ),
@@ -179,7 +212,20 @@ fn exercise_source(source: &[u8], data: &[u8]) {
     assert_eq!(
         source,
         before.as_slice(),
-        "Percentage-format probes modified source"
+        "Scientific-format probes modified source"
+    );
+}
+
+fn assert_snapshot(snapshot: codec::ScientificFormatSnapshot<'_>) {
+    assert_eq!(snapshot.format_type(), codec::NATIVE_SCIENTIFIC_FORMAT_TYPE);
+    assert!((0..=codec::MAX_SCIENTIFIC_DECIMAL_PLACES).contains(&snapshot.decimal_places()));
+    assert_eq!(
+        snapshot.negative_style(),
+        codec::NATIVE_SCIENTIFIC_NEGATIVE_STYLE
+    );
+    assert_eq!(
+        snapshot.show_thousands_separator(),
+        codec::NATIVE_SCIENTIFIC_SHOW_THOUSANDS_SEPARATOR
     );
 }
 
@@ -197,11 +243,13 @@ fn assert_borrowed(source: &[u8], borrowed: &[u8]) {
         .expect("bounded borrowed pointer range");
     assert!(
         borrowed_start >= source_start && borrowed_end <= source_end,
-        "Percentage-format snapshot did not borrow from its source"
+        "Scientific-format snapshot did not borrow from its source"
     );
 }
 
 fn assert_report(report: codec::DecodeReport, source_len: usize) {
+    assert_eq!(report.input_bytes(), source_len);
+    assert_eq!(report.output_bytes(), 0);
     assert!(report.input_bytes() <= MAX_INPUT_BYTES.max(source_len));
     assert!(report.output_bytes() <= MAX_OUTPUT_BYTES.max(source_len));
     assert!(report.fields() <= MAX_FIELDS);
@@ -215,15 +263,15 @@ fn assert_report(report: codec::DecodeReport, source_len: usize) {
 
 fn exercise_rewrites(
     source: &[u8],
-    snapshot: codec::PercentageFormatSnapshot<'_>,
+    snapshot: codec::ScientificFormatSnapshot<'_>,
     data: &[u8],
     before: &[u8],
 ) {
-    let preserved = codec::PercentageFormatWrite::from_snapshot(snapshot);
+    let preserved = codec::ScientificFormatWrite::from_snapshot(snapshot);
     let requested = requested_write(data, snapshot);
     for write in [preserved, requested] {
         let prepared =
-            match codec::prepare_percentage_format_rewrite(source, write, options(source)) {
+            match codec::prepare_scientific_format_rewrite(source, write, options(source)) {
                 Ok(prepared) => prepared,
                 Err(error) => {
                     observe_error(error);
@@ -243,7 +291,7 @@ fn exercise_rewrites(
 
         let output = prepared
             .execute(codec::RewriteExecutionLimits::exact(requirements))
-            .unwrap_or_else(|error| panic!("exact Percentage-format replay failed: {error}"));
+            .unwrap_or_else(|error| panic!("exact Scientific-format replay failed: {error}"));
         assert_eq!(source, before, "execute modified its source");
         assert_eq!(output.bytes().len(), requirements.output_bytes());
         assert_eq!(output.report().output_bytes(), requirements.output_bytes());
@@ -260,16 +308,16 @@ fn exercise_rewrites(
             requirements.scratch_bytes()
         );
 
-        let readback = codec::decode_percentage_format(output.bytes(), options(output.bytes()))
-            .unwrap_or_else(|error| panic!("Percentage-format candidate readback failed: {error}"));
-        assert_eq!(codec::PercentageFormatWrite::from_snapshot(readback), write);
+        let readback = codec::decode_scientific_format(output.bytes(), options(output.bytes()))
+            .unwrap_or_else(|error| panic!("Scientific-format candidate readback failed: {error}"));
+        assert_eq!(codec::ScientificFormatWrite::from_snapshot(readback), write);
         if write == preserved {
             assert_eq!(output.bytes(), source, "preserving rewrite was not a no-op");
         }
         assert_known_unknown_spans_preserved(source, output.bytes());
 
-        let one_shot = codec::rewrite_percentage_format(source, write, options(source))
-            .unwrap_or_else(|error| panic!("one-shot Percentage-format rewrite failed: {error}"));
+        let one_shot = codec::rewrite_scientific_format(source, write, options(source))
+            .unwrap_or_else(|error| panic!("one-shot Scientific-format rewrite failed: {error}"));
         assert_eq!(one_shot.bytes(), output.bytes());
         assert_eq!(one_shot.report(), output.report());
         exercise_limit_failures(source, write, prepared, requirements);
@@ -279,33 +327,31 @@ fn exercise_rewrites(
 
 fn requested_write(
     data: &[u8],
-    snapshot: codec::PercentageFormatSnapshot<'_>,
-) -> codec::PercentageFormatWrite {
+    snapshot: codec::ScientificFormatSnapshot<'_>,
+) -> codec::ScientificFormatWrite {
     let decimal_places = match data.first().copied().unwrap_or_default() % 4 {
         0 => snapshot.decimal_places(),
         1 => 0,
-        2 => codec::MAX_PERCENTAGE_DECIMAL_PLACES,
-        _ => codec::NATIVE_AUTOMATIC_DECIMAL_PLACES,
+        2 => codec::MAX_SCIENTIFIC_DECIMAL_PLACES,
+        _ => data.get(1).copied().map_or(0, |value| {
+            u32::from(value) % (codec::MAX_SCIENTIFIC_DECIMAL_PLACES + 1)
+        }),
     };
-    let negative_style = u32::from(data.get(1).copied().unwrap_or_default() % 4);
-    let show_thousands_separator = data.get(2).copied().unwrap_or_default() & 1 != 0;
-    codec::PercentageFormatWrite::new(decimal_places, negative_style, show_thousands_separator)
+    codec::ScientificFormatWrite::new(decimal_places)
 }
 
 fn assert_known_unknown_spans_preserved(source: &[u8], candidate: &[u8]) {
     let source_shape = parse_root_shape(source)
-        .expect("successful Percentage-format source must have valid root wire records");
+        .expect("successful Scientific-format source must have valid root wire records");
     let candidate_shape = parse_root_shape(candidate)
-        .expect("rewritten Percentage-format candidate must have valid root wire records");
+        .expect("rewritten Scientific-format candidate must have valid root wire records");
 
-    // Compare the parsed record shape, not arbitrary byte windows.  The
-    // selected fields may change their values, but every unknown root span
-    // must retain its exact bytes, relative order, and multiplicity.  Keeping
-    // selected field numbers in the shape also catches an implementation that
-    // accidentally moves an extension across a known field while rewriting.
+    // Compare parsed records, not arbitrary byte windows.  Selected values may
+    // change, but every unknown root span must retain its exact bytes,
+    // relative order, and multiplicity.
     assert_eq!(
         source_shape, candidate_shape,
-        "Percentage-format rewrite changed parsed unknown-span order or multiplicity"
+        "Scientific-format rewrite changed unknown-span order or multiplicity"
     );
 }
 
@@ -351,8 +397,8 @@ fn skip_wire_value(
     depth: usize,
 ) -> Option<usize> {
     match wire {
-        // Unknown scalar values are intentionally allowed to use a relaxed
-        // varint encoding, matching the production preservation path.
+        // Unknown scalar values intentionally allow relaxed varints, matching
+        // the production source-preservation path.
         0 => {
             let (_, consumed, _) = read_wire_varint(source, offset)?;
             offset.checked_add(consumed)
@@ -370,8 +416,8 @@ fn skip_wire_value(
                 .filter(|end| *end <= source.len())
         },
         3 => skip_wire_group(source, offset, field_number, depth),
-        // End-group records are consumed by skip_wire_group and are invalid
-        // at the root or as a value of another non-group field.
+        // End-group records are consumed by skip_wire_group and are invalid at
+        // the root or as a value of another non-group field.
         4 => None,
         5 => offset.checked_add(4).filter(|end| *end <= source.len()),
         _ => None,
@@ -384,7 +430,7 @@ fn skip_wire_group(
     root_number: u32,
     depth: usize,
 ) -> Option<usize> {
-    if depth >= 64 {
+    if depth >= MAX_RECURSION as usize {
         return None;
     }
     let mut stack = vec![root_number];
@@ -393,7 +439,7 @@ fn skip_wire_group(
         offset = offset.checked_add(key_len)?;
         match wire {
             3 => {
-                if stack.len() >= 64 {
+                if stack.len() >= MAX_RECURSION as usize {
                     return None;
                 }
                 stack.push(number);
@@ -445,8 +491,8 @@ const fn encoded_wire_varint_len(value: u64) -> usize {
 
 fn exercise_limit_failures(
     source: &[u8],
-    write: codec::PercentageFormatWrite,
-    prepared: codec::PreparedPercentageFormatRewrite<'_>,
+    write: codec::ScientificFormatWrite,
+    prepared: codec::PreparedScientificFormatRewrite<'_>,
     requirements: codec::RewriteExecutionRequirements,
 ) {
     let exact = codec::RewriteExecutionLimits::exact(requirements);
@@ -468,7 +514,7 @@ fn exercise_limit_failures(
         let result = prepared.execute(limits);
         assert!(
             result.is_err(),
-            "Percentage-format rewrite accepted a strict limit"
+            "Scientific-format rewrite accepted a strict limit"
         );
         if let Err(error) = result {
             black_box(error.resource_limit());
@@ -476,9 +522,9 @@ fn exercise_limit_failures(
         }
     }
 
-    // Re-preparation is intentionally part of this probe: it demonstrates
-    // that the request and source remain reusable after every failed execute.
-    let replay = codec::rewrite_percentage_format(source, write, options(source));
+    // Re-preparation is intentionally part of this probe: the source and
+    // request remain reusable after every failed execution.
+    let replay = codec::rewrite_scientific_format(source, write, options(source));
     if let Err(error) = replay {
         observe_error(error);
     }
@@ -499,7 +545,7 @@ fn exercise_limit_profiles(source: &[u8], report: codec::DecodeReport) {
         0,
     );
     assert_resource_limit(
-        codec::decode_percentage_format(source, input_limited),
+        codec::decode_scientific_format(source, input_limited),
         |limit| matches!(limit, codec::DecodeLimit::InputBytes { .. }),
     );
 
@@ -514,7 +560,7 @@ fn exercise_limit_profiles(source: &[u8], report: codec::DecodeReport) {
             0,
             0,
         );
-        assert_resource_limit(codec::decode_percentage_format(source, options), |limit| {
+        assert_resource_limit(codec::decode_scientific_format(source, options), |limit| {
             matches!(limit, codec::DecodeLimit::Fields { .. })
         });
     }
@@ -530,9 +576,24 @@ fn exercise_limit_profiles(source: &[u8], report: codec::DecodeReport) {
             0,
             0,
         );
-        assert_resource_limit(codec::decode_percentage_format(source, options), |limit| {
+        assert_resource_limit(codec::decode_scientific_format(source, options), |limit| {
             matches!(limit, codec::DecodeLimit::Work { .. })
         });
+    }
+}
+
+fn exercise_all_precisions() {
+    for decimal_places in 0..=codec::MAX_SCIENTIFIC_DECIMAL_PLACES {
+        let write = codec::ScientificFormatWrite::new(decimal_places);
+        let output =
+            codec::canonical_scientific_format(write, options(&[])).unwrap_or_else(|error| {
+                panic!("precision {decimal_places} canonical write failed: {error}")
+            });
+        let readback = codec::decode_scientific_format(output.bytes(), options(output.bytes()))
+            .unwrap_or_else(|error| panic!("precision {decimal_places} readback failed: {error}"));
+        assert_eq!(readback.decimal_places(), decimal_places);
+        assert_eq!(codec::ScientificFormatWrite::from_snapshot(readback), write);
+        black_box(output);
     }
 }
 
@@ -541,7 +602,7 @@ fn assert_resource_limit<T>(
     predicate: impl FnOnce(codec::DecodeLimit) -> bool,
 ) {
     let error = match result {
-        Ok(_) => panic!("resource-limited Percentage-format operation unexpectedly succeeded"),
+        Ok(_) => panic!("resource-limited Scientific-format operation unexpectedly succeeded"),
         Err(error) => error,
     };
     let limit = error
@@ -549,30 +610,36 @@ fn assert_resource_limit<T>(
         .expect("resource failure did not expose a typed limit");
     assert!(
         predicate(limit),
-        "unexpected Percentage-format resource limit"
+        "unexpected Scientific-format resource limit"
     );
     observe_error(error);
 }
 
 fn exercise_canonical_writes() {
     for write in [
-        codec::PercentageFormatWrite::new(0, 0, false),
-        codec::PercentageFormatWrite::new(30, 3, true),
-        codec::PercentageFormatWrite::new(codec::NATIVE_AUTOMATIC_DECIMAL_PLACES, 1, true),
+        codec::ScientificFormatWrite::new(0),
+        codec::ScientificFormatWrite::new(codec::MAX_SCIENTIFIC_DECIMAL_PLACES),
+        codec::ScientificFormatWrite::new(7),
     ] {
-        let prepared = codec::prepare_percentage_format_write(write, options(&[]))
-            .unwrap_or_else(|error| panic!("canonical Percentage-format prepare failed: {error}"));
+        let prepared = codec::prepare_scientific_format_write(write, options(&[]))
+            .unwrap_or_else(|error| panic!("canonical Scientific-format prepare failed: {error}"));
         let requirements = prepared.execution_requirements();
+        let preparation = prepared.prepare_report();
+        assert_eq!(preparation.output_bytes(), requirements.output_bytes());
+        assert_eq!(preparation.fields(), requirements.fields());
+        assert_eq!(preparation.work_bytes(), requirements.work_bytes());
+        assert_eq!(preparation.max_depth(), requirements.max_depth());
+        assert_eq!(preparation.allocations(), requirements.allocations());
         let output = prepared
             .execute(codec::RewriteExecutionLimits::exact(requirements))
-            .unwrap_or_else(|error| panic!("canonical Percentage-format execute failed: {error}"));
+            .unwrap_or_else(|error| panic!("canonical Scientific-format execute failed: {error}"));
         assert_eq!(output.bytes().len(), requirements.output_bytes());
-        assert_eq!(output.report().fields(), requirements.fields());
-        let readback = codec::decode_percentage_format(output.bytes(), options(output.bytes()))
-            .unwrap_or_else(|error| panic!("canonical Percentage-format readback failed: {error}"));
-        assert_eq!(codec::PercentageFormatWrite::from_snapshot(readback), write);
+        assert_eq!(output.report(), preparation);
+        let readback = codec::decode_scientific_format(output.bytes(), options(output.bytes()))
+            .unwrap_or_else(|error| panic!("canonical Scientific-format readback failed: {error}"));
+        assert_eq!(codec::ScientificFormatWrite::from_snapshot(readback), write);
         assert_eq!(
-            codec::canonical_percentage_format(write, options(&[]))
+            codec::canonical_scientific_format(write, options(&[]))
                 .expect("canonical one-shot")
                 .bytes(),
             output.bytes()
@@ -582,22 +649,44 @@ fn exercise_canonical_writes() {
 }
 
 fn exercise_limit_guards() {
-    let source = FIXED_CASES[0];
-    let write = codec::PercentageFormatWrite::new(30, 3, true);
+    let source = CANONICAL_ZERO;
+    let write = codec::ScientificFormatWrite::new(codec::MAX_SCIENTIFIC_DECIMAL_PLACES);
     let mut output_limited = options(source);
     output_limited = output_limited.with_max_output_bytes(0);
     assert_resource_limit(
-        codec::prepare_percentage_format_rewrite(source, write, output_limited),
+        codec::prepare_scientific_format_rewrite(source, write, output_limited),
         |limit| matches!(limit, codec::DecodeLimit::OutputBytes { .. }),
     );
 
-    let prepared = codec::prepare_percentage_format_rewrite(source, write, options(source))
+    let prepared = codec::prepare_scientific_format_rewrite(source, write, options(source))
         .expect("limit guard prepare");
     let requirements = prepared.execution_requirements();
     assert_resource_limit(
         prepared.execute(codec::RewriteExecutionLimits::exact(requirements).with_allocations(0)),
         |limit| matches!(limit, codec::DecodeLimit::Allocation { .. }),
     );
+
+    // A group chain beyond the finite scanner depth must fail with a typed
+    // nesting limit rather than recurse or allocate without bound.
+    let deep = deep_group_source((MAX_RECURSION + 1) as usize);
+    let error = codec::decode_scientific_format(&deep, options(&deep))
+        .expect_err("deep Scientific group unexpectedly decoded");
+    assert!(matches!(
+        error.resource_limit(),
+        Some(codec::DecodeLimit::Nesting { .. })
+    ));
+    observe_error(error);
+}
+
+fn deep_group_source(depth: usize) -> Vec<u8> {
+    let mut source = CANONICAL_ZERO.to_vec();
+    for _ in 0..depth {
+        source.extend_from_slice(&[0xa3, 0x06]);
+    }
+    for _ in 0..depth {
+        source.extend_from_slice(&[0xa4, 0x06]);
+    }
+    source
 }
 
 fn observe_error(error: codec::DecodeError) {

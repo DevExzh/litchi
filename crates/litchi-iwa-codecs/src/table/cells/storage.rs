@@ -1,7 +1,7 @@
 //! Strict generated-free Numbers table-cell storage projections.
 //!
 //! Handwritten routing owns canonical wire validation, aggregate resource
-//! accounting, and repeated-field streaming. Private Buffa lazy views are
+//! accounting, and repeated-field streaming. Hidden Buffa lazy views are
 //! forced only as borrowed parity oracles; generated values never escape and
 //! caller-owned bytes remain authoritative.
 
@@ -9,8 +9,8 @@ use core::{fmt, mem::size_of, str};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_numbers_sheet_order_generated::LitchiIwaProjection as reference_projection;
-use crate::buffa_numbers_table_cell_storage_generated::LitchiIwaTableCellProjection as projection;
+use litchi_iwa_protos::buffa_numbers_sheet_order_generated::LitchiIwaProjection as reference_projection;
+use litchi_iwa_protos::buffa_numbers_table_cell_storage_generated::LitchiIwaTableCellProjection as projection;
 
 pub(crate) const MAX_RECURSION: u32 = 64;
 pub(crate) const MAX_FIELD_NUMBER: u32 = 0x1fff_ffff;
@@ -3806,7 +3806,7 @@ impl TableDataListTypeSnapshot {
 ///
 /// The handwritten pass validates canonical field framing, unknown groups,
 /// and the required root scalars while skipping repeated entry payloads.  A
-/// private Buffa lazy view then checks the same scalar presence/value contract
+/// hidden Buffa lazy view then checks the same scalar presence/value contract
 /// without allocating the generated repeated representation.  The returned
 /// report accounts for both passes, so callers can charge the dispatch work
 /// before deciding whether entry values may be staged.
@@ -4622,7 +4622,7 @@ fn validate_new_entry_payload(
             // does not import storage, so validating a CellSpecArchive here
             // does not create a module cycle. Keep every supported control
             // strict rather than treating selected CellSpec bytes as opaque.
-            let control_options = crate::numbers_table_cell_control_codec::DecodeOptions::new(
+            let control_options = crate::table::cells::control::DecodeOptions::new(
                 options.max_message_bytes,
                 options.max_message_bytes,
                 options.max_fields,
@@ -4632,12 +4632,11 @@ fn validate_new_entry_payload(
                 options.max_references.max(1),
                 options.max_text_bytes,
             );
-            let (_, report) =
-                crate::numbers_table_cell_control_codec::decode_any_cell_spec_with_report(
-                    value,
-                    control_options,
-                )
-                .map_err(map_control_codec_error)?;
+            let (_, report) = crate::table::cells::control::decode_any_cell_spec_with_report(
+                value,
+                control_options,
+            )
+            .map_err(map_control_codec_error)?;
             Ok(DecodeReport {
                 source_bytes: report.input_bytes(),
                 fields: report.fields(),
@@ -4661,48 +4660,36 @@ fn validate_new_entry_payload(
 /// a fallible staging allocation, so it maps to the storage allocation axis.
 /// Other control failures remain invalid wire/source errors rather than being
 /// silently converted into a successful opaque payload.
-fn map_control_codec_error(
-    error: crate::numbers_table_cell_control_codec::DecodeError,
-) -> DecodeError {
+fn map_control_codec_error(error: crate::table::cells::control::DecodeError) -> DecodeError {
     match error.resource_limit() {
-        Some(crate::numbers_table_cell_control_codec::DecodeLimit::InputBytes {
-            observed,
-            maximum,
-        })
-        | Some(crate::numbers_table_cell_control_codec::DecodeLimit::OutputBytes {
-            observed,
-            maximum,
-        }) => DecodeError::limited(DecodeLimit::Bytes { observed, maximum }),
-        Some(crate::numbers_table_cell_control_codec::DecodeLimit::Fields {
-            observed,
-            maximum,
-        }) => DecodeError::limited(DecodeLimit::Fields { observed, maximum }),
-        Some(crate::numbers_table_cell_control_codec::DecodeLimit::Work { observed, maximum }) => {
+        Some(crate::table::cells::control::DecodeLimit::InputBytes { observed, maximum })
+        | Some(crate::table::cells::control::DecodeLimit::OutputBytes { observed, maximum }) => {
+            DecodeError::limited(DecodeLimit::Bytes { observed, maximum })
+        },
+        Some(crate::table::cells::control::DecodeLimit::Fields { observed, maximum }) => {
+            DecodeError::limited(DecodeLimit::Fields { observed, maximum })
+        },
+        Some(crate::table::cells::control::DecodeLimit::Work { observed, maximum }) => {
             DecodeError::limited(DecodeLimit::Work { observed, maximum })
         },
-        Some(crate::numbers_table_cell_control_codec::DecodeLimit::Nesting {
-            observed,
-            maximum,
-        }) => DecodeError::limited(DecodeLimit::Nesting { observed, maximum }),
-        Some(crate::numbers_table_cell_control_codec::DecodeLimit::References {
-            observed,
-            maximum,
-        })
-        | Some(crate::numbers_table_cell_control_codec::DecodeLimit::Items { observed, maximum }) => {
+        Some(crate::table::cells::control::DecodeLimit::Nesting { observed, maximum }) => {
+            DecodeError::limited(DecodeLimit::Nesting { observed, maximum })
+        },
+        Some(crate::table::cells::control::DecodeLimit::References { observed, maximum })
+        | Some(crate::table::cells::control::DecodeLimit::Items { observed, maximum }) => {
             DecodeError::limited(DecodeLimit::References { observed, maximum })
         },
-        Some(crate::numbers_table_cell_control_codec::DecodeLimit::Text { observed, maximum }) => {
+        Some(crate::table::cells::control::DecodeLimit::Text { observed, maximum }) => {
             DecodeError::limited(DecodeLimit::Text { observed, maximum })
         },
-        Some(crate::numbers_table_cell_control_codec::DecodeLimit::Allocation { requested })
-        | Some(crate::numbers_table_cell_control_codec::DecodeLimit::Scratch {
+        Some(crate::table::cells::control::DecodeLimit::Allocation { requested })
+        | Some(crate::table::cells::control::DecodeLimit::Scratch {
             observed: requested,
             ..
         }) => DecodeError::limited(DecodeLimit::Allocation { requested }),
-        Some(crate::numbers_table_cell_control_codec::DecodeLimit::Retained {
-            observed,
-            maximum,
-        }) => DecodeError::limited(DecodeLimit::Retained { observed, maximum }),
+        Some(crate::table::cells::control::DecodeLimit::Retained { observed, maximum }) => {
+            DecodeError::limited(DecodeLimit::Retained { observed, maximum })
+        },
         None => DecodeError::invalid(),
     }
 }
@@ -6679,7 +6666,7 @@ mod tests {
     use super::*;
     use buffa::Message as _;
 
-    use crate::tst;
+    use litchi_iwa_protos::tst;
 
     fn varint(output: &mut Vec<u8>, mut value: u64) {
         loop {
@@ -8726,17 +8713,17 @@ mod tests {
         identifier: u64,
         deprecated_type: Option<i32>,
         deprecated_is_external: Option<bool>,
-    ) -> crate::tsp::Reference {
-        crate::tsp::Reference {
+    ) -> litchi_iwa_protos::tsp::Reference {
+        litchi_iwa_protos::tsp::Reference {
             identifier,
             deprecated_type,
             deprecated_is_external,
         }
     }
 
-    fn formula_oracle() -> crate::tsce::FormulaArchive {
-        crate::tsce::FormulaArchive {
-            ast_node_array: crate::tsce::AstNodeArrayArchive::default(),
+    fn formula_oracle() -> litchi_iwa_protos::tsce::FormulaArchive {
+        litchi_iwa_protos::tsce::FormulaArchive {
+            ast_node_array: litchi_iwa_protos::tsce::AstNodeArrayArchive::default(),
             host_column: Some(7),
             host_row: Some(8),
             host_column_is_negative: Some(false),
@@ -8745,8 +8732,8 @@ mod tests {
         }
     }
 
-    fn format_oracle() -> crate::tsk::FormatStructArchive {
-        crate::tsk::FormatStructArchive {
+    fn format_oracle() -> litchi_iwa_protos::tsk::FormatStructArchive {
+        litchi_iwa_protos::tsk::FormatStructArchive {
             format_type: Some(4),
             decimal_places: Some(2),
             currency_code: Some("CNY".to_owned()),
@@ -8755,8 +8742,8 @@ mod tests {
         }
     }
 
-    fn custom_format_oracle() -> crate::tsk::CustomFormatArchive {
-        crate::tsk::CustomFormatArchive {
+    fn custom_format_oracle() -> litchi_iwa_protos::tsk::CustomFormatArchive {
+        litchi_iwa_protos::tsk::CustomFormatArchive {
             name: "custom".to_owned(),
             format_type_pre_bnc: 5,
             default_format: Box::new(format_oracle()),
@@ -8821,7 +8808,7 @@ mod tests {
     fn segment_oracle() -> tst::TableDataListSegment {
         tst::TableDataListSegment {
             list_type: tst::table_data_list::ListType::Formula as i32,
-            key_range: crate::tsp::Range {
+            key_range: litchi_iwa_protos::tsp::Range {
                 location: 0x1234,
                 length: 0x5678,
             },
@@ -8844,7 +8831,7 @@ mod tests {
         }
     }
 
-    fn native_reference_fact(reference: &crate::tsp::Reference) -> ReferenceFact {
+    fn native_reference_fact(reference: &litchi_iwa_protos::tsp::Reference) -> ReferenceFact {
         ReferenceFact {
             identifier: reference.identifier,
             deprecated_type: reference.deprecated_type,
@@ -8999,9 +8986,8 @@ mod tests {
     }
 
     fn valid_control_cell_spec() -> Vec<u8> {
-        let options =
-            crate::numbers_table_cell_pop_up_menu_codec::DecodeOptions::for_source(&[0; 128]);
-        crate::numbers_table_cell_pop_up_menu_codec::canonical_cell_spec(41, false, options)
+        let options = crate::table::cells::pop_up_menu::DecodeOptions::for_source(&[0; 128]);
+        crate::table::cells::pop_up_menu::canonical_cell_spec(41, false, options)
             .unwrap()
             .into_bytes()
     }
@@ -10321,29 +10307,28 @@ mod tests {
     fn mixed_control_list_dispatches_popup_and_neutral_cell_specs() {
         let mut source = list_minimal();
         source[1] = 12;
-        let control_options =
-            crate::numbers_table_cell_control_codec::DecodeOptions::for_source(&[0; 128]);
+        let control_options = crate::table::cells::control::DecodeOptions::for_source(&[0; 128]);
         let cases = [
             (
-                crate::numbers_table_cell_control_codec::STEPPER_INTERACTION_TYPE,
+                crate::table::cells::control::STEPPER_INTERACTION_TYPE,
                 Some(0.0),
                 Some(10.0),
                 Some(1.0),
             ),
             (
-                crate::numbers_table_cell_control_codec::SLIDER_INTERACTION_TYPE,
+                crate::table::cells::control::SLIDER_INTERACTION_TYPE,
                 Some(-1.0),
                 Some(1.0),
                 Some(0.25),
             ),
             (
-                crate::numbers_table_cell_control_codec::STAR_RATING_INTERACTION_TYPE,
+                crate::table::cells::control::STAR_RATING_INTERACTION_TYPE,
                 Some(0.0),
                 Some(5.0),
                 Some(1.0),
             ),
             (
-                crate::numbers_table_cell_control_codec::CHECKBOX_INTERACTION_TYPE,
+                crate::table::cells::control::CHECKBOX_INTERACTION_TYPE,
                 None,
                 None,
                 None,
@@ -10351,7 +10336,7 @@ mod tests {
         ];
         let mut expected_interactions = Vec::new();
         for (offset, (interaction, minimum, maximum, increment)) in cases.into_iter().enumerate() {
-            let payload = crate::numbers_table_cell_control_codec::canonical_control_cell_spec(
+            let payload = crate::table::cells::control::canonical_control_cell_spec(
                 interaction,
                 minimum,
                 maximum,
@@ -10380,10 +10365,10 @@ mod tests {
             expected_interactions.push(interaction);
         }
 
-        let popup_payload = crate::numbers_table_cell_pop_up_menu_codec::canonical_cell_spec(
+        let popup_payload = crate::table::cells::pop_up_menu::canonical_cell_spec(
             41,
             false,
-            crate::numbers_table_cell_pop_up_menu_codec::DecodeOptions::for_source(&[0; 128]),
+            crate::table::cells::pop_up_menu::DecodeOptions::for_source(&[0; 128]),
         )
         .expect("canonical popup cell spec")
         .into_bytes();
@@ -10416,12 +10401,11 @@ mod tests {
             .zip(expected_interactions.into_iter().chain(std::iter::once(7)))
         {
             let payload = entry.cell_spec.as_deref().expect("cell-spec payload");
-            let (decoded, _) =
-                crate::numbers_table_cell_control_codec::decode_any_cell_spec_with_report(
-                    payload,
-                    crate::numbers_table_cell_control_codec::DecodeOptions::for_source(payload),
-                )
-                .expect("neutral mixed-cell-spec dispatch");
+            let (decoded, _) = crate::table::cells::control::decode_any_cell_spec_with_report(
+                payload,
+                crate::table::cells::control::DecodeOptions::for_source(payload),
+            )
+            .expect("neutral mixed-cell-spec dispatch");
             assert_eq!(decoded.interaction_type(), interaction);
         }
     }

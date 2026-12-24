@@ -18971,7 +18971,7 @@ fn rewrite_movie_title_operation(
             ),
             "formula": (
                 "fn formula() {\n"
-                "    let _ = (numbers_table_cell_dependency_codec, dependency_wire, formula_engine, CalculationEngine, formula_owner, owner, tile, tiled, prune, remove_formula, number_of_formulas, checked_sub);\n"
+                "    let _ = (litchi_iwa_codecs::table::cells::dependency, dependency_wire, formula_engine, CalculationEngine, formula_owner, owner, tile, tiled, prune, remove_formula, number_of_formulas, checked_sub);\n"
                 "}\n"
             ),
             "text": (
@@ -19018,8 +19018,7 @@ fn rewrite_movie_title_operation(
                 "    let _ = candidate;\n"
                 "}\n"
             )
-            build_marker = 'println!("cargo:rerun-if-changed=src/numbers_table_cell_dependency_codec.rs");'
-            guard_marker = 'include_str!("numbers_table_cell_dependency_codec/removal.rs")'
+            guard_marker = "src/table/cells/dependency/removal.rs raw"
         else:
             parent_path = boundaries.IWA_PACKAGE_METADATA_CODEC_SOURCE
             child_path = boundaries.IWA_PACKAGE_METADATA_COMPONENT_REMOVAL_SOURCE
@@ -19043,10 +19042,13 @@ fn rewrite_movie_title_operation(
         child_absolute = root / child_path
         child_absolute.parent.mkdir(parents=True, exist_ok=True)
         child_absolute.write_text(child, encoding="utf-8")
-        build = root / boundaries.IWA_CODEC_BUILD_SOURCE
-        build.parent.mkdir(parents=True, exist_ok=True)
-        build.write_text(build_marker + "\n", encoding="utf-8")
-        guard = root / boundaries.IWA_CODEC_PRODUCTION_GUARD_SOURCE
+        if dependency:
+            guard = root / boundaries.IWA_CODEC_ROLES.relative_to(boundaries.ROOT)
+        else:
+            build = root / boundaries.IWA_CODEC_BUILD_SOURCE
+            build.parent.mkdir(parents=True, exist_ok=True)
+            build.write_text(build_marker + "\n", encoding="utf-8")
+            guard = root / boundaries.IWA_CODEC_PRODUCTION_GUARD_SOURCE
         guard.parent.mkdir(parents=True, exist_ok=True)
         guard.write_text(guard_marker + "\n", encoding="utf-8")
         return parent_path, child_path
@@ -19079,18 +19081,9 @@ fn rewrite_movie_title_operation(
             "fn bounded() { let _ = (budget.message, child_depth, checked_add, set_once, DecodeError::invalid); }\n",
             encoding="utf-8",
         )
-        build = root / boundaries.IWA_CODEC_BUILD_SOURCE
-        build.parent.mkdir(parents=True, exist_ok=True)
-        build.write_text(
-            'println!("cargo:rerun-if-changed=src/numbers_table_cell_dependency_codec/inbound.rs");\n',
-            encoding="utf-8",
-        )
-        guard = root / boundaries.IWA_CODEC_PRODUCTION_GUARD_SOURCE
+        guard = root / boundaries.IWA_CODEC_ROLES.relative_to(boundaries.ROOT)
         guard.parent.mkdir(parents=True, exist_ok=True)
-        guard.write_text(
-            'include_str!("numbers_table_cell_dependency_codec/inbound.rs")\n',
-            encoding="utf-8",
-        )
+        guard.write_text("src/table/cells/dependency/inbound.rs raw\n", encoding="utf-8")
 
     def test_pages_body_table_deletion_boundaries_accept_and_dispatch(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -19239,7 +19232,10 @@ fn rewrite_movie_title_operation(
                     ),
                     encoding="utf-8",
                 )
-                guard = root / boundaries.IWA_CODEC_PRODUCTION_GUARD_SOURCE
+                guard = root / (
+                    boundaries.IWA_CODEC_ROLES.relative_to(boundaries.ROOT)
+                    if dependency else boundaries.IWA_CODEC_PRODUCTION_GUARD_SOURCE
+                )
                 guard.write_text("", encoding="utf-8")
                 violations = audit(root)
                 self.assertTrue(any("production inventory registration" in item for item in violations), violations)

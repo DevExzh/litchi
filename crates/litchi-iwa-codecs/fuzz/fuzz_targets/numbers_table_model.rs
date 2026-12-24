@@ -1,8 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::Message as _;
-use litchi_iwa_protos::numbers_table_cell_storage_codec::{
+use litchi_iwa_codecs::table::cells::storage::{
     DataStoreSnapshot, DecodeError, DecodeOptions, HeaderRecord, ReferenceRecord, StorageVisitor,
     TableDataListEntrySnapshot, TableModelSnapshot, TileReferenceRecord, TileRowInfoSnapshot,
     decode_data_store_compatibility_with_report, decode_data_store_compatibility_with_visitor,
@@ -13,6 +12,7 @@ use litchi_iwa_protos::numbers_table_cell_storage_codec::{
     decode_table_model_with_compatibility_data_store_with_report, decode_table_model_with_report,
     decode_table_model_with_visitor,
 };
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tsce;
 use litchi_iwa_protos::tsp::{self, Reference};
 use litchi_iwa_protos::tst::{
@@ -421,7 +421,7 @@ fn exercise_segment_route(source: &[u8], segment: bool) {
             }
         }
     } else if let Ok((full_snapshot, full_report)) =
-        litchi_iwa_protos::numbers_table_cell_storage_codec::decode_table_data_list_with_report(
+        litchi_iwa_codecs::table::cells::storage::decode_table_data_list_with_report(
             source,
             options(),
         )
@@ -448,20 +448,8 @@ fn assert_route_shape_rejection(root: &[u8], segment: &[u8]) {
 }
 
 fn assert_same_result<T: Copy + PartialEq>(
-    report: Result<
-        (
-            T,
-            litchi_iwa_protos::numbers_table_cell_storage_codec::DecodeReport,
-        ),
-        DecodeError,
-    >,
-    visitor: Result<
-        (
-            T,
-            litchi_iwa_protos::numbers_table_cell_storage_codec::DecodeReport,
-        ),
-        DecodeError,
-    >,
+    report: Result<(T, litchi_iwa_codecs::table::cells::storage::DecodeReport), DecodeError>,
+    visitor: Result<(T, litchi_iwa_codecs::table::cells::storage::DecodeReport), DecodeError>,
     label: &str,
 ) {
     match (report, visitor) {
@@ -635,7 +623,7 @@ fn assert_data_store_matches(snapshot: DataStoreSnapshot<'_>, oracle: &DataStore
 }
 
 fn assert_reference_if_present(
-    snapshot: Option<litchi_iwa_protos::numbers_table_cell_storage_codec::ReferenceSnapshot>,
+    snapshot: Option<litchi_iwa_codecs::table::cells::storage::ReferenceSnapshot>,
     oracle: &Reference,
 ) {
     if let Some(snapshot) = snapshot {
@@ -644,7 +632,7 @@ fn assert_reference_if_present(
 }
 
 fn assert_optional_reference(
-    snapshot: Option<litchi_iwa_protos::numbers_table_cell_storage_codec::ReferenceSnapshot>,
+    snapshot: Option<litchi_iwa_codecs::table::cells::storage::ReferenceSnapshot>,
     oracle: Option<&Reference>,
 ) {
     match (snapshot, oracle) {
@@ -660,7 +648,7 @@ fn assert_optional_reference(
 }
 
 fn assert_reference(
-    snapshot: litchi_iwa_protos::numbers_table_cell_storage_codec::ReferenceSnapshot,
+    snapshot: litchi_iwa_codecs::table::cells::storage::ReferenceSnapshot,
     oracle: &Reference,
 ) {
     assert_eq!(snapshot.identifier(), oracle.identifier);
@@ -672,7 +660,7 @@ fn assert_reference(
 }
 
 fn assert_storage_report(
-    report: litchi_iwa_protos::numbers_table_cell_storage_codec::DecodeReport,
+    report: litchi_iwa_codecs::table::cells::storage::DecodeReport,
     source_bytes: usize,
 ) {
     assert_eq!(report.source_bytes(), source_bytes);

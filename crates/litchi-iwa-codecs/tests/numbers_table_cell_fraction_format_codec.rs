@@ -5,7 +5,7 @@
 //! remain source-authoritative, while field 20 is accepted only in its
 //! canonical, explicitly-false form.
 
-use litchi_iwa_protos::numbers_table_cell_fraction_format_codec as codec;
+use litchi_iwa_codecs::table::cells::fraction_format as codec;
 
 fn options(source: &[u8]) -> codec::DecodeOptions {
     let bytes = source.len().max(64);

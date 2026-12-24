@@ -2,13 +2,13 @@
 //!
 //! Text `FormatStructArchive` payloads contain only the native discriminator
 //! (`260`). The source-preserving core keeps all unknown extension records in
-//! the caller's bytes while a private Buffa lazy view validates the selected
+//! the caller's bytes while a hidden Buffa lazy view validates the selected
 //! scalar boundary. The BNC explicit metadata route is deliberately separate:
 //! both native markers (`0x80` and `0x81`) are accepted only with the Text
 //! cell-format kind, and are never treated as a `FormatStructArchive` field.
 //! Generated Buffa values never cross this module.
 
-use crate::numbers_table_cell_pop_up_menu_codec as core;
+use crate::table::cells::pop_up_menu as core;
 
 pub use core::{
     DecodeError, DecodeLimit, DecodeOptions, DecodeReport, RewriteExecutionLimits,

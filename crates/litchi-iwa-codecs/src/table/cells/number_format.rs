@@ -5,7 +5,7 @@
 //! This module publishes the scalar Number and Percentage APIs plus shared
 //! finite execution types; generated values never cross the crate boundary.
 
-pub use crate::numbers_table_cell_control_codec::{
+pub use crate::table::cells::control::{
     DecodeError, DecodeLimit, DecodeOptions, DecodeReport, MAX_NUMBER_DECIMAL_PLACES,
     NATIVE_AUTOMATIC_DECIMAL_PLACES, NATIVE_NUMBER_FORMAT_TYPE, NumberFormatSnapshot,
     NumberFormatWrite, PreparedNumberFormatRewrite, PreparedNumberFormatWrite,
@@ -15,7 +15,7 @@ pub use crate::numbers_table_cell_control_codec::{
     rewrite_table_cell_number_format,
 };
 
-pub use crate::numbers_table_cell_control_codec::{
+pub use crate::table::cells::control::{
     MAX_PERCENTAGE_DECIMAL_PLACES, NATIVE_PERCENTAGE_FORMAT_TYPE, PercentageFormatSnapshot,
     PercentageFormatWrite, PreparedPercentageFormatRewrite, PreparedPercentageFormatWrite,
     canonical_percentage_format, decode_percentage_format, decode_percentage_format_with_report,
@@ -24,7 +24,7 @@ pub use crate::numbers_table_cell_control_codec::{
     rewrite_table_cell_percentage_format,
 };
 
-pub use crate::numbers_table_cell_control_codec::{
+pub use crate::table::cells::control::{
     CurrencyFormatSnapshot, CurrencyFormatWrite, MAX_CURRENCY_DECIMAL_PLACES,
     NATIVE_CURRENCY_FORMAT_TYPE, PreparedCurrencyFormatRewrite, PreparedCurrencyFormatWrite,
     canonical_currency_format, decode_currency_format, decode_currency_format_with_report,
@@ -32,7 +32,7 @@ pub use crate::numbers_table_cell_control_codec::{
     rewrite_currency_format, rewrite_table_cell_currency_format,
 };
 
-pub use crate::numbers_table_cell_control_codec::{
+pub use crate::table::cells::control::{
     MAX_SCIENTIFIC_DECIMAL_PLACES, NATIVE_SCIENTIFIC_FORMAT_TYPE, NATIVE_SCIENTIFIC_NEGATIVE_STYLE,
     NATIVE_SCIENTIFIC_SHOW_THOUSANDS_SEPARATOR, PreparedScientificFormatRewrite,
     PreparedScientificFormatWrite, ScientificFormatSnapshot, ScientificFormatWrite,

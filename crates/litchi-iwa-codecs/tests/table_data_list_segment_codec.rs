@@ -5,7 +5,7 @@
 //! the codec validates the bytes supplied by its caller, while object routing
 //! remains the responsibility of the Numbers package adapter.
 
-use litchi_iwa_protos::numbers_table_cell_storage_codec::{
+use litchi_iwa_codecs::table::cells::storage::{
     DecodeError, DecodeOptions, StorageVisitor, TableDataListEntrySnapshot,
     decode_table_data_list_segment_with_visitor,
 };

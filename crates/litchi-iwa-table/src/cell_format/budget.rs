@@ -1,12 +1,10 @@
 //! The operation-local resource ledger of a table-cell format transaction.
 
 use litchi_iwa_archive::package::ReassemblyExecutionRequirements;
+use litchi_iwa_codecs::table::cells::control as control_codec;
+use litchi_iwa_codecs::table::cells::pop_up_menu as popup_codec;
+use litchi_iwa_codecs::table::cells::storage as storage_codec;
 use litchi_iwa_core::Archive;
-use litchi_iwa_protos::{
-    numbers_table_cell_control_codec as control_codec,
-    numbers_table_cell_pop_up_menu_codec as popup_codec,
-    numbers_table_cell_storage_codec as storage_codec,
-};
 
 use super::{Error, LimitKind, Path};
 use crate::TableSource;

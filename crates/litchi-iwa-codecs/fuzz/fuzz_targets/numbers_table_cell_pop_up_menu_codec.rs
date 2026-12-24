@@ -12,7 +12,7 @@
 use std::hint::black_box;
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::numbers_table_cell_pop_up_menu_codec as codec;
+use litchi_iwa_codecs::table::cells::pop_up_menu as codec;
 
 const MAX_INPUT_BYTES: usize = 64 * 1024;
 const MAX_OUTPUT_BYTES: usize = 128 * 1024;

@@ -323,7 +323,7 @@ def add_iwa_table_cell_read_scaffold(
         cells_source
         if cells_source is not None
         else (
-            "use litchi_iwa_protos::numbers_table_cell_storage_codec as storage;\n"
+            "use litchi_iwa_codecs::table::cells::storage;\n"
             "use crate::cell_value::decode_cell_value_with_cache;\n"
             "pub struct TableDimensions;\n"
             "pub struct TileReference;\n"
@@ -2844,7 +2844,7 @@ def add_keynote_slide_table_dimension_canonical_scaffold(root: Path) -> None:
             for name in boundaries.KEYNOTE_SLIDE_TABLE_DIMENSION_CANONICAL_TYPES
         )
         + "struct DimensionBudget;\n"
-        + "fn strict() { table_dimension_codec; ExactArtifacts; }\n"
+        + "fn strict() { litchi_iwa_codecs::table::dimension; ExactArtifacts; }\n"
         + "fn transaction() { budget; residual; prepare; execute; candidate; reopen; verify_locality; inverse; let deleted_previews: usize = 0; }\n"
         + "impl Package {\n"
         + "pub fn slide_table_dimension_size<'slide>(&self, slide: impl Into<SlideSelector<'slide>>, table: impl Into<TableSelector>, dimension: Dimension) -> Result<Size, Error> { let _ = (slide, table, dimension); todo!() }\n"

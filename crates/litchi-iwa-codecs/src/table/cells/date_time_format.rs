@@ -6,7 +6,7 @@
 //! source payload remains authoritative; generated Buffa values never cross
 //! this module.
 
-use crate::numbers_table_cell_pop_up_menu_codec as core;
+use crate::table::cells::pop_up_menu as core;
 
 pub use core::{
     DecodeError, DecodeLimit, DecodeOptions, DecodeReport, MAX_DATE_TIME_PATTERN_BYTES,

@@ -14,10 +14,23 @@ fuzz/fuzz_targets/keynote_table_physical_sort_codec.rs fuzz
 fuzz/fuzz_targets/keynote_table_physical_sort_codec/fixtures.rs fuzz
 fuzz/fuzz_targets/movie_playback_codec.rs fuzz
 fuzz/fuzz_targets/numbers_formula_archive.rs fuzz
+fuzz/fuzz_targets/numbers_table_cell_control_codec.rs fuzz
+fuzz/fuzz_targets/numbers_table_cell_currency_format_codec.rs fuzz
 fuzz/fuzz_targets/numbers_table_cell_custom_format_codec.rs fuzz
+fuzz/fuzz_targets/numbers_table_cell_date_time_format_codec.rs fuzz
+fuzz/fuzz_targets/numbers_table_cell_duration_format_codec.rs fuzz
+fuzz/fuzz_targets/numbers_table_cell_fraction_format_codec.rs fuzz
+fuzz/fuzz_targets/numbers_table_cell_number_format_codec.rs fuzz
+fuzz/fuzz_targets/numbers_table_cell_percentage_format_codec.rs fuzz
+fuzz/fuzz_targets/numbers_table_cell_pop_up_menu_codec.rs fuzz
+fuzz/fuzz_targets/numbers_table_cell_scientific_format_codec.rs fuzz
+fuzz/fuzz_targets/numbers_table_cell_text_format_codec.rs fuzz
+fuzz/fuzz_targets/numbers_table_data_list.rs fuzz
 fuzz/fuzz_targets/numbers_table_header_settings_codec.rs fuzz
+fuzz/fuzz_targets/numbers_table_model.rs fuzz
 fuzz/fuzz_targets/numbers_table_sort_order_codec.rs fuzz
 fuzz/fuzz_targets/numbers_table_title_codec.rs fuzz
+fuzz/fuzz_targets/numbers_tile_storage.rs fuzz
 fuzz/fuzz_targets/pages_body_footnote_codec.rs fuzz
 fuzz/fuzz_targets/pages_drawable_order_codec.rs fuzz
 fuzz/fuzz_targets/pages_footnote_codec.rs fuzz
@@ -27,6 +40,7 @@ fuzz/fuzz_targets/pages_movie_caption_codec.rs fuzz
 fuzz/fuzz_targets/pages_section_codec.rs fuzz
 fuzz/fuzz_targets/pages_section_text_codec.rs fuzz
 fuzz/fuzz_targets/table_appearance.rs fuzz
+fuzz/fuzz_targets/table_dimension.rs fuzz
 fuzz/fuzz_targets/table_info_codec.rs fuzz
 fuzz/fuzz_targets/table_model_discovery_codec.rs fuzz
 src/chart/arrangement.rs wire
@@ -248,6 +262,22 @@ src/table/appearance/style.rs raw
 src/table/appearance/stylesheet.rs raw
 src/table/appearance/tests.rs test
 src/table/appearance/wire.rs raw
+src/table/cells/control.rs raw
+src/table/cells/currency_format.rs raw
+src/table/cells/date_time_format.rs raw
+src/table/cells/dependency.rs lazy buffa_numbers_table_cell_dependency_generated
+src/table/cells/dependency/inbound.rs raw
+src/table/cells/dependency/removal.rs raw
+src/table/cells/duration_format.rs raw
+src/table/cells/fraction_format.rs raw
+src/table/cells/mod.rs structural
+src/table/cells/number_format.rs raw
+src/table/cells/percentage_format.rs raw
+src/table/cells/pop_up_menu.rs lazy buffa_numbers_table_cell_currency_format_generated buffa_numbers_table_cell_date_time_format_generated buffa_numbers_table_cell_duration_format_generated buffa_numbers_table_cell_fraction_format_generated buffa_numbers_table_cell_pop_up_menu_generated buffa_numbers_table_cell_text_format_generated
+src/table/cells/scientific_format.rs raw
+src/table/cells/storage.rs lazy buffa_numbers_sheet_order_generated buffa_numbers_table_cell_storage_generated
+src/table/cells/text_format.rs raw
+src/table/dimension.rs raw
 src/table/formula.rs lazy buffa_formula_generated
 src/table/group_node_category.rs lazy buffa_group_node_category_generated
 src/table/header_settings.rs lazy buffa_numbers_table_header_settings_generated
@@ -341,9 +371,11 @@ src/theme/presets/measure.rs raw
 src/theme/presets/tests.rs test
 src/theme/presets/wire.rs raw
 tests/keynote_table_physical_sort_codec.rs test
+tests/numbers_table_cell_fraction_format_codec.rs test
 tests/numbers_table_physical_sort_codec.rs test
 tests/pages_hidden_state_limits.rs test
 tests/source_rules.rs test
+tests/source_rules/cells.rs test
 tests/source_rules/chart.rs test
 tests/source_rules/hidden_state.rs test
 tests/source_rules/keynote.rs test
@@ -351,3 +383,5 @@ tests/source_rules/numbers.rs test
 tests/source_rules/pages.rs test
 tests/source_rules/projections.rs test
 tests/source_rules/table.rs test
+tests/table_cell_spans.rs test
+tests/table_data_list_segment_codec.rs test

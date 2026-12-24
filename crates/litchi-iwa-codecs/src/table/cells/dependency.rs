@@ -1,13 +1,13 @@
 //! Strict generated-free Numbers formula dependency projections.
 //!
-//! Repeated dependency records are streamed through a caller visitor. Private
+//! Repeated dependency records are streamed through a caller visitor. Hidden
 //! Buffa views provide borrowed parity only after the canonical handwritten
 //! pass has validated every selected envelope with one aggregate budget.
 
 use core::fmt;
 
-use crate::buffa_numbers_table_cell_dependency_generated::LitchiIwaTableCellDependencyProjection as projection;
-use crate::numbers_table_cell_storage_codec as wire;
+use crate::table::cells::storage as wire;
+use litchi_iwa_protos::buffa_numbers_table_cell_dependency_generated::LitchiIwaTableCellDependencyProjection as projection;
 
 mod inbound;
 mod removal;

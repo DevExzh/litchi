@@ -3,7 +3,7 @@
 use std::{hint::black_box, sync::OnceLock};
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::table_dimension_codec::{
+use litchi_iwa_codecs::table::dimension::{
     DecodeError, DecodeLimit, DecodeOptions, HeaderRecord, HeaderSizeEdit, StorageVisitor,
     decode_header_storage_bucket, decode_header_storage_bucket_with_report,
     decode_header_storage_bucket_with_visitor, execute_header_storage_bucket_size_plan,

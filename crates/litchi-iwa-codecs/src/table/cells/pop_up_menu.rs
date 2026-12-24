@@ -2,24 +2,24 @@
 //!
 //! The native `PopUpMenuModel` contains a deprecated repeated field and a
 //! repeated `TSCE.CellValueArchive` field.  This module deliberately parses
-//! those repeated records by borrowing the caller's bytes; the private Buffa
+//! those repeated records by borrowing the caller's bytes; the hidden Buffa
 //! sidecar contains only singular parity envelopes and cannot materialize
 //! input-width collections.  Unknown fields/groups are retained by raw source
 //! spans, while every known field is checked for canonical wire shape before
 //! a semantic snapshot is published.
 //! Control-list refcount validation remains in
-//! [`crate::numbers_table_cell_storage_codec`]; this codec owns the selected
+//! [`crate::table::cells::storage`]; this codec owns the selected
 //! `PopUpMenuModel` and `CellSpecArchive` payloads.
 
 use core::{fmt, str};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_numbers_table_cell_currency_format_generated::LitchiIwaNumbersTableCellCurrencyFormatProjection as currency_projection;
-use crate::buffa_numbers_table_cell_date_time_format_generated::LitchiIwaNumbersTableCellDateTimeFormatProjection as date_time_projection;
-use crate::buffa_numbers_table_cell_duration_format_generated::LitchiIwaNumbersTableCellDurationFormatProjection as duration_projection;
-use crate::buffa_numbers_table_cell_pop_up_menu_generated::LitchiIwaNumbersTableCellPopUpMenuProjection as projection;
-use crate::buffa_numbers_table_cell_text_format_generated::LitchiIwaNumbersTableCellTextFormatProjection as text_projection;
+use litchi_iwa_protos::buffa_numbers_table_cell_currency_format_generated::LitchiIwaNumbersTableCellCurrencyFormatProjection as currency_projection;
+use litchi_iwa_protos::buffa_numbers_table_cell_date_time_format_generated::LitchiIwaNumbersTableCellDateTimeFormatProjection as date_time_projection;
+use litchi_iwa_protos::buffa_numbers_table_cell_duration_format_generated::LitchiIwaNumbersTableCellDurationFormatProjection as duration_projection;
+use litchi_iwa_protos::buffa_numbers_table_cell_pop_up_menu_generated::LitchiIwaNumbersTableCellPopUpMenuProjection as projection;
+use litchi_iwa_protos::buffa_numbers_table_cell_text_format_generated::LitchiIwaNumbersTableCellTextFormatProjection as text_projection;
 
 const POPUP_ITEM_FIELD: u32 = 2;
 const POPUP_DEPRECATED_ITEM_FIELD: u32 = 1;
@@ -2757,7 +2757,7 @@ fn buffa_fraction_format_parity(
     budget: &mut Budget,
 ) -> Result<(), DecodeError> {
     let options = budget.options;
-    let view: crate::buffa_numbers_table_cell_fraction_format_generated::LitchiIwaNumbersTableCellFractionFormatProjection::FormatStructArchiveLazyView<'_> = BuffaDecodeOptions::new()
+    let view: litchi_iwa_protos::buffa_numbers_table_cell_fraction_format_generated::LitchiIwaNumbersTableCellFractionFormatProjection::FormatStructArchiveLazyView<'_> = BuffaDecodeOptions::new()
         .with_max_message_size(options.max_message_bytes)
         .with_unknown_field_limit(options.max_fields)
         .with_element_memory_limit(crate::lazy_view_element_memory_limit(options.max_message_bytes))
@@ -7503,8 +7503,8 @@ fn write_varint(output: &mut Vec<u8>, mut value: u64) -> Result<(), DecodeError>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::numbers_table_cell_currency_format_codec as currency_codec;
-    use crate::numbers_table_cell_percentage_format_codec as percentage_codec;
+    use crate::table::cells::currency_format as currency_codec;
+    use crate::table::cells::percentage_format as percentage_codec;
 
     fn options() -> DecodeOptions {
         DecodeOptions::new(16 * 1024, 16 * 1024, 16 * 1024, 64 * 1024, 64, 16, 64, 4096)

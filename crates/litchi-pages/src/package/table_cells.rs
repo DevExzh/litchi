@@ -14,6 +14,7 @@ use std::mem::size_of;
 use std::num::NonZeroU64;
 
 use litchi_core::Position;
+use litchi_iwa_codecs::table::cells::storage;
 use litchi_iwa_common::formula::render::FormulaRenderBudget;
 use litchi_iwa_common::table::coordinate::At;
 use litchi_iwa_common::table::model::Dimensions;
@@ -21,7 +22,6 @@ use litchi_iwa_common::table::read::{
     CellComment, Comment, CommentAuthor, CommentReply, TableRead,
 };
 use litchi_iwa_core::RawMessage;
-use litchi_iwa_protos::numbers_table_cell_storage_codec as storage;
 use litchi_numbers_wire::formula_names;
 use litchi_numbers_wire::formula_render::{
     FormulaCategoryId, FormulaEventRenderBudget, FormulaTablePrefix, ReferenceResolver,

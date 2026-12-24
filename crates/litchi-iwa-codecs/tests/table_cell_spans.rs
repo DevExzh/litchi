@@ -5,7 +5,7 @@
 //! caller can traverse a span, retain only borrowed source slices, and keep
 //! the bounded work report deterministic for both narrow and wide rows.
 
-use litchi_iwa_protos::numbers_table_cell_storage_codec::{
+use litchi_iwa_codecs::table::cells::storage::{
     CellSpans, DecodeError, DecodeLimit, DecodeOptions, decode_tile_row_info,
 };
 

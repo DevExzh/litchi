@@ -1,11 +1,11 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::Message as _;
-use litchi_iwa_protos::numbers_table_cell_storage_codec::{
+use litchi_iwa_codecs::table::cells::storage::{
     CellSpans, DecodeError, DecodeOptions, StorageVisitor, TileRowInfoSnapshot,
     decode_tile_with_report, decode_tile_with_visitor,
 };
+use litchi_iwa_protos::Message as _;
 use litchi_iwa_protos::tst::{Tile, TileRowInfo};
 
 // Keep both libFuzzer's input and the codec's aggregate accounting finite. The
@@ -239,7 +239,7 @@ fn exercise(source: &[u8]) {
 }
 
 fn assert_tile_matches(
-    strict: litchi_iwa_protos::numbers_table_cell_storage_codec::TileSnapshot,
+    strict: litchi_iwa_codecs::table::cells::storage::TileSnapshot,
     native: &Tile,
 ) {
     assert_eq!(strict.max_column(), native.max_column);

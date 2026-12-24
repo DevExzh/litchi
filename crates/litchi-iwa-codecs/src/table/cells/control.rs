@@ -6,14 +6,14 @@
 //! hidden seam for package owners; no generated Buffa values or native
 //! archive identifiers cross it.
 
-pub use crate::numbers_table_cell_pop_up_menu_codec::{
+pub use crate::table::cells::pop_up_menu::{
     CHECKBOX_INTERACTION_TYPE, ControlCellSpecSnapshot, ControlFormatSnapshot, ControlFormatWrite,
     DecodeError, DecodeLimit, DecodeOptions, DecodeReport, RewriteExecutionLimits,
     RewriteExecutionRequirements, RewriteOutput, SLIDER_INTERACTION_TYPE,
     STAR_RATING_INTERACTION_TYPE, STEPPER_INTERACTION_TYPE,
 };
 
-pub use crate::numbers_table_cell_pop_up_menu_codec::{
+pub use crate::table::cells::pop_up_menu::{
     MAX_NUMBER_DECIMAL_PLACES, NATIVE_AUTOMATIC_DECIMAL_PLACES, NATIVE_NUMBER_FORMAT_TYPE,
     NumberFormatSnapshot, NumberFormatWrite, PreparedNumberFormatRewrite,
     PreparedNumberFormatWrite, canonical_number_format, decode_number_format,
@@ -21,7 +21,7 @@ pub use crate::numbers_table_cell_pop_up_menu_codec::{
     prepare_number_format_write, rewrite_number_format, rewrite_table_cell_number_format,
 };
 
-pub use crate::numbers_table_cell_percentage_format_codec::{
+pub use crate::table::cells::percentage_format::{
     MAX_PERCENTAGE_DECIMAL_PLACES, NATIVE_PERCENTAGE_FORMAT_TYPE, PercentageFormatSnapshot,
     PercentageFormatWrite, PreparedPercentageFormatRewrite, PreparedPercentageFormatWrite,
     canonical_percentage_format, decode_percentage_format, decode_percentage_format_with_report,
@@ -30,7 +30,7 @@ pub use crate::numbers_table_cell_percentage_format_codec::{
     rewrite_table_cell_percentage_format,
 };
 
-pub use crate::numbers_table_cell_currency_format_codec::{
+pub use crate::table::cells::currency_format::{
     CurrencyFormatSnapshot, CurrencyFormatWrite, MAX_CURRENCY_DECIMAL_PLACES,
     NATIVE_CURRENCY_FORMAT_TYPE, PreparedCurrencyFormatRewrite, PreparedCurrencyFormatWrite,
     canonical_currency_format, decode_currency_format, decode_currency_format_with_report,
@@ -38,7 +38,7 @@ pub use crate::numbers_table_cell_currency_format_codec::{
     rewrite_currency_format, rewrite_table_cell_currency_format,
 };
 
-pub use crate::numbers_table_cell_scientific_format_codec::{
+pub use crate::table::cells::scientific_format::{
     MAX_SCIENTIFIC_DECIMAL_PLACES, NATIVE_SCIENTIFIC_FORMAT_TYPE, NATIVE_SCIENTIFIC_NEGATIVE_STYLE,
     NATIVE_SCIENTIFIC_SHOW_THOUSANDS_SEPARATOR, PreparedScientificFormatRewrite,
     PreparedScientificFormatWrite, ScientificFormatSnapshot, ScientificFormatWrite,
@@ -48,7 +48,7 @@ pub use crate::numbers_table_cell_scientific_format_codec::{
     rewrite_table_cell_scientific_format,
 };
 
-pub use crate::numbers_table_cell_pop_up_menu_codec::{
+pub use crate::table::cells::pop_up_menu::{
     PreparedControlCellSpecWrite, PreparedControlCellSpecWrite as PreparedCellSpecWrite,
     PreparedControlFormatWrite, PreparedControlFormatWrite as PreparedFormatWrite,
 };
@@ -63,7 +63,7 @@ pub use crate::numbers_table_cell_pop_up_menu_codec::{
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CellSpecSnapshot<'source> {
     /// A popup-menu interaction (`interaction_type == 7`).
-    Popup(crate::numbers_table_cell_pop_up_menu_codec::CellSpecSnapshot<'source>),
+    Popup(crate::table::cells::pop_up_menu::CellSpecSnapshot<'source>),
     /// A checkbox, star-rating, slider, or stepper interaction.
     Control(ControlCellSpecSnapshot<'source>),
 }
@@ -111,8 +111,7 @@ pub fn decode_cell_spec_with_report(
         Ok((snapshot, report)) => return Ok((CellSpecSnapshot::Control(snapshot), report)),
         Err(error) => error,
     };
-    match crate::numbers_table_cell_pop_up_menu_codec::decode_cell_spec_with_report(source, options)
-    {
+    match crate::table::cells::pop_up_menu::decode_cell_spec_with_report(source, options) {
         Ok((snapshot, report)) => Ok((CellSpecSnapshot::Popup(snapshot), report)),
         Err(popup_error) => {
             if control_error.resource_limit().is_some() {
@@ -128,7 +127,7 @@ pub fn decode_cell_spec_with_report(
 /// the projection-vs-popup distinction explicit at the call site.
 pub use decode_cell_spec_with_report as decode_any_cell_spec_with_report;
 
-pub use crate::numbers_table_cell_pop_up_menu_codec::{
+pub use crate::table::cells::pop_up_menu::{
     canonical_control_cell_spec, canonical_control_cell_spec as canonical_cell_spec,
     canonical_control_format, canonical_control_format as canonical_format,
     canonical_control_format_fields, canonical_control_format_fields as canonical_format_fields,

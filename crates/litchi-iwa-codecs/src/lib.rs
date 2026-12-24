@@ -12,7 +12,8 @@
 //!   along with `axis_value_settings`, `axis_title`, `title`, `legend`, `caption`,
 //!   and `caption_graph`.
 //! - [`table`] handles `info`, `model_discovery`, `appearance`, `title`, `header_settings`,
-//!   `hidden_state`, `group_node_category`, `sort_order`, `physical_sort`, `formula` and `merge_formula`.
+//!   `hidden_state`, `group_node_category`, `sort_order`, `physical_sort`, `formula`, `merge_formula`,
+//!   `dimension` and `cells` (storage, dependency, controls, pop-up menus and formats).
 //! - [`theme`] handles the [theme archive](theme::archive) and its `presets`.
 //!
 //! [Numbers](numbers) also handles sheet and table `names`, `sheet_order` and the `custom_format` registry.
