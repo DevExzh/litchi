@@ -21,30 +21,23 @@ impl Index<'_> {
             return Err(Issue::Structure);
         }
         if a.delay != b.delay {
-            self.set(
+            self.set_number(
                 edits,
                 self.condition(i).map_err(|_| Issue::Delay)?,
                 "delay",
-                b.delay.to_string(),
+                b.delay,
             );
         }
         if a.auto_reverse != b.auto_reverse {
-            self.set(edits, i, "autoRev", u8::from(b.auto_reverse).to_string());
+            self.set_number(edits, i, "autoRev", u32::from(b.auto_reverse));
         }
         for (name, before, after) in [
             ("accel", a.acceleration, b.acceleration),
             ("decel", a.deceleration, b.deceleration),
         ] {
             if before != after {
-                self.set(
-                    edits,
-                    i,
-                    name,
-                    after
-                        .ok_or(Issue::Structure)?
-                        .thousandths_percent()
-                        .to_string(),
-                );
+                let value = after.ok_or(Issue::Structure)?.thousandths_percent();
+                self.set_number(edits, i, name, value);
             }
         }
         if a.restart != b.restart {
@@ -75,16 +68,16 @@ impl Index<'_> {
         let list = self.child(i, b"p:childTnLst")?;
         let dur = b.duration.as_milliseconds().ok_or(Issue::Structure)?;
         if self.attr(i, b"dur").is_some() || b.effect.preset_id() == 1 {
-            self.set(edits, i, "dur", dur.to_string());
+            self.set_number(edits, i, "dur", dur);
         }
         if preset {
             self.check_behaviors(list).map_err(|_| Issue::Effect)?;
             let mut buf = String::new();
             let subtype = new.subtype()?;
             new.behaviors(&mut buf, id, dur, subtype)?;
-            self.set(edits, i, "presetID", b.effect.preset_id().to_string());
+            self.set_number(edits, i, "presetID", b.effect.preset_id());
             self.set(edits, i, "presetClass", b.effect.preset_class().into());
-            self.set(edits, i, "presetSubtype", subtype.to_string());
+            self.set_number(edits, i, "presetSubtype", subtype);
             edits.push((self.tag(list).body(), buf.into_bytes()));
         } else {
             let mut changed = false;
@@ -93,17 +86,13 @@ impl Index<'_> {
                 let ctn = self.child(behavior, b"p:cTn")?;
                 if self.tag(j).name == b"p:set" {
                     if b.effect.preset_class() == "exit" {
-                        self.set(
-                            edits,
-                            self.condition(ctn)?,
-                            "delay",
-                            dur.saturating_sub(1).to_string(),
-                        );
+                        let cond = self.condition(ctn)?;
+                        self.set_number(edits, cond, "delay", dur.saturating_sub(1));
                     }
                     if b.effect.preset_id() != 1 {
                         continue;
                     }
-                    self.set(edits, ctn, "dur", "1".into());
+                    self.set_number(edits, ctn, "dur", 1);
                 } else {
                     if !matches!(
                         self.tag(j).name,
@@ -119,7 +108,7 @@ impl Index<'_> {
                     {
                         return Err(Issue::Duration);
                     }
-                    self.set(edits, ctn, "dur", dur.to_string());
+                    self.set_number(edits, ctn, "dur", dur);
                 }
                 changed = true;
             }

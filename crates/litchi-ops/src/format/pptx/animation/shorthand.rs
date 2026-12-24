@@ -16,12 +16,9 @@ fn parse(s: &str) -> Result<Props<'_>> {
     );
     for token in tokens {
         let (k, v) = match token {
-            "with" | "after" | "click" | "onclick" | "withprevious" | "afterprevious"
-            | "afterprev" | "withprev" => ("trigger", token),
+            _ if props::trigger(token).is_some() => ("trigger", token),
             _ if props::class_name(token).is_some() => ("class", token),
-            "left" | "right" | "up" | "down" | "l" | "r" | "u" | "d" | "top" | "bottom" => {
-                ("direction", token)
-            },
+            _ if props::direction_name(token).is_some() => ("direction", token),
             _ if token.parse::<u32>().is_ok() => ("duration", token),
             _ => token
                 .split_once('=')

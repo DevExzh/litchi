@@ -218,6 +218,11 @@ impl<'a> Index<'a> {
         Some(&tag[r])
     }
 
+    #[inline(never)]
+    pub(super) fn set_number(&self, edits: &mut Edits, i: usize, key: &str, value: u32) {
+        self.set(edits, i, key, value.to_string());
+    }
+
     pub(super) fn set(&self, edits: &mut Edits, i: usize, key: &str, value: String) {
         let t = self.tag(i);
         let tag = &self.xml[t.lo..t.head];

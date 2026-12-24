@@ -158,7 +158,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         let mut targets = child
             .as_pptx()
             .filter(|s| s.has_timing())
-            .map(|_| std::collections::HashMap::new());
+            .map(|_| Vec::new());
         for shape in children(&child) {
             let shape = shape?;
             match shape.kind() {
@@ -249,7 +249,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                     if let Some(targets) = &mut targets
                         && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id())
                     {
-                        targets.insert(id, (slot, text.split_terminator('\n').count()));
+                        targets.push((id, slot, text.split_terminator('\n').count()));
                     }
                     if !text.is_empty() {
                         props.push(crate::Key::wire("text"), text);
@@ -269,7 +269,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         let mut count = placeholders.iter().filter(|(_, used)| *used).count();
         #[cfg(feature = "pptx")]
         if let Some(targets) = &mut targets {
-            for (slot, _) in targets.values_mut() {
+            for (_, slot, _) in targets.iter_mut() {
                 *slot = placeholders[..=*slot]
                     .iter()
                     .filter(|(_, used)| *used)
@@ -292,7 +292,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             if let Some(targets) = &mut targets
                 && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id())
             {
-                targets.insert(id, (count, text.split_terminator('\n').count()));
+                targets.push((id, count, text.split_terminator('\n').count()));
             }
             // Text goes through `set`, whose `\n` separates paragraphs.
             if !text.is_empty() {
@@ -308,7 +308,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         {
             let first = out.items.len();
             let complete = slide.dump_animations(&mut |id, paragraph, props| {
-                let Some((i, paragraphs)) = targets.get(&id) else {
+                let Some((_, i, paragraphs)) = targets.iter().find(|t| t.0 == id) else {
                     return false;
                 };
                 let mut parent = format!("{path}/shape[{i}]");

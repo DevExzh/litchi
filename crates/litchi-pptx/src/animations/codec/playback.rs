@@ -7,7 +7,7 @@ use crate::animations::{
     SequenceContext, Trigger,
 };
 use crate::{Error, Result};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fmt::Write;
 
 /// A timed effect including the target details of its child behaviors.
@@ -39,10 +39,7 @@ impl Sequence {
     /// Collect effects in document order with their paragraph, path and chart data.
     #[inline(never)]
     pub fn into_playback(self) -> Vec<Playback> {
-        let mut charts = HashMap::new();
-        for (i, b) in self.graphic_builds.iter().enumerate() {
-            charts.insert(b.shape_id, i);
-        }
+        let charts = self.graphic_builds;
         let mut targets = self.targets.into_iter();
         let mut out = Vec::with_capacity(self.animations.len());
         for mut timing in self.animations {
@@ -52,13 +49,14 @@ impl Sequence {
                 timing.delay = ms;
             }
             out.push(Playback {
-                chart_build: charts.get(&timing.shape_id).and_then(|i| {
-                    match self.graphic_builds[*i].mode {
+                chart_build: charts
+                    .iter()
+                    .rfind(|b| b.shape_id == timing.shape_id)
+                    .and_then(|b| match b.mode {
                         GraphicBuildMode::Chart { build_type, .. } => Some(build_type),
                         GraphicBuildMode::AsOne => Some(GraphicChartBuildType::AllAtOnce),
                         _ => None,
-                    }
-                }),
+                    }),
                 timing,
                 paragraph,
                 paragraph_end,

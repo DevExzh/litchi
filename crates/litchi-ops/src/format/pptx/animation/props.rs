@@ -248,6 +248,26 @@ pub(super) fn class_name(s: &str) -> Option<&'static str> {
     }
 }
 
+pub(super) fn trigger(s: &str) -> Option<Trigger> {
+    Some(match s {
+        "click" | "onclick" => Trigger::OnClick,
+        "with" | "withprev" | "withprevious" => Trigger::WithPrevious,
+        "after" | "afterprev" | "afterprevious" => Trigger::AfterPrevious,
+        _ => return None,
+    })
+}
+
+pub(super) fn direction_name(s: &str) -> Option<&'static str> {
+    let s = match s {
+        "l" => "left",
+        "r" => "right",
+        "u" | "top" => "up",
+        "d" | "bottom" => "down",
+        _ => s,
+    };
+    DIRECTIONS.iter().map(|x| x.1).find(|name| *name == s)
+}
+
 type Issue = (usize, bool);
 
 #[inline(never)]
@@ -275,16 +295,9 @@ fn assign(p: &mut Playback, fields: &[Option<String>; 15]) -> std::result::Resul
             Some(_) => return Err(bad(1)),
             None => e.effect.preset_class(),
         };
-        let direction = get(6).map(|v| match v {
-            "l" => "left",
-            "r" => "right",
-            "u" | "top" => "up",
-            "d" | "bottom" => "down",
-            _ => v,
-        });
-        if direction.is_some_and(|d| !DIRECTIONS.iter().any(|x| x.1 == d)) {
-            return Err(bad(6));
-        }
+        let direction = get(6)
+            .map(|v| direction_name(v).ok_or_else(|| bad(6)))
+            .transpose()?;
         let preset = num(2, u32::MAX)?;
         if class == "path" {
             if fields[0].is_some() {
@@ -360,12 +373,7 @@ fn assign(p: &mut Playback, fields: &[Option<String>; 15]) -> std::result::Resul
     }
     let e = &mut p.timing;
     if let Some(v) = get(3) {
-        e.trigger = match v {
-            "click" | "onclick" => Trigger::OnClick,
-            "with" | "withprev" | "withprevious" => Trigger::WithPrevious,
-            "after" | "afterprev" | "afterprevious" => Trigger::AfterPrevious,
-            _ => return Err(bad(3)),
-        };
+        e.trigger = trigger(v).ok_or_else(|| bad(3))?;
     }
     if let Some(n) = num(4, a::MAX_TIMING_MILLISECONDS)? {
         e.duration = n.into();

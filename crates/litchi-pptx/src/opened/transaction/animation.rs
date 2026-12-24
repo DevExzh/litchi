@@ -82,18 +82,28 @@ fn replace(
 fn numbered(kept: &[Playback], new: &[Playback]) -> Vec<Playback> {
     /// The first unused identifier of a shape and its latest paragraph build
     /// of each class.
-    #[derive(Default)]
     struct Shape<'a> {
+        id: u32,
         free: u32,
         builds: Vec<(&'a str, u32, Vec<(u32, u32)>)>,
     }
     let mut added = new.to_vec();
-    let mut shapes = HashMap::<u32, Shape<'_>>::new();
+    let mut shapes = Vec::<Shape<'_>>::new();
     for (i, p) in kept.iter().chain(new).enumerate() {
         let Some(id) = p.timing.group_id else {
             continue;
         };
-        let shape = shapes.entry(p.timing.shape_id).or_default();
+        let shape = p.timing.shape_id;
+        let at = shapes.iter().position(|s| s.id == shape);
+        let at = at.unwrap_or_else(|| {
+            shapes.push(Shape {
+                id: shape,
+                free: 0,
+                builds: Vec::new(),
+            });
+            shapes.len() - 1
+        });
+        let shape = &mut shapes[at];
         let class = p.timing.effect.preset_class();
         let range = p.paragraph.zip(p.paragraph_end);
         let at = shape.builds.iter().position(|b| b.0 == class);

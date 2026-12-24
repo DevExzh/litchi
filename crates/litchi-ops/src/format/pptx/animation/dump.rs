@@ -20,7 +20,7 @@ impl Node<'_> {
         };
         let scene = slide.scene(self.file()).ok()?;
         let xml = litchi_pptx::shape::owned::raw::xml(scene);
-        let content = memchr::memmem::rfind(xml, b"<p:timing").unwrap_or(xml.len());
+        let content = memchr::memmem::find(xml, b"<p:timing").unwrap_or(xml.len());
         Some((content, xml.len() - content))
     }
 

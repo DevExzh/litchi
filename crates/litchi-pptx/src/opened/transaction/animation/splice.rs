@@ -254,20 +254,7 @@ impl Index<'_> {
         if !added.is_empty() {
             self.extend(&mut edits, added, last, end, id, limit)?;
         }
-        let mut skip = 0;
-        for (i, t) in self.tags.iter().enumerate() {
-            if drop[i] && i >= skip {
-                edits.push((t.range(), Vec::new()));
-                skip = t.next;
-            }
-        }
-        if edits.iter().fold(self.xml.len(), |n, (r, b)| {
-            n.saturating_sub(r.len()).saturating_add(b.len())
-        }) > limit
-        {
-            return Err(Issue::Structure);
-        }
-        let patched = super::super::action_extras::splice(self.xml, edits)?;
+        let patched = self.write(edits, &drop, limit)?;
         let out = if regroup {
             Self::regroup(&patched, all, limit).map_err(|_| Issue::Trigger)?
         } else {
@@ -277,6 +264,50 @@ impl Index<'_> {
         // effect or behavior that was removed.
         if memchr::memmem::find(&out, b"<p:tn ").is_some() {
             Index::read(&out)?;
+        }
+        Ok(out)
+    }
+
+    /// The tree with its edits, without the dropped elements.
+    #[inline(never)]
+    fn write(&self, mut edits: Edits, drop: &[bool], limit: usize) -> Plan<Vec<u8>> {
+        // The plan follows the document except within an effect and for the
+        // few insertions at the end, so that hardly anything moves.
+        for i in 1..edits.len() {
+            let mut j = i;
+            while j > 0 && edits[j - 1].0.start > edits[j].0.start {
+                edits.swap(j - 1, j);
+                j -= 1;
+            }
+        }
+        let mut edits = edits.as_slice();
+        let mut out = Vec::with_capacity(self.xml.len() + 256);
+        let mut cursor = 0;
+        let mut i = 1;
+        loop {
+            while i < self.tags.len() && !drop[i] {
+                i += 1;
+            }
+            let end = self.tags.get(i).map_or(self.xml.len(), |t| t.lo);
+            while let Some(((range, bytes), rest)) = edits.split_first()
+                && range.start <= end
+            {
+                let kept = self.xml.get(cursor..range.start);
+                out.extend_from_slice(kept.ok_or(Issue::Structure)?);
+                out.extend_from_slice(bytes);
+                cursor = range.end;
+                edits = rest;
+            }
+            let kept = self.xml.get(cursor..end).ok_or(Issue::Structure)?;
+            out.extend_from_slice(kept);
+            let Some(tag) = self.tags.get(i) else {
+                break;
+            };
+            cursor = tag.end;
+            i = tag.next;
+        }
+        if out.len() > limit {
+            return Err(Issue::Structure);
         }
         Ok(out)
     }
